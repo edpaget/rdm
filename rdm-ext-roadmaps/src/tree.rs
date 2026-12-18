@@ -4,9 +4,10 @@
 //! phases, and tasks with their statuses.
 use serde::Serialize;
 
+use crate::model::{Phase, Roadmap};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Phase, ReviewTarget, Roadmap};
+use rdm_core::model::ReviewTarget;
 use rdm_core::store::Store;
 
 /// A node in the plan hierarchy tree.
@@ -84,7 +85,7 @@ pub fn build_tree(
     for roadmap_doc in &roadmaps {
         let slug = &roadmap_doc.frontmatter.roadmap;
         let phases = crate::ops::phase::filter_phases(
-            rdm_core::io::list_phases(store, project, slug)?,
+            crate::io::list_phases(store, project, slug)?,
             &phase_filter,
         );
         if filter.active && phases.is_empty() {
@@ -238,7 +239,7 @@ fn format_tree_md_node(node: &TreeNode, depth: usize, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::model::PhaseStatus;
+    use crate::model::PhaseStatus;
     use rdm_ext_tasks::model::TaskStatus;
 
     fn make_tree() -> TreeNode {

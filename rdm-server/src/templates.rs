@@ -2,7 +2,7 @@
 
 use askama::Template;
 use rdm_core::config::QuickFilter;
-use rdm_core::model::PhaseStatus;
+use rdm_ext_roadmaps::model::PhaseStatus;
 
 /// A rendered quick-filter chip, paired with the URL it should navigate to.
 pub struct QuickFilterView {
@@ -51,15 +51,15 @@ pub fn quick_filter_views(
 }
 
 /// Helper to map phase status to CSS badge class.
-pub fn phase_status_class(status: &rdm_core::model::PhaseStatus) -> &'static str {
+pub fn phase_status_class(status: &rdm_ext_roadmaps::model::PhaseStatus) -> &'static str {
     match status {
-        rdm_core::model::PhaseStatus::NotStarted => "not-started",
-        rdm_core::model::PhaseStatus::InProgress => "in-progress",
-        rdm_core::model::PhaseStatus::NeedsReview => "needs-review",
-        rdm_core::model::PhaseStatus::Reviewed => "reviewed",
-        rdm_core::model::PhaseStatus::Done => "done",
-        rdm_core::model::PhaseStatus::Blocked => "blocked",
-        rdm_core::model::PhaseStatus::WontFix => "wont-fix",
+        rdm_ext_roadmaps::model::PhaseStatus::NotStarted => "not-started",
+        rdm_ext_roadmaps::model::PhaseStatus::InProgress => "in-progress",
+        rdm_ext_roadmaps::model::PhaseStatus::NeedsReview => "needs-review",
+        rdm_ext_roadmaps::model::PhaseStatus::Reviewed => "reviewed",
+        rdm_ext_roadmaps::model::PhaseStatus::Done => "done",
+        rdm_ext_roadmaps::model::PhaseStatus::Blocked => "blocked",
+        rdm_ext_roadmaps::model::PhaseStatus::WontFix => "wont-fix",
     }
 }
 
@@ -95,8 +95,8 @@ pub struct StatusOption {
 /// `current` as selected.
 /// Values are the canonical kebab-case strings parsed by `PhaseStatus::from_str`;
 /// labels are sentence-case for display.
-pub fn phase_status_options(current: &rdm_core::model::PhaseStatus) -> Vec<StatusOption> {
-    use rdm_core::model::PhaseStatus;
+pub fn phase_status_options(current: &rdm_ext_roadmaps::model::PhaseStatus) -> Vec<StatusOption> {
+    use rdm_ext_roadmaps::model::PhaseStatus;
     [
         ("not-started", "Not started", PhaseStatus::NotStarted),
         ("in-progress", "In progress", PhaseStatus::InProgress),
@@ -781,7 +781,7 @@ mod tests {
 
     #[test]
     fn phase_status_options_marks_current_selected() {
-        let opts = phase_status_options(&rdm_core::model::PhaseStatus::InProgress);
+        let opts = phase_status_options(&rdm_ext_roadmaps::model::PhaseStatus::InProgress);
         let selected: Vec<&str> = opts
             .iter()
             .filter(|o| o.selected)
@@ -792,7 +792,7 @@ mod tests {
 
     #[test]
     fn phase_status_options_includes_wont_fix() {
-        let opts = phase_status_options(&rdm_core::model::PhaseStatus::NotStarted);
+        let opts = phase_status_options(&rdm_ext_roadmaps::model::PhaseStatus::NotStarted);
         let values: Vec<&str> = opts.iter().map(|o| o.value).collect();
         assert_eq!(
             values,
@@ -1035,7 +1035,7 @@ mod tests {
             tags: None,
             prev_href: None,
             next_href: None,
-            status_options: phase_status_options(&rdm_core::model::PhaseStatus::InProgress),
+            status_options: phase_status_options(&rdm_ext_roadmaps::model::PhaseStatus::InProgress),
             revision,
             reviews: Vec::new(),
             referenced_by: Vec::new(),

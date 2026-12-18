@@ -108,7 +108,7 @@ fn a_run_drives_a_roadmap_and_phase_only_the_host_knows() {
     let err = create_run(&mut hosted, run_on_roadmap("gone")).unwrap_err();
     assert_eq!(
         err.to_string(),
-        rdm_core::error::Error::RoadmapNotFound("gone".to_string()).to_string()
+        rdm_ext_runs::Error::RoadmapNotFound("gone".to_string()).to_string()
     );
     let run = create_run(&mut hosted, run_on_roadmap("hosted")).unwrap();
     let id = run.frontmatter.id;
@@ -117,7 +117,7 @@ fn a_run_drives_a_roadmap_and_phase_only_the_host_knows() {
         let err = start_unit(&mut hosted, "demo", &id, bad, now).unwrap_err();
         assert_eq!(
             err.to_string(),
-            rdm_core::error::Error::PhaseNotFound(bad.to_string()).to_string()
+            rdm_ext_runs::Error::PhaseNotFound(bad.to_string()).to_string()
         );
     }
     let doc = start_unit(&mut hosted, "demo", &id, "1", now).unwrap();

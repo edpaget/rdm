@@ -1,22 +1,14 @@
-//! The kinds core declares, registered on the generic
+//! The kind core still declares, registered on the generic
 //! [kind registry](crate::kind).
 //!
-//! Each of them — roadmap, phase and review — is declared here
-//! as a [`KindSpec`](crate::kind::KindSpec): where its files live (an `active`
-//! layout, and for roadmaps and their phases an `archive` layout too), its
-//! ID, its aliases, its presentation roles and its reference fields.
-//! [`builtin`](crate::builtin_kinds::builtin) is the registry holding all
-//! three; the `task` and `plan` kinds are the tasks and plans extensions'.
-//! An extension declares the other kinds rdm stores: the extension
-//! host registers them beside these, so a full rdm reads its host's
-//! registry, not this one.
-//!
-//! The phase kind declares two aliases on its `stem`: a phase number, which
-//! stands for the phase whose `phase:` field holds it, and a legacy
-//! `phase-<n>-<slug>` spelling, which stands for the phase stored under it,
-//! else for the bare `<slug>` phase ([`legacy_phase_remainder`]), else for
-//! itself. The legacy alias runs one way: `<slug>` never finds a
-//! `phase-<n>-<slug>` file.
+//! The review kind is declared here as a [`KindSpec`](crate::kind::KindSpec):
+//! where its files live (an `active` layout), its ID, its presentation roles,
+//! its reference fields and its comment parts. [`builtin`] is the registry
+//! holding it, over [`base_registry`](crate::vocabulary::base_registry); the
+//! `task`, `plan`, `roadmap` and `phase` kinds are the tasks, plans and
+//! roadmaps extensions'. An extension declares the other kinds rdm stores:
+//! the extension host registers them beside this one, so a full rdm reads
+//! its host's registry, not this one.
 //!
 //! A project is not a kind: it is the scope every layout binds as
 //! `{project}`, and `project.md` and `rdm.toml` stay where
@@ -28,29 +20,16 @@ use crate::document::DeclaredKeys;
 use crate::error::{Error, Result};
 use crate::kernel::error::ViewError;
 use crate::kind::{
-    Alias, Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout, Parts,
+    Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout, Parts,
     ReferenceField, Roles,
 };
-use crate::model::{PHASE_STATUSES, Phase, Review, Roadmap};
+use crate::model::Review;
 use crate::store::RelPath;
 
 pub use crate::vocabulary::{
     ACTIVE, ARCHIVE, CHANGE, IMPLEMENTS, PHASE, PLAN, RESERVED_ROADMAP_SLUGS, REVIEW, ROADMAP,
     TASK, is_reserved_roadmap_slug, legacy_phase_remainder, phase_stem_alias_form,
 };
-use crate::vocabulary::{PHASE_LEGACY, PHASE_NUMBER};
-
-/// Parses `text`, stored at `path`, as a document of `T`, the check alias
-/// resolution runs on every document it reads. A refusal carries the
-/// [`Error`](crate::error::Error) loading the document would raise.
-fn view_check<T>(path: &RelPath, text: &str) -> std::result::Result<(), ViewError>
-where
-    T: for<'de> serde::Deserialize<'de> + DeclaredKeys,
-{
-    crate::io::parse_stored::<T>(path, text)
-        .map(drop)
-        .map_err(ViewError::new)
-}
 
 /// Parses `text`, stored at `path`, as a review and checks its stored
 /// target identity: what loading a review checks.
@@ -65,96 +44,6 @@ fn review_identity(path: &RelPath, text: &str) -> Result<()> {
         .target
         .validate_stored_identity()
 }
-
-static ROADMAP_KIND: KindSpec = KindSpec {
-    name: ROADMAP,
-    id: "{roadmap}",
-    layouts: &[
-        Layout {
-            name: ACTIVE,
-            template: "projects/{project}/roadmaps/{roadmap}/roadmap.md",
-        },
-        Layout {
-            name: ARCHIVE,
-            template: "projects/{project}/archive/roadmaps/{roadmap}/roadmap.md",
-        },
-    ],
-    aliases: &[],
-    roles: Roles {
-        title: Some("title"),
-        status: None,
-        searchable: true,
-        ref_keys: &[],
-        commit: None,
-        statuses: &[],
-    },
-    references: &[
-        ReferenceField {
-            field: "phases",
-            rel: "contains",
-            relative: "phase/{roadmap}/{value}",
-            backlinks: Backlink::Hidden,
-            link_floor: true,
-        },
-        ReferenceField {
-            field: "dependencies",
-            rel: "depends-on",
-            relative: "roadmap/{value}",
-            backlinks: Backlink::Hidden,
-            link_floor: true,
-        },
-    ],
-    view_check: Some(view_check::<Roadmap>),
-    hooks: KindHooks {
-        missing: Some(roadmap_missing),
-        commit_refs: None,
-        describe: Some(<crate::model::Roadmap as crate::describe::Describe>::describe),
-        declared_keys: Some(<Roadmap as DeclaredKeys>::declared_keys),
-    },
-    parts: None,
-};
-
-static PHASE_KIND: KindSpec = KindSpec {
-    name: PHASE,
-    id: "{roadmap}/{stem}",
-    layouts: &[
-        Layout {
-            name: ACTIVE,
-            template: "projects/{project}/roadmaps/{roadmap}/{stem}.md",
-        },
-        Layout {
-            name: ARCHIVE,
-            template: "projects/{project}/archive/roadmaps/{roadmap}/{stem}.md",
-        },
-    ],
-    aliases: &[
-        Alias {
-            var: "stem",
-            form: PHASE_NUMBER,
-        },
-        Alias {
-            var: "stem",
-            form: PHASE_LEGACY,
-        },
-    ],
-    roles: Roles {
-        title: Some("title"),
-        status: Some("status"),
-        searchable: true,
-        ref_keys: &[],
-        commit: Some("commit"),
-        statuses: PHASE_STATUSES,
-    },
-    references: &[],
-    view_check: Some(view_check::<Phase>),
-    hooks: KindHooks {
-        missing: Some(phase_missing),
-        commit_refs: None,
-        describe: Some(<crate::model::Phase as crate::describe::Describe>::describe),
-        declared_keys: Some(<Phase as DeclaredKeys>::declared_keys),
-    },
-    parts: None,
-};
 
 static REVIEW_KIND: KindSpec = KindSpec {
     name: REVIEW,
@@ -195,17 +84,6 @@ static REVIEW_KIND: KindSpec = KindSpec {
     }),
 };
 
-/// A missing roadmap: what [`crate::io::load_roadmap`] raises.
-fn roadmap_missing(doc: &DocRef) -> ViewError {
-    ViewError::new(Error::RoadmapNotFound(doc.id().to_string()))
-}
-
-/// A missing phase: what [`crate::io::load_phase`] raises, naming its stem.
-fn phase_missing(doc: &DocRef) -> ViewError {
-    let stem = doc.id().rsplit_once('/').map_or(doc.id(), |(_, stem)| stem);
-    ViewError::new(Error::PhaseNotFound(stem.to_string()))
-}
-
 /// The review kind's [`KindHooks::commit_refs`]:
 /// [`Review::commit_refs`](crate::model::Review::commit_refs) of the review
 /// stored at `path` as `text`, each a [`FieldCommit`] on the comment
@@ -239,18 +117,16 @@ fn review_missing(doc: &DocRef) -> ViewError {
 
 static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {
     let mut registry = crate::vocabulary::base_registry().clone();
-    for spec in [ROADMAP_KIND, PHASE_KIND, REVIEW_KIND] {
-        registry
-            .register(spec)
-            .expect("every builtin kind spec is well formed");
-    }
+    registry
+        .register(REVIEW_KIND)
+        .expect("the review kind spec is well formed");
     registry
 });
 
-/// The registry of the kinds core declares, built once per process, with
+/// The registry of the kind core declares, built once per process, with
 /// [`CHANGE`] reserved.
 ///
-/// To register another kind alongside them, register it on a clone.
+/// To register another kind alongside it, register it on a clone.
 ///
 /// # Panics
 ///
@@ -259,185 +135,28 @@ static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::builtin_kinds::{ACTIVE, PHASE, builtin};
+/// use rdm_core::builtin_kinds::{ACTIVE, REVIEW, builtin};
 ///
 /// let path = builtin()
-///     .path(PHASE, ACTIVE, &[("project", "p"), ("roadmap", "r"), ("stem", "phase-1-a")])
+///     .path(REVIEW, ACTIVE, &[("project", "p"), ("review", "2026-07-01-1430-a1b2")])
 ///     .unwrap();
-/// assert_eq!(path.as_str(), "projects/p/roadmaps/r/phase-1-a.md");
-/// assert_eq!(builtin().classify(path.as_str()).unwrap().label(), "phase/r/phase-1-a");
+/// assert_eq!(path.as_str(), "projects/p/reviews/2026-07-01-1430-a1b2.md");
+/// assert_eq!(builtin().classify(path.as_str()).unwrap().label(), "review/2026-07-01-1430-a1b2");
 /// ```
 #[must_use]
 pub fn builtin() -> &'static KindRegistry {
     &BUILTIN
 }
 
-/// Roadmaps and phases written straight through their kinds' typed view,
-/// for tests whose subject is not a roadmap or phase operation (the same
-/// helpers `rdm_extkit::test_support::seed` offers other crates).
-#[cfg(test)]
-pub(crate) mod roadmap_seed_support {
-    use crate::document::{Document, UnknownKeys};
-    use crate::error::Result;
-    use crate::model::{Difficulty, ModelTier, Phase, PhaseStatus, Priority, Roadmap};
-    use crate::store::Store;
-
-    /// A roadmap [`seed_roadmap`] writes; every optional field defaults to
-    /// none and `body` to empty.
-    #[derive(Debug, Clone, Default)]
-    pub(crate) struct SeedRoadmap<'a> {
-        /// Project the roadmap belongs to.
-        pub(crate) project: &'a str,
-        /// Slug (directory name) of the roadmap.
-        pub(crate) slug: &'a str,
-        /// Human-readable title.
-        pub(crate) title: &'a str,
-        /// Markdown body; `None` is empty.
-        pub(crate) body: Option<&'a str>,
-        /// Priority level.
-        pub(crate) priority: Option<Priority>,
-        /// Tags, normalized on write.
-        pub(crate) tags: Option<Vec<String>>,
-    }
-
-    /// Writes `req` as a roadmap with no phases and no dependencies.
-    ///
-    /// # Errors
-    ///
-    /// The write's error.
-    pub(crate) fn seed_roadmap(
-        store: &mut impl Store,
-        req: SeedRoadmap<'_>,
-    ) -> Result<Document<Roadmap>> {
-        let doc = Document {
-            frontmatter: Roadmap {
-                project: req.project.to_string(),
-                roadmap: req.slug.to_string(),
-                title: req.title.to_string(),
-                phases: Vec::new(),
-                dependencies: None,
-                priority: req.priority,
-                tags: crate::tags::normalize_optional_tags(req.tags),
-            },
-            body: req.body.unwrap_or_default().to_string(),
-            unknown: UnknownKeys::default(),
-        };
-        crate::io::write_roadmap(store, req.project, req.slug, &doc)?;
-        Ok(doc)
-    }
-
-    /// A phase [`seed_phase`] writes, `not-started`; every optional field
-    /// defaults to none and `body` to empty.
-    #[derive(Debug, Clone, Default)]
-    pub(crate) struct SeedPhase<'a> {
-        /// Project the phase's roadmap belongs to.
-        pub(crate) project: &'a str,
-        /// Roadmap the phase belongs to.
-        pub(crate) roadmap: &'a str,
-        /// Slug suffix of the phase's stem (`phase-<number>-<slug>`).
-        pub(crate) slug: &'a str,
-        /// Human-readable title.
-        pub(crate) title: &'a str,
-        /// The phase number; `None` is one past the roadmap's last phase.
-        pub(crate) number: Option<u32>,
-        /// Markdown body; `None` is empty.
-        pub(crate) body: Option<&'a str>,
-        /// Tags, normalized on write.
-        pub(crate) tags: Option<Vec<String>>,
-        /// Difficulty estimate.
-        pub(crate) difficulty: Option<Difficulty>,
-        /// Model-tier estimate.
-        pub(crate) model: Option<ModelTier>,
-    }
-
-    /// Writes `req` as a phase, and appends its stem to its roadmap's phase
-    /// list.
-    ///
-    /// # Errors
-    ///
-    /// [`crate::error::Error::RoadmapNotFound`] if the roadmap does not exist, or the
-    /// write's error.
-    pub(crate) fn seed_phase(
-        store: &mut impl Store,
-        req: SeedPhase<'_>,
-    ) -> Result<Document<Phase>> {
-        seed_phase_as(store, req, |number, slug| format!("phase-{number}-{slug}"))
-    }
-
-    /// Writes `req` as a phase under the stem `stem` makes of its number
-    /// and slug.
-    fn seed_phase_as(
-        store: &mut impl Store,
-        req: SeedPhase<'_>,
-        stem: impl FnOnce(u32, &str) -> String,
-    ) -> Result<Document<Phase>> {
-        let mut roadmap = crate::io::load_roadmap(store, req.project, req.roadmap)?;
-        let number = match req.number {
-            Some(number) => number,
-            None => crate::io::list_phases(store, req.project, req.roadmap)?
-                .last()
-                .map_or(1, |(_, doc)| doc.frontmatter.phase + 1),
-        };
-        let stem = stem(number, req.slug);
-        let doc = Document {
-            frontmatter: Phase {
-                phase: number,
-                title: req.title.to_string(),
-                status: PhaseStatus::NotStarted,
-                tags: crate::tags::normalize_optional_tags(req.tags),
-                completed: None,
-                commit: None,
-                review_sha: None,
-                review_branch: None,
-                started_head: None,
-                difficulty: req.difficulty,
-                model: req.model,
-                blocked_reason: None,
-                gate_override: None,
-            },
-            body: req.body.unwrap_or_default().to_string(),
-            unknown: UnknownKeys::default(),
-        };
-        crate::io::write_phase(store, req.project, req.roadmap, &stem, &doc)?;
-        roadmap.frontmatter.phases.push(stem);
-        crate::io::write_roadmap(store, req.project, req.roadmap, &roadmap)?;
-        Ok(doc)
-    }
-
-    /// Rewrites phase `stem` of `roadmap` with `edit` applied to it.
-    ///
-    /// # Errors
-    ///
-    /// [`crate::error::Error::PhaseNotFound`] if the phase does not exist, or the write's
-    /// error.
-    pub(crate) fn edit_phase(
-        store: &mut impl Store,
-        project: &str,
-        roadmap: &str,
-        stem: &str,
-        edit: impl FnOnce(&mut Document<Phase>),
-    ) -> Result<Document<Phase>> {
-        let mut doc = crate::io::load_phase(store, project, roadmap, stem)?;
-        edit(&mut doc);
-        crate::io::write_phase(store, project, roadmap, stem, &doc)?;
-        Ok(doc)
-    }
-}
-
-/// A store holding a document of every kind rdm writes, for tests that walk
-/// every stored document.
+/// A store holding a document of every kind core declares, for tests that
+/// walk every stored document.
 #[cfg(test)]
 pub(crate) mod every_kind_support {
     use chrono::{TimeZone, Utc};
 
-    use super::roadmap_seed_support::{
-        SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap,
-    };
     use crate::document::Document;
     use crate::model::{ReviewTarget, Verdict};
     use crate::store::MemoryStore;
-
-    use super::builtin;
 
     /// The minted ids of the documents [`store_with_every_kind`] writes.
     pub(crate) struct Ids {
@@ -445,46 +164,14 @@ pub(crate) mod every_kind_support {
         pub(crate) review: String,
     }
 
-    /// A store holding project `p`; roadmap `live` with phase
-    /// `phase-1-first`; roadmap `old`, with the same phase, archived; and a
-    /// submitted review with a comment on task `fix-it`, which is not stored
-    /// (the tasks and plans extensions declare the task and plan kinds).
+    /// A store holding project `p` and a submitted review with a comment on
+    /// task `fix-it`, which is not stored (the tasks, plans and roadmaps
+    /// extensions declare the task, plan, roadmap and phase kinds).
     pub(crate) fn store_with_every_kind() -> (MemoryStore, Ids) {
         use crate::ops::project;
 
         let mut store = MemoryStore::new();
         project::create_project(&mut store, "p", "P").unwrap();
-        for slug in ["live", "old"] {
-            seed_roadmap(
-                &mut store,
-                SeedRoadmap {
-                    project: "p",
-                    slug,
-                    title: "A roadmap",
-                    body: Some("Summary.\n"),
-                    tags: Some(vec!["x".to_string()]),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-            seed_phase(
-                &mut store,
-                SeedPhase {
-                    project: "p",
-                    roadmap: slug,
-                    slug: "first",
-                    title: "First",
-                    number: Some(1),
-                    body: Some("## Context\n\nDetails.\n"),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        }
-        edit_phase(&mut store, "p", "live", "phase-1-first", |doc| {
-            doc.frontmatter.blocked_reason = Some("waiting on\nanother team\n".to_string());
-        })
-        .unwrap();
         // A review is written as its kind's typed view: the review
         // operations live in the reviews extension, outside this crate.
         let review_id = "2026-09-24-1529-c3d4".to_string();
@@ -522,14 +209,6 @@ pub(crate) mod every_kind_support {
             unknown: crate::document::UnknownKeys::default(),
         };
         crate::io::write_review(&mut store, "p", &review_id, &review).unwrap();
-        for doc in [
-            crate::kind::DocRef::new(super::PHASE, "old/phase-1-first"),
-            crate::kind::DocRef::new(super::ROADMAP, "old"),
-        ] {
-            crate::kernel::relocate::relocate(builtin(), &mut store, "p", &doc, super::ARCHIVE)
-                .unwrap();
-        }
-
         (store, Ids { review: review_id })
     }
 }
@@ -592,17 +271,10 @@ mod doc_round_trip {
             assert_eq!(round_trip(&content), content, "{}", path.as_str());
             kinds.insert(kind_of(path.as_str()));
         }
-        let expected: BTreeSet<String> = [
-            "project",
-            "roadmap",
-            "phase",
-            "review",
-            "archived roadmap",
-            "archived phase",
-        ]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
+        let expected: BTreeSet<String> = ["project", "review"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
         assert_eq!(kinds, expected);
     }
 
@@ -678,15 +350,10 @@ mod tests {
     #[test]
     fn every_builtin_name_constant_is_registered() {
         let names: Vec<&str> = builtin().kinds().map(|kind| kind.name()).collect();
-        assert_eq!(names, [ROADMAP, PHASE, REVIEW]);
+        assert_eq!(names, [REVIEW]);
         for kind in builtin().kinds() {
             let layouts: Vec<&str> = kind.layouts().iter().map(|l| l.name).collect();
-            let expected: &[&str] = if matches!(kind.name(), ROADMAP | PHASE) {
-                &[ACTIVE, ARCHIVE]
-            } else {
-                &[ACTIVE]
-            };
-            assert_eq!(layouts, expected, "{}", kind.name());
+            assert_eq!(layouts, [ACTIVE], "{}", kind.name());
         }
     }
 
@@ -751,12 +418,6 @@ mod tests {
                 .map(|found| found.at.label())
                 .collect()
         };
-        let live = [("project", "p"), ("roadmap", "live")];
-        let old = [("project", "p"), ("roadmap", "old")];
-        assert_eq!(labels(ROADMAP, ACTIVE, &p), ["roadmap/live"]);
-        assert_eq!(labels(ROADMAP, ARCHIVE, &p), ["roadmap/old"]);
-        assert_eq!(labels(PHASE, ACTIVE, &live), ["phase/live/phase-1-first"]);
-        assert_eq!(labels(PHASE, ARCHIVE, &old), ["phase/old/phase-1-first"]);
         assert_eq!(
             labels(REVIEW, ACTIVE, &p),
             [format!("review/{}", ids_written.review)]
@@ -777,28 +438,7 @@ mod tests {
             .collect();
         assert_eq!(enumerated, written);
 
-        // The typed lists return the same documents.
-        let roadmaps = |docs: Vec<crate::document::Document<crate::model::Roadmap>>| {
-            docs.into_iter()
-                .map(|doc| doc.frontmatter.roadmap)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            roadmaps(crate::io::list_roadmaps(&store, "p").unwrap()),
-            ["live"]
-        );
-        assert_eq!(
-            roadmaps(crate::io::list_archived_roadmaps(&store, "p").unwrap()),
-            ["old"]
-        );
-        assert_eq!(
-            ids(crate::io::list_phases(&store, "p", "live").unwrap()),
-            ["phase-1-first"]
-        );
-        assert_eq!(
-            ids(crate::io::list_archived_phases(&store, "p", "old").unwrap()),
-            ["phase-1-first"]
-        );
+        // The typed list returns the same documents.
         assert_eq!(
             ids(crate::io::list_reviews(&store, "p").unwrap()),
             [ids_written.review]
@@ -826,7 +466,7 @@ mod tests {
                 seen += 1;
             }
         }
-        assert!(seen >= 5, "{seen}");
+        assert!(seen >= 1, "{seen}");
     }
 
     #[test]
@@ -839,26 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn declared_reference_fields_expand_bare_entries() {
-        let roadmap = builtin().kind(ROADMAP).unwrap();
-        let r = [("roadmap", "auth")];
-        assert_eq!(
-            roadmap
-                .reference("phases")
-                .unwrap()
-                .relative_ref(&r, "phase-1-a")
-                .as_deref(),
-            Some("phase/auth/phase-1-a")
-        );
-        assert_eq!(roadmap.reference("phases").unwrap().rel, "contains");
-        assert_eq!(
-            roadmap
-                .reference("dependencies")
-                .unwrap()
-                .relative_ref(&r, "beta")
-                .as_deref(),
-            Some("roadmap/beta")
-        );
+    fn the_review_reference_field_expands_bare_entries() {
         let implements = builtin().kind(REVIEW).unwrap().reference("implements");
         assert_eq!(
             implements.unwrap().relative_ref(&[], "task/fix").as_deref(),
@@ -871,27 +492,6 @@ mod tests {
                 .reference("target")
                 .is_none()
         );
-    }
-
-    #[test]
-    fn the_phase_aliases_are_a_number_and_a_legacy_stem() {
-        for value in ["1", "+2", "0"] {
-            assert_eq!(
-                phase_stem_alias_form(value),
-                Some(crate::kind::AliasForm::U32 { field: "phase" }),
-                "{value}"
-            );
-        }
-        for value in ["phase-1-a", "phase-10-a-b"] {
-            assert_eq!(
-                phase_stem_alias_form(value),
-                Some(crate::kind::AliasForm::NumberedPrefix { prefix: "phase-" }),
-                "{value}"
-            );
-        }
-        for value in ["4294967296", "-1", "", "a", "phase-1-", "phase-x-a"] {
-            assert_eq!(phase_stem_alias_form(value), None, "{value}");
-        }
     }
 
     // --- Tags on every builtin kind ---
@@ -917,8 +517,6 @@ mod tests {
                 .unwrap()
         }
         match kind {
-            ROADMAP => through::<Roadmap>(text),
-            PHASE => through::<Phase>(text),
             REVIEW => through::<Review>(text),
             other => panic!("not a builtin kind: {other}"),
         }
@@ -971,86 +569,6 @@ mod tests {
     }
 
     #[test]
-    fn kernel_tags_read_as_the_typed_views_read_them() {
-        use crate::document::unknown_keys_support::CANONICAL;
-
-        for kind in [ROADMAP, PHASE] {
-            let canonical = CANONICAL
-                .iter()
-                .find(|(name, _)| *name == kind)
-                .map(|(_, content)| *content)
-                .unwrap();
-            let mut untagged = Doc::parse(canonical).unwrap();
-            tags::write(&mut untagged, None).unwrap();
-            let untagged = untagged.render().unwrap();
-            let close = untagged[3..].find("\n---\n").unwrap() + 4;
-            for spelling in [
-                "tags: [a, b]\n",
-                "tags:\n- a\n- b\n",
-                "tags:\n  - Bug\n  - bug\n  - Bug\n",
-                "tags: []\n",
-                "tags: ~\n",
-                "",
-                "base: &b [p, q]\ntags: *b\n",
-            ] {
-                let text = format!("{}{spelling}{}", &untagged[..close], &untagged[close..]);
-                let kernel = tags::read(&Doc::parse(&text).unwrap()).unwrap();
-                let typed = match kind {
-                    ROADMAP => Document::<Roadmap>::parse(&text).unwrap().frontmatter.tags,
-                    _ => Document::<Phase>::parse(&text).unwrap().frontmatter.tags,
-                };
-                assert_eq!(kernel, typed, "{kind} {spelling:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn kernel_tag_write_is_byte_identical_to_a_typed_write() {
-        use crate::ops::TagsUpdate;
-
-        let (mut store, _) = store_with_every_kind();
-        let raw = || strings(&[" k", "x", "k", ""]);
-        let set = |store: &mut MemoryStore, kind: &str, update: TagsUpdate| match kind {
-            ROADMAP => {
-                let mut doc = crate::io::load_roadmap(store, "p", "live").unwrap();
-                update.apply(&mut doc.frontmatter.tags);
-                crate::io::write_roadmap(store, "p", "live", &doc).unwrap();
-            }
-            _ => {
-                let mut doc = crate::io::load_phase(store, "p", "live", "phase-1-first").unwrap();
-                update.apply(&mut doc.frontmatter.tags);
-                crate::io::write_phase(store, "p", "live", "phase-1-first", &doc).unwrap();
-            }
-        };
-        for (kind, path) in [
-            (ROADMAP, "projects/p/roadmaps/live/roadmap.md"),
-            (PHASE, "projects/p/roadmaps/live/phase-1-first.md"),
-        ] {
-            let path = RelPath::new(path).unwrap();
-            // Over a document carrying tags, the entry is rewritten in place:
-            // byte for byte what the typed write gives.
-            set(&mut store, kind, TagsUpdate::Set(strings(&["old"])));
-            let mut kernel = Doc::parse(&store.read(&path).unwrap()).unwrap();
-            tags::write(&mut kernel, Some(raw())).unwrap();
-            set(&mut store, kind, TagsUpdate::Set(raw()));
-            let typed = store.read(&path).unwrap();
-            assert_eq!(kernel.render().unwrap(), typed, "{kind}");
-
-            // Over one without, the entry is appended after the last; read
-            // back and rewritten through the typed view, it is the same
-            // document (key order carries no meaning).
-            set(&mut store, kind, TagsUpdate::Clear);
-            let mut kernel = Doc::parse(&store.read(&path).unwrap()).unwrap();
-            tags::write(&mut kernel, Some(raw())).unwrap();
-            assert_eq!(
-                typed_round_trip(kind, &kernel.render().unwrap()),
-                typed,
-                "{kind}"
-            );
-        }
-    }
-
-    #[test]
     fn list_filters_every_builtin_kind_by_tags() {
         let (mut store, ids) = store_with_every_kind();
         let required = strings(&["k"]);
@@ -1066,14 +584,7 @@ mod tests {
             .into_iter()
             .map(|tagged| tagged.doc.label())
             .collect();
-        assert_eq!(
-            listed,
-            [
-                "roadmap/live".to_string(),
-                "phase/live/phase-1-first".to_string(),
-                format!("review/{}", ids.review),
-            ]
-        );
+        assert_eq!(listed, [format!("review/{}", ids.review)]);
         assert!(
             tags::list(builtin(), &store, "p", &[REVIEW], &strings(&["k", "nope"]))
                 .unwrap()

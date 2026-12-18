@@ -17,8 +17,9 @@ use std::path::Path;
 use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{PhaseStatus, Priority, Review, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{Priority, Review, ReviewState, ReviewTarget, Verdict};
 use rdm_ext_plans::model::{Plan, PlanStatus};
+use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_ext_tasks::model::TaskStatus;
 use rdm_store_fs::FsStore;
 use reqwest::Client;
@@ -272,7 +273,7 @@ async fn phase_patch_to_reviewed_walks_the_gate_ladder() {
     assert_eq!(body["status"], "reviewed");
 
     let store = store_at(dir.path());
-    let doc = rdm_core::io::load_phase(&store, PROJECT, ROADMAP, STEM).unwrap();
+    let doc = rdm_ext_roadmaps::io::load_phase(&store, PROJECT, ROADMAP, STEM).unwrap();
     assert_eq!(doc.frontmatter.status, PhaseStatus::Reviewed);
 }
 

@@ -3,9 +3,9 @@ status: 0
 --- stdout
 Would rewrite 5 document(s):
   projects/other/roadmaps/solo/roadmap.md (phases)
+  projects/test/reviews/2026-03-03-1000-aaaa.md (implements)
   projects/test/roadmaps/alpha/roadmap.md (phases, dependencies)
   projects/test/archive/roadmaps/old/roadmap.md (phases, dependencies)
-  projects/test/reviews/2026-03-03-1000-aaaa.md (implements)
   projects/test/plans/plan-a.md (implements, supersedes)
 Would raise min_rdm_version in rdm.toml to 0.24.2
 Would leave 4 bare reference(s) as written:

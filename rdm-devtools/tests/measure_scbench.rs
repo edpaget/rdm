@@ -1756,7 +1756,7 @@ impl PlanRepo {
     }
 
     /// Creates phase `n` (`phase-<n>-checkpoint-<n>`) at `status`.
-    fn add(&mut self, n: u32, status: rdm_core::model::PhaseStatus, reason: Option<&str>) {
+    fn add(&mut self, n: u32, status: rdm_ext_roadmaps::model::PhaseStatus, reason: Option<&str>) {
         let (slug, title) = (format!("checkpoint-{n}"), format!("Checkpoint {n}"));
         rdm_extkit::test_support::seed::seed_phase(
             &mut self.store,
@@ -1774,7 +1774,7 @@ impl PlanRepo {
     }
 
     /// Moves phase `n` to `status`, recording `reason` when given.
-    fn set(&mut self, n: u32, status: rdm_core::model::PhaseStatus, reason: Option<&str>) {
+    fn set(&mut self, n: u32, status: rdm_ext_roadmaps::model::PhaseStatus, reason: Option<&str>) {
         use rdm_core::store::Store;
         use rdm_extkit::test_support::seed::{edit_phase, set_phase_status};
         let stem = format!("phase-{n}-checkpoint-{n}");
@@ -1919,7 +1919,7 @@ fn full_lane_spec() -> Spec {
 
 /// The run of `full_lane_run_copies_plan_repos_next_to_output`'s fixture.
 fn copy_out_run() -> Bench {
-    use rdm_core::model::PhaseStatus::{Done, InProgress};
+    use rdm_ext_roadmaps::model::PhaseStatus::{Done, InProgress};
     let b = Bench::new(&full_lane_spec());
     let home = b.home();
     let tars = b.root.join("tars");
@@ -2058,7 +2058,7 @@ fn stock_arm_has_no_lane_record() {
 
 #[test]
 fn full_lane_classifies_each_checkpoint() {
-    use rdm_core::model::PhaseStatus::{Blocked, Done, InProgress, Reviewed};
+    use rdm_ext_roadmaps::model::PhaseStatus::{Blocked, Done, InProgress, Reviewed};
     let b = Bench::new(&full_lane_spec());
     let home = b.home();
     let tars = b.root.join("tars");
@@ -2203,7 +2203,7 @@ fn failed_extraction_stops_before_eval() {
 
 #[test]
 fn unreadable_plan_repo_keeps_previous_phases() {
-    use rdm_core::model::PhaseStatus::Done;
+    use rdm_ext_roadmaps::model::PhaseStatus::Done;
     let b = Bench::new(&full_lane_spec());
     let home = b.home();
     let tars = b.root.join("tars");
@@ -2308,7 +2308,7 @@ fn missing_manifest_prompt_fails_before_any_spawn() {
 
 #[test]
 fn rdm_arm_collects_plan_repos_per_seed() {
-    use rdm_core::model::PhaseStatus::{Blocked, Done};
+    use rdm_ext_roadmaps::model::PhaseStatus::{Blocked, Done};
     let b = Bench::new(&full_lane_spec());
     let home = b.home();
     let tars = b.root.join("tars");
@@ -3011,7 +3011,7 @@ fn scrub_runs_after_failing_build_agent() {
 
 #[test]
 fn scrub_masks_plan_repo_tar_and_lane_still_extracts() {
-    use rdm_core::model::PhaseStatus::Done;
+    use rdm_ext_roadmaps::model::PhaseStatus::Done;
     let b = Bench::new(&full_lane_spec());
     let tars = b.root.join("tars");
     let mut mv = PlanRepo::new(&b.home(), &b.root.join("fixture/mvvault"));
@@ -3620,7 +3620,7 @@ fn sigterm_during_eval_tears_down_the_eval_scratch() {
 
 #[test]
 fn sigterm_during_lane_collection_reports_the_interrupt_not_the_tar_failure() {
-    use rdm_core::model::PhaseStatus::Done;
+    use rdm_ext_roadmaps::model::PhaseStatus::Done;
     let b = Bench::new(&full_lane_spec());
     let tars = b.root.join("tars");
     let mut mv = PlanRepo::new(&b.home(), &b.root.join("fixture/mvvault"));
@@ -3886,7 +3886,7 @@ fn one_failed_rm_does_not_hide_the_other_removals() {
 /// manifest's subset is mvvault (3) and xjq (2); nothing is placed for
 /// mvvault.
 fn xjq_only_bench() -> Bench {
-    use rdm_core::model::PhaseStatus::Done;
+    use rdm_ext_roadmaps::model::PhaseStatus::Done;
     let b = Bench::new(&full_lane_spec());
     let tars = b.root.join("tars");
     let mut xjq = PlanRepo::new(&b.home(), &b.root.join("fixture/xjq"));
@@ -4258,7 +4258,7 @@ dispatch.models = "fable"
 
 #[test]
 fn a_variant_run_records_its_overrides_and_each_checkpoints_resolved_rdm_config() {
-    use rdm_core::model::PhaseStatus::Done;
+    use rdm_ext_roadmaps::model::PhaseStatus::Done;
     let b = Bench::new(&Spec {
         extra_arms: r#"
 [[arm]]

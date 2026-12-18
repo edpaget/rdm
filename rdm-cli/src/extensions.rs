@@ -35,6 +35,8 @@ use rdm_host::{
 /// `worktrees` under `ext-worktrees`.
 fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin());
+    #[cfg(feature = "ext-roadmaps")]
+    let builder = builder.extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()));
     #[cfg(feature = "ext-tasks")]
     let builder = builder.extension(Box::new(rdm_ext_tasks::TasksExtension::new()));
     #[cfg(feature = "ext-projects")]
@@ -49,8 +51,6 @@ fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = builder.extension(Box::new(rdm_ext_runs::RunsExtension::new()));
     #[cfg(feature = "ext-links")]
     let builder = builder.extension(Box::new(rdm_ext_links::LinksExtension::new()));
-    #[cfg(feature = "ext-roadmaps")]
-    let builder = builder.extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()));
     #[cfg(feature = "ext-reviews")]
     let builder = builder.extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()));
     #[cfg(feature = "ext-agent-config")]

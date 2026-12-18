@@ -4,9 +4,10 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::error::{Error, Result};
+use crate::model::{Phase, PhaseStatus, Roadmap};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
-use rdm_core::model::{ParseError, Phase, PhaseStatus, Priority, Roadmap};
+use rdm_core::model::{ParseError, Priority};
 use rdm_core::ops::update::{BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate};
 use rdm_core::store::{DirEntryKind, RelPath, Store};
 use rdm_core::vocabulary::{ACTIVE, ARCHIVE, PHASE, ROADMAP, is_reserved_roadmap_slug};
@@ -118,12 +119,12 @@ pub fn last_modified(
     phases: &[(String, Document<Phase>)],
 ) -> Option<std::time::SystemTime> {
     let mut latest = store
-        .modified(&rdm_core::paths::roadmap_path(project, roadmap))
+        .modified(&crate::kind::roadmap_path(project, roadmap))
         .ok()
         .flatten();
     for (stem, _) in phases {
         if let Some(modified) = store
-            .modified(&rdm_core::paths::phase_path(project, roadmap, stem))
+            .modified(&crate::kind::phase_path(project, roadmap, stem))
             .ok()
             .flatten()
         {
@@ -176,7 +177,7 @@ pub struct CreateRoadmap<'a> {
 /// Writing the roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<Document<Roadmap>> {
     let CreateRoadmap {
         project,
@@ -193,7 +194,7 @@ pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<
     if is_reserved_roadmap_slug(slug) {
         return Err(Error::ReservedRoadmapSlug(slug.to_string()));
     }
-    let roadmap_file = rdm_core::paths::roadmap_path(project, slug);
+    let roadmap_file = crate::kind::roadmap_path(project, slug);
     if store.exists(&roadmap_file) {
         return Err(CoreError::DuplicateSlug(slug.to_string()).into());
     }
@@ -211,7 +212,7 @@ pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<
         body: body.unwrap_or_default().to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_roadmap(store, project, slug, &doc)?;
+    crate::io::write_roadmap(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -224,7 +225,7 @@ pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::RoadmapNotFound`] if the roadmap doesn't exist,
+/// Returns [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
 /// [`CoreError::EmptyTitle`] if `title` is [`TitleUpdate::Set`] with an empty or
 /// whitespace-only value,
 /// [`CoreError::BodyClobberRefused`] if `body` is [`BodyUpdate::Set("")`](BodyUpdate::Set)
@@ -236,7 +237,7 @@ pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<
 /// Writing the roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn update_roadmap(
     store: &mut impl Store,
     project: &str,
@@ -246,17 +247,17 @@ pub fn update_roadmap(
     tags: TagsUpdate,
     title: TitleUpdate,
 ) -> Result<Document<Roadmap>> {
-    let path = rdm_core::paths::roadmap_path(project, slug);
+    let path = crate::kind::roadmap_path(project, slug);
     if !store.exists(&path) {
-        return Err(CoreError::RoadmapNotFound(slug.to_string()).into());
+        return Err(Error::RoadmapNotFound(slug.to_string()));
     }
 
-    let mut doc = rdm_core::io::load_roadmap(store, project, slug)?;
+    let mut doc = crate::io::load_roadmap(store, project, slug)?;
     title.apply(&mut doc.frontmatter.title)?;
     body.apply(&mut doc.body)?;
     priority.apply(&mut doc.frontmatter.priority);
     tags.apply(&mut doc.frontmatter.tags);
-    rdm_core::io::write_roadmap(store, project, slug, &doc)?;
+    crate::io::write_roadmap(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -289,7 +290,7 @@ pub fn roadmap_matches(roadmap: &Roadmap, filter: &RoadmapFilter) -> bool {
 ///
 /// An owned convenience wrapper over [`roadmap_matches`] for callers that
 /// hold the `Vec<Document<Roadmap>>` produced by [`list_roadmaps`] or
-/// [`rdm_core::io::list_archived_roadmaps`].
+/// [`crate::io::list_archived_roadmaps`].
 #[must_use]
 pub fn filter_roadmaps(
     roadmaps: Vec<Document<Roadmap>>,
@@ -319,7 +320,7 @@ pub fn list_roadmaps(
     sort: Option<RoadmapSort>,
     priority_filter: Option<Priority>,
 ) -> Result<Vec<Document<Roadmap>>> {
-    let mut roadmaps: Vec<Document<Roadmap>> = rdm_core::io::list_roadmaps(store, project)?
+    let mut roadmaps: Vec<Document<Roadmap>> = crate::io::list_roadmaps(store, project)?
         .into_iter()
         .filter(|doc| priority_filter.is_none() || doc.frontmatter.priority == priority_filter)
         .collect();
@@ -346,7 +347,7 @@ pub fn list_roadmaps(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::RoadmapNotFound`] if either roadmap doesn't exist,
+/// Returns [`Error::RoadmapNotFound`] if either roadmap doesn't exist,
 /// [`Error::CyclicDependency`] if adding the dependency would create a cycle,
 /// [`CoreError::Io`] if reading or writing fails, or
 /// [`CoreError::FrontmatterParse`] if frontmatter is invalid.
@@ -354,7 +355,7 @@ pub fn list_roadmaps(
 /// Writing the roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn add_dependency(
     store: &mut impl Store,
     project: &str,
@@ -362,8 +363,8 @@ pub fn add_dependency(
     depends_on: &str,
 ) -> Result<Document<Roadmap>> {
     // Verify both roadmaps exist
-    let mut doc = rdm_core::io::load_roadmap(store, project, slug)?;
-    let _target = rdm_core::io::load_roadmap(store, project, depends_on)?;
+    let mut doc = crate::io::load_roadmap(store, project, slug)?;
+    let _target = crate::io::load_roadmap(store, project, depends_on)?;
 
     // Check for self-dependency
     if slug == depends_on {
@@ -399,7 +400,7 @@ pub fn add_dependency(
     }
 
     deps.push(depends_on.to_string());
-    rdm_core::io::write_roadmap(store, project, slug, &doc)?;
+    crate::io::write_roadmap(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -410,21 +411,21 @@ pub fn add_dependency(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::RoadmapNotFound`] if the roadmap doesn't exist,
+/// Returns [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
 /// [`CoreError::Io`] if reading or writing fails, or
 /// [`CoreError::FrontmatterParse`] if frontmatter is invalid.
 ///
 /// Writing the roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn remove_dependency(
     store: &mut impl Store,
     project: &str,
     slug: &str,
     depends_on: &str,
 ) -> Result<Document<Roadmap>> {
-    let mut doc = rdm_core::io::load_roadmap(store, project, slug)?;
+    let mut doc = crate::io::load_roadmap(store, project, slug)?;
 
     if let Some(ref mut deps) = doc.frontmatter.dependencies {
         deps.retain(|d| d != depends_on);
@@ -433,7 +434,7 @@ pub fn remove_dependency(
         }
     }
 
-    rdm_core::io::write_roadmap(store, project, slug, &doc)?;
+    crate::io::write_roadmap(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -467,18 +468,18 @@ pub fn dependency_graph(store: &impl Store, project: &str) -> Result<Vec<(String
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::RoadmapNotFound`] if the roadmap doesn't exist,
+/// Returns [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
 /// [`CoreError::Io`] if file removal or writes fail, or
 /// frontmatter errors if any roadmap file is malformed.
 ///
 /// Rewriting a dependent roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn delete_roadmap(store: &mut impl Store, project: &str, slug: &str) -> Result<()> {
-    let roadmap_file = rdm_core::paths::roadmap_path(project, slug);
+    let roadmap_file = crate::kind::roadmap_path(project, slug);
     if !store.exists(&roadmap_file) {
-        return Err(CoreError::RoadmapNotFound(slug.to_string()).into());
+        return Err(Error::RoadmapNotFound(slug.to_string()));
     }
 
     // Remove this slug from dependency lists of all other roadmaps
@@ -495,7 +496,7 @@ pub fn delete_roadmap(store: &mut impl Store, project: &str, slug: &str) -> Resu
     }
 
     // Remove all files in the roadmap directory
-    let dir = rdm_core::paths::roadmap_dir(project, slug);
+    let dir = crate::kind::roadmap_dir(project, slug);
     delete_tree(store, &dir)?;
     Ok(())
 }
@@ -508,7 +509,7 @@ pub fn delete_roadmap(store: &mut impl Store, project: &str, slug: &str) -> Resu
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::RoadmapNotFound`] if the roadmap doesn't exist,
+/// Returns [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
 /// [`Error::RoadmapHasIncompletePhases`] if any phase is not in a
 /// terminal state and `force` is false, or [`CoreError::Io`] on file I/O
 /// failures.
@@ -516,7 +517,7 @@ pub fn delete_roadmap(store: &mut impl Store, project: &str, slug: &str) -> Resu
 /// Rewriting a dependent roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn archive_roadmap(
     kinds: &rdm_core::kind::KindRegistry,
     store: &mut impl Store,
@@ -524,13 +525,13 @@ pub fn archive_roadmap(
     slug: &str,
     force: bool,
 ) -> Result<()> {
-    let roadmap_file = rdm_core::paths::roadmap_path(project, slug);
+    let roadmap_file = crate::kind::roadmap_path(project, slug);
     if !store.exists(&roadmap_file) {
-        return Err(CoreError::RoadmapNotFound(slug.to_string()).into());
+        return Err(Error::RoadmapNotFound(slug.to_string()));
     }
 
     if !force {
-        let phases = rdm_core::io::list_phases(store, project, slug)?;
+        let phases = crate::io::list_phases(store, project, slug)?;
         let all_terminal = phases
             .iter()
             .all(|(_, doc)| doc.frontmatter.status.is_terminal());
@@ -561,7 +562,7 @@ pub fn archive_roadmap(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::RoadmapNotFound`] if the archived roadmap doesn't exist,
+/// Returns [`Error::RoadmapNotFound`] if the archived roadmap doesn't exist,
 /// [`CoreError::DuplicateSlug`] if an active roadmap with the same slug exists,
 /// or [`CoreError::Io`] on file I/O failures.
 pub fn unarchive_roadmap(
@@ -570,12 +571,12 @@ pub fn unarchive_roadmap(
     project: &str,
     slug: &str,
 ) -> Result<()> {
-    let archived_file = rdm_core::paths::archived_roadmap_path(project, slug);
+    let archived_file = crate::kind::archived_roadmap_path(project, slug);
     if !store.exists(&archived_file) {
-        return Err(CoreError::RoadmapNotFound(slug.to_string()).into());
+        return Err(Error::RoadmapNotFound(slug.to_string()));
     }
 
-    let active_file = rdm_core::paths::roadmap_path(project, slug);
+    let active_file = crate::kind::roadmap_path(project, slug);
     if store.exists(&active_file) {
         return Err(CoreError::DuplicateSlug(slug.to_string()).into());
     }
@@ -637,18 +638,18 @@ fn move_roadmap(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::RoadmapNotFound`] if the source roadmap doesn't exist,
+/// Returns [`Error::RoadmapNotFound`] if the source roadmap doesn't exist,
 /// [`CoreError::DuplicateSlug`] if the target roadmap already exists (so the
 /// target is always a new roadmap, and no extracted phase can land on an
 /// existing file), [`Error::InvalidPhaseSelection`] if any phase stem is not
 /// in the source roadmap or if all phases would be extracted (leaving the
-/// source empty), [`CoreError::PhaseNotFound`] or a frontmatter error if a
+/// source empty), [`Error::PhaseNotFound`] or a frontmatter error if a
 /// listed phase cannot be loaded, or [`CoreError::Io`] on file I/O failures.
 ///
 /// Writing the roadmaps also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 #[allow(clippy::too_many_arguments)]
 pub fn split_roadmap(
     store: &mut impl Store,
@@ -660,10 +661,10 @@ pub fn split_roadmap(
     depends_on: Option<&str>,
 ) -> Result<Document<Roadmap>> {
     // Validate source exists
-    let source_doc = rdm_core::io::load_roadmap(store, project, source_slug)?;
+    let source_doc = crate::io::load_roadmap(store, project, source_slug)?;
 
     // Validate target doesn't exist
-    let target_roadmap_path = rdm_core::paths::roadmap_path(project, target_slug);
+    let target_roadmap_path = crate::kind::roadmap_path(project, target_slug);
     if store.exists(&target_roadmap_path) {
         return Err(CoreError::DuplicateSlug(target_slug.to_string()).into());
     }
@@ -713,7 +714,7 @@ pub fn split_roadmap(
     // Update source roadmap phases list
     let mut updated_source = source_doc;
     updated_source.frontmatter.phases = remaining;
-    rdm_core::io::write_roadmap(store, project, source_slug, &updated_source)?;
+    crate::io::write_roadmap(store, project, source_slug, &updated_source)?;
 
     // Create target roadmap
     let target_doc = Document {
@@ -729,7 +730,7 @@ pub fn split_roadmap(
         body: String::new(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_roadmap(store, project, target_slug, &target_doc)?;
+    crate::io::write_roadmap(store, project, target_slug, &target_doc)?;
 
     // Add dependency if requested
     if let Some(dep_slug) = depends_on {
@@ -737,7 +738,7 @@ pub fn split_roadmap(
     }
 
     // Reload to return the final state
-    Ok(rdm_core::io::load_roadmap(store, project, target_slug)?)
+    crate::io::load_roadmap(store, project, target_slug)
 }
 
 // -- Private helpers --
@@ -760,15 +761,15 @@ fn renumber_group(
 ) -> Result<()> {
     for (i, stem) in stems.iter().enumerate() {
         let number = u32::try_from(i + 1).expect("a roadmap holds fewer than u32::MAX phases");
-        let mut doc = rdm_core::io::load_phase(store, project, src_slug, stem)?;
+        let mut doc = crate::io::load_phase(store, project, src_slug, stem)?;
         let moving = src_slug != dst_slug;
         if !moving && doc.frontmatter.phase == number {
             continue;
         }
         doc.frontmatter.phase = number;
-        rdm_core::io::write_phase(store, project, dst_slug, stem, &doc)?;
+        crate::io::write_phase(store, project, dst_slug, stem, &doc)?;
         if moving {
-            store.delete(&rdm_core::paths::phase_path(project, src_slug, stem))?;
+            store.delete(&crate::kind::phase_path(project, src_slug, stem))?;
         }
     }
     Ok(())
@@ -863,9 +864,9 @@ pub struct ListWithPhasesError {
 /// # Errors
 ///
 /// A [`ListWithPhasesError`] carrying the error of
-/// [`list_roadmaps`]/[`rdm_core::io::list_archived_roadmaps`] (no
+/// [`list_roadmaps`]/[`crate::io::list_archived_roadmaps`] (no
 /// `roadmap`), or of
-/// [`rdm_core::io::list_phases`]/[`rdm_core::io::list_archived_phases`] for
+/// [`crate::io::list_phases`]/[`crate::io::list_archived_phases`] for
 /// the named roadmap.
 pub fn roadmaps_with_phases(
     store: &impl Store,
@@ -878,7 +879,7 @@ pub fn roadmaps_with_phases(
         error: Box::new(error),
     };
     let roadmaps = if query.archived {
-        rdm_core::io::list_archived_roadmaps(store, project).map_err(Error::from)
+        crate::io::list_archived_roadmaps(store, project)
     } else {
         list_roadmaps(store, project, query.sort, query.priority)
     }
@@ -893,11 +894,11 @@ pub fn roadmaps_with_phases(
     for roadmap_doc in roadmaps {
         let slug = roadmap_doc.frontmatter.roadmap.clone();
         let phases = if query.archived {
-            rdm_core::io::list_archived_phases(store, project, &slug)
+            crate::io::list_archived_phases(store, project, &slug)
         } else {
-            rdm_core::io::list_phases(store, project, &slug)
+            crate::io::list_phases(store, project, &slug)
         }
-        .map_err(|e| fail(Some(&slug), e.into()))?;
+        .map_err(|e| fail(Some(&slug), e))?;
         entries.push((roadmap_doc, phases));
     }
     Ok(entries)
@@ -909,8 +910,8 @@ pub fn roadmaps_with_phases(
 ///
 /// # Errors
 ///
-/// As [`rdm_core::io::load_roadmap`]/[`rdm_core::io::load_roadmap_at`] and
-/// [`rdm_core::io::list_phases`].
+/// As [`crate::io::load_roadmap`]/[`crate::io::load_roadmap_at`] and
+/// [`crate::io::list_phases`].
 pub fn roadmap_view(
     store: &impl rdm_core::store::VersionedStore,
     project: &str,
@@ -919,10 +920,10 @@ pub fn roadmap_view(
     no_body: bool,
 ) -> Result<crate::json::RoadmapJson> {
     let mut doc = match at {
-        Some(sha) => rdm_core::io::load_roadmap_at(store, project, slug, sha)?,
-        None => rdm_core::io::load_roadmap(store, project, slug)?,
+        Some(sha) => crate::io::load_roadmap_at(store, project, slug, sha)?,
+        None => crate::io::load_roadmap(store, project, slug)?,
     };
-    let phases = rdm_core::io::list_phases(store, project, slug)?;
+    let phases = crate::io::list_phases(store, project, slug)?;
     if no_body {
         doc.body = String::new();
     }
@@ -1176,7 +1177,7 @@ mod tests {
             },
         )
         .unwrap();
-        let path = rdm_core::paths::roadmap_path("acme", "r");
+        let path = crate::kind::roadmap_path("acme", "r");
         add_unknown_keys(&mut store, &path);
 
         update_roadmap(
@@ -1226,9 +1227,9 @@ mod tests {
             .unwrap();
         }
         for path in [
-            rdm_core::paths::roadmap_path("acme", "src-map"),
-            rdm_core::paths::phase_path("acme", "src-map", "b"),
-            rdm_core::paths::phase_path("acme", "src-map", "c"),
+            crate::kind::roadmap_path("acme", "src-map"),
+            crate::kind::phase_path("acme", "src-map", "b"),
+            crate::kind::phase_path("acme", "src-map", "c"),
         ] {
             add_unknown_keys(&mut store, &path);
         }
@@ -1246,15 +1247,13 @@ mod tests {
         )
         .unwrap();
 
-        let moved =
-            stored_frontmatter(&store, &rdm_core::paths::phase_path("acme", "dst-map", "b"));
+        let moved = stored_frontmatter(&store, &crate::kind::phase_path("acme", "dst-map", "b"));
         assert!(moved.starts_with("phase: 1\n"), "{moved}");
         assert!(moved.ends_with(BLOCK), "{moved}");
-        let stayed =
-            stored_frontmatter(&store, &rdm_core::paths::phase_path("acme", "src-map", "c"));
+        let stayed = stored_frontmatter(&store, &crate::kind::phase_path("acme", "src-map", "c"));
         assert!(stayed.starts_with("phase: 2\n"), "{stayed}");
         assert!(stayed.ends_with(BLOCK), "{stayed}");
-        let source = stored_frontmatter(&store, &rdm_core::paths::roadmap_path("acme", "src-map"));
+        let source = stored_frontmatter(&store, &crate::kind::roadmap_path("acme", "src-map"));
         assert!(source.contains("- rdm:phase/src-map/c\n"), "{source}");
         assert!(source.ends_with(BLOCK), "{source}");
     }

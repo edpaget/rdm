@@ -217,9 +217,10 @@ fn seed_code_annotations(store: &mut MemoryStore) {
         },
     )
     .unwrap();
-    let mut phase = rdm_core::io::load_phase(store, "demo", "auth", "phase-1-design").unwrap();
+    let mut phase =
+        rdm_ext_roadmaps::io::load_phase(store, "demo", "auth", "phase-1-design").unwrap();
     phase.frontmatter.commit = Some(H2.to_string());
-    rdm_core::io::write_phase(store, "demo", "auth", "phase-1-design", &phase).unwrap();
+    rdm_ext_roadmaps::io::write_phase(store, "demo", "auth", "phase-1-design", &phase).unwrap();
 }
 
 fn code_target(path: &str, rev: Option<&str>, lines: Option<(u32, Option<u32>)>) -> BacklinkTarget {
@@ -268,13 +269,13 @@ fn path_query_returns_range_and_file_comments_and_document_links() {
     let body = |e: &CodeAnnotation| matches!(e.reference, BacklinkRef::Body { .. });
     assert_eq!(
         entries.iter().map(body).collect::<Vec<_>>(),
-        [true, false, false, true]
+        [false, false, true, true]
     );
     assert_eq!(
-        entries[0],
+        entries[3],
         CodeAnnotation {
             document: phase_doc(),
-            reference: entries[0].reference.clone(),
+            reference: entries[3].reference.clone(),
             link: lib_link(Some(H2), None),
             level: TargetLevel::File,
             reason: None,
@@ -282,10 +283,10 @@ fn path_query_returns_range_and_file_comments_and_document_links() {
         }
     );
     assert_eq!(
-        entries[3],
+        entries[2],
         CodeAnnotation {
             document: floating_doc(),
-            reference: entries[3].reference.clone(),
+            reference: entries[2].reference.clone(),
             link: lib_link(None, Some((10, None))),
             level: TargetLevel::Range,
             reason: None,
@@ -293,7 +294,7 @@ fn path_query_returns_range_and_file_comments_and_document_links() {
         }
     );
     assert_eq!(
-        entries[1..3],
+        entries[0..2],
         [
             CodeAnnotation {
                 document: review_doc(REVIEW_H1, Some(1)),
@@ -497,15 +498,15 @@ fn line_narrowing() {
     assert_eq!(
         docs((4, Some(8))),
         vec![
-            phase_doc(),
             review_doc(REVIEW_H1, Some(1)),
             review_doc(REVIEW_H1, Some(2)),
+            phase_doc(),
         ]
     );
     // L20 overlaps neither L3-L4 nor the floating L10.
     assert_eq!(
         docs((20, None)),
-        vec![phase_doc(), review_doc(REVIEW_H1, Some(2))]
+        vec![review_doc(REVIEW_H1, Some(2)), phase_doc()]
     );
 }
 

@@ -2,4 +2,4 @@ $ rdm link check --on phase/missing/3 --format human --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to resolve --on target: roadmap not found: missing — create it with `rdm roadmap create`
+error: failed to resolve --on target: document not found: roadmap/missing

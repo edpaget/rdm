@@ -77,7 +77,7 @@ fn break_a_plan(store: &mut MemoryStore) {
 fn break_a_sibling_phase(store: &mut MemoryStore) {
     store
         .write(
-            &rdm_core::paths::phase_path(PROJECT, ROADMAP, "phase-2-broken"),
+            &rdm_ext_roadmaps::kind::phase_path(PROJECT, ROADMAP, "phase-2-broken"),
             UNPARSEABLE.to_string(),
         )
         .unwrap();

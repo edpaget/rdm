@@ -24,11 +24,11 @@ fn kinds() -> &'static KindRegistry {
     &KINDS
 }
 
-use rdm_core::paths;
+use rdm_ext_roadmaps::kind;
 
 #[test]
 fn classify_roadmap_path() {
-    let item = classify_path(kinds(), paths::roadmap_path("myproj", "auth").as_str());
+    let item = classify_path(kinds(), kind::roadmap_path("myproj", "auth").as_str());
     assert_eq!(item.kind, ConflictItemKind::Roadmap);
     assert_eq!(item.project.as_deref(), Some("myproj"));
     assert_eq!(item.roadmap.as_deref(), Some("auth"));
@@ -39,7 +39,7 @@ fn classify_roadmap_path() {
 fn classify_phase_path() {
     let item = classify_path(
         kinds(),
-        paths::phase_path("myproj", "auth", "01-design").as_str(),
+        kind::phase_path("myproj", "auth", "01-design").as_str(),
     );
     assert_eq!(item.kind, ConflictItemKind::Phase);
     assert_eq!(item.project.as_deref(), Some("myproj"));
@@ -70,10 +70,10 @@ fn classify_other_path() {
 
 #[test]
 fn roadmap_md_is_roadmap_not_phase() {
-    // `paths::phase_path(p, r, "roadmap")` reconstructs the same `roadmap.md`
-    // path as `paths::roadmap_path`, so the roadmap arm must win. This pins
+    // `kind::phase_path(p, r, "roadmap")` reconstructs the same `roadmap.md`
+    // path as `kind::roadmap_path`, so the roadmap arm must win. This pins
     // the roadmap-before-phase ordering invariant.
-    let item = classify_path(kinds(), paths::phase_path("p", "r", "roadmap").as_str());
+    let item = classify_path(kinds(), kind::phase_path("p", "r", "roadmap").as_str());
     assert_eq!(item.kind, ConflictItemKind::Roadmap);
     assert_eq!(item.roadmap.as_deref(), Some("r"));
 }
@@ -82,7 +82,7 @@ fn roadmap_md_is_roadmap_not_phase() {
 fn classify_archived_roadmap_path() {
     // Archived roadmaps live under an `archive/` segment that no classify arm
     // reconstructs, so they fall through to `Other`.
-    let item = classify_path(kinds(), paths::archived_roadmap_path("p", "old").as_str());
+    let item = classify_path(kinds(), kind::archived_roadmap_path("p", "old").as_str());
     assert_eq!(item.kind, ConflictItemKind::Other);
     assert_eq!(item.project, None);
 }
@@ -121,13 +121,13 @@ fn a_path_no_layout_renders_back_is_other_and_never_panics() {
 
 #[test]
 fn display_roadmap() {
-    let item = classify_path(kinds(), paths::roadmap_path("p", "r").as_str());
+    let item = classify_path(kinds(), kind::roadmap_path("p", "r").as_str());
     assert_eq!(format!("{item}"), "Roadmap (project: p, roadmap: r)");
 }
 
 #[test]
 fn display_phase() {
-    let item = classify_path(kinds(), paths::phase_path("p", "r", "01-foo").as_str());
+    let item = classify_path(kinds(), kind::phase_path("p", "r", "01-foo").as_str());
     assert_eq!(
         format!("{item}"),
         "Phase (project: p, roadmap: r, phase: 01-foo)"

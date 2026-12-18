@@ -219,8 +219,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
     match err {
         E::ConfigNotFound
         | E::ProjectNotFound(_)
-        | E::RoadmapNotFound(_)
-        | E::PhaseNotFound(_)
         | E::DocumentNotFound(_)
         | E::ReviewNotFound(_)
         | E::SourceRevisionNotFound { .. }
@@ -1080,7 +1078,7 @@ mod tests {
     #[test]
     fn class_of_maps_one_variant_per_class() {
         assert_eq!(
-            class_of(&CoreError::PhaseNotFound("x".to_string())),
+            class_of(&CoreError::ProjectNotFound("x".to_string())),
             ErrorClass::NotFound
         );
         assert_eq!(
@@ -1100,12 +1098,12 @@ mod tests {
 
     #[test]
     fn a_core_error_keeps_its_message_and_gets_a_namespaced_kebab_code() {
-        let err = KIT.core(CoreError::PhaseNotFound("x".to_string()));
-        assert_eq!(err.code, "demo.phase-not-found");
+        let err = KIT.core(CoreError::ProjectNotFound("x".to_string()));
+        assert_eq!(err.code, "demo.project-not-found");
         assert_eq!(err.class, ErrorClass::NotFound);
         assert_eq!(
             err.message,
-            CoreError::PhaseNotFound("x".to_string()).to_string()
+            CoreError::ProjectNotFound("x".to_string()).to_string()
         );
     }
 

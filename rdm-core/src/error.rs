@@ -28,10 +28,6 @@ pub enum Error {
     AlreadyInitialized,
     /// The specified project was not found.
     ProjectNotFound(String),
-    /// The specified roadmap was not found.
-    RoadmapNotFound(String),
-    /// The specified phase was not found.
-    PhaseNotFound(String),
     /// The document a reference names was not found, for a kind with no
     /// not-found error of its own (see [`crate::kind_links::missing`]).
     /// Carries the reference's label, `<kind>/<id>`.
@@ -358,15 +354,6 @@ impl std::fmt::Display for Error {
                     f,
                     "project not found: {name} — create it with `rdm project create`"
                 )
-            }
-            Error::RoadmapNotFound(name) => {
-                write!(
-                    f,
-                    "roadmap not found: {name} — create it with `rdm roadmap create`"
-                )
-            }
-            Error::PhaseNotFound(name) => {
-                write!(f, "phase not found: {name}")
             }
             Error::DocumentNotFound(label) => write!(f, "document not found: {label}"),
             Error::ReviewNotFound(id) => {
@@ -805,10 +792,10 @@ mod tests {
                 matches!(e, Error::InvalidTag(_))
             }),
             (
-                K::ViewRefused(rdm_kernel::ViewError::new(Error::PhaseNotFound(
-                    "phase-1-login".to_string(),
+                K::ViewRefused(rdm_kernel::ViewError::new(Error::ProjectNotFound(
+                    "login".to_string(),
                 ))),
-                |e| matches!(e, Error::PhaseNotFound(stem) if stem == "phase-1-login"),
+                |e| matches!(e, Error::ProjectNotFound(name) if name == "login"),
             ),
         ];
         for (kernel, is_like_named) in cases {

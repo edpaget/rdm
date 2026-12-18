@@ -128,6 +128,12 @@ pub enum Error {
     /// A comment's `doc` was set on a review whose target kind does not
     /// support document scoping (only roadmap reviews do).
     CommentDocNotApplicable,
+    /// No roadmap of the project has this slug; the text is the roadmaps
+    /// extension's own.
+    RoadmapNotFound(String),
+    /// No phase of the roadmap has this stem or number; the text is the
+    /// roadmaps extension's own.
+    PhaseNotFound(String),
     /// The referenced comment does not exist within the review.
     CommentNotFound {
         /// The review the comment was looked up in.
@@ -342,6 +348,11 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Core(err) => fmt::Display::fmt(err, f),
+            Error::RoadmapNotFound(name) => write!(
+                f,
+                "roadmap not found: {name} — create it with `rdm roadmap create`"
+            ),
+            Error::PhaseNotFound(name) => write!(f, "phase not found: {name}"),
             Error::Host(err) => f.write_str(&err.message),
             Error::ReviewImplementsMissing(slug) => {
                 write!(
@@ -767,6 +778,8 @@ impl Error {
             Error::ReviewImplementsMissing(..)
             | Error::ReviewTargetMissing(..)
             | Error::CommentNotFound { .. }
+            | Error::RoadmapNotFound(..)
+            | Error::PhaseNotFound(..)
             | Error::ChangeRevisionNotFound(..)
             | Error::ChangeBaseNotFound(..) => ErrorClass::NotFound,
             Error::ReviewNotDraft(..)

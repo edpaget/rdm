@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
-use rdm_core::model::Phase;
 use rdm_core::store::{DirEntryKind, MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_roadmaps::Error;
+use rdm_ext_roadmaps::model::Phase;
 use rdm_ext_roadmaps::ops::reorder::{Renumber, SplitPhase, renumber_phases, split_phase};
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, seed_bare_phase, seed_phase, seed_roadmap,
@@ -89,7 +89,7 @@ fn five() -> MemoryStore {
 
 /// The roadmap's phases as `(stem, number)`, in number order.
 fn numbering(store: &MemoryStore) -> Vec<(String, u32)> {
-    rdm_core::io::list_phases(store, PROJECT, ROADMAP)
+    rdm_ext_roadmaps::io::list_phases(store, PROJECT, ROADMAP)
         .unwrap()
         .into_iter()
         .map(|(stem, doc)| (stem, doc.frontmatter.phase))
@@ -98,7 +98,7 @@ fn numbering(store: &MemoryStore) -> Vec<(String, u32)> {
 
 /// The roadmap's `phases` list.
 fn listed(store: &MemoryStore) -> Vec<String> {
-    rdm_core::io::load_roadmap(store, PROJECT, ROADMAP)
+    rdm_ext_roadmaps::io::load_roadmap(store, PROJECT, ROADMAP)
         .unwrap()
         .frontmatter
         .phases
@@ -109,12 +109,12 @@ fn pairs(expected: &[(&str, u32)]) -> Vec<(String, u32)> {
 }
 
 fn phase(store: &MemoryStore, stem: &str) -> Document<Phase> {
-    rdm_core::io::load_phase(store, PROJECT, ROADMAP, stem).unwrap()
+    rdm_ext_roadmaps::io::load_phase(store, PROJECT, ROADMAP, stem).unwrap()
 }
 
 /// Every phase's document with its number blanked: what must not change.
 fn without_numbers(store: &MemoryStore) -> BTreeMap<String, Document<Phase>> {
-    rdm_core::io::list_phases(store, PROJECT, ROADMAP)
+    rdm_ext_roadmaps::io::list_phases(store, PROJECT, ROADMAP)
         .unwrap()
         .into_iter()
         .map(|(stem, mut doc)| {
@@ -215,7 +215,7 @@ fn a_mixed_roadmap_renumbers_by_legacy_alias_and_bare_identifiers() {
     // Callers resolve identifiers first: a legacy stem, a legacy-spelled
     // alias of a bare phase, and a number each name their phase.
     let resolve = |store: &MemoryStore, id: &str| {
-        rdm_core::io::resolve_phase_stem(store, PROJECT, ROADMAP, id).unwrap()
+        rdm_ext_roadmaps::io::resolve_phase_stem(store, PROJECT, ROADMAP, id).unwrap()
     };
     let ids: Vec<String> = ["4", "phase-9-bare", "phase-1-legacy"]
         .iter()
@@ -312,7 +312,7 @@ fn a_position_outside_the_roadmap_is_refused_unchanged() {
     }
     let missing = renumber(&mut store, Renumber::To { stem: "zz", to: 1 });
     assert!(
-        matches!(missing, Err(Error::Core(CoreError::PhaseNotFound(ref s))) if s == "zz"),
+        matches!(missing, Err(Error::PhaseNotFound(ref s)) if s == "zz"),
         "{missing:?}"
     );
     assert_eq!(files_beneath(&store, &project_dir()), before);
@@ -327,10 +327,7 @@ fn renumbering_a_missing_roadmap_is_roadmap_not_found() {
         "nope",
         Renumber::To { stem: "a", to: 1 },
     );
-    assert!(
-        matches!(err, Err(Error::Core(CoreError::RoadmapNotFound(_)))),
-        "{err:?}"
-    );
+    assert!(matches!(err, Err(Error::RoadmapNotFound(_))), "{err:?}");
 }
 
 // -- The operations, through an extension host --
@@ -547,7 +544,7 @@ fn split_req<'a>(source: &'a str, slug: &'a str) -> SplitPhase<'a> {
     }
 }
 
-fn set_status(store: &mut MemoryStore, stem: &str, status: rdm_core::model::PhaseStatus) {
+fn set_status(store: &mut MemoryStore, stem: &str, status: rdm_ext_roadmaps::model::PhaseStatus) {
     rdm_ext_roadmaps::ops::phase::update_phase(
         store,
         PROJECT,
@@ -578,7 +575,11 @@ fn splitting_phase_two_of_five_puts_the_new_phase_at_three() {
         rdm_core::ops::ModelTierUpdate::Keep,
     )
     .unwrap();
-    set_status(&mut store, "b", rdm_core::model::PhaseStatus::InProgress);
+    set_status(
+        &mut store,
+        "b",
+        rdm_ext_roadmaps::model::PhaseStatus::InProgress,
+    );
     let before = files_beneath(&store, &project_dir());
     let source_before = phase(&store, "b");
 
@@ -601,7 +602,7 @@ fn splitting_phase_two_of_five_puts_the_new_phase_at_three() {
     assert_eq!(new.frontmatter.title, "New");
     assert_eq!(
         new.frontmatter.status,
-        rdm_core::model::PhaseStatus::NotStarted
+        rdm_ext_roadmaps::model::PhaseStatus::NotStarted
     );
     assert_eq!(new.frontmatter.tags, source_before.frontmatter.tags);
     assert_eq!(new.frontmatter.difficulty, None);
@@ -654,8 +655,8 @@ fn a_split_can_replace_the_source_body_and_go_before_it() {
 #[test]
 fn splitting_a_done_or_wont_fix_phase_is_refused_unchanged() {
     for status in [
-        rdm_core::model::PhaseStatus::Done,
-        rdm_core::model::PhaseStatus::WontFix,
+        rdm_ext_roadmaps::model::PhaseStatus::Done,
+        rdm_ext_roadmaps::model::PhaseStatus::WontFix,
     ] {
         let mut store = five();
         set_status(&mut store, "b", status);
@@ -712,7 +713,7 @@ fn a_split_refuses_what_create_and_update_refuse_unchanged() {
     );
     let missing = split_phase(kinds(), &mut store, split_req("zz", "b-two"));
     assert!(
-        matches!(missing, Err(Error::Core(CoreError::PhaseNotFound(ref s))) if s == "zz"),
+        matches!(missing, Err(Error::PhaseNotFound(ref s)) if s == "zz"),
         "{missing:?}"
     );
     assert_eq!(files_beneath(&store, &project_dir()), before);
@@ -721,7 +722,7 @@ fn a_split_refuses_what_create_and_update_refuse_unchanged() {
 #[test]
 fn phase_split_on_a_done_phase_is_a_conflict() {
     let mut store = five();
-    set_status(&mut store, "a", rdm_core::model::PhaseStatus::Done);
+    set_status(&mut store, "a", rdm_ext_roadmaps::model::PhaseStatus::Done);
     let err = call(
         &mut store,
         "phase.split",

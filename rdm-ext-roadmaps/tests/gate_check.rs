@@ -135,7 +135,7 @@ fn seed(gated: bool) -> MemoryStore {
 }
 
 fn phase_path() -> RelPath {
-    rdm_core::paths::phase_path(PROJECT, ROADMAP, STEM)
+    rdm_ext_roadmaps::kind::phase_path(PROJECT, ROADMAP, STEM)
 }
 
 /// Sets the phase `reviewed` through `phase.update`.

@@ -2230,8 +2230,7 @@ fn check_body(
 /// # Errors
 ///
 /// Returns the not-found error of `target`'s kind
-/// ([`crate::kind_links::missing`]: [`crate::error::Error::RoadmapNotFound`],
-/// [`crate::error::Error::PhaseNotFound`],
+/// ([`crate::kind_links::missing`]: [`crate::error::Error::ReviewNotFound`],
 /// [`crate::error::Error::DocumentNotFound`], …) if the target doesn't exist or
 /// its aliased ID value matches no document,
 /// [`crate::error::Error::UnregisteredKind`] for a kind `kinds` does not

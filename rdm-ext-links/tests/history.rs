@@ -8,9 +8,10 @@ use rdm_core::kind::DocRef;
 use rdm_core::ops::history::*;
 use support::kinds;
 
-use rdm_core::model::{Difficulty, Phase, PhaseStatus, Priority};
+use rdm_core::model::{Difficulty, Priority};
 use rdm_core::store::{MemoryStore, Store, VersionedStore};
 use rdm_core::vocabulary::{ARCHIVE, PHASE, ROADMAP, TASK};
+use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap,
@@ -128,7 +129,7 @@ fn phase_history_records_every_status_body_and_difficulty_in_order() {
 #[test]
 fn an_unparseable_revision_is_an_entry_not_a_failure() {
     let mut store = setup();
-    let path = rdm_core::paths::phase_path("acme", "auth", "phase-1-core");
+    let path = rdm_ext_roadmaps::kind::phase_path("acme", "auth", "phase-1-core");
     let good = store.read(&path).unwrap();
     store
         .write(&path, "---\nphase: [not a number\n---\nbody\n".to_string())

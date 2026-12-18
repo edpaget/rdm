@@ -10,7 +10,7 @@
 //! and a project's directory and `project.md` — are spelled here, because a
 //! project is the scope documents live in, not a kind.
 
-use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, REVIEW, ROADMAP, builtin};
+use crate::builtin_kinds::{ACTIVE, REVIEW, builtin};
 use crate::store::RelPath;
 
 /// The path of the document of `kind` in `layout` that `bindings` names.
@@ -117,35 +117,6 @@ pub fn project_md_path(project: &str) -> RelPath {
     RelPath::new(&format!("projects/{project}/project.md")).expect("valid path")
 }
 
-/// Returns the path to a specific roadmap directory.
-pub fn roadmap_dir(project: &str, roadmap: &str) -> RelPath {
-    roadmap_path(project, roadmap)
-        .parent()
-        .expect("a roadmap file has a directory")
-}
-
-/// Returns the path to a roadmap's `roadmap.md` file.
-pub fn roadmap_path(project: &str, roadmap: &str) -> RelPath {
-    document_path(
-        ROADMAP,
-        ACTIVE,
-        &[("project", project), ("roadmap", roadmap)],
-    )
-}
-
-/// Returns the path to a phase file within a roadmap directory.
-pub fn phase_path(project: &str, roadmap: &str, phase_stem: &str) -> RelPath {
-    document_path(
-        PHASE,
-        ACTIVE,
-        &[
-            ("project", project),
-            ("roadmap", roadmap),
-            ("stem", phase_stem),
-        ],
-    )
-}
-
 /// Returns the path to a review file.
 pub fn review_path(project: &str, review_id: &str) -> RelPath {
     document_path(
@@ -174,35 +145,6 @@ pub fn review_path(project: &str, review_id: &str) -> RelPath {
 #[must_use]
 pub fn is_single_component(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != ".."
-}
-
-/// Returns the path to a specific archived roadmap directory.
-pub fn archived_roadmap_dir(project: &str, roadmap: &str) -> RelPath {
-    archived_roadmap_path(project, roadmap)
-        .parent()
-        .expect("a roadmap file has a directory")
-}
-
-/// Returns the path to an archived roadmap's `roadmap.md` file.
-pub fn archived_roadmap_path(project: &str, roadmap: &str) -> RelPath {
-    document_path(
-        ROADMAP,
-        ARCHIVE,
-        &[("project", project), ("roadmap", roadmap)],
-    )
-}
-
-/// Returns the path to a phase file within an archived roadmap directory.
-pub fn archived_phase_path(project: &str, roadmap: &str, phase_stem: &str) -> RelPath {
-    document_path(
-        PHASE,
-        ARCHIVE,
-        &[
-            ("project", project),
-            ("roadmap", roadmap),
-            ("stem", phase_stem),
-        ],
-    )
 }
 
 /// Normalizes a user-supplied source path into a repo-relative, *linkable*
@@ -270,7 +212,6 @@ pub fn normalize_source_path(path: &str) -> crate::error::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::item_ref::ItemRef;
 
     #[test]
     fn config_path_is_correct() {
@@ -292,32 +233,6 @@ mod tests {
         ] {
             assert_eq!(describe_path(kinds, path), label);
         }
-    }
-
-    #[test]
-    fn describe_path_spells_roadmaps_and_phases_as_review_targets_label_them() {
-        use crate::model::ReviewTarget;
-
-        // The spellings must match `ReviewTarget::label` exactly, or the CLI
-        // ends up with two vocabularies for the same items.
-        assert_eq!(
-            describe_path(builtin(), roadmap_path("rdm", "auth").as_str()),
-            ReviewTarget::Item(ItemRef::Roadmap {
-                roadmap: "auth".to_string()
-            })
-            .label()
-        );
-        assert_eq!(
-            describe_path(
-                builtin(),
-                phase_path("rdm", "auth", "phase-1-design").as_str()
-            ),
-            ReviewTarget::Item(ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-1-design".to_string()
-            })
-            .label()
-        );
     }
 
     #[test]
@@ -380,58 +295,10 @@ mod tests {
     }
 
     #[test]
-    fn roadmap_dir_is_correct() {
-        assert_eq!(
-            roadmap_dir("fbm", "two-way-players").as_str(),
-            "projects/fbm/roadmaps/two-way-players"
-        );
-    }
-
-    #[test]
-    fn roadmap_path_is_correct() {
-        assert_eq!(
-            roadmap_path("fbm", "two-way-players").as_str(),
-            "projects/fbm/roadmaps/two-way-players/roadmap.md"
-        );
-    }
-
-    #[test]
-    fn phase_path_is_correct() {
-        assert_eq!(
-            phase_path("fbm", "two-way-players", "phase-1-core-valuation").as_str(),
-            "projects/fbm/roadmaps/two-way-players/phase-1-core-valuation.md"
-        );
-    }
-
-    #[test]
     fn review_path_is_correct() {
         assert_eq!(
             review_path("fbm", "2026-07-01-1430-a1b2").as_str(),
             "projects/fbm/reviews/2026-07-01-1430-a1b2.md"
-        );
-    }
-
-    #[test]
-    fn archived_roadmap_dir_is_correct() {
-        assert_eq!(
-            archived_roadmap_dir("fbm", "alpha").as_str(),
-            "projects/fbm/archive/roadmaps/alpha"
-        );
-    }
-
-    #[test]
-    fn archived_roadmap_path_is_correct() {
-        assert_eq!(
-            archived_roadmap_path("fbm", "alpha").as_str(),
-            "projects/fbm/archive/roadmaps/alpha/roadmap.md"
-        );
-    }
-
-    #[test]
-    fn archived_phase_path_is_correct() {
-        assert_eq!(
-            archived_phase_path("fbm", "alpha", "phase-1-one").as_str(),
-            "projects/fbm/archive/roadmaps/alpha/phase-1-one.md"
         );
     }
 

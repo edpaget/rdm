@@ -8,7 +8,7 @@ dangling link in phase/beta/phase-1-one: rdm:plan/nope -> plan/nope does not exi
 dangling link in task/broken: rdm:review/2026-01-01-0000-zzzz -> review/2026-01-01-0000-zzzz does not exist
 dangling link in task/pinned: rdm:task/nope -> task/nope does not exist
 dangling link in plan/plan-a: rdm:task/ghost -> task/ghost does not exist
-parse error in task/broken: 'rdm:foo/bar' — unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, review, task, plan, run, or src
+parse error in task/broken: 'rdm:foo/bar' — unknown link kind 'foo' in 'rdm:foo/bar' — expected review, roadmap, phase, task, plan, run, or src
 missing at rev in task/pinned: gone.rs@02e5ccc709debb289c2e58be6b4016176cd9ac96 does not exist at that revision
 9 problem(s) found.
 --- stderr

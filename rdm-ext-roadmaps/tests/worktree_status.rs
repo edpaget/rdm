@@ -145,7 +145,7 @@ fn seed() -> MemoryStore {
 }
 
 fn phase_path() -> RelPath {
-    rdm_core::paths::phase_path(PROJECT, ROADMAP, STEM)
+    rdm_ext_roadmaps::kind::phase_path(PROJECT, ROADMAP, STEM)
 }
 
 /// `phase.update` of the phase with `fields` added.

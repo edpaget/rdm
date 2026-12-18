@@ -3,13 +3,6 @@ status: 0
 --- stdout
 [
   {
-    "kind": "phase",
-    "roadmap": "alpha",
-    "stem": "phase-10-ten",
-    "range_start": 82,
-    "range_end": 116
-  },
-  {
     "kind": "review",
     "id": "2026-01-10-1000-aaaa",
     "comment": null,
@@ -22,6 +15,13 @@ status: 0
     "comment": 1,
     "range_start": 38,
     "range_end": 72
+  },
+  {
+    "kind": "phase",
+    "roadmap": "alpha",
+    "stem": "phase-10-ten",
+    "range_start": 82,
+    "range_end": 116
   },
   {
     "kind": "task",

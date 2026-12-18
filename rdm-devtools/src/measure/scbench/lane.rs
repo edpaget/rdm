@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rdm_core::model::PhaseStatus;
+use rdm_ext_roadmaps::model::PhaseStatus;
 use serde::{Deserialize, Serialize};
 
 use super::exec::Ran;
@@ -229,7 +229,7 @@ pub fn classify(prev: &[PhaseState], cur: &[PhaseState]) -> Classification {
 /// rdm-core's error when the plan repo cannot be read.
 pub fn read_phases(dir: &Path, project: &str) -> Result<Vec<PhaseState>, String> {
     let store = rdm_store_fs::FsStore::new(dir).with_kinds(crate::kinds());
-    match rdm_core::io::list_phases(&store, project, ROADMAP) {
+    match rdm_ext_roadmaps::io::list_phases(&store, project, ROADMAP) {
         Ok(phases) => Ok(phases
             .into_iter()
             .map(|(stem, doc)| PhaseState {
@@ -239,7 +239,7 @@ pub fn read_phases(dir: &Path, project: &str) -> Result<Vec<PhaseState>, String>
                 blocked_reason: doc.frontmatter.blocked_reason,
             })
             .collect()),
-        Err(rdm_core::error::Error::RoadmapNotFound(_)) => Ok(Vec::new()),
+        Err(rdm_ext_roadmaps::Error::RoadmapNotFound(_)) => Ok(Vec::new()),
         Err(e) => Err(e.to_string()),
     }
 }

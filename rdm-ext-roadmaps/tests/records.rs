@@ -4,9 +4,10 @@
 //! Strict, a roadmap whose phases do not read fails the listing with that
 //! error; lenient, it is kept with no phases.
 
-use rdm_core::model::{PhaseStatus, Priority};
+use rdm_core::model::Priority;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_roadmaps::RoadmapsExtension;
+use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_extkit::items::{PlanItems, TopLevel};
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap, set_phase_status,
@@ -177,13 +178,14 @@ fn a_roadmap_whose_phases_do_not_read_fails_strictly_and_has_no_phases_leniently
     let mut store = seed();
     store
         .write(
-            &rdm_core::paths::phase_path(PROJECT, "mixed", "phase-3-broken"),
+            &rdm_ext_roadmaps::kind::phase_path(PROJECT, "mixed", "phase-3-broken"),
             "---\nphase: [unclosed\n---\n".to_string(),
         )
         .unwrap();
     store.commit().unwrap();
-    let expected = rdm_extkit::Kit::new("roadmaps")
-        .core(rdm_core::io::list_phases(&store, PROJECT, "mixed").unwrap_err());
+    let expected = rdm_ext_roadmaps::io::list_phases(&store, PROJECT, "mixed")
+        .unwrap_err()
+        .into_extension_error();
 
     let mut host = host();
     let mut calls = TopLevel::new(&mut host, &mut store, CallContext::new(None));
@@ -213,8 +215,9 @@ fn a_roadmap_whose_phases_do_not_read_fails_strictly_and_has_no_phases_leniently
 #[test]
 fn a_missing_project_fails_the_listing_as_the_listing_does() {
     let mut store = MemoryStore::new();
-    let expected = rdm_extkit::Kit::new("roadmaps")
-        .core(rdm_core::io::list_roadmaps(&store, "nope").unwrap_err());
+    let expected = rdm_ext_roadmaps::io::list_roadmaps(&store, "nope")
+        .unwrap_err()
+        .into_extension_error();
     let mut host = host();
     let mut calls = TopLevel::new(&mut host, &mut store, CallContext::new(None));
     let err = PlanItems::new(&mut calls)

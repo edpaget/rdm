@@ -10,9 +10,10 @@ use support::kinds;
 
 use rdm_core::document::Document;
 use rdm_core::error::Error;
-use rdm_core::model::{Review, Roadmap};
+use rdm_core::model::Review;
 use rdm_core::store::{MemoryStore, VersionedStore};
 use rdm_ext_plans::model::Plan;
+use rdm_ext_roadmaps::model::Roadmap;
 
 const ROADMAP: &str = "projects/p/roadmaps/alpha/roadmap.md";
 const ARCHIVED: &str = "projects/p/archive/roadmaps/old/roadmap.md";
@@ -217,9 +218,9 @@ fn migrate_links_reports_each_document_with_its_fields() {
     assert_eq!(
         report,
         vec![
+            (REVIEW, "review", "2026-07-01-1200-ffff", vec!["implements"]),
             (ROADMAP, "roadmap", "alpha", vec!["phases", "dependencies"]),
             (ARCHIVED, "roadmap", "old", vec!["phases", "dependencies"]),
-            (REVIEW, "review", "2026-07-01-1200-ffff", vec!["implements"]),
             (PLAN, "plan", "p1", vec!["implements", "supersedes"]),
         ]
     );

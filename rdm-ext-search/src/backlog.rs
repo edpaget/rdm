@@ -441,7 +441,7 @@ mod tests {
     fn archive_roadmap(store: &mut MemoryStore, project: &str, slug: &str) {
         use rdm_core::builtin_kinds::{ARCHIVE, PHASE, ROADMAP};
         use rdm_core::kind::DocRef;
-        let phases = rdm_core::io::list_phases(store, project, slug).unwrap();
+        let phases = rdm_ext_roadmaps::io::list_phases(store, project, slug).unwrap();
         for doc in phases
             .iter()
             .map(|(stem, _)| DocRef::new(PHASE, format!("{slug}/{stem}")))

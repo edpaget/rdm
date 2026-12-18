@@ -460,8 +460,9 @@ pub fn delete_plan(store: &mut impl Store, project: &str, slug: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::model::{Phase, PhaseStatus, Project, Roadmap};
+    use rdm_core::model::Project;
     use rdm_core::store::MemoryStore;
+    use rdm_ext_roadmaps::model::{Phase, PhaseStatus, Roadmap};
 
     /// A project with one roadmap (`auth`, phase 2 `phase-2-ship`) and one
     /// task (`fix-login`) — the two kinds a plan may implement.
@@ -483,7 +484,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        rdm_core::io::write_roadmap(
+        rdm_ext_roadmaps::io::write_roadmap(
             &mut store,
             "test",
             "auth",
@@ -502,7 +503,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::io::write_phase(
+        rdm_ext_roadmaps::io::write_phase(
             &mut store,
             "test",
             "auth",

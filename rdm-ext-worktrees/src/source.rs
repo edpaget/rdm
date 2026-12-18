@@ -39,7 +39,7 @@ pub struct ReviewSourceRequest {
     pub default_branch: String,
     /// Deliberate declaration that an empty committed diff is reviewable.
     pub no_code: bool,
-    /// The item's recorded `started_head` (`rdm_core::model::Phase` /
+    /// The item's recorded `started_head` (`rdm_ext_roadmaps::model::Phase` /
     /// `rdm_ext_tasks::model::Task`), when one has been recorded via an explicit
     /// `--start-commit`.
     ///

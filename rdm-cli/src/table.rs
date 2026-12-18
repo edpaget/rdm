@@ -6,14 +6,14 @@
     all(feature = "git", feature = "ext-reviews")
 ))]
 use rdm_core::document::Document;
-#[cfg(feature = "ext-roadmaps")]
-use rdm_core::model::Phase;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::Review;
 #[cfg(feature = "ext-plans")]
 use rdm_ext_plans::model::Plan;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_ext_roadmaps::display::RoadmapWithPhases;
+#[cfg(feature = "ext-roadmaps")]
+use rdm_ext_roadmaps::model::Phase;
 #[cfg(feature = "ext-runs")]
 use rdm_ext_runs::model::Run;
 #[cfg(feature = "ext-search")]
@@ -312,7 +312,7 @@ mod tests {
     }
 
     fn roadmap_entry(slug: &str, tags: Option<Vec<String>>) -> RoadmapWithPhases {
-        use rdm_core::model::Roadmap;
+        use rdm_ext_roadmaps::model::Roadmap;
         let doc = Document {
             frontmatter: Roadmap {
                 project: "fbm".to_string(),

@@ -64,8 +64,8 @@ const APPROVED_PLAN: &str = "approved";
 ///
 /// Returns [`Error::InvalidCommentDocRef`] when `reference` is not of the
 /// form `phase/<stem-or-number>`; for a phase number,
-/// [`CoreError::RoadmapNotFound`] when `roadmap` does not exist,
-/// [`CoreError::PhaseNotFound`] when no phase of it holds the number, or
+/// [`Error::RoadmapNotFound`] when `roadmap` does not exist,
+/// [`Error::PhaseNotFound`] when no phase of it holds the number, or
 /// [`Error::Host`] carrying `phase.get`'s (or `roadmap.get`'s) own error
 /// when it fails for any other reason.
 pub fn parse_comment_doc_ref<S: Store + Calls>(
@@ -84,11 +84,10 @@ pub fn parse_comment_doc_ref<S: Store + Calls>(
         Ok(stem) => stem,
         Err(err) if is_absent(&err) => {
             return Err(if items.roadmap_exists(project, roadmap)? {
-                CoreError::PhaseNotFound(phase.to_string())
+                Error::PhaseNotFound(phase.to_string())
             } else {
-                CoreError::RoadmapNotFound(roadmap.to_string())
-            }
-            .into());
+                Error::RoadmapNotFound(roadmap.to_string())
+            });
         }
         Err(err) => return Err(err.into()),
     };
@@ -3426,7 +3425,7 @@ mod tests {
         let store = setup_store_with_items();
         let err = parse_review_target_ref(crate::test_kinds(), &store, "test", "phase/alpha/9")
             .unwrap_err();
-        assert!(matches!(err, CoreError::PhaseNotFound(_)), "got {err:?}");
+        assert!(matches!(err, CoreError::DocumentNotFound(_)), "got {err:?}");
     }
 
     #[test]

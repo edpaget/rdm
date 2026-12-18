@@ -144,8 +144,8 @@ fn a_rewriting_command_keeps_unknown_frontmatter_for_every_kind() {
         .to_string();
     repo.ok(&["commit", "-m", "seed"]);
 
-    let roadmap = paths::roadmap_path("test", "auth");
-    let phase = paths::phase_path("test", "auth", "design");
+    let roadmap = rdm_ext_roadmaps::kind::roadmap_path("test", "auth");
+    let phase = rdm_ext_roadmaps::kind::phase_path("test", "auth", "design");
     let task = rdm_ext_tasks::kind::task_path("test", "fix");
     let plan = rdm_ext_plans::kind::plan_path("test", "impl");
     let review = paths::review_path("test", &review_id);

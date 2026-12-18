@@ -152,8 +152,8 @@ mod tests {
     use super::*;
     use crate::model::PlanStatus;
     use rdm_core::item_ref::ItemRef;
-    use rdm_core::model::{Phase, PhaseStatus, Roadmap};
     use rdm_core::store::MemoryStore;
+    use rdm_ext_roadmaps::model::{Phase, PhaseStatus, Roadmap};
 
     /// A plan repo holding project `test`.
     fn setup_store() -> MemoryStore {
@@ -305,7 +305,7 @@ Details.
     /// the item a plan below implements.
     fn store_with_phase() -> MemoryStore {
         let mut store = setup_store();
-        rdm_core::io::write_roadmap(
+        rdm_ext_roadmaps::io::write_roadmap(
             &mut store,
             "test",
             "auth",
@@ -324,7 +324,7 @@ Details.
             },
         )
         .unwrap();
-        rdm_core::io::write_phase(
+        rdm_ext_roadmaps::io::write_phase(
             &mut store,
             "test",
             "auth",

@@ -3,10 +3,10 @@
 use chrono::Local;
 
 use crate::error::{Error, Result};
+use crate::io::{list_phases, resolve_phase_stem};
+use crate::model::{Phase, PhaseStatus};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
-use rdm_core::io::{list_phases, resolve_phase_stem};
-use rdm_core::model::{Phase, PhaseStatus};
 use rdm_core::ops::update::{
     BodyUpdate, DifficultyUpdate, GateOverrideUpdate, ModelTierUpdate, ReasonUpdate, TagsUpdate,
     TitleUpdate,
@@ -199,7 +199,7 @@ pub struct CreatePhase<'a> {
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::RoadmapNotFound`] if the roadmap doesn't exist,
+/// Returns [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
 /// what [`validate_new_phase_slug`] refuses (a slug holding a `/`, a
 /// `roadmap` slug, a number, a `phase-<n>-…` slug, or one an existing
 /// `phase-<n>-<slug>` phase claims),
@@ -212,7 +212,7 @@ pub struct CreatePhase<'a> {
 /// Writing the roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn create_phase(
     kinds: &rdm_core::kind::KindRegistry,
     store: &mut impl Store,
@@ -230,9 +230,9 @@ pub fn create_phase(
         model,
     } = req;
     let tags = rdm_core::tags::normalize_optional_tags(tags);
-    let roadmap_file = rdm_core::paths::roadmap_path(project, roadmap);
+    let roadmap_file = crate::kind::roadmap_path(project, roadmap);
     if !store.exists(&roadmap_file) {
-        return Err(CoreError::RoadmapNotFound(roadmap.to_string()).into());
+        return Err(Error::RoadmapNotFound(roadmap.to_string()));
     }
     validate_new_phase_slug(kinds, store, project, roadmap, slug)?;
 
@@ -246,7 +246,7 @@ pub fn create_phase(
             .unwrap_or(1),
     };
 
-    if rdm_core::io::phase_exists(store, project, roadmap, &stem) {
+    if crate::io::phase_exists(store, project, roadmap, &stem) {
         return Err(CoreError::DuplicateSlug(stem).into());
     }
     // An occupied number is an insertion: the new phase takes it and every
@@ -280,7 +280,7 @@ pub fn create_phase(
         unknown: rdm_core::document::UnknownKeys::default(),
     };
     apply_phase_estimate(&mut doc, difficulty, model);
-    rdm_core::io::write_phase(store, project, roadmap, &stem, &doc)?;
+    crate::io::write_phase(store, project, roadmap, &stem, &doc)?;
 
     match insertion {
         Some(numbering) => {
@@ -288,9 +288,9 @@ pub fn create_phase(
         }
         None => {
             // Update roadmap's phases list
-            let mut roadmap_doc = rdm_core::io::load_roadmap(store, project, roadmap)?;
+            let mut roadmap_doc = crate::io::load_roadmap(store, project, roadmap)?;
             roadmap_doc.frontmatter.phases.push(stem);
-            rdm_core::io::write_roadmap(store, project, roadmap, &roadmap_doc)?;
+            crate::io::write_roadmap(store, project, roadmap, &roadmap_doc)?;
         }
     }
 
@@ -366,7 +366,7 @@ fn inserted_numbering(
 /// already recorded — the CLI's `--start-commit` flag, which may be passed
 /// alone or combined with any `--status` transition. No status transition
 /// records this field on its own; `started_head: None` always leaves the
-/// existing value untouched. See [`rdm_core::model::Phase::started_head`].
+/// existing value untouched. See [`crate::model::Phase::started_head`].
 /// When `tags`/`body`/`title` are `Keep`, the existing values are preserved;
 /// otherwise see [`TagsUpdate`], [`BodyUpdate`], and [`TitleUpdate`]. A
 /// [`TitleUpdate::Set`] renames the phase in place — its stem and number are
@@ -374,7 +374,7 @@ fn inserted_numbering(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::PhaseNotFound`] if the phase file doesn't exist,
+/// Returns [`Error::PhaseNotFound`] if the phase file doesn't exist,
 /// [`CoreError::EmptyTitle`] if `title` is [`TitleUpdate::Set`] with an empty or
 /// whitespace-only value,
 /// [`CoreError::BodyClobberRefused`] if `body` is [`BodyUpdate::Set("")`](BodyUpdate::Set)
@@ -488,11 +488,11 @@ fn update_phase_inner(
     title: TitleUpdate,
     gate_override: GateOverrideUpdate,
 ) -> Result<Document<Phase>> {
-    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
-        return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
+    if !crate::io::phase_exists(store, project, roadmap, phase_stem) {
+        return Err(Error::PhaseNotFound(phase_stem.to_string()));
     }
 
-    let mut doc = rdm_core::io::load_phase(store, project, roadmap, phase_stem)?;
+    let mut doc = crate::io::load_phase(store, project, roadmap, phase_stem)?;
     apply_phase_update(
         &mut doc,
         status,
@@ -505,7 +505,7 @@ fn update_phase_inner(
         title,
         gate_override,
     )?;
-    rdm_core::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
+    crate::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
     Ok(doc)
 }
 
@@ -604,7 +604,7 @@ fn apply_phase_update(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::PhaseNotFound`] if the phase file doesn't exist,
+/// Returns [`Error::PhaseNotFound`] if the phase file doesn't exist,
 /// [`CoreError::EmptyTitle`] if `title` is [`TitleUpdate::Set`] with an empty or
 /// whitespace-only value,
 /// [`CoreError::BodyClobberRefused`] if `body` is [`BodyUpdate::Set("")`](BodyUpdate::Set)
@@ -721,11 +721,11 @@ fn update_phase_with_estimate_inner(
     title: TitleUpdate,
     gate_override: GateOverrideUpdate,
 ) -> Result<Document<Phase>> {
-    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
-        return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
+    if !crate::io::phase_exists(store, project, roadmap, phase_stem) {
+        return Err(Error::PhaseNotFound(phase_stem.to_string()));
     }
 
-    let mut doc = rdm_core::io::load_phase(store, project, roadmap, phase_stem)?;
+    let mut doc = crate::io::load_phase(store, project, roadmap, phase_stem)?;
     apply_phase_update(
         &mut doc,
         status,
@@ -739,7 +739,7 @@ fn update_phase_with_estimate_inner(
         gate_override,
     )?;
     apply_phase_estimate(&mut doc, difficulty, model);
-    rdm_core::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
+    crate::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
     Ok(doc)
 }
 
@@ -765,7 +765,7 @@ pub fn phase_estimate_snapshot(doc: &Document<Phase>) -> Result<String> {
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::PhaseNotFound`] if the phase does not exist,
+/// Returns [`Error::PhaseNotFound`] if the phase does not exist,
 /// [`Error::PhaseEstimateConflict`] if the token differs or difficulty/model
 /// is already set, [`CoreError::BodyClobberRefused`] if a nonempty body would be
 /// replaced with an empty string, [`CoreError::Io`] for Store I/O failures, or
@@ -781,10 +781,10 @@ pub fn apply_unset_phase_estimate(
     difficulty: rdm_core::model::Difficulty,
     body: BodyUpdate,
 ) -> Result<Document<Phase>> {
-    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
-        return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
+    if !crate::io::phase_exists(store, project, roadmap, phase_stem) {
+        return Err(Error::PhaseNotFound(phase_stem.to_string()));
     }
-    let mut doc = rdm_core::io::load_phase(store, project, roadmap, phase_stem)?;
+    let mut doc = crate::io::load_phase(store, project, roadmap, phase_stem)?;
     if phase_estimate_snapshot(&doc)? != expected_snapshot
         || doc.frontmatter.difficulty.is_some()
         || doc.frontmatter.model.is_some()
@@ -797,7 +797,7 @@ pub fn apply_unset_phase_estimate(
         DifficultyUpdate::Set(difficulty),
         ModelTierUpdate::Keep,
     );
-    rdm_core::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
+    crate::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
     Ok(doc)
 }
 
@@ -823,7 +823,7 @@ pub fn apply_unset_phase_estimate(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::PhaseNotFound`] if the phase file doesn't exist,
+/// Returns [`Error::PhaseNotFound`] if the phase file doesn't exist,
 /// [`CoreError::Io`] if reading or writing fails, or
 /// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if the existing
 /// phase file has invalid frontmatter.
@@ -835,13 +835,13 @@ pub fn set_phase_estimate(
     difficulty: DifficultyUpdate,
     model: ModelTierUpdate,
 ) -> Result<Document<Phase>> {
-    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
-        return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
+    if !crate::io::phase_exists(store, project, roadmap, phase_stem) {
+        return Err(Error::PhaseNotFound(phase_stem.to_string()));
     }
 
-    let mut doc = rdm_core::io::load_phase(store, project, roadmap, phase_stem)?;
+    let mut doc = crate::io::load_phase(store, project, roadmap, phase_stem)?;
     apply_phase_estimate(&mut doc, difficulty, model);
-    rdm_core::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
+    crate::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
     Ok(doc)
 }
 
@@ -897,7 +897,7 @@ fn apply_phase_estimate(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::PhaseNotFound`] if the phase file doesn't exist,
+/// Returns [`Error::PhaseNotFound`] if the phase file doesn't exist,
 /// [`CoreError::Io`] if reading or writing fails, or
 /// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if the existing
 /// phase file has invalid frontmatter.
@@ -908,13 +908,13 @@ pub fn set_phase_blocked_reason(
     phase_stem: &str,
     reason: ReasonUpdate,
 ) -> Result<Document<Phase>> {
-    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
-        return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
+    if !crate::io::phase_exists(store, project, roadmap, phase_stem) {
+        return Err(Error::PhaseNotFound(phase_stem.to_string()));
     }
 
-    let mut doc = rdm_core::io::load_phase(store, project, roadmap, phase_stem)?;
+    let mut doc = crate::io::load_phase(store, project, roadmap, phase_stem)?;
     reason.apply(&mut doc.frontmatter.blocked_reason);
-    rdm_core::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
+    crate::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
     Ok(doc)
 }
 
@@ -925,7 +925,7 @@ pub fn set_phase_blocked_reason(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::PhaseNotFound`] if the phase file doesn't exist,
+/// Returns [`Error::PhaseNotFound`] if the phase file doesn't exist,
 /// [`CoreError::Io`] if the file cannot be deleted or the roadmap cannot be
 /// updated, or [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`]
 /// if the roadmap file has invalid frontmatter.
@@ -933,22 +933,22 @@ pub fn set_phase_blocked_reason(
 /// Writing the roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn remove_phase(
     store: &mut impl Store,
     project: &str,
     roadmap: &str,
     phase_stem: &str,
 ) -> Result<()> {
-    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
-        return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
+    if !crate::io::phase_exists(store, project, roadmap, phase_stem) {
+        return Err(Error::PhaseNotFound(phase_stem.to_string()));
     }
-    store.delete(&rdm_core::paths::phase_path(project, roadmap, phase_stem))?;
+    store.delete(&crate::kind::phase_path(project, roadmap, phase_stem))?;
 
     // Remove stem from roadmap's phases list
-    let mut roadmap_doc = rdm_core::io::load_roadmap(store, project, roadmap)?;
+    let mut roadmap_doc = crate::io::load_roadmap(store, project, roadmap)?;
     roadmap_doc.frontmatter.phases.retain(|s| s != phase_stem);
-    rdm_core::io::write_roadmap(store, project, roadmap, &roadmap_doc)?;
+    crate::io::write_roadmap(store, project, roadmap, &roadmap_doc)?;
     Ok(())
 }
 
@@ -966,7 +966,7 @@ pub fn recorded_started_head(
     roadmap: &str,
     phase_stem: &str,
 ) -> Option<String> {
-    rdm_core::io::load_phase(store, project, roadmap, phase_stem)
+    crate::io::load_phase(store, project, roadmap, phase_stem)
         .ok()
         .and_then(|doc| doc.frontmatter.started_head)
 }
@@ -1000,9 +1000,9 @@ pub fn sibling_stamps(
     }
 }
 
-/// Resolves a phase identifier as [`rdm_core::io::resolve_phase_stem`] does,
+/// Resolves a phase identifier as [`crate::io::resolve_phase_stem`] does,
 /// and when the roadmap is not an active one, as
-/// [`rdm_core::io::resolve_archived_phase_stem`] does against the archived
+/// [`crate::io::resolve_archived_phase_stem`] does against the archived
 /// roadmap: both through the phase kind's one `stem` alias, so a number
 /// names the phase of that number and a legacy `phase-<n>-<slug>` stem a
 /// bare `<slug>.md` in either layout, and anything else passes through as
@@ -1014,24 +1014,20 @@ pub fn sibling_stamps(
 ///
 /// # Errors
 ///
-/// As [`rdm_core::io::resolve_phase_stem`]; for a roadmap that is only
-/// archived, as [`rdm_core::io::resolve_archived_phase_stem`].
+/// As [`crate::io::resolve_phase_stem`]; for a roadmap that is only
+/// archived, as [`crate::io::resolve_archived_phase_stem`].
 pub fn resolve_phase_stem_or_archived(
     store: &impl Store,
     project: &str,
     roadmap: &str,
     identifier: &str,
 ) -> Result<String> {
-    let active = store.exists(&rdm_core::paths::roadmap_path(project, roadmap));
-    let archived = store.exists(&rdm_core::paths::archived_roadmap_path(project, roadmap));
+    let active = store.exists(&crate::kind::roadmap_path(project, roadmap));
+    let archived = store.exists(&crate::kind::archived_roadmap_path(project, roadmap));
     if !active && archived {
-        return Ok(rdm_core::io::resolve_archived_phase_stem(
-            store, project, roadmap, identifier,
-        )?);
+        return crate::io::resolve_archived_phase_stem(store, project, roadmap, identifier);
     }
-    Ok(rdm_core::io::resolve_phase_stem(
-        store, project, roadmap, identifier,
-    )?)
+    crate::io::resolve_phase_stem(store, project, roadmap, identifier)
 }
 
 /// The stems before and after `stem` in `phases` (in roadmap order).
@@ -1113,8 +1109,8 @@ pub fn phase_plans(
 ///
 /// # Errors
 ///
-/// As [`resolve_phase_stem`], [`rdm_core::io::load_phase`] /
-/// [`rdm_core::io::load_phase_at`], [`list_phases`], [`phase_plans`] and
+/// As [`resolve_phase_stem`], [`crate::io::load_phase`] /
+/// [`crate::io::load_phase_at`], [`list_phases`], [`phase_plans`] and
 /// [`phase_detail_json`].
 pub fn phase_view<S: rdm_core::store::VersionedStore + rdm_extkit::items::Calls>(
     store: &mut S,
@@ -1126,8 +1122,8 @@ pub fn phase_view<S: rdm_core::store::VersionedStore + rdm_extkit::items::Calls>
 ) -> Result<serde_json::Value> {
     let stem = resolve_phase_stem(&*store, project, roadmap, identifier)?;
     let mut doc = match at {
-        Some(sha) => rdm_core::io::load_phase_at(&*store, project, roadmap, &stem, sha)?,
-        None => rdm_core::io::load_phase(&*store, project, roadmap, &stem)?,
+        Some(sha) => crate::io::load_phase_at(&*store, project, roadmap, &stem, sha)?,
+        None => crate::io::load_phase(&*store, project, roadmap, &stem)?,
     };
     if no_body {
         doc.body = String::new();
@@ -1199,7 +1195,7 @@ mod tests {
             },
         )
         .unwrap();
-        let path = rdm_core::paths::phase_path("acme", "r", "a");
+        let path = crate::kind::phase_path("acme", "r", "a");
         add_unknown_keys(&mut store, &path);
 
         update_phase(

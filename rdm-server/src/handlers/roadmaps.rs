@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::hal::{HalLink, HalResource};
 use rdm_core::document::Document;
-use rdm_core::model::{Phase, PhaseStatus, Priority};
+use rdm_core::model::Priority;
 use rdm_core::ops::{BodyUpdate, PriorityUpdate, TagsUpdate};
+use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
 use rdm_ext_roadmaps::ops::roadmap::RoadmapSort;
 
 use axum::extract::Query;
@@ -164,8 +165,8 @@ pub async fn list_roadmaps(
             continue;
         }
 
-        let phases = rdm_core::io::list_phases(&store, &project, slug)
-            .map_err(|e| error_response(e, format))?;
+        let phases = rdm_ext_roadmaps::io::list_phases(&store, &project, slug)
+            .map_err(|e| roadmap_error_response(e, format))?;
         let done_count = phases
             .iter()
             .filter(|(_, doc)| doc.frontmatter.status.is_terminal())
@@ -300,14 +301,14 @@ pub async fn get_roadmap(
 ) -> Result<Response, Response> {
     let store = state.store();
     let roadmap_doc = match filters.at.as_deref() {
-        Some(sha) => rdm_core::io::load_roadmap_at(&store, &project, &roadmap, sha)
-            .map_err(|e| error_response(e, format))?,
-        None => rdm_core::io::load_roadmap(&store, &project, &roadmap)
-            .map_err(|e| error_response(e, format))?,
+        Some(sha) => rdm_ext_roadmaps::io::load_roadmap_at(&store, &project, &roadmap, sha)
+            .map_err(|e| roadmap_error_response(e, format))?,
+        None => rdm_ext_roadmaps::io::load_roadmap(&store, &project, &roadmap)
+            .map_err(|e| roadmap_error_response(e, format))?,
     };
 
-    let mut phases = rdm_core::io::list_phases(&store, &project, &roadmap)
-        .map_err(|e| error_response(e, format))?;
+    let mut phases = rdm_ext_roadmaps::io::list_phases(&store, &project, &roadmap)
+        .map_err(|e| roadmap_error_response(e, format))?;
 
     // The draft panel's `doc` dropdowns list the *unfiltered* phases —
     // capture them before the `?tag=` filter narrows the table below.
@@ -636,8 +637,8 @@ pub async fn update_roadmap(
     // touches a commit primitive itself.
     state.post_mutate();
 
-    let phases = rdm_core::io::list_phases(&store, &project, &roadmap)
-        .map_err(|e| error_response(e, format))?;
+    let phases = rdm_ext_roadmaps::io::list_phases(&store, &project, &roadmap)
+        .map_err(|e| roadmap_error_response(e, format))?;
     let phase_statuses: Vec<PhaseStatus> =
         phases.iter().map(|(_, d)| d.frontmatter.status).collect();
     let (status_text, _) = computed_roadmap_status(&phase_statuses);
@@ -675,7 +676,7 @@ mod tests {
     use tempfile::TempDir;
     use tower::ServiceExt;
 
-    use rdm_core::model::PhaseStatus;
+    use rdm_ext_roadmaps::model::PhaseStatus;
 
     use crate::router::build_router;
     use crate::state::AppState;
@@ -1863,9 +1864,9 @@ mod tests {
     fn setup_with_roadmap_body() -> (TempDir, AppState) {
         let (dir, state) = setup();
         let mut store = state.store();
-        let mut roadmap_doc = rdm_core::io::load_roadmap(&store, "demo", "alpha").unwrap();
+        let mut roadmap_doc = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "alpha").unwrap();
         roadmap_doc.body = "Intro paragraph. The roadmap span here. Outro.\n".to_string();
-        rdm_core::io::write_roadmap(&mut store, "demo", "alpha", &roadmap_doc).unwrap();
+        rdm_ext_roadmaps::io::write_roadmap(&mut store, "demo", "alpha", &roadmap_doc).unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
         (dir, state)
     }
@@ -2018,9 +2019,9 @@ mod tests {
     fn setup_with_bodies() -> (TempDir, AppState) {
         let (dir, state) = setup();
         let mut store = state.store();
-        let mut roadmap_doc = rdm_core::io::load_roadmap(&store, "demo", "alpha").unwrap();
+        let mut roadmap_doc = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "alpha").unwrap();
         roadmap_doc.body = "Roadmap body with a roadmap span here.\n".to_string();
-        rdm_core::io::write_roadmap(&mut store, "demo", "alpha", &roadmap_doc).unwrap();
+        rdm_ext_roadmaps::io::write_roadmap(&mut store, "demo", "alpha", &roadmap_doc).unwrap();
         for (stem, body) in [
             ("phase-1-first", "First phase body with **bold** text.\n"),
             ("phase-2-second", "Second phase body plain.\n"),
@@ -2356,9 +2357,9 @@ mod tests {
             },
         )
         .unwrap();
-        let mut roadmap_doc = rdm_core::io::load_roadmap(&store, "demo", "alpha").unwrap();
+        let mut roadmap_doc = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "alpha").unwrap();
         roadmap_doc.body = "See [the task](rdm:task/referenced).".to_string();
-        rdm_core::io::write_roadmap(&mut store, "demo", "alpha", &roadmap_doc).unwrap();
+        rdm_ext_roadmaps::io::write_roadmap(&mut store, "demo", "alpha", &roadmap_doc).unwrap();
         rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
             rdm_extkit::test_support::seed::SeedRoadmap {

@@ -17,10 +17,11 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Phase, PhaseStatus, Review};
+use rdm_core::model::Review;
 use rdm_core::ops;
 use rdm_core::store::VersionedStore;
 use rdm_ext_plans::model::Plan;
+use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
 use rdm_ext_runs::model::Run;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_transcript::transcript::TranscriptSource;
@@ -117,7 +118,7 @@ pub fn era_of(at: DateTime<Utc>) -> &'static str {
 }
 
 /// A roadmap's phases, by stem.
-type PhaseList = Vec<(String, Document<rdm_core::model::Phase>)>;
+type PhaseList = Vec<(String, Document<rdm_ext_roadmaps::model::Phase>)>;
 
 /// Mining options.
 pub struct MineOptions<'a> {
@@ -278,7 +279,7 @@ fn build(
     }
 }
 
-fn phase_view(p: &rdm_core::model::Phase) -> (String, Option<String>, String) {
+fn phase_view(p: &rdm_ext_roadmaps::model::Phase) -> (String, Option<String>, String) {
     (
         p.status.to_string(),
         p.difficulty.map(|d| d.to_string()),
@@ -304,6 +305,10 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
         let what = what.to_owned();
         move |err: rdm_core::error::Error| format!("{what}: {err}")
     };
+    let er = |what: &str| {
+        let what = what.to_owned();
+        move |err: rdm_ext_roadmaps::Error| format!("{what}: {err}")
+    };
     let reviews = rdm_core::io::list_reviews(store, project).map_err(e("listing reviews"))?;
     let runs: Vec<Run> = rdm_ext_runs::ops::list_runs(store, project)
         .map_err(|err| format!("listing runs: {err}"))?
@@ -312,18 +317,18 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
         .collect();
 
     let mut roadmaps: Vec<(String, PhaseList)> = Vec::new();
-    for r in rdm_core::io::list_roadmaps(store, project).map_err(e("listing roadmaps"))? {
+    for r in rdm_ext_roadmaps::io::list_roadmaps(store, project).map_err(er("listing roadmaps"))? {
         let slug = r.frontmatter.roadmap.clone();
-        let phases =
-            rdm_core::io::list_phases(store, project, &slug).map_err(e("listing phases"))?;
+        let phases = rdm_ext_roadmaps::io::list_phases(store, project, &slug)
+            .map_err(er("listing phases"))?;
         roadmaps.push((slug, phases));
     }
-    for r in rdm_core::io::list_archived_roadmaps(store, project)
-        .map_err(e("listing archived roadmaps"))?
+    for r in rdm_ext_roadmaps::io::list_archived_roadmaps(store, project)
+        .map_err(er("listing archived roadmaps"))?
     {
         let slug = r.frontmatter.roadmap.clone();
-        let phases = rdm_core::io::list_archived_phases(store, project, &slug)
-            .map_err(e("listing archived phases"))?;
+        let phases = rdm_ext_roadmaps::io::list_archived_phases(store, project, &slug)
+            .map_err(er("listing archived phases"))?;
         roadmaps.push((slug, phases));
     }
 
@@ -529,7 +534,7 @@ mod tests {
     /// phase status write does: `completed` stamped today on a terminal
     /// status, and `commit` and the review stamps cleared.
     fn status(s: &mut MemoryStore, stem: &str, st: PhaseStatus, body: BodyUpdate) {
-        let mut doc = rdm_core::io::load_phase(s, "p", "r", stem).unwrap();
+        let mut doc = rdm_ext_roadmaps::io::load_phase(s, "p", "r", stem).unwrap();
         let phase = &mut doc.frontmatter;
         phase.status = st;
         phase.completed = st.is_terminal().then(|| chrono::Local::now().date_naive());
@@ -537,7 +542,7 @@ mod tests {
         phase.review_sha = None;
         phase.review_branch = None;
         body.apply(&mut doc.body).unwrap();
-        rdm_core::io::write_phase(s, "p", "r", stem, &doc).unwrap();
+        rdm_ext_roadmaps::io::write_phase(s, "p", "r", stem, &doc).unwrap();
         s.commit().unwrap();
     }
 

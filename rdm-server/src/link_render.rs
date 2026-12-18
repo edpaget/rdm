@@ -227,10 +227,10 @@ fn classify_item(
     let class = match ItemRef::from_doc_ref(target) {
         Some(ItemRef::Roadmap { .. }) => "rdm-link-item".to_string(),
         Some(ItemRef::Phase { roadmap, stem }) => item_status_class(
-            rdm_core::io::resolve_phase_stem(store, project, &roadmap, &stem)
+            rdm_ext_roadmaps::io::resolve_phase_stem(store, project, &roadmap, &stem)
                 .ok()
                 .and_then(|resolved_stem| {
-                    rdm_core::io::load_phase(store, project, &roadmap, &resolved_stem).ok()
+                    rdm_ext_roadmaps::io::load_phase(store, project, &roadmap, &resolved_stem).ok()
                 })
                 .map(|doc| doc.frontmatter.status.to_string()),
         ),
@@ -565,7 +565,7 @@ fn item_ref_view(
 ) -> Option<ReferencedByEntry> {
     match ItemRef::from_doc_ref(doc.doc())? {
         ItemRef::Roadmap { roadmap } => {
-            let d = rdm_core::io::load_roadmap(store, project, &roadmap).ok()?;
+            let d = rdm_ext_roadmaps::io::load_roadmap(store, project, &roadmap).ok()?;
             Some(ReferencedByEntry {
                 href: crate::review_views::item_detail_href(
                     project,
@@ -578,7 +578,7 @@ fn item_ref_view(
             })
         }
         ItemRef::Phase { roadmap, stem } => {
-            let d = rdm_core::io::load_phase(store, project, &roadmap, &stem).ok()?;
+            let d = rdm_ext_roadmaps::io::load_phase(store, project, &roadmap, &stem).ok()?;
             Some(ReferencedByEntry {
                 href: crate::review_views::item_detail_href(
                     project,

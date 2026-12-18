@@ -145,7 +145,7 @@ fn seed(gated: bool) -> MemoryStore {
     )
     .unwrap();
     for path in [
-        rdm_core::paths::phase_path(PROJECT, ROADMAP, STEM),
+        rdm_ext_roadmaps::kind::phase_path(PROJECT, ROADMAP, STEM),
         rdm_ext_tasks::kind::task_path(PROJECT, TASK),
     ] {
         let text = store.read(&path).unwrap();
@@ -237,7 +237,7 @@ fn phase_item() -> ItemRef {
 /// to its frontmatter.
 fn phase_text(store: &MemoryStore, status: &str, extra: &str) -> String {
     let text = store
-        .read(&rdm_core::paths::phase_path(PROJECT, ROADMAP, STEM))
+        .read(&rdm_ext_roadmaps::kind::phase_path(PROJECT, ROADMAP, STEM))
         .unwrap();
     let text = text.replacen(
         "status: needs-review",
@@ -278,7 +278,7 @@ fn override_context() -> CallContext {
 
 /// Asserts the phase file is as committed and nothing is staged.
 fn assert_untouched(store: &mut MemoryStore) {
-    let path: RelPath = rdm_core::paths::phase_path(PROJECT, ROADMAP, STEM);
+    let path: RelPath = rdm_ext_roadmaps::kind::phase_path(PROJECT, ROADMAP, STEM);
     let before = store.read(&path).unwrap();
     let head = store.head_sha().unwrap();
     store.commit().unwrap();
@@ -492,7 +492,7 @@ fn a_write_that_does_not_enter_reviewed_is_not_gated() {
         .unwrap();
     store.commit().unwrap();
     let text = store
-        .read(&rdm_core::paths::phase_path(PROJECT, ROADMAP, STEM))
+        .read(&rdm_ext_roadmaps::kind::phase_path(PROJECT, ROADMAP, STEM))
         .unwrap()
         .replacen("title: Enforce", "title: Enforce it", 1);
     put(

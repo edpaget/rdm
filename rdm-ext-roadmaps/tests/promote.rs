@@ -132,14 +132,14 @@ fn promote_task_to_roadmap() {
     assert!(!store.exists(&rdm_ext_tasks::kind::task_path(PROJECT, "big-feature")));
 
     // The roadmap keeps the task's metadata in its body.
-    let loaded_rm = rdm_core::io::load_roadmap(&store, PROJECT, "big-feature-rm").unwrap();
+    let loaded_rm = rdm_ext_roadmaps::io::load_roadmap(&store, PROJECT, "big-feature-rm").unwrap();
     assert_eq!(loaded_rm.frontmatter.title, "Big Feature");
     assert!(loaded_rm.body.contains("priority: high"));
     assert!(loaded_rm.body.contains("created: 2026-03-15"));
     assert!(loaded_rm.body.contains("tags: infra"));
 
     let loaded_phase =
-        rdm_core::io::load_phase(&store, PROJECT, "big-feature-rm", "big-feature").unwrap();
+        rdm_ext_roadmaps::io::load_phase(&store, PROJECT, "big-feature-rm", "big-feature").unwrap();
     assert_eq!(loaded_phase.frontmatter.title, "Big Feature");
     assert_eq!(loaded_phase.body, "Task body content.\n");
     // The task's tags carry onto the seed phase too.
@@ -210,12 +210,12 @@ fn promote_task_moves_unknown_frontmatter_onto_the_phase() {
     )
     .unwrap();
 
-    let phase_path = rdm_core::paths::phase_path(PROJECT, "fix-map", "fix");
+    let phase_path = rdm_ext_roadmaps::kind::phase_path(PROJECT, "fix-map", "fix");
     let frontmatter = stored_frontmatter(&store, &phase_path);
     assert!(frontmatter.starts_with("phase: 1\n"), "{frontmatter}");
     assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
     assert!(!frontmatter.contains("difficulty"), "{frontmatter}");
-    let phase = rdm_core::io::load_phase(&store, PROJECT, "fix-map", "fix").unwrap();
+    let phase = rdm_ext_roadmaps::io::load_phase(&store, PROJECT, "fix-map", "fix").unwrap();
     assert_eq!(phase.frontmatter.difficulty, None);
 }
 
@@ -237,7 +237,7 @@ fn promote_task_writes_links_and_raises_min_rdm_version() {
     .unwrap();
 
     let roadmap = store
-        .read(&rdm_core::paths::roadmap_path(PROJECT, "fix-map"))
+        .read(&rdm_ext_roadmaps::kind::roadmap_path(PROJECT, "fix-map"))
         .unwrap();
     assert!(roadmap.contains("- rdm:phase/fix-map/fix\n"), "{roadmap}");
     let config = rdm_core::io::load_config(&store).unwrap();
@@ -279,8 +279,10 @@ fn promote_task_refuses_an_unknown_alias_to_a_key_the_phase_declares_and_writes_
     assert!(err.problem().contains("`copy`"), "{err}");
     assert!(err.problem().contains("`*d`"), "{err}");
 
-    assert!(!store.exists(&rdm_core::paths::roadmap_path(PROJECT, "fix-map")));
-    assert!(!store.exists(&rdm_core::paths::phase_path(PROJECT, "fix-map", "fix")));
+    assert!(!store.exists(&rdm_ext_roadmaps::kind::roadmap_path(PROJECT, "fix-map")));
+    assert!(!store.exists(&rdm_ext_roadmaps::kind::phase_path(
+        PROJECT, "fix-map", "fix"
+    )));
     assert_eq!(store.read(&path).unwrap(), content);
 }
 
@@ -321,8 +323,10 @@ fn promote_task_refuses_a_task_kind_that_declares_no_keys() {
         "{result:?}"
     );
 
-    assert!(!store.exists(&rdm_core::paths::roadmap_path(PROJECT, "fix-map")));
-    assert!(!store.exists(&rdm_core::paths::phase_path(PROJECT, "fix-map", "fix")));
+    assert!(!store.exists(&rdm_ext_roadmaps::kind::roadmap_path(PROJECT, "fix-map")));
+    assert!(!store.exists(&rdm_ext_roadmaps::kind::phase_path(
+        PROJECT, "fix-map", "fix"
+    )));
     assert_eq!(store.read(&path).unwrap(), content);
 }
 
@@ -371,7 +375,7 @@ fn consolidate_appends_phase_with_number_body_tags_and_provenance() {
     assert!(phase_doc.body.contains("Consolidated from task `fold-me`"));
     assert!(phase_doc.body.contains("Original task body."));
 
-    let loaded_rm = rdm_core::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
+    let loaded_rm = rdm_ext_roadmaps::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
     assert_eq!(
         loaded_rm.frontmatter.phases,
         vec!["phase-1-existing".to_string(), "fold-me".to_string()]
@@ -473,7 +477,7 @@ fn consolidate_missing_task_errors() {
     );
     assert!(matches!(result, Err(Error::TaskNotFound(_))));
 
-    let loaded_rm = rdm_core::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
+    let loaded_rm = rdm_ext_roadmaps::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
     assert!(loaded_rm.frontmatter.phases.is_empty());
 }
 
@@ -494,10 +498,7 @@ fn consolidate_missing_roadmap_errors() {
         "does-not-exist",
         None,
     );
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::RoadmapNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::RoadmapNotFound(_))));
     assert!(!items.calls.iter().any(|c| c.starts_with("task.fold-into")));
 
     let reloaded = rdm_ext_tasks::io::load_task(&store, PROJECT, "untouched-task").unwrap();
@@ -524,9 +525,9 @@ fn consolidate_already_terminal_task_errors() {
         );
         assert!(!items.calls.iter().any(|c| c.starts_with("task.fold-into")));
 
-        let loaded_rm = rdm_core::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
+        let loaded_rm = rdm_ext_roadmaps::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
         assert!(loaded_rm.frontmatter.phases.is_empty());
-        assert!(!store.exists(&rdm_core::paths::phase_path(
+        assert!(!store.exists(&rdm_ext_roadmaps::kind::phase_path(
             PROJECT,
             "theme-rm",
             "terminal-task"
@@ -550,7 +551,7 @@ fn promote_writes_the_phase_under_the_task_slug() {
     )
     .unwrap();
     assert_eq!(doc.frontmatter.phases, ["big-feature"]);
-    let path = rdm_core::paths::phase_path(PROJECT, "rm", "big-feature");
+    let path = rdm_ext_roadmaps::kind::phase_path(PROJECT, "rm", "big-feature");
     assert!(store.read(&path).unwrap().starts_with("---\nphase: 1\n"));
 }
 
@@ -577,7 +578,7 @@ fn promoting_a_task_named_roadmap_is_refused_and_writes_nothing() {
         "{result:?}"
     );
     assert!(store.exists(&rdm_ext_tasks::kind::task_path(PROJECT, "roadmap")));
-    assert!(!store.exists(&rdm_core::paths::roadmap_path(PROJECT, "rm")));
+    assert!(!store.exists(&rdm_ext_roadmaps::kind::roadmap_path(PROJECT, "rm")));
 }
 
 #[test]
@@ -624,10 +625,12 @@ fn promoting_or_consolidating_a_task_named_by_a_number_is_refused_and_writes_not
         );
         assert!(!items.calls.iter().any(|c| c.starts_with("task.fold-into")));
         assert!(store.exists(&rdm_ext_tasks::kind::task_path(PROJECT, slug)));
-        assert!(!store.exists(&rdm_core::paths::phase_path(PROJECT, "theme-rm", slug)));
+        assert!(!store.exists(&rdm_ext_roadmaps::kind::phase_path(
+            PROJECT, "theme-rm", slug
+        )));
     }
-    assert!(!store.exists(&rdm_core::paths::roadmap_path(PROJECT, "rm")));
-    let theme = rdm_core::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
+    assert!(!store.exists(&rdm_ext_roadmaps::kind::roadmap_path(PROJECT, "rm")));
+    let theme = rdm_ext_roadmaps::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
     assert_eq!(theme.frontmatter.phases, ["first"]);
 }
 
@@ -648,7 +651,7 @@ fn consolidate_writes_the_phase_under_the_task_slug() {
             r#"task.fold-into {"project":"fbm","roadmap":"theme-rm","slug":"fold-me","stem":"fold-me"}"#
         )
     );
-    let path = rdm_core::paths::phase_path(PROJECT, "theme-rm", "fold-me");
+    let path = rdm_ext_roadmaps::kind::phase_path(PROJECT, "theme-rm", "fold-me");
     assert!(store.read(&path).unwrap().starts_with("---\nphase: 1\n"));
 }
 

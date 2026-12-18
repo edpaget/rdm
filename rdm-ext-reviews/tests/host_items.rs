@@ -259,7 +259,7 @@ fn a_comment_is_scoped_to_a_phase_only_the_host_knows() {
     assert!(
         matches!(
             err,
-            rdm_ext_reviews::Error::Core(rdm_core::error::Error::PhaseNotFound(ref n)) if n == "9"
+            rdm_ext_reviews::Error::PhaseNotFound(ref n) if n == "9"
         ),
         "{err:?}"
     );
@@ -267,7 +267,7 @@ fn a_comment_is_scoped_to_a_phase_only_the_host_knows() {
     assert!(
         matches!(
             err,
-            rdm_ext_reviews::Error::Core(rdm_core::error::Error::RoadmapNotFound(ref r)) if r == "gone"
+            rdm_ext_reviews::Error::RoadmapNotFound(ref r) if r == "gone"
         ),
         "{err:?}"
     );

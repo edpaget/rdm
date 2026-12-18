@@ -134,7 +134,7 @@ pub struct CreateRun<'a> {
 /// # Errors
 ///
 /// Returns [`CoreError::ProjectNotFound`] if the project doesn't exist,
-/// [`CoreError::RoadmapNotFound`] / [`Error::TaskNotFound`] if the target
+/// [`Error::RoadmapNotFound`] / [`Error::TaskNotFound`] if the target
 /// doesn't exist, [`Error::RunIdExhausted`] if repeated id-generation
 /// attempts all collided, [`CoreError::Io`] if the write fails, or
 /// [`CoreError::FrontmatterParse`] if serialization fails.
@@ -192,7 +192,7 @@ pub fn create_run<S: Store + Calls>(store: &mut S, req: CreateRun<'_>) -> Result
         // through its `task.get`, whoever serves them.
         RunTarget::Roadmap(slug) => {
             if !PlanItems::new(&mut *store).roadmap_exists(project, slug)? {
-                return Err(CoreError::RoadmapNotFound(slug.clone()).into());
+                return Err(Error::RoadmapNotFound(slug.clone()));
             }
         }
         RunTarget::Task(slug) => {
@@ -344,7 +344,7 @@ fn load_open_run(store: &impl Store, project: &str, run_id: &str) -> Result<Docu
 /// Returns [`Error::RunNotFound`] if the run doesn't exist,
 /// [`Error::RunNotOpen`] if it is closed or abandoned,
 /// [`Error::RunUnitAlreadyOpen`] while another unit entry is still open,
-/// [`CoreError::PhaseNotFound`] / [`CoreError::RoadmapNotFound`] if a roadmap run's
+/// [`Error::PhaseNotFound`] / [`Error::RoadmapNotFound`] if a roadmap run's
 /// unit does not resolve to an existing phase — including a unit that is not
 /// a single path component (such as `../x`) — [`Error::RunUnitMismatch`] if
 /// a task run's unit is not its task, [`Error::Host`] if the host's
@@ -371,7 +371,7 @@ pub fn start_unit<S: Store + Calls>(
             // A unit that is not a single path component (`../x`) can never
             // name a phase, so it is never asked after.
             if !rdm_core::paths::is_single_component(unit) {
-                return Err(CoreError::PhaseNotFound(unit.to_string()).into());
+                return Err(Error::PhaseNotFound(unit.to_string()));
             }
             // The phase is read through the host's `phase.get`, whoever
             // serves phases, which resolves a phase number to its stem.
@@ -384,10 +384,10 @@ pub fn start_unit<S: Store + Calls>(
                         && is_phase_number(unit)
                         && !items.roadmap_exists(project, roadmap)? =>
                 {
-                    return Err(CoreError::RoadmapNotFound(roadmap.clone()).into());
+                    return Err(Error::RoadmapNotFound(roadmap.clone()));
                 }
                 Err(err) if is_absent(&err) => {
-                    return Err(CoreError::PhaseNotFound(unit.to_string()).into());
+                    return Err(Error::PhaseNotFound(unit.to_string()));
                 }
                 Err(err) => return Err(err.into()),
             }
@@ -661,13 +661,13 @@ mod tests {
     /// Deletes roadmap `slug` and its phases straight through the store:
     /// the roadmap operations live in the roadmaps extension.
     fn delete_roadmap(store: &mut MemoryStore, project: &str, slug: &str) {
-        for (stem, _) in rdm_core::io::list_phases(store, project, slug).unwrap() {
+        for (stem, _) in rdm_ext_roadmaps::io::list_phases(store, project, slug).unwrap() {
             store
-                .delete(&rdm_core::paths::phase_path(project, slug, &stem))
+                .delete(&rdm_ext_roadmaps::kind::phase_path(project, slug, &stem))
                 .unwrap();
         }
         store
-            .delete(&rdm_core::paths::roadmap_path(project, slug))
+            .delete(&rdm_ext_roadmaps::kind::roadmap_path(project, slug))
             .unwrap();
     }
 
@@ -834,7 +834,7 @@ mod tests {
         ));
         assert!(matches!(
             req("test", RunTarget::Roadmap("ghost".to_string())),
-            Err(Error::Core(CoreError::RoadmapNotFound(_)))
+            Err(Error::RoadmapNotFound(_))
         ));
         assert!(matches!(
             req("test", RunTarget::Task("ghost".to_string())),
@@ -950,7 +950,7 @@ mod tests {
             assert!(
                 matches!(
                     start_unit(&mut StoreItems::new(&mut store, crate::test_kinds()), "test", &roadmap_run, bad, t(31, 0)),
-                    Err(Error::Core(CoreError::PhaseNotFound(ref u))) if u == bad
+                    Err(Error::PhaseNotFound(ref u)) if u == bad
                 ),
                 "roadmap run {bad:?}"
             );
@@ -1062,7 +1062,7 @@ mod tests {
                     bad,
                     t(31, 0)
                 ),
-                Err(Error::Core(CoreError::PhaseNotFound(_)))
+                Err(Error::PhaseNotFound(_))
             ));
         }
     }
@@ -1074,11 +1074,11 @@ mod tests {
         delete_roadmap(&mut store, "test", "alpha");
         assert!(matches!(
             start_unit(&mut StoreItems::new(&mut store, crate::test_kinds()), "test", &id, "1", t(31, 0)),
-            Err(Error::Core(CoreError::RoadmapNotFound(ref slug))) if slug == "alpha"
+            Err(Error::RoadmapNotFound(ref slug)) if slug == "alpha"
         ));
         assert!(matches!(
             start_unit(&mut StoreItems::new(&mut store, crate::test_kinds()), "test", &id, "phase-1-one", t(31, 0)),
-            Err(Error::Core(CoreError::PhaseNotFound(ref unit))) if unit == "phase-1-one"
+            Err(Error::PhaseNotFound(ref unit)) if unit == "phase-1-one"
         ));
     }
 

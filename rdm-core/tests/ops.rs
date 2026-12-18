@@ -1,4 +1,3 @@
-use chrono::NaiveDate;
 use rdm_core::config::Config;
 use rdm_core::document::Document;
 use rdm_core::error::Error;
@@ -20,68 +19,6 @@ fn index_md() -> rdm_core::store::RelPath {
 // -- Write + Load round-trip tests --
 
 #[test]
-fn write_and_load_roadmap() {
-    let mut store = make_store();
-    let doc = Document {
-        frontmatter: Roadmap {
-            project: "fbm".to_string(),
-            roadmap: "two-way-players".to_string(),
-            title: "Two-Way Player Identity".to_string(),
-            phases: vec![
-                "phase-1-core-valuation".to_string(),
-                "phase-2-keeper-service".to_string(),
-            ],
-            dependencies: Some(vec!["keeper-surplus-value".to_string()]),
-            priority: None,
-            tags: None,
-        },
-        body: "Summary here.\n".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
-    };
-    rdm_core::io::write_roadmap(&mut store, "fbm", "two-way-players", &doc).unwrap();
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "two-way-players").unwrap();
-    assert_eq!(loaded.frontmatter, doc.frontmatter);
-    assert_eq!(loaded.body, doc.body);
-}
-
-#[test]
-fn write_and_load_phase() {
-    let mut store = make_store();
-    let doc = Document {
-        frontmatter: Phase {
-            phase: 1,
-            title: "Core valuation layer".to_string(),
-            status: PhaseStatus::Done,
-            tags: None,
-            completed: Some(NaiveDate::from_ymd_opt(2026, 3, 13).unwrap()),
-            commit: None,
-            review_sha: None,
-            review_branch: None,
-            started_head: None,
-            difficulty: None,
-            model: None,
-            blocked_reason: None,
-            gate_override: None,
-        },
-        body: "## Steps\n\n1. Do things.\n".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
-    };
-    rdm_core::io::write_phase(
-        &mut store,
-        "fbm",
-        "two-way-players",
-        "phase-1-core-valuation",
-        &doc,
-    )
-    .unwrap();
-    let loaded =
-        rdm_core::io::load_phase(&store, "fbm", "two-way-players", "phase-1-core-valuation")
-            .unwrap();
-    assert_eq!(loaded.frontmatter, doc.frontmatter);
-    assert_eq!(loaded.body, doc.body);
-}
-
-#[test]
 fn load_project_success() {
     let mut store = MemoryStore::new();
     rdm_core::ops::init::init(&mut store).unwrap();
@@ -97,13 +34,6 @@ fn load_project_not_found() {
     rdm_core::ops::init::init(&mut store).unwrap();
     let result = rdm_core::io::load_project(&store, "nonexistent");
     assert!(matches!(result, Err(Error::ProjectNotFound(ref s)) if s == "nonexistent"));
-}
-
-#[test]
-fn load_roadmap_not_found() {
-    let store = make_store();
-    let result = rdm_core::io::load_roadmap(&store, "fbm", "nonexistent");
-    assert!(matches!(result, Err(Error::RoadmapNotFound(ref s)) if s == "nonexistent"));
 }
 
 // -- Init tests --

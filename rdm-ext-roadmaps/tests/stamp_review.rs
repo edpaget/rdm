@@ -2,9 +2,9 @@
 //! stamp `rdm review restamp` records: the source HEAD and, when given,
 //! its branch.
 
-use rdm_core::model::PhaseStatus;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_roadmaps::RoadmapsExtension;
+use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_extkit::items::{PlanItems, TopLevel};
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
@@ -73,7 +73,7 @@ fn a_stamp_sets_needs_review_with_the_head_and_branch() {
         .unwrap();
     drop(calls);
 
-    let phase = rdm_core::io::load_phase(&store, PROJECT, "rm", "phase-1-one").unwrap();
+    let phase = rdm_ext_roadmaps::io::load_phase(&store, PROJECT, "rm", "phase-1-one").unwrap();
     let fm = &phase.frontmatter;
     assert_eq!(fm.status, PhaseStatus::NeedsReview);
     assert_eq!(fm.review_sha.as_deref(), Some("abc123"));
@@ -91,7 +91,7 @@ fn a_stamp_without_a_branch_records_none() {
         .unwrap();
     drop(calls);
 
-    let phase = rdm_core::io::load_phase(&store, PROJECT, "rm", "phase-1-one").unwrap();
+    let phase = rdm_ext_roadmaps::io::load_phase(&store, PROJECT, "rm", "phase-1-one").unwrap();
     assert_eq!(phase.frontmatter.review_sha.as_deref(), Some("abc123"));
     assert_eq!(phase.frontmatter.review_branch, None);
 }

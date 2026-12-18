@@ -69,7 +69,10 @@
 pub mod display;
 pub mod error;
 mod extension;
+pub mod io;
 pub mod json;
+pub mod kind;
+pub mod model;
 pub mod ops;
 pub mod promote;
 pub mod tree;

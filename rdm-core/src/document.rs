@@ -214,14 +214,6 @@ pub(crate) mod unknown_keys_support {
             "---\nname: p\ntitle: P\nsource:\n  repo: git@example.com:p.git\n  default_branch: main\n---\n",
         ),
         (
-            "roadmap",
-            "---\nproject: p\nroadmap: r\ntitle: R\nphases:\n- rdm:phase/r/phase-1-a\n- rdm:phase/r/phase-2-b\npriority: high\ntags:\n- x\n---\n\nSummary.\n",
-        ),
-        (
-            "phase",
-            "---\nphase: 1\ntitle: Core valuation\nstatus: done\ncompleted: 2026-03-13\n---\n\n## Context\n\nDetails.\n",
-        ),
-        (
             "ticket",
             "---\nproject: p\ntitle: Fix bug\nstatus: open\npriority: high\ncreated: 2026-03-14\ntags:\n- data\n---\n\nDetails.\n",
         ),
@@ -249,51 +241,9 @@ mod tests {
     use super::unknown_keys_support::CANONICAL;
     use super::*;
     use crate::item_ref::ItemRef;
-    use crate::model::{Phase, PhaseStatus, Priority, ReviewTarget};
+    use crate::model::{Priority, ReviewTarget};
     use crate::test_fixture::{Step, StepStatus, Ticket, TicketStatus};
     use chrono::NaiveDate;
-
-    #[test]
-    fn parse_phase_document() {
-        let content = "---\nphase: 1\ntitle: Core valuation\nstatus: done\ncompleted: 2026-03-13\n---\n\n## Context\n\nSome details.\n";
-        let doc: Document<Phase> = Document::parse(content).unwrap();
-        assert_eq!(doc.frontmatter.phase, 1);
-        assert_eq!(doc.frontmatter.title, "Core valuation");
-        assert_eq!(doc.frontmatter.status, PhaseStatus::Done);
-        assert_eq!(
-            doc.frontmatter.completed,
-            Some(NaiveDate::from_ymd_opt(2026, 3, 13).unwrap())
-        );
-        assert_eq!(doc.body, "## Context\n\nSome details.\n");
-    }
-
-    #[test]
-    fn render_phase_document() {
-        let doc = Document {
-            frontmatter: Phase {
-                phase: 1,
-                title: "Core valuation".to_string(),
-                status: PhaseStatus::Done,
-                tags: None,
-                completed: Some(NaiveDate::from_ymd_opt(2026, 3, 13).unwrap()),
-                commit: None,
-                review_sha: None,
-                review_branch: None,
-                started_head: None,
-                difficulty: None,
-                model: None,
-                blocked_reason: None,
-                gate_override: None,
-            },
-            body: "## Context\n\nDetails.\n".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
-        };
-        let rendered = doc.render().unwrap();
-        assert!(rendered.starts_with("---\n"));
-        assert!(rendered.contains("phase: 1"));
-        assert!(rendered.contains("status: done"));
-        assert!(rendered.contains("## Context"));
-    }
 
     #[test]
     fn parse_render_round_trip() {
@@ -1072,40 +1022,6 @@ Still loads.
     }
 
     #[test]
-    fn a_phase_is_read_back_whole_and_written_the_same_twice() {
-        use crate::model::{Difficulty, GateOverride, ModelTier};
-
-        for s in strings_for_every_position() {
-            // `blocked_reason` is the last value.
-            let phase = Phase {
-                phase: 3,
-                title: s.clone(),
-                status: PhaseStatus::Blocked,
-                tags: Some(vec![s.clone(), "z".to_string()]),
-                completed: Some(NaiveDate::from_ymd_opt(2026, 3, 13).unwrap()),
-                commit: Some(s.clone()),
-                review_sha: Some(s.clone()),
-                review_branch: Some(s.clone()),
-                started_head: Some(s.clone()),
-                difficulty: Some(Difficulty::Hard),
-                model: Some(ModelTier::Large),
-                blocked_reason: Some(s.clone()),
-                gate_override: None,
-            };
-            let overridden = Phase {
-                gate_override: Some(GateOverride {
-                    reason: s.clone(),
-                    actor: s.clone(),
-                    at: NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
-                }),
-                ..phase.clone()
-            };
-            assert_stable(phase, "Body.\n", &format!("phase {s:?}"));
-            assert_stable(overridden, "Body.\n", &format!("overridden phase {s:?}"));
-        }
-    }
-
-    #[test]
     fn a_ticket_is_read_back_whole_and_written_the_same_twice() {
         for s in strings_for_every_position() {
             // `close_reason` is the last value.
@@ -1125,22 +1041,10 @@ Still loads.
     }
 
     #[test]
-    fn a_roadmap_and_a_project_are_read_back_whole_and_written_the_same_twice() {
-        use crate::model::{Project, Roadmap, Source};
+    fn a_project_is_read_back_whole_and_written_the_same_twice() {
+        use crate::model::{Project, Source};
 
         for s in strings_for_every_position() {
-            // The last tag is the last value.
-            let roadmap = Roadmap {
-                project: "p".to_string(),
-                roadmap: "r".to_string(),
-                title: s.clone(),
-                phases: vec!["phase-1-a".to_string(), s.clone()],
-                dependencies: Some(vec![s.clone()]),
-                priority: Some(Priority::Low),
-                tags: Some(vec!["a".to_string(), s.clone()]),
-            };
-            assert_stable(roadmap, "Body.\n", &format!("roadmap {s:?}"));
-
             // `default_branch` is the last value.
             let project = Project {
                 name: "p".to_string(),
@@ -1254,11 +1158,9 @@ Still loads.
 
     /// `content`, a document of `kind`, read and written back.
     fn rewritten_as(kind: &str, content: &str) -> String {
-        use crate::model::{Project, Roadmap};
+        use crate::model::Project;
         match kind {
             "project" => rewritten::<Project>(content),
-            "roadmap" => rewritten::<Roadmap>(content),
-            "phase" => rewritten::<Phase>(content),
             "ticket" => rewritten::<Ticket>(content),
             "review" => rewritten::<Review>(content),
             other => panic!("no such kind {other}"),
@@ -1282,16 +1184,6 @@ Still loads.
                 "project",
                 "---\ntitle: 'P'\nname: p\n---\n\nBody.\n",
                 "---\nname: p\ntitle: P\n---\n\nBody.\n",
-            ),
-            (
-                "roadmap",
-                "---\ntitle: 'R'\nroadmap: r\nproject: p\nphases: [phase-1-a]\ntags: [a, b]\ndependencies: ~\n---\n\nSummary.\n",
-                "---\nproject: p\nroadmap: r\ntitle: R\nphases:\n- rdm:phase/r/phase-1-a\ntags:\n- a\n- b\n---\n\nSummary.\n",
-            ),
-            (
-                "phase",
-                "---\nstatus: in-progress\nphase: 2\ntitle: 'Keeper: service'\ntags: [a, b]\ncommit: ~\nblocked_reason: |\n  waiting\n  on x\n---\n\nBody.\n",
-                "---\nphase: 2\ntitle: \"Keeper: service\"\nstatus: in-progress\ntags:\n- a\n- b\nblocked_reason: |-\n  waiting\n  on x\n---\n\nBody.\n",
             ),
             (
                 "review",
@@ -1424,28 +1316,15 @@ Still loads.
     /// set.
     struct FullFixtures {
         project: crate::model::Project,
-        roadmap: crate::model::Roadmap,
-        phase: Phase,
         review: Review,
     }
 
     /// The fully populated fixture of every kind.
     fn full_fixtures() -> FullFixtures {
-        use crate::model::{
-            AnchorState, CommitRepo, Difficulty, GateOverride, ModelTier, Project, Roadmap, Source,
-        };
+        use crate::model::{AnchorState, CommitRepo, Project, Source};
 
-        let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
         let at = Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap();
         let s = || "s".to_string();
-        let gate = || {
-            Some(GateOverride {
-                reason: s(),
-                actor: s(),
-                at: date,
-            })
-        };
-
         let project = Project {
             name: "p".to_string(),
             title: s(),
@@ -1453,32 +1332,6 @@ Still loads.
                 repo: s(),
                 default_branch: Some(s()),
             }),
-        };
-
-        let roadmap = Roadmap {
-            project: "p".to_string(),
-            roadmap: "r".to_string(),
-            title: s(),
-            phases: vec!["phase-1-a".to_string()],
-            dependencies: Some(vec![s()]),
-            priority: Some(Priority::Low),
-            tags: Some(vec![s()]),
-        };
-
-        let phase = Phase {
-            phase: 3,
-            title: s(),
-            status: PhaseStatus::Reviewed,
-            tags: Some(vec![s()]),
-            completed: Some(date),
-            commit: Some(s()),
-            review_sha: Some(s()),
-            review_branch: Some(s()),
-            started_head: Some(s()),
-            difficulty: Some(Difficulty::Hard),
-            model: Some(ModelTier::Large),
-            blocked_reason: Some(s()),
-            gate_override: gate(),
         };
 
         let review = Review {
@@ -1518,29 +1371,13 @@ Still loads.
             follows: Some(s()),
         };
 
-        FullFixtures {
-            project,
-            roadmap,
-            phase,
-            review,
-        }
+        FullFixtures { project, review }
     }
 
     #[test]
     fn an_unknown_key_is_kept_through_a_rewrite_for_every_kind() {
-        let FullFixtures {
-            project,
-            roadmap,
-            phase,
-            review,
-        } = full_fixtures();
+        let FullFixtures { project, review } = full_fixtures();
         assert_unknown_kept_through_a_rewrite(project, |p| p.title = "New".to_string(), "project");
-        assert_unknown_kept_through_a_rewrite(
-            roadmap,
-            |r| r.priority = Some(Priority::High),
-            "roadmap",
-        );
-        assert_unknown_kept_through_a_rewrite(phase, |p| p.status = PhaseStatus::Done, "phase");
         assert_unknown_kept_through_a_rewrite(
             review,
             |r| r.state = ReviewState::Addressed,
@@ -1609,36 +1446,15 @@ Still loads.
         }
     }
 
-    /// Every case of every kind, named. A phase's last value is a block
-    /// scalar case once its gate override is cleared.
+    /// Every case of every kind, named.
     fn rendering_cases() -> Vec<(String, String)> {
-        let FullFixtures {
-            project,
-            roadmap,
-            phase,
-            review,
-        } = full_fixtures();
+        let FullFixtures { project, review } = full_fixtures();
         let mut cases = Vec::new();
         rendering_cases_of(
             &mut cases,
             "project",
             &project,
             Some(|p, v| p.source.as_mut().unwrap().default_branch = Some(v)),
-        );
-        rendering_cases_of(
-            &mut cases,
-            "roadmap",
-            &roadmap,
-            Some(|r, v| *r.tags.as_mut().unwrap().last_mut().unwrap() = v),
-        );
-        rendering_cases_of(
-            &mut cases,
-            "phase",
-            &phase,
-            Some(|p, v| {
-                p.gate_override = None;
-                p.blocked_reason = Some(v);
-            }),
         );
         rendering_cases_of(
             &mut cases,
@@ -1679,62 +1495,6 @@ Still loads.
         (
             "project with a declared |+ last",
             "---\nname: p\ntitle: s\nsource:\n  repo: s\n  default_branch: |+\n    a\n    b\n\n\n---\n\nBody.\n",
-        ),
-        (
-            "roadmap as it is",
-            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- s\n---\n\nBody.\n",
-        ),
-        (
-            "roadmap with the unknown block",
-            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- s\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
-        ),
-        (
-            "roadmap with an unknown | last",
-            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- s\nnote: |\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "roadmap with an unknown |- last",
-            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- s\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "roadmap with a declared | last",
-            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- |\n  a\n  b\n\n---\n\nBody.\n",
-        ),
-        (
-            "roadmap with a declared |- last",
-            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- |-\n  a\n  b\n---\n\nBody.\n",
-        ),
-        (
-            "roadmap with a declared |+ last",
-            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- |+\n  a\n  b\n\n\n---\n\nBody.\n",
-        ),
-        (
-            "phase as it is",
-            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\n---\n\nBody.\n",
-        ),
-        (
-            "phase with the unknown block",
-            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
-        ),
-        (
-            "phase with an unknown | last",
-            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nnote: |\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "phase with an unknown |- last",
-            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "phase with a declared | last",
-            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: |\n  a\n  b\n\n---\n\nBody.\n",
-        ),
-        (
-            "phase with a declared |- last",
-            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: |-\n  a\n  b\n---\n\nBody.\n",
-        ),
-        (
-            "phase with a declared |+ last",
-            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: |+\n  a\n  b\n\n\n---\n\nBody.\n",
         ),
         (
             "review as it is",
@@ -1815,15 +1575,8 @@ Still loads.
 
     #[test]
     fn every_kind_converts_to_a_doc_and_back_without_loss() {
-        let FullFixtures {
-            project,
-            roadmap,
-            phase,
-            review,
-        } = full_fixtures();
+        let FullFixtures { project, review } = full_fixtures();
         assert_converts_without_loss(project, "project");
-        assert_converts_without_loss(roadmap, "roadmap");
-        assert_converts_without_loss(phase, "phase");
         assert_converts_without_loss(review, "review");
     }
 
@@ -1852,11 +1605,9 @@ Still loads.
 
     /// [`assert_viewed_through_a_doc`] for `content`, a document of `kind`.
     fn assert_viewed_through_a_doc_as(kind: &str, content: &str, what: &str) {
-        use crate::model::{Project, Roadmap};
+        use crate::model::Project;
         match kind {
             "project" => assert_viewed_through_a_doc::<Project>(content, what),
-            "roadmap" => assert_viewed_through_a_doc::<Roadmap>(content, what),
-            "phase" => assert_viewed_through_a_doc::<Phase>(content, what),
             "ticket" => assert_viewed_through_a_doc::<Ticket>(content, what),
             "review" => assert_viewed_through_a_doc::<Review>(content, what),
             other => panic!("no such kind {other}"),

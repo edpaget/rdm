@@ -37,7 +37,7 @@ impl PlanStatus {
     /// A superseded plan is closed for good: a later review verdict never
     /// downgrades it back to `approved`/`changes-requested`. Mirrors
     /// the tasks extension's `TaskStatus::is_terminal` and
-    /// [`PhaseStatus::is_terminal`](rdm_core::model::PhaseStatus::is_terminal).
+    /// the roadmaps extension's `PhaseStatus::is_terminal`.
     #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(self, PlanStatus::Superseded)

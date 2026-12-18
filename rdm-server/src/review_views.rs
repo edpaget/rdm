@@ -17,9 +17,10 @@ use crate::templates::{
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
-    Anchor, CommentDoc, CommentDocKind, Phase, Review, ReviewComment, ReviewState, ReviewTarget,
+    Anchor, CommentDoc, CommentDocKind, Review, ReviewComment, ReviewState, ReviewTarget,
 };
 use rdm_ext_reviews::anchor::Resolution;
+use rdm_ext_roadmaps::model::Phase;
 
 /// Detail-page path for a review target (the page its reviews render on).
 ///

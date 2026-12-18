@@ -265,9 +265,9 @@ fn store_with_every_reference() -> (MemoryStore, String) {
         },
     )
     .unwrap();
-    let mut next = rdm_core::io::load_roadmap(&store, "p", "next").unwrap();
+    let mut next = rdm_ext_roadmaps::io::load_roadmap(&store, "p", "next").unwrap();
     next.frontmatter.dependencies = Some(vec!["live".to_string()]);
-    rdm_core::io::write_roadmap(&mut store, "p", "next", &next).unwrap();
+    rdm_ext_roadmaps::io::write_roadmap(&mut store, "p", "next", &next).unwrap();
     // `second-plan` supersedes `fix-it-plan`, which is marked so.
     let mut first = rdm_ext_plans::io::load_plan(&store, "p", "fix-it-plan").unwrap();
     first.frontmatter.status = rdm_ext_plans::model::PlanStatus::Superseded;
@@ -347,33 +347,6 @@ fn project_edges_cover_every_builtin_reference_source() {
         4..body.len() - 1
     };
     let expected = vec![
-        body("roadmap", "live", "projects/p/roadmaps/live/roadmap.md"),
-        field(
-            "roadmap",
-            "live",
-            "contains",
-            &["phases", "0"],
-            doc("phase", "live/phase-1-first"),
-        ),
-        field(
-            "roadmap",
-            "next",
-            "contains",
-            &["phases", "0"],
-            doc("phase", "next/phase-1-second"),
-        ),
-        field(
-            "roadmap",
-            "next",
-            "depends-on",
-            &["dependencies", "0"],
-            doc("roadmap", "live"),
-        ),
-        body(
-            "phase",
-            "live/phase-1-first",
-            "projects/p/roadmaps/live/phase-1-first.md",
-        ),
         field(
             "review",
             change,
@@ -405,6 +378,33 @@ fn project_edges_cover_every_builtin_reference_source() {
             &format!("projects/p/reviews/{review}.md"),
         ),
         body("task", "fix-it", "projects/p/tasks/fix-it.md"),
+        body("roadmap", "live", "projects/p/roadmaps/live/roadmap.md"),
+        field(
+            "roadmap",
+            "live",
+            "contains",
+            &["phases", "0"],
+            doc("phase", "live/phase-1-first"),
+        ),
+        field(
+            "roadmap",
+            "next",
+            "contains",
+            &["phases", "0"],
+            doc("phase", "next/phase-1-second"),
+        ),
+        field(
+            "roadmap",
+            "next",
+            "depends-on",
+            &["dependencies", "0"],
+            doc("roadmap", "live"),
+        ),
+        body(
+            "phase",
+            "live/phase-1-first",
+            "projects/p/roadmaps/live/phase-1-first.md",
+        ),
         body("plan", "fix-it-plan", "projects/p/plans/fix-it-plan.md"),
         field(
             "plan",
@@ -772,7 +772,7 @@ fn resolve_item_link_numeric_phase_stem_propagates_frontmatter_parse_error() {
     // not-found variant.
     store
         .write(
-            &rdm_core::paths::phase_path("demo", "auth", "phase-1-design"),
+            &rdm_ext_roadmaps::kind::phase_path("demo", "auth", "phase-1-design"),
             "---\nphase: not-a-number\ntitle: Design\nstatus: not-started\n---\n\nBody.\n"
                 .to_string(),
         )
@@ -817,7 +817,7 @@ fn normalize_item_ref_numeric_phase_stem_propagates_frontmatter_parse_error() {
     .unwrap();
     store
         .write(
-            &rdm_core::paths::phase_path("demo", "auth", "phase-1-design"),
+            &rdm_ext_roadmaps::kind::phase_path("demo", "auth", "phase-1-design"),
             "---\nphase: not-a-number\ntitle: Design\nstatus: not-started\n---\n\nBody.\n"
                 .to_string(),
         )
@@ -971,7 +971,7 @@ fn resolve_item_link_finds_a_bare_phase_by_its_legacy_stem_and_never_the_reverse
 #[test]
 fn resolve_item_link_never_finds_the_roadmap_file_as_a_phase() {
     let store = store_with_foo(true);
-    assert!(store.exists(&rdm_core::paths::roadmap_path("demo", "r")));
+    assert!(store.exists(&rdm_ext_roadmaps::kind::roadmap_path("demo", "r")));
     for stem in ["roadmap", "phase-1-roadmap"] {
         assert!(!phase_link_exists(&store, stem), "{stem}");
     }
@@ -1506,10 +1506,10 @@ fn backlinks_finds_references_across_all_document_kinds_with_stable_order() {
     assert_eq!(
         docs,
         vec![
-            &builtin_referring("roadmap", "auth".to_string(), None),
-            &builtin_referring("phase", "auth/phase-1-design", None),
             &builtin_referring("review", "2026-07-01-1430-a1b2".to_string(), Some(1)),
             &builtin_referring("task", "other-task".to_string(), None),
+            &builtin_referring("roadmap", "auth".to_string(), None),
+            &builtin_referring("phase", "auth/phase-1-design", None),
         ]
     );
 

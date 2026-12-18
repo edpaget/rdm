@@ -30,6 +30,10 @@ pub enum Error {
     /// The task a promote or consolidate named does not exist. Carries the
     /// slug; the text is the tasks extension's own.
     TaskNotFound(String),
+    /// No roadmap of the project has this slug.
+    RoadmapNotFound(String),
+    /// No phase of the roadmap has this stem or number.
+    PhaseNotFound(String),
     /// A roadmap slug collided with a reserved prefix (see
     /// [`rdm_core::builtin_kinds::is_reserved_roadmap_slug`]).
     ReservedRoadmapSlug(String),
@@ -118,7 +122,7 @@ pub enum Error {
         /// The source phase's stem.
         stem: String,
         /// Its terminal status.
-        status: rdm_core::model::PhaseStatus,
+        status: crate::model::PhaseStatus,
     },
     /// Promoting a task needs the task kind's declared frontmatter keys, to
     /// tell the task's own keys from the unknown ones it carries onto the
@@ -225,6 +229,11 @@ impl fmt::Display for Error {
                  nothing was changed",
             ),
             Error::TaskNotFound(slug) => write!(f, "task not found: {slug}"),
+            Error::RoadmapNotFound(name) => write!(
+                f,
+                "roadmap not found: {name} — create it with `rdm roadmap create`"
+            ),
+            Error::PhaseNotFound(name) => write!(f, "phase not found: {name}"),
             Error::TaskAlreadyConsolidated(slug) => {
                 write!(
                     f,
@@ -288,7 +297,9 @@ impl Error {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
             Error::Host(err) => err.class,
-            Error::TaskNotFound(..) => ErrorClass::NotFound,
+            Error::TaskNotFound(..) | Error::RoadmapNotFound(..) | Error::PhaseNotFound(..) => {
+                ErrorClass::NotFound
+            }
             Error::ReservedRoadmapSlug(..)
             | Error::InvalidPhaseSelection(..)
             | Error::ReservedPhaseSlug { .. }
@@ -346,7 +357,7 @@ mod tests {
 
     #[test]
     fn a_core_error_prints_and_chains_as_the_core_error_does() {
-        let core = rdm_core::error::Error::RoadmapNotFound("x".to_string());
+        let core = rdm_core::error::Error::ProjectNotFound("x".to_string());
         let message = core.to_string();
         let err = Error::from(core);
         assert_eq!(err.to_string(), message);
@@ -534,7 +545,7 @@ mod tests {
             (
                 Error::SplitTerminalPhase {
                     stem: "a".to_string(),
-                    status: rdm_core::model::PhaseStatus::Done,
+                    status: crate::model::PhaseStatus::Done,
                 },
                 "roadmaps.split-terminal-phase",
                 ErrorClass::Conflict,

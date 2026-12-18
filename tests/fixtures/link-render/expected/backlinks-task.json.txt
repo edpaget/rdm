@@ -3,19 +3,6 @@ status: 0
 --- stdout
 [
   {
-    "kind": "roadmap",
-    "roadmap": "alpha",
-    "range_start": 6,
-    "range_end": 33
-  },
-  {
-    "kind": "phase",
-    "roadmap": "alpha",
-    "stem": "phase-2-two",
-    "range_start": 70,
-    "range_end": 97
-  },
-  {
     "kind": "review",
     "id": "2026-01-10-1000-aaaa",
     "comment": null,
@@ -28,6 +15,19 @@ status: 0
     "comment": 1,
     "range_start": 43,
     "range_end": 70
+  },
+  {
+    "kind": "roadmap",
+    "roadmap": "alpha",
+    "range_start": 6,
+    "range_end": 33
+  },
+  {
+    "kind": "phase",
+    "roadmap": "alpha",
+    "stem": "phase-2-two",
+    "range_start": 70,
+    "range_end": 97
   },
   {
     "kind": "task",

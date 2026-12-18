@@ -26,6 +26,7 @@ use rdm_core::store::{MemoryStore, Store};
 use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate};
 use rdm_ext_plans::model::{Plan, PlanStatus};
+use rdm_ext_roadmaps::model::*;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::items::{Calls, Hosted};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost};
@@ -224,9 +225,10 @@ fn update_phase_gated(
         status == Some(PhaseStatus::Reviewed),
         &gate.on(&item),
     )?;
-    Ok(write_phase_status(
-        store, project, roadmap, stem, status, update,
-    )?)
+    Ok(
+        write_phase_status(store, project, roadmap, stem, status, update)
+            .expect("the gated phase write lands"),
+    )
 }
 
 /// One phase write straight through the phase kind's typed view, the phase
@@ -241,8 +243,8 @@ fn write_phase_status(
     stem: &str,
     status: Option<PhaseStatus>,
     gate_override: GateOverrideUpdate,
-) -> rdm_core::error::Result<Document<Phase>> {
-    let mut doc = rdm_core::io::load_phase(store, project, roadmap, stem)?;
+) -> rdm_ext_roadmaps::Result<Document<Phase>> {
+    let mut doc = rdm_ext_roadmaps::io::load_phase(store, project, roadmap, stem)?;
     let phase = &mut doc.frontmatter;
     gate_override.apply(
         &mut phase.gate_override,
@@ -260,7 +262,7 @@ fn write_phase_status(
         phase.review_sha = None;
         phase.review_branch = None;
     }
-    rdm_core::io::write_phase(store, project, roadmap, stem, &doc)?;
+    rdm_ext_roadmaps::io::write_phase(store, project, roadmap, stem, &doc)?;
     Ok(doc)
 }
 
@@ -352,7 +354,7 @@ fn task_item(slug: &str) -> ItemRef {
 fn seed() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
-    rdm_core::io::write_roadmap(
+    rdm_ext_roadmaps::io::write_roadmap(
         &mut store,
         PROJECT,
         ROADMAP,
@@ -371,7 +373,7 @@ fn seed() -> MemoryStore {
         },
     )
     .unwrap();
-    rdm_core::io::write_phase(
+    rdm_ext_roadmaps::io::write_phase(
         &mut store,
         PROJECT,
         ROADMAP,
@@ -859,7 +861,7 @@ fn gated_entry_refuses_where_ungated_primitive_writes() {
     .unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)));
     // The refusal left the file untouched.
-    let doc = rdm_core::io::load_phase(&store, PROJECT, ROADMAP, STEM).unwrap();
+    let doc = rdm_ext_roadmaps::io::load_phase(&store, PROJECT, ROADMAP, STEM).unwrap();
     assert_eq!(doc.frontmatter.status, PhaseStatus::NeedsReview);
 
     // The UNGATED primitive is deliberately unchecked and still writes. Its
@@ -2354,7 +2356,7 @@ fn the_gated_phase_write_refuses_a_broken_chain_and_accepts_a_valid_one() {
         matches!(err, Error::GateFollowUpChain { .. }),
         "got {err:?}"
     );
-    let phase = rdm_core::io::load_phase(&store, PROJECT, ROADMAP, STEM).unwrap();
+    let phase = rdm_ext_roadmaps::io::load_phase(&store, PROJECT, ROADMAP, STEM).unwrap();
     assert_eq!(phase.frontmatter.status, PhaseStatus::NeedsReview);
 
     amend(&mut store, ROOT, |r| r.state = ReviewState::Addressed);

@@ -5,9 +5,9 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
 use crate::hal::{HalLink, HalResource};
-use rdm_core::model::{Phase, PhaseStatus};
 use rdm_core::ops::{BodyUpdate, TagsUpdate};
 use rdm_core::store::Store;
+use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
 
 use crate::content_type::ResponseFormat;
 use crate::error::{
@@ -61,14 +61,14 @@ pub async fn list_phases(
 
     let store = state.store();
     // Verify the roadmap exists so we 404 cleanly instead of returning [].
-    if !store.exists(&rdm_core::paths::roadmap_path(&project, &roadmap)) {
-        return Err(error_response(
-            rdm_core::error::Error::RoadmapNotFound(roadmap.clone()),
+    if !store.exists(&rdm_ext_roadmaps::kind::roadmap_path(&project, &roadmap)) {
+        return Err(roadmap_error_response(
+            rdm_ext_roadmaps::Error::RoadmapNotFound(roadmap.clone()),
             format,
         ));
     }
-    let phases = rdm_core::io::list_phases(&store, &project, &roadmap)
-        .map_err(|e| error_response(e, format))?;
+    let phases = rdm_ext_roadmaps::io::list_phases(&store, &project, &roadmap)
+        .map_err(|e| roadmap_error_response(e, format))?;
 
     let filtered: Vec<_> = phases
         .into_iter()
@@ -151,18 +151,18 @@ pub async fn get_phase(
     Query(filters): Query<PhaseDetailFilters>,
 ) -> Result<Response, Response> {
     let store = state.store();
-    let stem = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &phase_id)
-        .map_err(|e| error_response(e, format))?;
+    let stem = rdm_ext_roadmaps::io::resolve_phase_stem(&store, &project, &roadmap, &phase_id)
+        .map_err(|e| roadmap_error_response(e, format))?;
     let doc = match filters.at.as_deref() {
-        Some(sha) => rdm_core::io::load_phase_at(&store, &project, &roadmap, &stem, sha)
-            .map_err(|e| error_response(e, format))?,
-        None => rdm_core::io::load_phase(&store, &project, &roadmap, &stem)
-            .map_err(|e| error_response(e, format))?,
+        Some(sha) => rdm_ext_roadmaps::io::load_phase_at(&store, &project, &roadmap, &stem, sha)
+            .map_err(|e| roadmap_error_response(e, format))?,
+        None => rdm_ext_roadmaps::io::load_phase(&store, &project, &roadmap, &stem)
+            .map_err(|e| roadmap_error_response(e, format))?,
     };
 
     // Load all phases to compute sibling links.
-    let all_phases = rdm_core::io::list_phases(&store, &project, &roadmap)
-        .map_err(|e| error_response(e, format))?;
+    let all_phases = rdm_ext_roadmaps::io::list_phases(&store, &project, &roadmap)
+        .map_err(|e| roadmap_error_response(e, format))?;
 
     let idx = all_phases.iter().position(|(s, _)| *s == stem);
     let prev_href = idx.filter(|&i| i > 0).map(|i| {
@@ -405,8 +405,8 @@ pub async fn update_phase(
         .map_err(|e| error_response(e, format))?;
 
     let mut store = state.store();
-    let stem = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &phase_id)
-        .map_err(|e| error_response(e, format))?;
+    let stem = rdm_ext_roadmaps::io::resolve_phase_stem(&store, &project, &roadmap, &phase_id)
+        .map_err(|e| roadmap_error_response(e, format))?;
     // The server accepts a caller-supplied status, so it can reach `reviewed`
     // and must go through the gated entry. No worktree probe: an HTTP request
     // carries no project checkout, so the gate's cleanliness precondition is a

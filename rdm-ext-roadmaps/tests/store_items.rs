@@ -5,9 +5,10 @@
 //! canonical files.
 
 use rdm_core::document::{Document, UnknownKeys};
-use rdm_core::model::{Difficulty, GateOverride, ModelTier, Phase, PhaseStatus, Priority, Roadmap};
+use rdm_core::model::{Difficulty, GateOverride, ModelTier, Priority};
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_roadmaps::RoadmapsExtension;
+use rdm_ext_roadmaps::model::{Phase, PhaseStatus, Roadmap};
 use rdm_extkit::items::{Calls, TopLevel};
 use rdm_extkit::test_support::StoreItems;
 use rdm_extkit::test_support::seed::{
@@ -36,11 +37,11 @@ fn host() -> ExtensionHost<'static> {
 }
 
 fn roadmap_path() -> RelPath {
-    rdm_core::paths::roadmap_path(PROJECT, ROADMAP)
+    rdm_ext_roadmaps::kind::roadmap_path(PROJECT, ROADMAP)
 }
 
 fn phase_path() -> RelPath {
-    rdm_core::paths::phase_path(PROJECT, ROADMAP, STEM)
+    rdm_ext_roadmaps::kind::phase_path(PROJECT, ROADMAP, STEM)
 }
 
 /// `text` with `other_tool: 1.10`, a key no kind declares, after the
@@ -236,7 +237,7 @@ fn seed_roadmap_and_phases_write_what_the_kinds_render() {
     .unwrap();
     assert_eq!(
         bare,
-        rdm_core::paths::phase_path(PROJECT, ROADMAP, "polish")
+        rdm_ext_roadmaps::kind::phase_path(PROJECT, ROADMAP, "polish")
     );
     assert_renders_back::<Phase>(&store, &bare);
     let phase = Document::<Phase>::parse(&store.read(&bare).unwrap()).unwrap();
@@ -244,7 +245,7 @@ fn seed_roadmap_and_phases_write_what_the_kinds_render() {
 
     // The roadmap after both phases are appended to it.
     assert_renders_back::<Roadmap>(&store, &roadmap);
-    let doc = rdm_core::io::load_roadmap(&store, PROJECT, ROADMAP).unwrap();
+    let doc = rdm_ext_roadmaps::io::load_roadmap(&store, PROJECT, ROADMAP).unwrap();
     assert_eq!(doc.frontmatter.phases, [STEM, "polish"]);
 }
 
@@ -265,7 +266,7 @@ fn set_phase_status_writes_what_a_typed_write_writes() {
         set_phase_status(&mut generic, kinds(), PROJECT, ROADMAP, STEM, status).unwrap();
 
         let mut typed = store();
-        let mut doc = rdm_core::io::load_phase(&typed, PROJECT, ROADMAP, STEM).unwrap();
+        let mut doc = rdm_ext_roadmaps::io::load_phase(&typed, PROJECT, ROADMAP, STEM).unwrap();
         let status: PhaseStatus = status.parse().unwrap();
         doc.frontmatter.status = status;
         if status.is_terminal() {
@@ -274,7 +275,7 @@ fn set_phase_status_writes_what_a_typed_write_writes() {
             doc.frontmatter.completed = None;
             doc.frontmatter.commit = None;
         }
-        rdm_core::io::write_phase(&mut typed, PROJECT, ROADMAP, STEM, &doc).unwrap();
+        rdm_ext_roadmaps::io::write_phase(&mut typed, PROJECT, ROADMAP, STEM, &doc).unwrap();
 
         assert_eq!(
             generic.read(&phase_path()).unwrap(),

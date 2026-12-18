@@ -220,7 +220,7 @@ fn codex_emitted_manual_commands_read_and_finalize_foreign_phase() {
     assert_eq!(after["status"], "needs-review");
     let doc = std::fs::read_to_string(plan.join("projects/foreign/roadmaps/delivery/delivery.md"))
         .unwrap();
-    let doc = rdm_core::document::Document::<rdm_core::model::Phase>::parse(&doc).unwrap();
+    let doc = rdm_core::document::Document::<rdm_ext_roadmaps::model::Phase>::parse(&doc).unwrap();
     let head = git_test_support::git(&source, &["rev-parse", "HEAD"]);
     assert_eq!(
         doc.frontmatter.review_sha.as_deref(),

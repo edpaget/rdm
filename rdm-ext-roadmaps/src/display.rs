@@ -3,6 +3,7 @@
 //! built on [`rdm_core::display`]'s document builder and the metadata
 //! helpers it shares with the other kinds' views.
 
+use crate::model::{Phase, Roadmap};
 use rdm_core::ast;
 use rdm_core::display::{
     RenderFlavor, first_col_right, gate_override_label, has_tags, header_cells, join_tags,
@@ -10,7 +11,6 @@ use rdm_core::display::{
 };
 use rdm_core::document::Document;
 use rdm_core::json::PlanRefJson;
-use rdm_core::model::{Phase, Roadmap};
 
 use crate::json::roadmap_progress_label;
 
@@ -458,8 +458,9 @@ pub fn format_dependency_graph(graph: &[(String, Vec<String>)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::PhaseStatus;
     use chrono::NaiveDate;
-    use rdm_core::model::{PhaseStatus, Priority};
+    use rdm_core::model::Priority;
 
     fn make_phase_doc(num: u32, title: &str, status: PhaseStatus) -> Document<Phase> {
         Document {

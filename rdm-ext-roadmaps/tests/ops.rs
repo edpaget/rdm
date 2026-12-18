@@ -5,6 +5,7 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
 use rdm_core::store::{MemoryStore, Store, VersionedStore};
 use rdm_ext_roadmaps::Error;
+use rdm_ext_roadmaps::model::*;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 
 /// The registry of the kinds core and the extensions that own them
@@ -58,7 +59,7 @@ fn create_roadmap_success() {
     assert!(doc.frontmatter.phases.is_empty());
 
     // Should be loadable
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
     assert_eq!(loaded.frontmatter, doc.frontmatter);
 }
 
@@ -81,7 +82,7 @@ fn create_roadmap_with_body() {
     .unwrap();
     assert_eq!(doc.body, body);
 
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
     assert_eq!(loaded.body, body);
 }
 
@@ -162,7 +163,7 @@ fn update_roadmap_body_replaces_existing() {
     .unwrap();
     assert_eq!(updated.body, "Replaced.\n");
 
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
     assert_eq!(loaded.body, "Replaced.\n");
 }
 
@@ -209,10 +210,7 @@ fn update_roadmap_not_found() {
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::TitleUpdate::Keep,
     );
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::RoadmapNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::RoadmapNotFound(_))));
 }
 
 #[test]
@@ -343,7 +341,7 @@ fn create_roadmap_with_tags() {
         doc.frontmatter.tags,
         Some(vec!["api".to_string(), "cli".to_string()])
     );
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "tagged").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "tagged").unwrap();
     assert_eq!(
         loaded.frontmatter.tags,
         Some(vec!["api".to_string(), "cli".to_string()])
@@ -597,7 +595,7 @@ fn create_phase_auto_number() {
     assert_eq!(doc2.frontmatter.phase, 2);
 
     // Verify roadmap phases list was updated
-    let roadmap = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+    let roadmap = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
     assert_eq!(roadmap.frontmatter.phases, vec!["core", "service"]);
 }
 
@@ -620,7 +618,7 @@ fn create_phase_explicit_number() {
     assert_eq!(doc.frontmatter.phase, 5);
 
     // The stem is the bare slug; the number lives in frontmatter.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter, doc.frontmatter);
 }
 
@@ -649,13 +647,13 @@ fn a_new_phase_is_stored_under_its_bare_slug_with_its_number_in_frontmatter() {
     for (number, expected) in [(None, 1), (Some(7), 7)] {
         let mut store = setup_with_roadmap();
         create_in_two_way(&mut store, "foo", number).unwrap();
-        let path = rdm_core::paths::phase_path("fbm", "two-way", "foo");
+        let path = rdm_ext_roadmaps::kind::phase_path("fbm", "two-way", "foo");
         let text = store.read(&path).unwrap();
         assert!(
             text.starts_with(&format!("---\nphase: {expected}\n")),
             "{text}"
         );
-        let roadmap = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+        let roadmap = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
         assert_eq!(roadmap.frontmatter.phases, ["foo"]);
     }
 }
@@ -786,13 +784,14 @@ fn an_archived_mixed_roadmap_resolves_both_stem_shapes_and_survives_unarchive() 
     rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "two-way", true)
         .unwrap();
     for stem in ["phase-1-a", "b"] {
-        assert!(store.exists(&rdm_core::paths::archived_phase_path(
+        assert!(store.exists(&rdm_ext_roadmaps::kind::archived_phase_path(
             "fbm", "two-way", stem
         )));
-        assert!(!store.exists(&rdm_core::paths::phase_path("fbm", "two-way", stem)));
+        assert!(!store.exists(&rdm_ext_roadmaps::kind::phase_path("fbm", "two-way", stem)));
     }
-    let archived =
-        |id: &str| rdm_core::io::resolve_archived_phase_stem(&store, "fbm", "two-way", id).unwrap();
+    let archived = |id: &str| {
+        rdm_ext_roadmaps::io::resolve_archived_phase_stem(&store, "fbm", "two-way", id).unwrap()
+    };
     assert_eq!(archived("phase-4-b"), "b");
     assert_eq!(archived("b"), "b");
     assert_eq!(archived("2"), "b");
@@ -807,11 +806,12 @@ fn an_archived_mixed_roadmap_resolves_both_stem_shapes_and_survives_unarchive() 
 
     rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(kinds(), &mut store, "fbm", "two-way")
         .unwrap();
-    let active = |id: &str| rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", id).unwrap();
+    let active =
+        |id: &str| rdm_ext_roadmaps::io::resolve_phase_stem(&store, "fbm", "two-way", id).unwrap();
     assert_eq!(active("phase-4-b"), "b");
     assert_eq!(active("1"), "phase-1-a");
     assert_eq!(
-        rdm_core::io::load_phase(&store, "fbm", "two-way", "b")
+        rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "b")
             .unwrap()
             .frontmatter
             .phase,
@@ -839,7 +839,7 @@ fn create_phase_with_body() {
     .unwrap();
     assert_eq!(doc.body, body);
 
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.body, body);
 }
 
@@ -865,7 +865,7 @@ fn create_phase_with_tags() {
         doc.frontmatter.tags,
         Some(vec!["infra".to_string(), "search".to_string()])
     );
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(
         loaded.frontmatter.tags,
         Some(vec!["infra".to_string(), "search".to_string()])
@@ -963,10 +963,7 @@ fn create_phase_roadmap_not_found() {
             ..Default::default()
         },
     );
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::RoadmapNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::RoadmapNotFound(_))));
 }
 
 #[test]
@@ -998,7 +995,7 @@ fn list_phases_sorted() {
         },
     )
     .unwrap();
-    let phases = rdm_core::io::list_phases(&store, "fbm", "two-way").unwrap();
+    let phases = rdm_ext_roadmaps::io::list_phases(&store, "fbm", "two-way").unwrap();
     assert_eq!(phases.len(), 2);
     assert_eq!(phases[0].1.frontmatter.phase, 1);
     assert_eq!(phases[1].1.frontmatter.phase, 2);
@@ -1074,7 +1071,7 @@ fn update_phase_to_done_with_commit_stores_sha() {
     assert_eq!(updated.frontmatter.commit, Some("abc123".to_string()));
 
     // Verify persistence
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.commit, Some("abc123".to_string()));
 }
 
@@ -1112,7 +1109,7 @@ fn update_phase_to_needs_review_stamps_review_sha() {
     assert_eq!(updated.frontmatter.review_sha, Some("deadbeef".to_string()));
 
     // Verify persistence
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.review_sha, Some("deadbeef".to_string()));
 }
 
@@ -1218,7 +1215,7 @@ fn update_phase_already_needs_review_restamps_on_reapply() {
         updated.frontmatter.review_branch,
         Some("branch-b".to_string())
     );
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.review_sha, Some("sha2".to_string()));
     assert_eq!(
         loaded.frontmatter.review_branch,
@@ -1315,7 +1312,7 @@ fn update_phase_to_needs_review_stamps_review_branch() {
     );
 
     // Verify persistence
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(
         loaded.frontmatter.review_branch,
         Some("feature/x".to_string())
@@ -1412,7 +1409,7 @@ fn update_phase_start_commit_records_started_head_independent_of_status() {
     assert_eq!(updated.frontmatter.status, PhaseStatus::NotStarted);
 
     // Verify persistence.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(
         loaded.frontmatter.started_head,
         Some("deadbeef".to_string())
@@ -1512,7 +1509,7 @@ fn update_phase_start_commit_refuses_to_overwrite() {
     ));
 
     // The original value is untouched, both on disk and via a fresh load.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(
         loaded.frontmatter.started_head,
         Some("deadbeef".to_string()),
@@ -1774,7 +1771,7 @@ fn update_phase_body_replaces_existing() {
     .unwrap();
     assert_eq!(updated.body, "Replaced body.\n");
 
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.body, "Replaced body.\n");
 }
 
@@ -1830,10 +1827,7 @@ fn update_phase_not_found() {
         None,
         rdm_core::ops::TitleUpdate::Keep,
     );
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::PhaseNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::PhaseNotFound(_))));
 }
 
 #[test]
@@ -1865,7 +1859,7 @@ fn set_phase_estimate_sets_and_persists_both() {
     assert_eq!(doc.frontmatter.model, Some(ModelTier::Large));
 
     // Persisted to disk, not just returned.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.difficulty, Some(Difficulty::Hard));
     assert_eq!(loaded.frontmatter.model, Some(ModelTier::Large));
 }
@@ -1933,10 +1927,7 @@ fn set_phase_estimate_not_found() {
         rdm_core::ops::DifficultyUpdate::Set(Difficulty::Hard),
         rdm_core::ops::ModelTierUpdate::Keep,
     );
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::PhaseNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::PhaseNotFound(_))));
 }
 
 #[test]
@@ -1969,7 +1960,7 @@ fn set_phase_estimate_difficulty_only_derives_model_tier() {
     assert_eq!(doc.frontmatter.model, Some(ModelTier::Medium));
 
     // Persisted, not just returned.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.model, Some(ModelTier::Medium));
 }
 
@@ -2257,7 +2248,7 @@ fn update_phase_to_wont_fix_sets_completed() {
     assert_eq!(updated.frontmatter.commit, None);
 
     // Verify persistence
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.status, PhaseStatus::WontFix);
     assert!(loaded.frontmatter.completed.is_some());
 }
@@ -2341,14 +2332,14 @@ fn resolve_by_number() {
         },
     )
     .unwrap();
-    let stem = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "2").unwrap();
+    let stem = rdm_ext_roadmaps::io::resolve_phase_stem(&store, "fbm", "two-way", "2").unwrap();
     assert_eq!(stem, "service");
 }
 
 #[test]
 fn resolve_by_stem_passthrough() {
     let store = setup_with_roadmap();
-    let stem = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "core").unwrap();
+    let stem = rdm_ext_roadmaps::io::resolve_phase_stem(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(stem, "core");
 }
 
@@ -2368,8 +2359,8 @@ fn resolve_number_not_found() {
         },
     )
     .unwrap();
-    let result = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "99");
-    assert!(matches!(result, Err(CoreError::PhaseNotFound(ref s)) if s == "99"));
+    let result = rdm_ext_roadmaps::io::resolve_phase_stem(&store, "fbm", "two-way", "99");
+    assert!(matches!(result, Err(Error::PhaseNotFound(ref s)) if s == "99"));
 }
 
 // -- Pins: locating, listing and resolving by number --
@@ -2391,7 +2382,7 @@ fn put(store: &mut MemoryStore, path: &str, content: &str) {
 
 #[test]
 fn a_phase_number_resolves_by_its_frontmatter_number() {
-    use rdm_core::io::resolve_phase_stem;
+    use rdm_ext_roadmaps::io::resolve_phase_stem;
 
     let mut store = setup_with_roadmap();
     let dir = "projects/fbm/roadmaps/two-way";
@@ -2421,7 +2412,7 @@ fn a_phase_number_resolves_by_its_frontmatter_number() {
     );
     assert!(matches!(
         resolve_phase_stem(&store, "fbm", "two-way", "1"),
-        Err(CoreError::PhaseNotFound(ref s)) if s == "1"
+        Err(Error::PhaseNotFound(ref s)) if s == "1"
     ));
     assert_eq!(
         resolve_phase_stem(&store, "fbm", "two-way", "3").unwrap(),
@@ -2439,18 +2430,18 @@ fn a_phase_number_resolves_by_its_frontmatter_number() {
     }
     assert!(matches!(
         resolve_phase_stem(&store, "fbm", "two-way", "99"),
-        Err(CoreError::PhaseNotFound(ref s)) if s == "99"
+        Err(Error::PhaseNotFound(ref s)) if s == "99"
     ));
 }
 
 #[test]
 fn a_phase_number_on_a_missing_roadmap_is_roadmap_not_found() {
-    use rdm_core::io::resolve_phase_stem;
+    use rdm_ext_roadmaps::io::resolve_phase_stem;
 
     let mut store = setup_with_roadmap();
     assert!(matches!(
         resolve_phase_stem(&store, "fbm", "nope", "1"),
-        Err(CoreError::RoadmapNotFound(ref s)) if s == "nope"
+        Err(Error::RoadmapNotFound(ref s)) if s == "nope"
     ));
     // A directory of phase files with no `roadmap.md` is not a roadmap.
     put(
@@ -2460,7 +2451,7 @@ fn a_phase_number_on_a_missing_roadmap_is_roadmap_not_found() {
     );
     assert!(matches!(
         resolve_phase_stem(&store, "fbm", "orphan", "1"),
-        Err(CoreError::RoadmapNotFound(ref s)) if s == "orphan"
+        Err(Error::RoadmapNotFound(ref s)) if s == "orphan"
     ));
     // A stem is passed through without looking at the roadmap at all.
     assert_eq!(
@@ -2486,8 +2477,8 @@ fn a_malformed_sibling_phase_fails_a_number_lookup_naming_that_file() {
         &phase_text(3, "bogus"),
     );
 
-    let result = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "1");
-    let Err(CoreError::FrontmatterParse(problem)) = result else {
+    let result = rdm_ext_roadmaps::io::resolve_phase_stem(&store, "fbm", "two-way", "1");
+    let Err(Error::Core(CoreError::FrontmatterParse(problem))) = result else {
         panic!("expected a FrontmatterParse error, got {result:?}");
     };
     assert_eq!(
@@ -2654,14 +2645,14 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
         list.into_iter().map(|(stem, _)| stem).collect()
     };
     assert_eq!(
-        stems(rdm_core::io::list_phases(&store, "fbm", "two-way").unwrap()),
+        stems(rdm_ext_roadmaps::io::list_phases(&store, "fbm", "two-way").unwrap()),
         ["phase-2-two", "phase-10-ten"]
     );
     assert_eq!(
-        stems(rdm_core::io::list_archived_phases(&store, "fbm", "old").unwrap()),
+        stems(rdm_ext_roadmaps::io::list_archived_phases(&store, "fbm", "old").unwrap()),
         ["phase-2-two", "phase-10-ten"]
     );
-    let archived: Vec<String> = rdm_core::io::list_archived_roadmaps(&store, "fbm")
+    let archived: Vec<String> = rdm_ext_roadmaps::io::list_archived_roadmaps(&store, "fbm")
         .unwrap()
         .into_iter()
         .map(|doc| doc.frontmatter.roadmap)
@@ -2933,7 +2924,7 @@ fn remove_phase_deletes_file() {
         },
     )
     .unwrap();
-    let path = rdm_core::paths::phase_path("fbm", "two-way", "core");
+    let path = rdm_ext_roadmaps::kind::phase_path("fbm", "two-way", "core");
     assert!(store.exists(&path));
 
     rdm_ext_roadmaps::ops::phase::remove_phase(&mut store, "fbm", "two-way", "core").unwrap();
@@ -2970,7 +2961,7 @@ fn remove_phase_updates_roadmap() {
 
     rdm_ext_roadmaps::ops::phase::remove_phase(&mut store, "fbm", "two-way", "core").unwrap();
 
-    let roadmap = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+    let roadmap = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
     assert_eq!(roadmap.frontmatter.phases, vec!["service"]);
 }
 
@@ -2979,17 +2970,15 @@ fn remove_phase_not_found() {
     let mut store = setup_with_roadmap();
     let result =
         rdm_ext_roadmaps::ops::phase::remove_phase(&mut store, "fbm", "two-way", "phase-99-nope");
-    assert!(
-        matches!(result, Err(Error::Core(CoreError::PhaseNotFound(ref s))) if s == "phase-99-nope")
-    );
+    assert!(matches!(result, Err(Error::PhaseNotFound(ref s)) if s == "phase-99-nope"));
 }
 
 #[test]
 fn the_roadmap_file_is_never_a_phase() {
     let mut store = setup_with_roadmap();
-    let roadmap_md = rdm_core::paths::roadmap_path("fbm", "two-way");
+    let roadmap_md = rdm_ext_roadmaps::kind::roadmap_path("fbm", "two-way");
     let before = store.read(&roadmap_md).unwrap();
-    let not_found = |result: Result<(), Error>| matches!(result, Err(Error::Core(CoreError::PhaseNotFound(ref s))) if s == "roadmap");
+    let not_found = |result: Result<(), Error>| matches!(result, Err(Error::PhaseNotFound(ref s)) if s == "roadmap");
 
     let removed =
         rdm_ext_roadmaps::ops::phase::remove_phase(&mut store, "fbm", "two-way", "roadmap");
@@ -3026,7 +3015,7 @@ fn the_roadmap_file_is_never_a_phase() {
             false,
         );
         assert!(
-            matches!(shown, Err(Error::Core(CoreError::PhaseNotFound(_)))),
+            matches!(shown, Err(Error::PhaseNotFound(_))),
             "{identifier}: {shown:?}"
         );
     }
@@ -3074,7 +3063,7 @@ fn add_dependency_success() {
     );
 
     // Verify persisted
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "beta").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "beta").unwrap();
     assert_eq!(
         loaded.frontmatter.dependencies,
         Some(vec!["alpha".to_string()])
@@ -3263,10 +3252,7 @@ fn add_dependency_target_not_found() {
 
     let result =
         rdm_ext_roadmaps::ops::roadmap::add_dependency(&mut store, "fbm", "alpha", "nonexistent");
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::RoadmapNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::RoadmapNotFound(_))));
 }
 
 #[test]
@@ -3285,10 +3271,7 @@ fn add_dependency_source_not_found() {
 
     let result =
         rdm_ext_roadmaps::ops::roadmap::add_dependency(&mut store, "fbm", "nonexistent", "alpha");
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::RoadmapNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::RoadmapNotFound(_))));
 }
 
 #[test]
@@ -3320,7 +3303,7 @@ fn remove_dependency_success() {
         .unwrap();
     assert_eq!(doc.frontmatter.dependencies, None);
 
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "beta").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "beta").unwrap();
     assert_eq!(loaded.frontmatter.dependencies, None);
 }
 
@@ -3482,7 +3465,7 @@ fn delete_roadmap_removes_files() {
     )
     .unwrap();
 
-    let roadmap_file = rdm_core::paths::roadmap_path("fbm", "alpha");
+    let roadmap_file = rdm_ext_roadmaps::kind::roadmap_path("fbm", "alpha");
     assert!(store.exists(&roadmap_file));
 
     rdm_ext_roadmaps::ops::roadmap::delete_roadmap(&mut store, "fbm", "alpha").unwrap();
@@ -3493,9 +3476,7 @@ fn delete_roadmap_removes_files() {
 fn delete_roadmap_not_found() {
     let mut store = setup_with_project();
     let result = rdm_ext_roadmaps::ops::roadmap::delete_roadmap(&mut store, "fbm", "nonexistent");
-    assert!(
-        matches!(result, Err(Error::Core(CoreError::RoadmapNotFound(ref s))) if s == "nonexistent")
-    );
+    assert!(matches!(result, Err(Error::RoadmapNotFound(ref s)) if s == "nonexistent"));
 }
 
 #[test]
@@ -3539,11 +3520,11 @@ fn delete_roadmap_cleans_up_dependencies() {
     rdm_ext_roadmaps::ops::roadmap::delete_roadmap(&mut store, "fbm", "alpha").unwrap();
 
     // beta should have no dependencies left
-    let beta = rdm_core::io::load_roadmap(&store, "fbm", "beta").unwrap();
+    let beta = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "beta").unwrap();
     assert_eq!(beta.frontmatter.dependencies, None);
 
     // gamma should still depend on beta but not alpha
-    let gamma = rdm_core::io::load_roadmap(&store, "fbm", "gamma").unwrap();
+    let gamma = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "gamma").unwrap();
     assert_eq!(
         gamma.frontmatter.dependencies,
         Some(vec!["beta".to_string()])
@@ -3671,7 +3652,7 @@ fn split_roadmap_basic() {
     assert_eq!(target.frontmatter.phases, vec!["test", "deploy"]);
 
     // Source should have remaining 2 phases
-    let source = rdm_core::io::load_roadmap(&store, "fbm", "big-rm").unwrap();
+    let source = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "big-rm").unwrap();
     assert_eq!(source.frontmatter.phases, vec!["design", "impl"]);
 }
 
@@ -3692,18 +3673,18 @@ fn split_roadmap_renumbers_source() {
     )
     .unwrap();
 
-    let source = rdm_core::io::load_roadmap(&store, "fbm", "big-rm").unwrap();
+    let source = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "big-rm").unwrap();
     assert_eq!(source.frontmatter.phases, vec!["impl", "test", "deploy"]);
 
     // Verify phase files have correct numbers
-    let p1 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "impl").unwrap();
+    let p1 = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "big-rm", "impl").unwrap();
     assert_eq!(p1.frontmatter.phase, 1);
     assert_eq!(p1.frontmatter.title, "Implementation");
 
-    let p2 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "test").unwrap();
+    let p2 = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "big-rm", "test").unwrap();
     assert_eq!(p2.frontmatter.phase, 2);
 
-    let p3 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "deploy").unwrap();
+    let p3 = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "big-rm", "deploy").unwrap();
     assert_eq!(p3.frontmatter.phase, 3);
 }
 
@@ -3725,11 +3706,11 @@ fn split_roadmap_renumbers_target() {
 
     assert_eq!(target.frontmatter.phases, vec!["impl", "deploy"]);
 
-    let p1 = rdm_core::io::load_phase(&store, "fbm", "new-rm", "impl").unwrap();
+    let p1 = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "new-rm", "impl").unwrap();
     assert_eq!(p1.frontmatter.phase, 1);
     assert_eq!(p1.frontmatter.title, "Implementation");
 
-    let p2 = rdm_core::io::load_phase(&store, "fbm", "new-rm", "deploy").unwrap();
+    let p2 = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "new-rm", "deploy").unwrap();
     assert_eq!(p2.frontmatter.phase, 2);
     assert_eq!(p2.frontmatter.title, "Deployment");
 }
@@ -3858,7 +3839,7 @@ fn split_roadmap_renumbers_a_mixed_roadmap_in_place_and_never_renames_a_phase() 
         assert_eq!(after.contains_key(path), present, "{path}");
     }
     let number = |roadmap: &str, stem: &str| {
-        rdm_core::io::load_phase(&store, "fbm", roadmap, stem)
+        rdm_ext_roadmaps::io::load_phase(&store, "fbm", roadmap, stem)
             .unwrap()
             .frontmatter
             .phase
@@ -3868,7 +3849,7 @@ fn split_roadmap_renumbers_a_mixed_roadmap_in_place_and_never_renames_a_phase() 
     assert_eq!(number("t", "b-c-d"), 1);
     assert_eq!(number("t", "f"), 2);
     let phases = |roadmap: &str| {
-        rdm_core::io::load_roadmap(&store, "fbm", roadmap)
+        rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", roadmap)
             .unwrap()
             .frontmatter
             .phases
@@ -3877,11 +3858,12 @@ fn split_roadmap_renumbers_a_mixed_roadmap_in_place_and_never_renames_a_phase() 
     assert_eq!(phases("t"), ["b-c-d", "f"]);
 
     // Numbers are positional, stems are stable.
-    let resolve =
-        |identifier: &str| rdm_core::io::resolve_phase_stem(&store, "fbm", "src", identifier);
+    let resolve = |identifier: &str| {
+        rdm_ext_roadmaps::io::resolve_phase_stem(&store, "fbm", "src", identifier)
+    };
     assert_eq!(resolve("phase-3-e").unwrap(), "phase-3-e");
     assert_eq!(resolve("2").unwrap(), "phase-3-e");
-    assert!(matches!(resolve("3"), Err(CoreError::PhaseNotFound(_))));
+    assert!(matches!(resolve("3"), Err(Error::PhaseNotFound(_))));
 
     // An extracted phase is named under its new roadmap; the old
     // reference is not rewritten and no longer resolves.
@@ -3936,9 +3918,7 @@ fn split_roadmap_source_not_found() {
         &["phase-1-foo".to_string()],
         None,
     );
-    assert!(
-        matches!(result, Err(Error::Core(CoreError::RoadmapNotFound(ref s))) if s == "nonexistent")
-    );
+    assert!(matches!(result, Err(Error::RoadmapNotFound(ref s)) if s == "nonexistent"));
 }
 
 #[test]
@@ -4111,9 +4091,11 @@ fn archive_roadmap_moves_files() {
         .unwrap();
 
     // Gone from active
-    assert!(!store.exists(&rdm_core::paths::roadmap_path("fbm", "alpha")));
+    assert!(!store.exists(&rdm_ext_roadmaps::kind::roadmap_path("fbm", "alpha")));
     // Present in archive
-    assert!(store.exists(&rdm_core::paths::archived_roadmap_path("fbm", "alpha")));
+    assert!(store.exists(&rdm_ext_roadmaps::kind::archived_roadmap_path(
+        "fbm", "alpha"
+    )));
 }
 
 /// A [`MemoryStore`] that counts its commits and records every path a
@@ -4289,9 +4271,7 @@ fn archive_roadmap_not_found() {
         "nonexistent",
         false,
     );
-    assert!(
-        matches!(result, Err(Error::Core(CoreError::RoadmapNotFound(ref s))) if s == "nonexistent")
-    );
+    assert!(matches!(result, Err(Error::RoadmapNotFound(ref s)) if s == "nonexistent"));
 }
 
 #[test]
@@ -4357,7 +4337,9 @@ fn archive_roadmap_force_overrides_check() {
     // force=true succeeds even with incomplete phases
     rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
         .unwrap();
-    assert!(store.exists(&rdm_core::paths::archived_roadmap_path("fbm", "alpha")));
+    assert!(store.exists(&rdm_ext_roadmaps::kind::archived_roadmap_path(
+        "fbm", "alpha"
+    )));
 }
 
 #[test]
@@ -4404,7 +4386,9 @@ fn archive_roadmap_all_done_no_force_needed() {
     // All phases done, force=false should succeed
     rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", false)
         .unwrap();
-    assert!(store.exists(&rdm_core::paths::archived_roadmap_path("fbm", "alpha")));
+    assert!(store.exists(&rdm_ext_roadmaps::kind::archived_roadmap_path(
+        "fbm", "alpha"
+    )));
 }
 
 #[test]
@@ -4478,7 +4462,9 @@ fn archive_succeeds_with_mixed_done_and_wont_fix() {
     // Mixed done + wont-fix is all-terminal; force=false should succeed
     rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", false)
         .unwrap();
-    assert!(store.exists(&rdm_core::paths::archived_roadmap_path("fbm", "alpha")));
+    assert!(store.exists(&rdm_ext_roadmaps::kind::archived_roadmap_path(
+        "fbm", "alpha"
+    )));
 }
 
 #[test]
@@ -4523,11 +4509,11 @@ fn archive_roadmap_cleans_up_dependencies() {
         .unwrap();
 
     // beta should have no dependencies left
-    let beta = rdm_core::io::load_roadmap(&store, "fbm", "beta").unwrap();
+    let beta = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "beta").unwrap();
     assert_eq!(beta.frontmatter.dependencies, None);
 
     // gamma should still depend on beta but not alpha
-    let gamma = rdm_core::io::load_roadmap(&store, "fbm", "gamma").unwrap();
+    let gamma = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "gamma").unwrap();
     assert_eq!(
         gamma.frontmatter.dependencies,
         Some(vec!["beta".to_string()])
@@ -4587,7 +4573,7 @@ fn list_archived_roadmaps_returns_archived() {
     rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
         .unwrap();
 
-    let archived = rdm_core::io::list_archived_roadmaps(&store, "fbm").unwrap();
+    let archived = rdm_ext_roadmaps::io::list_archived_roadmaps(&store, "fbm").unwrap();
     assert_eq!(archived.len(), 1);
     assert_eq!(archived[0].frontmatter.roadmap, "alpha");
 }
@@ -4595,7 +4581,7 @@ fn list_archived_roadmaps_returns_archived() {
 #[test]
 fn list_archived_roadmaps_empty() {
     let store = setup_with_project();
-    let archived = rdm_core::io::list_archived_roadmaps(&store, "fbm").unwrap();
+    let archived = rdm_ext_roadmaps::io::list_archived_roadmaps(&store, "fbm").unwrap();
     assert!(archived.is_empty());
 }
 
@@ -4640,7 +4626,7 @@ fn list_archived_phases_returns_archived_phases() {
     rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
         .unwrap();
 
-    let phases = rdm_core::io::list_archived_phases(&store, "fbm", "alpha").unwrap();
+    let phases = rdm_ext_roadmaps::io::list_archived_phases(&store, "fbm", "alpha").unwrap();
     assert_eq!(phases.len(), 2);
     // Sorted by phase number.
     assert_eq!(phases[0].0, "core");
@@ -4679,11 +4665,15 @@ fn unarchive_roadmap_restores_files() {
 
     rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
         .unwrap();
-    assert!(!store.exists(&rdm_core::paths::roadmap_path("fbm", "alpha")));
+    assert!(!store.exists(&rdm_ext_roadmaps::kind::roadmap_path("fbm", "alpha")));
 
     rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(kinds(), &mut store, "fbm", "alpha").unwrap();
-    assert!(store.exists(&rdm_core::paths::roadmap_path("fbm", "alpha")));
-    assert!(!store.exists(&rdm_core::paths::archived_roadmap_path("fbm", "alpha")));
+    assert!(store.exists(&rdm_ext_roadmaps::kind::roadmap_path("fbm", "alpha")));
+    assert!(
+        !store.exists(&rdm_ext_roadmaps::kind::archived_roadmap_path(
+            "fbm", "alpha"
+        ))
+    );
 }
 
 #[test]
@@ -4695,9 +4685,7 @@ fn unarchive_roadmap_not_found() {
         "fbm",
         "nonexistent",
     );
-    assert!(
-        matches!(result, Err(Error::Core(CoreError::RoadmapNotFound(ref s))) if s == "nonexistent")
-    );
+    assert!(matches!(result, Err(Error::RoadmapNotFound(ref s)) if s == "nonexistent"));
 }
 
 #[test]
@@ -4795,7 +4783,7 @@ fn update_phase_empty_body_refused_when_existing_nonempty() {
         result,
         Err(Error::Core(CoreError::BodyClobberRefused))
     ));
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.body, "Existing body.\n");
 }
 
@@ -4921,7 +4909,7 @@ fn update_roadmap_empty_body_refused_when_existing_nonempty() {
         result,
         Err(Error::Core(CoreError::BodyClobberRefused))
     ));
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
     assert_eq!(loaded.body, "Existing body.\n");
 }
 
@@ -5100,9 +5088,9 @@ fn next_actionable_missing_dependency_roadmap_is_unmet() {
     make_phases(&mut store, "two-way", 1);
     // Point at a dependency roadmap that does not exist, by writing the
     // dependency directly (add_dependency would reject a missing target).
-    let mut doc = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+    let mut doc = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
     doc.frontmatter.dependencies = Some(vec!["ghost".to_string()]);
-    rdm_core::io::write_roadmap(&mut store, "fbm", "two-way", &doc).unwrap();
+    rdm_ext_roadmaps::io::write_roadmap(&mut store, "fbm", "two-way", &doc).unwrap();
 
     let result = next_actionable(&store, "fbm", "two-way").unwrap();
     assert_eq!(
@@ -5142,10 +5130,7 @@ fn next_actionable_met_dependency_proceeds() {
 fn next_actionable_unknown_roadmap_errors() {
     let store = setup_with_roadmap();
     let result = next_actionable(&store, "fbm", "does-not-exist");
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::RoadmapNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::RoadmapNotFound(_))));
 }
 
 #[test]
@@ -5202,7 +5187,7 @@ fn create_phase_with_estimate_applies_estimate_in_one_op() {
     assert_eq!(doc.body, "Body text.");
 
     // Persisted to disk in the same op, not just returned.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.difficulty, Some(Difficulty::Hard));
     assert_eq!(loaded.frontmatter.model, Some(ModelTier::Large));
     assert_eq!(loaded.frontmatter.status, PhaseStatus::NotStarted);
@@ -5312,7 +5297,7 @@ fn update_phase_with_estimate_applies_status_review_and_estimate_in_one_op() {
     assert_eq!(doc.frontmatter.model, Some(ModelTier::Large));
 
     // Persisted, not just returned.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.status, PhaseStatus::NeedsReview);
     assert_eq!(loaded.frontmatter.difficulty, Some(Difficulty::Hard));
     assert_eq!(loaded.frontmatter.model, Some(ModelTier::Large));
@@ -5537,8 +5522,8 @@ fn conditional_estimate_checks_entire_snapshot_and_unset_fields_before_writing()
             "review_sha" => changed.frontmatter.review_sha = Some("concurrent".into()),
             _ => unreachable!(),
         }
-        rdm_core::io::write_phase(&mut store, "fbm", "two-way", "core", &changed).unwrap();
-        let changed = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+        rdm_ext_roadmaps::io::write_phase(&mut store, "fbm", "two-way", "core", &changed).unwrap();
+        let changed = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
         store.writes.clear();
         let result = apply_unset_phase_estimate(
             &mut store,
@@ -5558,7 +5543,7 @@ fn conditional_estimate_checks_entire_snapshot_and_unset_fields_before_writing()
             "{change} must be rejected before write"
         );
         assert_eq!(
-            rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap(),
+            rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap(),
             changed
         );
         if matches!(change, "difficulty" | "model") {
@@ -5639,7 +5624,7 @@ fn update_roadmap_title_updates_in_place() {
     assert_eq!(updated.frontmatter.title, "Renamed Roadmap");
     // Slug (identity) is unchanged and the file still loads at the same path.
     assert_eq!(updated.frontmatter.roadmap, "two-way");
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
     assert_eq!(loaded.frontmatter.title, "Renamed Roadmap");
     assert_eq!(loaded.frontmatter.roadmap, "two-way");
 }
@@ -5659,7 +5644,7 @@ fn update_roadmap_title_empty_rejected_leaves_title_untouched() {
     .unwrap_err();
     assert!(matches!(err, Error::Core(CoreError::EmptyTitle)));
     // Hard reject: the on-disk title is untouched.
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
     assert_eq!(loaded.frontmatter.title, "Two-Way Players");
 }
 
@@ -5676,7 +5661,7 @@ fn update_roadmap_keep_title_preserves_existing() {
         rdm_core::ops::TitleUpdate::Keep,
     )
     .unwrap();
-    let loaded = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way").unwrap();
     assert_eq!(loaded.frontmatter.title, "Two-Way Players");
 }
 
@@ -5719,7 +5704,7 @@ fn update_phase_title_updates_in_place() {
     assert_eq!(updated.frontmatter.title, "Renamed Phase");
     // Stem and number (identity) are unchanged.
     assert_eq!(updated.frontmatter.phase, 3);
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.title, "Renamed Phase");
     assert_eq!(loaded.frontmatter.phase, 3);
 }
@@ -5743,7 +5728,7 @@ fn update_phase_title_empty_rejected_leaves_title_untouched() {
     )
     .unwrap_err();
     assert!(matches!(err, Error::Core(CoreError::EmptyTitle)));
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.title, "Core Valuation");
 }
 
@@ -5755,7 +5740,7 @@ fn update_phase_keep_title_preserves_existing() {
         "fbm",
         "two-way",
         "core",
-        Some(rdm_core::model::PhaseStatus::InProgress),
+        Some(rdm_ext_roadmaps::model::PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
         None,
@@ -5765,7 +5750,7 @@ fn update_phase_keep_title_preserves_existing() {
         rdm_core::ops::TitleUpdate::Keep,
     )
     .unwrap();
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.title, "Core Valuation");
     assert_eq!(loaded.frontmatter.phase, 3);
 }
@@ -5880,7 +5865,7 @@ fn seed_every_status() -> MemoryStore {
 #[test]
 fn filter_phases_active_keeps_exactly_the_active_work_group() {
     let store = seed_every_status();
-    let all = rdm_core::io::list_phases(&store, "fbm", "two-way").unwrap();
+    let all = rdm_ext_roadmaps::io::list_phases(&store, "fbm", "two-way").unwrap();
     let expected: Vec<String> = all
         .iter()
         .filter(|(_, d)| rdm_ext_roadmaps::ops::phase::is_active(d.frontmatter.status))
@@ -5992,4 +5977,79 @@ fn build_tree_active_keeps_active_phases_and_the_given_task_leaves() {
         .map(|leaf| (leaf.slug.clone(), leaf.status.clone()))
         .collect();
     assert_eq!(tasks, expected);
+}
+
+// -- a roadmap and a phase written and loaded back --
+
+#[test]
+fn write_and_load_roadmap() {
+    let mut store = MemoryStore::new();
+    let doc = Document {
+        frontmatter: Roadmap {
+            project: "fbm".to_string(),
+            roadmap: "two-way-players".to_string(),
+            title: "Two-Way Player Identity".to_string(),
+            phases: vec![
+                "phase-1-core-valuation".to_string(),
+                "phase-2-keeper-service".to_string(),
+            ],
+            dependencies: Some(vec!["keeper-surplus-value".to_string()]),
+            priority: None,
+            tags: None,
+        },
+        body: "Summary here.\n".to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
+    };
+    rdm_ext_roadmaps::io::write_roadmap(&mut store, "fbm", "two-way-players", &doc).unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way-players").unwrap();
+    assert_eq!(loaded.frontmatter, doc.frontmatter);
+    assert_eq!(loaded.body, doc.body);
+}
+
+#[test]
+fn write_and_load_phase() {
+    let mut store = MemoryStore::new();
+    let doc = Document {
+        frontmatter: Phase {
+            phase: 1,
+            title: "Core valuation layer".to_string(),
+            status: PhaseStatus::Done,
+            tags: None,
+            completed: Some(chrono::NaiveDate::from_ymd_opt(2026, 3, 13).unwrap()),
+            commit: None,
+            review_sha: None,
+            review_branch: None,
+            started_head: None,
+            difficulty: None,
+            model: None,
+            blocked_reason: None,
+            gate_override: None,
+        },
+        body: "## Steps\n\n1. Do things.\n".to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
+    };
+    rdm_ext_roadmaps::io::write_phase(
+        &mut store,
+        "fbm",
+        "two-way-players",
+        "phase-1-core-valuation",
+        &doc,
+    )
+    .unwrap();
+    let loaded = rdm_ext_roadmaps::io::load_phase(
+        &store,
+        "fbm",
+        "two-way-players",
+        "phase-1-core-valuation",
+    )
+    .unwrap();
+    assert_eq!(loaded.frontmatter, doc.frontmatter);
+    assert_eq!(loaded.body, doc.body);
+}
+
+#[test]
+fn load_roadmap_not_found() {
+    let store = MemoryStore::new();
+    let result = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "nonexistent");
+    assert!(matches!(result, Err(Error::RoadmapNotFound(ref s)) if s == "nonexistent"));
 }

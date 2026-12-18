@@ -35,20 +35,6 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(format!("project not found: {name}")),
                 instance: None,
             },
-            Error::RoadmapNotFound(name) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Not Found".to_string(),
-                status: 404,
-                detail: Some(format!("roadmap not found: {name}")),
-                instance: None,
-            },
-            Error::PhaseNotFound(name) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Not Found".to_string(),
-                status: 404,
-                detail: Some(format!("phase not found: {name}")),
-                instance: None,
-            },
             Error::ExtensionNotTrusted { .. } => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Not Found".to_string(),

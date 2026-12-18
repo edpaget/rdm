@@ -632,7 +632,7 @@ impl<C: Calls> PlanItems<C> {
     }
 
     /// The stem the phase identifier `identifier` stands for in `roadmap`,
-    /// resolved as `rdm_core::io::resolve_phase_stem` resolves it: an
+    /// resolved as the roadmaps extension resolves it: an
     /// identifier in no form of the phase kind's `stem` alias
     /// ([`is_stem_alias`]) is returned as written, with no call; a phase
     /// number or a legacy `phase-<n>-<slug>` stem is resolved through

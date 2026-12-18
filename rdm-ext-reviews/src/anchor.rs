@@ -664,7 +664,7 @@ pub enum Resolution {
     Original {
         /// Byte range into the *historical* body — the document's body as
         /// it existed at the review's `created_commit` (what
-        /// [`rdm_core::io::load_roadmap_at`] / [`rdm_core::io::load_phase_at`]
+        /// `rdm_ext_roadmaps::io::load_roadmap_at` / `rdm_ext_roadmaps::io::load_phase_at`
         /// return while the document still exists — for any kind, the body
         /// of the document [`rdm_core::store::VersionedStore::fetch_body_at`]
         /// returns, regardless). Not valid against the current body.
@@ -821,7 +821,7 @@ fn doc_path(
 /// purely from history via [`VersionedStore::fetch_body_at`].
 ///
 /// Deliberately does not require the document to *currently* exist (unlike
-/// [`rdm_core::io::load_roadmap_at`] and friends, which also load the current
+/// `rdm_ext_roadmaps::io::load_roadmap_at` and friends, which also load the current
 /// frontmatter): a review's anchor must still resolve against the body the
 /// reviewer saw even after the target document has been deleted.
 fn load_body_at(
@@ -1006,9 +1006,8 @@ pub fn resolve_against_history(
 /// [`crate::change::derive_file_quote`]).
 ///
 /// Otherwise propagates the current-body load failure (e.g.
-/// [`CoreError::RoadmapNotFound`], [`CoreError::PhaseNotFound`],
-/// [`CoreError::DocumentNotFound`] for a kind with no not-found error of its
-/// own) when no body can be found at all.
+/// [`CoreError::DocumentNotFound`] for a missing document) when no body can
+/// be found at all.
 /// [`CoreError::FrontmatterMissing`] can arise from either path (content with
 /// no frontmatter delimiters); [`CoreError::FrontmatterParse`] only from the
 /// current-body fallback — the historical path splits the frontmatter off
@@ -1060,7 +1059,6 @@ pub fn body_for_comment(
 /// [`crate::change::derive_file_quote`]).
 ///
 /// Otherwise propagates the current-body load failure (e.g.
-/// [`CoreError::RoadmapNotFound`], [`CoreError::PhaseNotFound`],
 /// [`CoreError::DocumentNotFound`], [`CoreError::FrontmatterMissing`],
 /// [`CoreError::FrontmatterParse`]).
 pub fn current_body_for_comment(
@@ -1169,13 +1167,12 @@ pub fn resolve_comments(
 mod tests {
     use super::*;
     use rdm_core::document::Document;
-    use rdm_core::io::{write_phase, write_roadmap};
-    use rdm_core::model::{
-        Phase, PhaseStatus, Priority, ReviewCommentStatus, ReviewState, Roadmap,
-    };
+    use rdm_core::model::{Priority, ReviewCommentStatus, ReviewState};
     use rdm_core::store::{MemoryStore, Store};
     use rdm_ext_plans::io::write_plan;
     use rdm_ext_plans::model::{Plan, PlanStatus};
+    use rdm_ext_roadmaps::io::{write_phase, write_roadmap};
+    use rdm_ext_roadmaps::model::{Phase, PhaseStatus, Roadmap};
     use rdm_ext_tasks::io::write_task;
     use rdm_ext_tasks::model::{Task, TaskStatus};
 
@@ -1762,10 +1759,15 @@ mod tests {
         match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Original { range, drifted, .. } => {
                 assert!(!drifted);
-                let body =
-                    rdm_core::io::load_phase_at(&store, "test", "alpha", "phase-1-one", &sha)
-                        .unwrap()
-                        .body;
+                let body = rdm_ext_roadmaps::io::load_phase_at(
+                    &store,
+                    "test",
+                    "alpha",
+                    "phase-1-one",
+                    &sha,
+                )
+                .unwrap()
+                .body;
                 assert_eq!(&body[range], "quoted span");
             }
             other => panic!("expected Original, got {other:?}"),

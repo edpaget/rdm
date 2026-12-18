@@ -2718,7 +2718,7 @@ fn phase_list_active_keeps_only_active_work() {
 fn phase_json_carries_ref_and_review_ref() {
     let dir = every_status::seed();
     let root = dir.path();
-    let stem = every_status::phase_stem(rdm_core::model::PhaseStatus::InProgress);
+    let stem = every_status::phase_stem(rdm_ext_roadmaps::model::PhaseStatus::InProgress);
     let list = every_status::json(
         root,
         &[

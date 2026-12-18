@@ -41,9 +41,9 @@ fn seed() -> TempDir {
         )
         .unwrap();
     }
-    let mut api = rdm_core::io::load_roadmap(&store, "demo", "api").unwrap();
+    let mut api = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "api").unwrap();
     api.frontmatter.dependencies = Some(vec!["base".to_string()]);
-    rdm_core::io::write_roadmap(&mut store, "demo", "api", &api).unwrap();
+    rdm_ext_roadmaps::io::write_roadmap(&mut store, "demo", "api", &api).unwrap();
     store.commit().unwrap();
     dir
 }
@@ -428,9 +428,9 @@ fn seed_edge_corpus() -> (TempDir, String) {
         )
         .unwrap();
     }
-    let mut infra = rdm_core::io::load_roadmap(&store, "demo", "infra").unwrap();
+    let mut infra = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "infra").unwrap();
     infra.frontmatter.dependencies = Some(vec!["auth".to_string()]);
-    rdm_core::io::write_roadmap(&mut store, "demo", "infra", &infra).unwrap();
+    rdm_ext_roadmaps::io::write_roadmap(&mut store, "demo", "infra", &infra).unwrap();
     for (slug, body) in [
         (
             "t",
@@ -560,44 +560,44 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
         (
             "/projects/demo/roadmaps/auth/phases/phase-1-design",
             json!([
-                {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
-                 "range_start": 6, "range_end": 32},
                 {"kind": "review", "id": id, "comment": null,
                  "range_start": 9, "range_end": 35},
                 {"kind": "review", "id": id, "comment": 1,
                  "range_start": 7, "range_end": 46},
                 {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
+                {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
+                 "range_start": 6, "range_end": 32},
                 {"kind": "plan", "slug": "p", "field": "implements"},
             ]),
             json!([
-                {"href": "/projects/demo/roadmaps/auth/phases/phase-2-build", "title": "Phase 2: build"},
                 {"href": review_hash, "title": "Review by tester"},
                 {"href": comment(1), "title": "Review by tester"},
                 {"href": "/projects/demo/tasks/t", "title": "t"},
+                {"href": "/projects/demo/roadmaps/auth/phases/phase-2-build", "title": "Phase 2: build"},
                 {"href": "/projects/demo", "title": "p"},
             ]),
             vec![
+                badge("Review", &review_hash, "Review by tester"),
+                badge("Review", &comment(1), "Review by tester"),
+                badge("Task", "/projects/demo/tasks/t", "t"),
                 badge(
                     "Phase",
                     "/projects/demo/roadmaps/auth/phases/phase-2-build",
                     "Phase 2: build",
                 ),
-                badge("Review", &review_hash, "Review by tester"),
-                badge("Review", &comment(1), "Review by tester"),
-                badge("Task", "/projects/demo/tasks/t", "t"),
                 badge("Plan", "/projects/demo", "p"),
             ],
         ),
         (
             "/projects/demo/tasks/t",
             json!([
+                {"kind": "review", "id": id, "comment": 2,
+                 "range_start": 8, "range_end": 23},
                 {"kind": "roadmap", "roadmap": "auth", "range_start": 6, "range_end": 21},
                 {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
                  "range_start": 3, "range_end": 18},
                 {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
                  "range_start": 25, "range_end": 46},
-                {"kind": "review", "id": id, "comment": 2,
-                 "range_start": 8, "range_end": 23},
                 {"kind": "run", "run": "2026-01-01-0000-abcd",
                  "range_start": 4, "range_end": 19},
                 {"kind": "plan", "slug": "p", "range_start": 7, "range_end": 22},
@@ -605,20 +605,20 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
             ]),
             // A run has no page to link to.
             json!([
+                {"href": comment(2), "title": "Review by tester"},
                 {"href": "/projects/demo/roadmaps/auth", "title": "auth"},
                 {"href": "/projects/demo/roadmaps/auth/phases/phase-1-design", "title": "Phase 1: design"},
-                {"href": comment(2), "title": "Review by tester"},
                 {"href": "/projects/demo", "title": "p"},
                 {"href": "/projects/demo", "title": "q"},
             ]),
             vec![
+                badge("Review", &comment(2), "Review by tester"),
                 badge("Roadmap", "/projects/demo/roadmaps/auth", "auth"),
                 badge(
                     "Phase",
                     "/projects/demo/roadmaps/auth/phases/phase-1-design",
                     "Phase 1: design",
                 ),
-                badge("Review", &comment(2), "Review by tester"),
                 badge("Plan", "/projects/demo", "p"),
                 badge("Plan", "/projects/demo", "q"),
             ],

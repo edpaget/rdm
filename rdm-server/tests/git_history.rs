@@ -86,9 +86,9 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
 
     // Second commit that changes all three bodies, so the "current" read
     // (no ?at=) would show different content than the pinned "old" read.
-    let mut roadmap_doc = rdm_core::io::load_roadmap(&store, "demo", "api").unwrap();
+    let mut roadmap_doc = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "api").unwrap();
     roadmap_doc.body = "new-body-marker".to_string();
-    rdm_core::io::write_roadmap(&mut store, "demo", "api", &roadmap_doc).unwrap();
+    rdm_ext_roadmaps::io::write_roadmap(&mut store, "demo", "api", &roadmap_doc).unwrap();
     rdm_extkit::test_support::seed::edit_phase(
         &mut store,
         rdm_server::host::kinds(),
@@ -274,9 +274,9 @@ async fn default_store_factory_uses_git_store_for_git_repo() {
 
     // Second commit changes the body, so the "current" read (no ?at=) would
     // show different content than the pinned "old" read.
-    let mut roadmap_doc = rdm_core::io::load_roadmap(&store, "demo", "api").unwrap();
+    let mut roadmap_doc = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "api").unwrap();
     roadmap_doc.body = "new-body-marker".to_string();
-    rdm_core::io::write_roadmap(&mut store, "demo", "api", &roadmap_doc).unwrap();
+    rdm_ext_roadmaps::io::write_roadmap(&mut store, "demo", "api", &roadmap_doc).unwrap();
     Store::commit(&mut store).unwrap();
     store
         .commit_whole_tree("overwrite body with new marker")

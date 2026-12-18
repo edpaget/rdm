@@ -1,5 +1,13 @@
 [
   {
+    "kind": "review",
+    "identifier": "2026-01-09-1000-abcd",
+    "project": "test",
+    "title": "review of task/buy-oil",
+    "snippet": "Looks fine.\n\n\nThe lantern takes a smaller can.",
+    "score": 192
+  },
+  {
     "kind": "roadmap",
     "identifier": "lantern",
     "project": "test",
@@ -41,14 +49,6 @@
     "stem": "phase-2-glass",
     "ref": "lantern/phase-2-glass",
     "review_ref": "phase/lantern/phase-2-glass"
-  },
-  {
-    "kind": "review",
-    "identifier": "2026-01-09-1000-abcd",
-    "project": "test",
-    "title": "review of task/buy-oil",
-    "snippet": "Looks fine.\n\n\nThe lantern takes a smaller can.",
-    "score": 192
   },
   {
     "kind": "task",

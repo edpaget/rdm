@@ -7,7 +7,7 @@
 /// entry, so agents and tools inspect rdm's data model at runtime without
 /// reading source code.
 use crate::kind::KindRegistry;
-use crate::model::{PhaseStatus, ReviewCommentStatus, StatusNote};
+use crate::model::{ReviewCommentStatus, StatusNote};
 
 pub use rdm_kernel::describe::{EntityInfo, FieldInfo, ValueFlagInfo};
 
@@ -45,175 +45,6 @@ impl Describe for crate::model::Project {
                     required: false,
                     enum_values: &[],
                     description: "Optional source repo ({ repo, default_branch }) that rdm:src/ links in this project's documents resolve against.",
-                    ..FieldInfo::default()
-                },
-            ],
-        }
-    }
-}
-
-impl Describe for crate::model::Roadmap {
-    fn describe() -> EntityInfo {
-        EntityInfo {
-            name: "roadmap",
-            description: "An ordered sequence of phases tracking a multi-step initiative.",
-            fields: vec![
-                FieldInfo {
-                    name: "project",
-                    type_name: "string",
-                    required: true,
-                    enum_values: &[],
-                    description: "Project this roadmap belongs to.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "roadmap",
-                    type_name: "string",
-                    required: true,
-                    enum_values: &[],
-                    description: "Roadmap slug identifier.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "title",
-                    type_name: "string",
-                    required: true,
-                    enum_values: &[],
-                    description: "Human-readable title.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "phases",
-                    type_name: "list of strings",
-                    required: true,
-                    enum_values: &[],
-                    description: "Ordered list of phase file stems.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "dependencies",
-                    type_name: "list of strings",
-                    required: false,
-                    enum_values: &[],
-                    description: "Roadmap slugs that must complete before this one.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "priority",
-                    type_name: "string",
-                    required: false,
-                    enum_values: &["low", "medium", "high", "critical"],
-                    description: "Optional priority level for the roadmap.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "tags",
-                    type_name: "list of strings",
-                    required: false,
-                    enum_values: &[],
-                    description: "Optional tags for categorization.",
-                    ..FieldInfo::default()
-                },
-            ],
-        }
-    }
-}
-
-impl Describe for crate::model::Phase {
-    fn describe() -> EntityInfo {
-        EntityInfo {
-            name: "phase",
-            description: "A single step within a roadmap, tracked by status.",
-            fields: vec![
-                FieldInfo {
-                    name: "phase",
-                    type_name: "integer",
-                    required: true,
-                    enum_values: &[],
-                    description: "Phase number (1-based ordering).",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "title",
-                    type_name: "string",
-                    required: true,
-                    enum_values: &[],
-                    description: "Human-readable title.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "status",
-                    type_name: "enum",
-                    required: true,
-                    enum_values: &[
-                        "not-started",
-                        "in-progress",
-                        "needs-review",
-                        "reviewed",
-                        "done",
-                        "blocked",
-                        "wont-fix",
-                    ],
-                    description: "Current status.",
-                    ..FieldInfo::default()
-                }
-                .with_status_metadata(|s: &PhaseStatus| {
-                    (s.is_terminal(), s.note().map(StatusNote::flag))
-                }),
-                FieldInfo {
-                    name: "tags",
-                    type_name: "list of strings",
-                    required: false,
-                    enum_values: &[],
-                    description: "Optional tags for categorization.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "completed",
-                    type_name: "date (YYYY-MM-DD)",
-                    required: false,
-                    enum_values: &[],
-                    description: "Date the phase was completed, if applicable.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "commit",
-                    type_name: "string",
-                    required: false,
-                    enum_values: &[],
-                    description: "Git commit SHA associated with phase completion, if any.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "difficulty",
-                    type_name: "enum",
-                    required: false,
-                    enum_values: &["trivial", "easy", "moderate", "hard"],
-                    description: "Estimated difficulty of the phase, if assessed.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "model",
-                    type_name: "enum",
-                    required: false,
-                    enum_values: &["small", "medium", "large", "frontier"],
-                    description: "Model tier that should run the phase, if assigned.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "blocked_reason",
-                    type_name: "string",
-                    required: false,
-                    enum_values: &[],
-                    description: "Reason the phase was parked as blocked (an escalation note), if any.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "gate_override",
-                    type_name: "object",
-                    required: false,
-                    enum_values: &[],
-                    description: "An operator's recorded bypass of the reviewed transition gate (reason, actor, date), if one authorized this phase's current status.",
                     ..FieldInfo::default()
                 },
             ],
@@ -506,44 +337,6 @@ mod tests {
         assert_fields_match(&sample);
     }
 
-    #[test]
-    fn drift_roadmap() {
-        let sample = crate::model::Roadmap {
-            project: "test".to_string(),
-            roadmap: "test-roadmap".to_string(),
-            title: "Test Roadmap".to_string(),
-            phases: vec!["phase-1-foo".to_string()],
-            dependencies: Some(vec!["other".to_string()]),
-            priority: Some(crate::model::Priority::High),
-            tags: Some(vec!["api".to_string()]),
-        };
-        assert_fields_match(&sample);
-    }
-
-    #[test]
-    fn drift_phase() {
-        let sample = crate::model::Phase {
-            phase: 1,
-            title: "Test Phase".to_string(),
-            status: crate::model::PhaseStatus::Done,
-            tags: Some(vec!["infra".to_string()]),
-            completed: Some(chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()),
-            commit: Some("abc123".to_string()),
-            review_sha: None,
-            review_branch: None,
-            started_head: None,
-            difficulty: Some(crate::model::Difficulty::Hard),
-            model: Some(crate::model::ModelTier::Large),
-            blocked_reason: Some("ambiguous acceptance criterion".to_string()),
-            gate_override: Some(crate::model::GateOverride {
-                reason: "operator: hotfix".to_string(),
-                actor: "alice".to_string(),
-                at: chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap(),
-            }),
-        };
-        assert_fields_match(&sample);
-    }
-
     // Not named `drift_review` like its siblings: in the review domain
     // "drift" means anchor drift, and this test checks serde/Describe
     // field agreement, not anchors.
@@ -787,33 +580,6 @@ mod tests {
             .map(|vf| (vf.value.to_string(), vf.flag))
             .collect();
         assert_eq!(got, flags, "{}", field.name);
-    }
-
-    #[test]
-    fn phase_status_metadata_matches_the_status_type() {
-        use crate::model::PhaseStatus as S;
-        // Exhaustive: a new variant fails to compile here until listed.
-        let _ = |s: S| match s {
-            S::NotStarted
-            | S::InProgress
-            | S::NeedsReview
-            | S::Reviewed
-            | S::Done
-            | S::Blocked
-            | S::WontFix => {}
-        };
-        let all = [
-            S::NotStarted,
-            S::InProgress,
-            S::NeedsReview,
-            S::Reviewed,
-            S::Done,
-            S::Blocked,
-            S::WontFix,
-        ];
-        let f = field(&crate::model::Phase::describe(), "status");
-        assert_status_metadata(&f, &all, |s| (s.is_terminal(), s.note()));
-        assert_eq!(f.terminal_values, vec!["done", "wont-fix"]);
     }
 
     #[test]

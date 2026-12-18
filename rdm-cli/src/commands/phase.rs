@@ -115,7 +115,7 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             let phases = rdm_ext_roadmaps::ops::phase::filter_phases(
-                rdm_core::io::list_phases(store, &project, &roadmap)
+                rdm_ext_roadmaps::io::list_phases(store, &project, &roadmap)
                     .context("failed to list phases")?,
                 &rdm_ext_roadmaps::ops::phase::PhaseFilter { active },
             );
@@ -135,7 +135,7 @@ pub fn run(
                 store, &project, &roadmap, &stem,
             )
             .context("failed to resolve phase")?;
-            let history = rdm_core::ops::history::history::<rdm_core::model::Phase>(
+            let history = rdm_core::ops::history::history::<rdm_ext_roadmaps::model::Phase>(
                 crate::extensions::kinds(),
                 store,
                 &project,
@@ -182,14 +182,16 @@ pub fn run(
             numbered,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let stem = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem)
+            let stem = rdm_ext_roadmaps::io::resolve_phase_stem(store, &project, &roadmap, &stem)
                 .context("failed to resolve phase")?;
             let mut doc = match at.as_deref() {
-                Some(sha) => rdm_core::io::load_phase_at(store, &project, &roadmap, &stem, sha)
-                    .with_context(|| {
-                        format!("failed to load phase '{stem}' at revision '{sha}'")
-                    })?,
-                None => rdm_core::io::load_phase(store, &project, &roadmap, &stem)
+                Some(sha) => {
+                    rdm_ext_roadmaps::io::load_phase_at(store, &project, &roadmap, &stem, sha)
+                        .with_context(|| {
+                            format!("failed to load phase '{stem}' at revision '{sha}'")
+                        })?
+                }
+                None => rdm_ext_roadmaps::io::load_phase(store, &project, &roadmap, &stem)
                     .context("failed to load phase")?,
             };
             if numbered {
@@ -201,7 +203,7 @@ pub fn run(
             }
 
             // Compute prev/next phase stems for navigation
-            let phases = rdm_core::io::list_phases(store, &project, &roadmap)
+            let phases = rdm_ext_roadmaps::io::list_phases(store, &project, &roadmap)
                 .context("failed to list phases")?;
             let (prev_stem, next_stem) = rdm_ext_roadmaps::ops::phase::neighbours(&phases, &stem);
 
@@ -288,14 +290,16 @@ pub fn run(
             // Reject an override on a transition the gate never guards, rather
             // than silently ignoring it — otherwise an operator records a
             // bypass on an item that was never gated.
-            if override_gate.is_some() && status != Some(rdm_core::model::PhaseStatus::Reviewed) {
+            if override_gate.is_some()
+                && status != Some(rdm_ext_roadmaps::model::PhaseStatus::Reviewed)
+            {
                 anyhow::bail!(
                     "--override-gate can only be used with --status reviewed — it bypasses the \
                      `reviewed` transition gate, and no other transition is gated"
                 );
             }
             let project = paths::resolve_project(project, repo_config)?;
-            let stem = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem)
+            let stem = rdm_ext_roadmaps::io::resolve_phase_stem(store, &project, &roadmap, &stem)
                 .context("failed to resolve phase")?;
             if let Some(snapshot) = expected_estimate_snapshot {
                 let difficulty =
@@ -338,7 +342,7 @@ pub fn run(
                 roadmap: roadmap.clone(),
                 stem: stem.clone(),
             };
-            let reviewed = status == Some(rdm_core::model::PhaseStatus::Reviewed);
+            let reviewed = status == Some(rdm_ext_roadmaps::model::PhaseStatus::Reviewed);
             let recorded_started_head = rdm_ext_roadmaps::ops::phase::recorded_started_head(
                 store, &project, &roadmap, &stem,
             );
@@ -355,7 +359,7 @@ pub fn run(
                 &rdm_core::ops::status_write::StatusWriteRequest {
                     item: item.clone(),
                     status_given: status.is_some(),
-                    needs_review: status == Some(rdm_core::model::PhaseStatus::NeedsReview),
+                    needs_review: status == Some(rdm_ext_roadmaps::model::PhaseStatus::NeedsReview),
                     source: binding,
                     default_branch: &default_branch,
                     siblings,
@@ -437,7 +441,7 @@ pub fn run(
             project,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let stem = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem)
+            let stem = rdm_ext_roadmaps::io::resolve_phase_stem(store, &project, &roadmap, &stem)
                 .context("failed to resolve phase")?;
             commit_mutation(store, "failed to remove phase", |s| {
                 rdm_ext_roadmaps::ops::phase::remove_phase(s, &project, &roadmap, &stem)
@@ -456,7 +460,7 @@ pub fn run(
             // Every identifier names the phase holding it now, before any
             // number changes.
             let resolve = |store: &AppStore, id: &str| {
-                rdm_core::io::resolve_phase_stem(store, &project, &roadmap, id)
+                rdm_ext_roadmaps::io::resolve_phase_stem(store, &project, &roadmap, id)
                     .context("failed to resolve phase")
             };
             let phases = match (stem, to, order) {
@@ -491,7 +495,7 @@ pub fn run(
             no_edit,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let source = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem)
+            let source = rdm_ext_roadmaps::io::resolve_phase_stem(store, &project, &roadmap, &stem)
                 .context("failed to resolve phase")?;
             let body = resolve_body(body, no_edit)?;
             let source_body = BodyUpdate::from_args(source_body, false)?;
@@ -548,7 +552,10 @@ pub fn run(
 
 /// Prints `phases` as `phase list` prints them in `format`.
 fn print_phase_list(
-    phases: &[(String, rdm_core::document::Document<rdm_core::model::Phase>)],
+    phases: &[(
+        String,
+        rdm_core::document::Document<rdm_ext_roadmaps::model::Phase>,
+    )],
     roadmap: &str,
     format: OutputFormat,
 ) -> Result<()> {

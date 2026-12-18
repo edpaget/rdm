@@ -158,14 +158,15 @@ fn render_panel_fragment(
     project: &str,
     target: &ReviewTarget,
     author: Option<&str>,
-) -> Result<String, rdm_core::error::Error> {
+) -> Result<String, String> {
     let phases = match target {
         ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => {
-            rdm_core::io::list_phases(store, project, roadmap)?
+            rdm_ext_roadmaps::io::list_phases(store, project, roadmap).map_err(|e| e.to_string())?
         }
         _ => Vec::new(),
     };
-    let panel = crate::review_views::draft_panel(store, project, target, &phases, author)?;
+    let panel = crate::review_views::draft_panel(store, project, target, &phases, author)
+        .map_err(|e| e.to_string())?;
     Ok(DraftPanelFragment {
         project: project.to_string(),
         panel,
@@ -198,7 +199,7 @@ fn json_panel_response(
             )
                 .into_response()
         }
-        Err(e) => json_error(&e.to_string()),
+        Err(e) => json_error(&e),
     }
 }
 
@@ -1375,7 +1376,7 @@ mod tests {
             let mut store = state.store();
             rdm_core::store::Store::delete(
                 &mut store,
-                &rdm_core::paths::phase_path("demo", "alpha", "phase-1-one"),
+                &rdm_ext_roadmaps::kind::phase_path("demo", "alpha", "phase-1-one"),
             )
             .unwrap();
             rdm_core::store::Store::commit(&mut store).unwrap();

@@ -5,13 +5,12 @@
 //! [`PlanRefJson`] and the item references ([`refs`]) are shared with the other kinds' JSON and
 //! stay in `rdm-core`.
 
+use crate::model::{Phase, PhaseStatus, Roadmap};
 use chrono::NaiveDate;
 use rdm_core::document::Document;
 use rdm_core::item_ref::{ItemKind, ItemRef};
 use rdm_core::json::{PlanRefJson, refs};
-use rdm_core::model::{
-    Difficulty, GateOverride, ModelTier, Phase, PhaseStatus, Priority, ReviewTarget, Roadmap,
-};
+use rdm_core::model::{Difficulty, GateOverride, ModelTier, Priority, ReviewTarget};
 use serde::Serialize;
 
 /// Full roadmap detail, including nested phase summaries and body.
@@ -82,7 +81,7 @@ pub struct PhaseJson {
     pub commit: Option<String>,
     /// The commit the phase's worktree was at when the phase's own work
     /// began, recorded by an explicit `--start-commit`. Write-once; see
-    /// [`rdm_core::model::Phase::started_head`].
+    /// [`crate::model::Phase::started_head`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_head: Option<String>,
     /// Estimated difficulty of the phase, if assessed.

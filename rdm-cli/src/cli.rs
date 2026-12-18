@@ -15,11 +15,13 @@ use rdm_core::model::Priority;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::{AnchorState, ReviewCommentStatus, ReviewState, Verdict};
 #[cfg(feature = "ext-roadmaps")]
-use rdm_core::model::{Difficulty, ModelTier, PhaseStatus};
+use rdm_core::model::{Difficulty, ModelTier};
 #[cfg(feature = "ext-plans")]
 use rdm_ext_plans::model::PlanStatus;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_ext_reviews::ops::OnAnchorFailure;
+#[cfg(feature = "ext-roadmaps")]
+use rdm_ext_roadmaps::model::PhaseStatus;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_ext_roadmaps::ops::roadmap::RoadmapSort;
 #[cfg(feature = "ext-runs")]

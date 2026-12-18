@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use measure_support::{fails, fixture, ok, run, run_with};
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{PhaseStatus, Priority, ReviewTarget, Verdict};
+use rdm_core::model::{Priority, ReviewTarget, Verdict};
 use rdm_core::ops::{self, BodyUpdate};
 use rdm_core::store::Store;
 use rdm_devtools::measure::estimate_history::corpus::{
@@ -20,6 +20,7 @@ use rdm_devtools::measure::estimate_history::prompt::{
 };
 use rdm_devtools::measure::review_rules::DEFAULT_HOST_TIMEOUT;
 use rdm_ext_plans::ops::CreatePlan;
+use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_ext_runs::model::{RunDriver, RunTarget};
 use rdm_ext_runs::ops::CreateRun;
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
@@ -47,7 +48,7 @@ fn land(store: &mut GitStore, msg: &str) {
 /// phase status write does: `completed` stamped today on a terminal status,
 /// and `commit` and the review stamps cleared.
 fn set_phase(store: &mut GitStore, stem: &str, status: PhaseStatus, body: BodyUpdate) {
-    let mut doc = rdm_core::io::load_phase(store, "p", "r", stem).expect("read phase");
+    let mut doc = rdm_ext_roadmaps::io::load_phase(store, "p", "r", stem).expect("read phase");
     let phase = &mut doc.frontmatter;
     phase.status = status;
     phase.completed = status
@@ -57,7 +58,7 @@ fn set_phase(store: &mut GitStore, stem: &str, status: PhaseStatus, body: BodyUp
     phase.review_sha = None;
     phase.review_branch = None;
     body.apply(&mut doc.body).expect("apply body");
-    rdm_core::io::write_phase(store, "p", "r", stem, &doc).expect("update phase");
+    rdm_ext_roadmaps::io::write_phase(store, "p", "r", stem, &doc).expect("update phase");
     land(store, &format!("{stem} -> {status}"));
 }
 

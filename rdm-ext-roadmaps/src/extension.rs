@@ -646,7 +646,7 @@ fn core(err: impl Into<Error>) -> ExtensionError {
 
 /// Phase `stem` as `roadmap.records` reports it: what its document says,
 /// stamps included.
-fn phase_record(stem: &str, doc: &rdm_core::document::Document<rdm_core::model::Phase>) -> Value {
+fn phase_record(stem: &str, doc: &rdm_core::document::Document<crate::model::Phase>) -> Value {
     let fm = &doc.frontmatter;
     let mut out = json!({
         "stem": stem,
@@ -693,14 +693,14 @@ fn roadmap_records(
     lenient: bool,
 ) -> Result<Value, ExtensionError> {
     let mut records = Vec::new();
-    for doc in rdm_core::io::list_roadmaps(store, project).map_err(core)? {
+    for doc in crate::io::list_roadmaps(store, project).map_err(core)? {
         let fm = &doc.frontmatter;
-        let phases = match rdm_core::io::list_phases(store, project, &fm.roadmap) {
+        let phases = match crate::io::list_phases(store, project, &fm.roadmap) {
             Ok(phases) => Some(phases),
             Err(_) if lenient => None,
             Err(err) => return Err(core(err)),
         };
-        let statuses: Vec<rdm_core::model::PhaseStatus> = phases
+        let statuses: Vec<crate::model::PhaseStatus> = phases
             .iter()
             .flatten()
             .map(|(_, phase)| phase.frontmatter.status)
@@ -788,7 +788,7 @@ fn roadmap_alone(
     project: &str,
     slug: &str,
 ) -> Result<Value, ExtensionError> {
-    let doc = rdm_core::io::load_roadmap(store, project, slug).map_err(core)?;
+    let doc = crate::io::load_roadmap(store, project, slug).map_err(core)?;
     let mut roadmap = KIT.output(json::roadmap_to_json(&doc, &[], None))?;
     if let Some(fields) = roadmap.as_object_mut() {
         for read_from_phases in ["phases", "total_phases", "done_phases", "progress"] {
@@ -815,7 +815,7 @@ fn summaries(
 /// The phase as `phase update` leaves it, with the needs-review warning.
 fn updated(
     stem: &str,
-    doc: &rdm_core::document::Document<rdm_core::model::Phase>,
+    doc: &rdm_core::document::Document<crate::model::Phase>,
     roadmap: &str,
     warnings: Vec<String>,
 ) -> Result<Value, ExtensionError> {
@@ -839,7 +839,7 @@ fn phase_renumber(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extens
         order,
     } = KIT.input(raw)?;
     let resolve = |store: &HostStore<'_>, id: &str| {
-        rdm_core::io::resolve_phase_stem(store, &project, &roadmap, id).map_err(core)
+        crate::io::resolve_phase_stem(store, &project, &roadmap, id).map_err(core)
     };
     let phases = match (stem, to, order) {
         (Some(stem), Some(to), None) => {
@@ -869,7 +869,7 @@ fn phase_renumber(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extens
 /// `gate.override` context entry.
 #[allow(clippy::too_many_lines)]
 fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
-    use rdm_core::model::PhaseStatus;
+    use crate::model::PhaseStatus;
     use rdm_core::ops::ReasonUpdate;
     use rdm_core::ops::status_write::{SourceBinding, StatusWriteRequest};
     use rdm_extkit::status;
@@ -912,7 +912,7 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
     let reviewed = status_value == Some(PhaseStatus::Reviewed);
     status::refuse_override_unless_reviewed(KIT, store.host_ref(), reviewed)?;
     let difficulty = KIT.parse::<Difficulty>(difficulty)?;
-    let stem = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem).map_err(core)?;
+    let stem = crate::io::resolve_phase_stem(store, &project, &roadmap, &stem).map_err(core)?;
     if let Some(snapshot) = expected_estimate_snapshot {
         // A conditional estimate writes only the difficulty and body, so
         // every other field is refused beside it, as the command's flag
@@ -1037,6 +1037,10 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
 impl Extension for RoadmapsExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+    }
+
+    fn kinds(&self) -> Vec<rdm_core::kind::KindSpec> {
+        vec![crate::kind::ROADMAP_KIND, crate::kind::PHASE_KIND]
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1197,7 +1201,7 @@ impl Extension for RoadmapsExtension {
                 } = KIT.input(raw)?;
                 let stems = phases
                     .iter()
-                    .map(|p| rdm_core::io::resolve_phase_stem(&store, &project, &slug, p))
+                    .map(|p| crate::io::resolve_phase_stem(&store, &project, &slug, p))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(core)?;
                 let dep = depends_on.then_some(slug.as_str());
@@ -1271,7 +1275,7 @@ impl Extension for RoadmapsExtension {
                     active,
                 } = KIT.input(raw)?;
                 let phases = crate::ops::phase::filter_phases(
-                    rdm_core::io::list_phases(&store, &project, &roadmap).map_err(core)?,
+                    crate::io::list_phases(&store, &project, &roadmap).map_err(core)?,
                     &PhaseFilter { active },
                 );
                 KIT.output(
@@ -1307,10 +1311,9 @@ impl Extension for RoadmapsExtension {
                 } = KIT.input(raw)?;
                 // A number is resolved against the roadmap's phases; a stem
                 // reads the phase alone.
-                let stem = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
+                let stem = crate::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
                     .map_err(core)?;
-                let doc =
-                    rdm_core::io::load_phase(&store, &project, &roadmap, &stem).map_err(core)?;
+                let doc = crate::io::load_phase(&store, &project, &roadmap, &stem).map_err(core)?;
                 KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
             }
             "phase.history" => {
@@ -1324,7 +1327,7 @@ impl Extension for RoadmapsExtension {
                 )
                 .map_err(core)?;
                 let doc = rdm_core::item_ref::ItemRef::Phase { roadmap, stem }.doc_ref();
-                let history = rdm_core::ops::history::history::<rdm_core::model::Phase>(
+                let history = rdm_core::ops::history::history::<crate::model::Phase>(
                     store.host_ref().kinds(),
                     &store,
                     &project,
@@ -1344,7 +1347,7 @@ impl Extension for RoadmapsExtension {
                     roadmap,
                     stem,
                 } = KIT.input(raw)?;
-                let stem = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
+                let stem = crate::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
                     .map_err(core)?;
                 crate::ops::phase::remove_phase(&mut store, &project, &roadmap, &stem)
                     .map_err(core)?;
@@ -1362,7 +1365,7 @@ impl Extension for RoadmapsExtension {
                     source_body,
                     before,
                 } = KIT.input(raw)?;
-                let source = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
+                let source = crate::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
                     .map_err(core)?;
                 let source_body = BodyUpdate::from_args(source_body, false).map_err(core)?;
                 let kinds = store.host_ref().kinds().clone();
@@ -1407,7 +1410,7 @@ impl Extension for RoadmapsExtension {
                     &project,
                     &roadmap,
                     &stem,
-                    Some(rdm_core::model::PhaseStatus::NeedsReview),
+                    Some(crate::model::PhaseStatus::NeedsReview),
                     TagsUpdate::Keep,
                     BodyUpdate::Keep,
                     None,

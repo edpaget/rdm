@@ -1,7 +1,8 @@
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 use std::net::SocketAddr;
 
-use rdm_core::model::{PhaseStatus, Priority};
+use rdm_core::model::Priority;
+use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_store_fs::FsStore;
 use reqwest::Client;
 use tempfile::TempDir;
@@ -506,7 +507,7 @@ async fn create_roadmap_returns_201_and_exists_on_disk() {
     assert!(resp.headers().get("location").is_some());
 
     let store = FsStore::new(dir.path());
-    let doc = rdm_core::io::load_roadmap(&store, "demo", "new-rm").unwrap();
+    let doc = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "new-rm").unwrap();
     assert_eq!(doc.frontmatter.title, "New Roadmap");
 }
 
@@ -524,7 +525,7 @@ async fn create_phase_returns_201_and_exists_on_disk() {
     assert!(resp.headers().get("location").is_some());
 
     let store = FsStore::new(dir.path());
-    let doc = rdm_core::io::load_phase(&store, "demo", "api", "test-ph").unwrap();
+    let doc = rdm_ext_roadmaps::io::load_phase(&store, "demo", "api", "test-ph").unwrap();
     assert_eq!(doc.frontmatter.title, "Test Phase");
 }
 
@@ -600,7 +601,7 @@ async fn update_phase_via_patch() {
     assert_eq!(json["status"], "in-progress");
 
     let store = FsStore::new(dir.path());
-    let doc = rdm_core::io::load_phase(&store, "demo", "api", "phase-2-build").unwrap();
+    let doc = rdm_ext_roadmaps::io::load_phase(&store, "demo", "api", "phase-2-build").unwrap();
     assert_eq!(doc.frontmatter.status, PhaseStatus::InProgress);
 }
 
@@ -622,7 +623,7 @@ async fn promote_task_returns_201_and_removes_task() {
     let store = FsStore::new(dir.path());
     assert!(rdm_ext_tasks::io::load_task(&store, "demo", "bug-1").is_err());
     // New roadmap should exist
-    assert!(rdm_core::io::load_roadmap(&store, "demo", "bug-1-roadmap").is_ok());
+    assert!(rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "bug-1-roadmap").is_ok());
 }
 
 #[tokio::test]
@@ -690,7 +691,7 @@ async fn create_roadmap_with_priority() {
     assert_eq!(json["priority"], "high");
 
     let store = FsStore::new(dir.path());
-    let doc = rdm_core::io::load_roadmap(&store, "demo", "urgent").unwrap();
+    let doc = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "urgent").unwrap();
     assert_eq!(doc.frontmatter.priority, Some(Priority::High));
 }
 
@@ -788,7 +789,7 @@ async fn update_roadmap_priority_via_patch() {
     assert_eq!(json["priority"], "critical");
 
     let store = FsStore::new(dir.path());
-    let doc = rdm_core::io::load_roadmap(&store, "demo", "api").unwrap();
+    let doc = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "api").unwrap();
     assert_eq!(doc.frontmatter.priority, Some(Priority::Critical));
 }
 

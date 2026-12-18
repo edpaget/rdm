@@ -9,12 +9,12 @@
 //! the path the kind registry gives it, never through the task kind's typed
 //! view.
 
+use crate::model::{Phase, PhaseStatus, Roadmap};
 use rdm_core::doc::Doc;
 use rdm_core::document::{DeclaredKeys, Document, UnknownKeys};
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::kind::KindRegistry;
-use rdm_core::model::{Phase, PhaseStatus, Roadmap};
 use rdm_core::store::{RelPath, Store};
 use rdm_extkit::items::{Calls, PlanItems, TaskRecord};
 
@@ -89,7 +89,7 @@ fn read_doc(store: &impl Store, path: &RelPath) -> Result<Doc> {
 /// Writing the roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn promote_task<S: Store + Calls>(
     store: &mut S,
     project: &str,
@@ -101,7 +101,7 @@ pub fn promote_task<S: Store + Calls>(
     let task_path = task_path(store.kinds(), project, task_slug)?;
     let task_doc = read_doc(store, &task_path)?;
 
-    let roadmap_file = rdm_core::paths::roadmap_path(project, roadmap_slug);
+    let roadmap_file = crate::kind::roadmap_path(project, roadmap_slug);
     if store.exists(&roadmap_file) {
         return Err(CoreError::DuplicateSlug(roadmap_slug.to_string()).into());
     }
@@ -171,7 +171,7 @@ pub fn promote_task<S: Store + Calls>(
     rdm_core::io::ensure_links_min_rdm_version(store)?;
     store.write(&roadmap_file, roadmap_content)?;
     store.write(
-        &rdm_core::paths::phase_path(project, roadmap_slug, &phase_slug),
+        &crate::kind::phase_path(project, roadmap_slug, &phase_slug),
         phase_content,
     )?;
 
@@ -204,7 +204,7 @@ pub fn promote_task<S: Store + Calls>(
 /// [`Error::TaskNotFound`] if the task doesn't exist,
 /// [`Error::TaskAlreadyConsolidated`] if the task is already `done` or
 /// `wont-fix`,
-/// [`CoreError::RoadmapNotFound`] if the target roadmap doesn't exist,
+/// [`Error::RoadmapNotFound`] if the target roadmap doesn't exist,
 /// [`CoreError::DuplicateSlug`] if a phase with the task's slug already
 /// exists in the roadmap, what
 /// [`crate::ops::phase::validate_new_phase_slug`] refuses for the task's
@@ -218,7 +218,7 @@ pub fn promote_task<S: Store + Calls>(
 /// Writing the roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
-/// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn consolidate_task<S: Store + Calls>(
     store: &mut S,
     project: &str,

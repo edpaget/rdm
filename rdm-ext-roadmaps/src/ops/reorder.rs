@@ -7,10 +7,10 @@
 //! a review's target — keeps naming the same phase. See
 //! `docs/phase-identity.md`.
 
+use crate::io::list_phases;
+use crate::model::{Phase, PhaseStatus};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
-use rdm_core::io::list_phases;
-use rdm_core::model::{Phase, PhaseStatus};
 use rdm_core::ops::update::BodyUpdate;
 use rdm_core::store::Store;
 
@@ -32,7 +32,7 @@ use crate::error::{Error, Result};
 /// # Errors
 ///
 /// A store or frontmatter error reading or writing a phase or the roadmap,
-/// or what [`rdm_core::io::write_roadmap`] returns.
+/// or what [`crate::io::write_roadmap`] returns.
 pub(crate) fn apply_numbering(
     store: &mut impl Store,
     project: &str,
@@ -41,18 +41,18 @@ pub(crate) fn apply_numbering(
 ) -> Result<Vec<(String, Document<Phase>)>> {
     let mut phases = Vec::with_capacity(numbering.len());
     for (stem, number) in numbering {
-        let mut doc = rdm_core::io::load_phase(store, project, roadmap, stem)?;
+        let mut doc = crate::io::load_phase(store, project, roadmap, stem)?;
         if doc.frontmatter.phase != *number {
             doc.frontmatter.phase = *number;
-            rdm_core::io::write_phase(store, project, roadmap, stem, &doc)?;
+            crate::io::write_phase(store, project, roadmap, stem, &doc)?;
         }
         phases.push((stem.clone(), doc));
     }
     let stems: Vec<String> = numbering.iter().map(|(stem, _)| stem.clone()).collect();
-    let mut roadmap_doc = rdm_core::io::load_roadmap(store, project, roadmap)?;
+    let mut roadmap_doc = crate::io::load_roadmap(store, project, roadmap)?;
     if roadmap_doc.frontmatter.phases != stems {
         roadmap_doc.frontmatter.phases = stems;
-        rdm_core::io::write_roadmap(store, project, roadmap, &roadmap_doc)?;
+        crate::io::write_roadmap(store, project, roadmap, &roadmap_doc)?;
     }
     Ok(phases)
 }
@@ -64,7 +64,7 @@ pub(crate) fn contiguous(order: Vec<String>) -> Vec<(String, u32)> {
 
 /// How [`renumber_phases`] reorders a roadmap. Every stem is a phase's
 /// resolved stem: callers resolve a number or a legacy `phase-<n>-<slug>`
-/// identifier through [`rdm_core::io::resolve_phase_stem`] first.
+/// identifier through [`crate::io::resolve_phase_stem`] first.
 #[derive(Debug, Clone, Copy)]
 pub enum Renumber<'a> {
     /// Move one phase to a 1-based position, shifting the phases between.
@@ -92,8 +92,8 @@ pub enum Renumber<'a> {
 ///
 /// # Errors
 ///
-/// [`CoreError::RoadmapNotFound`] when the roadmap does not exist;
-/// for [`Renumber::To`], [`CoreError::PhaseNotFound`] when `stem` is not a
+/// [`Error::RoadmapNotFound`] when the roadmap does not exist;
+/// for [`Renumber::To`], [`Error::PhaseNotFound`] when `stem` is not a
 /// phase of the roadmap and [`Error::PhasePositionOutOfRange`] when `to` is
 /// not in `1..=N`; for [`Renumber::Order`], [`Error::PhaseOrderUnknownStem`],
 /// [`Error::PhaseOrderDuplicateStem`] or [`Error::PhaseOrderMissingStem`]
@@ -112,7 +112,7 @@ pub fn renumber_phases(
     let order = match how {
         Renumber::To { stem, to } => {
             let Some(at) = current.iter().position(|s| s == stem) else {
-                return Err(CoreError::PhaseNotFound(stem.to_string()).into());
+                return Err(Error::PhaseNotFound(stem.to_string()));
             };
             let count = current.len();
             let index = usize::try_from(to).unwrap_or(usize::MAX);
@@ -217,8 +217,8 @@ impl Default for SplitPhase<'_> {
 ///
 /// # Errors
 ///
-/// [`CoreError::RoadmapNotFound`] when the roadmap does not exist;
-/// [`CoreError::PhaseNotFound`] when `source` is not one of its phases;
+/// [`Error::RoadmapNotFound`] when the roadmap does not exist;
+/// [`Error::PhaseNotFound`] when `source` is not one of its phases;
 /// [`Error::SplitTerminalPhase`] when the source is `done` or `wont-fix`;
 /// what [`validate_new_phase_slug`](crate::ops::phase::validate_new_phase_slug)
 /// refuses for `slug`; [`CoreError::DuplicateSlug`] when a phase is already
@@ -243,7 +243,7 @@ pub fn split_phase(
     } = req;
     let phases = list_phases(store, project, roadmap)?;
     let Some(at) = phases.iter().position(|(stem, _)| stem == source) else {
-        return Err(CoreError::PhaseNotFound(source.to_string()).into());
+        return Err(Error::PhaseNotFound(source.to_string()));
     };
     let source_doc = &phases[at].1;
     let status = source_doc.frontmatter.status;
@@ -255,7 +255,7 @@ pub fn split_phase(
     }
     crate::ops::phase::validate_new_phase_slug(kinds, store, project, roadmap, slug)?;
     let stem = crate::ops::phase::phase_stem(slug);
-    if rdm_core::io::phase_exists(store, project, roadmap, &stem) {
+    if crate::io::phase_exists(store, project, roadmap, &stem) {
         return Err(CoreError::DuplicateSlug(stem).into());
     }
     let mut source_after = source_doc.clone();
@@ -291,12 +291,12 @@ pub fn split_phase(
         body: body.unwrap_or_default().to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_phase(store, project, roadmap, &stem, &doc)?;
+    crate::io::write_phase(store, project, roadmap, &stem, &doc)?;
     if source_after.body != source_doc.body {
         // Written once, already at its final number, so the numbering
         // below leaves it alone.
         source_after.frontmatter.phase = number_of(source);
-        rdm_core::io::write_phase(store, project, roadmap, source, &source_after)?;
+        crate::io::write_phase(store, project, roadmap, source, &source_after)?;
     }
     apply_numbering(store, project, roadmap, &numbering)?;
     Ok(doc)
@@ -338,9 +338,9 @@ mod tests {
             .unwrap();
         }
         let paths = [
-            rdm_core::paths::roadmap_path("acme", "r"),
-            rdm_core::paths::phase_path("acme", "r", "a"),
-            rdm_core::paths::phase_path("acme", "r", "c"),
+            crate::kind::roadmap_path("acme", "r"),
+            crate::kind::phase_path("acme", "r", "a"),
+            crate::kind::phase_path("acme", "r", "c"),
         ];
         for path in &paths {
             add_unknown_keys(&mut store, path);

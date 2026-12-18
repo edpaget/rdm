@@ -68,7 +68,7 @@ impl TaskStatus {
     /// Returns `true` for terminal states (`Done` or `WontFix`).
     ///
     /// Terminal states stamp a `completed` date on the task. Mirrors
-    /// [`PhaseStatus::is_terminal`](rdm_core::model::PhaseStatus::is_terminal).
+    /// the roadmaps extension's `PhaseStatus::is_terminal`.
     #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(self, TaskStatus::Done | TaskStatus::WontFix)
@@ -168,7 +168,7 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_branch: Option<String>,
     /// The commit the task's worktree was at when the task's own work
-    /// began. Write-once, mirroring [`Phase::started_head`](rdm_core::model::Phase::started_head) exactly: set
+    /// began. Write-once, mirroring the roadmaps extension's `Phase::started_head` exactly: set
     /// only by an explicit commit SHA passed to
     /// the tasks extension's `update_task` as its `started_head` argument
     /// (the CLI's `task update --start-commit <sha>`), never by a status
@@ -182,13 +182,13 @@ pub struct Task {
     /// Recorded when a task is retired — for example marked
     /// [`TaskStatus::WontFix`] via `task update --reason`, or closed as a merge
     /// source with a `superseded by task/<survivor>` pointer. Mirrors
-    /// [`Phase::blocked_reason`](rdm_core::model::Phase::blocked_reason): it is preserved across status changes until
+    /// the roadmaps extension's `Phase::blocked_reason`: it is preserved across status changes until
     /// explicitly cleared, so reopening a task never loses why it was retired.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub close_reason: Option<String>,
     /// An operator's recorded bypass of the `reviewed` transition gate, if
     /// one authorized this task's current `reviewed` status. Mirrors
-    /// [`Phase::gate_override`](rdm_core::model::Phase::gate_override), including the skip-when-absent serialization.
+    /// the roadmaps extension's `Phase::gate_override`, including the skip-when-absent serialization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_override: Option<GateOverride>,
 }
