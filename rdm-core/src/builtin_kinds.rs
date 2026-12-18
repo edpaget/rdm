@@ -3,7 +3,8 @@
 //!
 //! The review kind is declared here as a [`KindSpec`](crate::kind::KindSpec):
 //! where its files live (an `active` layout), its ID, its presentation roles,
-//! its reference fields and its comment parts. [`builtin`] is the registry
+//! its reference fields and its comment parts.
+//! [`builtin`](crate::builtin_kinds::builtin) is the registry
 //! holding it, over [`base_registry`](crate::vocabulary::base_registry); the
 //! `task`, `plan`, `roadmap` and `phase` kinds are the tasks, plans and
 //! roadmaps extensions'. An extension declares the other kinds rdm stores:

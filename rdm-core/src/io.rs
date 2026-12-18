@@ -180,9 +180,10 @@ pub fn list_reviews(store: &impl Store, project: &str) -> Result<Vec<(String, Do
 /// TOML, [`Error::InvalidConfigValue`] if its `min_rdm_version` is
 /// malformed, or [`Error::Io`] if reading or writing it fails.
 ///
-/// Public so the tasks extension's `promote_task` (`rdm_ext_tasks::ops`),
-/// which writes a link-spelled roadmap directly, raises the floor exactly
-/// as [`write_roadmap`] does.
+/// Public because core no longer writes roadmaps: the roadmaps extension's
+/// `write_roadmap` (`rdm_ext_roadmaps::io`) and its `promote_task`
+/// (`rdm_ext_roadmaps::promote`), which write link-spelled roadmaps, call it
+/// to raise the floor before they write.
 pub fn ensure_links_min_rdm_version(store: &mut impl Store) -> Result<()> {
     if let Some(raised) = links_floor_raise(store)? {
         store.write(&crate::paths::config_path(), raised)?;

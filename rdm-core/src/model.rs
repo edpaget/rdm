@@ -519,8 +519,9 @@ pub enum ReviewState {
 impl ReviewState {
     /// Returns `true` for terminal states (`Addressed` or `Dismissed`).
     ///
-    /// Terminal reviews accept no further state transitions. Mirrors
-    /// [`PhaseStatus::is_terminal`] and the tasks extension's `TaskStatus::is_terminal`.
+    /// Terminal reviews accept no further state transitions. Mirrors the
+    /// roadmaps extension's `PhaseStatus::is_terminal` and the tasks
+    /// extension's `TaskStatus::is_terminal`.
     #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(self, ReviewState::Addressed | ReviewState::Dismissed)
@@ -610,8 +611,9 @@ pub enum ReviewCommentStatus {
 
 impl ReviewCommentStatus {
     /// Returns `true` for terminal states (`Addressed` or `WontFix`) — i.e.
-    /// comments that no longer need attention. Mirrors
-    /// [`PhaseStatus::is_terminal`] and the tasks extension's `TaskStatus::is_terminal`.
+    /// comments that no longer need attention. Mirrors the roadmaps
+    /// extension's `PhaseStatus::is_terminal` and the tasks extension's
+    /// `TaskStatus::is_terminal`.
     #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(
@@ -993,9 +995,8 @@ impl FromStr for ReviewTarget {
     /// This is purely syntactic — it does not touch the store, so a
     /// numeric phase identifier (`phase/x/2`) is kept verbatim in `stem`,
     /// unresolved against any real phase. Resolving that against store
-    /// content (via
-    /// [`resolve_phase_stem`](crate::io::resolve_phase_stem)) is
-    /// the caller's job.
+    /// content (via the roadmaps extension's `resolve_phase_stem`,
+    /// `rdm_ext_roadmaps::io`) is the caller's job.
     ///
     /// # Errors
     ///

@@ -78,9 +78,9 @@ pub enum NextActionable {
 /// # Errors
 ///
 /// Returns [`Error::RoadmapNotFound`] if the named `roadmap` does not exist.
-/// Propagates [`CoreError::Io`] and
-/// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] from reading the
-/// roadmap or its phase files. A missing *dependency* roadmap is never an
+/// Returns [`Error::Core`] wrapping [`rdm_core::error::Error::Io`] or
+/// [`rdm_core::error::Error::FrontmatterMissing`]/[`rdm_core::error::Error::FrontmatterParse`]
+/// if reading the roadmap or one of its phase files fails. A missing *dependency* roadmap is never an
 /// error — it is treated as an unmet dependency.
 pub fn next_actionable(store: &impl Store, project: &str, roadmap: &str) -> Result<NextActionable> {
     let doc = crate::io::load_roadmap(store, project, roadmap)?;
