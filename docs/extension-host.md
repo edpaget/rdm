@@ -104,6 +104,16 @@ it without the extensions.
 - An executable extension cannot declare a kind: the manifest has no field
   for one, and a kind's checks and hooks are functions.
 
+What the kinds share lives below the extensions, because extension crates
+never depend on one another: `rdm-kernel` holds the registry mechanism
+(`KindSpec`, `KindRegistry`), and `rdm-core` the registry's base, the names
+the kinds and the reference grammar spell alike (`rdm_core::vocabulary`),
+the reference grammar itself (`ItemRef`, `ReviewTarget`) and the field types
+more than one kind uses (`Priority`, `GateOverride`, `Difficulty`,
+`ModelTier`, …). `rdm-host` sees no domain kind, and `rdm-extkit` is glue,
+not a kind's home. See
+[What the shared crates hold, and why](extension-architecture.md#what-the-shared-crates-hold-and-why).
+
 **A named extension.** `ExtensionHostBuilder::named_extension(name, extension)`
 adds an extension under the name its configuration gives it — an executable
 extension is named by the name it is trusted as — and holds it to
