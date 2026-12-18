@@ -64,6 +64,9 @@ pub mod method {
     /// Host to extension: render an operation's output in a format its
     /// spec declares (protocol 0.1.1).
     pub const OP_RENDER: &str = "op/render";
+    /// Host to extension: describe an operation's output in the shared
+    /// rendering vocabulary (protocol 0.1.7).
+    pub const OP_VIEW: &str = "op/view";
     /// Reserved: UI contributions are not part of this protocol version.
     pub const UI_RENDER: &str = "ui/render";
     /// Reserved: UI contributions are not part of this protocol version.

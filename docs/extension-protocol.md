@@ -69,8 +69,11 @@ operation's `hints` in the manifest: `body_input`, `project`, `flags`,
 `conflicts`, `adapter_flags` and `command` (see
 [the host's Operations](extension-host.md#operations)). Each is optional and
 absent from the encoding when empty, so the change is additive: an older
-host ignores them and generates the command its older hints describe. An
-extension that relies on one should require `"^0.1.7"`.
+host ignores them and generates the command its older hints describe. It
+also adds an operation spec's `view` and the [`op/view`](#opview) method
+that answers it: the host sends `op/view` only for an operation that sets
+`view`, so an older child is never sent one. An extension that relies on
+any of these should require `"^0.1.7"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -138,18 +141,18 @@ Requests nest strictly, one at a time.
   sends nothing else: re-entering an extension that is on the call stack is
   refused by the host (`host.reentrant`), and an event is never delivered to
   an extension on the call stack.
-- `initialize` and `op/render` take no `host/*` request, and the child
-  writes nothing while it is idle.
+- `initialize`, `op/render` and `op/view` take no `host/*` request, and the
+  child writes nothing while it is idle.
 
 Anything else the host reads while it waits is a **protocol violation**, and
 the host kills the child: a line that is not JSON or not UTF-8, a `jsonrpc`
 other than `"2.0"`, a notification, a response to a request other than the
 one outstanding, a request that is not a `host/*` method, or any request
-while `initialize` or `op/render` is outstanding.
+while `initialize`, `op/render` or `op/view` is outstanding.
 
 ## Deadlines
 
-Every `op/call`, `event` and `op/render` carries `deadline_ms`: how long the
+Every `op/call`, `event`, `op/render` and `op/view` carries `deadline_ms`: how long the
 child has to answer, in milliseconds, counted from when the host sent it.
 
 - An operation call's deadline is the host's call deadline (60 s by
@@ -192,7 +195,7 @@ An `error` object is `{code, message, data?}`:
 | `-32602` | invalid params: they do not decode as the method's | — |
 | `-32603` | internal error: the receiver failed in no other way | — |
 | `-32000` | host error: a `host/*` method failed | a **WireError** |
-| `-32001` | extension error: the extension's `initialize`, `op/call`, `event` or `op/render` failed | an **ExtensionError** |
+| `-32001` | extension error: the extension's `initialize`, `op/call`, `event`, `op/render` or `op/view` failed | an **ExtensionError** |
 
 - **The extension's failure** is `-32001` with its `ExtensionError` —
   `{code, message, class}` — as `data`. The host reports it as it would a
@@ -202,8 +205,8 @@ An `error` object is `{code, message, data?}`:
   `rdm_host::Error` variant as data, so the child rebuilds the same error. An
   extension that passes a host error on (with `?`, in Rust) therefore fails
   with the same `ExtensionError` code on both transports.
-- A `-32601` or `-32602` the child answers `op/call`, `event` or `op/render`
-  with fails that request with `host.extension-protocol-error`; it does not
+- A `-32601` or `-32602` the child answers `op/call`, `event`, `op/render`
+  or `op/view` with fails that request with `host.extension-protocol-error`; it does not
   stop the child.
 - A response whose `warnings` member is not an array of **Warning**s is a
   protocol violation, as a line that is no message is: the host stops the
@@ -958,6 +961,61 @@ Result:
 ```
 
 A `-32001` answer fails the render with the extension's error; `rdm` then
+prints its generic rendering of the output, with a warning, and the command
+still succeeds.
+
+### `op/view`
+
+Describes an operation's output in the shared rendering vocabulary, for an
+operation whose spec sets `view` (protocol `0.1.7`); the adapter renders
+the view as text or markdown (see
+[the rendering framework](extension-host.md#describing-output-the-rendering-framework)).
+It is sent as `op/render` is: only after the operation succeeded, with its
+output, only for an operation that sets `view`, within the call deadline,
+and the child makes no `host/*` request while it answers.
+
+Params:
+
+```json
+{
+  "type": "object",
+  "required": ["op", "output", "deadline_ms"],
+  "properties": {
+    "op": { "type": "string" },
+    "output": { "$comment": "the operation's output, as its call returned it" },
+    "deadline_ms": { "type": "integer", "minimum": 0 }
+  }
+}
+```
+
+Result:
+
+```json
+{
+  "type": "object",
+  "required": ["view"],
+  "properties": {
+    "view": {
+      "type": "object",
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["block"],
+            "properties": {
+              "block": { "enum": ["heading", "fields", "table", "list", "text", "body", "hint"] }
+            },
+            "$comment": "heading {level, text}; fields {fields: [{label, value}]}; table {columns, rows, empty?}; list {items}; text {text}; body {text}; hint {text, next?: {op, input}}"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+A `-32001` answer fails the view with the extension's error; `rdm` then
 prints its generic rendering of the output, with a warning, and the command
 still succeeds.
 

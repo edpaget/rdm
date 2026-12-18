@@ -23,6 +23,7 @@ impl Extension for Probe {
             mutates: false,
             hints: AdapterHints::default(),
             renders: Vec::new(),
+            view: false,
         };
         Ok(Manifest {
             name: "probe".to_string(),
@@ -240,6 +241,24 @@ fn an_event_is_answered_with_a_verdict_and_an_unknown_method_with_32601() {
     );
     assert_eq!(err(&lines[1]).code, code::METHOD_NOT_FOUND);
     assert_eq!(err(&lines[2]).code, code::INVALID_PARAMS);
+}
+
+#[test]
+fn op_view_reaches_view_and_its_default_is_not_handled() {
+    let (result, lines) = serve_lines(&[
+        request(
+            1,
+            method::OP_VIEW,
+            json!({ "op": "probe.echo", "output": { "id": "a" }, "deadline_ms": 1000 }),
+        ),
+        request(2, method::OP_VIEW, json!({ "op": "probe.echo" })),
+    ]);
+    result.unwrap();
+    let failed = err(&lines[0]);
+    assert_eq!(failed.code, code::EXTENSION_ERROR);
+    let error: ExtensionError = serde_json::from_value(failed.data.clone().unwrap()).unwrap();
+    assert_eq!(error.code, "host.view-not-handled");
+    assert_eq!(err(&lines[1]).code, code::INVALID_PARAMS);
 }
 
 fn warnings(message: &Message) -> &[Warning] {

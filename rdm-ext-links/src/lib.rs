@@ -69,6 +69,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "link.list".to_string(),
@@ -81,6 +82,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "link.resolve".to_string(),
@@ -93,6 +95,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&["uri"], None),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "link.backlinks".to_string(),
@@ -106,6 +109,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&["reference"], None),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "migrate.links".to_string(),
@@ -115,6 +119,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: rdm_host::AdapterHints::default(),
             renders: Vec::new(),
+            view: false,
         },
     ]
 }

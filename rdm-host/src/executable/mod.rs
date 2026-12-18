@@ -34,13 +34,15 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::event::{DEFAULT_CALL_DEADLINE, Event, Verdict};
-use crate::extension::{ErrorClass, Extension, ExtensionError, Fault, RenderRequest};
+use crate::extension::{ErrorClass, Extension, ExtensionError, Fault, RenderRequest, ViewRequest};
 use crate::host_api::Host;
 use crate::manifest::{API_VERSION, Manifest};
 use crate::protocol::methods::{
     EventParams, InitializeParams, InitializeResult, OpCallParams, OpRenderParams, OpRenderResult,
+    OpViewParams, OpViewResult,
 };
 use crate::protocol::{RpcError, code, method};
+use crate::view::View;
 
 mod cache;
 mod connection;
@@ -445,6 +447,40 @@ impl Extension for ExecutableExtension {
             Err(err) => {
                 Err(extension_error(&err)
                     .unwrap_or_else(|| protocol_error(method::OP_RENDER, &err)))
+            }
+        }
+    }
+
+    /// Sends `op/view`, which takes no `host/*` request, within the
+    /// request's deadline. A child that does not know the method (`-32601`)
+    /// fails with `host.extension-protocol-error`.
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        let answer = self.request(
+            method::OP_VIEW,
+            |deadline_ms| {
+                serde_json::to_value(OpViewParams {
+                    op: request.op.to_string(),
+                    output: request.output.clone(),
+                    deadline_ms,
+                })
+                .unwrap_or(Value::Null)
+            },
+            None,
+            DEFAULT_CALL_DEADLINE,
+            Some(request.deadline),
+        )?;
+        match answer.outcome {
+            Ok(value) => serde_json::from_value::<OpViewResult>(value)
+                .map(|result| result.view)
+                .map_err(|err| {
+                    ExtensionError::new(
+                        "host.extension-protocol-error",
+                        format!("the extension answered `op/view` with no view: {err}"),
+                        ErrorClass::Internal,
+                    )
+                }),
+            Err(err) => {
+                Err(extension_error(&err).unwrap_or_else(|| protocol_error(method::OP_VIEW, &err)))
             }
         }
     }

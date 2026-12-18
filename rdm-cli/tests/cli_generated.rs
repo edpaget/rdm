@@ -351,6 +351,50 @@ fn a_failed_rendering_falls_back_to_the_generic_one() {
     assert!(stderr.contains("generic rendering"), "{stderr}");
 }
 
+#[test]
+fn an_operation_that_describes_its_output_is_rendered_through_its_view() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    // The view, its next step spelled as the generated command that runs it.
+    assert_eq!(
+        stdout(&fx, &["acme", "card", "c1"]),
+        "## Card c1\n\nId: c1\n\nNext: rdm acme compose c1 --project p\n"
+    );
+    assert_eq!(
+        stdout(&fx, &["acme", "card", "c1", "--format", "markdown"]),
+        "## Card c1\n\n- **Id:** c1\n\n> **Next:** `rdm acme compose c1 --project p`\n"
+    );
+    // JSON is the output, and a table the generic one: neither is a view.
+    assert_eq!(
+        fx.run_json(&["acme", "card", "c1", "--format", "json"]),
+        json!({ "id": "c1" })
+    );
+    let table = stdout(&fx, &["acme", "card", "c1", "--format", "table"]);
+    for cell in ["Field", "Value", "id", "c1"] {
+        assert!(table.contains(cell), "{cell} not in\n{table}");
+    }
+
+    // A view the extension fails falls back to the generic one.
+    let fx = Fixture::new();
+    trust(
+        &fx,
+        "acme",
+        Scenario {
+            fail_render: true,
+            ..Scenario::new("acme")
+        },
+    );
+    let out = output(&fx, &["acme", "card", "c1"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "id: c1\n");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("warning: extension `acme` could not describe `acme.card`'s output"),
+        "{stderr}"
+    );
+}
+
 /// `rdm <args>` with `stdin` piped, asserting success: its stdout.
 fn piped(fx: &Fixture, args: &[&str], stdin: &str) -> String {
     let out = fx.rdm().args(args).write_stdin(stdin).output().unwrap();

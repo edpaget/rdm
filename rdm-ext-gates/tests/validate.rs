@@ -54,6 +54,7 @@ impl Extension for Writer {
                 mutates: true,
                 hints: rdm_extkit::hints(&[], None),
                 renders: Vec::new(),
+                view: false,
             }],
         )
     }

@@ -24,10 +24,11 @@ use crate::event::{
     Change, CommitInfo, Delta, Event, EventDetail, EventFailure, EventName, SubscriberFailure,
     Verdict,
 };
-use crate::extension::{Extension, ExtensionError, Fault, RenderRequest, Warning};
+use crate::extension::{Extension, ExtensionError, Fault, RenderRequest, ViewRequest, Warning};
 use crate::host_api::{EdgeQuery, Host};
 use crate::manifest::{Manifest, RenderFormat};
 use crate::registry::{ExtensionHost, OpEntry, Slot};
+use crate::view::View;
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole, Workspace};
 
 /// What a top-level call runs against: the store its writes are staged in,
@@ -252,25 +253,82 @@ impl ExtensionHost<'_> {
         format: RenderFormat,
         output: &Value,
     ) -> Result<Option<String>> {
-        let Some(entry) = self.ops.get(op) else {
-            return Err(Error::UnknownOperation { op: op.to_string() });
-        };
-        let index = entry.extension;
-        let manifest = &self.manifests[index];
-        let declared = manifest
-            .operations
-            .iter()
-            .find(|spec| spec.name == op)
+        let declared = self
+            .declared(op)?
             .is_some_and(|spec| spec.renders.contains(&format));
         if !declared {
             return Ok(None);
         }
-        let name = manifest.name.clone();
+        self.pure(op, |extension, deadline| {
+            extension.render(&RenderRequest {
+                op,
+                format,
+                output,
+                deadline,
+            })
+        })
+        .map(Some)
+    }
+
+    /// Describes operation `op`'s `output` in the shared rendering
+    /// vocabulary through the extension that offers it, when the
+    /// operation's spec declares
+    /// [`view`](crate::manifest::OperationSpec::view); `Ok(None)`, without
+    /// involving the extension, when it does not.
+    ///
+    /// Asked as [`render`](Self::render) is: after a successful call, with
+    /// no [`Host`], within the call deadline, a transport fault making the
+    /// extension unavailable.
+    ///
+    /// # Errors
+    ///
+    /// As [`render`](Self::render), the extension's own failure being
+    /// `host.view-not-handled` when it does not implement
+    /// [`Extension::view`].
+    pub fn view(&mut self, op: &str, output: &Value) -> Result<Option<View>> {
+        let declared = self.declared(op)?.is_some_and(|spec| spec.view);
+        if !declared {
+            return Ok(None);
+        }
+        self.pure(op, |extension, deadline| {
+            extension.view(&ViewRequest {
+                op,
+                output,
+                deadline,
+            })
+        })
+        .map(Some)
+    }
+
+    /// The spec of registered operation `op`.
+    fn declared(&self, op: &str) -> Result<Option<&crate::manifest::OperationSpec>> {
+        let Some(entry) = self.ops.get(op) else {
+            return Err(Error::UnknownOperation { op: op.to_string() });
+        };
+        Ok(self.manifests[entry.extension]
+            .operations
+            .iter()
+            .find(|spec| spec.name == op))
+    }
+
+    /// Runs `ask` — a request that hands the extension no [`Host`] — on the
+    /// extension offering `op`, with the call deadline from now: its slot
+    /// taken and restored, and a transport fault marking it unavailable.
+    fn pure<T>(
+        &mut self,
+        op: &str,
+        ask: impl FnOnce(&mut dyn Extension, Instant) -> std::result::Result<T, ExtensionError>,
+    ) -> Result<T> {
+        let Some(entry) = self.ops.get(op) else {
+            return Err(Error::UnknownOperation { op: op.to_string() });
+        };
+        let index = entry.extension;
+        let name = self.manifests[index].name.clone();
         let mut extension = match std::mem::replace(&mut self.slots[index], Slot::Busy) {
             Slot::Ready(extension) => extension,
             Slot::Busy => {
-                // Only a call in progress holds a slot, and `render` takes
-                // the host exclusively: unreachable, but refused, not
+                // Only a call in progress holds a slot, and a pure request
+                // takes the host exclusively: unreachable, but refused, not
                 // panicked on.
                 return Err(Error::Reentrant {
                     op: op.to_string(),
@@ -286,13 +344,7 @@ impl ExtensionHost<'_> {
                 });
             }
         };
-        let request = RenderRequest {
-            op,
-            format,
-            output,
-            deadline: Instant::now() + self.call_deadline,
-        };
-        let result = extension.render(&request);
+        let result = ask(extension.as_mut(), Instant::now() + self.call_deadline);
         if let Some(fault) = extension.take_fault() {
             drop(extension);
             self.slots[index] = Slot::Crashed {
@@ -316,7 +368,7 @@ impl ExtensionHost<'_> {
             });
         }
         self.slots[index] = Slot::Ready(extension);
-        result.map(Some).map_err(|error| Error::Extension {
+        result.map_err(|error| Error::Extension {
             extension: name,
             op: op.to_string(),
             error,

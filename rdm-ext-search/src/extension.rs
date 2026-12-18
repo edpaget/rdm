@@ -67,6 +67,7 @@ fn operations() -> Vec<OperationSpec> {
                 ..rdm_host::AdapterHints::default()
             },
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "backlog.report".to_string(),
@@ -93,6 +94,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "tag.list".to_string(),
@@ -103,6 +105,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
             renders: Vec::new(),
+            view: false,
         },
     ]
 }

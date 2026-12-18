@@ -285,6 +285,7 @@ fn an_invalid_hint_is_reported() {
                 ..AdapterHints::default()
             },
             renders: Vec::new(),
+            view: false,
         },
         |_, _| Ok(json!(null)),
     );
@@ -315,6 +316,7 @@ fn every_interface_hint_must_name_what_it_hints() {
             mutates: false,
             hints,
             renders: Vec::new(),
+            view: false,
         }],
         subscriptions: Vec::new(),
     };

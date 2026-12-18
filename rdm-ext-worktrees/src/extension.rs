@@ -61,6 +61,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "worktree.status".to_string(),
@@ -82,6 +83,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
             renders: Vec::new(),
+            view: false,
         },
     ]
 }

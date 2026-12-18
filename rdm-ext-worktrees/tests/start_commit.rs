@@ -48,6 +48,7 @@ impl Extension for StartCommit {
                 mutates: false,
                 hints: rdm_host::AdapterHints::default(),
                 renders: Vec::new(),
+                view: false,
             }],
         )
     }

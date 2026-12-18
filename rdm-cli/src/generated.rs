@@ -25,7 +25,8 @@ use rdm_host::adapter::{
     BODY_FLAG, CommandShape, Conflicting, NO_EDIT_FLAG, Param, ParamKind, ParamSource, Raw,
     ShapeError,
 };
-use rdm_host::{AdapterAction, AdapterFlag, BodyInput, ExtensionHost, OperationSpec};
+use rdm_host::{AdapterAction, AdapterFlag, BodyInput, ExtensionHost, OperationSpec, Spell};
+use serde_json::Value;
 
 use crate::{Cli, OutputFormat};
 
@@ -394,6 +395,81 @@ impl Surface {
     }
 }
 
+/// A next step spelled as the generated command that runs it: `rdm`, the
+/// command's words, each positional's value in order, then `--<flag>
+/// <value>` for every other property the input gives — a list
+/// comma-joined (or repeated, when its flag keeps commas), a `true` switch
+/// bare — each word quoted for a POSIX shell when it needs to be.
+impl Spell for Surface {
+    fn spell(&self, op: &str, input: &Value) -> Option<String> {
+        let (generated, _) = self.commands().find(|(known, _)| known.spec.name == op)?;
+        let shape = &generated.shape;
+        let given = input.as_object()?;
+        let mut words: Vec<String> = std::iter::once("rdm".to_string())
+            .chain(shape.path.iter().cloned())
+            .collect();
+        let text = |value: &Value| match value {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        // The positionals first, in order, then every other parameter.
+        let mut params: Vec<_> = shape.params.iter().collect();
+        params.sort_by_key(|param| match param.source {
+            ParamSource::Positional(index) => index,
+            _ => usize::MAX,
+        });
+        for param in params {
+            let Some(value) = given.get(&param.property) else {
+                continue;
+            };
+            let flag = format!("--{}", param.flag);
+            match (param.source, &param.kind, value) {
+                (ParamSource::Positional(_), _, Value::Array(items)) => {
+                    words.extend(items.iter().map(text));
+                }
+                (ParamSource::Positional(_), _, value) => words.push(text(value)),
+                (_, ParamKind::Switch, Value::Bool(true)) => words.push(flag),
+                (_, ParamKind::Switch, _) => {}
+                (_, _, Value::Array(items)) if param.comma_separated => {
+                    words.push(flag);
+                    words.push(items.iter().map(text).collect::<Vec<_>>().join(","));
+                }
+                (_, _, Value::Array(items)) => {
+                    for item in items {
+                        words.push(flag.clone());
+                        words.push(text(item));
+                    }
+                }
+                (_, _, value) => {
+                    words.push(flag);
+                    words.push(text(value));
+                }
+            }
+        }
+        Some(
+            words
+                .iter()
+                .map(|word| shell_word(word))
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    }
+}
+
+/// `word` as one POSIX shell word: as it is when it is made of characters
+/// no shell treats specially, else single-quoted.
+fn shell_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./:=,@%+".contains(c));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
 /// The clap command of one generated operation: its last word, its
 /// aliases, help, parameters, adapter flags and conflicts.
 fn verb_command(shape: &CommandShape) -> Command {
@@ -602,7 +678,7 @@ impl Invoked {
             root: matches.get_one::<PathBuf>("root").cloned(),
             format: matches.get_one::<OutputFormat>("format").copied(),
         };
-        crate::commands::generated::run(&mut host, op, invocation, &global)
+        crate::commands::generated::run(&mut host, op, invocation, &global, &surface)
     }
 }
 
@@ -707,6 +783,7 @@ mod tests {
             mutates: false,
             hints,
             renders: Vec::new(),
+            view: false,
         }
     }
 

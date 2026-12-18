@@ -80,6 +80,16 @@ pub struct OperationSpec {
     /// knows it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub renders: Vec<RenderFormat>,
+    /// Whether the extension describes this operation's output in the
+    /// shared rendering vocabulary itself, through
+    /// [`Extension::view`](crate::extension::Extension::view). An adapter
+    /// asks for a view, and renders it as text or markdown, only when this
+    /// is set; otherwise it renders the output generically.
+    ///
+    /// Like [`renders`](Self::renders), a promise the host acts on. An
+    /// extension that sets it should require host API `^0.1.7`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub view: bool,
 }
 
 /// An output format other than JSON, which an extension may render an

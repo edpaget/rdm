@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow, bail};
 use rdm_core::config::GlobalConfig;
 use rdm_host::adapter::{CommandShape, Generic, NO_EDIT_FLAG, ParamSource, Raw};
-use rdm_host::{AdapterAction, BodyInput, ExtensionHost, RenderFormat, Warning};
+use rdm_host::{AdapterAction, BodyInput, ExtensionHost, RenderFormat, Spell, View, Warning};
 use serde_json::Value;
 
 use crate::OutputFormat;
@@ -44,6 +44,7 @@ pub(crate) fn run(
     op: &GeneratedOp,
     invocation: Invocation,
     global: &GlobalConfig,
+    spell: &dyn Spell,
 ) -> Result<()> {
     let Invocation {
         mut raw,
@@ -99,7 +100,14 @@ pub(crate) fn run(
             rdm_core::display::render_numbered_body(body.unwrap_or_default())
         );
     } else {
-        print_output(host, op, &outcome.output, &outcome.warnings, repo.format)?;
+        print_output(
+            host,
+            op,
+            &outcome.output,
+            &outcome.warnings,
+            repo.format,
+            spell,
+        )?;
     }
     if !op.spec.mutates {
         super::maybe_print_uncommitted_hint(&super::make_store(&repo.root)?);
@@ -196,16 +204,25 @@ fn render_format(format: OutputFormat) -> Option<RenderFormat> {
 /// Prints `output` in `format`: JSON as `rdm op call` prints it, the
 /// operation's `warnings` in the document ([`super::op::json_document`]);
 /// otherwise the warnings on stderr first ([`super::op::print_warnings`]),
-/// then the extension's own rendering when its spec declares the format,
-/// and the generic rendering when it does not — or when the extension
-/// fails to render, which is warned about and does not fail the command:
-/// the operation has already succeeded.
+/// then:
+///
+/// - `table`: the extension's own rendering when its spec declares the
+///   format, else the generic table of the output;
+/// - `human` and `markdown`: the extension's [`View`](rdm_host::View) of the
+///   output when its spec declares `view`, rendered as text or markdown with
+///   next steps spelled by `spell`; else its own rendering when its spec
+///   declares the format in `renders`; else the generic view of the output.
+///
+/// A view or rendering the extension fails is warned about and replaced by
+/// the generic one; it does not fail the command: the operation has already
+/// succeeded.
 fn print_output(
     host: &mut ExtensionHost<'_>,
     op: &GeneratedOp,
     output: &Value,
     warnings: &[Warning],
     format: OutputFormat,
+    spell: &dyn Spell,
 ) -> Result<()> {
     let Some(render) = render_format(format) else {
         println!(
@@ -216,7 +233,24 @@ fn print_output(
         return Ok(());
     };
     super::op::print_warnings(warnings);
-    if op.spec.renders.contains(&render) {
+    let as_text = |view: &View| match render {
+        RenderFormat::Markdown => view.markdown(spell),
+        _ => view.text(spell),
+    };
+    if render != RenderFormat::Table && op.spec.view {
+        match host.view(&op.spec.name, output) {
+            Ok(Some(view)) => {
+                print!("{}", as_text(&view));
+                return Ok(());
+            }
+            Ok(None) => {}
+            Err(err) => eprintln!(
+                "warning: extension `{}` could not describe `{}`'s output: {err} — showing the \
+                 generic rendering",
+                op.extension, op.spec.name
+            ),
+        }
+    } else if op.spec.renders.contains(&render) {
         match host.render(&op.spec.name, render, output) {
             Ok(Some(text)) => {
                 print!("{text}");
@@ -234,16 +268,14 @@ fn print_output(
         }
     }
     let generic = Generic::from_output(&op.spec.output, output);
-    match render {
-        RenderFormat::Human => print!("{}", generic.human()),
-        RenderFormat::Markdown => print!("{}", generic.markdown()),
-        RenderFormat::Table => {
-            let (columns, rows) = generic.columns_and_rows();
-            print!(
-                "{}",
-                crate::table::build_table_dyn(columns.iter().map(String::as_str).collect(), rows)
-            );
-        }
+    if render == RenderFormat::Table {
+        let (columns, rows) = generic.columns_and_rows();
+        print!(
+            "{}",
+            crate::table::build_table_dyn(columns.iter().map(String::as_str).collect(), rows)
+        );
+    } else {
+        print!("{}", as_text(&generic.view()));
     }
     Ok(())
 }

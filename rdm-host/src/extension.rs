@@ -13,6 +13,7 @@ use crate::error::Error;
 use crate::event::{Event, Verdict};
 use crate::host_api::Host;
 use crate::manifest::{Manifest, RenderFormat};
+use crate::view::View;
 
 /// A request to render an operation's output in one of the formats its
 /// spec declares ([`OperationSpec::renders`](crate::manifest::OperationSpec::renders)):
@@ -28,6 +29,20 @@ pub struct RenderRequest<'a> {
     /// When the answer is due: the host's call deadline from the moment it
     /// asked. Enforced for an executable extension, advisory for a
     /// built-in, as for a call.
+    pub deadline: Instant,
+}
+
+/// A request to describe an operation's output in the shared rendering
+/// vocabulary, for an operation whose spec declares
+/// [`view`](crate::manifest::OperationSpec::view): what
+/// [`Extension::view`] is handed.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewRequest<'a> {
+    /// The operation whose output it is.
+    pub op: &'a str,
+    /// The operation's output, as the successful call returned it.
+    pub output: &'a Value,
+    /// When the answer is due, as for a [`RenderRequest`].
     pub deadline: Instant,
 }
 
@@ -201,9 +216,36 @@ pub trait Extension: Send {
         ))
     }
 
+    /// Describes an operation's output in the shared rendering vocabulary,
+    /// for an operation whose spec declares
+    /// [`view`](crate::manifest::OperationSpec::view); the adapter renders
+    /// the [`View`] as text or markdown.
+    ///
+    /// The host asks only after the operation has succeeded, and only when
+    /// its spec declares `view`. Like rendering, it is pure: it is handed no
+    /// [`Host`].
+    ///
+    /// The default describes nothing: it fails with `host.view-not-handled`.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExtensionError`] when it cannot describe the output; an adapter
+    /// then falls back to a generic view.
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        Err(ExtensionError::new(
+            "host.view-not-handled",
+            format!(
+                "the extension declares that it describes `{}`'s output but does not — \
+                 implement `Extension::view`",
+                request.op
+            ),
+            ErrorClass::Internal,
+        ))
+    }
+
     /// The transport fault the last [`call`](Self::call),
-    /// [`event`](Self::event) or [`render`](Self::render) ended in, if
-    /// any, taken so it is reported once.
+    /// [`event`](Self::event), [`render`](Self::render) or
+    /// [`view`](Self::view) ended in, if any, taken so it is reported once.
     ///
     /// The host asks after every call and every event. A fault means the
     /// extension can no longer be trusted: the host marks it unavailable for

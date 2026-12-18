@@ -22,6 +22,7 @@ use serde_json::Value;
 use crate::context::CallContext;
 use crate::event::Event;
 use crate::manifest::{Manifest, RenderFormat};
+use crate::view::View;
 use crate::workspace::{RepoFacet, RepoRole};
 
 /// `initialize`: the host API version the host implements, so the child
@@ -86,6 +87,28 @@ pub struct OpRenderParams {
 pub struct OpRenderResult {
     /// The text, printed as given.
     pub text: String,
+}
+
+/// `op/view`: describe operation `op`'s `output` in the shared rendering
+/// vocabulary, for an operation whose spec declares
+/// [`view`](crate::manifest::OperationSpec::view). Sent, like
+/// `op/render`, only after the operation succeeded; the child may make no
+/// `host/*` request while it answers (protocol 0.1.7).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpViewParams {
+    /// The operation.
+    pub op: String,
+    /// The operation's output.
+    pub output: Value,
+    /// How long the child has to answer, in milliseconds.
+    pub deadline_ms: u64,
+}
+
+/// The result of `op/view`: the view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpViewResult {
+    /// The view, which the adapter renders.
+    pub view: View,
 }
 
 /// A method with no params: `{}`.

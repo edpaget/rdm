@@ -77,6 +77,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: rdm_extkit::hints(&["slug"], Some("body")),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "plan.show".to_string(),
@@ -95,6 +96,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: slug_hints.clone(),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "plan.list".to_string(),
@@ -111,6 +113,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "plan.update".to_string(),
@@ -129,6 +132,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: slug_hints.clone(),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "plan.delete".to_string(),
@@ -145,6 +149,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: slug_hints,
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "plan.apply-verdict".to_string(),
@@ -161,6 +166,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: rdm_extkit::hints(&[], None),
             renders: Vec::new(),
+            view: false,
         },
     ]
 }

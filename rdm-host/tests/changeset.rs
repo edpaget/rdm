@@ -103,6 +103,7 @@ fn invalid_output_discards() {
             mutates: true,
             hints: rdm_host::AdapterHints::default(),
             renders: Vec::new(),
+            view: false,
         },
         |_, host| {
             host.put("p", &widget("a"), &widget_doc("A"))?;
@@ -223,6 +224,7 @@ fn refused_nested_call_does_not_poison() {
             mutates: true,
             hints: rdm_host::AdapterHints::default(),
             renders: Vec::new(),
+            view: false,
         },
         |_, _| Ok(json!(null)),
     );

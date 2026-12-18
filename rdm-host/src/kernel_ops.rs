@@ -104,6 +104,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: project_hints(),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "doc.get".to_string(),
@@ -129,6 +130,7 @@ fn operations() -> Vec<OperationSpec> {
                 ..project_hints()
             },
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "edge.list".to_string(),
@@ -164,6 +166,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: project_hints(),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "doc.tags".to_string(),
@@ -192,6 +195,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: project_hints(),
             renders: Vec::new(),
+            view: false,
         },
     ]
 }

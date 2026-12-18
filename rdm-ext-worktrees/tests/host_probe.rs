@@ -34,6 +34,7 @@ impl Extension for ProbeExtension {
                 mutates: false,
                 hints: rdm_host::AdapterHints::default(),
                 renders: Vec::new(),
+                view: false,
             }],
         )
     }

@@ -105,6 +105,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: positional(&["name"]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "project.show".to_string(),
@@ -114,6 +115,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: positional(&["name"]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "project.update".to_string(),
@@ -131,6 +133,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: positional(&["name"]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "project.list".to_string(),
@@ -140,6 +143,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: positional(&[]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "config.get".to_string(),
@@ -152,6 +156,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: positional(&["key"]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "config.list".to_string(),
@@ -170,6 +175,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: positional(&[]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "config.set".to_string(),
@@ -187,6 +193,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: positional(&["key", "value"]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "verify.resolve".to_string(),
@@ -203,6 +210,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "describe.show".to_string(),
@@ -212,6 +220,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: positional(&["entity"]),
             renders: Vec::new(),
+            view: false,
         },
     ]
 }

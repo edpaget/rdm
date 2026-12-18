@@ -1,7 +1,8 @@
 //! An operation as an adapter sees it: the command it is
 //! ([`CommandShape`]), its arguments' values turned into the operation's
-//! input ([`CommandShape::input`]), and its output rendered for a person
-//! when the extension does not render it itself ([`Generic`]).
+//! input ([`CommandShape::input`]), and its output described for a person
+//! when the extension does not describe it itself ([`Generic`], a
+//! [`View`]).
 //!
 //! Nothing here is tied to a command-line parser: an adapter maps a
 //! [`CommandShape`]'s [`Param`]s onto its own arguments (rdm's CLI onto
@@ -59,6 +60,7 @@ use serde_json::{Map, Value};
 use crate::manifest::{
     AdapterAction, AdapterFlag, BodyInput, FlagHint, OperationSpec, is_kebab_case,
 };
+use crate::view::{NoSpell, View};
 
 /// The flag a required or optional body is always read from.
 pub const BODY_FLAG: &str = "body";
@@ -95,6 +97,7 @@ pub const NO_EDIT_FLAG: &str = "no-edit";
 ///         ..AdapterHints::default()
 ///     },
 ///     renders: Vec::new(),
+///     view: false,
 /// };
 /// let shape = CommandShape::new(&spec, &["help"]).unwrap();
 /// assert_eq!((shape.group.as_str(), shape.verb.as_str()), ("acme", "greet"));
@@ -913,6 +916,7 @@ impl CommandShape {
     ///     mutates: false,
     ///     hints: AdapterHints::default(),
     ///     renders: Vec::new(),
+    ///     view: false,
     /// };
     /// let shape = CommandShape::new(&spec, &[]).unwrap();
     /// let raw = BTreeMap::from([("n".to_string(), Raw::Values(vec!["3".to_string()]))]);
@@ -1015,28 +1019,6 @@ fn cell(value: &Value) -> String {
     }
 }
 
-/// `text` safe in a markdown table cell: `|` escaped, line breaks as
-/// spaces.
-fn markdown_cell(text: &str) -> String {
-    text.replace('|', "\\|")
-        .replace("\r\n", " ")
-        .replace(['\n', '\r'], " ")
-}
-
-/// `rows` as a pipe table under `header`.
-fn pipe_table(header: &[String], rows: &[Vec<String>]) -> String {
-    let line = |cells: &[String]| {
-        let cells: Vec<String> = cells.iter().map(|cell| markdown_cell(cell)).collect();
-        format!("| {} |\n", cells.join(" | "))
-    };
-    let mut out = line(header);
-    out.push_str(&format!("|{}\n", vec![" --- |"; header.len()].concat()));
-    for row in rows {
-        out.push_str(&line(row));
-    }
-    out
-}
-
 impl Generic {
     /// `output` rendered generically, with `output_schema` (the
     /// operation's) supplying a table's columns.
@@ -1081,71 +1063,37 @@ impl Generic {
         }
     }
 
-    /// For a person at a terminal: a table's header and rows, columns
-    /// padded and separated by two spaces, the last unpadded; a record's
-    /// `key: value` lines; a list's items, one per line; `(none)` when
-    /// empty. Every line ends with a line feed.
+    /// The output as a [`View`]: a table as a table, a record as fields, a
+    /// list as a list, a scalar as text, and `(none)` when empty.
     #[must_use]
-    pub fn human(&self) -> String {
+    pub fn view(&self) -> View {
         match self {
             Generic::Table { columns, rows } => {
-                let widths: Vec<usize> = (0..columns.len())
-                    .map(|index| {
-                        std::iter::once(&columns[index])
-                            .chain(rows.iter().map(|row| &row[index]))
-                            .map(|text| text.chars().count())
-                            .max()
-                            .unwrap_or(0)
-                    })
-                    .collect();
-                let line = |cells: &[String]| {
-                    let mut out = String::new();
-                    for (index, text) in cells.iter().enumerate() {
-                        if index + 1 == cells.len() {
-                            out.push_str(text);
-                        } else {
-                            let pad = widths[index] - text.chars().count();
-                            out.push_str(text);
-                            out.push_str(&" ".repeat(pad + 2));
-                        }
-                    }
-                    format!("{}\n", out.trim_end())
-                };
-                let mut out = line(columns);
-                for row in rows {
-                    out.push_str(&line(row));
-                }
-                out
+                View::new().table(columns.clone(), rows.clone(), None)
             }
-            Generic::Record(pairs) => pairs
-                .iter()
-                .map(|(key, value)| format!("{key}: {value}\n"))
-                .collect(),
-            Generic::List(items) => items.iter().map(|item| format!("{item}\n")).collect(),
-            Generic::Text(text) => format!("{text}\n"),
-            Generic::Empty => "(none)\n".to_string(),
+            Generic::Record(pairs) => View::new().fields(pairs.iter().cloned()),
+            Generic::List(items) => View::new().list(items.clone()),
+            Generic::Text(text) => View::new().paragraph(text.clone()),
+            Generic::Empty => View::new().paragraph("(none)"),
         }
     }
 
-    /// Markdown: a GFM pipe table for a table, a `| Field | Value |` table
-    /// for a record, `- item` lines for a list, the text for a scalar, and
-    /// `(none)` when empty. In a cell `|` is escaped as `\|` and a line
-    /// break is a space.
+    /// For a person at a terminal: [`view`](Self::view) as text — a table's
+    /// header and rows, columns padded and separated by two spaces, the last
+    /// unpadded; a record's `key: value` lines; a list's items, one per
+    /// line; `(none)` when empty. Every line ends with a line feed.
+    #[must_use]
+    pub fn human(&self) -> String {
+        self.view().text(&NoSpell)
+    }
+
+    /// Markdown: [`view`](Self::view) as markdown — a GFM pipe table for a
+    /// table, `- **key:** value` lines for a record, `- item` lines for a
+    /// list, the text for a scalar, and `(none)` when empty. In a cell `|`
+    /// is escaped as `\|` and a line break is a space.
     #[must_use]
     pub fn markdown(&self) -> String {
-        match self {
-            Generic::Table { columns, rows } => pipe_table(columns, rows),
-            Generic::Record(pairs) => {
-                let rows: Vec<Vec<String>> = pairs
-                    .iter()
-                    .map(|(key, value)| vec![key.clone(), value.clone()])
-                    .collect();
-                pipe_table(&["Field".to_string(), "Value".to_string()], &rows)
-            }
-            Generic::List(items) => items.iter().map(|item| format!("- {item}\n")).collect(),
-            Generic::Text(text) => format!("{text}\n"),
-            Generic::Empty => "(none)\n".to_string(),
-        }
+        self.view().markdown(&NoSpell)
     }
 
     /// Column names and rows for a table-drawing adapter: a table's own, a

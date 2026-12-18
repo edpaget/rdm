@@ -31,6 +31,7 @@ fn closed_spec(name: &str) -> OperationSpec {
         mutates: false,
         hints: AdapterHints::default(),
         renders: Vec::new(),
+        view: false,
     }
 }
 

@@ -25,6 +25,7 @@ fn spec(name: &str, input: Value, hints: AdapterHints) -> OperationSpec {
         mutates: false,
         hints,
         renders: Vec::new(),
+        view: false,
     }
 }
 
@@ -828,7 +829,7 @@ fn an_object_is_a_record() {
     assert_eq!(generic.human(), "count: 2\nid: n1\nnone: \ntags: a, b\n");
     assert_eq!(
         generic.markdown(),
-        "| Field | Value |\n| --- | --- |\n| count | 2 |\n| id | n1 |\n| none |  |\n| tags | a, b |\n"
+        "- **count:** 2\n- **id:** n1\n- **none:** \n- **tags:** a, b\n"
     );
     assert_eq!(
         generic.columns_and_rows().0,

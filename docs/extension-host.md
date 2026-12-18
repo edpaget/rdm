@@ -213,6 +213,59 @@ renders it, with whatever it knows about how to satisfy one.
   faulted call does; the extension's own failure is `Error::Extension`. An
   executable extension renders through the protocol's `op/render`; one that
   declares `renders` should require host API `^0.1.1`.
+- **`view`** (`false`, and left out of the JSON, by default) says the
+  extension describes this operation's output in the shared rendering
+  vocabulary itself: see
+  [Describing output: the rendering framework](#describing-output-the-rendering-framework).
+  It arrived in host API `0.1.7`.
+
+### Describing output: the rendering framework
+
+An extension does not write terminal text: it describes what an output
+says, and the adapter renders that description, so every extension's
+output reads alike. The vocabulary is `rdm_host::view`: a `View` is a list
+of `Block`s —
+
+- `heading { level, text }`: a heading, level 1 being the document's title;
+- `fields { fields: [{ label, value }] }`: a record's metadata;
+- `table { columns, rows, empty? }`: rows of cells, with the text to print
+  when there are none;
+- `list { items }`, `text { text }`, and `body { text }` (a document body,
+  printed verbatim);
+- `hint { text, next? }`: what to do next, `next` naming an operation and
+  its input (`{ op, input }`) rather than a command line, since only the
+  adapter knows which command runs an operation and how to spell its input.
+
+An operation whose spec sets `view` is described by its extension:
+`ExtensionHost::view(op, &output)` asks
+`Extension::view(&ViewRequest { op, output, deadline })` after the
+operation succeeded, as a rendering is asked — no `Host`, the call
+deadline, a transport fault making the extension unavailable — and returns
+`None` without asking for an operation that does not set it. The default
+`Extension::view` fails with `host.view-not-handled`. An executable answers
+the protocol's `op/view`. Any other operation's output is described
+generically (`adapter::Generic::view`): an array of objects as a table, an
+object as fields, an array of scalars as a list, a scalar as text, and
+nothing as `(none)`.
+
+`View::text(&spell)` and `View::markdown(&spell)` render a view. Blocks are
+one blank line apart and every line ends with a line feed:
+
+| Block | Text | Markdown |
+|---|---|---|
+| heading | `#` per level, then the text | the same |
+| fields | `Label: value` lines | `- **Label:** value` lines |
+| table | a header row and the rows, columns padded two spaces apart | a GFM pipe table, `\|` escaped and line breaks as spaces |
+| list | one item per line | `- item` lines |
+| text, body | as given | as given |
+| hint | `Next: <command>`, else `Hint: <text>` | ``> **Next:** `<command>` ``, else `> **Hint:** <text>` |
+
+A table with no rows prints its `empty` text, or nothing. The `spell`
+argument (the `Spell` trait) turns a hint's next step into the adapter's
+command for it; `NoSpell` has none, so every hint prints its text. `--format
+json` and `--format table` never go through a view: JSON is the output
+itself, and a table is the generic table of the output (or the extension's
+`renders` rendering, when it declares `table`).
 
 ### The JSON Schema subset
 
@@ -1217,15 +1270,21 @@ read command prints.
 **Output.** `--format json` prints the operation's output, as `rdm op call`
 does, in the same `{"output", "warnings"}` envelope when the operation
 warned. In every other format its warnings are printed on stderr first, as
-`warning: <message>` lines. For `human`, `table` and `markdown` (the default format resolves as
-for every command), an operation that declares the format in `renders` is
-rendered by its extension, printed as given; any other is rendered
-generically: an array of objects as a table (columns: the output schema's
-item properties and the rows' keys, sorted), an object as `key: value`
-lines (a `Field`/`Value` table), an array of scalars one per line, and
-nothing as `(none)`. A rendering the extension fails is warned about on
-stderr and replaced by the generic one; the command still succeeds, since
-the operation already did.
+`warning: <message>` lines. The default format resolves as for every
+command. For `human` and `markdown`, an operation that sets `view` is
+described by its extension and the view rendered as text or markdown, a
+hint's next step spelled as the generated command that runs it (`rdm`, the
+command's words, the positionals' values, then `--flag value` for every
+other property the input gives — a list comma-joined, a true switch bare);
+otherwise an operation that declares the format in `renders` is rendered by
+its extension, printed as given; any other is described generically (see
+[the rendering framework](#describing-output-the-rendering-framework)). For
+`table`, an operation that declares `table` in `renders` is rendered by its
+extension; any other prints the generic table of the output (columns: the
+output schema's item properties and the rows' keys, sorted; an object as a
+`Field`/`Value` table). A view or rendering the extension fails is warned
+about on stderr and replaced by the generic one; the command still
+succeeds, since the operation already did.
 
 **When the host is built.** Only when the command line may name a
 generated command — no command, `--help`, `help`, or a command the derived

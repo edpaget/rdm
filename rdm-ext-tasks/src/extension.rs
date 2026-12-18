@@ -161,6 +161,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: hints(false, false),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "task.show".to_string(),
@@ -180,6 +181,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: hints(true, false),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "task.get".to_string(),
@@ -199,6 +201,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: hints(true, false),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "task.records".to_string(),
@@ -214,6 +217,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: hints(false, false),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "task.stamp-review".to_string(),
@@ -233,6 +237,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: hints(true, false),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "task.fold-into".to_string(),
@@ -252,6 +257,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: hints(true, false),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "task.history".to_string(),
@@ -269,6 +275,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: hints(true, false),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "task.create".to_string(),
@@ -290,6 +297,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: hints(true, true),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "task.merge".to_string(),
@@ -308,6 +316,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: rdm_extkit::hints(&["survivor"], None),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "task.update".to_string(),
@@ -343,6 +352,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: hints(true, false),
             renders: Vec::new(),
+            view: false,
         },
     ]
 }

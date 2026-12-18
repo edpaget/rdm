@@ -94,6 +94,7 @@ impl Extension for AnnotationsStub {
                 mutates: false,
                 hints: rdm_extkit::hints(&[], None),
                 renders: Vec::new(),
+                view: false,
             }],
         )
     }

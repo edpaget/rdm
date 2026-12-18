@@ -80,6 +80,7 @@ fn op(
         mutates,
         hints: rdm_extkit::hints(positional, body),
         renders: Vec::new(),
+        view: false,
     }
 }
 

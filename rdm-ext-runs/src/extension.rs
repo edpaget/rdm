@@ -68,6 +68,7 @@ fn run_op(name: &str, summary: &str, required: &[&str], properties: Value) -> Op
         mutates: true,
         hints: hints(positional, &[]),
         renders: Vec::new(),
+        view: false,
     }
 }
 
@@ -91,6 +92,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: hints(&[], &[("session_uuid", SESSION_ENV)]),
             renders: Vec::new(),
+            view: false,
         },
         run_op(
             "run.unit-start",
@@ -140,6 +142,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: hints(&[], &[]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "run.show".to_string(),
@@ -152,6 +155,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: hints(&["id"], &[]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "cost.session".to_string(),
@@ -165,6 +169,7 @@ fn operations() -> Vec<OperationSpec> {
                 ..AdapterHints::default()
             },
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "cost.report".to_string(),
@@ -177,6 +182,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: hints(&[], &[]),
             renders: Vec::new(),
+            view: false,
         },
     ]
 }

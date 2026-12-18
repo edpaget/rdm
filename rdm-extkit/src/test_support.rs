@@ -598,6 +598,7 @@ fn stub_op(name: &str, properties: Value, mutates: bool) -> OperationSpec {
         mutates,
         hints: crate::hints(&[], None),
         renders: Vec::new(),
+        view: false,
     }
 }
 

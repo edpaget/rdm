@@ -458,6 +458,7 @@ impl Extension for Helper {
             mutates,
             hints: AdapterHints::default(),
             renders: Vec::new(),
+            view: false,
         };
         Ok(Manifest {
             name: "helper".to_string(),

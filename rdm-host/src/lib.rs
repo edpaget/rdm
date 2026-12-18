@@ -34,8 +34,9 @@
 //! own through [`adapter`]: the operation as a [`CommandShape`] built from
 //! its spec, schema and hints, its arguments' text converted to input and
 //! checked with [`ExtensionHost::check_input`] before anything runs, and
-//! its output rendered [`Generic`]ally when the extension does not render
-//! it itself ([`ExtensionHost::render`]).
+//! its output described in the shared rendering vocabulary ([`view`]) —
+//! by the extension ([`ExtensionHost::view`]) or [`Generic`]ally — and
+//! rendered as text or markdown.
 //!
 //! The crate depends on `rdm-kernel` only, never on `rdm-core`, so it
 //! cannot see a domain kind: a built-in extension is written against
@@ -72,6 +73,8 @@ pub mod registry;
 pub mod schema;
 /// A `Store` over a [`Host`].
 pub mod store_port;
+/// The rendering vocabulary an operation's output is described in.
+pub mod view;
 /// The repositories an adapter attaches to a call, by role.
 pub mod workspace;
 /// The kernel's source and worktree traits over a [`Host`]'s workspace.
@@ -92,7 +95,9 @@ pub use event::{
     EventDetail, EventFailure, EventName, Reason, SubscriberFailure, Subscription, Verdict,
 };
 pub use executable::{ExecutableExtension, ManifestCache};
-pub use extension::{ErrorClass, Extension, ExtensionError, Fault, RenderRequest, Warning};
+pub use extension::{
+    ErrorClass, Extension, ExtensionError, Fault, RenderRequest, ViewRequest, Warning,
+};
 pub use host_api::{EdgeQuery, Host};
 pub use kernel_ops::KernelExtension;
 pub use manifest::{
@@ -104,5 +109,6 @@ pub use registry::{
 };
 pub use schema::{Schema, SchemaError, Violation};
 pub use store_port::HostStore;
+pub use view::{Block, Field, NextStep, NoSpell, Spell, View};
 pub use workspace::{RepoFacet, RepoLocation, RepoPorts, RepoRole, Workspace};
 pub use workspace_port::{HostChangeSource, HostWorktreeRepo};

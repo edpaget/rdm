@@ -785,6 +785,7 @@ mod prepare_status_write_tests {
                     mutates: false,
                     hints: rdm_host::AdapterHints::default(),
                     renders: Vec::new(),
+                    view: false,
                 }],
             )
         }

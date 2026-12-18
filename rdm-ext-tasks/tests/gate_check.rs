@@ -51,6 +51,7 @@ impl Extension for GateStub {
                 mutates: false,
                 hints: rdm_extkit::hints(&[], None),
                 renders: Vec::new(),
+                view: false,
             }],
         )
     }

@@ -90,6 +90,7 @@ fn spec(op: Op) -> OperationSpec {
         mutates: op.mutates,
         hints: op.hints,
         renders: Vec::new(),
+        view: false,
     }
 }
 

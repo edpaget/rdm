@@ -112,6 +112,7 @@ impl Extension for Unrendering {
                 mutates: false,
                 hints: AdapterHints::default(),
                 renders: vec![RenderFormat::Human],
+                view: false,
             }],
             subscriptions: Vec::new(),
         })

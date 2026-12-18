@@ -60,6 +60,11 @@
 //!   (the body, numbered; conflicting with `since`), and the alias `mk`;
 //! - `<n>.hello {name?}` returns its input, as the top-level command
 //!   `rdm <n>-hello`; `<n>.hidden {}` returns `{}` and is no command at all;
+//! - `<n>.card {id}` returns `{id}` and describes it in the shared rendering
+//!   vocabulary ([`Extension::view`]): a level-2 heading `Card <id>`, an `Id`
+//!   field and a hint whose next step is `<n>.compose {project: "p", slug:
+//!   <id>}` — or fails to, with `<n>.render-failed`, when the scenario's
+//!   `fail_render` says so;
 //! - each name in the scenario's `echo_as` is one more operation that
 //!   behaves as `<n>.echo`, whatever its group — a `help` verb, or a
 //!   built-in's operation name.
@@ -84,8 +89,9 @@ use rdm_host::protocol::wire::{
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, EdgeQuery, ErrorClass, Event, EventName,
-    Extension, ExtensionError, FlagHint, Host, Manifest, OperationSpec, Reason, RenderFormat,
-    RenderRequest, RepoFacet, RepoRole, Subscription, Verdict, Warning,
+    Extension, ExtensionError, FlagHint, Host, Manifest, NextStep, OperationSpec, Reason,
+    RenderFormat, RenderRequest, RepoFacet, RepoRole, Subscription, Verdict, View, ViewRequest,
+    Warning,
 };
 use rdm_kernel::kind::DocRef;
 use rdm_kernel::query::{self, DocQuery};
@@ -234,6 +240,7 @@ impl ScenarioExtension {
             mutates,
             hints: AdapterHints::default(),
             renders: Vec::new(),
+            view: false,
         }
     }
 
@@ -810,6 +817,25 @@ impl Extension for ScenarioExtension {
                     hints: AdapterHints::default().command(CommandHint::default().path(&[])),
                     ..self.op("hidden", false, object(&[]), json!({ "type": "object" }))
                 },
+                OperationSpec {
+                    hints: AdapterHints::default().positional(&["id"]),
+                    view: true,
+                    ..self.op(
+                        "card",
+                        false,
+                        json!({
+                            "type": "object",
+                            "required": ["id"],
+                            "additionalProperties": false,
+                            "properties": { "id": { "type": "string" } }
+                        }),
+                        json!({
+                            "type": "object",
+                            "required": ["id"],
+                            "properties": { "id": { "type": "string" } }
+                        }),
+                    )
+                },
             ]
             .into_iter()
             .chain(echoes)
@@ -888,7 +914,7 @@ impl Extension for ScenarioExtension {
             )),
             "bad-output" => Ok(json!("not an object")),
             "note" => Ok(json!({ "id": input["id"], "text": input["text"] })),
-            "amend" | "greet" | "hello" => Ok(input),
+            "amend" | "greet" | "hello" | "card" => Ok(input),
             "hidden" => Ok(json!({})),
             "compose" => Ok(json!({
                 "reason": host.context().get("fixture.reason").cloned().unwrap_or(Value::Null),
@@ -929,6 +955,27 @@ impl Extension for ScenarioExtension {
                 ErrorClass::Internal,
             )),
         }
+    }
+
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        if self.scenario.fail_render {
+            return Err(self.error(
+                "render-failed",
+                "the fixture fails to describe output on purpose",
+                ErrorClass::Internal,
+            ));
+        }
+        let id = request.output["id"].as_str().unwrap_or_default();
+        Ok(View::new()
+            .heading(2, format!("Card {id}"))
+            .fields([("Id", id)])
+            .hint(
+                "compose it",
+                Some(NextStep {
+                    op: format!("{}.compose", self.scenario.name),
+                    input: json!({ "project": "p", "slug": id }),
+                }),
+            ))
     }
 
     fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {

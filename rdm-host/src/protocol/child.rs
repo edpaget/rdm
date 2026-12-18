@@ -22,14 +22,14 @@ use serde_json::Value;
 use super::methods::{
     CallParams, DeleteParams, DeletePathParams, EdgesParams, EventParams, GetParams,
     InitializeResult, ListDirParams, ListParams, NoParams, OpCallParams, OpRenderParams,
-    OpRenderResult, PathExistsParams, PathRevisionsParams, PutParams, ReadPathAtParams,
-    ReadPathParams, RelocateParams, RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams,
-    RepoDistinctErrorParams, RepoItemParams, RepoLocationParams, RepoMergeBaseParams,
-    RepoReadParams, RepoRevParseParams, ResolveRevisionParams, TagCountsParams, WireResult,
-    WorktreeBranchParams, WorktreeCanonicalPathParams, WorktreeChangedPathsParams,
-    WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams,
-    WorktreeListParams, WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams,
-    WritePathParams,
+    OpRenderResult, OpViewParams, OpViewResult, PathExistsParams, PathRevisionsParams, PutParams,
+    ReadPathAtParams, ReadPathParams, RelocateParams, RepoAttachedParams, RepoCurrentBranchParams,
+    RepoDiffParams, RepoDistinctErrorParams, RepoItemParams, RepoLocationParams,
+    RepoMergeBaseParams, RepoReadParams, RepoRevParseParams, ResolveRevisionParams,
+    TagCountsParams, WireResult, WorktreeBranchParams, WorktreeCanonicalPathParams,
+    WorktreeChangedPathsParams, WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams,
+    WorktreeIsAncestorParams, WorktreeListParams, WorktreeMergeBaseParams,
+    WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
 };
 use super::wire::{
     WireDirEntry, WireEdge, WireError, WireLinkedWorktree, WireListedDoc, WireRegistry,
@@ -39,7 +39,7 @@ use super::wire::{
 use super::{Message, RpcError, code, decode_line, encode_line, method};
 use crate::context::CallContext;
 use crate::error::{Error, Result};
-use crate::extension::{Extension, ExtensionError, RenderRequest, Warning};
+use crate::extension::{Extension, ExtensionError, RenderRequest, ViewRequest, Warning};
 use crate::host_api::{EdgeQuery, Host};
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole};
 
@@ -65,8 +65,9 @@ pub fn serve(extension: impl Extension) -> io::Result<()> {
 ///
 /// It answers `initialize` with the extension's
 /// [`manifest`](Extension::manifest), `op/call` by
-/// [`call`](Extension::call), `event` by [`event`](Extension::event) and
-/// `op/render` by [`render`](Extension::render), with no [`Host`];
+/// [`call`](Extension::call), `event` by [`event`](Extension::event),
+/// `op/render` by [`render`](Extension::render) and `op/view` by
+/// [`view`](Extension::view), the last two with no [`Host`];
 /// an extension's failure is error `-32001` carrying its
 /// [`ExtensionError`], and any other method is `-32601`. While the
 /// extension runs, its [`Host`] forwards each method as a `host/*` request
@@ -246,6 +247,23 @@ fn answer_other<R: BufRead, W: Write>(
             };
             match extension.render(&request) {
                 Ok(text) => result(OpRenderResult { text }),
+                Err(err) => Err(extension_error(&err)),
+            }
+        }
+        method::OP_VIEW => {
+            let OpViewParams {
+                op,
+                output,
+                deadline_ms,
+            } = params(raw)?;
+            let request = ViewRequest {
+                op: &op,
+                output: &output,
+                deadline: deadline_of(deadline_ms)
+                    .unwrap_or_else(|| Instant::now() + Duration::from_secs(365 * 24 * 3600)),
+            };
+            match extension.view(&request) {
+                Ok(view) => result(OpViewResult { view }),
                 Err(err) => Err(extension_error(&err)),
             }
         }

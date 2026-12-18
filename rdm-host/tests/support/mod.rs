@@ -128,6 +128,7 @@ impl ScriptedExtension {
                 mutates,
                 hints: AdapterHints::default(),
                 renders: Vec::new(),
+                view: false,
             },
             handler,
         )

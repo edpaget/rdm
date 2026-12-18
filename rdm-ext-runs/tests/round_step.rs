@@ -61,6 +61,7 @@ impl Extension for StepStub {
                     ..AdapterHints::default()
                 },
                 renders: Vec::new(),
+                view: false,
             }],
         )
     }

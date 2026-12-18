@@ -133,6 +133,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: positional(&["step"]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "model.show".to_string(),
@@ -142,6 +143,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: positional(&[]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "model.agents".to_string(),
@@ -158,6 +160,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: positional(&[]),
             renders: Vec::new(),
+            view: false,
         },
         OperationSpec {
             name: "model.step".to_string(),
@@ -167,6 +170,7 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: positional(&["step"]),
             renders: Vec::new(),
+            view: false,
         },
     ]
 }
