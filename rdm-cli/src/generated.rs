@@ -140,15 +140,27 @@ struct Group {
     /// Whether it is a first-party group: a built-in extension's.
     first_party: bool,
     extensions: BTreeSet<String>,
+    /// The group's own command: the operation whose command is the group's
+    /// name alone, which `rdm <name>` runs when no verb follows.
+    own: Option<GeneratedOp>,
     ops: Vec<GeneratedOp>,
 }
 
 impl Group {
-    /// Its help line: the first of its operations' `group_about` hints,
-    /// else which extensions' operations it holds.
+    /// Its help line: the first of its operations' `group_about` hints (its
+    /// own command's first), else its own command's summary, else which
+    /// extensions' operations it holds.
     fn about(&self) -> String {
-        if let Some(about) = self.ops.iter().find_map(|op| op.shape.group_about.clone()) {
+        if let Some(about) = self
+            .own
+            .iter()
+            .chain(&self.ops)
+            .find_map(|op| op.shape.group_about.clone())
+        {
             return about;
+        }
+        if let Some(own) = &self.own {
+            return own.shape.summary.clone();
         }
         let names: Vec<String> = self
             .extensions
@@ -160,6 +172,21 @@ impl Group {
         } else {
             format!("Operations of extensions {}", names.join(", "))
         }
+    }
+
+    /// Why `op`, whose command is the group's name alone, cannot be the
+    /// group's own command: the group has one already, or `op` takes a
+    /// positional, which would be read as a verb.
+    fn own_reason(&self, op: &GeneratedOp) -> Option<SkipReason> {
+        if self.own.is_some() {
+            return Some(SkipReason::Taken(self.name.clone()));
+        }
+        let positional = op
+            .shape
+            .params
+            .iter()
+            .any(|param| matches!(param.source, ParamSource::Positional(_)));
+        positional.then(|| SkipReason::OwnCommandPositional(self.name.clone()))
     }
 }
 
@@ -186,6 +213,9 @@ pub(crate) enum SkipReason {
     /// Its command, or one of its aliases, is another generated
     /// operation's.
     Taken(String),
+    /// Its command is a group's name alone, so it would be the group's own
+    /// command, but it takes a positional, which would be read as a verb.
+    OwnCommandPositional(String),
     /// Its spec cannot be shaped as a command.
     Shape(ShapeError),
 }
@@ -212,6 +242,11 @@ impl fmt::Display for SkipReason {
             SkipReason::Taken(command) => {
                 write!(f, "`rdm {command}` is already another operation's command")
             }
+            SkipReason::OwnCommandPositional(group) => write!(
+                f,
+                "`rdm {group}` would be the group `{group}`'s own command, which takes no \
+                 positional (it would be read as a verb)"
+            ),
             SkipReason::Shape(error) => error.fmt(f),
         }
     }
@@ -340,6 +375,11 @@ impl Surface {
     }
 
     /// Adds `op` where its path puts it, or says why it cannot go there.
+    ///
+    /// A one-word path that names a generated group of the same party is
+    /// that group's own command, whichever is placed first: a group created
+    /// after a top-level verb of its name adopts it (reporting it skipped
+    /// when it cannot be the group's own command).
     fn place(&mut self, op: GeneratedOp, derived: &Command) -> Result<(), SkipReason> {
         let names = || std::iter::once(&op.shape.verb).chain(op.shape.aliases.iter());
         if op.shape.path.len() == 1 {
@@ -347,6 +387,20 @@ impl Surface {
                 if let Some(reason) = self.root_reason(name, &op, derived) {
                     return Err(reason);
                 }
+            }
+            if let Some(group) = self
+                .groups
+                .iter_mut()
+                .find(|group| group.name == op.shape.verb && group.first_party == op.first_party)
+            {
+                if let Some(reason) = group.own_reason(&op) {
+                    return Err(reason);
+                }
+                group.extensions.insert(op.extension.clone());
+                group.own = Some(op);
+                return Ok(());
+            }
+            for name in names() {
                 if self.groups.iter().any(|group| &group.name == name) {
                     return Err(SkipReason::Taken(name.clone()));
                 }
@@ -355,11 +409,24 @@ impl Surface {
             return Ok(());
         }
         let group = op.shape.path[0].clone();
-        if let Some(reason) = self.root_reason(&group, &op, derived) {
+        // A top-level verb of the group's name, placed before the group
+        // existed, is the group's own command.
+        let adopted = if self.groups.iter().any(|known| known.name == group) {
+            None
+        } else {
+            self.top
+                .iter()
+                .position(|top| top.shape.verb == group && top.first_party == op.first_party)
+                .map(|index| self.top.remove(index))
+        };
+        let refused = self.root_reason(&group, &op, derived).or_else(|| {
+            names()
+                .any(|name| name == RESERVED_VERB)
+                .then_some(SkipReason::ReservedVerb)
+        });
+        if let Some(reason) = refused {
+            self.top.extend(adopted);
             return Err(reason);
-        }
-        if names().any(|name| name == RESERVED_VERB) {
-            return Err(SkipReason::ReservedVerb);
         }
         let known = self.groups.iter_mut().find(|known| known.name == group);
         if let Some(known) = &known {
@@ -377,21 +444,39 @@ impl Surface {
                 known.extensions.insert(op.extension.clone());
                 known.ops.push(op);
             }
-            None => self.groups.push(Group {
-                name: group,
-                first_party: op.first_party,
-                extensions: BTreeSet::from([op.extension.clone()]),
-                ops: vec![op],
-            }),
+            None => {
+                let mut created = Group {
+                    name: group,
+                    first_party: op.first_party,
+                    extensions: BTreeSet::from([op.extension.clone()]),
+                    own: None,
+                    ops: vec![op],
+                };
+                if let Some(own) = adopted {
+                    match created.own_reason(&own) {
+                        Some(reason) => self.skipped.push(Skipped {
+                            op: own.spec.name.clone(),
+                            extension: own.extension.clone(),
+                            reason,
+                        }),
+                        None => {
+                            created.extensions.insert(own.extension.clone());
+                            created.own = Some(own);
+                        }
+                    }
+                }
+                self.groups.push(created);
+            }
         }
         Ok(())
     }
 
-    /// Every generated command, as `(operation, "<its words>")`.
+    /// Every generated command, as `(operation, "<its words>")`: each
+    /// group's own command, then its verbs, then the top-level verbs.
     pub(crate) fn commands(&self) -> impl Iterator<Item = (&GeneratedOp, String)> {
         self.groups
             .iter()
-            .flat_map(|group| group.ops.iter())
+            .flat_map(|group| group.own.iter().chain(group.ops.iter()))
             .chain(self.top.iter())
             .map(|op| (op, op.shape.path.join(" ")))
     }
@@ -409,10 +494,20 @@ impl Surface {
             None => command.subcommand(generated),
         };
         for group in &self.groups {
-            let mut sub = Command::new(group.name.clone())
-                .about(group.about())
-                .subcommand_required(true)
-                .arg_required_else_help(true);
+            let about = group.about();
+            let mut sub = Command::new(group.name.clone()).about(about.clone());
+            sub = match &group.own {
+                // A group with its own command runs it when no verb follows,
+                // and refuses its own arguments before a verb.
+                Some(own) => {
+                    let sub = with_params(sub, &own.shape).args_conflicts_with_subcommands(true);
+                    match &own.shape.about {
+                        Some(long) => sub.long_about(format!("{about}\n\n{long}")),
+                        None => sub,
+                    }
+                }
+                None => sub.subcommand_required(true).arg_required_else_help(true),
+            };
             for op in &group.ops {
                 sub = sub.subcommand(verb_command(&op.shape));
             }
@@ -447,7 +542,9 @@ impl Surface {
             return Some((op, sub_matches));
         }
         let group = self.groups.iter().find(|known| known.name == name)?;
-        let (verb, verb_matches) = sub_matches.subcommand()?;
+        let Some((verb, verb_matches)) = sub_matches.subcommand() else {
+            return group.own.as_ref().map(|own| (own, sub_matches));
+        };
         let op = group.ops.iter().find(|op| op.shape.verb == verb)?;
         Some((op, verb_matches))
     }
@@ -625,6 +722,12 @@ fn verb_command(shape: &CommandShape) -> Command {
     if let Some(about) = &shape.about {
         verb = verb.long_about(format!("{}\n\n{about}", shape.summary));
     }
+    with_params(verb, shape)
+}
+
+/// `command` with one generated operation's parameters, adapter flags,
+/// conflicts and requirements as its arguments.
+fn with_params(command: Command, shape: &CommandShape) -> Command {
     let mut args: Vec<Arg> = shape
         .params
         .iter()
@@ -665,7 +768,7 @@ fn verb_command(shape: &CommandShape) -> Command {
                 .args(others.iter().map(conflict_id)),
         );
     }
-    verb.args(args).groups(groups)
+    command.args(args).groups(groups)
 }
 
 /// The clap id of adapter flag `flag`.
@@ -732,7 +835,9 @@ fn arg(param: &Param, body_input: BodyInput) -> Arg {
     if param.hyphen_values {
         arg = arg.allow_hyphen_values(true);
     }
-    if let Some(var) = &param.env {
+    // A variable that yields to a conflicting argument is read after
+    // parsing ([`raw_values`]): clap would count it as given.
+    if let Some(var) = param.env.as_ref().filter(|_| !param.env_yields) {
         arg = arg.env(var.clone());
     }
     if let Some(default) = &param.default {
@@ -751,6 +856,13 @@ fn arg(param: &Param, body_input: BodyInput) -> Arg {
         (ParamSource::Body, Some(suffix), Some(help)) => Some(format!("{help} ({suffix})")),
         (ParamSource::Body, Some(suffix), None) => Some(format!("The body ({suffix})")),
         (_, _, help) => help.clone(),
+    };
+    let help = match param.env.as_ref().filter(|_| param.env_yields) {
+        Some(var) => Some(match help {
+            Some(help) => format!("{help} [env: {var}]"),
+            None => format!("[env: {var}]"),
+        }),
+        None => help,
     };
     if let Some(help) = help {
         arg = arg.help(help);
@@ -782,7 +894,11 @@ pub(crate) fn adapter_values(
     given
 }
 
-/// The raw value of each parameter the command line gave, by property.
+/// The raw value of each parameter the command line gave, by property —
+/// and, for a parameter whose env default yields to a conflicting argument
+/// ([`Param::env_yields`]), its variable's value when neither it nor any
+/// parameter it conflicts with was given and the variable is set and not
+/// empty.
 pub(crate) fn raw_values(shape: &CommandShape, matches: &ArgMatches) -> BTreeMap<String, Raw> {
     let mut raw = BTreeMap::new();
     for param in &shape.params {
@@ -798,6 +914,26 @@ pub(crate) fn raw_values(shape: &CommandShape, matches: &ArgMatches) -> BTreeMap
                 param.property.clone(),
                 Raw::Values(values.cloned().collect()),
             );
+        }
+    }
+    let given = |id: &str| matches.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
+    for param in shape.params.iter().filter(|param| param.env_yields) {
+        let Some(var) = &param.env else { continue };
+        let partners = shape.conflicts.iter().filter_map(|[a, b]| {
+            let me = Conflicting::Property(param.property.clone());
+            if *a == me {
+                Some(b)
+            } else if *b == me {
+                Some(a)
+            } else {
+                None
+            }
+        });
+        if given(&id(param)) || partners.map(conflict_id).any(|partner| given(&partner)) {
+            continue;
+        }
+        if let Some(value) = std::env::var(var).ok().filter(|value| !value.is_empty()) {
+            raw.insert(param.property.clone(), Raw::Values(vec![value]));
         }
     }
     raw
@@ -1290,6 +1426,169 @@ mod tests {
         assert_eq!(
             matches.get_one::<OutputFormat>("format").copied(),
             Some(OutputFormat::Json)
+        );
+    }
+
+    #[test]
+    fn a_groups_own_command_runs_with_no_verb_whichever_is_placed_first() {
+        use clap::error::ErrorKind;
+        let own = |name: &str, path: &str, hints: AdapterHints| {
+            spec(
+                name,
+                object(json!({ "since": { "type": "string" }, "x": {} }), &[]),
+                hints.command(CommandHint::default().path(&[path])),
+            )
+        };
+        let verb = |name: &str| spec(name, object(json!({}), &[]), AdapterHints::default());
+        let host = host_of(vec![Box::new(Specs(
+            "zz".to_string(),
+            vec![
+                // The group first, then its own command, then a second one.
+                verb("zz.report"),
+                own("zz.read", "zz", AdapterHints::default()),
+                own("zz.again", "zz", AdapterHints::default()),
+                // Its own command first: the group adopts it.
+                own("yy.read", "yy", AdapterHints::default()),
+                verb("yy.report"),
+                // An own command with a positional, before and after its
+                // group.
+                own("ww.pos", "ww", AdapterHints::default().positional(&["x"])),
+                verb("ww.go"),
+                verb("vv.go"),
+                own("vv.pos", "vv", AdapterHints::default().positional(&["x"])),
+            ],
+        ))]);
+        let derived = Cli::command();
+        let surface = Surface::new(&host, &derived, &BTreeSet::from(["kernel"]));
+        let skipped: BTreeMap<&str, &SkipReason> = surface
+            .skipped
+            .iter()
+            .map(|skipped| (skipped.op.as_str(), &skipped.reason))
+            .collect();
+        assert_eq!(skipped.len(), 3, "{:?}", skipped.keys());
+        assert!(matches!(skipped["zz.again"], SkipReason::Taken(_)));
+        for op in ["ww.pos", "vv.pos"] {
+            assert!(
+                matches!(skipped[op], SkipReason::OwnCommandPositional(_)),
+                "{op}"
+            );
+        }
+        let commands: BTreeMap<String, String> = surface
+            .commands()
+            .map(|(op, words)| (words, op.spec.name.clone()))
+            .collect();
+        for (words, op) in [
+            ("zz", "zz.read"),
+            ("zz report", "zz.report"),
+            ("yy", "yy.read"),
+            ("yy report", "yy.report"),
+            ("ww go", "ww.go"),
+            ("vv go", "vv.go"),
+        ] {
+            assert_eq!(commands.get(words).map(String::as_str), Some(op), "{words}");
+        }
+        assert!(!commands.contains_key("ww") && !commands.contains_key("vv"));
+
+        let augmented = surface.augment(derived);
+        augmented.clone().debug_assert();
+        let parse = |args: &[&str]| {
+            augmented
+                .clone()
+                .try_get_matches_from(std::iter::once("rdm").chain(args.iter().copied()))
+        };
+        for group in ["zz", "yy"] {
+            let matches = parse(&[group, "--since", "s"]).unwrap();
+            let (op, own) = surface.matched(&matches).unwrap();
+            assert_eq!(op.spec.name, format!("{group}.read"));
+            assert_eq!(
+                op.shape.input(&raw_values(&op.shape, own)).unwrap(),
+                json!({ "since": "s" })
+            );
+            let matches = parse(&[group]).unwrap();
+            assert_eq!(
+                surface.matched(&matches).unwrap().0.spec.name,
+                format!("{group}.read")
+            );
+            let matches = parse(&[group, "report"]).unwrap();
+            assert_eq!(
+                surface.matched(&matches).unwrap().0.spec.name,
+                format!("{group}.report")
+            );
+            // Its own flags are refused before a verb.
+            assert_eq!(
+                parse(&[group, "--since", "s", "report"])
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::ArgumentConflict
+            );
+        }
+        // A group with no own command still needs a verb.
+        assert!(parse(&["ww"]).is_err());
+        assert_eq!(
+            surface
+                .spell("zz.read", &json!({ "since": "s" }))
+                .as_deref(),
+            Some("rdm zz --since s")
+        );
+    }
+
+    #[test]
+    fn an_env_default_that_yields_is_read_only_without_its_conflicts() {
+        const VAR: &str = "RDM_GENERATED_TEST_YIELDING_SESSION";
+        let cost = spec(
+            "zz.cost",
+            object(
+                json!({
+                    "session": { "type": "string", "description": "The session" },
+                    "run": { "type": "string" }
+                }),
+                &[],
+            ),
+            AdapterHints::default()
+                .env("session", VAR)
+                .conflict("session", "run"),
+        );
+        let host = host_of(vec![Box::new(Specs("zz".to_string(), vec![cost]))]);
+        let derived = Cli::command();
+        let surface = Surface::new(&host, &derived, &crate::extensions::builtin_names());
+        let augmented = surface.augment(derived);
+        augmented.clone().debug_assert();
+        let input = |args: &[&str]| {
+            let matches = augmented
+                .clone()
+                .try_get_matches_from(["rdm", "zz", "cost"].iter().chain(args))
+                .unwrap();
+            let (op, verb) = surface.matched(&matches).unwrap();
+            op.shape.input(&raw_values(&op.shape, verb)).unwrap()
+        };
+        // SAFETY: no other test reads or writes this variable.
+        unsafe { std::env::set_var(VAR, "from-env") };
+        assert_eq!(input(&[]), json!({ "session": "from-env" }));
+        assert_eq!(input(&["--run", "r"]), json!({ "run": "r" }));
+        assert_eq!(input(&["--session", "s"]), json!({ "session": "s" }));
+        // SAFETY: as above.
+        unsafe { std::env::set_var(VAR, "") };
+        assert_eq!(input(&[]), json!({}));
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(VAR) };
+        assert_eq!(input(&[]), json!({}));
+        // Both given is still a conflict.
+        assert!(
+            augmented
+                .clone()
+                .try_get_matches_from(["rdm", "zz", "cost", "--session", "s", "--run", "r"])
+                .is_err()
+        );
+        let help = help_of(
+            augmented
+                .find_subcommand("zz")
+                .unwrap()
+                .find_subcommand("cost")
+                .unwrap(),
+        );
+        assert!(
+            help.contains(&format!("The session [env: {VAR}]")),
+            "{help}"
         );
     }
 

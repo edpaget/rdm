@@ -1440,6 +1440,19 @@ fn agent_config_command_reference_includes_a_trusted_extensions_commands() {
             generated.insert(verb.to_string());
         } else if roots.contains(&format!("acme-{verb}")) {
             assert_eq!(command, Some(format!("acme-{verb}")), "{operation}");
+        } else if let Some(words) = &command
+            && let Some(group) = words.split(' ').next()
+            && group.starts_with("acme-")
+            && roots.contains(group)
+        {
+            // Another of acme's groups: its own command, or one of its verbs.
+            assert!(
+                commands_in(&fx.run_ok(&[group, "--help"]))
+                    .iter()
+                    .any(|listed| words == &format!("{group} {listed}"))
+                    || words == group,
+                "{operation}: {words}"
+            );
         } else {
             assert_eq!(command, None, "{operation}");
         }

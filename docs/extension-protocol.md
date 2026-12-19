@@ -68,8 +68,10 @@ require `"^0.1.6"`.
 operation's `hints` in the manifest: `body_input` (`flag`, `piped`,
 `editor` or `flag-or-editor`), `project`, `flags` (with a flag's
 `hyphen_values`), `conflicts`, `requires`, `required_unless`,
-`requires_one_of`, `adapter_flags` and `command` (with its `fails_when`
-and `without_plan_repo`)
+`requires_one_of`, `adapter_flags` and `command` (with its `fails_when`,
+`without_plan_repo` and `warnings_on_stderr`; a one-word `path` that names
+a group is the group's own command, and an `env` hint on a property in a
+`conflicts` pair yields to its partner)
 (see [the host's Operations](extension-host.md#operations)). Each is
 optional and absent from the encoding when empty, so the change is
 additive: an older host ignores them and generates the command its older

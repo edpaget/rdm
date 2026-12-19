@@ -102,6 +102,7 @@ fn a_hinted_spec_is_shaped_as_a_command() {
             required: true,
             possible_values: None,
             env: None,
+            env_yields: false,
             help: Some("Who to greet".to_string()),
             comma_separated: false,
             multiple_values: false,
@@ -500,6 +501,46 @@ fn a_command_hints_failure_status_and_plan_repo_freedom_reach_the_shape() {
     );
     assert_eq!(hinted.fails_when.as_deref(), Some("broken"));
     assert!(hinted.without_plan_repo);
+    assert!(!plain.warnings_on_stderr);
+    assert!(
+        shape(CommandHint::default().warnings_on_stderr()).warnings_on_stderr,
+        "warnings_on_stderr reaches the shape"
+    );
+}
+
+#[test]
+fn an_env_default_yields_exactly_where_its_parameter_conflicts() {
+    let shape = CommandShape::new(
+        &spec(
+            "acme.cost",
+            json!({
+                "type": "object",
+                "properties": {
+                    "session": { "type": "string" },
+                    "workflow_run": { "type": "string" },
+                    "label": { "type": "string" },
+                    "other": { "type": "string" }
+                }
+            }),
+            AdapterHints::default()
+                .env("session", "ACME_SESSION")
+                .env("label", "ACME_LABEL")
+                .conflict("session", "workflow_run"),
+        ),
+        &[],
+    )
+    .unwrap();
+    let yields = |property: &str| shape.param(property).unwrap().env_yields;
+    // An env-hinted parameter in a conflict yields; one in none, and a
+    // conflicting one with no env hint, do not.
+    assert!(yields("session"));
+    assert!(!yields("label"));
+    assert!(!yields("workflow_run"));
+    assert!(!yields("other"));
+    assert_eq!(
+        shape.param("session").unwrap().env.as_deref(),
+        Some("ACME_SESSION")
+    );
 }
 
 /// A promote-like operation: a body and `--no-edit` read only with `into`.

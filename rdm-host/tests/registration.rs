@@ -482,6 +482,19 @@ fn a_command_hints_failure_status_and_plan_repo_freedom_round_trip() {
 }
 
 #[test]
+fn a_command_hints_stderr_warnings_round_trip() {
+    let hint = CommandHint::default().warnings_on_stderr();
+    let encoded = serde_json::to_value(&hint).unwrap();
+    assert_eq!(encoded, json!({ "warnings_on_stderr": true }));
+    assert_eq!(
+        serde_json::from_value::<CommandHint>(encoded).unwrap(),
+        hint
+    );
+    let decoded: CommandHint = serde_json::from_value(json!({ "about": "a" })).unwrap();
+    assert!(!decoded.warnings_on_stderr);
+}
+
+#[test]
 fn a_badly_named_operation_is_reported() {
     let kinds = support::kinds();
     let host = ExtensionHost::builder(&kinds)

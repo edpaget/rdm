@@ -34,7 +34,10 @@
 //!   finds a project, and otherwise left out for the operation to judge),
 //!   and a property whose schema gives a `default`, which stands in for it.
 //!   An env hint names the variable whose value stands in for an absent
-//!   argument.
+//!   argument — but for a property that is one side of a `conflicts` pair,
+//!   whose variable stands in only when neither it nor any partner it
+//!   conflicts with is given, an empty variable counting as unset
+//!   ([`Param::env_yields`]).
 //! - **Spelling.** A `flags` hint respells a property's flag (`long`), names
 //!   its value in help (`value_name`), keeps a list flag's commas in its
 //!   values (`comma_separated: false`), lets one occurrence take several
@@ -69,7 +72,8 @@
 //! - **Running.** The `command` hint's `fails_when` names a boolean output
 //!   property: when the output has it `true`, the command prints the output
 //!   and then fails. Its `without_plan_repo` lets the command run with no
-//!   plan repo.
+//!   plan repo, and its `warnings_on_stderr` keeps the command's warnings
+//!   out of a structured output format, on stderr.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -174,6 +178,9 @@ pub struct CommandShape {
     pub fails_when: Option<String>,
     /// Whether the command runs with or without a plan repo.
     pub without_plan_repo: bool,
+    /// Whether the command's warnings stay on stderr under a structured
+    /// output format, its output printed alone.
+    pub warnings_on_stderr: bool,
 }
 
 /// One side of a pair of parameters: a conflict
@@ -211,6 +218,13 @@ pub struct Param {
     /// The environment variable whose value stands in for an absent
     /// argument, from the operation's `env` hint.
     pub env: Option<String>,
+    /// Whether that variable yields to a conflicting argument: the
+    /// parameter is one side of a `conflicts` pair, so the variable is read
+    /// only when neither it nor any parameter it conflicts with is given,
+    /// and an empty variable counts as unset. An adapter applies this
+    /// itself rather than handing the variable to its parser, which would
+    /// count the variable's value as given.
+    pub env_yields: bool,
     /// Its help text: the property's `description`.
     pub help: Option<String>,
     /// Whether a list flag's value is split at commas.
@@ -735,10 +749,12 @@ impl CommandShape {
             });
         }
         let no_hint = FlagHint::default();
+        let in_conflict = |name: &str| hints.conflicts.iter().flatten().any(|side| side == name);
         let make = |name: &str, source: ParamSource| {
             let schema = properties.get(name).unwrap_or(&untyped);
             let is_project = hints.project.as_deref() == Some(name);
             let env = hints.env.get(name).cloned();
+            let env_yields = env.is_some() && in_conflict(name);
             let default = schema.get("default").map(|value| match value {
                 Value::String(text) => text.clone(),
                 other => other.to_string(),
@@ -758,6 +774,7 @@ impl CommandShape {
                 required,
                 possible_values,
                 env,
+                env_yields,
                 help: schema
                     .get("description")
                     .and_then(Value::as_str)
@@ -931,6 +948,7 @@ impl CommandShape {
             group_about: command.group_about,
             fails_when: command.fails_when,
             without_plan_repo: command.without_plan_repo,
+            warnings_on_stderr: command.warnings_on_stderr,
             summary: spec.summary.clone(),
             params,
             body_input,

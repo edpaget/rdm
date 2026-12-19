@@ -468,6 +468,80 @@ fn a_command_that_runs_without_a_plan_repo_needs_none() {
 }
 
 #[test]
+fn a_groups_own_command_runs_with_no_verb_and_its_env_default_yields() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+    let json = |env: Option<&str>, args: &[&str]| {
+        let mut cmd = fx.rdm();
+        if let Some(value) = env {
+            cmd.env("FIXTURE_SINCE", value);
+        } else {
+            cmd.env_remove("FIXTURE_SINCE");
+        }
+        let out = cmd.args(args).args(["--format", "json"]).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+
+    // With neither flag, the variable stands in; with the flag it conflicts
+    // with, it yields; an empty variable is unset.
+    assert_eq!(
+        json(Some("monday"), &["acme-meter"]),
+        json!({ "since": "monday" })
+    );
+    assert_eq!(
+        json(Some("monday"), &["acme-meter", "--span", "week"]),
+        json!({ "span": "week" })
+    );
+    assert_eq!(
+        json(Some("monday"), &["acme-meter", "--since", "friday"]),
+        json!({ "since": "friday" })
+    );
+    assert_eq!(json(Some(""), &["acme-meter"]), json!({}));
+    assert_eq!(json(None, &["acme-meter"]), json!({}));
+    // The group's verbs still run.
+    assert_eq!(
+        json(Some("monday"), &["acme-meter", "report", "--name", "n"]),
+        json!({ "name": "n" })
+    );
+    // Both conflicting flags, or the group's own flags before a verb, are
+    // command-line errors.
+    for args in [
+        &["acme-meter", "--since", "a", "--span", "b"][..],
+        &["acme-meter", "--span", "b", "report", "--name", "n"][..],
+    ] {
+        let out = output(&fx, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+    }
+    let help = stdout(&fx, &["acme-meter", "--help"]);
+    assert!(help.contains("[env: FIXTURE_SINCE]"), "{help}");
+    assert!(commands_in(&help).contains(&"report".to_string()), "{help}");
+    assert!(
+        commands_in(&stdout(&fx, &["--help"])).contains(&"acme-meter".to_string()),
+        "rdm --help lists the group"
+    );
+}
+
+#[test]
+fn warnings_kept_on_stderr_leave_the_json_output_bare() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+    for format in ["json", "human"] {
+        let out = output(&fx, &["acme", "chirp", "--format", format]);
+        assert!(out.status.success(), "{format}: {out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains("warning: the fixture chirps"),
+            "{format}: {stderr}"
+        );
+        if format == "json" {
+            let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(printed, json!({ "chirp": "chirp" }));
+        }
+    }
+}
+
+#[test]
 fn an_optional_project_is_filled_in_only_when_one_resolves() {
     let fx = Fixture::new();
     trust(&fx, "acme", Scenario::new("acme"));
@@ -929,7 +1003,9 @@ fn help_is_unchanged_by_a_trusted_extension_but_for_its_groups() {
         .lines()
         .filter(|line| {
             let line = line.trim_start();
-            !line.starts_with("acme ") && !line.starts_with("acme-hello ")
+            !line.starts_with("acme ")
+                && !line.starts_with("acme-hello ")
+                && !line.starts_with("acme-meter ")
         })
         .map(|line| format!("{line}\n"))
         .collect();

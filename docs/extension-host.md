@@ -207,8 +207,13 @@ renders it, with whatever it knows about how to satisfy one.
     command), `aliases` of the last word, `about` (long help),
     `group_about` (the parent group's help line), `fails_when` (a boolean
     output property: when the output has it `true`, the command prints the
-    output and then exits 1) and `without_plan_repo` (the command runs with
-    or without a plan repo).
+    output and then exits 1), `without_plan_repo` (the command runs with
+    or without a plan repo) and `warnings_on_stderr` (under `--format
+    json` the command prints its output alone, never wrapped with its
+    warnings, which go on stderr as in every other format — for commands
+    whose JSON scripts read as a fixed shape). A one-word `path` that
+    names a group is that group's own command (see
+    [The generated CLI](#the-generated-cli)).
 
   Every property a hint names must be a top-level property of the input
   schema — a `conflicts`, `requires`, `required_unless` or
@@ -1283,6 +1288,17 @@ command or alias another operation already holds is skipped. `rdm ext
 doctor` lists each skipped operation, with why, and each skipped one stays
 callable through `rdm op call`.
 
+**A group's own command.** An operation whose one-word `path` names a
+generated group of the same party (built-in, or executable) is that
+group's own command: `rdm <group>` with no verb runs it, its flags are the
+group's own, and they are refused before a verb (`rdm <group> --flag
+<verb>` exits 2). Registration order does not matter — a group created
+after a top-level verb of its name adopts it. Its help line is the first
+`group_about` of the group's operations, else the own operation's
+`summary`, and its `about` is the group's long help. An own operation
+that takes a positional is skipped (its value would be read as a verb),
+and so is a second one for the same group.
+
 **How a schema and its hints become arguments.**
 
 - Every property under the input schema's `properties` is a parameter, and
@@ -1298,7 +1314,12 @@ callable through `rdm op call`.
   optional positional before a required one, or a list positional that is
   not last, makes the operation no command.
 - **Env.** An `env` hint is the variable whose value stands in for an
-  absent argument, shown in `--help` as `[env: VAR=]`.
+  absent argument, shown in `--help` as `[env: VAR=]`. For a property
+  that is one side of a `conflicts` pair the variable yields: it is read
+  only when neither the property nor any parameter it conflicts with is
+  given, an empty variable counts as unset, and `--help` shows it as
+  `[env: VAR]` after the description — so `rdm cost --workflow-run <id>`
+  is never refused for the session its variable names.
 - **Body.** The hinted `body` property is always `--body <text>`, whatever
   its name; `--body` is authoritative. Where else it comes from is its
   `body_input`: `piped` reads it from piped stdin when `--body` is not given
@@ -1389,7 +1410,9 @@ has that property `true`.
 
 **Output.** `--format json` prints the operation's output, as `rdm op call`
 does, in the same `{"output", "warnings"}` envelope when the operation
-warned. In every other format its warnings are printed on stderr first, as
+warned — unless its `command` hint sets `warnings_on_stderr`, when the
+output is printed alone and the warnings go on stderr. In every other
+format its warnings are printed on stderr first, as
 `warning: <message>` lines. The default format resolves as for every
 command. For `human` and `markdown`, an operation that sets `view` is
 described by its extension and the view rendered as text or markdown, a

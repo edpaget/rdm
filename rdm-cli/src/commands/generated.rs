@@ -267,7 +267,9 @@ fn render_format(format: OutputFormat) -> Option<RenderFormat> {
 }
 
 /// Prints `output` in `format`: JSON as `rdm op call` prints it, the
-/// operation's `warnings` in the document ([`super::op::json_document`]);
+/// operation's `warnings` in the document ([`super::op::json_document`]) —
+/// unless its `command` hint keeps them on stderr (`warnings_on_stderr`),
+/// when they are printed there first and the output alone follows;
 /// otherwise the warnings on stderr first ([`super::op::print_warnings`]),
 /// then:
 ///
@@ -292,10 +294,17 @@ fn print_output(
     spell: &dyn Spell,
 ) -> Result<()> {
     let Some(render) = render_format(format) else {
+        // A command whose JSON scripts read as a fixed shape prints its
+        // output alone, its warnings on stderr as in every other format.
+        let document = if op.shape.warnings_on_stderr {
+            super::op::print_warnings(warnings);
+            output.clone()
+        } else {
+            super::op::json_document(output, warnings)
+        };
         println!(
             "{}",
-            serde_json::to_string_pretty(&super::op::json_document(output, warnings))
-                .context("failed to serialize the output")?
+            serde_json::to_string_pretty(&document).context("failed to serialize the output")?
         );
         return Ok(());
     };

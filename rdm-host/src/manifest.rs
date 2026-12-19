@@ -417,6 +417,11 @@ pub struct CommandHint {
     /// the operation is called over an empty store (`describe`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub without_plan_repo: bool,
+    /// Whether the command's warnings stay on stderr under a structured
+    /// output format: it prints its output alone, never wrapped with its
+    /// warnings, for commands whose JSON scripts read as a fixed shape.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub warnings_on_stderr: bool,
 }
 
 impl CommandHint {
@@ -460,6 +465,14 @@ impl CommandHint {
     #[must_use]
     pub fn without_plan_repo(mut self) -> CommandHint {
         self.without_plan_repo = true;
+        self
+    }
+
+    /// The hint with the command's warnings kept on stderr under every
+    /// output format.
+    #[must_use]
+    pub fn warnings_on_stderr(mut self) -> CommandHint {
+        self.warnings_on_stderr = true;
         self
     }
 }

@@ -78,6 +78,13 @@
 //!   in only when it resolves one;
 //! - `<n>.fold {into?, body?}` returns its input — an editor body read only
 //!   with `--into`: the body and the editor's `--no-edit` each require it;
+//! - `<n>.meter-read {since?, span?}` returns its input, as `rdm <n>-meter`,
+//!   the own command of the group `<n>-meter`: `since` defaults from
+//!   `FIXTURE_SINCE` and conflicts with `span`, so the variable yields to
+//!   `--span`; `<n>.meter-report {name}` returns its input, as `rdm
+//!   <n>-meter report`;
+//! - `<n>.chirp {}` warns `<n>.chirped` and returns `{chirp: "chirp"}`, its
+//!   warnings kept on stderr under `--format json` (`warnings_on_stderr`);
 //! - each name in the scenario's `echo_as` is one more operation that
 //!   behaves as `<n>.echo`, whatever its group — a `help` verb, or a
 //!   built-in's operation name.
@@ -931,6 +938,58 @@ impl Extension for ScenarioExtension {
                         json!({ "type": "object" }),
                     )
                 },
+                // Placed before the group it is the own command of, so the
+                // group adopts it.
+                OperationSpec {
+                    hints: AdapterHints::default()
+                        .env("since", "FIXTURE_SINCE")
+                        .conflict("since", "span")
+                        .command(
+                            CommandHint::default()
+                                .path(&[&format!("{}-meter", self.scenario.name)])
+                                .group_about("fixture meters"),
+                        ),
+                    ..self.op(
+                        "meter-read",
+                        false,
+                        json!({
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "since": { "type": "string", "description": "Since when" },
+                                "span": { "type": "string" }
+                            }
+                        }),
+                        json!({ "type": "object" }),
+                    )
+                },
+                OperationSpec {
+                    hints: AdapterHints::default().command(
+                        CommandHint::default()
+                            .path(&[&format!("{}-meter", self.scenario.name), "report"]),
+                    ),
+                    ..self.op(
+                        "meter-report",
+                        false,
+                        json!({
+                            "type": "object",
+                            "required": ["name"],
+                            "additionalProperties": false,
+                            "properties": { "name": { "type": "string" } }
+                        }),
+                        json!({ "type": "object" }),
+                    )
+                },
+                OperationSpec {
+                    hints: AdapterHints::default()
+                        .command(CommandHint::default().warnings_on_stderr()),
+                    ..self.op(
+                        "chirp",
+                        false,
+                        json!({ "type": "object", "additionalProperties": false }),
+                        object(&["chirp"]),
+                    )
+                },
             ]
             .into_iter()
             .chain(echoes)
@@ -1009,7 +1068,15 @@ impl Extension for ScenarioExtension {
             )),
             "bad-output" => Ok(json!("not an object")),
             "note" => Ok(json!({ "id": input["id"], "text": input["text"] })),
-            "amend" | "greet" | "hello" | "card" | "renumber" | "pick" | "fold" => Ok(input),
+            "amend" | "greet" | "hello" | "card" | "renumber" | "pick" | "fold" | "meter-read"
+            | "meter-report" => Ok(input),
+            "chirp" => {
+                host.warn(Warning::new(
+                    format!("{}.chirped", self.scenario.name),
+                    "the fixture chirps",
+                ));
+                Ok(json!({ "chirp": "chirp" }))
+            }
             "hidden" => Ok(json!({})),
             "verdict" => Ok(json!({ "bad": input["bad"].as_bool().unwrap_or(false) })),
             "about" => Ok(json!({ "about": "fixture" })),
