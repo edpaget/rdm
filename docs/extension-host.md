@@ -735,7 +735,7 @@ operations read git only through the host's workspace ports:
 | `rdm-ext-links` | `ext-links` | `link.*`, `migrate.links` |
 | `rdm-ext-roadmaps` | `ext-roadmaps` | `roadmap.*` (including `roadmap.get`, `roadmap.records`, `roadmap.promote`), `phase.*` (including `phase.get`, `phase.stamp-review`), `tree.show` |
 | `rdm-ext-reviews` | `ext-reviews` | `review.*` (including `review.annotations`) |
-| `rdm-ext-agent-config` | `ext-agent-config` | (none) |
+| `rdm-ext-agent-config` | `ext-agent-config` | local: `agent-config.emit` |
 | `rdm-ext-gates` | `ext-gates` | `gate.check` (`validate` on `phase`, `task`) |
 | `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `verify.run` |
 
@@ -752,15 +752,16 @@ the first: the `run.*`, `cost.session` and `cost.report` operations call
 `rdm_ext_runs`' own functions, not `rdm_core`, and the `rdm run` and
 `rdm cost` commands are generated from those operations and exist only
 when the `ext-runs` feature compiles the crate in. Agent-config followed: `rdm
-agent-config` calls only `rdm_ext_agent_config` and exists only with the
-`ext-agent-config` feature; the crate registers no operation. Search
+agent-config` is generated from the agent-config extension's local
+`agent-config.emit` and exists only with the `ext-agent-config` feature.
+Search
 followed, then model policy: `rdm model` is generated from the models
 extension's operations and exists only with the `ext-models` feature, as
 `rdm project` and `rdm config` are from the projects extension's and exist
 only with `ext-projects`. Model policy is also the first
 family other extensions reach through the host rather than by linking it:
-`run.round` checks its step with `model.step`, and the `rdm agent-config`
-adapter asks `model.agents` which model-specific agents to render, so
+`run.round` checks its step with `model.step`, and `agent-config.emit`
+asks `model.agents` which model-specific agents to render, so
 `ext-runs` and `ext-agent-config` each imply `ext-models`.
 
 Gates followed (`extract-review-workflow` phase 1), and are the first
@@ -873,7 +874,11 @@ rows, run on two copies of one seeded repo).
   operations: they create, list and remove code-repo checkouts and
   branches, or spawn the verification command, in the directory the
   command was run in; `verify.run`'s `status` is its exit status (its
-  `exits_with` hint). `config set --global` is
+  `exits_with` hint). `agent-config.emit` is a local operation too: it
+  writes the instruction guide, skill files, plugin tree or model-specific
+  agent definitions into a consumer's repo or the user's config directory,
+  and its command hint asks for the command reference the guide ends with
+  (`adapter.commands`). `config set --global` is
   `config.set` with `global`, a local operation: it writes the user's
   global config file, outside the plan repo and the changeset, and refuses
   a repo-only key.
@@ -901,14 +906,15 @@ rows, run on two copies of one seeded repo).
   generated as the `cost` group's own command (`rdm cost report` is
   `cost.report`). `rdm backlinks` is `link.backlinks`, `rdm search` `search.query`, `rdm
   list` `roadmap.overview`, `rdm next` `phase.next`, `rdm tree`
-  `tree.show`, `rdm promote` `roadmap.promote` and `rdm describe`
+  `tree.show`, `rdm promote` `roadmap.promote`, `rdm agent-config`
+  `agent-config.emit` and `rdm describe`
   `describe.show`, each generated at that path by its command hint.
   `search.query` hints no project, since `rdm search --project` is a
   filter no default fills in; `roadmap.overview` does not require one,
   so `rdm list --all` runs with none resolvable; `describe.show` hints no
   project and runs without a plan repo.
 
-### In scope (80)
+### In scope (81)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -992,6 +998,7 @@ rows, run on two copies of one seeded repo).
 | worktree remove | local: removes a checkout and its branch | `worktree.remove` | worktrees |
 | worktree prune | local: removes done items' checkouts | `worktree.prune` | worktrees |
 | describe | JSON read | `describe.show` | projects |
+| agent-config | local: writes the guide, skills, plugin tree or agents into a consumer's repo; needs no plan repo | `agent-config.emit` | agent-config |
 
 Two operations of the `models` extension have no command: other
 extensions and adapters call them. `model.agents` lists the model-specific
@@ -1060,7 +1067,7 @@ does; a plan that does not exist is `plans.plan-not-found` (class
 review; a `comment` one never calls it, and with no extension offering
 it the review lands alone.
 
-### Excluded (26)
+### Excluded (25)
 
 The common reason: these commands act on the machinery an operation runs inside — the plan repo's git state, the session the adapter owns, the process itself — or happen before any store exists. Code-repo checkouts, child processes and files outside the plan repo are no longer reasons on their own: a local operation acts on the adapter's machine (see [Workspace ports](#workspace-ports)).
 
@@ -1073,7 +1080,6 @@ The common reason: these commands act on the machinery an operation runs inside 
 | hook uninstall | Git hook files. |
 | init, bootstrap, bootstrap doctor | Provisioning before a store exists (principles §1(a)). |
 | serve | Process lifecycle. |
-| agent-config | Emits files into a consumer repo, not a changeset over the plan repo (principles §1). It is served by `rdm-ext-agent-config`, a built-in extension with no operations; which command runs an operation, for the guide's generated command reference, is the adapter's knowledge. |
 | info | Reports how the adapter process resolved itself: root discovery, default format, binary path and version. That happens before and outside any call. |
 | op list, op call | The entry point itself. |
 
@@ -1324,7 +1330,8 @@ report`, and the models extension's `model.resolve` and `model.show` make
 config …` command, and the worktrees extension's five `worktree.*` local
 operations every `rdm worktree …` command, as its `verify.run` with the
 projects extension's `verify.resolve` make `rdm verify run` and `rdm verify
-resolve`; a
+resolve`, and the agent-config extension's `agent-config.emit` makes
+the top-level `rdm agent-config`; a
 built-in's
 generated command runs on the built-in host
 alone, so no executable extension is started for it. A built-in group that

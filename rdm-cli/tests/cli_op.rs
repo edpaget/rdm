@@ -208,6 +208,7 @@ fn op_list_registers_every_first_party_extension() {
     assert_eq!(
         extensions,
         [
+            "agent-config",
             "gates",
             "kernel",
             "links",

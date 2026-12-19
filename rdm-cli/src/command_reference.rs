@@ -76,7 +76,7 @@ mod tests {
 
     /// The top-level verbs as `docs/extension-host.md` § "First-party
     /// operations" lists them, as `(command, operation)`.
-    const DOCUMENTED_TOP_LEVEL: [(&str, &str); 8] = [
+    const DOCUMENTED_TOP_LEVEL: [(&str, &str); 9] = [
         ("list", "roadmap.overview"),
         ("next", "phase.next"),
         ("tree", "tree.show"),
@@ -85,6 +85,7 @@ mod tests {
         ("backlinks", "link.backlinks"),
         ("promote", "roadmap.promote"),
         ("cost", "cost.session"),
+        ("agent-config", "agent-config.emit"),
     ];
 
     /// The command documented to run built-in operation `name`: its

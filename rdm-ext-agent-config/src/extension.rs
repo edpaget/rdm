@@ -1,15 +1,34 @@
-//! The `agent-config` extension: its manifest, which declares no
-//! operations.
+//! The `agent-config` extension: its manifest and its one operation,
+//! `agent-config.emit`, which `rdm agent-config` runs.
+
+use std::path::PathBuf;
 
 use rdm_extkit::Kit;
-use rdm_host::{Extension, ExtensionError, Host, Manifest};
-use serde_json::Value;
+use rdm_extkit::schema::{boolean, described, object, string};
+use rdm_host::adapter::COMMANDS_CONTEXT;
+use rdm_host::{
+    AdapterHints, CommandHint, Extension, ExtensionError, Host, Manifest, OperationSpec, View,
+    ViewRequest,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::write::{
+    Emission, EmitError, write_instruction, write_model_agents, write_plugin, write_skills,
+};
+use crate::{
+    CODEX_SUPPORT_NOTE, CommandReference, ModelAgent, ModelAgentFile, Platform, ReferenceEntry,
+    SUPERSEDED_WORKFLOWS, SkillOptions, render_model_agents,
+};
 
 /// The built-in `agent-config` extension.
 ///
-/// It registers the name and declares no operations or subscriptions:
-/// `rdm agent-config` writes files into a consumer repo, which is the
-/// adapter's work, not a host operation over the plan repo.
+/// It offers `agent-config.emit`, a local operation: it writes the
+/// instruction guide, skill files, plugin tree or model-specific agent
+/// definitions into a consumer's repo (or the user's config directory),
+/// not the plan repo, from the adapter's process. Its guide's
+/// `## Command reference` is the adapter's: the operation reads it from
+/// the call context ([`COMMANDS_CONTEXT`]).
 #[derive(Debug, Default)]
 pub struct AgentConfigExtension;
 
@@ -26,30 +45,448 @@ impl AgentConfigExtension {
 
 const KIT: Kit = Kit::new(AgentConfigExtension::NAME);
 
+fn operations() -> Vec<OperationSpec> {
+    vec![OperationSpec {
+        name: "agent-config.emit".to_string(),
+        summary: "Generate agent configuration for AI coding assistants".to_string(),
+        input: object(
+            &[],
+            json!({
+                "platform": described(
+                    json!({ "type": "string", "default": "agents-md" }),
+                    "Target platform (claude, agents-md, codex, cursor, copilot, pi)"
+                ),
+                "project": described(string(), "Project name to embed in generated examples"),
+                "out": described(
+                    string(),
+                    "Write to platform-conventional path within this directory"
+                ),
+                "principles_file": described(
+                    string(),
+                    "Path to a principles/conventions file to reference in generated \
+                     instructions"
+                ),
+                "skills": described(
+                    boolean(),
+                    "Generate skill files instead of instructions (Claude, Codex manual lane, \
+                     or Pi)"
+                ),
+                "user": described(
+                    boolean(),
+                    "Write to the user-level config directory (e.g. ~/.claude/) instead of a \
+                     project directory. Mutually exclusive with --out"
+                ),
+                "plugin": described(
+                    boolean(),
+                    "Generate a Claude Code plugin tree (manifest + skills/ + workflows/) \
+                     instead of an instruction file or raw skills. Claude-only, and mutually \
+                     exclusive with --skills. Requires --out (not --user — a plugin is \
+                     installed into ~/.claude, not written there)"
+                ),
+                "agents": described(
+                    boolean(),
+                    "Write only the model-specific agent definitions the plan repo's \
+                     `[models]` policy needs, into `<out>/.claude/agents/` (Claude only; \
+                     requires --out). For a plugin-channel install, which never runs \
+                     --skills; re-run after changing `[models]`"
+                )
+            }),
+        ),
+        output: json!({
+            "type": "object",
+            "required": ["written", "cleanup"],
+            "properties": {
+                "written": { "type": "array", "items": string() },
+                "cleanup": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["path", "outcome"],
+                        "properties": {
+                            "path": string(),
+                            "outcome": {
+                                "enum": ["removed", "skipped-modified", "failed", "invalid-name"]
+                            },
+                            "error": string()
+                        }
+                    }
+                },
+                "content": string()
+            }
+        }),
+        mutates: false,
+        hints: AdapterHints::default()
+            .positional(&["platform"])
+            .conflict("skills", "plugin")
+            .conflict("user", "out")
+            .conflict("agents", "skills")
+            .conflict("agents", "plugin")
+            .conflict("agents", "user")
+            .command(
+                CommandHint::default()
+                    .path(&["agent-config"])
+                    .without_plan_repo()
+                    .with_command_reference()
+                    .warnings_on_stderr(),
+            )
+            .local(),
+        renders: Vec::new(),
+        view: true,
+    }]
+}
+
+/// `agent-config.emit`'s input.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmitInput {
+    #[serde(default = "agents_md")]
+    platform: String,
+    project: Option<String>,
+    out: Option<String>,
+    principles_file: Option<String>,
+    #[serde(default)]
+    skills: bool,
+    #[serde(default)]
+    user: bool,
+    #[serde(default)]
+    plugin: bool,
+    #[serde(default)]
+    agents: bool,
+}
+
+fn agents_md() -> String {
+    "agents-md".to_string()
+}
+
 impl Extension for AgentConfigExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        KIT.manifest(env!("CARGO_PKG_VERSION"), Vec::new())
+        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
-    fn call(
-        &mut self,
-        op: &str,
-        _raw: Value,
-        _host: &mut dyn Host,
-    ) -> Result<Value, ExtensionError> {
-        Err(KIT.unknown_operation(op))
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        match request.op {
+            "agent-config.emit" => view(request.output).map_err(|err| {
+                KIT.internal(
+                    "unreadable-output",
+                    format!(
+                        "`{}` returned output its view cannot read: {err}",
+                        request.op
+                    ),
+                )
+            }),
+            other => Err(KIT.unknown_operation(other)),
+        }
     }
+
+    fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
+        match op {
+            "agent-config.emit" => {
+                let input: EmitInput = KIT.input(raw)?;
+                KIT.output(emit(input, host)?)
+            }
+            other => Err(KIT.unknown_operation(other)),
+        }
+    }
+}
+
+/// The flag pairs that cannot be given together, as the command's flags
+/// conflict.
+const CONFLICTS: [(&str, &str); 5] = [
+    ("skills", "plugin"),
+    ("user", "out"),
+    ("agents", "skills"),
+    ("agents", "plugin"),
+    ("agents", "user"),
+];
+
+/// Runs `agent-config.emit`: refuses what no platform supports, then writes
+/// the model-specific agents (`agents`), the plugin tree (`plugin`), the
+/// skill files (`skills`) or the instruction guide.
+fn emit(input: EmitInput, host: &mut dyn Host) -> Result<Emission, ExtensionError> {
+    let given = |name: &str| match name {
+        "skills" => input.skills,
+        "plugin" => input.plugin,
+        "agents" => input.agents,
+        "user" => input.user,
+        "out" => input.out.is_some(),
+        _ => false,
+    };
+    if let Some((a, b)) = CONFLICTS.iter().find(|(a, b)| given(a) && given(b)) {
+        return Err(KIT.invalid_input(format!("`{a}` and `{b}` conflict")));
+    }
+    let platform: Platform = input
+        .platform
+        .parse()
+        .map_err(|e: String| KIT.invalid_input(e))?;
+    if input.plugin && platform == Platform::Codex {
+        return Err(KIT.invalid_input(
+            "Codex plugin emission is not implemented; use agent-config codex --skills --out \
+             <dir> for the supported manual lane.",
+        ));
+    }
+    if input.plugin && platform != Platform::Claude {
+        return Err(KIT.invalid_input("--plugin is only supported for the claude platform by rdm."));
+    }
+    if input.plugin && input.user {
+        return Err(KIT.invalid_input(
+            "--plugin cannot be combined with --user: a plugin reaches ~/.claude by \
+             installation (`claude plugin marketplace add` / `claude plugin install`), not by \
+             rdm writing into the user directory. Use --out <dir> and install the emitted tree \
+             instead.",
+        ));
+    }
+    let out: Option<PathBuf> = input.out.map(PathBuf::from);
+    let opts = SkillOptions {
+        project: input.project.clone(),
+        principles_file: input.principles_file.clone(),
+    };
+    let mut emission = Emission::default();
+    let written = if input.agents {
+        if platform != Platform::Claude {
+            return Err(KIT.invalid_input("--agents is only supported for the claude platform"));
+        }
+        let dir = out
+            .as_deref()
+            .ok_or_else(|| KIT.invalid_input("--agents requires --out"))?;
+        let model_agents = model_agents(host)?;
+        if model_agents.is_empty() {
+            host.warn(KIT.warning(
+                "no-model-agents",
+                "the [models] policy resolves only to Claude aliases; no model-specific agent \
+                 definitions are needed",
+            ));
+        }
+        write_model_agents(&mut emission, &dir.join(".claude/agents"), &model_agents)
+    } else if input.plugin {
+        write_plugin(&mut emission, &opts, out.as_deref(), SUPERSEDED_WORKFLOWS)
+    } else if input.skills {
+        // Generated before anything is written, so a `[models]` config
+        // error aborts the whole emission.
+        let model_agents = if platform == Platform::Claude && !input.user {
+            model_agents(host)?
+        } else {
+            Vec::new()
+        };
+        if platform == Platform::Codex {
+            host.warn(KIT.warning("codex-support", CODEX_SUPPORT_NOTE));
+        }
+        write_skills(
+            &mut emission,
+            platform,
+            &opts,
+            input.user,
+            out.as_deref(),
+            SUPERSEDED_WORKFLOWS,
+            &model_agents,
+        )
+    } else {
+        write_instruction(
+            &mut emission,
+            platform,
+            input.project,
+            input.principles_file,
+            reference(host)?,
+            input.user,
+            out.as_deref(),
+        )
+    };
+    match written {
+        Ok(()) => Ok(emission),
+        Err(EmitError::Refused(message)) => Err(KIT.invalid_input(message)),
+        Err(EmitError::Failed(message)) => Err(KIT.internal("write-failed", message)),
+    }
+}
+
+/// The model-specific agent definitions the plan repo's `[models]` policy
+/// needs, from the models extension's `model.agents` over the call's
+/// store, rendered ([`render_model_agents`]). Its warnings (an unknown
+/// `[models]` key) are the call's.
+fn model_agents(host: &mut dyn Host) -> Result<Vec<ModelAgentFile>, ExtensionError> {
+    let output = host
+        .call("model.agents", json!({}))
+        .map_err(|err| ExtensionError::from(&err))?;
+    let agents: Vec<ModelAgent> =
+        serde_json::from_value(output["agents"].clone()).map_err(|e| {
+            KIT.internal(
+                "bad-model-agents",
+                format!("model.agents returned no list of agents: {e}"),
+            )
+        })?;
+    Ok(render_model_agents(&agents))
+}
+
+/// The guide's command reference: the call context's [`COMMANDS_CONTEXT`]
+/// entry, or none (so the guide renders without the section).
+fn reference(host: &dyn Host) -> Result<CommandReference, ExtensionError> {
+    let Some(entries) = host.context().get(COMMANDS_CONTEXT) else {
+        return Ok(CommandReference::default());
+    };
+    let entries: Vec<ReferenceEntry> = serde_json::from_value(entries.clone())
+        .map_err(|e| KIT.invalid_input(format!("the `{COMMANDS_CONTEXT}` context entry: {e}")))?;
+    Ok(CommandReference { entries })
+}
+
+/// The view of an emission: the instruction guide itself, when it was not
+/// written to a file, else one `Wrote <path>` line per file written and one
+/// line per superseded-workflow cleanup outcome.
+fn view(output: &Value) -> Result<View, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct Cleaned {
+        path: String,
+        outcome: String,
+        error: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Emitted {
+        written: Vec<String>,
+        cleanup: Vec<Cleaned>,
+        content: Option<String>,
+    }
+    let emitted: Emitted = serde_json::from_value(output.clone())?;
+    if let Some(content) = emitted.content {
+        return Ok(View::new().body(content));
+    }
+    let mut lines: Vec<String> = emitted
+        .written
+        .iter()
+        .map(|path| format!("Wrote {path}"))
+        .collect();
+    lines.extend(emitted.cleanup.iter().map(|c| match c.outcome.as_str() {
+        "removed" => format!("Removed {}", c.path),
+        "skipped-modified" => format!(
+            "Skipped {} (content modified since emission; left in place)",
+            c.path
+        ),
+        "failed" => format!(
+            "Failed to remove {}: {}",
+            c.path,
+            c.error.as_deref().unwrap_or_default()
+        ),
+        _ => format!(
+            "Skipped {} (invalid superseded-workflow table entry name; not a bare filename)",
+            c.path
+        ),
+    }));
+    Ok(if lines.is_empty() {
+        View::new()
+    } else {
+        View::new().list(lines)
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use rdm_core::store::MemoryStore;
+    use rdm_host::view::NoSpell;
+    use rdm_host::{CallContext, ExtensionHost, Ports};
+
     use super::*;
 
+    fn host() -> ExtensionHost<'static> {
+        rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
+            .extension(Box::new(AgentConfigExtension::new()))
+            .build()
+    }
+
     #[test]
-    fn manifest_names_the_extension_and_declares_no_operations() {
-        let manifest = AgentConfigExtension::new().manifest().unwrap();
-        assert_eq!(manifest.name, AgentConfigExtension::NAME);
-        assert!(manifest.operations.is_empty());
-        assert!(manifest.subscriptions.is_empty());
+    fn the_manifest_registers() {
+        let host = host();
+        assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+        // `agent-config.emit` is the top-level `rdm agent-config`: a local
+        // operation that needs no plan repo, stages nothing, is handed the
+        // command reference, keeps its warnings on stderr and prints
+        // through its view.
+        let reserved = ["root", "format", "no-index", "help", "body"];
+        let (extension, spec) = host.operation("agent-config.emit").unwrap();
+        assert_eq!(extension, AgentConfigExtension::NAME);
+        let shape = rdm_host::adapter::CommandShape::new(spec, &reserved).unwrap();
+        assert_eq!(shape.path, ["agent-config"]);
+        assert_eq!(shape.project, None);
+        assert!(shape.local && shape.without_plan_repo && shape.warnings_on_stderr);
+        assert!(shape.command_reference);
+        assert!(spec.view && !spec.mutates);
+        assert_eq!(spec.hints.positional, ["platform"]);
+        assert_eq!(spec.hints.conflicts.len(), CONFLICTS.len());
+    }
+
+    /// `agent-config.emit` called over an empty store with `context`.
+    fn emit(input: Value, context: &CallContext) -> Result<Value, rdm_host::Error> {
+        let mut store = MemoryStore::new();
+        host()
+            .call(Ports::new(&mut store, context), "agent-config.emit", input)
+            .map(|outcome| outcome.output)
+    }
+
+    #[test]
+    fn the_guide_ends_with_the_command_reference_the_context_hands_it() {
+        let context = CallContext::new(None)
+            .with_entry(
+                COMMANDS_CONTEXT,
+                json!([
+                    { "operation": "task.create", "command": "task create" },
+                    { "operation": "doc.list", "command": null }
+                ]),
+            )
+            .unwrap();
+        let output = emit(json!({ "platform": "claude", "project": "demo" }), &context).unwrap();
+        let content = output["content"].as_str().unwrap();
+        assert!(
+            content.contains("- `rdm task create` — `task.create`\n"),
+            "{content}"
+        );
+        assert!(content.contains("`doc.list`"), "{content}");
+        assert_eq!(output["written"], json!([]));
+
+        // With no reference, the guide renders without the section.
+        let output = emit(json!({ "platform": "claude" }), &CallContext::new(None)).unwrap();
+        let content = output["content"].as_str().unwrap();
+        assert!(!content.contains("## Command reference"), "{content}");
+    }
+
+    #[test]
+    fn an_unknown_platform_or_a_refused_combination_is_invalid_input() {
+        let context = CallContext::new(None);
+        for input in [
+            json!({ "platform": "emacs" }),
+            json!({ "platform": "pi", "plugin": true, "out": "d" }),
+            json!({ "platform": "codex", "plugin": true, "out": "d" }),
+            json!({ "platform": "claude", "plugin": true, "user": true }),
+            json!({ "platform": "claude", "skills": true, "plugin": true }),
+            json!({ "platform": "cursor", "agents": true, "out": "d" }),
+            json!({ "platform": "claude", "agents": true }),
+            json!({ "platform": "claude", "plugin": true }),
+        ] {
+            let err = emit(input.clone(), &context).unwrap_err();
+            assert_eq!(
+                err.class(),
+                rdm_host::ErrorClass::InvalidInput,
+                "{input}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_emission_reads_as_the_guide_or_what_it_wrote() {
+        let guide = view(&json!({ "written": [], "cleanup": [], "content": "# Guide\n" })).unwrap();
+        assert_eq!(guide.text(&NoSpell), "# Guide\n");
+        let wrote = view(&json!({
+            "written": ["d/a.md", "d/b.md"],
+            "cleanup": [
+                { "path": "d/w/old.js", "outcome": "removed" },
+                { "path": "d/w/mine.js", "outcome": "skipped-modified" },
+                { "path": "d/w/locked.js", "outcome": "failed", "error": "denied" },
+                { "path": "../x.js", "outcome": "invalid-name" }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(
+            wrote.text(&NoSpell),
+            "Wrote d/a.md\nWrote d/b.md\nRemoved d/w/old.js\n\
+             Skipped d/w/mine.js (content modified since emission; left in place)\n\
+             Failed to remove d/w/locked.js: denied\n\
+             Skipped ../x.js (invalid superseded-workflow table entry name; not a bare filename)\n"
+        );
+        let nothing = view(&json!({ "written": [], "cleanup": [] })).unwrap();
+        assert_eq!(nothing.text(&NoSpell), "");
     }
 }

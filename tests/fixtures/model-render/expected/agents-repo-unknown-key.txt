@@ -4,5 +4,5 @@ status: 0
 --- stderr
 warning: unknown key `models.smal` in rdm.toml is ignored — check its spelling
 warning: unknown key `models.profiles.claude.small.modle` in rdm.toml is ignored — check its spelling
-note: the [models] policy resolves only to Claude aliases; no model-specific agent definitions are needed
+warning: the [models] policy resolves only to Claude aliases; no model-specific agent definitions are needed
 --- tree out: absent

@@ -9,20 +9,18 @@
 //! ([`generate_agents`], [`render_model_agents`]), the Codex runtime
 //! ([`generate_codex_runtime`]) and the Claude Code plugin tree
 //! ([`generate_plugin_files`]), together with every template they embed.
-//! The `rdm agent-config` command calls these functions directly. The
-//! guide's `## Command reference` section lists the operations registered
-//! with the running rdm beside the commands that run them; the command
-//! resolves that list from its extension host ([`CommandReference`]).
+//! The guide's `## Command reference` section lists the operations
+//! registered with the running rdm beside the commands that run them
+//! ([`CommandReference`]); the adapter knows that pairing and hands it to
+//! the operation in the call context.
 //!
 //! This is the consumer-repo emitter of `docs/principles.md` §1: what it
-//! produces is files for a consumer's source repo, not plan-repo data. Its
-//! one direct filesystem path is [`resolve_superseded_workflows`], which
-//! removes the workflow files an earlier emission wrote under names a newer
-//! one superseded; every other function returns content for the caller to
-//! write.
-//!
-//! [`AgentConfigExtension`] registers the extension with the host. It
-//! offers no operations, so it adds nothing to `rdm op list`.
+//! produces is files for a consumer's source repo, not plan-repo data.
+//! Its generators return content; its one operation, `agent-config.emit`
+//! ([`AgentConfigExtension`]), which `rdm agent-config` runs, is local: it
+//! writes that content with `std::fs` from the adapter's process, then
+//! runs [`resolve_superseded_workflows`], which removes the workflow files
+//! an earlier emission wrote under names a newer one superseded.
 //!
 //! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
 //! and on no other extension crate. The `rdm` binary compiles it in behind
@@ -31,6 +29,7 @@
 mod emit;
 mod extension;
 mod reference;
+mod write;
 
 pub use emit::*;
 pub use extension::AgentConfigExtension;

@@ -409,7 +409,7 @@ Points that need care:
 | **Plan-review status** | — | — | — | — | The `needs-plan-review` tag stamp is already retired (`plan_review` is a tolerated dead key). What remains is plan `status` and the gate's precondition (a). Nothing to port. |
 | **Search** | — | — | `search` | — | Needs presentation roles on kinds (title, status, searchable). Extension fields are searchable only if the kind or the contribution says so. Works over a bulk `list`; no index. Landed in `rdm-ext-search`: search reads the `searchable` role (step 7). |
 | **Runs / cost** | `run` | — | `run.*`, `cost.report` | — | Reads Claude Code transcripts outside the store. Self-contained; a good first extraction. |
-| **agent-config** | — | — | — (none yet) | — | Writes into a consumer's repo, not the plan repo. Its CLI guide's command reference is rendered from the operation registry by the adapter, which knows which command runs each operation. |
+| **agent-config** | — | — | `agent-config.emit` (local) | — | Writes into a consumer's repo, not the plan repo. Its CLI guide's command reference is the adapter's, which knows which command runs each operation, and is supplied to the operation in the call context. |
 | **Model policy** | — | — | `model.resolve`, `model.show`, `model.agents`, `model.step` | — | Owns the `[models]` config table, which core must still carry opaquely so config rewrites keep it. Runs and agent-config need the policy too and reach it through the host (`model.step`, `model.agents`). The difficulty→tier default and the tier and effort vocabulary stay with the phase and run fields. Landed in `rdm-ext-models` (step 7). |
 
 The six strain points the brief asked about:
@@ -697,11 +697,11 @@ independently revertible. The operator has committed to the whole sequence
    functions reads the registry its caller assembled.
    *Agent-config has moved* (phase 2): the emitter, every template it
    embeds and the raw-skills baseline live in `rdm-ext-agent-config`, and
-   `rdm agent-config` calls only that crate, so it exists only with the
-   `ext-agent-config` feature. The extension registers no operations. The
-   guide's `## Command reference` lists every registered operation beside
-   the command that runs it; the CLI resolves that pairing from its host and
-   passes it in. The dispatch agent naming `rdm model resolve` reports
+   `rdm agent-config` is generated from its local `agent-config.emit`, so
+   it exists only with the `ext-agent-config` feature. The guide's
+   `## Command reference` lists every registered operation beside the
+   command that runs it; the CLI resolves that pairing from its host and
+   hands it to the operation in the call context. The dispatch agent naming `rdm model resolve` reports
    lives with model policy in `rdm-ext-models` (phase 4); agent-config
    keeps its own `rdm-effort-` prefix for the definitions it ships, and
    renders the model-specific ones it is handed.
@@ -734,9 +734,9 @@ independently revertible. The operator has committed to the whole sequence
    unchanged), `model.agents` and `model.step`; `rdm model` calls only that
    crate, so it exists only with the `ext-models` feature, which `ext-runs`
    and `ext-agent-config` imply. No other extension links the policy:
-   `run.round` checks a round's step through `model.step`, and the
-   `rdm agent-config` adapter asks `model.agents` for the model-specific
-   agents and hands them to `rdm-ext-agent-config` to render. `Difficulty`,
+   `run.round` checks a round's step through `model.step`, and
+   `agent-config.emit` asks `model.agents` for the model-specific
+   agents and renders them. `Difficulty`,
    `ModelTier` and `Effort` stay in `rdm_core::model`, with
    `Difficulty::model_tier`, the phase estimate's default tier: they are
    the field vocabulary of phases and run rounds, and the default is

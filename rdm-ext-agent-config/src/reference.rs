@@ -15,8 +15,10 @@ pub struct CommandReference {
     pub entries: Vec<ReferenceEntry>,
 }
 
-/// One registered operation and the command that runs it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One registered operation and the command that runs it, as the
+/// adapter's command reference hands it over in the call context
+/// ([`rdm_host::adapter::COMMANDS_CONTEXT`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct ReferenceEntry {
     /// The operation's name, such as `roadmap.create`.
     pub operation: String,

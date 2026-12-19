@@ -1986,7 +1986,8 @@ mod tests {
         feature = "ext-runs",
         feature = "ext-models",
         feature = "ext-projects",
-        feature = "ext-worktrees"
+        feature = "ext-worktrees",
+        feature = "ext-agent-config"
     ))]
     fn interface_of(verb: &Command) -> Vec<String> {
         let own = |arg: &&Arg| !arg.is_global_set() && arg.get_long() != Some("help");
@@ -2152,7 +2153,8 @@ mod tests {
     #[cfg(any(
         feature = "ext-links",
         feature = "ext-search",
-        feature = "ext-roadmaps"
+        feature = "ext-roadmaps",
+        feature = "ext-agent-config"
     ))]
     fn assert_top_level_interface<V: AsRef<str>, F: AsRef<str>>(
         root: &Command,
@@ -2194,7 +2196,8 @@ mod tests {
         feature = "ext-runs",
         feature = "ext-models",
         feature = "ext-projects",
-        feature = "ext-worktrees"
+        feature = "ext-worktrees",
+        feature = "ext-agent-config"
     ))]
     fn generated_root() -> Command {
         let (_, surface) = first_party();
@@ -2216,7 +2219,8 @@ mod tests {
         feature = "ext-runs",
         feature = "ext-models",
         feature = "ext-projects",
-        feature = "ext-worktrees"
+        feature = "ext-worktrees",
+        feature = "ext-agent-config"
     ))]
     fn derived_interface(
         group: Option<&str>,
@@ -2308,7 +2312,8 @@ mod tests {
         feature = "ext-runs",
         feature = "ext-models",
         feature = "ext-projects",
-        feature = "ext-worktrees"
+        feature = "ext-worktrees",
+        feature = "ext-agent-config"
     ))]
     type Probed = Result<Vec<(String, usize)>, clap::error::ErrorKind>;
 
@@ -2321,7 +2326,8 @@ mod tests {
         feature = "ext-runs",
         feature = "ext-models",
         feature = "ext-projects",
-        feature = "ext-worktrees"
+        feature = "ext-worktrees",
+        feature = "ext-agent-config"
     ))]
     fn probe(root: &Command, argvs: &[&[&str]]) -> Vec<Probed> {
         let mut built = root.clone();
@@ -3981,6 +3987,50 @@ mod tests {
                 given(&[("--item", 1)]),
                 given(&[("--project", 1)]),
             ]
+        );
+    }
+
+    #[cfg(feature = "ext-agent-config")]
+    #[test]
+    fn agent_config_is_generated_by_the_agent_config_extension() {
+        let (_, surface) = first_party();
+        assert!(
+            surface.commands().any(|(op, words)| words == "agent-config"
+                && op.first_party
+                && op.extension == "agent-config"
+                && op.spec.name == "agent-config.emit"),
+            "rdm agent-config"
+        );
+    }
+
+    /// What `interface_of` cannot see of `rdm agent-config`: no platform,
+    /// and each pair of switches that conflict, with a platform that
+    /// parses and the op refuses.
+    #[cfg(feature = "ext-agent-config")]
+    const AGENT_CONFIG_PROBES: &[&[&str]] = &[
+        &["agent-config"],
+        &["agent-config", "claude", "--skills", "--plugin"],
+        &["agent-config", "--user", "--out", "d"],
+        &["agent-config", "--agents", "--skills"],
+        &["agent-config", "--agents", "--plugin"],
+        &["agent-config", "--agents", "--user"],
+        &["agent-config", "pi", "--plugin", "--out", "d"],
+    ];
+
+    #[cfg(feature = "ext-agent-config")]
+    #[test]
+    fn agent_config_keeps_its_derived_interface() {
+        let mut derived = Cli::command();
+        derived.build();
+        let root = generated_root();
+        let verb = derived.find_subcommand("agent-config").unwrap();
+        let ours = root.find_subcommand("agent-config").unwrap();
+        let expected = derived_interface(None, |_, _| Vec::new(), &derived, verb, ours);
+        assert_top_level_interface(&root, &[("agent-config", expected)]);
+        let (_, surface) = first_party();
+        assert_eq!(
+            probe(&surface.augment(Cli::command()), AGENT_CONFIG_PROBES),
+            probe(&Cli::command(), AGENT_CONFIG_PROBES)
         );
     }
 }

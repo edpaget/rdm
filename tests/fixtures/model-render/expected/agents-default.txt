@@ -2,5 +2,5 @@ $ rdm agent-config claude --agents --out <root>/out
 status: 0
 --- stdout
 --- stderr
-note: the [models] policy resolves only to Claude aliases; no model-specific agent definitions are needed
+warning: the [models] policy resolves only to Claude aliases; no model-specific agent definitions are needed
 --- tree out: absent
