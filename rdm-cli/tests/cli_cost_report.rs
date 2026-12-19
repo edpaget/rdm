@@ -140,9 +140,13 @@ const REPORT: [&str; 6] = [
 fn report_json(repo: &PlanRepo) -> Value {
     let r = run(repo.rdm().args(REPORT).args(["--format", "json"]));
     assert!(r.ok, "rdm cost report failed: {}", r.stderr);
+    // The report's warnings are inside the JSON: stderr holds only the hint
+    // about the fixture's uncommitted files.
     assert!(
-        r.stderr.is_empty(),
-        "json stderr must be empty: {}",
+        r.stderr
+            .lines()
+            .all(|line| line.is_empty() || line.contains("uncommitted change")),
+        "json stderr holds no warning: {}",
         r.stderr
     );
     serde_json::from_str(&r.stdout).expect("stdout is JSON")
@@ -356,23 +360,26 @@ fn json_report_joins_runs_and_holds_the_accounting_identities() {
     );
     assert!(class(&report["excluded"]["usage"], "total") > 0);
 
-    // Reap warnings are inside the JSON, stderr stayed empty.
+    // Reap warnings are inside the JSON, not on stderr.
     assert!(!array(&report, "warnings").is_empty());
 }
 
 #[test]
-fn human_report_puts_warnings_on_stderr() {
+fn human_report_prints_its_warnings_in_the_report() {
     let repo = PlanRepo::new();
+    let report = report_json(&repo);
     let r = run(repo.rdm().args(REPORT));
     assert!(r.ok, "{}", r.stderr);
-    assert!(
-        r.stderr
-            .lines()
-            .all(|l| l.starts_with(&format!("warning: {S1}: "))),
-        "{}",
-        r.stderr
-    );
-    assert!(!r.stderr.is_empty());
+    assert!(!r.stderr.contains("warning:"), "{}", r.stderr);
+    let (_, warnings) = r
+        .stdout
+        .split_once("## Warnings\n")
+        .unwrap_or_else(|| panic!("no warnings section: {}", r.stdout));
+    for warning in array(&report, "warnings") {
+        let warning = warning.as_str().unwrap();
+        assert!(warning.starts_with(&format!("{S1}: ")), "{warning}");
+        assert!(warnings.contains(warning), "{warning}: {warnings}");
+    }
 }
 
 #[test]

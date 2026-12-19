@@ -1,4 +1,4 @@
-## Run 2026-09-25-0900-c3d4
+# Run 2026-09-25-0900-c3d4
 
 - **Driver:** dispatch-phase
 - **Target:** task/fix-bug
@@ -6,6 +6,6 @@
 - **Status:** open — incomplete (never closed)
 - **Started:** 2026-09-25T09:00:00.000Z
 
-### Units
-
-- fix-bug (attempt 1): 2026-09-25T09:01:30.500Z → — incomplete
+| Unit | Started | Ended | Outcome | Rounds |
+| --- | --- | --- | --- | --- |
+| fix-bug (attempt 1) | 2026-09-25T09:01:30.500Z |  | incomplete |  |

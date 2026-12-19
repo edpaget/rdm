@@ -520,7 +520,7 @@ fn close_rejects_an_empty_stop_reason() {
 }
 
 #[test]
-fn list_as_a_table_labels_open_runs_incomplete_and_show_refuses_table() {
+fn list_as_a_table_labels_open_runs_incomplete_and_show_takes_table() {
     let repo = Repo::new();
     let open = repo.record(Session::Unset, &["--roadmap", "alpha"]);
     let closed = repo.record(Session::Unset, &["--task", "fix-bug"]);
@@ -537,9 +537,9 @@ fn list_as_a_table_labels_open_runs_incomplete_and_show_refuses_table() {
     let table = repo.ok(&["run", "list", "--format", "table", "--project", "test"]);
     let header = table
         .lines()
-        .find(|l| l.contains("ID"))
+        .find(|l| l.contains("Id"))
         .unwrap_or_else(|| panic!("no header row: {table}"));
-    for column in ["ID", "Driver", "Target", "Status", "Started", "Units"] {
+    for column in ["Id", "Driver", "Target", "Status", "Started", "Units"] {
         assert!(header.contains(column), "missing {column}: {table}");
     }
     let row = |id: &str| {
@@ -567,12 +567,10 @@ fn list_as_a_table_labels_open_runs_incomplete_and_show_refuses_table() {
             "test",
         ],
     );
+    // Every generated command takes all four formats.
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{stderr}");
-    assert!(
-        stderr.contains("--format table is not supported for 'run show'"),
-        "{stderr}"
-    );
+    assert!(out.status.success(), "{stderr}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains(&open));
 }
 
 #[test]

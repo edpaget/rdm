@@ -715,8 +715,8 @@ A family moved out of `rdm-core` (step 7 of the
 instead, and both the command and the operation call that crate. Runs are
 the first: the `run.*`, `cost.session` and `cost.report` operations call
 `rdm_ext_runs`' own functions, not `rdm_core`, and the `rdm run` and
-`rdm cost` commands call the same functions and exist only when the
-`ext-runs` feature compiles the crate in. Agent-config followed: `rdm
+`rdm cost` commands are generated from those operations and exist only
+when the `ext-runs` feature compiles the crate in. Agent-config followed: `rdm
 agent-config` calls only `rdm_ext_agent_config` and exists only with the
 `ext-agent-config` feature; the crate registers no operation. Search
 followed, then model policy: `rdm model` calls only `rdm_ext_models` and
@@ -845,8 +845,9 @@ rows, run on two copies of one seeded repo).
   `{task}` and `phase.update` returns `{phase}`, each recording its
   needs-review warning through `Host::warn`. Error text is not held to
   parity.
-- **Top-level verbs** with no CLI group: `rdm cost` → `cost.session`.
-  `rdm backlinks` is `link.backlinks`, `rdm search` `search.query`, `rdm
+- **Top-level verbs** with no CLI group: `rdm cost` → `cost.session`,
+  generated as the `cost` group's own command (`rdm cost report` is
+  `cost.report`). `rdm backlinks` is `link.backlinks`, `rdm search` `search.query`, `rdm
   list` `roadmap.overview`, `rdm next` `phase.next`, `rdm tree`
   `tree.show`, `rdm promote` `roadmap.promote` and `rdm describe`
   `describe.show`, each generated at that path by its command hint.
@@ -1181,8 +1182,9 @@ trusted executable could meet (none for a built-in's, which no trusted
 executable can take), and says that `rdm ext doctor` checks them.
 
 Exempt are `rdm ext …` (how a requirement is met), `--help`, `--version` and
-`help` (answered before any check), and bare `rdm cost`, which opens no plan
-repo. `rdm ext` is still refused by a repo too new for this rdm
+`help` (answered before any check). Bare `rdm cost` needs no plan repo, but
+as a generated command it opens the root it resolves, so it is refused
+there too. `rdm ext` is still refused by a repo too new for this rdm
 (`min_rdm_version`): such a repo may give `[extensions]` a meaning this rdm
 does not know.
 
@@ -1258,7 +1260,9 @@ top-level verb), `rdm tag list` and `rdm backlog report`, as the roadmaps
 extension's `roadmap.overview`, `phase.next`, `tree.show` and
 `roadmap.promote` make the top-level `rdm list`, `rdm next`, `rdm tree`
 and `rdm promote`, and the projects extension's `describe.show` makes
-`rdm describe`; a
+`rdm describe`, and the runs extension's nine operations make every `rdm
+run …` command, `rdm cost` (the `cost` group's own command) and `rdm cost
+report`; a
 built-in's
 generated command runs on the built-in host
 alone, so no executable extension is started for it. A built-in group that

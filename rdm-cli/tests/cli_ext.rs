@@ -445,15 +445,20 @@ fn every_command_but_ext_refuses_unmet_requirements() {
         );
     }
     assert!(!stderr.contains(HEADING), "{stderr}");
-    // `cost` with no session to report fails on its own terms, past the
-    // check.
-    fx.rdm()
-        .env_remove("CLAUDE_CODE_SESSION_ID")
+    // Bare `cost` needs no plan repo, but a generated command opens the
+    // root it resolves, so an unmet requirement refuses it too, even with a
+    // session to report.
+    let out = fx
+        .rdm()
+        .env(
+            "CLAUDE_CODE_SESSION_ID",
+            "00000000-0000-4000-8000-000000000000",
+        )
         .arg("cost")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("no session to report"))
-        .stderr(predicate::str::contains(HEADING).not());
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_refusal(&String::from_utf8(out.stderr).unwrap(), &["cost".into()]);
     assert_eq!(snapshot(fx.root.path()), before, "an exempt command wrote");
 }
 

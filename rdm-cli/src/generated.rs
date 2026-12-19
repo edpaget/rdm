@@ -1921,7 +1921,10 @@ mod tests {
         feature = "ext-plans",
         feature = "ext-reviews",
         feature = "ext-links",
-        feature = "ext-search"
+        feature = "ext-search",
+        feature = "ext-runs",
+        feature = "ext-models",
+        feature = "ext-projects"
     ))]
     fn arg_fact(arg: &Arg) -> String {
         let mut fact = arg
@@ -1973,7 +1976,10 @@ mod tests {
         feature = "ext-plans",
         feature = "ext-reviews",
         feature = "ext-links",
-        feature = "ext-search"
+        feature = "ext-search",
+        feature = "ext-runs",
+        feature = "ext-models",
+        feature = "ext-projects"
     ))]
     fn interface_of(verb: &Command) -> Vec<String> {
         let own = |arg: &&Arg| !arg.is_global_set() && arg.get_long() != Some("help");
@@ -2086,7 +2092,10 @@ mod tests {
         feature = "ext-plans",
         feature = "ext-reviews",
         feature = "ext-links",
-        feature = "ext-search"
+        feature = "ext-search",
+        feature = "ext-runs",
+        feature = "ext-models",
+        feature = "ext-projects"
     ))]
     fn generated_group(group: &str) -> Command {
         let (_, surface) = first_party();
@@ -2103,7 +2112,10 @@ mod tests {
         feature = "ext-plans",
         feature = "ext-reviews",
         feature = "ext-links",
-        feature = "ext-search"
+        feature = "ext-search",
+        feature = "ext-runs",
+        feature = "ext-models",
+        feature = "ext-projects"
     ))]
     fn assert_interface<V: AsRef<str>, F: AsRef<str>>(
         name: &str,
@@ -2148,17 +2160,110 @@ mod tests {
         }
     }
 
+    /// Asserts that the built `rdm <group>` has, as its own command's
+    /// arguments, exactly `facts` ([`interface_of`] of the group itself).
+    #[cfg(any(feature = "ext-runs", feature = "ext-models", feature = "ext-projects"))]
+    fn assert_own_interface<F: AsRef<str>>(root: &Command, group: &str, facts: &[F]) {
+        let command = root
+            .find_subcommand(group)
+            .unwrap_or_else(|| panic!("rdm {group}"));
+        let actual = interface_of(command);
+        let facts: Vec<&str> = facts.iter().map(AsRef::as_ref).collect();
+        assert_eq!(actual, facts, "rdm {group}: {actual:#?}");
+    }
+
     /// The augmented `rdm` command, built.
     #[cfg(any(
         feature = "ext-links",
         feature = "ext-search",
-        feature = "ext-roadmaps"
+        feature = "ext-roadmaps",
+        feature = "ext-runs",
+        feature = "ext-models",
+        feature = "ext-projects"
     ))]
     fn generated_root() -> Command {
         let (_, surface) = first_party();
         let mut augmented = surface.augment(Cli::command());
         augmented.build();
         augmented
+    }
+
+    /// The derived interface of `rdm [<group>] <verb>`, as the generated
+    /// `ours` lists it: a derived flag parsed by a `FromStr` lists no
+    /// values, so where `ours` lists them the derived parser must accept
+    /// each one — after `baseline(verb, flag)`, what the command needs to
+    /// parse at all — and refuse any other, and the fact is then the same.
+    /// `group` is `None` for a top-level verb.
+    #[cfg(any(feature = "ext-runs", feature = "ext-models", feature = "ext-projects"))]
+    fn derived_interface(
+        group: Option<&str>,
+        baseline: fn(&str, &str) -> Vec<&'static str>,
+        root: &Command,
+        verb: &Command,
+        ours: &Command,
+    ) -> Vec<String> {
+        let name = verb.get_name();
+        let mut facts = interface_of(verb);
+        for arg in ours.get_arguments() {
+            let listed: Vec<String> = arg
+                .get_possible_values()
+                .iter()
+                .map(|value| value.get_name().to_string())
+                .collect();
+            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
+                continue;
+            };
+            let flag = format!("--{long}");
+            let parses = |value: &str| {
+                let mut argv = vec!["rdm"];
+                argv.extend(group);
+                argv.push(name);
+                argv.extend(baseline(name, &flag));
+                argv.extend([flag.as_str(), value]);
+                root.clone().try_get_matches_from(argv).is_ok()
+            };
+            let Some(fact) = facts
+                .iter_mut()
+                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
+            else {
+                continue;
+            };
+            if fact.contains(" one of ") {
+                continue;
+            }
+            for value in &listed {
+                assert!(parses(value), "{group:?} {name} {flag} {value}");
+            }
+            assert!(!parses("not-a-value"), "{group:?} {name} {flag}");
+            fact.push_str(&format!(" one of {}", listed.join("|")));
+        }
+        facts
+    }
+
+    /// The derived interface of every verb of `rdm <group>`, beside the
+    /// generated `group`'s: see [`derived_interface`].
+    #[cfg(any(feature = "ext-runs", feature = "ext-models", feature = "ext-projects"))]
+    fn derived_group_interface(
+        name: &str,
+        baseline: fn(&str, &str) -> Vec<&'static str>,
+        derived: &Command,
+        generated: &Command,
+    ) -> Vec<(String, Vec<String>)> {
+        derived
+            .find_subcommand(name)
+            .unwrap_or_else(|| panic!("rdm {name}"))
+            .get_subcommands()
+            .filter(|verb| verb.get_name() != "help")
+            .map(|verb| {
+                let ours = generated
+                    .find_subcommand(verb.get_name())
+                    .unwrap_or_else(|| panic!("{name} {}", verb.get_name()));
+                (
+                    verb.get_name().to_string(),
+                    derived_interface(Some(name), baseline, derived, verb, ours),
+                )
+            })
+            .collect()
     }
 
     /// What one argv comes to on the `root` command: each argument the
@@ -2169,7 +2274,10 @@ mod tests {
         feature = "ext-roadmaps",
         feature = "ext-reviews",
         feature = "ext-links",
-        feature = "ext-search"
+        feature = "ext-search",
+        feature = "ext-runs",
+        feature = "ext-models",
+        feature = "ext-projects"
     ))]
     type Probed = Result<Vec<(String, usize)>, clap::error::ErrorKind>;
 
@@ -2178,7 +2286,10 @@ mod tests {
         feature = "ext-roadmaps",
         feature = "ext-reviews",
         feature = "ext-links",
-        feature = "ext-search"
+        feature = "ext-search",
+        feature = "ext-runs",
+        feature = "ext-models",
+        feature = "ext-projects"
     ))]
     fn probe(root: &Command, argvs: &[&[&str]]) -> Vec<Probed> {
         let mut built = root.clone();
@@ -3332,5 +3443,115 @@ mod tests {
         // cannot be spelled.
         assert_eq!(surface.spell("acme.other", &json!({ "title": "t" })), None);
         assert_eq!(spell(json!(["t"])), None);
+    }
+
+    #[cfg(feature = "ext-runs")]
+    #[test]
+    fn every_run_command_is_generated_by_the_runs_extension() {
+        let (_, surface) = first_party();
+        let root = generated_root();
+        let mut commands: Vec<String> = root
+            .find_subcommand("run")
+            .unwrap()
+            .get_subcommands()
+            .map(Command::get_name)
+            .filter(|verb| *verb != "help")
+            .map(|verb| format!("run {verb}"))
+            .collect();
+        assert_eq!(commands.len(), 7, "{commands:?}");
+        commands.extend(["cost".to_string(), "cost report".to_string()]);
+        for command in commands {
+            assert!(
+                surface.commands().any(|(op, words)| words == command
+                    && op.first_party
+                    && op.extension == "runs"),
+                "rdm {command}"
+            );
+        }
+    }
+
+    /// What `interface_of` cannot see of the run and cost commands: which
+    /// target `run record` needs, the conflicts, a value starting with `-`,
+    /// and the `cost` group's own arguments beside its verb.
+    #[cfg(feature = "ext-runs")]
+    const RUN_PROBES: &[&[&str]] = &[
+        &["run", "record", "--driver", "autopilot"],
+        &[
+            "run",
+            "record",
+            "--driver",
+            "autopilot",
+            "--roadmap",
+            "r",
+            "--task",
+            "t",
+        ],
+        &["run", "close", "x", "--stop-reason", "-why"],
+        &[
+            "run",
+            "close",
+            "x",
+            "--stop-reason",
+            "y",
+            "--status",
+            "bogus",
+        ],
+        &[
+            "run", "round", "x", "--step", "s", "--model", "m", "--effort", "e", "--round", "0",
+        ],
+        &["cost"],
+        &["cost", "--session", "a", "--workflow-run", "b"],
+        &["cost", "--session", "a", "report", "--roadmap", "r"],
+        &["cost", "report"],
+    ];
+
+    /// What a run command needs beside `flag` to parse at all.
+    #[cfg(feature = "ext-runs")]
+    fn run_baseline(verb: &str, _flag: &str) -> Vec<&'static str> {
+        match verb {
+            "record" => vec!["--roadmap", "r"],
+            "close" => vec!["x", "--stop-reason", "y"],
+            _ => Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "ext-runs")]
+    #[test]
+    fn every_run_command_keeps_its_derived_interface() {
+        let mut derived = Cli::command();
+        derived.build();
+        let run = generated_group("run");
+        let mut expected = derived_group_interface("run", run_baseline, &derived, &run);
+        // The derived `run record` made `--roadmap` and `--task` one
+        // required group, whose members conflict without saying so to
+        // `get_arg_conflicts_with`; the generated one states the conflict
+        // (and RUN_PROBES checks both refuse the pair alike).
+        for (verb, facts) in &mut expected {
+            if verb == "record" {
+                facts.push("--roadmap × --task".to_string());
+            }
+        }
+        assert_interface("run", &run, &expected);
+        let cost = generated_group("cost");
+        let expected = derived_group_interface("cost", run_baseline, &derived, &cost);
+        assert_interface("cost", &cost, &expected);
+        assert_own_interface(
+            &generated_root(),
+            "cost",
+            &interface_of(derived.find_subcommand("cost").unwrap()),
+        );
+        let (_, surface) = first_party();
+        let augmented = surface.augment(Cli::command());
+        assert_eq!(
+            probe(&augmented, RUN_PROBES),
+            probe(&Cli::command(), RUN_PROBES)
+        );
+        // An unknown driver is a usage error (exit 2) in both, which the
+        // derived `FromStr` parser reports as a failed validation and the
+        // generated possible values as an invalid value.
+        use clap::error::ErrorKind::{InvalidValue, ValueValidation};
+        let bogus: &[&[&str]] = &[&["run", "record", "--driver", "bogus", "--roadmap", "r"]];
+        assert_eq!(probe(&augmented, bogus), [Err(InvalidValue)]);
+        assert_eq!(probe(&Cli::command(), bogus), [Err(ValueValidation)]);
     }
 }

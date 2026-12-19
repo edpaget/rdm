@@ -5,8 +5,13 @@ use chrono::Utc;
 use rdm_core::kind::KindSpec;
 use rdm_core::model::Effort;
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{array_of, enum_of, integer, object, object_with, project, slug, string};
-use rdm_host::{AdapterHints, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
+use rdm_extkit::schema::{
+    array_of, described, enum_of, integer, object, object_with, project, slug, string,
+};
+use rdm_host::{
+    AdapterHints, CommandHint, Extension, ExtensionError, FlagHint, Host, HostStore, Manifest,
+    OperationSpec, View, ViewRequest, Warning,
+};
 use rdm_transcript::FsTranscriptSource;
 use rdm_transcript::transcript::{
     locate_session, locate_workflow_run, reap_session, reap_workflow_run,
@@ -44,146 +49,309 @@ fn run_schema() -> Value {
     object_with(&["id", "project", "driver", "status", "started", "units"])
 }
 
-/// Hints: `project` from `RDM_PROJECT`, `positional` as given, and `extra`
-/// inputs defaulted from the environment.
-fn hints(positional: &[&str], extra: &[(&str, &str)]) -> AdapterHints {
-    let mut hints = rdm_extkit::hints(positional, None);
-    for (input, var) in extra {
-        hints.env.insert((*input).to_string(), (*var).to_string());
-    }
-    hints
-}
-
-fn run_op(name: &str, summary: &str, required: &[&str], properties: Value) -> OperationSpec {
-    let positional: &[&str] = if required.contains(&"id") {
-        &["id"]
-    } else {
-        &[]
-    };
+/// `name`'s spec, a command described in the shared rendering vocabulary
+/// ([`RunsExtension::view`]).
+fn spec(
+    name: &str,
+    summary: &str,
+    input: Value,
+    output: Value,
+    mutates: bool,
+    hints: AdapterHints,
+) -> OperationSpec {
     OperationSpec {
         name: name.to_string(),
         summary: summary.to_string(),
-        input: object(required, properties),
-        output: run_schema(),
-        mutates: true,
-        hints: hints(positional, &[]),
+        input,
+        output,
+        mutates,
+        view: hints.command.is_some(),
+        hints,
         renders: Vec::new(),
-        view: false,
     }
 }
 
+/// The hints of a run or cost command: `positional` as given, its
+/// `project` resolved as every command resolves one, and `command` placing
+/// it.
+fn command(positional: &[&str], command: CommandHint) -> AdapterHints {
+    AdapterHints::default()
+        .positional(positional)
+        .project("project")
+        .command(command)
+}
+
+/// `rdm run <verb>`, with its long help.
+fn run_command(verb: &str, about: &str) -> CommandHint {
+    CommandHint::default()
+        .path(&["run", verb])
+        .about(about)
+        .group_about(RUN_ABOUT)
+}
+
+/// `rdm run`'s help line.
+const RUN_ABOUT: &str = "Record what an autonomous-lane run drove, in which session, and each \
+                         dispatched unit's time window and outcome";
+
+/// `rdm cost`'s help line and long help.
+const COST_ABOUT: &str = "Report the tokens a Claude Code session, or one Workflow run in it, \
+                          spent, per model and per token class, with a per-source breakdown";
+const COST_LONG: &str = "Reads the session transcripts under `$CLAUDE_CONFIG_DIR/projects` \
+(default `~/.claude/projects`). Local and read-only: it needs no plan repo and never touches the \
+network. Tokens only, no dollars. With no selector it reports the session named by \
+`CLAUDE_CODE_SESSION_ID`. `--format json` prints the full report on stdout (warnings inside \
+it).\n\n`rdm cost report --roadmap <slug>` instead joins the roadmap's run records to their \
+sessions' spend by time window: tokens per roadmap and per phase. Unlike bare `rdm cost`, it \
+reads the plan repo.";
+
+/// A run id, as the run commands take it.
+fn run_id() -> Value {
+    described(slug(), "Run id")
+}
+
+/// The project a run belongs to.
+fn run_project() -> Value {
+    described(project(), "Project the run belongs to")
+}
+
+#[allow(clippy::too_many_lines)]
 fn operations() -> Vec<OperationSpec> {
     vec![
-        OperationSpec {
-            name: "run.record".to_string(),
-            summary: "Open a run record for a roadmap or task the lane is driving".to_string(),
-            input: object(
+        spec(
+            "run.record",
+            "Record a new open run and print its id",
+            object(
                 &["project", "driver"],
                 json!({
-                    "project": project(),
-                    "driver": enum_of(&["autopilot", "dispatch-phase"]),
-                    "roadmap": slug(),
-                    "task": slug(),
-                    "session_uuid": string(),
-                    "args": string()
+                    "project": run_project(),
+                    "driver": described(
+                        enum_of(&["autopilot", "dispatch-phase"]),
+                        "Which lane driver is opening the run: `autopilot` or `dispatch-phase`"
+                    ),
+                    "roadmap": described(slug(), "The roadmap the run drives"),
+                    "task": described(slug(), "The task the run drives"),
+                    "session_uuid": described(
+                        string(),
+                        "The Claude Code session uuid to record (overrides \
+                         `CLAUDE_CODE_SESSION_ID`)"
+                    ),
+                    "args": described(string(), "Free-form invocation arguments of the driver")
                 }),
             ),
-            output: run_schema(),
-            mutates: true,
-            hints: hints(&[], &[("session_uuid", SESSION_ENV)]),
-            renders: Vec::new(),
-            view: false,
-        },
-        run_op(
+            run_schema(),
+            true,
+            command(
+                &[],
+                run_command(
+                    "record",
+                    "The human output is the bare id on its own line, so `id=$(rdm run record \
+                     ...)` captures it. The session uuid is `--session-uuid` if given, else the \
+                     raw `CLAUDE_CODE_SESSION_ID`, else none (the run then cannot be joined to \
+                     spend).",
+                )
+                .warnings_on_stderr(),
+            )
+            .env("session_uuid", SESSION_ENV)
+            .flag("session_uuid", FlagHint::default().value_name("UUID"))
+            .flag(
+                "args",
+                FlagHint::default().value_name("TEXT").hyphen_values(),
+            )
+            .conflict("roadmap", "task")
+            .required_unless("roadmap", "task")
+            .required_unless("task", "roadmap"),
+        ),
+        spec(
             "run.unit-start",
-            "Start a dispatched unit on an open run",
-            &["project", "id", "unit"],
-            json!({ "project": project(), "id": slug(), "unit": slug() }),
+            "Start a unit entry on an open run",
+            object(
+                &["project", "id", "unit"],
+                json!({
+                    "project": run_project(),
+                    "id": run_id(),
+                    "unit": described(
+                        slug(),
+                        "Phase stem or number on a roadmap run; the task slug on a task run"
+                    )
+                }),
+            ),
+            run_schema(),
+            true,
+            command(
+                &["id"],
+                run_command(
+                    "unit-start",
+                    "Refused while another unit of the run is still open. A second start of \
+                     the same unit records the next attempt.",
+                ),
+            ),
         ),
-        run_op(
+        spec(
             "run.unit-end",
-            "End the run's open unit with an outcome",
-            &["project", "id", "outcome"],
-            json!({ "project": project(), "id": slug(), "outcome": string() }),
+            "End the run's open unit entry with an outcome",
+            object(
+                &["project", "id", "outcome"],
+                json!({
+                    "project": run_project(),
+                    "id": run_id(),
+                    "outcome": described(
+                        string(),
+                        "The unit's outcome (free-form, e.g. reviewed, rework, escalated)"
+                    )
+                }),
+            ),
+            run_schema(),
+            true,
+            command(&["id"], CommandHint::default().path(&["run", "unit-end"])),
         ),
-        run_op(
+        spec(
             "run.round",
-            "Record a resolved dispatch round on the run's open unit",
-            &["project", "id", "step", "model", "effort", "round"],
-            json!({
-                "project": project(),
-                "id": slug(),
-                "step": slug(),
-                "model": slug(),
-                "effort": slug(),
-                "round": integer(0),
-                "provider": string()
-            }),
+            "Record the profile a round of the run's open unit ran on",
+            object(
+                &["project", "id", "step", "model", "effort", "round"],
+                json!({
+                    "project": run_project(),
+                    "id": run_id(),
+                    "step": described(
+                        slug(),
+                        "The dispatch step the round resolved, as `rdm model resolve` accepts \
+                         it (e.g. implement, implement-rework)"
+                    ),
+                    "model": described(
+                        slug(),
+                        "The model id rdm requested for the round (as `rdm model resolve` \
+                         reported it — never the transcript's model)"
+                    ),
+                    "effort": described(
+                        slug(),
+                        "The reasoning effort the round requested (low, medium, high, xhigh, \
+                         max)"
+                    ),
+                    "round": described(
+                        integer(0),
+                        "The round number: 0 for the initial resolution, higher for \
+                         revise/rework rounds"
+                    ),
+                    "provider": described(
+                        string(),
+                        "The provider the round was routed to, when known"
+                    )
+                }),
+            ),
+            run_schema(),
+            true,
+            command(
+                &["id"],
+                run_command(
+                    "round",
+                    "Round 0 is the unit's initial resolution of a step; higher rounds are its \
+                     revise/rework rounds. The entry is plain data — rdm does not compare \
+                     rounds.",
+                ),
+            ),
         ),
-        run_op(
+        spec(
             "run.close",
-            "Close a run, finished or abandoned",
-            &["project", "id", "stop_reason"],
-            json!({
-                "project": project(),
-                "id": slug(),
-                "stop_reason": string(),
-                "status": { "enum": ["closed", "abandoned"], "default": "closed" }
-            }),
+            "Close an open run with a stop reason",
+            object(
+                &["project", "id", "stop_reason"],
+                json!({
+                    "project": run_project(),
+                    "id": run_id(),
+                    "stop_reason": described(string(), "Why the run stopped"),
+                    "status": described(
+                        json!({ "enum": ["closed", "abandoned"], "default": "closed" }),
+                        "Terminal status: `closed` (default) or `abandoned` for an interrupted \
+                         run"
+                    )
+                }),
+            ),
+            run_schema(),
+            true,
+            command(&["id"], CommandHint::default().path(&["run", "close"]))
+                .flag("stop_reason", FlagHint::default().hyphen_values()),
         ),
-        OperationSpec {
-            name: "run.list".to_string(),
-            summary: "List run records, by roadmap or task".to_string(),
-            input: object(
+        spec(
+            "run.list",
+            "List runs, oldest first",
+            object(
                 &["project"],
-                json!({ "project": project(), "roadmap": slug(), "task": slug() }),
+                json!({
+                    "project": described(project(), "Project to list runs for"),
+                    "roadmap": described(slug(), "Only runs driving this roadmap"),
+                    "task": described(slug(), "Only runs driving this task")
+                }),
             ),
-            output: array_of(run_schema()),
-            mutates: false,
-            hints: hints(&[], &[]),
-            renders: Vec::new(),
-            view: false,
-        },
-        OperationSpec {
-            name: "run.show".to_string(),
-            summary: "Show a run record".to_string(),
-            input: object(
+            array_of(run_schema()),
+            false,
+            command(&[], CommandHint::default().path(&["run", "list"])),
+        ),
+        spec(
+            "run.show",
+            "Show a run and its unit entries",
+            object(
                 &["project", "id"],
-                json!({ "project": project(), "id": slug() }),
+                json!({ "project": run_project(), "id": run_id() }),
             ),
-            output: run_schema(),
-            mutates: false,
-            hints: hints(&["id"], &[]),
-            renders: Vec::new(),
-            view: false,
-        },
-        OperationSpec {
-            name: "cost.session".to_string(),
-            summary: "The tokens a Claude Code session, or one Workflow run in it, spent"
-                .to_string(),
-            input: object(&[], json!({ "session": slug(), "workflow_run": slug() })),
-            output: object_with(&["session_id", "models", "totals", "sources"]),
-            mutates: false,
-            hints: AdapterHints {
-                env: [("session".to_string(), SESSION_ENV.to_string())].into(),
-                ..AdapterHints::default()
-            },
-            renders: Vec::new(),
-            view: false,
-        },
-        OperationSpec {
-            name: "cost.report".to_string(),
-            summary: "What a roadmap's recorded runs spent, joined to their sessions".to_string(),
-            input: object(
+            run_schema(),
+            false,
+            command(&["id"], CommandHint::default().path(&["run", "show"])),
+        ),
+        spec(
+            "cost.session",
+            COST_ABOUT,
+            object(
+                &[],
+                json!({
+                    "session": described(slug(), "The session uuid to report"),
+                    "workflow_run": described(
+                        slug(),
+                        "A Workflow run id (`wf_…`, the prefix optional): report only that \
+                         run's agents"
+                    )
+                }),
+            ),
+            object_with(&["session_id", "models", "totals", "sources"]),
+            false,
+            AdapterHints::default()
+                .env("session", SESSION_ENV)
+                .conflict("session", "workflow_run")
+                .flag("session", FlagHint::default().value_name("UUID"))
+                .flag("workflow_run", FlagHint::default().value_name("WF_ID"))
+                .command(
+                    CommandHint::default()
+                        .path(&["cost"])
+                        .group_about(COST_ABOUT)
+                        .about(COST_LONG)
+                        .without_plan_repo(),
+                ),
+        ),
+        spec(
+            "cost.report",
+            "What a roadmap's recorded runs spent: roadmap totals, a per-phase breakdown \
+             (tokens by class, attempts, wall clock), run overhead, itemised unattributed spend \
+             and an excluded count",
+            object(
                 &["project", "roadmap"],
-                json!({ "project": project(), "roadmap": slug() }),
+                json!({
+                    "project": described(project(), "Project the roadmap belongs to"),
+                    "roadmap": described(slug(), "The roadmap to report")
+                }),
             ),
-            output: object_with(&["project", "roadmap", "counts", "totals"]),
-            mutates: false,
-            hints: hints(&[], &[]),
-            renders: Vec::new(),
-            view: false,
-        },
+            object_with(&["project", "roadmap", "counts", "totals"]),
+            false,
+            command(
+                &[],
+                CommandHint::default().path(&["cost", "report"]).about(
+                    "Joins every run record targeting the roadmap to its Claude Code session by \
+                     time window. A source launched inside a unit's window counts toward that \
+                     phase; main-session turns count by their own timestamps. A run whose \
+                     session is gone is reported as missing, and the rest of the report still \
+                     prints. Tokens only. `--format json` prints the full report on stdout \
+                     (warnings inside it).",
+                ),
+            ),
+        ),
     ]
 }
 
@@ -306,6 +474,31 @@ impl Extension for RunsExtension {
         vec![RUN_KIND]
     }
 
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        use crate::display::view;
+        let built = match request.op {
+            "run.record" => view::record(request.output),
+            "run.unit-start" => view::unit_start(request.output),
+            "run.unit-end" => view::unit_end(request.output),
+            "run.round" => view::round(request.output),
+            "run.close" => view::close(request.output),
+            "run.list" => view::list(request.output),
+            "run.show" => view::show(request.output),
+            "cost.session" => view::session_cost(request.output),
+            "cost.report" => view::cost_report(request.output),
+            other => return Err(KIT.unknown_operation(other)),
+        };
+        built.map_err(|err| {
+            KIT.internal(
+                "unreadable-output",
+                format!(
+                    "`{}` returned output its view cannot read: {err}",
+                    request.op
+                ),
+            )
+        })
+    }
+
     #[allow(clippy::too_many_lines)]
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
         let mut store = HostStore::new(host);
@@ -342,6 +535,15 @@ impl Extension for RunsExtension {
                     },
                 )
                 .map_err(|e| e.into_extension_error(KIT))?;
+                if doc.frontmatter.session_uuid.is_none() {
+                    store.host().warn(Warning::new(
+                        "runs.no-session-uuid",
+                        format!(
+                            "no session uuid recorded (pass --session-uuid or set \
+                             {SESSION_ENV}) — this run cannot be joined to spend"
+                        ),
+                    ));
+                }
                 run_json(&doc)
             }
             "run.unit-start" => {
@@ -456,9 +658,10 @@ impl Extension for RunsExtension {
                             .map_err(failed)?
                     }
                     (None, None) => {
-                        return Err(
-                            KIT.invalid_input("no session to report: pass session or workflow_run")
-                        );
+                        return Err(KIT.invalid_input(format!(
+                            "no session to report: pass --session <uuid> or --workflow-run \
+                             <wf_id>, or run inside a Claude Code session so {SESSION_ENV} is set"
+                        )));
                     }
                 };
                 KIT.output(report)
@@ -501,7 +704,9 @@ mod tests {
             "cost.session",
             "cost.report",
         ] {
-            assert_eq!(host.operation(op).map(|(ext, _)| ext), Some("runs"));
+            let (extension, spec) = host.operation(op).unwrap();
+            assert_eq!(extension, "runs");
+            assert!(spec.view && spec.hints.command.is_some(), "{op}");
         }
     }
 }

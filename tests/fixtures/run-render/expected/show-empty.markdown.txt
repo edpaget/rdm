@@ -1,4 +1,4 @@
-## Run 2026-09-26-1200-e5f6
+# Run 2026-09-26-1200-e5f6
 
 - **Driver:** autopilot
 - **Target:** roadmap/beta
@@ -7,7 +7,5 @@
 - **Started:** 2026-09-26T12:00:00.000Z
 - **Ended:** 2026-09-26T12:05:00.000Z
 - **Stop reason:** interrupted
-
-### Units
 
 No units.

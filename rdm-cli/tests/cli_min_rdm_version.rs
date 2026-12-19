@@ -135,14 +135,18 @@ fn every_command_refuses_a_repo_requiring_newer_rdm() {
 
     // Commands that never open a plan repo are exempt.
     fx.rdm().arg("--version").assert().success();
-    // `cost` with no session to report fails on its own terms, past the guard.
+    // Bare `cost` needs no plan repo, but a generated command opens the
+    // root it resolves, so a root requiring a newer rdm refuses it too,
+    // even with a session to report.
     fx.rdm()
-        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env(
+            "CLAUDE_CODE_SESSION_ID",
+            "00000000-0000-4000-8000-000000000000",
+        )
         .arg("cost")
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("no session to report"))
-        .stderr(predicate::str::contains("999.0.0").not());
+        .code(1)
+        .stderr(predicate::str::contains("999.0.0"));
 }
 
 #[test]
