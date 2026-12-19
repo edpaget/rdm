@@ -6,8 +6,8 @@
 //!
 //! An operation cannot know this: it is the adapter's knowledge. An
 //! operation [`generated::Surface`] generates a command for — a trusted
-//! executable's, or a built-in's that opts in — is that command; any other
-//! built-in operation is served by the derived CLI, as `rdm <group> <verb>`.
+//! executable's, or a built-in's — is that command; any other operation is
+//! reached only through `rdm op call`.
 
 use clap::Command;
 use rdm_host::ExtensionHost;
@@ -27,44 +27,19 @@ pub(crate) struct Entry {
 }
 
 /// Every operation registered with `host`, in registration order, with the
-/// command that runs it beside the `derived` CLI.
-///
-/// An operation the surface generates runs as its generated command. Any
-/// other built-in extension's operation runs as `<group> <verb>` when the
-/// derived CLI — with the first-party commands in place — has that
-/// command, else through `rdm op call` only, as does an executable's
-/// operation that is not generated.
+/// command the surface generates for it beside the `derived` CLI, if any.
 pub(crate) fn command_reference(host: &ExtensionHost<'_>, derived: &Command) -> Vec<Entry> {
-    let builtin = extensions::builtin_names();
-    let surface = generated::Surface::new(host, derived, &builtin);
-    let augmented = surface.augment(derived.clone());
+    let surface = generated::Surface::new(host, derived, &extensions::builtin_names());
     host.operations()
         .into_iter()
-        .map(|(extension, spec)| {
-            let generated = surface
+        .map(|(extension, spec)| Entry {
+            operation: spec.name.clone(),
+            command: surface
                 .commands()
                 .find(|(op, _)| op.extension == extension && op.spec.name == spec.name)
-                .map(|(_, command)| command);
-            let command = match generated {
-                Some(command) => Some(command),
-                None if builtin.contains(extension) => derived_command(&spec.name, &augmented),
-                None => None,
-            };
-            Entry {
-                operation: spec.name.clone(),
-                command,
-            }
+                .map(|(_, command)| command),
         })
         .collect()
-}
-
-/// The derived command that serves the built-in operation `name`.
-fn derived_command(name: &str, derived: &Command) -> Option<String> {
-    let (group, verb) = name.split_once('.')?;
-    derived
-        .find_subcommand(group)?
-        .find_subcommand(verb)
-        .map(|_| format!("{group} {verb}"))
 }
 
 #[cfg(test)]
@@ -74,9 +49,9 @@ mod tests {
     use super::*;
     use crate::Cli;
 
-    /// The built-in operations no derived command serves: the kernel's
-    /// queries, and the models, gates, reviews, worktrees, roadmaps and
-    /// tasks extensions' operations other extensions call through the host.
+    /// The built-in operations with no command: the kernel's queries, and
+    /// the models, gates, reviews, worktrees, roadmaps and tasks
+    /// extensions' operations other extensions call through the host.
     const OPERATION_ONLY: [&str; 19] = [
         "doc.list",
         "doc.get",

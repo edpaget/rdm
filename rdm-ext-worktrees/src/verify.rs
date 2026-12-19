@@ -6,7 +6,8 @@
 //! exit code gates a phase. Resolving the key is configuration
 //! (`rdm_core::config::resolve_verify`, `rdm verify resolve`); this module
 //! is what runs it: the multi-line refusal, the `--item` grammar and the
-//! worktree it names, the run with its merged output tail, and the report.
+//! worktree it names, and the run with its merged output tail. The
+//! worktrees extension's `verify.run` reports the result.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,7 +15,6 @@ use std::process::Command;
 use rdm_core::config::ConfigSource;
 use rdm_core::item_ref::ItemRef;
 use rdm_git::worktree;
-use serde_json::json;
 
 use crate::items::{Calls, PlanItems, to_core};
 
@@ -366,54 +366,6 @@ pub fn item_worktree<C: Calls>(
                  or omit --item to run in the current directory"
             )
         })
-}
-
-/// The result payload, as `rdm verify run` prints it: the JSON object when
-/// `json`, else the human report.
-#[must_use]
-pub fn render(
-    json: bool,
-    resolved: bool,
-    command: Option<&str>,
-    exit: Option<i32>,
-    tail: Option<&str>,
-) -> String {
-    if json {
-        let value = json!({
-            "resolved": resolved,
-            "command": command,
-            "exit": exit,
-            "tail": tail,
-        });
-        return format!(
-            "{}\n",
-            serde_json::to_string_pretty(&value).expect("a JSON value serializes")
-        );
-    }
-    if !resolved {
-        return "unresolved\n".to_string();
-    }
-    let mut out = String::new();
-    if let Some(t) = tail
-        && !t.is_empty()
-    {
-        out.push_str(t);
-        if !t.ends_with('\n') {
-            out.push('\n');
-        }
-    }
-    let command = command.unwrap_or("");
-    out.push_str(&match exit {
-        Some(0) => format!("verify: passed ({command})\n"),
-        Some(c) => format!("verify: FAILED with exit {c} ({command})\n"),
-        // `exit: None` with `resolved: true` covers two distinct
-        // causes (a signal-killed command, or the item never
-        // resolving to a worktree at all) that the exit *code*
-        // disambiguates, not this payload shape — so the text here
-        // stays cause-agnostic rather than claiming a signal.
-        None => format!("verify: FAILED — the command was not run to completion ({command})\n"),
-    });
-    out
 }
 
 #[cfg(test)]

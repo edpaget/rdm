@@ -229,23 +229,6 @@ fn run() -> Result<()> {
             commands::hook::run(command)?;
         }
 
-        #[cfg(feature = "ext-worktrees")]
-        Command::Worktree { command } => {
-            commands::worktree::run(command, &root, &repo_config, &global_config, format)?;
-        }
-
-        #[cfg(feature = "git")]
-        Command::Verify { command } => {
-            commands::verify::run(
-                command,
-                &root,
-                &repo_config,
-                &raw_repo_config,
-                &global_config,
-                format,
-            )?;
-        }
-
         Command::Session { command } => {
             commands::session::run(&root, format, command)?;
         }

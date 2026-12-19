@@ -193,18 +193,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: HookCommand,
     },
-    /// Manage git worktrees keyed to plan items in the project (code) repo.
-    #[cfg(feature = "ext-worktrees")]
-    Worktree {
-        #[command(subcommand)]
-        command: WorktreeCommand,
-    },
-    /// Resolve and run the project's configured verification command.
-    #[cfg(feature = "git")]
-    Verify {
-        #[command(subcommand)]
-        command: VerifyCommand,
-    },
     /// Inspect this session's changeset identity and journal.
     Session {
         #[command(subcommand)]
@@ -354,49 +342,6 @@ pub(crate) enum HookCommand {
 ///
 /// Every subcommand is read-only except `adopt`, `discard`, and `gc`, and none
 /// of them touch plan data — session state lives outside the committable tree.
-/// Subcommands of `rdm verify`, the CLI surface over the `dispatch.verify`
-/// key (see `docs/verify-gate.md`). The command is resolved for the project:
-/// `RDM_DISPATCH_VERIFY` first, then the project's own override, then the
-/// plan-repo-wide value.
-#[derive(Subcommand)]
-pub(crate) enum VerifyCommand {
-    /// Report the configured verification command, or `unresolved`.
-    ///
-    /// Always exits 0 — this is a query. Callers key off the `resolved` field
-    /// of `--format json`, never off the process exit code.
-    Resolve {
-        /// Project whose command to resolve: `RDM_DISPATCH_VERIFY` first,
-        /// then that project's override, then the plan-repo-wide value.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Run the configured verification command and report its result.
-    ///
-    /// Exit codes: 2 when no command is configured; the command's own exit
-    /// code once it runs (so `rdm verify run && …` composes); 1 when the
-    /// command was killed by a signal — fail-closed, because an unrunnable
-    /// verification is never a pass. A command that legitimately exits 2 is
-    /// indistinguishable from `unresolved` by exit code alone, which is why
-    /// the JSON payload's `resolved` field is the contract.
-    #[cfg(feature = "ext-worktrees")]
-    Run {
-        /// Plan item whose worktree to run in. Accepts the `rdm worktree add`
-        /// grammar (`<roadmap>/<phase>`, `task/<slug>`, or a bare
-        /// `<roadmap>`) as well as the kind-prefixed `phase/<roadmap>/<stem>`,
-        /// `roadmap/<slug>`, or `task/<slug>` grammar `--on`/`--implements`
-        /// use — a phase always resolves to its roadmap's shared worktree.
-        /// `plan/<slug>` and `change/<sha>` name no worktree and are
-        /// refused. Omit to run in the current directory.
-        #[arg(long)]
-        item: Option<String>,
-        /// Project the item belongs to; the command is resolved for it
-        /// (`RDM_DISPATCH_VERIFY` first, then that project's override, then
-        /// the plan-repo-wide value).
-        #[arg(long)]
-        project: Option<String>,
-    },
-}
-
 #[derive(Subcommand)]
 pub(crate) enum SessionCommand {
     /// Print this session's changeset id (add `--format json` for the rung and
@@ -426,80 +371,6 @@ pub(crate) enum SessionCommand {
     },
     /// Remove leases whose owning process is gone or whose pid was recycled.
     Gc,
-}
-
-#[cfg(feature = "ext-worktrees")]
-#[derive(Subcommand)]
-pub(crate) enum WorktreeCommand {
-    /// Create (or reuse) a worktree for a plan item.
-    ///
-    /// The item is `<roadmap>/<phase-stem-or-number>`, `task/<slug>`, or a bare
-    /// `<roadmap>` (one worktree on `roadmap/<slug>` shared by all its phases).
-    Add {
-        /// Plan item to key the worktree/branch to.
-        item: String,
-        /// Base ref to branch from (defaults to the invoking checkout's
-        /// current branch, falling back to HEAD if detached).
-        #[arg(long)]
-        base: Option<String>,
-        /// Project to resolve the item against.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// List rdm-managed worktrees in the current project repo.
-    List,
-    /// Report the plan item the current checkout corresponds to.
-    ///
-    /// Detection prefers the rdm worktree marker; otherwise the item is inferred
-    /// from the branch name (`phase/<roadmap>/<stem>`, `task/<slug>`, or
-    /// `roadmap/<slug>`), so a
-    /// hand-made worktree or the main checkout sitting on an item branch is also
-    /// recognized. Prints "Not in an rdm worktree." (text) / `null` (JSON) and
-    /// exits 0 when the checkout is on neither — e.g. the main checkout on
-    /// `main`. The `rdm-do` skill uses this to decide whether to reuse the
-    /// current worktree or create a new one. With a resolvable project, the
-    /// JSON also carries the item's `status` (or a roadmap's progress).
-    Current {
-        /// Project to load the item's status from (best-effort: without one,
-        /// the status is omitted).
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Remove an rdm-managed worktree by item or path.
-    Remove {
-        /// Item (`<roadmap>/<phase-stem-or-number>`, `task/<slug>`, or
-        /// `<roadmap>`) or worktree path.
-        target: String,
-        /// Also delete the worktree's branch.
-        #[arg(long)]
-        delete_branch: bool,
-        /// Remove even if dirty (and force-delete the branch).
-        #[arg(long)]
-        force: bool,
-        /// Project to resolve a phase-number item against.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Remove every worktree whose plan item is already `done`, in one pass.
-    ///
-    /// Enumerates rdm-managed worktrees, keeps only those whose item resolves to
-    /// a `done` status, and removes them. Dirty worktrees are skipped unless
-    /// `--force`; `--delete-branch` also deletes each pruned branch; `--dry-run`
-    /// reports what would be removed without removing anything.
-    Prune {
-        /// Project to resolve worktree items against.
-        #[arg(long)]
-        project: Option<String>,
-        /// Also delete each pruned worktree's branch.
-        #[arg(long)]
-        delete_branch: bool,
-        /// Prune even dirty worktrees (and force-delete their branches).
-        #[arg(long)]
-        force: bool,
-        /// Report what would be pruned without removing anything.
-        #[arg(long)]
-        dry_run: bool,
-    },
 }
 
 /// Output format for command results.

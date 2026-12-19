@@ -2171,7 +2171,12 @@ mod tests {
 
     /// Asserts that the built `rdm <group>` has, as its own command's
     /// arguments, exactly `facts` ([`interface_of`] of the group itself).
-    #[cfg(any(feature = "ext-runs", feature = "ext-models", feature = "ext-projects"))]
+    #[cfg(any(
+        feature = "ext-runs",
+        feature = "ext-models",
+        feature = "ext-projects",
+        feature = "ext-worktrees"
+    ))]
     fn assert_own_interface<F: AsRef<str>>(root: &Command, group: &str, facts: &[F]) {
         let command = root
             .find_subcommand(group)
@@ -3905,30 +3910,77 @@ mod tests {
         &["verify", "resolve", "--project", "p"],
     ];
 
-    /// What a worktree or verify command needs beside `flag` to parse at
-    /// all.
+    /// The interface every `rdm worktree` command had as a derived command.
     #[cfg(all(feature = "ext-worktrees", feature = "ext-projects"))]
-    fn worktree_baseline(verb: &str, _flag: &str) -> Vec<&'static str> {
-        match verb {
-            "add" | "remove" => vec!["x"],
-            _ => Vec::new(),
-        }
-    }
+    const WORKTREE_INTERFACE: &[(&str, &[&str])] = &[
+        (
+            "add",
+            &["#1 required takes 1", "--base takes 1", "--project takes 1"],
+        ),
+        ("list", &[]),
+        ("current", &["--project takes 1"]),
+        (
+            "remove",
+            &[
+                "#1 required takes 1",
+                "--delete-branch",
+                "--force",
+                "--project takes 1",
+            ],
+        ),
+        (
+            "prune",
+            &[
+                "--delete-branch",
+                "--dry-run",
+                "--force",
+                "--project takes 1",
+            ],
+        ),
+    ];
+
+    /// The interface every `rdm verify` command had as a derived command.
+    #[cfg(all(feature = "ext-worktrees", feature = "ext-projects"))]
+    const VERIFY_INTERFACE: &[(&str, &[&str])] = &[
+        ("resolve", &["--project takes 1"]),
+        ("run", &["--item takes 1", "--project takes 1"]),
+    ];
 
     #[cfg(all(feature = "ext-worktrees", feature = "ext-projects"))]
     #[test]
-    fn every_worktree_and_verify_command_keeps_its_derived_interface() {
-        let mut derived = Cli::command();
-        derived.build();
-        for group in ["worktree", "verify"] {
-            let generated = generated_group(group);
-            let expected = derived_group_interface(group, worktree_baseline, &derived, &generated);
-            assert_interface(group, &generated, &expected);
+    fn every_worktree_and_verify_command_keeps_its_interface() {
+        use clap::error::ErrorKind::{MissingRequiredArgument, UnknownArgument};
+        let pinned = |table: &[(&'static str, &'static [&'static str])]| {
+            table
+                .iter()
+                .map(|(verb, facts)| (*verb, facts.to_vec()))
+                .collect::<Vec<_>>()
+        };
+        for (group, table) in [
+            ("worktree", WORKTREE_INTERFACE),
+            ("verify", VERIFY_INTERFACE),
+        ] {
+            assert_interface(group, &generated_group(group), &pinned(table));
+            assert_own_interface(&generated_root(), group, &[] as &[&str]);
         }
+        // What the derived commands made of the probes.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
         assert_eq!(
             probe(&surface.augment(Cli::command()), WORKTREE_PROBES),
-            probe(&Cli::command(), WORKTREE_PROBES)
+            [
+                Err(MissingRequiredArgument),
+                Err(UnknownArgument),
+                given(&[("#1", 1), ("--delete-branch", 1), ("--force", 1)]),
+                given(&[("--delete-branch", 1), ("--dry-run", 1), ("--force", 1)]),
+                given(&[("--item", 1)]),
+                given(&[("--project", 1)]),
+            ]
         );
     }
 }

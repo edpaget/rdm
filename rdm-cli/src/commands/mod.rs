@@ -33,12 +33,6 @@ pub(crate) mod report_json;
 pub mod resolve;
 #[cfg(feature = "git")]
 pub mod status;
-/// `rdm verify resolve` / `rdm verify run` — the CLI surface over the
-/// `dispatch.verify` key, resolved for the command's project.
-#[cfg(feature = "git")]
-pub mod verify;
-#[cfg(feature = "ext-worktrees")]
-pub mod worktree;
 
 #[cfg(feature = "server")]
 pub mod serve;

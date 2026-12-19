@@ -8,15 +8,8 @@ fn terminal_width() -> usize {
         .unwrap_or(120)
 }
 
-#[cfg(feature = "ext-worktrees")]
-pub fn build_table<const N: usize>(headers: [&str; N], rows: Vec<[String; N]>) -> String {
-    build_table_dyn(headers.to_vec(), rows.into_iter().map(Vec::from).collect())
-}
-
-/// Builds a table with a column count only known at runtime.
-///
-/// Same styling and truncation policy as [`build_table`]; used by the
-/// generated commands' tables, whose column count is only known at runtime.
+/// Builds a table with a column count only known at runtime: the
+/// generated commands' tables.
 pub fn build_table_dyn(headers: Vec<&str>, rows: Vec<Vec<String>>) -> String {
     let mut builder = Builder::default();
     builder.push_record(headers);
