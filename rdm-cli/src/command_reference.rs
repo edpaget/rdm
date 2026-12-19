@@ -1,16 +1,30 @@
-//! Which command runs each registered operation, for the CLI usage guide's
-//! `## Command reference` (`rdm agent-config` in instruction mode).
+//! Which command runs each registered operation: the adapter's command
+//! reference, which a generated command whose `command` hint asks for it
+//! receives in the call context ([`rdm_host::adapter::COMMANDS_CONTEXT`]),
+//! and which the CLI usage guide's `## Command reference` lists (`rdm
+//! agent-config` in instruction mode).
 //!
-//! The emitter cannot know this: it is the adapter's knowledge. An
+//! An operation cannot know this: it is the adapter's knowledge. An
 //! operation [`generated::Surface`] generates a command for — a trusted
 //! executable's, or a built-in's that opts in — is that command; any other
 //! built-in operation is served by the derived CLI, as `rdm <group> <verb>`.
 
 use clap::Command;
-use rdm_ext_agent_config::{CommandReference, ReferenceEntry};
 use rdm_host::ExtensionHost;
+use serde::Serialize;
 
 use crate::{extensions, generated};
+
+/// One registered operation and the command that runs it: `None` (`null`)
+/// when no command does, so it is reached only through `rdm op call`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Entry {
+    /// The operation's name, such as `roadmap.create`.
+    pub(crate) operation: String,
+    /// The command words after `rdm` that run it, such as `"roadmap
+    /// create"` or `"list"`.
+    pub(crate) command: Option<String>,
+}
 
 /// Every operation registered with `host`, in registration order, with the
 /// command that runs it beside the `derived` CLI.
@@ -20,12 +34,11 @@ use crate::{extensions, generated};
 /// derived CLI — with the first-party commands in place — has that
 /// command, else through `rdm op call` only, as does an executable's
 /// operation that is not generated.
-pub(crate) fn command_reference(host: &ExtensionHost<'_>, derived: &Command) -> CommandReference {
+pub(crate) fn command_reference(host: &ExtensionHost<'_>, derived: &Command) -> Vec<Entry> {
     let builtin = extensions::builtin_names();
     let surface = generated::Surface::new(host, derived, &builtin);
     let augmented = surface.augment(derived.clone());
-    let entries = host
-        .operations()
+    host.operations()
         .into_iter()
         .map(|(extension, spec)| {
             let generated = surface
@@ -37,13 +50,12 @@ pub(crate) fn command_reference(host: &ExtensionHost<'_>, derived: &Command) -> 
                 None if builtin.contains(extension) => derived_command(&spec.name, &augmented),
                 None => None,
             };
-            ReferenceEntry {
+            Entry {
                 operation: spec.name.clone(),
                 command,
             }
         })
-        .collect();
-    CommandReference { entries }
+        .collect()
 }
 
 /// The derived command that serves the built-in operation `name`.
@@ -132,9 +144,9 @@ mod tests {
         let reference = command_reference(&host, &derived);
         let derived =
             generated::Surface::new(&host, &derived, &extensions::builtin_names()).augment(derived);
-        assert_eq!(reference.entries.len(), host.operations().len());
-        assert!(!reference.entries.is_empty());
-        for entry in &reference.entries {
+        assert_eq!(reference.len(), host.operations().len());
+        assert!(!reference.is_empty());
+        for entry in &reference {
             assert_eq!(
                 entry.command,
                 documented(&entry.operation),

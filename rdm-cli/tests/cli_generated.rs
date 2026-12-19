@@ -542,6 +542,55 @@ fn warnings_kept_on_stderr_leave_the_json_output_bare() {
 }
 
 #[test]
+fn a_command_exits_with_its_outputs_status_once_it_is_printed() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+    for format in ["human", "json", "table", "markdown"] {
+        for status in [0, 3, 7] {
+            let status_arg = status.to_string();
+            let out = output(
+                &fx,
+                &["acme", "gauge", "--status", &status_arg, "--format", format],
+            );
+            assert_eq!(out.status.code(), Some(status), "{format}: {out:?}");
+            let printed = String::from_utf8(out.stdout).unwrap();
+            assert!(printed.contains(&status_arg), "{format}: {printed}");
+            if format == "json" {
+                let printed: Value = serde_json::from_str(&printed).unwrap();
+                assert_eq!(printed, json!({ "status": status }));
+            }
+            assert!(
+                !String::from_utf8(out.stderr).unwrap().contains("error"),
+                "{format}: the status is the exit status alone"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_command_asking_for_the_command_reference_receives_it() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+    let printed = fx.run_json(&["acme", "catalog", "--format", "json"]);
+    let commands = printed["commands"].as_array().expect("adapter.commands");
+    let command_of = |operation: &str| {
+        commands
+            .iter()
+            .find(|entry| entry["operation"] == operation)
+            .unwrap_or_else(|| panic!("{operation} in {commands:?}"))["command"]
+            .clone()
+    };
+    // The fixture's own operations, beside the commands that run them.
+    assert_eq!(command_of("acme.catalog"), json!("acme catalog"));
+    assert_eq!(command_of("acme.gauge"), json!("acme gauge"));
+    assert_eq!(command_of("acme.meter-read"), json!("acme-meter"));
+    assert_eq!(command_of("acme.hidden"), Value::Null);
+    // And the built-ins'.
+    assert_eq!(command_of("task.create"), json!("task create"));
+    assert_eq!(command_of("doc.list"), Value::Null);
+}
+
+#[test]
 fn a_value_flag_prints_the_value_alone_in_every_format() {
     let fx = Fixture::new();
     trust(&fx, "acme", Scenario::new("acme"));

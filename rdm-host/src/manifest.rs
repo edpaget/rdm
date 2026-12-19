@@ -457,6 +457,18 @@ pub struct CommandHint {
     /// warnings, for commands whose JSON scripts read as a fixed shape.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub warnings_on_stderr: bool,
+    /// An integer output property: once the output is printed, in any
+    /// format, the command exits with its value when it is nonzero (`verify
+    /// run`, whose status is its command's). Never set together with
+    /// `fails_when`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exits_with: Option<String>,
+    /// Whether the adapter puts its command reference in the call context
+    /// (entry `adapter.commands`): every operation registered with its full
+    /// host, in registration order, each with the command that runs it in
+    /// this adapter, or `null` for none, as `[{operation, command}]`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub command_reference: bool,
 }
 
 impl CommandHint {
@@ -508,6 +520,22 @@ impl CommandHint {
     #[must_use]
     pub fn warnings_on_stderr(mut self) -> CommandHint {
         self.warnings_on_stderr = true;
+        self
+    }
+
+    /// The hint with the command exiting with integer output property
+    /// `property`'s value when it is nonzero.
+    #[must_use]
+    pub fn exits_with(mut self, property: impl Into<String>) -> CommandHint {
+        self.exits_with = Some(property.into());
+        self
+    }
+
+    /// The hint with the adapter's command reference in the call context
+    /// ([`command_reference`](Self::command_reference)).
+    #[must_use]
+    pub fn with_command_reference(mut self) -> CommandHint {
+        self.command_reference = true;
         self
     }
 }
@@ -630,12 +658,22 @@ pub enum ManifestError {
     },
     /// An adapter hint names a property the output schema does not declare
     /// (a numbered or value adapter flag's printed property, or a command's
-    /// `fails_when`).
+    /// `fails_when` or `exits_with`).
     InvalidOutputHint {
         /// The operation.
         op: String,
         /// The property hinted.
         property: String,
+    },
+    /// A `command` hint sets two members that cannot both apply
+    /// (`fails_when` and `exits_with`, which each decide the exit status).
+    ExclusiveHints {
+        /// The operation.
+        op: String,
+        /// The first member set.
+        first: String,
+        /// The second member set.
+        second: String,
     },
     /// A subscription names no kind.
     EmptySubscription {
@@ -673,6 +711,10 @@ impl fmt::Display for ManifestError {
                 f,
                 "operation `{op}` hints output property `{property}`, which its output schema \
                  does not declare under `properties`"
+            ),
+            ManifestError::ExclusiveHints { op, first, second } => write!(
+                f,
+                "operation `{op}`'s command hint sets both `{first}` and `{second}`; set one"
             ),
             ManifestError::EmptySubscription { event } => write!(
                 f,
@@ -741,8 +783,9 @@ impl Manifest {
     /// hinted property is a top-level property of its operation's input
     /// schema (a conflict's, requires' or required-unless' may instead be
     /// one of its adapter flags, or `no-edit` beside an editor body, and a
-    /// numbered or value adapter flag's or the command's `fails_when` is a top-level
-    /// property of its output schema), and every subscription names a kind
+    /// numbered or value adapter flag's or the command's `fails_when` or
+    /// `exits_with` is a top-level property of its output schema, and no
+    /// command sets both of those), and every subscription names a kind
     /// and an event no other subscription names.
     ///
     /// Schemas are not compiled here; see [`OperationSpec::compile`].
@@ -828,11 +871,21 @@ impl Manifest {
                     }
                     _ => None,
                 });
-            let fails_when = hints
+            if let Some(command) = &hints.command
+                && command.fails_when.is_some()
+                && command.exits_with.is_some()
+            {
+                return Err(ManifestError::ExclusiveHints {
+                    op: op.name.clone(),
+                    first: "fails_when".to_string(),
+                    second: "exits_with".to_string(),
+                });
+            }
+            let statuses = hints
                 .command
                 .iter()
-                .filter_map(|command| command.fails_when.as_ref());
-            for property in numbered.chain(fails_when) {
+                .flat_map(|command| command.fails_when.iter().chain(command.exits_with.iter()));
+            for property in numbered.chain(statuses) {
                 if !outputs.contains(property.as_str()) {
                     return Err(ManifestError::InvalidOutputHint {
                         op: op.name.clone(),

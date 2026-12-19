@@ -517,6 +517,20 @@ fn a_command_hints_failure_status_and_plan_repo_freedom_reach_the_shape() {
     )
     .unwrap();
     assert!(local.local, "local reaches the shape");
+    assert_eq!(
+        (plain.exits_with.clone(), plain.command_reference),
+        (None, false)
+    );
+    let status = shape(
+        CommandHint::default()
+            .exits_with("status")
+            .with_command_reference(),
+    );
+    assert_eq!(status.exits_with.as_deref(), Some("status"));
+    assert!(
+        status.command_reference,
+        "command_reference reaches the shape"
+    );
 }
 
 #[test]

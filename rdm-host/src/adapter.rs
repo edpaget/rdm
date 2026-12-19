@@ -73,8 +73,11 @@
 //!   property: when the output has it `true`, the command prints the output
 //!   and then fails. Its `without_plan_repo` lets the command run with no
 //!   plan repo, and its `warnings_on_stderr` keeps the command's warnings
-//!   out of a structured output format, on stderr. The `local` hint marks
-//!   an operation that acts on the adapter's own machine
+//!   out of a structured output format, on stderr. Its `exits_with` names
+//!   an integer output property whose nonzero value is the command's exit
+//!   status once the output is printed, and its `command_reference` asks
+//!   the adapter for its command reference in the call context. The
+//!   `local` hint marks an operation that acts on the adapter's own machine
 //!   ([`CommandShape::local`]).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,6 +96,13 @@ pub const BODY_FLAG: &str = "body";
 /// The switch an editor body ([`BodyInput::Editor`],
 /// [`BodyInput::FlagOrEditor`]) adds, suppressing the editor.
 pub const NO_EDIT_FLAG: &str = "no-edit";
+
+/// The call-context entry an adapter sets for a command whose `command`
+/// hint asks for its command reference
+/// ([`CommandHint::command_reference`](crate::CommandHint::command_reference)):
+/// `[{"operation", "command"}]`, `command` `null` for an operation no
+/// command runs.
+pub const COMMANDS_CONTEXT: &str = "adapter.commands";
 
 /// An operation as an adapter-neutral command: `<group> <verb>` and its
 /// parameters, built by [`CommandShape::new`].
@@ -186,6 +196,12 @@ pub struct CommandShape {
     /// Whether the operation acts on the adapter's own machine
     /// ([`AdapterHints::local`](crate::AdapterHints::local)).
     pub local: bool,
+    /// The integer output property whose nonzero value is the command's
+    /// exit status, once its output is printed.
+    pub exits_with: Option<String>,
+    /// Whether the adapter puts its command reference in the call context
+    /// ([`CommandHint::command_reference`](crate::CommandHint::command_reference)).
+    pub command_reference: bool,
 }
 
 /// One side of a pair of parameters: a conflict
@@ -955,6 +971,8 @@ impl CommandShape {
             without_plan_repo: command.without_plan_repo,
             warnings_on_stderr: command.warnings_on_stderr,
             local: hints.local,
+            exits_with: command.exits_with,
+            command_reference: command.command_reference,
             summary: spec.summary.clone(),
             params,
             body_input,

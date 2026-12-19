@@ -56,7 +56,10 @@ pub(crate) struct Invocation {
 /// an `rdm.toml`, it is called over the root's files read-only, and a write
 /// fails the command, as nothing can be written there. One whose hint names a
 /// `fails_when` output property exits with status 1, once everything is
-/// printed, when its output has that property `true`.
+/// printed, when its output has that property `true`; one whose hint names
+/// an `exits_with` property exits, once everything is printed, with that
+/// property's value when it is nonzero. One whose hint asks for the command
+/// reference is called with it as call-context entry `adapter.commands`.
 pub(crate) fn run(
     host: &mut ExtensionHost<'_>,
     op: &GeneratedOp,
@@ -122,6 +125,21 @@ pub(crate) fn run(
                 .map_err(|err| anyhow!("--{}: {err}", flag.flag))?;
         }
     }
+    if op.shape.command_reference {
+        // Every operation of the full host — trusted executables' too — with
+        // the command that runs it here.
+        let reference = crate::command_reference::command_reference(
+            &crate::extensions::host(global),
+            &<crate::Cli as clap::CommandFactory>::command(),
+        );
+        context = context
+            .with_entry(
+                rdm_host::adapter::COMMANDS_CONTEXT,
+                serde_json::to_value(reference)
+                    .context("failed to encode the command reference")?,
+            )
+            .map_err(|err| anyhow!("{err}"))?;
+    }
     // A command that runs without a plan repo runs over the root's own store
     // when one opens (a git checkout), with no workspace when the root holds
     // no `rdm.toml`; else over the root's files, read-only.
@@ -172,15 +190,27 @@ pub(crate) fn run(
         super::maybe_print_uncommitted_hint(&super::make_store(&repo.root)?);
     }
     super::op::report(&outcome, staged);
-    if let Some(property) = &op.shape.fails_when
-        && outcome.output.get(property) == Some(&Value::Bool(true))
-    {
+    let status = match (&op.shape.fails_when, &op.shape.exits_with) {
+        (Some(property), _) if outcome.output.get(property) == Some(&Value::Bool(true)) => 1,
+        (_, Some(property)) => exit_status(outcome.output.get(property)),
+        _ => 0,
+    };
+    if status != 0 {
         std::io::stdout()
             .flush()
             .context("failed to flush the output")?;
-        std::process::exit(1);
+        std::process::exit(status);
     }
     Ok(())
+}
+
+/// The exit status an `exits_with` output property's `value` gives: the
+/// integer itself, 0 when it is absent or not an integer, and 1 for one no
+/// exit status can carry.
+fn exit_status(value: Option<&Value>) -> i32 {
+    value
+        .and_then(Value::as_i64)
+        .map_or(0, |status| i32::try_from(status).unwrap_or(1))
 }
 
 /// The files at a root whose store does not open (no git checkout), as a

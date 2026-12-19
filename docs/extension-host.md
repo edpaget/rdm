@@ -214,10 +214,15 @@ renders it, with whatever it knows about how to satisfy one.
     `group_about` (the parent group's help line), `fails_when` (a boolean
     output property: when the output has it `true`, the command prints the
     output and then exits 1), `without_plan_repo` (the command runs with
-    or without a plan repo) and `warnings_on_stderr` (under `--format
+    or without a plan repo), `warnings_on_stderr` (under `--format
     json` the command prints its output alone, never wrapped with its
     warnings, which go on stderr as in every other format — for commands
-    whose JSON scripts read as a fixed shape). A one-word `path` that
+    whose JSON scripts read as a fixed shape), `exits_with` (an integer
+    output property: once the output is printed, in any format, the
+    command exits with its value when it is nonzero; never set beside
+    `fails_when`, `exclusive-hints` otherwise) and `command_reference`
+    (the adapter puts its command reference in the call context, as
+    `adapter.commands`: see [The call context](#the-call-context)). A one-word `path` that
     names a group is that group's own command (see
     [The generated CLI](#the-generated-cli)).
 
@@ -225,7 +230,7 @@ renders it, with whatever it knows about how to satisfy one.
   schema — a `conflicts`, `requires`, `required_unless` or
   `requires_one_of` entry's may instead be one of the operation's adapter
   flags (or an editor body's `no-edit`), and a `numbered` or `value`
-  flag's and `fails_when` must be one of the output schema
+  flag's, `fails_when` and `exits_with` must be one of the output schema
   (`invalid-output-hint` otherwise). Every hint but `positional`, `env` and
   `body` arrived in host API `0.1.7`; an extension using one should require
   `^0.1.7`. `rdm` reads them to shape an operation as a command: see
@@ -650,6 +655,15 @@ the context's actor (`ReviewedGate::from_context`). `task.update` and
 without status `reviewed`, or has no actor, then reach the gate through the
 `gate.check` operation, which reads the same context, and stamp its
 decision.
+
+An adapter writes `adapter.commands` (`rdm_host::adapter::COMMANDS_CONTEXT`;
+its namespace names its writer, since any operation may ask for it) for a
+command whose `command` hint sets `command_reference`: every operation
+registered with the adapter's full host, trusted executables' included, in
+registration order, each beside the command that runs it there, as
+`[{"operation", "command"}]` — `command` the words after `rdm` (`"task
+create"`, `"list"`), or `null` for an operation no command runs. An adapter
+that does not set it leaves the operation to judge what to do without it.
 
 ## Re-entry is refused
 
@@ -1447,7 +1461,9 @@ fails the command (exit 1, `no plan repo at <root>: nothing was written`).
 rdm or the operation refuses it, and 2 for a command-line error. A command
 whose `command` hint names a `fails_when` output property prints its
 output in the requested format as usual and then exits 1 when the output
-has that property `true`.
+has that property `true`; one whose hint names an `exits_with` property
+prints its output as usual and then exits with that property's value when
+it is nonzero (1 for a value no exit status can carry).
 
 **Output.** `--format json` prints the operation's output, as `rdm op call`
 does, in the same `{"output", "warnings"}` envelope when the operation

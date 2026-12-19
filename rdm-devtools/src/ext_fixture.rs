@@ -91,6 +91,11 @@
 //!   command that runs with or without a plan repo (`without_plan_repo`);
 //! - `<n>.wander {to?}` returns its input, an operation that acts on the
 //!   adapter's machine (`local`);
+//! - `<n>.gauge {status}` returns its input, and its command exits with
+//!   `status` when it is nonzero (`exits_with`);
+//! - `<n>.catalog {}` returns `{commands}`, the call context's
+//!   `adapter.commands` entry (`null` when unset), which its command asks
+//!   the adapter for (`with_command_reference`);
 //! - each name in the scenario's `echo_as` is one more operation that
 //!   behaves as `<n>.echo`, whatever its group — a `help` verb, or a
 //!   built-in's operation name.
@@ -1036,6 +1041,34 @@ impl Extension for ScenarioExtension {
                         json!({ "type": "object" }),
                     )
                 },
+                OperationSpec {
+                    hints: AdapterHints::default()
+                        .command(CommandHint::default().exits_with("status")),
+                    ..self.op(
+                        "gauge",
+                        false,
+                        json!({
+                            "type": "object",
+                            "required": ["status"],
+                            "additionalProperties": false,
+                            "properties": { "status": { "type": "integer" } }
+                        }),
+                        json!({
+                            "type": "object",
+                            "properties": { "status": { "type": "integer" } }
+                        }),
+                    )
+                },
+                OperationSpec {
+                    hints: AdapterHints::default()
+                        .command(CommandHint::default().with_command_reference()),
+                    ..self.op(
+                        "catalog",
+                        false,
+                        json!({ "type": "object", "additionalProperties": false }),
+                        json!({ "type": "object", "properties": { "commands": {} } }),
+                    )
+                },
             ]
             .into_iter()
             .chain(echoes)
@@ -1115,7 +1148,14 @@ impl Extension for ScenarioExtension {
             "bad-output" => Ok(json!("not an object")),
             "note" => Ok(json!({ "id": input["id"], "text": input["text"] })),
             "amend" | "greet" | "hello" | "card" | "renumber" | "pick" | "fold" | "meter-read"
-            | "meter-report" | "pick-value" | "wander" => Ok(input),
+            | "meter-report" | "pick-value" | "wander" | "gauge" => Ok(input),
+            "catalog" => Ok(json!({
+                "commands": host
+                    .context()
+                    .get("adapter.commands")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            })),
             "touch" => {
                 host.write_path(&RelPath::new("notes/touch.txt")?, "touched\n".to_string())?;
                 Ok(json!({}))

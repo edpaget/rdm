@@ -70,7 +70,9 @@ operation's `hints` in the manifest: `body_input` (`flag`, `piped`,
 `hyphen_values`), `conflicts`, `requires`, `required_unless`,
 `requires_one_of`, `adapter_flags` (with the `value` action), `local`
 and `command` (with its `fails_when`,
-`without_plan_repo` and `warnings_on_stderr`; a one-word `path` that names
+`without_plan_repo`, `warnings_on_stderr`, `exits_with` and
+`command_reference`, which asks the adapter for call-context entry
+`adapter.commands`; a one-word `path` that names
 a group is the group's own command, and an `env` hint on a property in a
 `conflicts` pair yields to its partner)
 (see [the host's Operations](extension-host.md#operations)). Each is

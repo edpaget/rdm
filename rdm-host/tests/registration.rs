@@ -420,6 +420,34 @@ fn every_interface_hint_must_name_what_it_hints() {
             property: "broken".to_string()
         })
     );
+
+    // So does its `exits_with`, which is never set beside `fails_when`.
+    assert_eq!(
+        spec(AdapterHints::default().command(CommandHint::default().exits_with("body"))).check(),
+        Ok(())
+    );
+    assert_eq!(
+        spec(AdapterHints::default().command(CommandHint::default().exits_with("status"))).check(),
+        Err(ManifestError::InvalidOutputHint {
+            op: "gamma.run".to_string(),
+            property: "status".to_string()
+        })
+    );
+    let err = spec(
+        AdapterHints::default()
+            .command(CommandHint::default().fails_when("body").exits_with("body")),
+    )
+    .check()
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ManifestError::ExclusiveHints {
+            op: "gamma.run".to_string(),
+            first: "fails_when".to_string(),
+            second: "exits_with".to_string()
+        }
+    );
+    assert!(err.to_string().contains("`exits_with`"), "{err}");
 }
 
 #[test]
@@ -504,6 +532,27 @@ fn a_command_hints_stderr_warnings_round_trip() {
     );
     let decoded: CommandHint = serde_json::from_value(json!({ "about": "a" })).unwrap();
     assert!(!decoded.warnings_on_stderr);
+}
+
+#[test]
+fn a_command_hints_exit_status_and_command_reference_round_trip() {
+    let hint = CommandHint::default()
+        .exits_with("status")
+        .with_command_reference();
+    let encoded = serde_json::to_value(&hint).unwrap();
+    assert_eq!(
+        encoded,
+        json!({ "exits_with": "status", "command_reference": true })
+    );
+    assert_eq!(
+        serde_json::from_value::<CommandHint>(encoded).unwrap(),
+        hint
+    );
+    let decoded: CommandHint = serde_json::from_value(json!({ "about": "a" })).unwrap();
+    assert_eq!(
+        (decoded.exits_with, decoded.command_reference),
+        (None, false)
+    );
 }
 
 #[test]

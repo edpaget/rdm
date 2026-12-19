@@ -107,7 +107,15 @@ pub fn run(
             &model_agents,
         )?;
     } else {
-        let reference = command_reference(&extensions::host(global), &Cli::command());
+        let reference = CommandReference {
+            entries: command_reference(&extensions::host(global), &Cli::command())
+                .into_iter()
+                .map(|entry| agent_config::ReferenceEntry {
+                    operation: entry.operation,
+                    command: entry.command,
+                })
+                .collect(),
+        };
         write_instruction(platform, project, principles_file, reference, user, &out)?;
     }
 

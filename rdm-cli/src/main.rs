@@ -6,7 +6,6 @@ use clap::{CommandFactory, FromArgMatches};
 use rdm_store_fs::FsStore;
 
 mod cli;
-#[cfg(feature = "ext-agent-config")]
 mod command_reference;
 mod commands;
 mod extensions;
