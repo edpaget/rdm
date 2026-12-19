@@ -227,8 +227,8 @@ fn describe(cause: &rdm_core::source_select::SourceUnavailable) -> &'static str 
 /// /projects/:project/reviews/:review_id/comments/:comment_id`, before it is
 /// threaded into [`rdm_ext_reviews::ops::UpdateComment`].
 ///
-/// Mirrors `rdm-cli`'s `resolve_applied_commit`
-/// (`rdm-cli/src/commands/mod.rs`): `sha` may be an abbreviated SHA, `HEAD`,
+/// Mirrors `rdm review update --applied-commit`
+/// ([`rdm_ext_reviews::ops::resolve_applied_commit`]): `sha` may be an abbreviated SHA, `HEAD`,
 /// a branch, or a tag, and the **resolved full SHA** is returned, not the
 /// caller's literal input, together with the repository it resolved in.
 ///

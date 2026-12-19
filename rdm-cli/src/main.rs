@@ -12,7 +12,7 @@ mod commands;
 mod extensions;
 mod generated;
 mod paths;
-// `commands::review` and `commands::op` read the source repo, through
+// `commands::link` and `commands::op` read the source repo, through
 // `git`-gated code: without the feature there is no repository to discover.
 #[cfg(feature = "git")]
 mod source_repo;
@@ -334,20 +334,6 @@ fn run() -> Result<()> {
 
         Command::Session { command } => {
             commands::session::run(&root, format, command)?;
-        }
-
-        #[cfg(all(feature = "git", feature = "ext-reviews"))]
-        Command::Review { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::review::run(
-                command,
-                &mut store,
-                &root,
-                &repo_config,
-                &raw_repo_config,
-                &global_config,
-                format,
-            )?;
         }
 
         #[cfg(feature = "ext-roadmaps")]

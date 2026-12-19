@@ -2328,73 +2328,123 @@ mod tests {
         }
     }
 
-    /// What `rdm review <verb>` needs given, before `<flag>`, to parse at
-    /// all: `--on-anchor-failure` an anchor request, which `--anchor-state`
-    /// must not have.
-    #[cfg(all(feature = "git", feature = "ext-reviews"))]
-    fn review_baseline(verb: &str, flag: &str) -> Vec<&'static str> {
-        match (verb, flag) {
-            ("list", _) => vec![],
-            ("update", _) => vec!["r", "--comment", "1"],
-            ("comment", "--on-anchor-failure") => vec!["r", "--line", "1", "--body", "b"],
-            ("comment", _) => vec!["r", "--body", "b"],
-            _ => vec!["r"],
-        }
-    }
-
-    /// The derived interface of `rdm <group> <verb>`, as the generated
-    /// `ours` lists it: a derived flag parsed by a `FromStr` lists no
-    /// values, so where `ours` lists them the derived parser must accept
-    /// each one — after `baseline(verb, flag)`, what the command needs to
-    /// parse at all — and refuse any other, and the fact is then the same.
-    #[cfg(all(feature = "git", feature = "ext-reviews"))]
-    fn derived_interface(
-        group: &str,
-        baseline: fn(&str, &str) -> Vec<&'static str>,
-        root: &Command,
-        verb: &Command,
-        ours: &Command,
-    ) -> Vec<String> {
-        let name = verb.get_name();
-        let mut facts = interface_of(verb);
-        for arg in ours.get_arguments() {
-            let listed: Vec<String> = arg
-                .get_possible_values()
-                .iter()
-                .map(|value| value.get_name().to_string())
-                .collect();
-            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
-                continue;
-            };
-            let flag = format!("--{long}");
-            let parses = |value: &str| {
-                let mut argv = vec!["rdm", group, name];
-                argv.extend(baseline(name, &flag));
-                argv.extend([flag.as_str(), value]);
-                root.clone().try_get_matches_from(argv).is_ok()
-            };
-            let Some(fact) = facts
-                .iter_mut()
-                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
-            else {
-                continue;
-            };
-            if fact.contains(" one of ") {
-                continue;
-            }
-            for value in &listed {
-                assert!(parses(value), "{group} {name} {flag} {value}");
-            }
-            assert!(!parses("not-a-value"), "{group} {name} {flag}");
-            fact.push_str(&format!(" one of {}", listed.join("|")));
-        }
-        facts
-    }
+    /// The interface every `rdm review` command had as a derived command,
+    /// which the generated ones keep: see [`interface_of`]. The derived
+    /// `--anchor-state`, `--on-anchor-failure`, `--status` and `--verdict`
+    /// parsed with a `FromStr` accepting exactly the values listed here.
+    #[cfg(feature = "ext-reviews")]
+    const REVIEW_INTERFACE: &[(&str, &[&str])] = &[
+        ("blocked", &["--project takes 1"]),
+        (
+            "comment",
+            &[
+                "#1 required takes 1",
+                "--anchor-state takes 1 one of whole-document|quote-not-found|ambiguous|occurrence-out-of-range|outside-hunk|path-missing|path-not-a-file|path-not-linkable|head-not-in-source|start-fallback|line-out-of-range",
+                "--body takes 1 hyphen-values",
+                "--doc takes 1",
+                "--document takes 1",
+                "--intended-path takes 1",
+                "--line takes 1",
+                "--near-line takes 1",
+                "--no-edit",
+                "--occurrence takes 1",
+                "--on-anchor-failure takes 1 one of refuse|whole-document",
+                "--path takes 1",
+                "--project takes 1",
+                "--quote takes 1 hyphen-values",
+                "--anchor-state × --line",
+                "--anchor-state × --on-anchor-failure",
+                "--anchor-state × --quote",
+                "--document × --intended-path",
+                "--document × --line",
+                "--document × --on-anchor-failure",
+                "--document × --path",
+                "--document × --quote",
+                "--intended-path × --line",
+                "--intended-path × --quote",
+                "--line × --quote",
+                "--near-line × --occurrence",
+            ],
+        ),
+        (
+            "delete",
+            &["#1 required takes 1", "--force", "--project takes 1"],
+        ),
+        (
+            "list",
+            &[
+                "--author takes 1",
+                "--mine",
+                "--on takes 1",
+                "--open-comments",
+                "--project takes 1",
+                "--state takes 1 one of draft|submitted|addressed|dismissed",
+                "--verdict takes 1 one of approve|request-changes|comment",
+                "--author × --mine",
+            ],
+        ),
+        ("pending", &["--project takes 1"]),
+        ("requests", &["--project takes 1"]),
+        ("restamp", &["--project takes 1"]),
+        (
+            "show",
+            &["#1 required takes 1", "--no-body", "--project takes 1"],
+        ),
+        (
+            "source",
+            &[
+                "--base takes 1",
+                "--expected-branch takes 1",
+                "--expected-head takes 1",
+                "--no-code",
+                "--on required takes 1",
+                "--project takes 1",
+                "--source takes 1",
+            ],
+        ),
+        (
+            "start",
+            &[
+                "--author takes 1",
+                "--base takes 1",
+                "--body takes 1 hyphen-values",
+                "--follows takes 1",
+                "--implements takes 1",
+                "--no-edit",
+                "--on required takes 1",
+                "--project takes 1",
+                "--base × --follows",
+            ],
+        ),
+        (
+            "submit",
+            &[
+                "#1 required takes 1",
+                "--body takes 1 hyphen-values",
+                "--no-edit",
+                "--project takes 1",
+                "--verdict required takes 1 one of approve|request-changes|comment",
+            ],
+        ),
+        (
+            "update",
+            &[
+                "#1 required takes 1",
+                "--applied-commit takes 1",
+                "--comment takes 1",
+                "--no-edit",
+                "--project takes 1",
+                "--reply takes 1 hyphen-values",
+                "--state takes 1 one of addressed|dismissed",
+                "--status takes 1 one of open|addressed|wont-fix",
+            ],
+        ),
+    ];
 
     /// What `interface_of` cannot see of the review commands: which
     /// arguments require another, or one of several, and that a value
     /// starting with `-` is one value.
-    #[cfg(all(feature = "git", feature = "ext-reviews"))]
+    #[cfg(feature = "ext-reviews")]
     const REVIEW_PROBES: &[&[&str]] = &[
         &[
             "review",
@@ -2447,31 +2497,50 @@ mod tests {
         &["review", "update", "r", "--reply", "x"],
     ];
 
-    #[cfg(all(feature = "git", feature = "ext-reviews"))]
+    #[cfg(feature = "ext-reviews")]
     #[test]
-    fn every_review_command_keeps_its_derived_interface() {
-        let mut derived = Cli::command();
-        derived.build();
-        let derived_group = derived.find_subcommand("review").unwrap();
-        let generated = generated_group("review");
-        let expected: Vec<(String, Vec<String>)> = derived_group
-            .get_subcommands()
-            .filter(|verb| verb.get_name() != "help")
-            .map(|verb| {
-                let ours = generated
-                    .find_subcommand(verb.get_name())
-                    .unwrap_or_else(|| panic!("review {}", verb.get_name()));
-                (
-                    verb.get_name().to_string(),
-                    derived_interface("review", review_baseline, &derived, verb, ours),
-                )
-            })
+    fn every_review_command_keeps_its_interface() {
+        use clap::error::ErrorKind::MissingRequiredArgument;
+        let pinned: Vec<(&str, Vec<&str>)> = REVIEW_INTERFACE
+            .iter()
+            .map(|(verb, facts)| (*verb, facts.to_vec()))
             .collect();
-        assert_interface("review", &generated, &expected);
+        assert_interface("review", &generated_group("review"), &pinned);
+        // What the derived commands made of the probes.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
         assert_eq!(
             probe(&surface.augment(Cli::command()), REVIEW_PROBES),
-            probe(&Cli::command(), REVIEW_PROBES)
+            [
+                Err(MissingRequiredArgument),
+                given(&[
+                    ("#1", 1),
+                    ("--body", 1),
+                    ("--line", 1),
+                    ("--on-anchor-failure", 1)
+                ]),
+                given(&[
+                    ("#1", 1),
+                    ("--body", 1),
+                    ("--on-anchor-failure", 1),
+                    ("--quote", 1)
+                ]),
+                Err(MissingRequiredArgument),
+                Err(MissingRequiredArgument),
+                Err(MissingRequiredArgument),
+                given(&[("#1", 1), ("--body", 1), ("--quote", 1)]),
+                given(&[("--body", 1), ("--on", 1)]),
+                given(&[("#1", 1), ("--body", 1), ("--verdict", 1)]),
+                given(&[("#1", 1), ("--comment", 1), ("--reply", 1)]),
+                Err(MissingRequiredArgument),
+                Err(MissingRequiredArgument),
+                Err(MissingRequiredArgument),
+            ]
         );
     }
 

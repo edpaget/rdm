@@ -602,7 +602,7 @@ None can ever write `reviewed`:
 
 | Site | Status written | Why |
 |---|---|---|
-| `rdm-cli/src/commands/review.rs` ×2 | `NeedsReview` | the `rdm review restamp` path; gating it would be inert and would put the `cli_loops::worktree_review` test at risk |
+| `rdm-ext-roadmaps`' `phase.stamp-review` | `NeedsReview` | the phase half of `rdm review restamp`, reached through the host; gating it would be inert and would put the `cli_loops::worktree_review` test at risk |
 | `rdm-ext-tasks/src/ops.rs` ×3 (was `rdm-core/src/ops/task.rs`) | `Done` / `WontFix` / `None` | `consolidate_task_into_roadmap` and `merge_tasks`, internal to the tasks extension |
 | `rdm-ext-tasks`' `task.stamp-review` | `NeedsReview` | the task half of `rdm review restamp`, reached through the host |
 

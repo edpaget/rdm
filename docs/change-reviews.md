@@ -884,7 +884,7 @@ checkout to read, asking the cwd which worktree it is, and formatting output.
 | which repository to read, as a pure decision (`select_source`) + locator identity | `rdm-core/src/source_select.rs` |
 | the environmental half of discovery: cwd, checkout lookup, `is_dir`, `origin` remote, plan-repo identity | `rdm-cli/src/source_repo.rs` |
 | the whole read-path degrade ladder and its note strings (`resolve_change_review`) | `rdm-core/src/change.rs` |
-| CLI wiring: discovery + core calls + formatting | `rdm-cli/src/commands/review.rs` |
+| the review operations and their views (the generated `rdm review` commands) | `rdm-ext-reviews/src/extension.rs`, `rdm-ext-reviews/src/display.rs` |
 | the server's discovery: **configured-local only**, structurally cwd-blind | `rdm-server/src/source_repo.rs` |
 | the REST + HTML read surfaces, both routed through `resolve_change_review` | `rdm-server/src/handlers/reviews.rs`, `rdm-server/src/review_views.rs` |
 

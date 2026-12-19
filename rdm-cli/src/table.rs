@@ -1,11 +1,5 @@
-#[cfg(any(
-    feature = "ext-roadmaps",
-    feature = "ext-runs",
-    all(feature = "git", feature = "ext-reviews")
-))]
+#[cfg(any(feature = "ext-roadmaps", feature = "ext-runs"))]
 use rdm_core::document::Document;
-#[cfg(all(feature = "git", feature = "ext-reviews"))]
-use rdm_ext_reviews::model::Review;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_ext_roadmaps::display::RoadmapWithPhases;
 #[cfg(feature = "ext-runs")]
@@ -92,36 +86,6 @@ pub fn format_run_table(runs: &[(String, Document<Run>)]) -> String {
     )
 }
 
-#[cfg(all(feature = "git", feature = "ext-reviews"))]
-pub fn format_review_table(reviews: &[(String, Document<Review>)]) -> String {
-    if reviews.is_empty() {
-        return "No reviews found.\n".to_string();
-    }
-    let rows = reviews
-        .iter()
-        .map(|(id, doc)| {
-            let fm = &doc.frontmatter;
-            let open = fm
-                .comments
-                .iter()
-                .filter(|c| !c.status.is_terminal())
-                .count();
-            [
-                id.clone(),
-                fm.target.label(),
-                fm.state.to_string(),
-                fm.verdict.map(|v| v.to_string()).unwrap_or_default(),
-                fm.author.clone(),
-                format!("{open}/{} open", fm.comments.len()),
-            ]
-        })
-        .collect();
-    build_table(
-        ["Id", "Target", "State", "Verdict", "Author", "Comments"],
-        rows,
-    )
-}
-
 #[cfg(feature = "ext-search")]
 pub fn format_search_table(results: &[SearchResult]) -> String {
     if results.is_empty() {
@@ -170,8 +134,7 @@ fn join_tags(tags: Option<&[String]>) -> String {
 #[cfg(any(
     feature = "ext-roadmaps",
     feature = "ext-search",
-    feature = "ext-worktrees",
-    all(feature = "git", feature = "ext-reviews")
+    feature = "ext-worktrees"
 ))]
 pub fn build_table<const N: usize>(headers: [&str; N], rows: Vec<[String; N]>) -> String {
     build_table_dyn(headers.to_vec(), rows.into_iter().map(Vec::from).collect())
@@ -198,12 +161,6 @@ pub fn build_table_dyn(headers: Vec<&str>, rows: Vec<Vec<String>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
-    use rdm_core::item_ref::ItemRef;
-    use rdm_core::model::ReviewTarget;
-    use rdm_ext_reviews::model::{
-        Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
-    };
 
     fn roadmap_entry(slug: &str, tags: Option<Vec<String>>) -> RoadmapWithPhases {
         use rdm_ext_roadmaps::model::Roadmap;
@@ -236,81 +193,5 @@ mod tests {
         let out = format_roadmap_table(&mixed);
         assert!(out.contains("Tags"), "missing Tags column in:\n{out}");
         assert!(out.contains("bug, ui"), "missing joined tags in:\n{out}");
-    }
-
-    fn review_doc() -> (String, Document<Review>) {
-        let doc = Document {
-            frontmatter: Review {
-                id: "rev-1".to_string(),
-                author: "ed".to_string(),
-                target: ReviewTarget::Item(ItemRef::Task {
-                    slug: "fix-login".to_string(),
-                }),
-                state: ReviewState::Submitted,
-                verdict: Some(Verdict::RequestChanges),
-                created: chrono::Utc.with_ymd_and_hms(2026, 7, 2, 12, 0, 0).unwrap(),
-                submitted: None,
-                created_commit: None,
-                comments: vec![
-                    ReviewComment {
-                        anchor_state: None,
-                        intended_path: None,
-                        document: None,
-                        id: 1,
-                        doc: None,
-                        status: ReviewCommentStatus::Open,
-                        applied_commit: None,
-                        applied_commit_repo: None,
-                        anchor: None,
-                        body: "Tighten this.".to_string(),
-                        reply: None,
-                    },
-                    ReviewComment {
-                        anchor_state: None,
-                        intended_path: None,
-                        document: None,
-                        id: 2,
-                        doc: None,
-                        status: ReviewCommentStatus::Addressed,
-                        applied_commit: None,
-                        applied_commit_repo: None,
-                        anchor: None,
-                        body: "Handled.".to_string(),
-                        reply: None,
-                    },
-                ],
-                implements: None,
-                change_branch: None,
-                follows: None,
-            },
-            body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
-        };
-        ("rev-1".to_string(), doc)
-    }
-
-    #[test]
-    fn review_table_renders_headers_and_row_fields() {
-        let out = format_review_table(&[review_doc()]);
-        for header in ["Id", "Target", "State", "Verdict", "Author", "Comments"] {
-            assert!(out.contains(header), "missing header {header:?} in:\n{out}");
-        }
-        assert!(out.contains("rev-1"), "missing id in:\n{out}");
-        assert!(out.contains("task/fix-login"), "missing target in:\n{out}");
-        assert!(out.contains("submitted"), "missing state in:\n{out}");
-        assert!(
-            out.contains("request-changes"),
-            "missing verdict in:\n{out}"
-        );
-        assert!(out.contains("ed"), "missing author in:\n{out}");
-        assert!(
-            out.contains("1/2 open"),
-            "missing open/total comment count in:\n{out}"
-        );
-    }
-
-    #[test]
-    fn review_table_empty_prints_placeholder() {
-        assert_eq!(format_review_table(&[]), "No reviews found.\n");
     }
 }

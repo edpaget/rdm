@@ -58,8 +58,6 @@ pub mod remote;
 pub(crate) mod report_json;
 #[cfg(feature = "git")]
 pub mod resolve;
-#[cfg(all(feature = "git", feature = "ext-reviews"))]
-pub mod review;
 #[cfg(feature = "git")]
 pub mod status;
 /// `rdm verify resolve` / `rdm verify run` — the CLI surface over the
@@ -239,32 +237,12 @@ pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> 
     Ok(())
 }
 
-/// The source binding `args` asks for.
-#[cfg(all(feature = "git", feature = "ext-reviews"))]
-pub(crate) fn source_binding(
-    args: &crate::cli::ReviewSourceArgs,
-) -> rdm_core::ops::status_write::SourceBinding {
-    rdm_core::ops::status_write::SourceBinding {
-        path: args.source.clone(),
-        base: args.base.clone(),
-        expected_head: args.expected_head.clone(),
-        expected_branch: args.expected_branch.clone(),
-        no_code: args.no_code,
-    }
-}
-
 /// `store` joined to `host`: how a command hands a function both the store
 /// it writes and the host it reads plan items through — every task read
 /// goes through the host's `task.*` operations, whoever serves them (see
 /// `rdm_extkit::items::Hosted`). `host` is this build's
 /// ([`crate::extensions::host`]).
-#[cfg(any(
-    feature = "ext-plans",
-    feature = "ext-roadmaps",
-    feature = "ext-runs",
-    feature = "ext-search",
-    all(feature = "git", feature = "ext-reviews")
-))]
+#[cfg(any(feature = "ext-roadmaps", feature = "ext-runs", feature = "ext-search"))]
 pub(crate) fn hosted<'a, S: rdm_core::store::VersionedStore>(
     store: &'a mut S,
     host: &'a mut rdm_host::ExtensionHost<'static>,
@@ -430,118 +408,3 @@ mod resolve_terminal_body_tests {
         assert_eq!(result, None);
     }
 }
-
-/// Resolves and validates a `--applied-commit <sha>` value for `review
-/// update --comment <n>`, before it is threaded into
-/// [`rdm_ext_reviews::ops::UpdateComment`].
-///
-/// Unlike `--start-commit` (which requires a full 40-hex SHA already
-/// resolved by the caller), `sha` may be an abbreviated SHA, `HEAD`, a
-/// branch, or a tag — [`rdm_core::source::SourceRepo::rev_parse`] resolves
-/// it, and the **resolved full SHA** is returned, not the operator's literal
-/// input. This is a deliberate departure from `--start-commit`'s stricter
-/// contract: `applied_commit` is provenance documentation resolved fresh at
-/// write time, not a stored identity used for range comparisons, so letting
-/// git do the expansion is strictly safer than requiring pre-expansion by
-/// hand (the concrete bug this exists to close was exactly that: a
-/// hand-expanded short SHA, typed wrong).
-///
-/// Two repositories are candidates, tried in order: the one the review's
-/// target kind implies first — the project's configured **source repo** (via
-/// [`crate::source_repo::discover_source_repo`], the same discovery
-/// `review show`/`review source` already use) for
-/// [`rdm_core::model::ReviewTarget::Change`], the **plan repo** rooted at
-/// `root` for every other kind (`roadmap`, `phase`, `task`, `plan`) — then
-/// the other one. A fix does not always land in the repository the review
-/// targets: a code-review finding about an acceptance criterion is fixed by a
-/// plan-repo commit, and a plan-review finding is often fixed by a source
-/// commit. The repository the commit resolved in is returned with it, so the
-/// comment records where its fix lives. A SHA present in both resolves in the
-/// first.
-///
-/// A candidate that cannot be discovered, or is not a git checkout, is not
-/// fatal on its own: the other one is still tried, so a plan review in a
-/// project with no source repo still accepts a plan-repo SHA.
-///
-/// Only a commit-shaped `sha` (a hex SHA or SHA prefix) is looked for in the
-/// second repository. A name such as `HEAD` or a branch means a different
-/// commit in each repository, so it resolves in the first repository or is
-/// refused — including when that repository is unavailable, where falling
-/// through would record the other repository's unrelated `HEAD` as the fix.
-///
-/// This is a hard refusal, not a best-effort default: `--applied-commit` is
-/// an explicit instruction recording provenance (and, for a source commit,
-/// minting a public `rdm:src@<sha>` link), so a SHA that cannot be verified
-/// in either repository is refused rather than accepted silently or degraded
-/// with a warning.
-///
-/// The refusal names every place looked, first one first, and tells the
-/// causes apart rather than collapsing them into "does not resolve":
-/// [`rdm_git::discover_git_dir`] checks a candidate is actually a git
-/// checkout *before* `rev_parse` ever runs, since
-/// [`SourceRepo::rev_parse`](rdm_core::source::SourceRepo::rev_parse) maps
-/// every non-zero git exit — including "not a git repository" and an
-/// ambiguous abbreviated SHA — to the same `Ok(None)`, and reporting that as
-/// "no such commit" would send an operator with a correct SHA to go recheck
-/// it instead of fixing the repository.
-///
-/// # Errors
-///
-/// Returns an error when `sha` resolves in no repository looked in. The
-/// message names each one by role and path and says what happened there: the
-/// SHA did not resolve (with a hint that an abbreviated SHA may be
-/// ambiguous), the path is not a git checkout, or — when a repository could
-/// not be discovered at all — that discovery failure's own actionable text.
-#[cfg(all(feature = "git", feature = "ext-reviews"))]
-pub fn resolve_applied_commit(
-    store: &AppStore,
-    project: &str,
-    root: &Path,
-    target: &rdm_core::model::ReviewTarget,
-    sha: &str,
-) -> Result<(String, rdm_ext_reviews::model::CommitRepo)> {
-    use rdm_core::source::SourceRepo;
-    use rdm_ext_reviews::ops::AppliedCommitCandidate;
-
-    let plan_repo = rdm_git::GitSourceRepo::new(root);
-    let plan_resolve =
-        |rev: &str| -> rdm_core::error::Result<Option<String>> { Ok(plan_repo.rev_parse(rev)?) };
-    let plan = if rdm_git::discover_git_dir(root).is_ok() {
-        AppliedCommitCandidate::Checkout {
-            path: root.display().to_string(),
-            resolve: &plan_resolve,
-        }
-    } else {
-        AppliedCommitCandidate::NotAGitCheckout(root.display().to_string())
-    };
-    let source_repo = crate::source_repo::discover_source_repo(store, project);
-    let source_resolve = |rev: &str| -> rdm_core::error::Result<Option<String>> {
-        match &source_repo {
-            Ok(repo) => Ok(repo.rev_parse(rev)?),
-            Err(_) => Ok(None),
-        }
-    };
-    let source = match &source_repo {
-        Ok(repo) if rdm_git::discover_git_dir(repo.root()).is_ok() => {
-            AppliedCommitCandidate::Checkout {
-                path: repo.root().display().to_string(),
-                resolve: &source_resolve,
-            }
-        }
-        Ok(repo) => AppliedCommitCandidate::NotAGitCheckout(repo.root().display().to_string()),
-        Err(e) => AppliedCommitCandidate::Unavailable(format!("{e:#}")),
-    };
-    match rdm_ext_reviews::ops::resolve_applied_commit(target, sha, plan, source)
-        .map_err(|e| anyhow::anyhow!("{e}"))?
-    {
-        Ok(found) => Ok(found),
-        Err(refusal) => bail!("{refusal}"),
-    }
-}
-
-// No `#[cfg(not(feature = "git"))]` counterpart: unlike `--start-commit`
-// (validated by the `phase.update`/`task.update` operations, which exist in
-// every build), `--applied-commit` is only reachable through the `review update`
-// subcommand, which is itself gated on `git` and `ext-reviews` in its
-// entirety (see `Command::Review` in `cli.rs`) — there is no other call
-// site for a stub to serve.

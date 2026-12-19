@@ -299,13 +299,49 @@ fn resolve(
 /// The review `review_id`, as `review show --format json` reports it.
 #[cfg(all(feature = "git", feature = "ext-links", feature = "ext-reviews"))]
 fn review_show(store: &AppStore, project: &str, review_id: &str) -> Result<serde_json::Value> {
-    use super::review::{resolve_all, review_json};
-
     let doc = rdm_ext_reviews::ops::get_review(store, project, review_id)
         .context("failed to load review")?;
-    let reading = resolve_all(store, project, &doc);
-    serde_json::to_value(review_json(review_id, &doc, reading))
-        .context("failed to serialize review")
+    let reading = resolve_review(store, project, &doc);
+    serde_json::to_value(rdm_ext_reviews::json::review_reading_to_json(
+        review_id, &doc, reading,
+    ))
+    .context("failed to serialize review")
+}
+
+/// Runs the shared per-review read — resolutions, per-comment notes, the
+/// source note, and every comment's target — through
+/// [`rdm_ext_reviews::ops::read_review`], against the source repository
+/// this process selects for a change review.
+///
+/// The read **degrades, never fails**: with no source repository
+/// reachable every change comment comes back unresolved, still carries a
+/// target, and the returned source note says why.
+#[cfg(all(feature = "git", feature = "ext-links", feature = "ext-reviews"))]
+fn resolve_review(
+    store: &AppStore,
+    project: &str,
+    doc: &rdm_core::document::Document<rdm_ext_reviews::model::Review>,
+) -> rdm_ext_reviews::ops::ReviewResolution {
+    use rdm_core::model::ReviewTarget;
+    use rdm_core::source::MemorySourceRepo;
+    use rdm_ext_reviews::ops::read_review;
+
+    let review = &doc.frontmatter;
+    // `MemorySourceRepo` only names the type of `None`; it is never built.
+    let source: std::result::Result<Option<&MemorySourceRepo>, String> = Ok(None);
+    if !matches!(review.target, ReviewTarget::Change { .. }) {
+        return read_review(kinds(), store, project, review, source);
+    }
+    match crate::source_repo::discover_source_repo(store, project) {
+        Ok(found) => read_review(kinds(), store, project, review, Ok(Some(&found))),
+        Err(e) => read_review(
+            kinds(),
+            store,
+            project,
+            review,
+            Err::<Option<&MemorySourceRepo>, _>(e.to_string()),
+        ),
+    }
 }
 
 /// For an item link, the plan-repo-relative path to the target document,
