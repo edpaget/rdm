@@ -74,7 +74,8 @@ pub mod view {
         Ok(View::new().paragraph(worktree.path))
     }
 
-    /// `worktree.list`: a table of the worktrees, or that there are none.
+    /// `worktree.list`: a table of the worktrees, each path last so no
+    /// column is padded to its length, or that there are none.
     ///
     /// # Errors
     ///
@@ -85,11 +86,11 @@ pub mod view {
             .into_iter()
             .map(|w| {
                 let dirty = if w.dirty { "yes" } else { "no" };
-                vec![w.item, w.branch, w.path, dirty.to_string()]
+                vec![w.item, w.branch, dirty.to_string(), w.path]
             })
             .collect();
         Ok(View::new().table(
-            ["Item", "Branch", "Path", "Dirty"]
+            ["Item", "Branch", "Dirty", "Path"]
                 .map(String::from)
                 .to_vec(),
             rows,
@@ -132,8 +133,8 @@ pub mod view {
         Ok(View::new().paragraph(format!("Removed worktree for {}", removed.target)))
     }
 
-    /// `worktree.prune`: a table of what each worktree came to and the
-    /// counts, or that there was nothing to prune.
+    /// `worktree.prune`: a table of what each worktree came to, each path
+    /// last, and the counts, or that there was nothing to prune.
     ///
     /// # Errors
     ///
@@ -175,7 +176,7 @@ pub mod view {
                     "failed" => format!("failed: {}", r.error.unwrap_or_default()),
                     other => other.to_string(),
                 };
-                vec![r.item, r.path, outcome]
+                vec![r.item, outcome, r.path]
             })
             .collect();
         let counts = if report.dry_run {
@@ -191,7 +192,7 @@ pub mod view {
         };
         Ok(View::new()
             .table(
-                ["Item", "Path", "Outcome"].map(String::from).to_vec(),
+                ["Item", "Outcome", "Path"].map(String::from).to_vec(),
                 rows,
                 None,
             )

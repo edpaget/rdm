@@ -26,20 +26,20 @@ status: 0
 $ (in {repo}) rdm worktree prune --delete-branch --project test
 status: 0
 --- stdout
-Item               Path                                                                                                                Outcome
-alpha/phase-2-two  <source>/repo__worktrees/phase-alpha-phase-2-two  removed
-beta               <source>/repo__worktrees/roadmap-beta             skipped (dirty — pass --force)
-task/shipped       <source>/repo__worktrees/task-shipped             removed, branch kept (branch 'task/shipped' not merged into HEAD — pass --force to delete)
+Item               Outcome                                                                                     Path
+alpha/phase-2-two  removed                                                                                     <source>/repo__worktrees/phase-alpha-phase-2-two
+beta               skipped (dirty — pass --force)                                                              <source>/repo__worktrees/roadmap-beta
+task/shipped       removed, branch kept (branch 'task/shipped' not merged into HEAD — pass --force to delete)  <source>/repo__worktrees/task-shipped
 
 1 removed, 1 branch kept, 1 skipped (dirty), 0 failed.
 --- stderr
 $ (in {repo}) rdm worktree list
 status: 0
 --- stdout
-Item         Branch         Path                                                                                                      Dirty
-alpha        roadmap/alpha  <source>/repo__worktrees/roadmap-alpha  no
-beta         roadmap/beta   <source>/repo__worktrees/roadmap-beta   yes
-task/fix-it  task/fix-it    <source>/repo__worktrees/task-fix-it    no
+Item         Branch         Dirty  Path
+alpha        roadmap/alpha  no     <source>/repo__worktrees/roadmap-alpha
+beta         roadmap/beta   yes    <source>/repo__worktrees/roadmap-beta
+task/fix-it  task/fix-it    no     <source>/repo__worktrees/task-fix-it
 --- stderr
 $ (in {repo}) RDM_DISPATCH_VERIFY="git branch --list" rdm verify run --project test
 status: 0
@@ -75,9 +75,9 @@ status: 0
 $ (in {repo}) rdm worktree list
 status: 0
 --- stdout
-Item         Branch         Path                                                                                                      Dirty
-alpha        roadmap/alpha  <source>/repo__worktrees/roadmap-alpha  no
-task/fix-it  task/fix-it    <source>/repo__worktrees/task-fix-it    no
+Item         Branch         Dirty  Path
+alpha        roadmap/alpha  no     <source>/repo__worktrees/roadmap-alpha
+task/fix-it  task/fix-it    no     <source>/repo__worktrees/task-fix-it
 --- stderr
 $ (in {repo}) RDM_DISPATCH_VERIFY="git branch --list" rdm verify run --project test
 status: 0

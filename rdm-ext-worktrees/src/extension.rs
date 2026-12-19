@@ -869,7 +869,7 @@ mod tests {
         assert!(matches!(
             listed.blocks.as_slice(),
             [rdm_host::Block::Table { rows, .. }]
-                if rows == &[vec!["alpha", "roadmap/alpha", "/w/alpha", "yes"]]
+                if rows == &[vec!["alpha", "roadmap/alpha", "yes", "/w/alpha"]]
         ));
         assert_eq!(
             crate::display::view::list(&json!([]))
@@ -934,7 +934,7 @@ mod tests {
         ))
         .unwrap()
         .text(&NoSpell);
-        assert!(pruned.contains("failed: boom"), "{pruned}");
+        assert!(pruned.contains("failed: boom  /c\n"), "{pruned}");
         assert!(
             pruned.ends_with("1 removed, 0 branch kept, 0 skipped (dirty), 1 failed.\n"),
             "{pruned}"
