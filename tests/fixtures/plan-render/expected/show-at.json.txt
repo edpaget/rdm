@@ -8,44 +8,44 @@ $ rdm plan show plan-b --at <fixture> --format json --project test
 status: 0
 --- stdout
 {
-  "slug": "plan-b",
-  "project": "test",
-  "title": "Plan B",
-  "status": "draft",
-  "implements": "rdm:phase/alpha/phase-1-one",
-  "supersedes": "rdm:plan/plan-old",
-  "created": "2026-01-06",
-  "updated": "<today>",
   "body": "Parse with a hand-written lexer.\n\nThen test the parser.\n",
-  "reviews": [
-    {
-      "id": "2026-01-09-1000-cccc",
-      "author": "someone-else",
-      "state": "submitted",
-      "verdict": "comment",
-      "submitted": "2026-01-09T10:05:00Z"
-    },
-    {
-      "id": "2026-01-10-1000-aaaa",
-      "author": "tester",
-      "state": "draft"
-    }
-  ],
   "change_reviews": [
     {
-      "id": "2026-01-09-1100-dddd",
       "head": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "id": "2026-01-09-1100-dddd",
       "state": "submitted",
-      "verdict": "approve",
-      "submitted": "2026-01-09T11:05:00Z"
+      "submitted": "2026-01-09T11:05:00Z",
+      "verdict": "approve"
     },
     {
-      "id": "2026-01-09-1200-eeee",
       "head": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "id": "2026-01-09-1200-eeee",
       "state": "draft"
     }
   ],
-  "revision": "<fixture>"
+  "created": "2026-01-06",
+  "implements": "rdm:phase/alpha/phase-1-one",
+  "project": "test",
+  "reviews": [
+    {
+      "author": "someone-else",
+      "id": "2026-01-09-1000-cccc",
+      "state": "submitted",
+      "submitted": "2026-01-09T10:05:00Z",
+      "verdict": "comment"
+    },
+    {
+      "author": "tester",
+      "id": "2026-01-10-1000-aaaa",
+      "state": "draft"
+    }
+  ],
+  "revision": "<fixture>",
+  "slug": "plan-b",
+  "status": "draft",
+  "supersedes": "rdm:plan/plan-old",
+  "title": "Plan B",
+  "updated": "<today>"
 }
 --- stderr
 
@@ -54,43 +54,43 @@ $ rdm plan show plan-b --format json --project test
 status: 0
 --- stdout
 {
-  "slug": "plan-b",
-  "project": "test",
-  "title": "Plan B",
-  "status": "draft",
-  "implements": "rdm:phase/alpha/phase-1-one",
-  "supersedes": "rdm:plan/plan-old",
-  "created": "2026-01-06",
-  "updated": "<today>",
   "body": "A rewritten plan.\n",
-  "reviews": [
+  "change_reviews": [
     {
-      "id": "2026-01-09-1000-cccc",
-      "author": "someone-else",
+      "head": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "id": "2026-01-09-1100-dddd",
       "state": "submitted",
-      "verdict": "comment",
-      "submitted": "2026-01-09T10:05:00Z"
+      "submitted": "2026-01-09T11:05:00Z",
+      "verdict": "approve"
     },
     {
-      "id": "2026-01-10-1000-aaaa",
-      "author": "tester",
+      "head": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "id": "2026-01-09-1200-eeee",
       "state": "draft"
     }
   ],
-  "change_reviews": [
+  "created": "2026-01-06",
+  "implements": "rdm:phase/alpha/phase-1-one",
+  "project": "test",
+  "reviews": [
     {
-      "id": "2026-01-09-1100-dddd",
-      "head": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "author": "someone-else",
+      "id": "2026-01-09-1000-cccc",
       "state": "submitted",
-      "verdict": "approve",
-      "submitted": "2026-01-09T11:05:00Z"
+      "submitted": "2026-01-09T10:05:00Z",
+      "verdict": "comment"
     },
     {
-      "id": "2026-01-09-1200-eeee",
-      "head": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "author": "tester",
+      "id": "2026-01-10-1000-aaaa",
       "state": "draft"
     }
-  ]
+  ],
+  "slug": "plan-b",
+  "status": "draft",
+  "supersedes": "rdm:plan/plan-old",
+  "title": "Plan B",
+  "updated": "<today>"
 }
 --- stderr
 

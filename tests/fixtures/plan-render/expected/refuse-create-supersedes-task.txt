@@ -2,4 +2,4 @@ $ rdm plan create plan-new --implements task/other --supersedes task/fix-it --no
 status: 1
 --- stdout
 --- stderr
-error: failed to create plan: 'task/fix-it' is not a plan and cannot be superseded — pass --supersedes plan/<slug> naming an existing plan
+error: 'task/fix-it' is not a plan and cannot be superseded — pass --supersedes plan/<slug> naming an existing plan

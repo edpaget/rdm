@@ -3,11 +3,11 @@ status: 0
 --- stdout
 [
   {
-    "slug": "plan-old",
-    "title": "Old plan",
-    "status": "superseded",
-    "implements": "rdm:phase/alpha/phase-1-one",
     "created": "2026-01-04",
+    "implements": "rdm:phase/alpha/phase-1-one",
+    "slug": "plan-old",
+    "status": "superseded",
+    "title": "Old plan",
     "updated": "2026-01-06"
   }
 ]

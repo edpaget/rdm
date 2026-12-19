@@ -8,23 +8,23 @@ $ rdm plan show plan-old --format json --project test
 status: 0
 --- stdout
 {
-  "slug": "plan-old",
-  "project": "test",
-  "title": "Old plan",
-  "status": "superseded",
-  "implements": "rdm:phase/alpha/phase-1-one",
-  "created": "2026-01-04",
-  "updated": "2026-01-06",
   "body": "The first attempt.\n",
+  "created": "2026-01-04",
+  "implements": "rdm:phase/alpha/phase-1-one",
+  "project": "test",
   "reviews": [
     {
-      "id": "2026-01-10-1100-bbbb",
       "author": "tester",
+      "id": "2026-01-10-1100-bbbb",
       "state": "submitted",
-      "verdict": "approve",
-      "submitted": "<now>"
+      "submitted": "<now>",
+      "verdict": "approve"
     }
-  ]
+  ],
+  "slug": "plan-old",
+  "status": "superseded",
+  "title": "Old plan",
+  "updated": "2026-01-06"
 }
 --- stderr
 

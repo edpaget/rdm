@@ -777,15 +777,17 @@ whose output equals its `--format json` output (`op_parity`'s read rows),
 and each mutating command has one that stages the same changes (its write
 rows, run on two copies of one seeded repo).
 
-- **Generated commands.** `rdm task …`, `rdm roadmap …` and `rdm phase …`
-  are generated from their operations (see [The generated
+- **Generated commands.** `rdm task …`, `rdm roadmap …`, `rdm phase …`
+  and `rdm plan …` are generated from their operations (see [The generated
   CLI](#the-generated-cli)): their adapter hints state the command's
   interface, and their views its text and markdown output, so for those
   commands the operation is the command. The roadmap group's other
   operations — `roadmap.get`, `roadmap.records`, `roadmap.overview` (`rdm
   list`) and `roadmap.promote` (`rdm promote`) — are no `rdm roadmap`
-  command, and the phase group's — `phase.get`, `phase.next` (`rdm next`)
-  and `phase.stamp-review` — no `rdm phase` command.
+  command, the phase group's — `phase.get`, `phase.next` (`rdm next`)
+  and `phase.stamp-review` — no `rdm phase` command, and
+  `plan.apply-verdict`, which the reviews extension calls, no `rdm plan`
+  command.
 - **Inputs** are the command's flags in snake_case, the CLI's string
   values, clap's defaults, `additionalProperties: false`. Conflicts the
   schema cannot express, and the command's own refusals, are checked in the
@@ -1087,7 +1089,7 @@ Every command that builds the extension host registers the trusted
 executables: `rdm op list` and `rdm op call` reach their operations,
 `rdm commit` delivers `post-commit` to their subscribers, and their
 [generated commands](#the-generated-cli) — and `rdm --help`, which lists
-them — build it too. A derived command (`rdm plan …` and the rest) never
+them — build it too. A derived command (`rdm link …` and the rest) never
 builds it: it reads no manifest and starts no extension.
 
 ### `rdm ext`
@@ -1158,9 +1160,10 @@ already built); the
 first-party commands still call rdm's library directly (above), so what a
 requirement guarantees today is that the extension is present and in range.
 
-The derived first-party commands (`rdm plan …` and the rest) still
+The derived first-party commands (`rdm link …` and the rest) still
 call rdm's library directly rather than through the host, and a generated
-built-in command (`rdm task …`, `rdm roadmap …`, `rdm phase …`) runs on the built-in host
+built-in command (`rdm task …`, `rdm roadmap …`, `rdm phase …`,
+`rdm plan …`) runs on the built-in host
 alone, so a
 trusted executable's `pre-write` and `validate` subscribers see writes made
 through `rdm op call`, not writes made by those commands.
@@ -1199,7 +1202,9 @@ executable extension, and each built-in operation that opts in with a
 `command` hint. The tasks extension's six command operations opt in, so
 every `rdm task …` command is generated from them, and the roadmaps
 extension's eleven `roadmap.*` and eight `phase.*` command operations do, so
-every `rdm roadmap …` and `rdm phase …` command is too; a built-in's
+every `rdm roadmap …` and `rdm phase …` command is too, as the plans
+extension's five `plan.*` command operations make every `rdm plan …`
+command; a built-in's
 generated command runs on the built-in host
 alone, so no executable extension is started for it. A built-in group that
 is generated takes the place of the derived one, and an executable's
@@ -1207,7 +1212,8 @@ operation in that group is skipped (`first-party group`). A built-in
 operation without a `command` hint (the kernel's `doc.*`, the four op-only
 task operations, `roadmap.get`, `roadmap.records`, `roadmap.overview` for
 `rdm list`, `roadmap.promote` for `rdm promote`, `phase.get`, `phase.next`
-for `rdm next`, `phase.stamp-review`, `tree.show` and the rest) has no
+for `rdm next`, `phase.stamp-review`, `tree.show`, `plan.apply-verdict` and
+the rest) has no
 generated command: it keeps its derived
 command, if it has one, and stays reachable through `rdm op call`.
 

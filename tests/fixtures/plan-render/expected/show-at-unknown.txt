@@ -2,4 +2,4 @@ $ rdm plan show plan-b --at deadbeef --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to load plan 'plan-b' at revision 'deadbeef': revision 'deadbeef' is not known to the store
+error: revision 'deadbeef' is not known to the store

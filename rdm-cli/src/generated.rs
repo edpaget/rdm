@@ -1504,7 +1504,7 @@ mod tests {
     /// (`--<long>`, or `#<index>` for a positional), whether it is required,
     /// how many values it takes, whether it repeats, how its values split,
     /// its default and the values it accepts.
-    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps"))]
+    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps", feature = "ext-plans"))]
     fn arg_fact(arg: &Arg) -> String {
         let mut fact = arg
             .get_long()
@@ -1546,7 +1546,7 @@ mod tests {
     /// The interface of the built `verb` command: one [`arg_fact`] line per
     /// argument but the global ones and `--help`, sorted, then one `a × b`
     /// line per conflicting pair.
-    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps"))]
+    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps", feature = "ext-plans"))]
     fn interface_of(verb: &Command) -> Vec<String> {
         let own = |arg: &&Arg| !arg.is_global_set() && arg.get_long() != Some("help");
         let mut facts: Vec<String> = verb.get_arguments().filter(own).map(arg_fact).collect();
@@ -1652,7 +1652,7 @@ mod tests {
     ];
 
     /// The generated `rdm <group>` commands, built.
-    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps"))]
+    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps", feature = "ext-plans"))]
     fn generated_group(group: &str) -> Command {
         let (_, surface) = first_party();
         let mut augmented = surface.augment(Cli::command());
@@ -1662,7 +1662,7 @@ mod tests {
 
     /// Asserts that the built `rdm <name>` group has exactly the verbs of
     /// `expected`, each with its interface ([`interface_of`]).
-    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps"))]
+    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps", feature = "ext-plans"))]
     fn assert_interface<V: AsRef<str>, F: AsRef<str>>(
         name: &str,
         group: &Command,
@@ -2116,6 +2116,108 @@ mod tests {
                 Err(clap::error::ErrorKind::ArgumentConflict),
             ]
         );
+    }
+
+    #[cfg(feature = "ext-plans")]
+    #[test]
+    fn every_plan_command_is_generated_by_the_plans_extension() {
+        let (_, surface) = first_party();
+        let augmented = surface.augment(Cli::command());
+        let group = augmented.find_subcommand("plan").unwrap();
+        let verbs: Vec<&str> = group.get_subcommands().map(Command::get_name).collect();
+        assert!(!verbs.is_empty());
+        for verb in verbs {
+            let command = format!("plan {verb}");
+            assert!(
+                surface.commands().any(|(op, words)| words == command
+                    && op.first_party
+                    && op.extension == "plans"),
+                "rdm {command}"
+            );
+        }
+    }
+
+    /// What `rdm plan <verb>` needs given, before `<flag>`, to parse at all.
+    #[cfg(feature = "ext-plans")]
+    fn plan_baseline(verb: &str, _flag: &str) -> Vec<&'static str> {
+        match verb {
+            "list" => vec![],
+            "create" => vec!["a", "--implements", "task/t"],
+            _ => vec!["a"],
+        }
+    }
+
+    /// The derived interface of `rdm <group> <verb>`, as the generated
+    /// `ours` lists it: a derived flag parsed by a `FromStr` (`--status`)
+    /// lists no values, so where `ours` lists them the derived parser must
+    /// accept each one — after `baseline(verb, flag)`, what the command
+    /// needs to parse at all — and refuse any other, and the fact is then
+    /// the same.
+    #[cfg(feature = "ext-plans")]
+    fn derived_interface(
+        group: &str,
+        baseline: fn(&str, &str) -> Vec<&'static str>,
+        root: &Command,
+        verb: &Command,
+        ours: &Command,
+    ) -> Vec<String> {
+        let name = verb.get_name();
+        let mut facts = interface_of(verb);
+        for arg in ours.get_arguments() {
+            let listed: Vec<String> = arg
+                .get_possible_values()
+                .iter()
+                .map(|value| value.get_name().to_string())
+                .collect();
+            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
+                continue;
+            };
+            let flag = format!("--{long}");
+            let parses = |value: &str| {
+                let mut argv = vec!["rdm", group, name];
+                argv.extend(baseline(name, &flag));
+                argv.extend([flag.as_str(), value]);
+                root.clone().try_get_matches_from(argv).is_ok()
+            };
+            let Some(fact) = facts
+                .iter_mut()
+                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
+            else {
+                continue;
+            };
+            if fact.contains(" one of ") {
+                continue;
+            }
+            for value in &listed {
+                assert!(parses(value), "{group} {name} {flag} {value}");
+            }
+            assert!(!parses("not-a-value"), "{group} {name} {flag}");
+            fact.push_str(&format!(" one of {}", listed.join("|")));
+        }
+        facts
+    }
+
+    #[cfg(feature = "ext-plans")]
+    #[test]
+    fn every_plan_command_keeps_its_derived_interface() {
+        let mut derived = Cli::command();
+        derived.build();
+        let derived_group = derived.find_subcommand("plan").unwrap();
+        let generated = generated_group("plan");
+        let expected: Vec<(String, Vec<String>)> = derived_group
+            .get_subcommands()
+            .filter(|verb| verb.get_name() != "help")
+            .map(|verb| {
+                let ours = generated
+                    .find_subcommand(verb.get_name())
+                    .unwrap_or_else(|| panic!("plan {}", verb.get_name()));
+                (
+                    verb.get_name().to_string(),
+                    derived_interface("plan", plan_baseline, &derived, verb, ours),
+                )
+            })
+            .collect();
+        assert_interface("plan", &generated, &expected);
     }
 
     #[test]

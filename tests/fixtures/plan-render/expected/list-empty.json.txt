@@ -2,6 +2,7 @@ $ rdm plan list --status rejected --format json --project test
 status: 2
 --- stdout
 --- stderr
-error: invalid value 'rejected' for '--status <STATUS>': invalid plan status: 'rejected' (expected draft, approved, changes-requested, or superseded)
+error: invalid value 'rejected' for '--status <STATUS>'
+  [possible values: draft, approved, changes-requested, superseded]
 
 For more information, try '--help'.

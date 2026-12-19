@@ -2,4 +2,4 @@ $ rdm plan create plan-a --implements task/other --no-edit --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to create plan: plan 'plan-a' already exists — choose a different slug, or supersede it with `rdm plan create <new-slug> --supersedes plan/plan-a`
+error: plan 'plan-a' already exists — choose a different slug, or supersede it with `rdm plan create <new-slug> --supersedes plan/plan-a`

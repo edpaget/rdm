@@ -8,14 +8,14 @@ $ rdm plan show plan-a --format json --project test
 status: 0
 --- stdout
 {
-  "slug": "plan-a",
-  "project": "test",
-  "title": "Plan A",
-  "status": "approved",
-  "implements": "rdm:task/fix-it",
+  "body": "",
   "created": "2026-01-05",
-  "updated": "<today>",
-  "body": ""
+  "implements": "rdm:task/fix-it",
+  "project": "test",
+  "slug": "plan-a",
+  "status": "approved",
+  "title": "Plan A",
+  "updated": "<today>"
 }
 --- stderr
 

@@ -2,4 +2,4 @@ $ rdm plan create plan-new --implements task/other --project nope --no-edit
 status: 1
 --- stdout
 --- stderr
-error: failed to create plan: project not found: nope — create it with `rdm project create`
+error: project not found: nope — create it with `rdm project create`

@@ -1,16 +1,15 @@
 $ rdm plan delete plan-a --force --project test
 status: 0
 --- stdout
-Deleted plan 'plan-a' from project 'test'
+Deleted plan 'plan-a'.
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm plan list --project test
 status: 0
 --- stdout
-| Slug | Title | Status | Implements |
-|---|---|---|---|
-| plan-b | Plan B | draft | rdm:phase/alpha/phase-1-one |
-| plan-old | Old plan | superseded | rdm:phase/alpha/phase-1-one |
+Slug      Title     Status      Implements
+plan-b    Plan B    draft       rdm:phase/alpha/phase-1-one
+plan-old  Old plan  superseded  rdm:phase/alpha/phase-1-one
 --- stderr
 
   (1 uncommitted change(s) — run `rdm status` for details)

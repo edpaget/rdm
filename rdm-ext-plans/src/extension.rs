@@ -7,23 +7,28 @@ use crate::ops::{CreatePlan, PlanFilter};
 use rdm_core::model::ReviewTarget;
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{array_of, boolean, enum_of, object, object_with, project, slug, string};
-use rdm_host::{Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
+use rdm_extkit::schema::{
+    array_of, boolean, described, enum_of, object, object_with, project, slug, string,
+};
+use rdm_host::{
+    AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, Host, HostStore,
+    Manifest, OperationSpec, View, ViewRequest,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The built-in `plans` extension.
 ///
-/// It offers the implementation-plan commands as host operations —
-/// `plan.create`, `plan.show`, `plan.list`, `plan.update` and
-/// `plan.delete` — over the same [`crate::ops`] functions the `rdm plan`
-/// commands call, and `plan.apply-verdict`, which has no command: the
-/// reviews extension calls it to set a plan's status from the verdict of
-/// a review submitted on it ([`crate::ops::apply_verdict`]). Each operation runs them over a [`HostStore`], so every
-/// read and write goes through the host. `plan.create`, `plan.show` and
-/// `plan.list` return what the command prints with `--format json`;
-/// `plan.update` returns the updated plan and `plan.delete` names what it
-/// deleted, where the commands print a line of text.
+/// Its operations `plan.create`, `plan.show`, `plan.list`, `plan.update`
+/// and `plan.delete` are the `rdm plan` commands, generated from their
+/// specs and printed through their views ([`crate::display::view`]), over
+/// the [`crate::ops`] functions; `plan.apply-verdict` has no command: the
+/// reviews extension calls it to set a plan's status from the verdict of a
+/// review submitted on it ([`crate::ops::apply_verdict`]). Each operation
+/// runs over a [`HostStore`], so every read and write goes through the
+/// host. `plan.create`, `plan.show`, `plan.update` and `plan.apply-verdict`
+/// return the plan, `plan.list` the plans' summaries and `plan.delete`
+/// names what it deleted.
 #[derive(Debug, Default)]
 pub struct PlansExtension;
 
@@ -43,132 +48,209 @@ const KIT: Kit = Kit::new(PlansExtension::NAME);
 const STATUSES: &[&str] = &["draft", "approved", "changes-requested", "superseded"];
 const VERDICTS: &[&str] = &["approve", "request-changes", "comment"];
 
-/// The keys every plan (`plan show --format json`) carries.
+/// The keys every plan (`plan show --format json`) carries, and the ones it
+/// may: `body` is the property `plan show --numbered` prints.
 fn plan_schema() -> Value {
-    object_with(&[
-        "slug",
-        "project",
-        "title",
-        "status",
-        "implements",
-        "created",
-        "body",
-    ])
+    json!({
+        "type": "object",
+        "required": ["slug", "project", "title", "status", "implements", "created", "body"],
+        "properties": {
+            "slug": string(),
+            "project": string(),
+            "title": string(),
+            "status": enum_of(STATUSES),
+            "implements": string(),
+            "supersedes": string(),
+            "created": string(),
+            "updated": string(),
+            "body": string(),
+            "reviews": array_of(json!({ "type": "object" })),
+            "change_reviews": array_of(json!({ "type": "object" })),
+            "revision": string()
+        }
+    })
 }
 
+struct Op {
+    name: &'static str,
+    summary: &'static str,
+    required: &'static [&'static str],
+    properties: Value,
+    output: Value,
+    mutates: bool,
+    hints: AdapterHints,
+}
+
+/// `op`'s spec. An operation that is a command describes its output in the
+/// shared rendering vocabulary ([`PlansExtension::view`]).
+fn spec(op: Op) -> OperationSpec {
+    OperationSpec {
+        name: op.name.to_string(),
+        summary: op.summary.to_string(),
+        input: object(op.required, op.properties),
+        output: op.output,
+        mutates: op.mutates,
+        view: op.hints.command.is_some(),
+        hints: op.hints,
+        renders: Vec::new(),
+    }
+}
+
+/// The hints of an `rdm plan <verb>` command: placed as `plan <verb>`, its
+/// `project` resolved as every command resolves one, and `positional` in
+/// order.
+fn command(positional: &[&str]) -> AdapterHints {
+    AdapterHints::default()
+        .positional(positional)
+        .project("project")
+        .command(CommandHint::default())
+}
+
+/// The help of `--no-edit` on a command whose body is never edited.
+const NO_EDIT_HELP: &str = "Suppress interactive editor for body content";
+
+/// The help of `--numbered` on `plan show`.
+const NUMBERED_HELP: &str = "Print only the body, each line prefixed with its 1-based number \
+(`cat -n` style: the number right-aligned in 6 columns, a tab, then the line) — the numbering \
+`review comment --line` anchors to. Composes with `--at`; refused with `--format json`/`table`";
+
+/// The help of the `--implements` filter and reference.
+const IMPLEMENTS_HELP: &str =
+    "The phase or task this plan implements: `phase/<roadmap>/<stem-or-number>` or `task/<slug>`";
+
+#[allow(clippy::too_many_lines)]
 fn operations() -> Vec<OperationSpec> {
-    let slug_hints = rdm_extkit::hints(&["slug"], None);
-    vec![
-        OperationSpec {
-            name: "plan.create".to_string(),
-            summary: "Create an implementation plan for a phase or task".to_string(),
-            input: object(
-                &["project", "slug", "implements"],
-                json!({
-                    "project": project(),
-                    "slug": slug(),
-                    "title": string(),
-                    "implements": slug(),
-                    "supersedes": slug(),
-                    "body": string()
-                }),
-            ),
+    let project_property = |description: &str| described(project(), description);
+    [
+        Op {
+            name: "plan.create",
+            summary: "Create an implementation plan for a phase or task",
+            required: &["project", "slug", "implements"],
+            properties: json!({
+                "project": project_property("Project to create the plan in"),
+                "slug": described(slug(), "Plan slug"),
+                "title": described(string(), "Human-readable title"),
+                "implements": described(slug(), IMPLEMENTS_HELP),
+                "supersedes": described(
+                    slug(),
+                    "An earlier plan this one replaces (`plan/<slug>`). Creating this plan \
+                     marks the named one `superseded`"
+                ),
+                "body": described(
+                    string(),
+                    "Body content for the plan. Accepts any text verbatim (backticks, \
+                     em-dashes, other Unicode/punctuation included) and always takes \
+                     precedence over stdin — stdin is never read once this is set"
+                )
+            }),
             output: plan_schema(),
             mutates: true,
-            hints: rdm_extkit::hints(&["slug"], Some("body")),
-            renders: Vec::new(),
-            view: false,
+            hints: command(&["slug"])
+                .body("body", BodyInput::Editor)
+                .command(CommandHint::default().group_about("Manage implementation plans")),
         },
-        OperationSpec {
-            name: "plan.show".to_string(),
-            summary: "Show a plan, with the reviews on it and of the code written against it"
-                .to_string(),
-            input: object(
-                &["project", "slug"],
-                json!({
-                    "project": project(),
-                    "slug": slug(),
-                    "no_body": boolean(),
-                    "at": slug()
-                }),
-            ),
+        Op {
+            name: "plan.show",
+            summary: "Show a plan, with the reviews on it and of the code written against it",
+            required: &["project", "slug"],
+            properties: json!({
+                "project": project_property("Project the plan belongs to"),
+                "slug": described(slug(), "Plan slug"),
+                "no_body": described(boolean(), "Suppress body content in output"),
+                "at": described(slug(), "Read the body as it was at a specific git revision")
+            }),
             output: plan_schema(),
             mutates: false,
-            hints: slug_hints.clone(),
-            renders: Vec::new(),
-            view: false,
+            hints: command(&["slug"])
+                .adapter_flag(AdapterFlag::numbered(
+                    "numbered",
+                    "body",
+                    Some(NUMBERED_HELP),
+                ))
+                .conflict("numbered", "no_body"),
         },
-        OperationSpec {
-            name: "plan.list".to_string(),
-            summary: "List plans, by what they implement and by status".to_string(),
-            input: object(
-                &["project"],
-                json!({
-                    "project": project(),
-                    "implements": slug(),
-                    "status": enum_of(STATUSES)
-                }),
-            ),
+        Op {
+            name: "plan.list",
+            summary: "List plans, by what they implement and by status",
+            required: &["project"],
+            properties: json!({
+                "project": project_property("Project to list plans for"),
+                "implements": described(
+                    slug(),
+                    "Only plans implementing this phase or task \
+                     (`phase/<roadmap>/<stem-or-number>` or `task/<slug>`)"
+                ),
+                "status": described(
+                    enum_of(STATUSES),
+                    "Filter by status (draft, approved, changes-requested, superseded)"
+                )
+            }),
             output: array_of(object_with(&["slug", "title", "status", "implements"])),
             mutates: false,
-            hints: rdm_extkit::hints(&[], None),
-            renders: Vec::new(),
-            view: false,
+            hints: command(&[]),
         },
-        OperationSpec {
-            name: "plan.update".to_string(),
-            summary: "Update a plan's title or body".to_string(),
-            input: object(
-                &["project", "slug"],
-                json!({
-                    "project": project(),
-                    "slug": slug(),
-                    "title": string(),
-                    "body": string(),
-                    "clear_body": boolean()
-                }),
-            ),
+        Op {
+            name: "plan.update",
+            summary: "Update a plan's title or body",
+            required: &["project", "slug"],
+            properties: json!({
+                "project": project_property("Project the plan belongs to"),
+                "slug": described(slug(), "Plan slug"),
+                "title": described(
+                    string(),
+                    "New title (renames the plan in place; the slug is unchanged)"
+                ),
+                "body": described(
+                    string(),
+                    "Body content for the plan. Accepts any text verbatim and always takes \
+                     precedence over stdin — `update` never reads stdin at all"
+                ),
+                "clear_body": described(
+                    boolean(),
+                    "Clear an existing body (replace it with an empty string)"
+                )
+            }),
             output: plan_schema(),
             mutates: true,
-            hints: slug_hints.clone(),
-            renders: Vec::new(),
-            view: false,
+            hints: command(&["slug"])
+                .body("body", BodyInput::Flag)
+                .conflict("body", "clear_body")
+                .adapter_flag(AdapterFlag::ignored("no-edit", Some(NO_EDIT_HELP)))
+                .command(CommandHint::default().about(
+                    "A plan's status is derived from reviews (`rdm review submit --verdict`) \
+                     and from a later plan's `--supersedes`, so there is no `--status` flag.",
+                )),
         },
-        OperationSpec {
-            name: "plan.delete".to_string(),
-            summary: "Delete a plan; irreversible, so `force` must be set".to_string(),
-            input: object(
-                &["project", "slug"],
-                json!({
-                    "project": project(),
-                    "slug": slug(),
-                    "force": boolean()
-                }),
-            ),
+        Op {
+            name: "plan.delete",
+            summary: "Delete a plan; irreversible, so `force` must be set",
+            required: &["project", "slug"],
+            properties: json!({
+                "project": project_property("Project the plan belongs to"),
+                "slug": described(slug(), "Plan slug to delete"),
+                "force": described(boolean(), "Confirm deletion (required)")
+            }),
             output: object_with(&["deleted"]),
             mutates: true,
-            hints: slug_hints,
-            renders: Vec::new(),
-            view: false,
+            hints: command(&["slug"]),
         },
-        OperationSpec {
-            name: "plan.apply-verdict".to_string(),
-            summary: "Set a plan's status from the verdict of a review submitted on it".to_string(),
-            input: object(
-                &["project", "slug", "verdict"],
-                json!({
-                    "project": project(),
-                    "slug": slug(),
-                    "verdict": enum_of(VERDICTS)
-                }),
-            ),
+        Op {
+            name: "plan.apply-verdict",
+            summary: "Set a plan's status from the verdict of a review submitted on it",
+            required: &["project", "slug", "verdict"],
+            properties: json!({
+                "project": project(),
+                "slug": slug(),
+                "verdict": enum_of(VERDICTS)
+            }),
             output: plan_schema(),
             mutates: true,
             hints: rdm_extkit::hints(&[], None),
-            renders: Vec::new(),
-            view: false,
         },
     ]
+    .into_iter()
+    .map(spec)
+    .collect()
 }
 
 #[derive(Deserialize)]
@@ -246,6 +328,28 @@ impl Extension for PlansExtension {
 
     fn kinds(&self) -> Vec<rdm_core::kind::KindSpec> {
         vec![crate::kind::PLAN_KIND]
+    }
+
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        use crate::display::view;
+        let output = request.output;
+        let built = match request.op {
+            "plan.show" => view::show(output),
+            "plan.list" => view::list(output),
+            "plan.create" => view::create(output),
+            "plan.update" => view::update(output),
+            "plan.delete" => view::delete(output),
+            other => return Err(KIT.unknown_operation(other)),
+        };
+        built.map_err(|err| {
+            KIT.internal(
+                "unreadable-output",
+                format!(
+                    "`{}` returned output its view cannot read: {err}",
+                    request.op
+                ),
+            )
+        })
     }
 
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
@@ -389,5 +493,27 @@ mod tests {
         ] {
             assert_eq!(host.operation(op).map(|(ext, _)| ext), Some("plans"));
         }
+        // The five plan commands shape as `rdm plan <verb>`, each described
+        // through the shared vocabulary; `plan.apply-verdict`, which the
+        // reviews extension calls, is no command.
+        let reserved = ["root", "format", "no-index", "help", "body"];
+        for op in [
+            "plan.create",
+            "plan.show",
+            "plan.list",
+            "plan.update",
+            "plan.delete",
+        ] {
+            let (_, spec) = host.operation(op).unwrap();
+            let shape = rdm_host::adapter::CommandShape::new(spec, &reserved)
+                .unwrap_or_else(|err| panic!("{op}: {err}"));
+            let (group, verb) = op.split_once('.').unwrap();
+            assert_eq!(shape.path, [group, verb]);
+            assert_eq!(shape.project.as_deref(), Some("project"), "{op}");
+            assert!(spec.view, "{op}");
+        }
+        let (_, spec) = host.operation("plan.apply-verdict").unwrap();
+        assert!(spec.hints.command.is_none());
+        assert!(!spec.view);
     }
 }

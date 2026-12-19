@@ -198,7 +198,7 @@ fn plan_create_show_list_update_delete_round_trip() {
         .args(["plan", "delete", "impl-login", "--project", "fbm"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--force"));
+        .stderr(predicate::str::contains("pass force to confirm deletion"));
     rdm()
         .arg("--root")
         .arg(dir.path())
@@ -398,7 +398,6 @@ fn plan_show_and_list_render_markdown() {
         &dir,
         &["plan", "list", "--project", "fbm", "--format", "markdown"],
     );
-    assert!(list.contains("## Plans"), "{list}");
     assert!(
         list.contains("| Slug | Title | Status | Implements |"),
         "{list}"
@@ -609,7 +608,9 @@ fn plan_update_empty_body_refuses_clobber_and_clear_body_succeeds() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--clear-body"));
+        .stderr(predicate::str::contains(
+            "refusing to overwrite non-empty body with an empty value",
+        ));
 
     rdm()
         .arg("--root")
@@ -1321,12 +1322,12 @@ fn plan_references_are_stored_and_refused_as_before() {
     let change = format!("change/{}", "a".repeat(40));
     let invalid_ref = |flag: &str, raw: &str| {
         format!(
-            "error: --{flag} '{raw}' is not a valid item reference (invalid item reference: '{raw}' (expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<sha>)) — pass phase/<roadmap>/<stem-or-number>, task/<slug>, or plan/<slug>\n"
+            "error: {flag} '{raw}' is not a valid item reference (invalid item reference: '{raw}' (expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<sha>)) — pass phase/<roadmap>/<stem-or-number>, task/<slug>, or plan/<slug>\n"
         )
     };
     let not_implementable = |raw: &str| {
         format!(
-            "error: failed to create plan: '{raw}' cannot be implemented by a plan — pass --implements phase/<roadmap>/<stem-or-number> or --implements task/<slug>\n"
+            "error: '{raw}' cannot be implemented by a plan — pass --implements phase/<roadmap>/<stem-or-number> or --implements task/<slug>\n"
         )
     };
     for (extra, stderr) in [
@@ -1335,7 +1336,7 @@ fn plan_references_are_stored_and_refused_as_before() {
         (vec!["--implements", "review/x"], invalid_ref("implements", "review/x")),
         (
             vec!["--implements", "task/fix-login", "--supersedes", "task/fix-login"],
-            "error: failed to create plan: 'task/fix-login' is not a plan and cannot be superseded — pass --supersedes plan/<slug> naming an existing plan\n".to_string(),
+            "error: 'task/fix-login' is not a plan and cannot be superseded — pass --supersedes plan/<slug> naming an existing plan\n".to_string(),
         ),
     ] {
         let mut args = vec!["plan", "create", "p3", "--title", "P3", "--body", "x", "--no-edit"];
@@ -1389,7 +1390,7 @@ fn references_that_name_no_item_are_refused_as_plan_and_review_links() {
     // has no review or run kind, so neither can be written into a plan.
     let invalid_ref = |flag: &str, raw: &str| {
         format!(
-            "error: --{flag} '{raw}' is not a valid item reference (invalid item reference: '{raw}' (expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<sha>)) — pass phase/<roadmap>/<stem-or-number>, task/<slug>, or plan/<slug>\n"
+            "error: {flag} '{raw}' is not a valid item reference (invalid item reference: '{raw}' (expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<sha>)) — pass phase/<roadmap>/<stem-or-number>, task/<slug>, or plan/<slug>\n"
         )
     };
     for raw in [&review_ref, &run_ref] {
@@ -1418,9 +1419,10 @@ fn references_that_name_no_item_are_refused_as_plan_and_review_links() {
 
     // A hand-edited file on disk that names one is refused when it is loaded,
     // and so is one that names a kind nothing declares.
+    // `context` is the command's own prefix, if it adds one.
     let refused = |context: &str, path: &str, line: u64, problem: &str| {
         format!(
-            "error: {context}: failed to parse frontmatter in {path}: {problem} at line {line}, column 13\n"
+            "error: {context}failed to parse frontmatter in {path}: {problem} at line {line}, column 13\n"
         )
     };
     let unknown = |kind: &str, uri: &str| {
@@ -1461,7 +1463,7 @@ fn references_that_name_no_item_are_refused_as_plan_and_review_links() {
             fs::write(dir.path().join(plan_path), text).unwrap();
             assert_eq!(
                 stderr_of(&["plan", "show", "p"]),
-                refused("failed to load plan", plan_path, line, problem),
+                refused("", plan_path, line, problem),
                 "{raw}"
             );
         }
@@ -1470,7 +1472,7 @@ fn references_that_name_no_item_are_refused_as_plan_and_review_links() {
             fs::write(dir.path().join(&review_path), text).unwrap();
             assert_eq!(
                 stderr_of(&["review", "show", review_id]),
-                refused("failed to load review", &review_path, line, problem),
+                refused("failed to load review: ", &review_path, line, problem),
                 "{raw}"
             );
         }
