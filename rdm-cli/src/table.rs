@@ -4,8 +4,6 @@ use rdm_core::document::Document;
 use rdm_ext_roadmaps::display::RoadmapWithPhases;
 #[cfg(feature = "ext-runs")]
 use rdm_ext_runs::model::Run;
-#[cfg(feature = "ext-search")]
-use rdm_ext_search::search::SearchResult;
 use tabled::builder::Builder;
 use tabled::settings::peaker::Priority;
 use tabled::settings::{Style, Width};
@@ -86,37 +84,6 @@ pub fn format_run_table(runs: &[(String, Document<Run>)]) -> String {
     )
 }
 
-#[cfg(feature = "ext-search")]
-pub fn format_search_table(results: &[SearchResult]) -> String {
-    if results.is_empty() {
-        return "No results found.\n".to_string();
-    }
-    let rows = results
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            [
-                (i + 1).to_string(),
-                capitalized(&r.kind),
-                r.title.clone(),
-                r.identifier.clone(),
-                r.snippet.clone(),
-            ]
-        })
-        .collect();
-    build_table(["#", "Type", "Title", "Identifier", "Snippet"], rows)
-}
-
-/// A kind name with its first character uppercased, as the search table's
-/// Type column shows it (`task` is `Task`).
-#[cfg(feature = "ext-search")]
-fn capitalized(kind: &str) -> String {
-    let mut chars = kind.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
-
 /// Returns whether `tags` holds at least one tag — the gate for emitting a
 /// conditional trailing `Tags` column.
 #[cfg(feature = "ext-roadmaps")]
@@ -131,11 +98,7 @@ fn join_tags(tags: Option<&[String]>) -> String {
     tags.map(|t| t.join(", ")).unwrap_or_default()
 }
 
-#[cfg(any(
-    feature = "ext-roadmaps",
-    feature = "ext-search",
-    feature = "ext-worktrees"
-))]
+#[cfg(any(feature = "ext-roadmaps", feature = "ext-worktrees"))]
 pub fn build_table<const N: usize>(headers: [&str; N], rows: Vec<[String; N]>) -> String {
     build_table_dyn(headers.to_vec(), rows.into_iter().map(Vec::from).collect())
 }

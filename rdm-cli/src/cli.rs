@@ -1,15 +1,13 @@
 //! The clap command-line type tree for `rdm`.
 //!
 //! Holds the top-level [`Cli`] parser, the [`Command`] enum, every subcommand
-//! enum, and the small value-enum helpers ([`ItemKindArg`], [`OutputFormat`]).
+//! enum, and the small value-enum helpers ([`OutputFormat`]).
 //! `main.rs` re-exports these (`pub(crate) use cli::*`) so command modules keep
-//! referring to `crate::TagCommand`, `crate::OutputFormat`, etc.
+//! referring to `crate::OutputFormat`, etc.
 
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
-#[cfg(feature = "ext-search")]
-use rdm_core::item_ref::ItemKind;
 #[cfg(feature = "ext-runs")]
 use rdm_ext_runs::model::RunDriver;
 
@@ -191,32 +189,6 @@ pub(crate) enum Command {
         #[arg(long)]
         active: bool,
     },
-    /// Search across roadmaps, phases, and tasks.
-    #[cfg(feature = "ext-search")]
-    Search {
-        /// The search query (fuzzy matched against titles and body content).
-        query: String,
-        /// Filter by item type. Repeat, or give a comma-separated list
-        /// (e.g. `--type roadmap,phase,task`), to search several types.
-        #[arg(long = "type", value_delimiter = ',')]
-        kinds: Vec<ItemKindArg>,
-        /// Filter by status (e.g., done, in-progress, open).
-        #[arg(long)]
-        status: Option<String>,
-        /// Filter by project.
-        #[arg(long)]
-        project: Option<String>,
-        /// Filter by tag. Repeat to require multiple tags (AND).
-        #[arg(long = "tag")]
-        tags: Vec<String>,
-        /// Maximum number of results to return.
-        #[arg(long, default_value = "20")]
-        limit: usize,
-        /// Minimum score ratio (0.0–1.0). Results below this fraction of the top
-        /// score are dropped. Default: 0.25. Use 0 to disable.
-        #[arg(long, default_value = "0.25")]
-        min_score_ratio: f64,
-    },
     /// Show this session's uncommitted changes and sync status in the plan repo.
     #[cfg(feature = "git")]
     Status {
@@ -353,17 +325,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ModelCommand,
     },
-    /// Backlog grooming signals (stale tasks, duplicates, tag clusters, archivable roadmaps).
-    #[cfg(feature = "ext-search")]
-    Backlog {
-        #[command(subcommand)]
-        command: BacklogCommand,
-    },
-    /// Inspect tags in use across a project.
-    Tag {
-        #[command(subcommand)]
-        command: TagCommand,
-    },
     /// Report the tokens a Claude Code session, or one Workflow run in it,
     /// spent, per model and per token class, with a per-source breakdown.
     ///
@@ -410,42 +371,6 @@ pub(crate) enum CostCommand {
         #[arg(long)]
         roadmap: String,
         /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum TagCommand {
-    /// List every tag in use with a count of items carrying it.
-    ///
-    /// Counts roadmaps and tasks (all statuses, including terminal ones);
-    /// phases and archived roadmaps are not scanned. Tags are compared
-    /// verbatim — `CLI` and `cli` are distinct tags. Performs zero writes.
-    List {
-        /// Project to list tags for.
-        #[arg(long)]
-        project: Option<String>,
-    },
-}
-
-#[cfg(feature = "ext-search")]
-#[derive(Subcommand)]
-pub(crate) enum BacklogCommand {
-    /// Print a read-only backlog grooming report.
-    ///
-    /// Surfaces stale tasks, likely-duplicate task clusters (via the existing
-    /// fuzzy search matcher), thematic tag clusters, and archivable roadmaps.
-    /// Performs zero writes.
-    Report {
-        /// Staleness threshold in days: a task is flagged once its `created`
-        /// date is at least this many days in the past. Default: 60.
-        #[arg(long, default_value_t = rdm_ext_search::backlog::DEFAULT_STALE_THRESHOLD_DAYS as u32)]
-        older_than: u32,
-        /// Restrict every section to items carrying this tag.
-        #[arg(long)]
-        tag: Option<String>,
-        /// Project to report on.
         #[arg(long)]
         project: Option<String>,
     },
@@ -1004,28 +929,6 @@ pub(crate) enum ConfigCommand {
         #[arg(long)]
         project: Option<String>,
     },
-}
-
-/// Item type argument for `--type` flag.
-#[cfg(feature = "ext-search")]
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub(crate) enum ItemKindArg {
-    Roadmap,
-    Phase,
-    Task,
-    Review,
-}
-
-#[cfg(feature = "ext-search")]
-impl From<ItemKindArg> for ItemKind {
-    fn from(arg: ItemKindArg) -> Self {
-        match arg {
-            ItemKindArg::Roadmap => ItemKind::Roadmap,
-            ItemKindArg::Phase => ItemKind::Phase,
-            ItemKindArg::Task => ItemKind::Task,
-            ItemKindArg::Review => ItemKind::Review,
-        }
-    }
 }
 
 /// Output format for command results.

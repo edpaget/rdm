@@ -4,20 +4,19 @@
 //!
 //! The crate owns fuzzy search and the backlog report built on it: the
 //! search engine and its filters ([`search`]), the read-only backlog
-//! grooming report ([`backlog`]), a search hit's JSON ([`json`]) and its
-//! terminal and Markdown rendering ([`display`]). The `rdm search` and
-//! `rdm backlog report` commands call these functions directly, and so does
-//! the extension.
+//! grooming report ([`backlog`]), a search hit's JSON ([`json`]) and each
+//! operation's view ([`display::view`]).
 //!
 //! [`SearchExtension`] offers them as host operations — `search.query`
 //! (`rdm search`), `backlog.report` (`rdm backlog report`) and `tag.list`
-//! (`rdm tag list`, wrapping `rdm_core::ops::tag::tag_list`). Each runs over
-//! a [`HostStore`](rdm_host::HostStore), so every read goes through the
-//! host, and returns the value the command prints with `--format json`.
+//! (`rdm tag list`, wrapping `rdm_core::ops::tag::tag_list`) — from which
+//! those commands are generated. Each runs over a
+//! [`HostStore`](rdm_host::HostStore), so every read goes through the host,
+//! and returns the value the command prints with `--format json`; its view
+//! describes the text and markdown.
 //!
 //! Search reads the kinds it searches from a kind registry: every kind
-//! marked searchable. The commands pass the built-in registry; the
-//! operations pass the registry the host was built over
+//! marked searchable. The operations pass the registry the host was built over
 //! ([`Host::kinds`](rdm_host::Host::kinds)), so a searchable kind
 //! registered there is searched with no change here.
 //!

@@ -137,6 +137,17 @@ fn run() -> Result<()> {
     if !exempt {
         repo.require_plan_repo()?;
     }
+    // Only feature-gated commands read the resolved repo config.
+    #[cfg_attr(
+        not(any(
+            feature = "ext-runs",
+            feature = "ext-roadmaps",
+            feature = "ext-worktrees",
+            feature = "git",
+            feature = "server"
+        )),
+        allow(unused_variables)
+    )]
     let paths::OpenRepo {
         root,
         raw_config: raw_repo_config,
@@ -248,28 +259,6 @@ fn run() -> Result<()> {
             &global_config,
         )?,
 
-        #[cfg(feature = "ext-search")]
-        Command::Search {
-            query,
-            kinds,
-            status,
-            project,
-            tags,
-            limit,
-            min_score_ratio,
-        } => commands::search::run(
-            &root,
-            &global_config,
-            format,
-            query,
-            kinds,
-            status,
-            project,
-            tags,
-            limit,
-            min_score_ratio,
-        )?,
-
         #[cfg(feature = "server")]
         Command::Serve {
             port,
@@ -364,16 +353,6 @@ fn run() -> Result<()> {
             // defaults behind a warning.
             let model_config = paths::load_model_config_strict(&root)?;
             commands::model::run(command, &model_config, format)?;
-        }
-
-        #[cfg(feature = "ext-search")]
-        Command::Backlog { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::backlog::run(command, &mut store, &repo_config, &global_config, format)?;
-        }
-        Command::Tag { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::tag::run(command, &mut store, &repo_config, format)?;
         }
     }
 

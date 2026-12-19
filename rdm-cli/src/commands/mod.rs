@@ -8,8 +8,6 @@ use crate::{AppStore, OutputFormat};
 
 #[cfg(feature = "ext-agent-config")]
 pub mod agent_config;
-#[cfg(feature = "ext-search")]
-pub mod backlog;
 pub mod config;
 #[cfg(feature = "ext-runs")]
 pub mod cost;
@@ -32,10 +30,7 @@ pub mod project;
 pub mod promote;
 #[cfg(feature = "ext-runs")]
 pub mod run;
-#[cfg(feature = "ext-search")]
-pub mod search;
 pub mod session;
-pub mod tag;
 #[cfg(feature = "ext-roadmaps")]
 pub mod tree;
 
@@ -239,7 +234,7 @@ pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> 
 /// goes through the host's `task.*` operations, whoever serves them (see
 /// `rdm_extkit::items::Hosted`). `host` is this build's
 /// ([`crate::extensions::host`]).
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-runs", feature = "ext-search"))]
+#[cfg(any(feature = "ext-roadmaps", feature = "ext-runs"))]
 pub(crate) fn hosted<'a, S: rdm_core::store::VersionedStore>(
     store: &'a mut S,
     host: &'a mut rdm_host::ExtensionHost<'static>,

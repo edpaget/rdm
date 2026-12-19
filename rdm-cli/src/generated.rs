@@ -1860,7 +1860,11 @@ mod tests {
     /// each one — after `baseline(verb, flag)`, what the command needs to
     /// parse at all — and refuse any other, and the fact is then the same.
     /// `group` is `None` for a top-level verb.
+    ///
+    /// Unused while no derived command is being compared with its generated
+    /// one.
     #[cfg(feature = "ext-search")]
+    #[allow(dead_code)]
     fn derived_interface(
         group: Option<&str>,
         baseline: fn(&str, &str) -> Vec<&'static str>,
@@ -1908,7 +1912,11 @@ mod tests {
 
     /// The derived interface of every verb of `rdm <group>`, beside the
     /// generated `group`'s: see [`derived_interface`].
+    ///
+    /// Unused while no derived command is being compared with its generated
+    /// one.
     #[cfg(feature = "ext-search")]
+    #[allow(dead_code)]
     fn derived_group_interface(
         name: &str,
         baseline: fn(&str, &str) -> Vec<&'static str>,
@@ -2162,34 +2170,70 @@ mod tests {
         &["backlog", "report", "--older-than", "30", "--tag", "x"],
     ];
 
+    /// The interface `rdm search`, `rdm tag list` and `rdm backlog report`
+    /// had as derived commands, which the generated ones keep: see
+    /// [`interface_of`].
+    #[cfg(feature = "ext-search")]
+    const SEARCH_INTERFACE: &[(&str, &str, &[&str])] = &[
+        ("tag", "list", &["--project takes 1"]),
+        (
+            "backlog",
+            "report",
+            &[
+                "--older-than takes 1 default 60",
+                "--project takes 1",
+                "--tag takes 1",
+            ],
+        ),
+        (
+            "",
+            "search",
+            &[
+                "#1 required takes 1",
+                "--limit takes 1 default 20",
+                "--min-score-ratio takes 1 default 0.25",
+                "--project takes 1",
+                "--status takes 1",
+                "--tag takes 1 repeatable",
+                "--type takes 1 repeatable split ',' one of roadmap|phase|task|review",
+            ],
+        ),
+    ];
+
     #[cfg(feature = "ext-search")]
     #[test]
-    fn every_search_command_keeps_its_derived_interface() {
-        let mut derived = Cli::command();
-        derived.build();
-        let no_baseline: fn(&str, &str) -> Vec<&'static str> = |_, _| Vec::new();
+    fn every_search_command_keeps_its_interface() {
+        use clap::error::ErrorKind::InvalidValue;
+        let pinned = |group: &str| -> Vec<(&str, Vec<&str>)> {
+            SEARCH_INTERFACE
+                .iter()
+                .filter(|(g, _, _)| *g == group)
+                .map(|(_, verb, facts)| (*verb, facts.to_vec()))
+                .collect()
+        };
         for group in ["tag", "backlog"] {
-            let generated = generated_group(group);
-            let expected = derived_group_interface(group, no_baseline, &derived, &generated);
-            assert_interface(group, &generated, &expected);
+            assert_interface(group, &generated_group(group), &pinned(group));
         }
-        let root = generated_root();
-        let expected: Vec<(&str, Vec<String>)> = ["search"]
-            .into_iter()
-            .map(|verb| {
-                let theirs = derived.find_subcommand(verb).unwrap();
-                let ours = root.find_subcommand(verb).unwrap();
-                (
-                    verb,
-                    derived_interface(None, |_, _| vec!["q"], &derived, theirs, ours),
-                )
-            })
-            .collect();
-        assert_top_level_interface(&root, &expected);
+        assert_top_level_interface(&generated_root(), &pinned(""));
+        // What the derived commands made of the probes.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
         assert_eq!(
             probe(&surface.augment(Cli::command()), SEARCH_PROBES),
-            probe(&Cli::command(), SEARCH_PROBES)
+            [
+                given(&[("#1", 1)]),
+                given(&[("#1", 1), ("--type", 2)]),
+                given(&[("#1", 1), ("--type", 2)]),
+                given(&[("#1", 1), ("--tag", 1)]),
+                Err(InvalidValue),
+                given(&[("#1", 1), ("--limit", 1), ("--min-score-ratio", 1)]),
+                given(&[("--older-than", 1), ("--tag", 1)]),
+            ]
         );
     }
 
