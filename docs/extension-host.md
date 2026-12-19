@@ -199,9 +199,15 @@ renders it, with whatever it knows about how to satisfy one.
   - `adapter_flags`, flags that are the adapter's and set no property, each
     `{flag, help?, action}`: `ignored` (accepted, no effect — kept for
     callers that still pass it), `context` (`{key, value_name?}`: the
-    flag's value becomes that call-context entry) or `numbered`
+    flag's value becomes that call-context entry), `numbered`
     (`{property}`: print only that output property, its lines numbered;
-    refused with `--format json`/`table`);
+    refused with `--format json`/`table`) or `value` (`{property}`: print
+    only that output property, as given, on one line, or nothing when it
+    is `null` or absent, whatever the format);
+  - `local`, an operation that acts on the machine the adapter runs on: it
+    writes files outside the plan repo, mutates a git repository or spawns
+    a process (see [Workspace ports](#workspace-ports)). `mutates` still
+    means only that it stages plan-repo writes;
   - `command`, where the operation sits and how it runs: `path` (its words
     — absent, `<group> <verb>`; one word, a top-level verb; none, no
     command), `aliases` of the last word, `about` (long help),
@@ -218,8 +224,8 @@ renders it, with whatever it knows about how to satisfy one.
   Every property a hint names must be a top-level property of the input
   schema — a `conflicts`, `requires`, `required_unless` or
   `requires_one_of` entry's may instead be one of the operation's adapter
-  flags (or an editor body's `no-edit`), and a `numbered` flag's and
-  `fails_when` must be one of the output schema
+  flags (or an editor body's `no-edit`), and a `numbered` or `value`
+  flag's and `fails_when` must be one of the output schema
   (`invalid-output-hint` otherwise). Every hint but `positional`, `env` and
   `body` arrived in host API `0.1.7`; an extension using one should require
   `^0.1.7`. `rdm` reads them to shape an operation as a command: see
@@ -385,7 +391,8 @@ detail. The gates extension's refusals are its first user.
 
 ## Workspace ports
 
-An operation never runs git itself: under a server, the process's own cwd
+An operation never runs git itself — except a local operation, which acts
+on the adapter's own machine: under a server, the process's own cwd
 is not the caller's checkout. The repositories beyond the plan repo reach
 it as **workspace ports** the adapter attaches, in `Ports::workspace`
 (`Ports::new(store, context).with_workspace(..)`; nothing by default):
@@ -412,6 +419,18 @@ the CLI arms and `rdm op call` use it, so a command and its operation
 receive identical ports. An adapter with no checkout (rdm-server, when it
 adopts operations) attaches none, and a read fails with
 `NoRepository { role, facet }`. Event deliveries may read the workspace.
+
+**Local operations.** An operation whose hints set `local` acts on the
+machine the adapter runs on: it writes files outside the plan repo,
+mutates a git repository or spawns a process. It runs in the adapter's
+working directory and environment, reads the invoking checkout and the
+plan root from the workspace facts (`Host::repo_location(Checkout)`,
+`Host::plan_location()`), and resolves the paths it is given there. Its
+effects are not part of the call's changeset and are not undone when the
+call fails. An adapter serving remote callers never offers a local
+operation. Like every hint this is advisory: rdm-server registers none of
+the extensions that declare one, and any enforcement belongs to the
+server split.
 
 ## One top-level operation is one changeset
 
@@ -1368,7 +1387,11 @@ and so is a second one for the same group.
   becomes the call-context entry its `key` names (`--override-gate
   <REASON>` is `gate.override`); a `numbered` flag is a switch that prints
   only the output property it names, each line numbered `cat -n` style, and
-  is refused with an explicit `--format json` or `--format table`. An
+  is refused with an explicit `--format json` or `--format table`; a
+  `value` flag is a switch that prints only the output property it names,
+  as given, alone on one line — a string unquoted, anything else as JSON —
+  or nothing when it is `null` or absent, and takes precedence over
+  `--format`, so it is never refused with one (`config get --raw`). An
   adapter flag that is not a flag name, or that is already a flag of the
   command, makes the operation no command.
 - **Conflicts.** Each `conflicts` pair — properties or adapter flags — is
@@ -1403,8 +1426,10 @@ After a read-only operation it prints the uncommitted-changes hint every
 read command prints. A command whose `command` hint sets
 `without_plan_repo` is the exception to the `rdm.toml` refusal (a repo too
 new is still refused): at a root with no `rdm.toml` its operation is called
-over an empty store with no workspace attached, and no uncommitted hint is
-printed.
+with no workspace attached over the root's own store when one opens (a git
+checkout), else over an empty store, and no uncommitted hint is printed. A
+mutating operation that writes to that empty store fails the command
+(exit 1, `no plan repo at <root>: nothing was written`).
 
 **Exit status.** A command exits 0 when its operation succeeds, 1 when
 rdm or the operation refuses it, and 2 for a command-line error. A command

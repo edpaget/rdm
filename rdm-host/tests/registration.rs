@@ -395,6 +395,18 @@ fn every_interface_hint_must_name_what_it_hints() {
         }
     );
     assert!(err.to_string().contains("output schema"), "{err}");
+    // So does a value flag.
+    assert_eq!(
+        spec(AdapterHints::default().adapter_flag(AdapterFlag::value("raw", "body", None))).check(),
+        Ok(())
+    );
+    assert_eq!(
+        spec(AdapterHints::default().adapter_flag(AdapterFlag::value("raw", "text", None))).check(),
+        Err(ManifestError::InvalidOutputHint {
+            op: "gamma.run".to_string(),
+            property: "text".to_string()
+        })
+    );
 
     // A command's `fails_when` names an output property.
     assert_eq!(
@@ -492,6 +504,29 @@ fn a_command_hints_stderr_warnings_round_trip() {
     );
     let decoded: CommandHint = serde_json::from_value(json!({ "about": "a" })).unwrap();
     assert!(!decoded.warnings_on_stderr);
+}
+
+#[test]
+fn a_local_operation_and_a_value_flag_round_trip() {
+    let hints = AdapterHints::default()
+        .local()
+        .adapter_flag(AdapterFlag::value("raw", "value", Some("Print the value")));
+    let encoded = serde_json::to_value(&hints).unwrap();
+    assert_eq!(
+        encoded,
+        json!({
+            "local": true,
+            "adapter_flags": [
+                { "flag": "raw", "help": "Print the value", "action": "value", "property": "value" }
+            ]
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<AdapterHints>(encoded).unwrap(),
+        hints
+    );
+    let decoded: AdapterHints = serde_json::from_value(json!({ "positional": ["a"] })).unwrap();
+    assert!(!decoded.local);
 }
 
 #[test]

@@ -68,7 +68,8 @@ require `"^0.1.6"`.
 operation's `hints` in the manifest: `body_input` (`flag`, `piped`,
 `editor` or `flag-or-editor`), `project`, `flags` (with a flag's
 `hyphen_values`), `conflicts`, `requires`, `required_unless`,
-`requires_one_of`, `adapter_flags` and `command` (with its `fails_when`,
+`requires_one_of`, `adapter_flags` (with the `value` action), `local`
+and `command` (with its `fails_when`,
 `without_plan_repo` and `warnings_on_stderr`; a one-word `path` that names
 a group is the group's own command, and an `env` hint on a property in a
 `conflicts` pair yields to its partner)

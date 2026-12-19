@@ -542,6 +542,75 @@ fn warnings_kept_on_stderr_leave_the_json_output_bare() {
 }
 
 #[test]
+fn a_value_flag_prints_the_value_alone_in_every_format() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+    for format in ["human", "json", "table", "markdown"] {
+        let bare = |value: &[&str]| {
+            let mut argv = vec!["acme", "pick-value", "--bare", "--format", format];
+            argv.extend(value);
+            stdout(&fx, &argv)
+        };
+        assert_eq!(bare(&["--value", "hi"]), "hi\n", "{format}");
+        assert_eq!(bare(&["--value", "3"]), "3\n", "{format}");
+        assert_eq!(bare(&["--value", "null"]), "", "{format}");
+        assert_eq!(bare(&[]), "", "{format}");
+    }
+    // Without it, the output prints as usual.
+    assert_eq!(
+        fx.run_json(&["acme", "pick-value", "--value", "hi", "--format", "json"]),
+        json!({ "value": "hi" })
+    );
+}
+
+/// A fresh git repository with no `rdm.toml`.
+fn git_root() -> tempfile::TempDir {
+    let dir = tempfile::TempDir::new().unwrap();
+    let status = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir.path())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_WORK_TREE")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    dir
+}
+
+#[test]
+fn a_command_without_a_plan_repo_writes_through_the_roots_store() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    // A git root with no `rdm.toml`: the write lands there.
+    let git = git_root();
+    let out = fx
+        .rdm_at(git.path())
+        .args(["acme", "touch", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        fs::read_to_string(git.path().join("notes/touch.txt")).unwrap(),
+        "touched\n"
+    );
+
+    // A root that is not a git repository: nothing is written, and the
+    // command fails.
+    let bare = tempfile::TempDir::new().unwrap();
+    let out = fx
+        .rdm_at(bare.path())
+        .args(["acme", "touch"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("nothing was written"), "{stderr}");
+    assert_eq!(fs::read_dir(bare.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn an_optional_project_is_filled_in_only_when_one_resolves() {
     let fx = Fixture::new();
     trust(&fx, "acme", Scenario::new("acme"));

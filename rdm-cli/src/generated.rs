@@ -794,7 +794,9 @@ fn adapter_arg(flag: &AdapterFlag) -> Arg {
                 .clone()
                 .unwrap_or_else(|| flag.flag.replace('-', "_").to_uppercase()),
         ),
-        AdapterAction::Ignored | AdapterAction::Numbered { .. } => arg.action(ArgAction::SetTrue),
+        AdapterAction::Ignored | AdapterAction::Numbered { .. } | AdapterAction::Value { .. } => {
+            arg.action(ArgAction::SetTrue)
+        }
     };
     if let Some(help) = &flag.help {
         arg = arg.help(help.clone());

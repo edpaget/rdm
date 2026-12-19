@@ -42,12 +42,16 @@ pub(crate) struct Invocation {
 /// when that finds one), the body as the operation's body input says, and
 /// each context flag's call-context entry. A numbered flag prints only
 /// the output property it names, numbered, and is refused with an explicit
-/// `--format json` or `table`. After a read-only operation the uncommitted
-/// hint is printed, as every read command prints it.
+/// `--format json` or `table`. A value flag prints only the output property
+/// it names, alone on one line, or nothing when it is `null` or absent,
+/// whatever the format. After a read-only operation the uncommitted hint is
+/// printed, as every read command prints it.
 ///
 /// A command whose `command` hint says it runs without a plan repo is not
-/// refused for a root with no `rdm.toml`: it is called over an empty store,
-/// with no workspace, and prints no uncommitted hint. One whose hint names a
+/// refused for a root with no `rdm.toml`: it is called, with no workspace,
+/// over the root's store when one opens (a git checkout), else over an
+/// empty store — when a mutating operation wrote to that one, the command
+/// fails, as nothing was written — and prints no uncommitted hint. One whose hint names a
 /// `fails_when` output property exits with status 1, once everything is
 /// printed, when its output has that property `true`.
 pub(crate) fn run(
@@ -115,13 +119,42 @@ pub(crate) fn run(
                 .map_err(|err| anyhow!("--{}: {err}", flag.flag))?;
         }
     }
-    let outcome = if in_repo {
-        super::op::invoke(host, &repo.root, &op.spec.name, input, &context)?
+    // Without a plan repo, the operation runs over the root's own store when
+    // one opens (a git checkout), else over an empty one, which nothing may
+    // write to.
+    let (outcome, staged) = if in_repo {
+        let outcome = super::op::invoke(host, &repo.root, &op.spec.name, input, &context)?;
+        (outcome, op.spec.mutates)
+    } else if let Ok(mut store) = super::make_store(&repo.root) {
+        let outcome =
+            super::op::invoke_on(host, Ports::new(&mut store, &context), &op.spec.name, input)?;
+        (outcome, op.spec.mutates)
     } else {
         let mut store = rdm_kernel::MemoryStore::new();
-        super::op::invoke_on(host, Ports::new(&mut store, &context), &op.spec.name, input)?
+        let outcome =
+            super::op::invoke_on(host, Ports::new(&mut store, &context), &op.spec.name, input)?;
+        // Every write the call flushed advanced the store's head.
+        use rdm_kernel::VersionedStore;
+        if store.head_sha()? != rdm_kernel::MemoryStore::new().head_sha()? {
+            bail!(
+                "no plan repo at {}: nothing was written",
+                repo.root.display()
+            );
+        }
+        (outcome, false)
     };
-    if let Some((_, property)) = numbered {
+    let value = op
+        .shape
+        .value()
+        .filter(|(flag, _)| adapter_flags.contains_key(&flag.flag));
+    if let Some((_, property)) = value {
+        super::op::print_warnings(&outcome.warnings);
+        match outcome.output.get(property) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(text)) => println!("{text}"),
+            Some(other) => println!("{other}"),
+        }
+    } else if let Some((_, property)) = numbered {
         super::op::print_warnings(&outcome.warnings);
         let body = outcome.output.get(property).and_then(Value::as_str);
         print!(
@@ -141,7 +174,7 @@ pub(crate) fn run(
     if !op.spec.mutates && in_repo {
         super::maybe_print_uncommitted_hint(&super::make_store(&repo.root)?);
     }
-    super::op::report(&outcome, op.spec.mutates && in_repo);
+    super::op::report(&outcome, staged);
     if let Some(property) = &op.shape.fails_when
         && outcome.output.get(property) == Some(&Value::Bool(true))
     {

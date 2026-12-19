@@ -85,6 +85,12 @@
 //!   <n>-meter report`;
 //! - `<n>.chirp {}` warns `<n>.chirped` and returns `{chirp: "chirp"}`, its
 //!   warnings kept on stderr under `--format json` (`warnings_on_stderr`);
+//! - `<n>.pick-value {value?}` returns its input, and its `--bare` switch
+//!   prints only `value` (a value adapter flag);
+//! - `<n>.touch {}` writes `notes/touch.txt` and returns `{}`, a mutating
+//!   command that runs with or without a plan repo (`without_plan_repo`);
+//! - `<n>.wander {to?}` returns its input, an operation that acts on the
+//!   adapter's machine (`local`);
 //! - each name in the scenario's `echo_as` is one more operation that
 //!   behaves as `<n>.echo`, whatever its group — a `help` verb, or a
 //!   built-in's operation name.
@@ -990,6 +996,46 @@ impl Extension for ScenarioExtension {
                         object(&["chirp"]),
                     )
                 },
+                OperationSpec {
+                    hints: AdapterHints::default().adapter_flag(AdapterFlag::value(
+                        "bare",
+                        "value",
+                        Some("Print the value alone"),
+                    )),
+                    ..self.op(
+                        "pick-value",
+                        false,
+                        json!({
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": { "value": {} }
+                        }),
+                        json!({ "type": "object", "properties": { "value": {} } }),
+                    )
+                },
+                OperationSpec {
+                    hints: AdapterHints::default()
+                        .command(CommandHint::default().without_plan_repo()),
+                    ..self.op(
+                        "touch",
+                        true,
+                        json!({ "type": "object", "additionalProperties": false }),
+                        json!({ "type": "object" }),
+                    )
+                },
+                OperationSpec {
+                    hints: AdapterHints::default().local(),
+                    ..self.op(
+                        "wander",
+                        false,
+                        json!({
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": { "to": { "type": "string" } }
+                        }),
+                        json!({ "type": "object" }),
+                    )
+                },
             ]
             .into_iter()
             .chain(echoes)
@@ -1069,7 +1115,11 @@ impl Extension for ScenarioExtension {
             "bad-output" => Ok(json!("not an object")),
             "note" => Ok(json!({ "id": input["id"], "text": input["text"] })),
             "amend" | "greet" | "hello" | "card" | "renumber" | "pick" | "fold" | "meter-read"
-            | "meter-report" => Ok(input),
+            | "meter-report" | "pick-value" | "wander" => Ok(input),
+            "touch" => {
+                host.write_path(&RelPath::new("notes/touch.txt")?, "touched\n".to_string())?;
+                Ok(json!({}))
+            }
             "chirp" => {
                 host.warn(Warning::new(
                     format!("{}.chirped", self.scenario.name),

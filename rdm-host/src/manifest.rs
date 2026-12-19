@@ -211,6 +211,16 @@ pub struct AdapterHints {
     /// Where the operation sits on a command line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<CommandHint>,
+    /// Whether the operation acts on the machine the adapter runs on: it
+    /// writes files outside the plan repo, mutates a git repository or
+    /// spawns a process. It runs in the adapter's working directory and
+    /// environment, reads the invoking checkout and the plan root from the
+    /// workspace facts, and resolves the paths it is given there. Its
+    /// effects are not part of the call's changeset and are not undone
+    /// when the call fails. An adapter serving remote callers never offers
+    /// a local operation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
 }
 
 /// Where an operation's body comes from besides `--body`
@@ -362,6 +372,23 @@ impl AdapterFlag {
         }
     }
 
+    /// A switch printing only output property `property`, as given, on one
+    /// line — nothing when it is `null` or absent — whatever the format.
+    #[must_use]
+    pub fn value(
+        flag: impl Into<String>,
+        property: impl Into<String>,
+        help: Option<&str>,
+    ) -> AdapterFlag {
+        AdapterFlag {
+            flag: flag.into(),
+            help: help.map(str::to_string),
+            action: AdapterAction::Value {
+                property: property.into(),
+            },
+        }
+    }
+
     /// Whether the flag takes a value.
     #[must_use]
     pub fn takes_value(&self) -> bool {
@@ -386,6 +413,14 @@ pub enum AdapterAction {
     /// A switch: print only output property `property`, each line numbered;
     /// refused with a structured output format.
     Numbered {
+        /// The output property printed.
+        property: String,
+    },
+    /// A switch: print only output property `property`, as given, on one
+    /// line, or nothing when the output or the property is `null` or
+    /// absent. It takes precedence over the output format, so it is never
+    /// refused with one (`config get --raw`).
+    Value {
         /// The output property printed.
         property: String,
     },
@@ -557,6 +592,14 @@ impl AdapterHints {
         self.command = Some(command);
         self
     }
+
+    /// The hints with the operation acting on the adapter's own machine
+    /// ([`local`](Self::local)).
+    #[must_use]
+    pub fn local(mut self) -> AdapterHints {
+        self.local = true;
+        self
+    }
 }
 
 /// Why a manifest is invalid.
@@ -586,7 +629,7 @@ pub enum ManifestError {
         property: String,
     },
     /// An adapter hint names a property the output schema does not declare
-    /// (a numbered adapter flag's printed property, or a command's
+    /// (a numbered or value adapter flag's printed property, or a command's
     /// `fails_when`).
     InvalidOutputHint {
         /// The operation.
@@ -698,7 +741,7 @@ impl Manifest {
     /// hinted property is a top-level property of its operation's input
     /// schema (a conflict's, requires' or required-unless' may instead be
     /// one of its adapter flags, or `no-edit` beside an editor body, and a
-    /// numbered adapter flag's or the command's `fails_when` is a top-level
+    /// numbered or value adapter flag's or the command's `fails_when` is a top-level
     /// property of its output schema), and every subscription names a kind
     /// and an event no other subscription names.
     ///
@@ -780,7 +823,9 @@ impl Manifest {
                 .adapter_flags
                 .iter()
                 .filter_map(|flag| match &flag.action {
-                    AdapterAction::Numbered { property } => Some(property),
+                    AdapterAction::Numbered { property } | AdapterAction::Value { property } => {
+                        Some(property)
+                    }
                     _ => None,
                 });
             let fails_when = hints

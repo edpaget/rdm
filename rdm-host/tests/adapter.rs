@@ -506,6 +506,38 @@ fn a_command_hints_failure_status_and_plan_repo_freedom_reach_the_shape() {
         shape(CommandHint::default().warnings_on_stderr()).warnings_on_stderr,
         "warnings_on_stderr reaches the shape"
     );
+    assert!(!plain.local);
+    let local = CommandShape::new(
+        &spec(
+            "acme.check",
+            json!({ "type": "object", "properties": {} }),
+            AdapterHints::default().local(),
+        ),
+        &[],
+    )
+    .unwrap();
+    assert!(local.local, "local reaches the shape");
+}
+
+#[test]
+fn a_value_flag_names_the_output_property_it_prints() {
+    let shape = CommandShape::new(
+        &spec(
+            "acme.get",
+            json!({ "type": "object", "properties": {} }),
+            AdapterHints::default().adapter_flag(AdapterFlag::value("raw", "value", None)),
+        ),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        shape
+            .value()
+            .map(|(flag, property)| (flag.flag.as_str(), property)),
+        Some(("raw", "value"))
+    );
+    assert!(!shape.adapter_flag("raw").unwrap().takes_value());
+    assert_eq!(shape.numbered(), None);
 }
 
 #[test]

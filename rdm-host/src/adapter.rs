@@ -73,7 +73,9 @@
 //!   property: when the output has it `true`, the command prints the output
 //!   and then fails. Its `without_plan_repo` lets the command run with no
 //!   plan repo, and its `warnings_on_stderr` keeps the command's warnings
-//!   out of a structured output format, on stderr.
+//!   out of a structured output format, on stderr. The `local` hint marks
+//!   an operation that acts on the adapter's own machine
+//!   ([`CommandShape::local`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -181,6 +183,9 @@ pub struct CommandShape {
     /// Whether the command's warnings stay on stderr under a structured
     /// output format, its output printed alone.
     pub warnings_on_stderr: bool,
+    /// Whether the operation acts on the adapter's own machine
+    /// ([`AdapterHints::local`](crate::AdapterHints::local)).
+    pub local: bool,
 }
 
 /// One side of a pair of parameters: a conflict
@@ -949,6 +954,7 @@ impl CommandShape {
             fails_when: command.fails_when,
             without_plan_repo: command.without_plan_repo,
             warnings_on_stderr: command.warnings_on_stderr,
+            local: hints.local,
             summary: spec.summary.clone(),
             params,
             body_input,
@@ -981,6 +987,18 @@ impl CommandShape {
             .iter()
             .find_map(|flag| match &flag.action {
                 AdapterAction::Numbered { property } => Some((flag, property.as_str())),
+                _ => None,
+            })
+    }
+
+    /// The value adapter flag and the output property it prints, if the
+    /// operation has one.
+    #[must_use]
+    pub fn value(&self) -> Option<(&AdapterFlag, &str)> {
+        self.adapter_flags
+            .iter()
+            .find_map(|flag| match &flag.action {
+                AdapterAction::Value { property } => Some((flag, property.as_str())),
                 _ => None,
             })
     }
