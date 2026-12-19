@@ -2,89 +2,89 @@ $ rdm tree --format json --project test
 status: 0
 --- stdout
 {
-  "name": "test",
-  "kind": "project",
   "children": [
     {
-      "name": "alpha",
-      "kind": "roadmap",
-      "ref": "alpha",
-      "review_ref": "roadmap/alpha",
       "children": [
         {
-          "name": "phase-1-one",
+          "children": [],
           "kind": "phase",
-          "status": "done",
+          "name": "phase-1-one",
           "ref": "alpha/phase-1-one",
           "review_ref": "phase/alpha/phase-1-one",
-          "children": []
+          "status": "done"
         },
         {
-          "name": "phase-2-two",
+          "children": [],
           "kind": "phase",
-          "status": "in-progress",
+          "name": "phase-2-two",
           "ref": "alpha/phase-2-two",
           "review_ref": "phase/alpha/phase-2-two",
-          "children": []
+          "status": "in-progress"
         },
         {
-          "name": "phase-3-three",
+          "children": [],
           "kind": "phase",
-          "status": "not-started",
+          "name": "phase-3-three",
           "ref": "alpha/phase-3-three",
           "review_ref": "phase/alpha/phase-3-three",
-          "children": []
+          "status": "not-started"
         },
         {
-          "name": "phase-4-four",
+          "children": [],
           "kind": "phase",
-          "status": "blocked",
+          "name": "phase-4-four",
           "ref": "alpha/phase-4-four",
           "review_ref": "phase/alpha/phase-4-four",
-          "children": []
+          "status": "blocked"
         }
-      ]
+      ],
+      "kind": "roadmap",
+      "name": "alpha",
+      "ref": "alpha",
+      "review_ref": "roadmap/alpha"
     },
     {
-      "name": "beta",
-      "kind": "roadmap",
-      "ref": "beta",
-      "review_ref": "roadmap/beta",
       "children": [
         {
-          "name": "phase-1-start",
+          "children": [],
           "kind": "phase",
-          "status": "not-started",
+          "name": "phase-1-start",
           "ref": "beta/phase-1-start",
           "review_ref": "phase/beta/phase-1-start",
-          "children": []
+          "status": "not-started"
         }
-      ]
+      ],
+      "kind": "roadmap",
+      "name": "beta",
+      "ref": "beta",
+      "review_ref": "roadmap/beta"
     },
     {
-      "name": "gamma",
-      "kind": "roadmap",
-      "ref": "gamma",
-      "review_ref": "roadmap/gamma",
       "children": [
         {
-          "name": "phase-1-first",
+          "children": [],
           "kind": "phase",
-          "status": "done",
+          "name": "phase-1-first",
           "ref": "gamma/phase-1-first",
           "review_ref": "phase/gamma/phase-1-first",
-          "children": []
+          "status": "done"
         },
         {
-          "name": "phase-2-second",
+          "children": [],
           "kind": "phase",
-          "status": "done",
+          "name": "phase-2-second",
           "ref": "gamma/phase-2-second",
           "review_ref": "phase/gamma/phase-2-second",
-          "children": []
+          "status": "done"
         }
-      ]
+      ],
+      "kind": "roadmap",
+      "name": "gamma",
+      "ref": "gamma",
+      "review_ref": "roadmap/gamma"
     }
-  ]
+  ],
+  "kind": "project",
+  "name": "test"
 }
 --- stderr

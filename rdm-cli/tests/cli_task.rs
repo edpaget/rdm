@@ -893,9 +893,9 @@ fn promote_requires_roadmap_slug_or_into() {
         .arg(dir.path())
         .args(["promote", "no-target-task", "--project", "fbm"])
         .assert()
-        .failure()
+        .code(1)
         .stderr(predicate::str::contains(
-            "provide either --roadmap-slug <new> to create a roadmap or --into <existing> to consolidate into one",
+            "pass exactly one of roadmap_slug (a new roadmap) or into (an existing one)",
         ));
 }
 
@@ -929,7 +929,8 @@ fn promote_rejects_body_or_no_edit_on_roadmap_slug_path() {
     init_with_project(&dir);
     create_task(&dir, "legacy-task", "Legacy Task");
 
-    // --body only applies to --into, not the create-new-roadmap path.
+    // --body only applies to --into, not the create-new-roadmap path: a
+    // usage error.
     rdm()
         .arg("--root")
         .arg(dir.path())
@@ -944,8 +945,8 @@ fn promote_rejects_body_or_no_edit_on_roadmap_slug_path() {
             "fbm",
         ])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("only apply to --into"));
+        .code(2)
+        .stderr(predicate::str::contains("cannot be used with '--body"));
 
     // --no-edit likewise is rejected on the --roadmap-slug path.
     rdm()
@@ -961,8 +962,8 @@ fn promote_rejects_body_or_no_edit_on_roadmap_slug_path() {
             "fbm",
         ])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("only apply to --into"));
+        .code(2)
+        .stderr(predicate::str::contains("cannot be used with '--no-edit'"));
 }
 
 #[test]

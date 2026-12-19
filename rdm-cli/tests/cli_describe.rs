@@ -99,8 +99,8 @@ fn describe_markdown_format() {
         .args(["describe", "--format", "markdown"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("## Entity Types"))
-        .stdout(predicate::str::contains("**project**"));
+        .stdout(predicate::str::contains("| Entity | Description |"))
+        .stdout(predicate::str::contains("| project |"));
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn describe_entity_markdown_format() {
         .args(["describe", "task", "--format", "markdown"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("## task"))
+        .stdout(predicate::str::contains("# task\n"))
         .stdout(predicate::str::contains("| Field |"));
 }
 
@@ -244,6 +244,6 @@ fn describe_phase_human_format_prints_terminal_and_flags_lines() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "    terminal: done, wont-fix\n    flags: blocked → --reason\n",
+            "; terminal: done, wont-fix; flags: blocked → --reason",
         ));
 }

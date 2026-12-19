@@ -9,9 +9,10 @@
 //! ([`display`]).
 //!
 //! It offers the roadmap and phase commands as host operations
-//! ([`RoadmapsExtension`]), over the same functions the `rdm roadmap …`,
-//! `rdm phase …`, `rdm list`, `rdm next`, `rdm tree` and `rdm promote`
-//! commands call directly:
+//! ([`RoadmapsExtension`]), from which the `rdm roadmap …`, `rdm phase …`,
+//! `rdm list`, `rdm next`, `rdm tree` and `rdm promote` commands are
+//! generated, each printing its text and markdown through its view
+//! ([`display::view`]):
 //!
 //! - `roadmap.create`, `roadmap.show`, `roadmap.update`, `roadmap.list`,
 //!   `roadmap.depend`, `roadmap.undepend`, `roadmap.deps`, `roadmap.delete`,

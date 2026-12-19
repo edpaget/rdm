@@ -1,7 +1,8 @@
 $ rdm tree --format human --project test
 status: 0
 --- stdout
-test
+# test
+
 ├── alpha
 │   ├── phase-1-one [done]
 │   ├── phase-2-two [in-progress]

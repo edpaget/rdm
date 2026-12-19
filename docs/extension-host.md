@@ -757,9 +757,10 @@ operation) is reported as it is. `rdm worktree`, `rdm verify run` and
 `rdm review source` exist only with the `ext-worktrees` feature (which
 needs `git`).
 
-Tasks followed (`extract-roadmaps-and-tasks` phase 1): `rdm task` and
-`rdm promote` call only `rdm_ext_tasks` and exist only with the
-`ext-tasks` feature, and rdm-server's task handlers call the crate
+Tasks followed (`extract-roadmaps-and-tasks` phase 1): `rdm task` is
+generated from `rdm_ext_tasks`' operations and exists only with the
+`ext-tasks` feature (`rdm promote` moved to the roadmaps extension,
+below), and rdm-server's task handlers call the crate
 directly. Every other extension reads tasks only through the host, by
 the helper the worktrees extension introduced, now
 `rdm_extkit::items::PlanItems`: `task.get` for one task (review targets,
@@ -776,11 +777,13 @@ report and the tree list no tasks, and every other task read fails with
 
 Roadmaps and phases followed (`extract-roadmaps-and-tasks` phase 2): `rdm
 roadmap`, `rdm phase`, `rdm list`, `rdm next`, `rdm tree` and `rdm
-promote` call only `rdm_ext_roadmaps` and exist only with the
-`ext-roadmaps` feature, and rdm-server's roadmap and phase handlers call
-the crate directly. `rdm promote` is the roadmaps extension's
-`roadmap.promote`, which reads the task through `task.get` and writes it
-through `task.fold-into`. Every other extension reads roadmaps and phases
+promote` are generated from `rdm_ext_roadmaps`' operations and exist only
+with the `ext-roadmaps` feature, and rdm-server's roadmap and phase
+handlers call the crate directly. `rdm promote` is the roadmaps
+extension's `roadmap.promote`, which reads the task through `task.get` and
+writes it through `task.fold-into`. `rdm describe` is the projects
+extension's `describe.show`, and exists only with the `ext-projects`
+feature. Every other extension reads roadmaps and phases
 only through the host, by the same `PlanItems` helper: `roadmap.get` and
 `phase.get` for one item (review targets, a plan's `implements`, a run's
 target), `roadmap.records` for every roadmap with its phases (the
@@ -800,7 +803,8 @@ rows, run on two copies of one seeded repo).
 
 - **Generated commands.** `rdm task …`, `rdm roadmap …`, `rdm phase …`,
   `rdm plan …`, `rdm review …`, `rdm link …`, `rdm backlinks`, `rdm
-  migrate links`, `rdm search`, `rdm tag list` and `rdm backlog report`
+  migrate links`, `rdm search`, `rdm tag list`, `rdm backlog report`,
+  `rdm list`, `rdm next`, `rdm tree`, `rdm promote` and `rdm describe`
   are generated from their operations (see
   [The generated CLI](#the-generated-cli)): their adapter hints state the
   command's interface, and their views its text and markdown output, so for
@@ -836,13 +840,15 @@ rows, run on two copies of one seeded repo).
   `{task}` and `phase.update` returns `{phase}`, each recording its
   needs-review warning through `Host::warn`. Error text is not held to
   parity.
-- **Top-level verbs** with no CLI group: `rdm list` → `roadmap.overview`,
-  `rdm next` → `phase.next`, `rdm tree` → `tree.show`, `rdm describe` →
-  `describe.show`, `rdm promote` → `roadmap.promote`, `rdm cost` →
-  `cost.session`. `rdm backlinks` is `link.backlinks` and `rdm search`
-  `search.query`, each generated at that path by its command hint;
+- **Top-level verbs** with no CLI group: `rdm cost` → `cost.session`.
+  `rdm backlinks` is `link.backlinks`, `rdm search` `search.query`, `rdm
+  list` `roadmap.overview`, `rdm next` `phase.next`, `rdm tree`
+  `tree.show`, `rdm promote` `roadmap.promote` and `rdm describe`
+  `describe.show`, each generated at that path by its command hint.
   `search.query` hints no project, since `rdm search --project` is a
-  filter no default fills in.
+  filter no default fills in; `roadmap.overview` does not require one,
+  so `rdm list --all` runs with none resolvable; `describe.show` hints no
+  project and runs without a plan repo.
 
 ### In scope (74)
 
@@ -1194,7 +1200,8 @@ The derived first-party commands (`rdm worktree …` and the rest) still
 call rdm's library directly rather than through the host, and a generated
 built-in command (`rdm task …`, `rdm roadmap …`, `rdm phase …`,
 `rdm plan …`, `rdm review …`, `rdm link …`, `rdm backlinks`, `rdm migrate
-links`, `rdm search`, `rdm tag list`, `rdm backlog report`) runs on the
+links`, `rdm search`, `rdm tag list`, `rdm backlog report`, `rdm list`,
+`rdm next`, `rdm tree`, `rdm promote`, `rdm describe`) runs on the
 built-in host
 alone, so a
 trusted executable's `pre-write` and `validate` subscribers see writes made
@@ -1242,16 +1249,19 @@ command (a group may hold several built-in extensions' operations), and
 the links extension's five command operations make every `rdm link …`
 command, `rdm backlinks` (a top-level verb, by its hint's `path`) and `rdm
 migrate links`, and the search extension's three make `rdm search` (a
-top-level verb), `rdm tag list` and `rdm backlog report`; a
+top-level verb), `rdm tag list` and `rdm backlog report`, as the roadmaps
+extension's `roadmap.overview`, `phase.next`, `tree.show` and
+`roadmap.promote` make the top-level `rdm list`, `rdm next`, `rdm tree`
+and `rdm promote`, and the projects extension's `describe.show` makes
+`rdm describe`; a
 built-in's
 generated command runs on the built-in host
 alone, so no executable extension is started for it. A built-in group that
 is generated takes the place of the derived one, and an executable's
 operation in that group is skipped (`first-party group`). A built-in
 operation without a `command` hint (the kernel's `doc.*`, the four op-only
-task operations, `roadmap.get`, `roadmap.records`, `roadmap.overview` for
-`rdm list`, `roadmap.promote` for `rdm promote`, `phase.get`, `phase.next`
-for `rdm next`, `phase.stamp-review`, `tree.show`, `plan.apply-verdict`,
+task operations, `roadmap.get`, `roadmap.records`, `phase.get`,
+`phase.stamp-review`, `plan.apply-verdict`,
 `review.annotations`, `review.records`, `worktree.status` and the rest) has
 no
 generated command: it keeps its derived

@@ -2,6 +2,8 @@ $ rdm promote other --into alpha --no-edit --format human --project test
 status: 0
 --- stdout
 Consolidated task 'other' → roadmap 'alpha' as phase 'other' (task status: done)
+
+Next: rdm phase show other --project test --roadmap alpha
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase list --roadmap alpha --project test

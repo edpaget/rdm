@@ -122,7 +122,9 @@ fn next_fresh_roadmap_prints_phase_one() {
         .args(["next", "--roadmap", "two-way", "--project", "fbm"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("1 core (not-started)"));
+        .stdout(predicate::str::contains(
+            "Phase: 1 core\nStatus: not-started\n",
+        ));
 }
 
 #[test]
@@ -165,7 +167,7 @@ fn next_complete_roadmap_nothing_actionable() {
         .args(["next", "--roadmap", "two-way", "--project", "fbm"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Nothing actionable in two-way."));
+        .stdout(predicate::str::contains("Nothing actionable."));
 
     rdm()
         .arg("--root")
@@ -243,8 +245,8 @@ fn next_surfaces_difficulty_and_model() {
         .args(["next", "--roadmap", "two-way", "--project", "fbm"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("difficulty: hard"))
-        .stdout(predicate::str::contains("model: large"));
+        .stdout(predicate::str::contains("Difficulty: hard"))
+        .stdout(predicate::str::contains("Model: large"));
 
     // JSON output includes the difficulty/model keys and values.
     rdm()
@@ -286,11 +288,13 @@ fn next_markdown_format_succeeds() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("1 core (not-started)"));
+        .stdout(predicate::str::contains(
+            "- **Phase:** 1 core\n- **Status:** not-started\n",
+        ));
 }
 
 #[test]
-fn next_table_format_is_rejected() {
+fn next_table_format_prints_the_result_as_a_table() {
     let dir = TempDir::new().unwrap();
     init(&dir);
     create_roadmap(&dir, "two-way");
@@ -309,8 +313,8 @@ fn next_table_format_is_rejected() {
             "table",
         ])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("table"));
+        .success()
+        .stdout(predicate::str::contains("core"));
 }
 
 #[test]

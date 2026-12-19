@@ -2,25 +2,25 @@ $ rdm tree --active --format json --project test
 status: 0
 --- stdout
 {
-  "name": "test",
-  "kind": "project",
   "children": [
     {
-      "name": "alpha",
-      "kind": "roadmap",
-      "ref": "alpha",
-      "review_ref": "roadmap/alpha",
       "children": [
         {
-          "name": "phase-2-two",
+          "children": [],
           "kind": "phase",
-          "status": "in-progress",
+          "name": "phase-2-two",
           "ref": "alpha/phase-2-two",
           "review_ref": "phase/alpha/phase-2-two",
-          "children": []
+          "status": "in-progress"
         }
-      ]
+      ],
+      "kind": "roadmap",
+      "name": "alpha",
+      "ref": "alpha",
+      "review_ref": "roadmap/alpha"
     }
-  ]
+  ],
+  "kind": "project",
+  "name": "test"
 }
 --- stderr

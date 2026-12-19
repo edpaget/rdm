@@ -2,6 +2,8 @@ $ rdm promote other --roadmap-slug other-roadmap --format human --project test
 status: 0
 --- stdout
 Promoted task 'other' → roadmap 'other-roadmap'
+
+Next: rdm roadmap show other-roadmap --project test
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm roadmap show other-roadmap --project test

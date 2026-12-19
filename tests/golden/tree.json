@@ -1,62 +1,62 @@
 {
-  "name": "fixture-proj",
-  "kind": "project",
   "children": [
     {
-      "name": "sample-roadmap",
-      "kind": "roadmap",
-      "ref": "sample-roadmap",
-      "review_ref": "roadmap/sample-roadmap",
       "children": [
         {
-          "name": "seed-one",
+          "children": [],
           "kind": "phase",
-          "status": "done",
+          "name": "seed-one",
           "ref": "sample-roadmap/seed-one",
           "review_ref": "phase/sample-roadmap/seed-one",
-          "children": []
+          "status": "done"
         },
         {
-          "name": "seed-two",
+          "children": [],
           "kind": "phase",
-          "status": "in-progress",
+          "name": "seed-two",
           "ref": "sample-roadmap/seed-two",
           "review_ref": "phase/sample-roadmap/seed-two",
-          "children": []
+          "status": "in-progress"
         },
         {
-          "name": "seed-three",
+          "children": [],
           "kind": "phase",
-          "status": "not-started",
+          "name": "seed-three",
           "ref": "sample-roadmap/seed-three",
           "review_ref": "phase/sample-roadmap/seed-three",
-          "children": []
+          "status": "not-started"
         }
-      ]
+      ],
+      "kind": "roadmap",
+      "name": "sample-roadmap",
+      "ref": "sample-roadmap",
+      "review_ref": "roadmap/sample-roadmap"
     },
     {
-      "name": "fixture-task-active",
+      "children": [],
       "kind": "task",
-      "status": "in-progress",
+      "name": "fixture-task-active",
       "ref": "task/fixture-task-active",
       "review_ref": "task/fixture-task-active",
-      "children": []
+      "status": "in-progress"
     },
     {
-      "name": "fixture-task-done",
+      "children": [],
       "kind": "task",
-      "status": "done",
+      "name": "fixture-task-done",
       "ref": "task/fixture-task-done",
       "review_ref": "task/fixture-task-done",
-      "children": []
+      "status": "done"
     },
     {
-      "name": "fixture-task-open",
+      "children": [],
       "kind": "task",
-      "status": "open",
+      "name": "fixture-task-open",
       "ref": "task/fixture-task-open",
       "review_ref": "task/fixture-task-open",
-      "children": []
+      "status": "open"
     }
-  ]
+  ],
+  "kind": "project",
+  "name": "fixture-proj"
 }

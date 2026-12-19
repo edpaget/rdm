@@ -129,7 +129,7 @@ pub mod view {
     use rdm_core::display::{gate_override_label, has_tags, join_tags, plans_label};
     use rdm_core::json::PlanRefJson;
     use rdm_core::model::GateOverride;
-    use rdm_host::{NextStep, View};
+    use rdm_host::{NextStep, TreeItem, View};
     use serde::Deserialize;
     use serde_json::{Value, json};
 
@@ -167,9 +167,12 @@ pub mod view {
         revision: Option<String>,
     }
 
-    /// One row of `roadmap.list`.
+    /// One row of `roadmap.list` or `roadmap.overview` (which names each
+    /// row's project).
     #[derive(Deserialize)]
     struct Summary {
+        #[serde(default)]
+        project: Option<String>,
         slug: String,
         title: String,
         progress: String,
@@ -290,10 +293,34 @@ pub mod view {
     ///
     /// The decode error, when `output` is not a roadmap list.
     pub fn list(output: &Value) -> Result<View, serde_json::Error> {
+        Ok(summary_table(
+            serde_json::from_value(output.clone())?,
+            false,
+        ))
+    }
+
+    /// `roadmap.overview`: `roadmap.list`'s table, led by a project column
+    /// when the rows name more than one project.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a roadmap list.
+    pub fn overview(output: &Value) -> Result<View, serde_json::Error> {
         let roadmaps: Vec<Summary> = serde_json::from_value(output.clone())?;
+        let projects: std::collections::BTreeSet<&Option<String>> =
+            roadmaps.iter().map(|roadmap| &roadmap.project).collect();
+        let several = projects.len() > 1;
+        Ok(summary_table(roadmaps, several))
+    }
+
+    /// The table of `roadmaps`, led by their project when `with_project`.
+    fn summary_table(roadmaps: Vec<Summary>, with_project: bool) -> View {
         let prioritized = roadmaps.iter().any(|roadmap| roadmap.priority.is_some());
         let tagged = roadmaps.iter().any(|roadmap| has_tags(&roadmap.tags));
         let mut columns = vec!["Roadmap", "Title", "Progress"];
+        if with_project {
+            columns.insert(0, "Project");
+        }
         if prioritized {
             columns.push("Priority");
         }
@@ -304,6 +331,9 @@ pub mod view {
             .into_iter()
             .map(|roadmap| {
                 let mut row = vec![roadmap.slug, roadmap.title, roadmap.progress];
+                if with_project {
+                    row.insert(0, roadmap.project.unwrap_or_default());
+                }
                 if prioritized {
                     row.push(roadmap.priority.unwrap_or_default());
                 }
@@ -313,11 +343,11 @@ pub mod view {
                 row
             })
             .collect();
-        Ok(View::new().table(
+        View::new().table(
             columns.into_iter().map(str::to_string).collect(),
             rows,
             Some("No roadmaps found.".to_string()),
-        ))
+        )
     }
 
     /// `roadmap.deps`: one row per roadmap that depends on others.
@@ -689,6 +719,138 @@ pub mod view {
             phase.stem, phase.phase, phase.roadmap
         ));
         Ok(phase_hint(view, &phase))
+    }
+
+    /// What `phase.next` returns, by its `result`.
+    #[derive(Deserialize)]
+    #[serde(tag = "result", rename_all = "kebab-case")]
+    enum Next {
+        Phase {
+            number: u32,
+            stem: String,
+            status: String,
+            #[serde(default)]
+            difficulty: Option<String>,
+            #[serde(default)]
+            model: Option<String>,
+        },
+        BlockedOnDependencies {
+            unmet: Vec<String>,
+        },
+        Nothing,
+    }
+
+    /// `phase.next`: the phase to work on next, with its estimate when it
+    /// has one; else what blocks the roadmap, or that nothing is left.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is no `phase.next` result.
+    pub fn next(output: &Value) -> Result<View, serde_json::Error> {
+        Ok(match serde_json::from_value(output.clone())? {
+            Next::Phase {
+                number,
+                stem,
+                status,
+                difficulty,
+                model,
+            } => {
+                let mut fields = vec![("Phase", format!("{number} {stem}")), ("Status", status)];
+                if let Some(difficulty) = difficulty {
+                    fields.push(("Difficulty", difficulty));
+                }
+                if let Some(model) = model {
+                    fields.push(("Model", model));
+                }
+                View::new().fields(fields)
+            }
+            Next::BlockedOnDependencies { unmet } => {
+                View::new().paragraph(format!("Blocked on dependencies: {}", unmet.join(", ")))
+            }
+            Next::Nothing => View::new().paragraph("Nothing actionable."),
+        })
+    }
+
+    /// The task `roadmap.promote` folded into an existing roadmap, as far
+    /// as its view reads it.
+    #[derive(Deserialize)]
+    struct FoldedTask {
+        slug: String,
+        status: String,
+    }
+
+    /// What `roadmap.promote` returns: the phase a task was folded into
+    /// with the task, or the roadmap it became.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Promoted {
+        Consolidated {
+            phase: Box<ShownPhase>,
+            task: FoldedTask,
+        },
+        Roadmap(Shown),
+    }
+
+    /// `roadmap.promote`: which task became which roadmap, or which phase
+    /// of which roadmap, and how to show it.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is no `roadmap.promote` result.
+    pub fn promote(output: &Value) -> Result<View, serde_json::Error> {
+        Ok(match serde_json::from_value(output.clone())? {
+            Promoted::Consolidated { phase, task } => {
+                let view = View::new().paragraph(format!(
+                    "Consolidated task '{}' → roadmap '{}' as phase '{}' (task status: {})",
+                    task.slug, phase.roadmap, phase.stem, task.status
+                ));
+                phase_hint(view, &phase)
+            }
+            Promoted::Roadmap(roadmap) => {
+                // The new roadmap's one phase is the task, under its slug.
+                let text = match roadmap.phases.first() {
+                    Some(phase) => format!(
+                        "Promoted task '{}' → roadmap '{}'",
+                        phase.stem, roadmap.slug
+                    ),
+                    None => format!("Promoted the task → roadmap '{}'", roadmap.slug),
+                };
+                show_hint(View::new().paragraph(text), &roadmap.project, &roadmap.slug)
+            }
+        })
+    }
+
+    /// A node of `tree.show`'s output.
+    #[derive(Deserialize)]
+    struct Node {
+        name: String,
+        #[serde(default)]
+        status: Option<String>,
+        #[serde(default)]
+        children: Vec<Node>,
+    }
+
+    /// `node` as a tree item, its status the note.
+    fn tree_item(node: Node) -> TreeItem {
+        let item =
+            TreeItem::new(node.name).children(node.children.into_iter().map(tree_item).collect());
+        match node.status {
+            Some(status) => item.note(status),
+            None => item,
+        }
+    }
+
+    /// `tree.show`: the project as a heading over its roadmaps (each with
+    /// its phases) and tasks, each phase and task noted with its status.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is no tree.
+    pub fn tree(output: &Value) -> Result<View, serde_json::Error> {
+        let root: Node = serde_json::from_value(output.clone())?;
+        Ok(View::new()
+            .heading(1, root.name)
+            .tree(root.children.into_iter().map(tree_item).collect()))
     }
 
     #[cfg(test)]
@@ -1072,6 +1234,145 @@ pub mod view {
             );
             assert!(phase_update(&shown(json!({}))).is_err());
             assert!(phase_remove(&json!({})).is_err());
+        }
+
+        #[test]
+        fn overview_names_the_project_only_when_several_are_listed() {
+            let entry = |project: &str, slug: &str| {
+                json!({
+                    "project": project, "slug": slug, "ref": slug,
+                    "review_ref": format!("roadmap/{slug}"), "title": format!("Title {slug}"),
+                    "total_phases": 2, "done_phases": 1, "progress": "1/2 done"
+                })
+            };
+            assert_eq!(
+                overview(&json!([entry("p", "a"), entry("p", "b")]))
+                    .unwrap()
+                    .text(&NoSpell),
+                "Roadmap  Title    Progress\na        Title a  1/2 done\nb        Title b  1/2 done\n"
+            );
+            assert_eq!(
+                overview(&json!([entry("p", "a"), entry("q", "b")]))
+                    .unwrap()
+                    .text(&NoSpell),
+                "Project  Roadmap  Title    Progress\n\
+                 p        a        Title a  1/2 done\n\
+                 q        b        Title b  1/2 done\n"
+            );
+            assert_eq!(
+                overview(&json!([])).unwrap().text(&NoSpell),
+                "No roadmaps found.\n"
+            );
+        }
+
+        #[test]
+        fn next_shows_the_phase_or_what_stops_the_roadmap() {
+            let phase = next(&json!({
+                "result": "phase", "roadmap": "r", "number": 2, "stem": "two",
+                "status": "not-started"
+            }))
+            .unwrap();
+            assert_eq!(phase.text(&NoSpell), "Phase: 2 two\nStatus: not-started\n");
+            let estimated = next(&json!({
+                "result": "phase", "roadmap": "r", "number": 2, "stem": "two",
+                "status": "in-progress", "difficulty": "hard", "model": "large"
+            }))
+            .unwrap();
+            assert_eq!(
+                estimated.text(&NoSpell),
+                "Phase: 2 two\nStatus: in-progress\nDifficulty: hard\nModel: large\n"
+            );
+            assert_eq!(
+                next(&json!({ "result": "blocked-on-dependencies", "unmet": ["a", "b"] }))
+                    .unwrap()
+                    .text(&NoSpell),
+                "Blocked on dependencies: a, b\n"
+            );
+            assert_eq!(
+                next(&json!({ "result": "nothing" }))
+                    .unwrap()
+                    .text(&NoSpell),
+                "Nothing actionable.\n"
+            );
+            assert!(next(&json!({ "result": "bogus" })).is_err());
+        }
+
+        #[test]
+        fn promote_says_what_the_task_became_and_how_to_show_it() {
+            let promoted = promote(&roadmap(json!({
+                "phases": [phase(1, "fix-it", "not-started")]
+            })))
+            .unwrap();
+            assert_eq!(
+                hints(&promoted),
+                [(
+                    None,
+                    NextStep {
+                        op: "roadmap.show".to_string(),
+                        input: json!({ "project": "p", "slug": "r" }),
+                    }
+                )]
+            );
+            assert_eq!(
+                promoted.text(&NoSpell),
+                "Promoted task 'fix-it' → roadmap 'r'\n\nHint: show it with `rdm roadmap show r`\n"
+            );
+            let folded = promote(&json!({
+                "phase": shown(json!({})),
+                "task": { "slug": "fix-it", "status": "done" }
+            }))
+            .unwrap();
+            assert_eq!(hints(&folded), [(None, show_step("two"))]);
+            assert_eq!(
+                folded.text(&NoSpell),
+                "Consolidated task 'fix-it' → roadmap 'r' as phase 'two' (task status: done)\n\n\
+                 Hint: show it with `rdm phase show two --roadmap r`\n"
+            );
+        }
+
+        #[test]
+        fn tree_draws_roadmaps_with_their_phases_then_tasks() {
+            let node = |name: &str, kind: &str, status: Option<&str>, children: Vec<Value>| {
+                let mut out = json!({ "name": name, "kind": kind, "children": children });
+                if let Some(status) = status {
+                    out["status"] = json!(status);
+                }
+                out
+            };
+            let tree = tree(&node(
+                "p",
+                "project",
+                None,
+                vec![
+                    node(
+                        "alpha",
+                        "roadmap",
+                        None,
+                        vec![
+                            node("one", "phase", Some("done"), vec![]),
+                            node("two", "phase", Some("in-progress"), vec![]),
+                        ],
+                    ),
+                    node("fix-bug", "task", Some("open"), vec![]),
+                ],
+            ))
+            .unwrap();
+            assert_eq!(
+                tree.text(&NoSpell),
+                "# p\n\n\
+                 ├── alpha\n\
+                 │   ├── one [done]\n\
+                 │   └── two [in-progress]\n\
+                 └── fix-bug [open]\n"
+            );
+            assert_eq!(
+                tree.markdown(&NoSpell),
+                "# p\n\n\
+                 - **alpha**\n  - **one** `done`\n  - **two** `in-progress`\n\
+                 - **fix-bug** `open`\n"
+            );
+            let empty = super::tree(&node("p", "project", None, vec![])).unwrap();
+            assert_eq!(empty.text(&NoSpell), "# p\n");
         }
     }
 }

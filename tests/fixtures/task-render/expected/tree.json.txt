@@ -2,81 +2,81 @@ $ rdm tree --format json --project test
 status: 0
 --- stdout
 {
-  "name": "test",
-  "kind": "project",
   "children": [
     {
-      "name": "alpha",
-      "kind": "roadmap",
-      "ref": "alpha",
-      "review_ref": "roadmap/alpha",
       "children": [
         {
-          "name": "phase-1-one",
+          "children": [],
           "kind": "phase",
-          "status": "done",
+          "name": "phase-1-one",
           "ref": "alpha/phase-1-one",
           "review_ref": "phase/alpha/phase-1-one",
-          "children": []
+          "status": "done"
         },
         {
-          "name": "phase-2-two",
+          "children": [],
           "kind": "phase",
-          "status": "in-progress",
+          "name": "phase-2-two",
           "ref": "alpha/phase-2-two",
           "review_ref": "phase/alpha/phase-2-two",
-          "children": []
+          "status": "in-progress"
         }
-      ]
+      ],
+      "kind": "roadmap",
+      "name": "alpha",
+      "ref": "alpha",
+      "review_ref": "roadmap/alpha"
     },
     {
-      "name": "dropped",
+      "children": [],
       "kind": "task",
-      "status": "wont-fix",
+      "name": "dropped",
       "ref": "task/dropped",
       "review_ref": "task/dropped",
-      "children": []
+      "status": "wont-fix"
     },
     {
-      "name": "dup",
+      "children": [],
       "kind": "task",
-      "status": "open",
+      "name": "dup",
       "ref": "task/dup",
       "review_ref": "task/dup",
-      "children": []
+      "status": "open"
     },
     {
-      "name": "finished",
+      "children": [],
       "kind": "task",
-      "status": "done",
+      "name": "finished",
       "ref": "task/finished",
       "review_ref": "task/finished",
-      "children": []
+      "status": "done"
     },
     {
-      "name": "fix-it",
+      "children": [],
       "kind": "task",
-      "status": "in-progress",
+      "name": "fix-it",
       "ref": "task/fix-it",
       "review_ref": "task/fix-it",
-      "children": []
+      "status": "in-progress"
     },
     {
-      "name": "other",
+      "children": [],
       "kind": "task",
-      "status": "open",
+      "name": "other",
       "ref": "task/other",
       "review_ref": "task/other",
-      "children": []
+      "status": "open"
     },
     {
-      "name": "reviewing",
+      "children": [],
       "kind": "task",
-      "status": "needs-review",
+      "name": "reviewing",
       "ref": "task/reviewing",
       "review_ref": "task/reviewing",
-      "children": []
+      "status": "needs-review"
     }
-  ]
+  ],
+  "kind": "project",
+  "name": "test"
 }
 --- stderr

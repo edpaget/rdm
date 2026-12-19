@@ -1,113 +1,110 @@
 [
   {
-    "name": "project",
     "description": "A project directory grouping roadmaps and tasks.",
     "fields": [
       {
+        "description": "Project slug identifier (used in directory names and references).",
+        "enum_values": [],
         "name": "name",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Project slug identifier (used in directory names and references)."
+        "type_name": "string"
       },
       {
+        "description": "Human-readable title.",
+        "enum_values": [],
         "name": "title",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Human-readable title."
+        "type_name": "string"
       },
       {
-        "name": "source",
-        "type_name": "object",
-        "required": false,
+        "description": "Optional source repo ({ repo, default_branch }) that rdm:src/ links in this project's documents resolve against.",
         "enum_values": [],
-        "description": "Optional source repo ({ repo, default_branch }) that rdm:src/ links in this project's documents resolve against."
+        "name": "source",
+        "required": false,
+        "type_name": "object"
       }
-    ]
+    ],
+    "name": "project"
   },
   {
-    "name": "roadmap",
     "description": "An ordered sequence of phases tracking a multi-step initiative.",
     "fields": [
       {
+        "description": "Project this roadmap belongs to.",
+        "enum_values": [],
         "name": "project",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Project this roadmap belongs to."
+        "type_name": "string"
       },
       {
+        "description": "Roadmap slug identifier.",
+        "enum_values": [],
         "name": "roadmap",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Roadmap slug identifier."
+        "type_name": "string"
       },
       {
+        "description": "Human-readable title.",
+        "enum_values": [],
         "name": "title",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Human-readable title."
+        "type_name": "string"
       },
       {
+        "description": "Ordered list of phase file stems.",
+        "enum_values": [],
         "name": "phases",
-        "type_name": "list of strings",
         "required": true,
-        "enum_values": [],
-        "description": "Ordered list of phase file stems."
+        "type_name": "list of strings"
       },
       {
+        "description": "Roadmap slugs that must complete before this one.",
+        "enum_values": [],
         "name": "dependencies",
-        "type_name": "list of strings",
         "required": false,
-        "enum_values": [],
-        "description": "Roadmap slugs that must complete before this one."
+        "type_name": "list of strings"
       },
       {
-        "name": "priority",
-        "type_name": "string",
-        "required": false,
+        "description": "Optional priority level for the roadmap.",
         "enum_values": [
           "low",
           "medium",
           "high",
           "critical"
         ],
-        "description": "Optional priority level for the roadmap."
+        "name": "priority",
+        "required": false,
+        "type_name": "string"
       },
       {
-        "name": "tags",
-        "type_name": "list of strings",
-        "required": false,
+        "description": "Optional tags for categorization.",
         "enum_values": [],
-        "description": "Optional tags for categorization."
+        "name": "tags",
+        "required": false,
+        "type_name": "list of strings"
       }
-    ]
+    ],
+    "name": "roadmap"
   },
   {
-    "name": "phase",
     "description": "A single step within a roadmap, tracked by status.",
     "fields": [
       {
+        "description": "Phase number (1-based ordering).",
+        "enum_values": [],
         "name": "phase",
-        "type_name": "integer",
         "required": true,
-        "enum_values": [],
-        "description": "Phase number (1-based ordering)."
+        "type_name": "integer"
       },
       {
+        "description": "Human-readable title.",
+        "enum_values": [],
         "name": "title",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Human-readable title."
+        "type_name": "string"
       },
       {
-        "name": "status",
-        "type_name": "enum",
-        "required": true,
+        "description": "Current status.",
         "enum_values": [
           "not-started",
           "in-progress",
@@ -117,101 +114,101 @@
           "blocked",
           "wont-fix"
         ],
-        "description": "Current status.",
+        "name": "status",
+        "required": true,
         "terminal_values": [
           "done",
           "wont-fix"
         ],
+        "type_name": "enum",
         "value_flags": [
           {
-            "value": "blocked",
-            "flag": "reason"
+            "flag": "reason",
+            "value": "blocked"
           }
         ]
       },
       {
+        "description": "Optional tags for categorization.",
+        "enum_values": [],
         "name": "tags",
-        "type_name": "list of strings",
         "required": false,
-        "enum_values": [],
-        "description": "Optional tags for categorization."
+        "type_name": "list of strings"
       },
       {
+        "description": "Date the phase was completed, if applicable.",
+        "enum_values": [],
         "name": "completed",
-        "type_name": "date (YYYY-MM-DD)",
         "required": false,
-        "enum_values": [],
-        "description": "Date the phase was completed, if applicable."
+        "type_name": "date (YYYY-MM-DD)"
       },
       {
+        "description": "Git commit SHA associated with phase completion, if any.",
+        "enum_values": [],
         "name": "commit",
-        "type_name": "string",
         "required": false,
-        "enum_values": [],
-        "description": "Git commit SHA associated with phase completion, if any."
+        "type_name": "string"
       },
       {
-        "name": "difficulty",
-        "type_name": "enum",
-        "required": false,
+        "description": "Estimated difficulty of the phase, if assessed.",
         "enum_values": [
           "trivial",
           "easy",
           "moderate",
           "hard"
         ],
-        "description": "Estimated difficulty of the phase, if assessed."
+        "name": "difficulty",
+        "required": false,
+        "type_name": "enum"
       },
       {
-        "name": "model",
-        "type_name": "enum",
-        "required": false,
+        "description": "Model tier that should run the phase, if assigned.",
         "enum_values": [
           "small",
           "medium",
           "large",
           "frontier"
         ],
-        "description": "Model tier that should run the phase, if assigned."
+        "name": "model",
+        "required": false,
+        "type_name": "enum"
       },
       {
+        "description": "Reason the phase was parked as blocked (an escalation note), if any.",
+        "enum_values": [],
         "name": "blocked_reason",
-        "type_name": "string",
         "required": false,
-        "enum_values": [],
-        "description": "Reason the phase was parked as blocked (an escalation note), if any."
+        "type_name": "string"
       },
       {
-        "name": "gate_override",
-        "type_name": "object",
-        "required": false,
+        "description": "An operator's recorded bypass of the reviewed transition gate (reason, actor, date), if one authorized this phase's current status.",
         "enum_values": [],
-        "description": "An operator's recorded bypass of the reviewed transition gate (reason, actor, date), if one authorized this phase's current status."
+        "name": "gate_override",
+        "required": false,
+        "type_name": "object"
       }
-    ]
+    ],
+    "name": "phase"
   },
   {
-    "name": "task",
     "description": "A standalone work item tracked by status and priority.",
     "fields": [
       {
+        "description": "Project this task belongs to.",
+        "enum_values": [],
         "name": "project",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Project this task belongs to."
+        "type_name": "string"
       },
       {
+        "description": "Human-readable title.",
+        "enum_values": [],
         "name": "title",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Human-readable title."
+        "type_name": "string"
       },
       {
-        "name": "status",
-        "type_name": "enum",
-        "required": true,
+        "description": "Current status.",
         "enum_values": [
           "open",
           "in-progress",
@@ -221,279 +218,282 @@
           "blocked",
           "wont-fix"
         ],
-        "description": "Current status.",
+        "name": "status",
+        "required": true,
         "terminal_values": [
           "done",
           "wont-fix"
         ],
+        "type_name": "enum",
         "value_flags": [
           {
-            "value": "blocked",
-            "flag": "reason"
+            "flag": "reason",
+            "value": "blocked"
           },
           {
-            "value": "wont-fix",
-            "flag": "reason"
+            "flag": "reason",
+            "value": "wont-fix"
           }
         ]
       },
       {
-        "name": "priority",
-        "type_name": "enum",
-        "required": true,
+        "description": "Priority level.",
         "enum_values": [
           "low",
           "medium",
           "high",
           "critical"
         ],
-        "description": "Priority level."
-      },
-      {
-        "name": "created",
-        "type_name": "date (YYYY-MM-DD)",
+        "name": "priority",
         "required": true,
-        "enum_values": [],
-        "description": "Date the task was created."
+        "type_name": "enum"
       },
       {
+        "description": "Date the task was created.",
+        "enum_values": [],
+        "name": "created",
+        "required": true,
+        "type_name": "date (YYYY-MM-DD)"
+      },
+      {
+        "description": "Optional tags for categorization.",
+        "enum_values": [],
         "name": "tags",
-        "type_name": "list of strings",
         "required": false,
-        "enum_values": [],
-        "description": "Optional tags for categorization."
+        "type_name": "list of strings"
       },
       {
+        "description": "Date the task was completed.",
+        "enum_values": [],
         "name": "completed",
-        "type_name": "date (YYYY-MM-DD)",
         "required": false,
-        "enum_values": [],
-        "description": "Date the task was completed."
+        "type_name": "date (YYYY-MM-DD)"
       },
       {
+        "description": "Git commit SHA that completed this task.",
+        "enum_values": [],
         "name": "commit",
-        "type_name": "string",
         "required": false,
-        "enum_values": [],
-        "description": "Git commit SHA that completed this task."
+        "type_name": "string"
       },
       {
+        "description": "Reason the task was closed (a retire/supersede note), if any.",
+        "enum_values": [],
         "name": "close_reason",
-        "type_name": "string",
         "required": false,
-        "enum_values": [],
-        "description": "Reason the task was closed (a retire/supersede note), if any."
+        "type_name": "string"
       },
       {
-        "name": "gate_override",
-        "type_name": "object",
-        "required": false,
+        "description": "An operator's recorded bypass of the reviewed transition gate (reason, actor, date), if one authorized this task's current status.",
         "enum_values": [],
-        "description": "An operator's recorded bypass of the reviewed transition gate (reason, actor, date), if one authorized this task's current status."
+        "name": "gate_override",
+        "required": false,
+        "type_name": "object"
       }
-    ]
+    ],
+    "name": "task"
   },
   {
-    "name": "review",
     "description": "A structured review of a roadmap, phase, or task, with anchored inline comments.",
     "fields": [
       {
+        "description": "Timestamp-based identifier, unique within the project (also the file stem under reviews/).",
+        "enum_values": [],
         "name": "id",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Timestamp-based identifier, unique within the project (also the file stem under reviews/)."
+        "type_name": "string"
       },
       {
+        "description": "Who authored the review (free-form: email, agent name, etc.).",
+        "enum_values": [],
         "name": "author",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Who authored the review (free-form: email, agent name, etc.)."
+        "type_name": "string"
       },
       {
+        "description": "The plan item, or source-repo change, under review. The CLI reference syntax is roadmap/<slug>, phase/<roadmap-slug>/<stem>, task/<slug>, plan/<slug>, or change/<head-sha>.",
+        "enum_values": [],
         "name": "target",
-        "type_name": "tagged mapping (kind: roadmap | phase | task | plan | change)",
         "required": true,
-        "enum_values": [],
-        "description": "The plan item, or source-repo change, under review. The CLI reference syntax is roadmap/<slug>, phase/<roadmap-slug>/<stem>, task/<slug>, plan/<slug>, or change/<head-sha>."
+        "type_name": "tagged mapping (kind: roadmap | phase | task | plan | change)"
       },
       {
-        "name": "state",
-        "type_name": "enum",
-        "required": true,
+        "description": "Lifecycle state. Drafts accept comments; submission locks comment structure; addressed and dismissed are terminal.",
         "enum_values": [
           "draft",
           "submitted",
           "addressed",
           "dismissed"
         ],
-        "description": "Lifecycle state. Drafts accept comments; submission locks comment structure; addressed and dismissed are terminal."
+        "name": "state",
+        "required": true,
+        "type_name": "enum"
       },
       {
-        "name": "verdict",
-        "type_name": "enum",
-        "required": false,
+        "description": "Overall verdict stamped on submit; absent while the review is a draft.",
         "enum_values": [
           "approve",
           "request-changes",
           "comment"
         ],
-        "description": "Overall verdict stamped on submit; absent while the review is a draft."
+        "name": "verdict",
+        "required": false,
+        "type_name": "enum"
       },
       {
+        "description": "When the review was started.",
+        "enum_values": [],
         "name": "created",
-        "type_name": "datetime (RFC 3339)",
         "required": true,
-        "enum_values": [],
-        "description": "When the review was started."
+        "type_name": "datetime (RFC 3339)"
       },
       {
+        "description": "When the review was submitted; absent on drafts.",
+        "enum_values": [],
         "name": "submitted",
-        "type_name": "datetime (RFC 3339)",
         "required": false,
-        "enum_values": [],
-        "description": "When the review was submitted; absent on drafts."
+        "type_name": "datetime (RFC 3339)"
       },
       {
+        "description": "Plan-repo HEAD when the review started — the version of the target the reviewer saw. Quote anchors are derived against this version.",
+        "enum_values": [],
         "name": "created_commit",
-        "type_name": "string",
         "required": false,
-        "enum_values": [],
-        "description": "Plan-repo HEAD when the review started — the version of the target the reviewer saw. Quote anchors are derived against this version."
+        "type_name": "string"
       },
       {
+        "description": "Id of the change review this one follows (change reviews only). A follow-up covers the commits from the followed review's head, recorded as its target base, to its own head. Set with `rdm review start --follows <id>` and never changed afterwards; absent on a review that follows nothing.",
+        "enum_values": [],
         "name": "follows",
-        "type_name": "string",
         "required": false,
-        "enum_values": [],
-        "description": "Id of the change review this one follows (change reviews only). A follow-up covers the commits from the followed review's head, recorded as its target base, to its own head. Set with `rdm review start --follows <id>` and never changed afterwards; absent on a review that follows nothing."
+        "type_name": "string"
       },
       {
+        "description": "Inline comments: id, optional doc scope (roadmap reviews only), status (see comments.status), optional applied_commit with applied_commit_repo (source or plan: the repository that commit lives in), optional text-quote anchor (quote/prefix/suffix), optional anchor_state on an anchorless comment (whole-document, or why the anchor was lost; absent means not recorded), optional intended_path (the source file an anchorless change-review comment was about), optional document (the plan-repo document an anchorless change-review comment is about, as rdm:<kind>/<id>), body, and optional reply; JSON output adds target (every comment's coarsest true link: link, level, reason, reason_note, unverified) and the review-level anchors_degraded (how many comments lost their anchor).",
+        "enum_values": [],
         "name": "comments",
-        "type_name": "list of comment objects",
         "required": true,
-        "enum_values": [],
-        "description": "Inline comments: id, optional doc scope (roadmap reviews only), status (see comments.status), optional applied_commit with applied_commit_repo (source or plan: the repository that commit lives in), optional text-quote anchor (quote/prefix/suffix), optional anchor_state on an anchorless comment (whole-document, or why the anchor was lost; absent means not recorded), optional intended_path (the source file an anchorless change-review comment was about), optional document (the plan-repo document an anchorless change-review comment is about, as rdm:<kind>/<id>), body, and optional reply; JSON output adds target (every comment's coarsest true link: link, level, reason, reason_note, unverified) and the review-level anchors_degraded (how many comments lost their anchor)."
+        "type_name": "list of comment objects"
       },
       {
-        "name": "comments.status",
-        "type_name": "enum",
-        "required": true,
+        "description": "Each comment's resolution status. addressed and wont-fix are terminal (the comment is closed); each comment's JSON carries closed: true for them, false for open.",
         "enum_values": [
           "open",
           "addressed",
           "wont-fix"
         ],
-        "description": "Each comment's resolution status. addressed and wont-fix are terminal (the comment is closed); each comment's JSON carries closed: true for them, false for open.",
+        "name": "comments.status",
+        "required": true,
         "terminal_values": [
           "addressed",
           "wont-fix"
         ],
+        "type_name": "enum",
         "value_flags": [
           {
-            "value": "addressed",
-            "flag": "applied-commit"
+            "flag": "applied-commit",
+            "value": "addressed"
           }
         ]
       }
-    ]
+    ],
+    "name": "review"
   },
   {
-    "name": "run",
     "description": "A record of one autonomous-lane run: which driver drove which roadmap or task, in which session, and each dispatched unit's time window and outcome.",
     "fields": [
       {
+        "description": "Timestamp-based identifier, unique within the project (also the file stem under runs/).",
+        "enum_values": [],
         "name": "id",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Timestamp-based identifier, unique within the project (also the file stem under runs/)."
+        "type_name": "string"
       },
       {
+        "description": "Project this run belongs to.",
+        "enum_values": [],
         "name": "project",
-        "type_name": "string",
         "required": true,
-        "enum_values": [],
-        "description": "Project this run belongs to."
+        "type_name": "string"
       },
       {
-        "name": "driver",
-        "type_name": "enum",
-        "required": true,
+        "description": "Which lane driver opened the run.",
         "enum_values": [
           "autopilot",
           "dispatch-phase"
         ],
-        "description": "Which lane driver opened the run."
-      },
-      {
-        "name": "roadmap",
-        "type_name": "string",
-        "required": false,
-        "enum_values": [],
-        "description": "Slug of the roadmap the run drives. Exactly one of roadmap / task is present; not validated on load, so a run whose roadmap was deleted still loads."
-      },
-      {
-        "name": "task",
-        "type_name": "string",
-        "required": false,
-        "enum_values": [],
-        "description": "Slug of the task the run drives. Exactly one of roadmap / task is present."
-      },
-      {
-        "name": "session_uuid",
-        "type_name": "string",
-        "required": false,
-        "enum_values": [],
-        "description": "Raw Claude Code session uuid (from --session-uuid, else CLAUDE_CODE_SESSION_ID). Absent when neither was set; such a run cannot be joined to spend."
-      },
-      {
-        "name": "args",
-        "type_name": "string",
-        "required": false,
-        "enum_values": [],
-        "description": "Free-form invocation arguments of the driver."
-      },
-      {
-        "name": "status",
-        "type_name": "enum",
+        "name": "driver",
         "required": true,
+        "type_name": "enum"
+      },
+      {
+        "description": "Slug of the roadmap the run drives. Exactly one of roadmap / task is present; not validated on load, so a run whose roadmap was deleted still loads.",
+        "enum_values": [],
+        "name": "roadmap",
+        "required": false,
+        "type_name": "string"
+      },
+      {
+        "description": "Slug of the task the run drives. Exactly one of roadmap / task is present.",
+        "enum_values": [],
+        "name": "task",
+        "required": false,
+        "type_name": "string"
+      },
+      {
+        "description": "Raw Claude Code session uuid (from --session-uuid, else CLAUDE_CODE_SESSION_ID). Absent when neither was set; such a run cannot be joined to spend.",
+        "enum_values": [],
+        "name": "session_uuid",
+        "required": false,
+        "type_name": "string"
+      },
+      {
+        "description": "Free-form invocation arguments of the driver.",
+        "enum_values": [],
+        "name": "args",
+        "required": false,
+        "type_name": "string"
+      },
+      {
+        "description": "Lifecycle status. A run is open until closed or abandoned; an open run is reported as incomplete.",
         "enum_values": [
           "open",
           "closed",
           "abandoned"
         ],
-        "description": "Lifecycle status. A run is open until closed or abandoned; an open run is reported as incomplete."
+        "name": "status",
+        "required": true,
+        "type_name": "enum"
       },
       {
+        "description": "When the run was recorded.",
+        "enum_values": [],
         "name": "started",
-        "type_name": "datetime (RFC 3339)",
         "required": true,
-        "enum_values": [],
-        "description": "When the run was recorded."
+        "type_name": "datetime (RFC 3339)"
       },
       {
+        "description": "When the run was closed or abandoned; absent while open.",
+        "enum_values": [],
         "name": "ended",
-        "type_name": "datetime (RFC 3339)",
         "required": false,
-        "enum_values": [],
-        "description": "When the run was closed or abandoned; absent while open."
+        "type_name": "datetime (RFC 3339)"
       },
       {
+        "description": "Why the run stopped; absent while open.",
+        "enum_values": [],
         "name": "stop_reason",
-        "type_name": "string",
         "required": false,
-        "enum_values": [],
-        "description": "Why the run stopped; absent while open."
+        "type_name": "string"
       },
       {
-        "name": "units",
-        "type_name": "list of {unit, attempt, started, ended, outcome}",
-        "required": true,
+        "description": "Dispatched units in start order: phase stem (or task slug), 1-based attempt ordinal per unit, start time, and — once ended — end time and free-form outcome. A unit without an end time is incomplete.",
         "enum_values": [],
-        "description": "Dispatched units in start order: phase stem (or task slug), 1-based attempt ordinal per unit, start time, and — once ended — end time and free-form outcome. A unit without an end time is incomplete."
+        "name": "units",
+        "required": true,
+        "type_name": "list of {unit, attempt, started, ended, outcome}"
       }
-    ]
+    ],
+    "name": "run"
   }
 ]

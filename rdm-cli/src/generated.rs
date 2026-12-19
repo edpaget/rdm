@@ -1829,7 +1829,11 @@ mod tests {
     /// Asserts that each top-level verb of `expected` is a command of the
     /// built `root` with its interface ([`interface_of`]); the root's other
     /// verbs are not checked.
-    #[cfg(any(feature = "ext-links", feature = "ext-search"))]
+    #[cfg(any(
+        feature = "ext-links",
+        feature = "ext-search",
+        feature = "ext-roadmaps"
+    ))]
     fn assert_top_level_interface<V: AsRef<str>, F: AsRef<str>>(
         root: &Command,
         expected: &[(V, Vec<F>)],
@@ -1846,7 +1850,11 @@ mod tests {
     }
 
     /// The augmented `rdm` command, built.
-    #[cfg(any(feature = "ext-links", feature = "ext-search"))]
+    #[cfg(any(
+        feature = "ext-links",
+        feature = "ext-search",
+        feature = "ext-roadmaps"
+    ))]
     fn generated_root() -> Command {
         let (_, surface) = first_party();
         let mut augmented = surface.augment(Cli::command());
@@ -1860,11 +1868,7 @@ mod tests {
     /// each one — after `baseline(verb, flag)`, what the command needs to
     /// parse at all — and refuse any other, and the fact is then the same.
     /// `group` is `None` for a top-level verb.
-    ///
-    /// Unused while no derived command is being compared with its generated
-    /// one.
-    #[cfg(feature = "ext-search")]
-    #[allow(dead_code)]
+    #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
     fn derived_interface(
         group: Option<&str>,
         baseline: fn(&str, &str) -> Vec<&'static str>,
@@ -1913,9 +1917,9 @@ mod tests {
     /// The derived interface of every verb of `rdm <group>`, beside the
     /// generated `group`'s: see [`derived_interface`].
     ///
-    /// Unused while no derived command is being compared with its generated
+    /// Unused while no derived group is being compared with its generated
     /// one.
-    #[cfg(feature = "ext-search")]
+    #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
     #[allow(dead_code)]
     fn derived_group_interface(
         name: &str,
@@ -2234,6 +2238,100 @@ mod tests {
                 given(&[("#1", 1), ("--limit", 1), ("--min-score-ratio", 1)]),
                 given(&[("--older-than", 1), ("--tag", 1)]),
             ]
+        );
+    }
+
+    /// The top-level listing verbs and the extension each is generated
+    /// from.
+    #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
+    const LISTING_VERBS: [(&str, &str); 5] = [
+        ("tree", "roadmaps"),
+        ("next", "roadmaps"),
+        ("list", "roadmaps"),
+        ("promote", "roadmaps"),
+        ("describe", "projects"),
+    ];
+
+    #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
+    #[test]
+    fn every_listing_command_is_generated_by_a_builtin_extension() {
+        let (_, surface) = first_party();
+        let root = generated_root();
+        for (verb, extension) in LISTING_VERBS {
+            assert!(root.find_subcommand(verb).is_some(), "rdm {verb}");
+            assert!(
+                surface.commands().any(|(op, words)| words == verb
+                    && op.first_party
+                    && op.extension == extension),
+                "rdm {verb}"
+            );
+        }
+    }
+
+    /// What `interface_of` cannot see of the listing commands: which
+    /// argument a command needs, the conflicts, and how many values a list
+    /// flag's argument splits into.
+    #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
+    const LISTING_PROBES: &[&[&str]] = &[
+        &["list", "--all", "--project", "p"],
+        &["list", "--tag", "a,b"],
+        &["next"],
+        &["tree", "--active"],
+        &["describe"],
+        &["describe", "task"],
+        &["promote", "t", "--roadmap-slug", "r", "--into", "i"],
+        &["promote", "t", "--into", "i", "--body", "b", "--no-edit"],
+    ];
+
+    /// The probes on which the generated `rdm promote` differs from the
+    /// derived one on purpose: its body and `--no-edit` conflict with
+    /// `--roadmap-slug`, so clap refuses them beside it (exit 2) where the
+    /// derived command accepted them and refused them itself (exit 1).
+    #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
+    const PROMOTE_PROBES: &[&[&str]] = &[
+        &["promote", "t", "--roadmap-slug", "r", "--body", "b"],
+        &["promote", "t", "--roadmap-slug", "r", "--no-edit"],
+    ];
+
+    #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
+    #[test]
+    fn every_listing_command_keeps_its_derived_interface() {
+        use clap::error::ErrorKind::ArgumentConflict;
+        let mut derived = Cli::command();
+        derived.build();
+        let root = generated_root();
+        let expected: Vec<(&str, Vec<String>)> = LISTING_VERBS
+            .iter()
+            .map(|(verb, _)| {
+                let theirs = derived.find_subcommand(verb).unwrap();
+                let ours = root.find_subcommand(verb).unwrap();
+                let facts = derived_interface(None, |_, _| Vec::new(), &derived, theirs, ours);
+                // What the derived `rdm promote` refused itself, beside
+                // `--roadmap-slug`, the generated one refuses as a conflict
+                // (conflicts follow the arguments, sorted).
+                let (mut facts, mut conflicts): (Vec<String>, Vec<String>) =
+                    facts.into_iter().partition(|fact| !fact.contains(" × "));
+                if *verb == "promote" {
+                    conflicts.extend([
+                        "--body × --roadmap-slug".to_string(),
+                        "--no-edit × --roadmap-slug".to_string(),
+                    ]);
+                    conflicts.sort();
+                }
+                facts.extend(conflicts);
+                (*verb, facts)
+            })
+            .collect();
+        assert_top_level_interface(&root, &expected);
+        let (_, surface) = first_party();
+        let augmented = surface.augment(Cli::command());
+        assert_eq!(
+            probe(&augmented, LISTING_PROBES),
+            probe(&Cli::command(), LISTING_PROBES)
+        );
+        assert_eq!(
+            probe(&augmented, PROMOTE_PROBES),
+            [Err(ArgumentConflict), Err(ArgumentConflict)]
         );
     }
 

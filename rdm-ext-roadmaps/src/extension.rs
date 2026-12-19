@@ -354,10 +354,29 @@ fn operations() -> Vec<OperationSpec> {
             name: "roadmap.overview",
             summary: "List the roadmaps of a project, or of every project",
             required: &[],
-            properties: json!({ "project": project(), "all": boolean(), "tag": strings() }),
-            output: array_of(summary_schema()),
+            properties: json!({
+                "project": project_property("Project to list roadmaps for"),
+                "all": described(boolean(), "List all projects and roadmaps"),
+                "tag": described(
+                    strings(),
+                    "Filter by tag. Repeat to require multiple tags (AND)"
+                )
+            }),
+            output: array_of(object_with(&[
+                "project",
+                "slug",
+                "ref",
+                "title",
+                "done_phases",
+                "total_phases",
+            ])),
             mutates: false,
-            hints: h(&[]),
+            hints: command(&[])
+                .flag("tag", FlagHint::default().comma_separated(false))
+                .command(CommandHint::default().path(&["list"]).about(
+                    "Each entry names its project. With `--all`, every project's roadmaps are \
+                     listed and no project need resolve; the tag filter applies per project.",
+                )),
         },
         Op {
             name: "roadmap.depend",
@@ -734,10 +753,17 @@ fn operations() -> Vec<OperationSpec> {
             name: "phase.next",
             summary: "The next actionable phase of a roadmap",
             required: &["project", "roadmap"],
-            properties: json!({ "project": project(), "roadmap": slug() }),
-            output: json!({ "type": "object" }),
+            properties: json!({
+                "project": project_property("Project the roadmap belongs to"),
+                "roadmap": slug_property("Roadmap to resolve the next actionable phase for")
+            }),
+            output: object_with(&["result"]),
             mutates: false,
-            hints: h(&[]),
+            hints: command(&[]).command(CommandHint::default().path(&["next"]).about(
+                "The lowest-numbered not-started or in-progress phase, once every roadmap \
+                 this one depends on is done. Read-only: \"blocked on dependencies\" and \
+                 \"nothing actionable\" are answers, not errors, so all three exit 0.",
+            )),
         },
         Op {
             name: "roadmap.records",
@@ -768,24 +794,61 @@ fn operations() -> Vec<OperationSpec> {
             summary: "Promote a task to a new roadmap, or fold it into one as a phase",
             required: &["project", "task_slug"],
             properties: json!({
-                "project": project(),
-                "task_slug": slug(),
-                "roadmap_slug": slug(),
-                "into": slug(),
-                "body": string()
+                "project": project_property("Project the task belongs to"),
+                "task_slug": slug_property("Task slug to promote"),
+                "roadmap_slug": slug_property(
+                    "Roadmap slug for a brand-new roadmap (1:1 promotion). Mutually exclusive \
+                     with `--into`"
+                ),
+                "into": slug_property(
+                    "Slug of an existing roadmap to fold the task into as a new trailing \
+                     phase. Mutually exclusive with `--roadmap-slug`"
+                ),
+                "body": described(
+                    string(),
+                    "Phase body content when consolidating via `--into`. Accepts any text \
+                     verbatim and always takes precedence over stdin"
+                )
             }),
             output: json!({ "type": "object" }),
             mutates: true,
-            hints: rdm_extkit::hints(&["task_slug"], Some("body")),
+            // The body is the folded phase's, so it and the editor's
+            // `--no-edit` require `--into`. clap counts a requirement met
+            // when it conflicts with a given argument, as `--into` does
+            // with `--roadmap-slug`, so each also conflicts with that.
+            hints: command(&["task_slug"])
+                .body("body", BodyInput::Editor)
+                .conflict("roadmap_slug", "into")
+                .conflict("body", "roadmap_slug")
+                .conflict("no-edit", "roadmap_slug")
+                .requires("body", "into")
+                .requires("no-edit", "into")
+                .command(CommandHint::default().path(&["promote"]).about(
+                    "With `--roadmap-slug`, the task becomes a new roadmap whose one phase \
+                     it is, and its file is deleted. With `--into`, it becomes a trailing \
+                     phase of an existing roadmap — its body from `--body`, piped stdin or \
+                     the editor, else the task's — and the task is marked done. Pass exactly \
+                     one of them; the body is read only with `--into`.",
+                )),
         },
         Op {
             name: "tree.show",
             summary: "A project's roadmaps, phases and tasks as a tree",
             required: &["project"],
-            properties: json!({ "project": project(), "active": boolean() }),
-            output: json!({ "type": "object" }),
+            properties: json!({
+                "project": project_property("Project to show the tree for"),
+                "active": described(
+                    boolean(),
+                    "Show only active work: in-progress, needs-review, and reviewed phases \
+                     and tasks (roadmaps with no active phase are left out)"
+                )
+            }),
+            output: object_with(&["name", "kind", "children"]),
             mutates: false,
-            hints: h(&[]),
+            hints: command(&[]).command(CommandHint::default().path(&["tree"]).about(
+                "Roadmaps with their phases, then tasks, each with its status. \
+                 `--format json` gives every node its `ref` and `review_ref`.",
+            )),
         },
     ]
     .into_iter()
@@ -1154,7 +1217,9 @@ fn promote_op(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionE
             }
             let doc = promote::promote_task(store, &project, &task_slug, &new_roadmap)
                 .map_err(Error::into_extension_error)?;
-            KIT.output(json::roadmap_to_json(&doc, &[], None))
+            // The new roadmap as `roadmap show` prints it, with its one
+            // phase: the task, under the task's slug.
+            roadmap_now(store, &project, &doc.frontmatter.roadmap)
         }
         (None, Some(existing)) => {
             let (phase, _) =
@@ -1475,6 +1540,10 @@ impl Extension for RoadmapsExtension {
             "phase.update" => view::phase_update(output),
             "phase.remove" => view::phase_remove(output),
             "phase.split" => view::phase_split(output),
+            "roadmap.overview" => view::overview(output),
+            "phase.next" => view::next(output),
+            "roadmap.promote" => view::promote(output),
+            "tree.show" => view::tree(output),
             other => return Err(KIT.unknown_operation(other)),
         };
         built.map_err(|err| {
@@ -1604,11 +1673,19 @@ impl Extension for RoadmapsExtension {
                     tags: tag,
                     ..RoadmapQuery::default()
                 };
+                // Each entry names its project, so a listing of several
+                // says where each roadmap is.
                 let mut out = Vec::new();
                 for project in &projects {
-                    out.extend(summaries(&store, project, &query)?);
+                    for summary in summaries(&store, project, &query)? {
+                        let mut entry = KIT.output(summary)?;
+                        if let Some(fields) = entry.as_object_mut() {
+                            fields.insert("project".to_string(), json!(project));
+                        }
+                        out.push(entry);
+                    }
                 }
-                KIT.output(out)
+                Ok(Value::Array(out))
             }
             "roadmap.depend" | "roadmap.undepend" => {
                 let DependInput { project, slug, on } = KIT.input(raw)?;
@@ -1933,10 +2010,10 @@ mod tests {
                 Some("roadmaps")
             );
         }
-        // The eleven roadmap commands shape as `rdm roadmap <verb>` and the
-        // eight phase commands as `rdm phase <verb>`, each described through
-        // the shared vocabulary; the operations other extensions or
-        // top-level verbs call are no command.
+        // The eleven roadmap commands shape as `rdm roadmap <verb>`, the
+        // eight phase commands as `rdm phase <verb>` and four more as
+        // top-level verbs, each described through the shared vocabulary;
+        // the operations other extensions call are no command.
         let reserved = ["root", "format", "no-index", "help", "body"];
         for op in [
             "roadmap.create",
@@ -1967,16 +2044,32 @@ mod tests {
             assert_eq!(shape.project.as_deref(), Some("project"), "{op}");
             assert!(spec.view, "{op}");
         }
+        for (op, verb) in [
+            ("tree.show", "tree"),
+            ("phase.next", "next"),
+            ("roadmap.overview", "list"),
+            ("roadmap.promote", "promote"),
+        ] {
+            let (_, spec) = host.operation(op).unwrap();
+            let shape = rdm_host::adapter::CommandShape::new(spec, &reserved)
+                .unwrap_or_else(|err| panic!("{op}: {err}"));
+            assert_eq!(shape.path, [verb]);
+            assert_eq!(shape.project.as_deref(), Some("project"), "{op}");
+            assert!(spec.view, "{op}");
+        }
+        // `rdm list --all` needs no project, so none is required.
+        let (_, overview) = host.operation("roadmap.overview").unwrap();
+        assert!(
+            overview.input.get("required").is_none_or(|required| {
+                !required.as_array().unwrap().contains(&json!("project"))
+            })
+        );
         for op in operations().iter().filter(|op| {
             [
                 "roadmap.get",
                 "roadmap.records",
-                "roadmap.overview",
-                "roadmap.promote",
                 "phase.get",
-                "phase.next",
                 "phase.stamp-review",
-                "tree.show",
             ]
             .contains(&op.name.as_str())
         }) {

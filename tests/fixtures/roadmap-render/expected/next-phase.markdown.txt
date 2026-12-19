@@ -1,5 +1,6 @@
 $ rdm next --roadmap alpha --format markdown --project test
 status: 0
 --- stdout
-2 phase-2-two (in-progress)
+- **Phase:** 2 phase-2-two
+- **Status:** in-progress
 --- stderr

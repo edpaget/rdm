@@ -99,7 +99,7 @@ fn list_with_progress() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "two-way — Two-Way Players (1/1 done)",
+            "two-way  Two-Way Players  complete",
         ));
 }
 
@@ -162,11 +162,11 @@ fn list_all_projects() {
         .assert()
         .success();
 
+    // One table, each row led by its project.
     let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
-    assert!(stdout.contains("Project: alpha"));
-    assert!(stdout.contains("Project: beta"));
-    assert!(stdout.contains("r1 — Road One"));
-    assert!(stdout.contains("r2 — Road Two"));
+    assert!(stdout.starts_with("Project  Roadmap"), "{stdout}");
+    assert!(stdout.contains("alpha    r1       Road One"), "{stdout}");
+    assert!(stdout.contains("beta     r2       Road Two"), "{stdout}");
 }
 
 #[test]
@@ -185,8 +185,10 @@ fn list_no_project_fails() {
         .arg(dir.path())
         .args(["list"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("no project specified"));
+        .code(1)
+        .stderr(predicate::str::contains(
+            "pass project, or all to list every project",
+        ));
 }
 
 fn create_tagged_roadmap(dir: &TempDir, project: &str, slug: &str, tags: Option<&str>) {
@@ -261,10 +263,7 @@ fn list_all_applies_tag_filter_per_project() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("auth-rm")
-                .and(predicate::str::contains("other-rm").not())
-                // Every project still prints its header, even with no matches.
-                .and(predicate::str::contains("Project: other")),
+            predicate::str::contains("auth-rm").and(predicate::str::contains("other-rm").not()),
         );
 }
 
@@ -311,5 +310,5 @@ fn list_shows_tags_suffix_when_tagged() {
         .args(["list", "--project", "fbm"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("[tags: bug, ui]"));
+        .stdout(predicate::str::contains("tagged-rm  no phases  bug, ui"));
 }

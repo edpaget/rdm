@@ -183,6 +183,8 @@ fn no_project_error() {
         .arg(dir.path())
         .args(["list"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("no project specified"));
+        .code(1)
+        .stderr(predicate::str::contains(
+            "pass project, or all to list every project",
+        ));
 }

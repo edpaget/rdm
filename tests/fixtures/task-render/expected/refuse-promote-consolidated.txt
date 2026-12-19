@@ -2,10 +2,12 @@ $ rdm promote other --into alpha --no-edit --project test
 status: 0
 --- stdout
 Consolidated task 'other' → roadmap 'alpha' as phase 'other' (task status: done)
+
+Next: rdm phase show other --project test --roadmap alpha
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm promote other --into alpha --no-edit --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to consolidate task: task 'other' is already terminal and cannot be consolidated into a roadmap
+error: task 'other' is already terminal and cannot be consolidated into a roadmap

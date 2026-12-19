@@ -1,7 +1,34 @@
 $ rdm promote other --into alpha --no-edit --format json --project test
 status: 0
 --- stdout
-Consolidated task 'other' → roadmap 'alpha' as phase 'other' (task status: done)
+{
+  "phase": {
+    "body": "Consolidated from task `other`.\n\nAnother task.\n",
+    "kind": "phase",
+    "phase": 3,
+    "project": "test",
+    "ref": "alpha/other",
+    "review_ref": "phase/alpha/other",
+    "roadmap": "alpha",
+    "status": "not-started",
+    "stem": "other",
+    "title": "Other"
+  },
+  "task": {
+    "body": "Another task.\n\n\nConsolidated into roadmap `alpha` as `other`.\n",
+    "completed": "<today>",
+    "created": "2026-01-03",
+    "kind": "task",
+    "lifecycle": "done",
+    "priority": "low",
+    "project": "test",
+    "ref": "task/other",
+    "review_ref": "task/other",
+    "slug": "other",
+    "status": "done",
+    "title": "Other"
+  }
+}
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase list --roadmap alpha --project test

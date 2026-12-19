@@ -2,4 +2,4 @@ $ rdm promote nope --roadmap-slug nope-roadmap --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to promote task: task not found: nope
+error: task not found: nope

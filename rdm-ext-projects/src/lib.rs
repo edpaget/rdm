@@ -10,7 +10,8 @@
 //! runs them over a [`HostStore`], so every read and write of the plan repo
 //! goes through the host, and returns the `rdm_core::json` value the command
 //! prints with `--format json`. The model policy operations belong to the
-//! `models` extension.
+//! `models` extension. `rdm describe` is generated from `describe.show`,
+//! printing its text and markdown through its view ([`display::view`]).
 //!
 //! Configuration is resolved as the commands resolve it: `rdm.toml` is read
 //! through the host's store, the global config through
@@ -33,10 +34,13 @@ use rdm_core::json;
 use rdm_core::ops::project::SourceUpdate;
 use rdm_core::store::Store;
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{array_of, boolean, object, project, slug, string, strings};
+use rdm_extkit::schema::{array_of, boolean, described, object, project, slug, string, strings};
 use rdm_host::{
-    AdapterHints, Extension, ExtensionError, Host as HostApi, HostStore, Manifest, OperationSpec,
+    AdapterHints, CommandHint, Extension, ExtensionError, Host as HostApi, HostStore, Manifest,
+    OperationSpec, View, ViewRequest,
 };
+
+pub mod display;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -215,12 +219,31 @@ fn operations() -> Vec<OperationSpec> {
         OperationSpec {
             name: "describe.show".to_string(),
             summary: "Describe the data model: every entity, or one".to_string(),
-            input: object(&[], json!({ "entity": string() })),
+            input: object(
+                &[],
+                json!({
+                    "entity": described(
+                        string(),
+                        "Entity name to describe (project, roadmap, phase, task). Omit to \
+                         list all"
+                    )
+                }),
+            ),
             output: json!({ "type": ["array", "object"] }),
             mutates: false,
-            hints: positional(&["entity"]),
+            // The model is the build's, not a plan repo's: the command runs
+            // with or without one.
+            hints: positional(&["entity"]).command(
+                CommandHint::default()
+                    .path(&["describe"])
+                    .without_plan_repo()
+                    .about(
+                        "Lists every entity rdm tracks, or one entity's fields with their \
+                         types and values. Needs no plan repo.",
+                    ),
+            ),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
     ]
 }
@@ -301,6 +324,22 @@ fn repo_config_lenient(store: &impl Store) -> Config {
 impl Extension for ProjectsExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+    }
+
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        let built = match request.op {
+            "describe.show" => display::view::describe(request.output),
+            other => return Err(KIT.unknown_operation(other)),
+        };
+        built.map_err(|err| {
+            KIT.internal(
+                "unreadable-output",
+                format!(
+                    "`{}` returned output its view cannot read: {err}",
+                    request.op
+                ),
+            )
+        })
     }
 
     fn call(
@@ -458,6 +497,20 @@ mod tests {
             "describe.show",
         ] {
             assert_eq!(host.operation(op).map(|(ext, _)| ext), Some("projects"));
+        }
+        // `describe.show` is `rdm describe`, a top-level verb with no
+        // project that runs without a plan repo; the other operations are
+        // no command.
+        let reserved = ["root", "format", "no-index", "help", "body"];
+        let (_, spec) = host.operation("describe.show").unwrap();
+        let shape = rdm_host::adapter::CommandShape::new(spec, &reserved).unwrap();
+        assert_eq!(shape.path, ["describe"]);
+        assert_eq!(shape.project, None);
+        assert!(shape.without_plan_repo);
+        assert!(spec.view);
+        for op in operations().iter().filter(|op| op.name != "describe.show") {
+            assert!(op.hints.command.is_none(), "{}", op.name);
+            assert!(!op.view, "{}", op.name);
         }
     }
 

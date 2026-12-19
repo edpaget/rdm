@@ -1,7 +1,7 @@
 {
+  "number": 2,
   "result": "phase",
   "roadmap": "sample-roadmap",
-  "number": 2,
-  "stem": "seed-two",
-  "status": "in-progress"
+  "status": "in-progress",
+  "stem": "seed-two"
 }

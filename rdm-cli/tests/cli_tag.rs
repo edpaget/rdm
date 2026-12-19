@@ -484,19 +484,16 @@ fn tag_filtered_lists_are_as_before() {
         "slug": "alpha", "ref": "alpha", "review_ref": "roadmap/alpha", "title": "Alpha",
         "total_phases": 2, "done_phases": 0, "progress": "0/2 done", "tags": ["cli", "api"],
     });
-    for (args, text) in [
-        (
-            &["roadmap", "list", "--tag", "cli"][..],
-            "Roadmap  Title  Progress  Tags\nalpha    Alpha  0/2 done  cli, api\n",
-        ),
-        (
-            &["list", "--tag", "cli"],
-            "alpha — Alpha (0/2 done) [tags: cli, api]\n",
-        ),
-    ] {
-        assert_eq!(demo_json(p, args), json!([alpha]), "{args:?}");
-        assert_eq!(demo_stdout(p, args), text, "{args:?}");
-    }
+    let table = "Roadmap  Title  Progress  Tags\nalpha    Alpha  0/2 done  cli, api\n";
+    let args = &["roadmap", "list", "--tag", "cli"];
+    assert_eq!(demo_json(p, args), json!([alpha]), "{args:?}");
+    assert_eq!(demo_stdout(p, args), table, "{args:?}");
+    // `rdm list` names each roadmap's project.
+    let mut listed = alpha.clone();
+    listed["project"] = json!("demo");
+    let args = &["list", "--tag", "cli"];
+    assert_eq!(demo_json(p, args), json!([listed]), "{args:?}");
+    assert_eq!(demo_stdout(p, args), table, "{args:?}");
     let archived = &["roadmap", "list", "--archived", "--tag", "cli"];
     assert_eq!(
         demo_json(p, archived),
