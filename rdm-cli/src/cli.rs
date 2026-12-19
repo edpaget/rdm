@@ -3,7 +3,7 @@
 //! Holds the top-level [`Cli`] parser, the [`Command`] enum, every subcommand
 //! enum, and the small value-enum helpers ([`ItemKindArg`], [`OutputFormat`]).
 //! `main.rs` re-exports these (`pub(crate) use cli::*`) so command modules keep
-//! referring to `crate::LinkCommand`, `crate::OutputFormat`, etc.
+//! referring to `crate::TagCommand`, `crate::OutputFormat`, etc.
 
 use std::path::PathBuf;
 
@@ -364,40 +364,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: TagCommand,
     },
-    /// Migrate a whole plan repo's documents to the current file format.
-    Migrate {
-        #[command(subcommand)]
-        command: MigrateCommand,
-    },
-    /// Validate `rdm:` links and inspect how one resolves.
-    ///
-    /// The editor-integration contract lives here: an editor extracts the
-    /// `rdm:` URI under the cursor and calls `link resolve --format json` to
-    /// get a jump target, while `link check` is the validation story agents
-    /// run before finalizing (nonzero exit when anything is broken).
-    Link {
-        #[command(subcommand)]
-        command: LinkCommand,
-    },
-    /// List documents and review comments that reference a plan item, a
-    /// review, a run, a source-repo commit, or a source path.
-    ///
-    /// Source-side targets (a commit or a path) read the project's source
-    /// checkout, so run them from inside it (or configure a local
-    /// `source.repo`).
-    Backlinks {
-        /// The referenced item: `roadmap/<slug>`,
-        /// `phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`,
-        /// `plan/<slug>`, `review/<id>`, or `run/<id>` — or a source-repo
-        /// commit as `rdm:src@<sha>`, abbreviated or full, or a source path as
-        /// `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]` (the `rdm:` prefix is
-        /// optional). A path without `@<rev>` matches annotations at any
-        /// revision.
-        reference: String,
-        /// Project the referenced item belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
     /// Report the tokens a Claude Code session, or one Workflow run in it,
     /// spent, per model and per token class, with a per-source breakdown.
     ///
@@ -446,79 +412,6 @@ pub(crate) enum CostCommand {
         /// Project the roadmap belongs to.
         #[arg(long)]
         project: Option<String>,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum LinkCommand {
-    /// Validate every `rdm:` link in a project (or one document).
-    ///
-    /// Reports dangling item links (a target that doesn't exist) and parse
-    /// diagnostics (a malformed `rdm:` destination). Inside a source-repo
-    /// checkout, also verifies each code link's path exists at its pinned
-    /// revision, reported as a distinct "missing at rev" finding; outside a
-    /// checkout, path verification is skipped and the report says so.
-    /// Exits nonzero when anything is broken — CI-friendly.
-    Check {
-        /// Scope the check to one document: `roadmap/<slug>`,
-        /// `phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`, or
-        /// `plan/<slug>`. A
-        /// roadmap scope checks only the roadmap's own body, not its
-        /// phases. Omit to check the whole project.
-        #[arg(long)]
-        on: Option<String>,
-        /// Project to check.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// List one document's outgoing links, resolved.
-    List {
-        /// The document to list outgoing links for: `roadmap/<slug>`,
-        /// `phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`, or
-        /// `plan/<slug>`.
-        #[arg(long)]
-        on: String,
-        /// Project the document belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Resolve a single `rdm:` URI given on the command line.
-    ///
-    /// A URI resolved this way has no containing document, so a code
-    /// link's revision resolves only as far as an explicit `@rev` on the
-    /// URI itself — it cannot fall back to a phase or task's stamped
-    /// commit the way a link found inside a real document body can (see
-    /// `link list`). A non-existent item reference resolves successfully
-    /// with `exists: false`, never as an error; only a malformed URI is a
-    /// CLI error.
-    Resolve {
-        /// The `rdm:` URI to resolve.
-        uri: String,
-        /// Project to resolve item references against.
-        #[arg(long)]
-        project: Option<String>,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum MigrateCommand {
-    /// Respell every bare reference in the plan repo as an `rdm:` link.
-    ///
-    /// Rewrites roadmap `phases` and `dependencies` (archived roadmaps
-    /// included), plan `implements` and `supersedes`, and review
-    /// `implements`, across every project, in one changeset. Only those
-    /// entries change: key order, quoting, comments, unknown keys and
-    /// bodies are kept byte for byte. Entries no link can spell, and entries
-    /// already written as links, are left as they are, so a second run
-    /// stages nothing. A bare entry that is anchored (or in an anchored
-    /// list) or is an alias is left as written and listed, to respell by
-    /// hand, since respelling it would change its aliases too. Respelling a
-    /// roadmap raises `min_rdm_version` in `rdm.toml` like any roadmap
-    /// write.
-    Links {
-        /// Report the documents that would change, staging nothing.
-        #[arg(long)]
-        dry_run: bool,
     },
 }
 

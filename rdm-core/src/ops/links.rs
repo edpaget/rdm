@@ -1919,16 +1919,14 @@ pub struct MissingAtRevFinding {
 /// `missing_at_rev`, `unresolved_commits`, and `path_verification_skipped`
 /// are never populated by
 /// [`check_project`]/[`check_document`] themselves: they read the plan repo
-/// only. A caller with a source repository — `rdm-cli`'s `link check`,
-/// behind the `git` feature — hands it to [`verify_source_links`], which
+/// only. A caller with a source repository — the links extension's
+/// `link.check` — hands it to [`verify_source_links`], which
 /// fills in `missing_at_rev` and `unresolved_commits` from
 /// [`code_links`](Self::code_links) and [`commit_links`](Self::commit_links)
 /// through the read-only [`SourceRepo`] port; a caller with none sets
 /// `path_verification_skipped` instead. This keeps one
-/// report shape and one pair of formatters
-/// ([`crate::display::format_link_check_report`] /
-/// [`crate::json::link_check_report_to_json`]) serving both the
-/// checkout-aware and checkout-less cases.
+/// report shape ([`crate::json::link_check_report_to_json`]) serving both
+/// the checkout-aware and checkout-less cases.
 #[derive(Debug, Clone, Default)]
 pub struct LinkCheckReport {
     /// Count of successfully-parsed `rdm:` links resolved (item, code, or

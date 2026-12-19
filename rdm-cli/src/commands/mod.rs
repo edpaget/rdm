@@ -8,7 +8,6 @@ use crate::{AppStore, OutputFormat};
 
 #[cfg(feature = "ext-agent-config")]
 pub mod agent_config;
-pub mod backlinks;
 #[cfg(feature = "ext-search")]
 pub mod backlog;
 pub mod config;
@@ -21,10 +20,8 @@ pub mod ext;
 pub mod generated;
 pub mod info;
 pub mod init;
-pub mod link;
 #[cfg(feature = "ext-roadmaps")]
 pub mod list;
-pub mod migrate;
 #[cfg(feature = "ext-models")]
 pub mod model;
 #[cfg(feature = "ext-roadmaps")]

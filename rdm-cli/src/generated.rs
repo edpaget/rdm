@@ -1856,7 +1856,11 @@ mod tests {
     /// each one — after `baseline(verb, flag)`, what the command needs to
     /// parse at all — and refuse any other, and the fact is then the same.
     /// `group` is `None` for a top-level verb.
+    ///
+    /// Unused between one family's pinned interface and the next family's
+    /// live check, which is all it is for.
     #[cfg(feature = "ext-links")]
+    #[allow(dead_code)]
     fn derived_interface(
         group: Option<&str>,
         baseline: fn(&str, &str) -> Vec<&'static str>,
@@ -1905,6 +1909,7 @@ mod tests {
     /// The derived interface of every verb of `rdm <group>`, beside the
     /// generated `group`'s: see [`derived_interface`].
     #[cfg(feature = "ext-links")]
+    #[allow(dead_code)]
     fn derived_group_interface(
         name: &str,
         baseline: fn(&str, &str) -> Vec<&'static str>,
@@ -2053,34 +2058,63 @@ mod tests {
         &["migrate", "links", "--dry-run"],
     ];
 
+    /// The interface every `rdm link` and `rdm migrate` command, and `rdm
+    /// backlinks`, had as a derived command, which the generated ones keep:
+    /// see [`interface_of`].
+    #[cfg(feature = "ext-links")]
+    const LINK_INTERFACE: &[(&str, &str, &[&str])] = &[
+        ("link", "check", &["--on takes 1", "--project takes 1"]),
+        (
+            "link",
+            "list",
+            &["--on required takes 1", "--project takes 1"],
+        ),
+        (
+            "link",
+            "resolve",
+            &["#1 required takes 1", "--project takes 1"],
+        ),
+        ("migrate", "links", &["--dry-run"]),
+        (
+            "",
+            "backlinks",
+            &["#1 required takes 1", "--project takes 1"],
+        ),
+    ];
+
     #[cfg(feature = "ext-links")]
     #[test]
-    fn every_link_command_keeps_its_derived_interface() {
-        let mut derived = Cli::command();
-        derived.build();
-        let no_baseline: fn(&str, &str) -> Vec<&'static str> = |_, _| Vec::new();
+    fn every_link_command_keeps_its_interface() {
+        use clap::error::ErrorKind::MissingRequiredArgument;
+        let pinned = |group: &str| -> Vec<(&str, Vec<&str>)> {
+            LINK_INTERFACE
+                .iter()
+                .filter(|(g, _, _)| *g == group)
+                .map(|(_, verb, facts)| (*verb, facts.to_vec()))
+                .collect()
+        };
         for group in ["link", "migrate"] {
-            let generated = generated_group(group);
-            let expected = derived_group_interface(group, no_baseline, &derived, &generated);
-            assert_interface(group, &generated, &expected);
+            assert_interface(group, &generated_group(group), &pinned(group));
         }
-        let root = generated_root();
-        let expected: Vec<(&str, Vec<String>)> = ["backlinks"]
-            .into_iter()
-            .map(|verb| {
-                let theirs = derived.find_subcommand(verb).unwrap();
-                let ours = root.find_subcommand(verb).unwrap();
-                (
-                    verb,
-                    derived_interface(None, no_baseline, &derived, theirs, ours),
-                )
-            })
-            .collect();
-        assert_top_level_interface(&root, &expected);
+        assert_top_level_interface(&generated_root(), &pinned(""));
+        // What the derived commands made of the probes.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
         assert_eq!(
             probe(&surface.augment(Cli::command()), LINK_PROBES),
-            probe(&Cli::command(), LINK_PROBES)
+            [
+                given(&[]),
+                given(&[("--on", 1)]),
+                Err(MissingRequiredArgument),
+                Err(MissingRequiredArgument),
+                Err(MissingRequiredArgument),
+                given(&[("--dry-run", 1)]),
+            ]
         );
     }
 

@@ -5,7 +5,6 @@
 //! reports it (the `review.show` operation's output), never from a review
 //! type, so this crate needs no part of the extension that owns reviews.
 
-use rdm_core::display::format_resolved;
 use rdm_core::json::ResolvedLinkJson;
 use rdm_core::kind::KindRegistry;
 use rdm_core::link::Link;
@@ -124,35 +123,20 @@ pub fn describe(
     }
 }
 
-/// Formats a review link as `rdm link resolve` prints it: the line any
-/// link gets, then what is reviewed and, for a comment, its state and its
-/// byte range when it has one.
-#[must_use]
-pub fn format_review_link(uri: &str, link: &ReviewLinkJson) -> String {
-    let mut out = format_resolved(uri, &link.resolved);
-    if let Some(reviewed) = &link.reviewed {
-        out.push_str(&format!("  reviews {reviewed}\n"));
-    }
-    if let Some(ReviewLinkCommentJson { id, resolution }) = &link.comment {
-        let state = resolution["state"].as_str().unwrap_or("unknown");
-        out.push_str(&format!("  comment {id}: {state}"));
-        if let (Some(start), Some(end)) = (
-            resolution["range_start"].as_u64(),
-            resolution["range_end"].as_u64(),
-        ) {
-            out.push_str(&format!(" {start}..{end}"));
-        }
-        out.push('\n');
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use rdm_core::json::resolved_to_json;
     use rdm_core::kind::DocRef;
+    use rdm_host::NoSpell;
     use serde_json::json;
+
+    /// `link` as `rdm link resolve` prints it: its view, as text.
+    fn text(link: &ReviewLinkJson) -> String {
+        crate::display::view::resolve(&serde_json::to_value(link).unwrap())
+            .unwrap()
+            .text(&NoSpell)
+    }
 
     fn resolved(exists: bool) -> ResolvedLinkJson {
         resolved_to_json(
@@ -188,8 +172,8 @@ mod tests {
             })
         );
         assert_eq!(
-            format_review_link("rdm:review/r1", &link),
-            "rdm:review/r1 -> projects/demo/reviews/r1.md (exists)\n  reviews task/t\n"
+            text(&link),
+            "Kind: item\nPath: projects/demo/reviews/r1.md\nExists: yes\nReviews: task/t\n"
         );
     }
 
@@ -202,15 +186,17 @@ mod tests {
             value["comment"]["resolution"],
             review()["comments"][0]["resolution"]
         );
-        assert_eq!(
-            format_review_link("rdm:review/r1#c1", &link),
-            "rdm:review/r1#c1 -> projects/demo/reviews/r1.md (exists)\n  reviews task/t\n  comment 1: drifted 3..9\n"
+        assert!(
+            text(&link).ends_with("Reviews: task/t\nComment: 1: drifted 3..9\n"),
+            "{}",
+            text(&link)
         );
         // Comments are found by number, not position, and need no range.
         let link = describe(resolved(true), &review(), Some(3));
-        assert_eq!(
-            format_review_link("rdm:review/r1#c3", &link),
-            "rdm:review/r1#c3 -> projects/demo/reviews/r1.md (exists)\n  reviews task/t\n  comment 3: unresolved\n"
+        assert!(
+            text(&link).ends_with("Reviews: task/t\nComment: 3: unresolved\n"),
+            "{}",
+            text(&link)
         );
     }
 
@@ -225,8 +211,8 @@ mod tests {
             })
         );
         assert_eq!(
-            format_review_link("rdm:review/r1#c2", &link),
-            "rdm:review/r1#c2 -> projects/demo/reviews/r1.md (missing)\n  reviews task/t\n"
+            text(&link),
+            "Kind: item\nPath: projects/demo/reviews/r1.md\nExists: no\nReviews: task/t\n"
         );
     }
 }

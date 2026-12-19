@@ -12,7 +12,7 @@ mod commands;
 mod extensions;
 mod generated;
 mod paths;
-// `commands::link` and `commands::op` read the source repo, through
+// `workspace` and `commands::op` read the source repo, through
 // `git`-gated code: without the feature there is no repository to discover.
 #[cfg(feature = "git")]
 mod source_repo;
@@ -374,18 +374,6 @@ fn run() -> Result<()> {
         Command::Tag { command } => {
             let mut store = commands::make_store(&root)?;
             commands::tag::run(command, &mut store, &repo_config, format)?;
-        }
-        Command::Migrate { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::migrate::run(command, &mut store, format)?;
-        }
-        Command::Link { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::link::run(command, &mut store, &repo_config, format)?;
-        }
-        Command::Backlinks { reference, project } => {
-            let mut store = commands::make_store(&root)?;
-            commands::backlinks::run(&mut store, &repo_config, format, reference, project)?;
         }
     }
 
