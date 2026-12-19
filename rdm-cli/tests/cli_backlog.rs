@@ -151,7 +151,7 @@ fn performs_zero_writes() {
 }
 
 #[test]
-fn table_format_rejected() {
+fn table_format_prints_the_reports_table() {
     let dir = TempDir::new().unwrap();
     init(&dir);
 
@@ -160,8 +160,8 @@ fn table_format_rejected() {
         .arg(dir.path())
         .args(["backlog", "report", "--project", "fbm", "--format", "table"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("table"));
+        .success()
+        .stdout(predicate::str::contains("stale_tasks"));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 {
-  "stale_tasks": [],
+  "archivable_roadmaps": [],
   "duplicate_clusters": [],
-  "tag_clusters": [],
-  "archivable_roadmaps": []
+  "stale_tasks": [],
+  "tag_clusters": []
 }

@@ -272,10 +272,10 @@ fn search_limit() {
         .stdout
         .clone();
     let stdout = String::from_utf8(output).unwrap();
-    // Count data rows (lines starting with "| " followed by a digit)
+    // Count data rows (lines starting with a rank)
     let data_rows = stdout
         .lines()
-        .filter(|l| l.starts_with("| ") && l.chars().nth(2).is_some_and(|c| c.is_ascii_digit()))
+        .filter(|l| l.starts_with(|c: char| c.is_ascii_digit()))
         .count();
     assert_eq!(data_rows, 1, "Expected exactly 1 result row, got: {stdout}");
 }
@@ -452,7 +452,7 @@ fn search_help() {
         .args(["search", "--help"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Search across roadmaps"));
+        .stdout(predicate::str::contains("Fuzzy-search roadmaps"));
 }
 
 #[test]

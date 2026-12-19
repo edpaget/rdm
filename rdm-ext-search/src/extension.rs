@@ -3,8 +3,11 @@
 
 use rdm_core::item_ref::ItemKind;
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{array_of, enum_of, object, object_with, project, string};
-use rdm_host::{Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
+use rdm_extkit::schema::{array_of, described, enum_of, object, object_with, project, string};
+use rdm_host::{
+    AdapterHints, CommandHint, Extension, ExtensionError, FlagHint, Host, HostStore, Manifest,
+    OperationSpec, View, ViewRequest,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -36,77 +39,135 @@ const KINDS: &[&str] = &["roadmap", "phase", "task", "review"];
 const DEFAULT_LIMIT: u64 = 20;
 const DEFAULT_MIN_SCORE_RATIO: f64 = 0.25;
 
+/// `name`'s spec, a command described in the shared rendering vocabulary
+/// ([`SearchExtension::view`]).
+fn spec(
+    name: &str,
+    summary: &str,
+    input: Value,
+    output: Value,
+    hints: AdapterHints,
+) -> OperationSpec {
+    OperationSpec {
+        name: name.to_string(),
+        summary: summary.to_string(),
+        input,
+        output,
+        mutates: false,
+        view: hints.command.is_some(),
+        hints,
+        renders: Vec::new(),
+    }
+}
+
+/// The hints of a search command: its `project` resolved as every command
+/// resolves one, and `command` placing it.
+fn command(command: CommandHint) -> AdapterHints {
+    AdapterHints::default().project("project").command(command)
+}
+
 fn operations() -> Vec<OperationSpec> {
     vec![
-        OperationSpec {
-            name: "search.query".to_string(),
-            summary: "Fuzzy-search roadmaps, phases, tasks and reviews by title and body"
-                .to_string(),
-            input: object(
+        spec(
+            "search.query",
+            "Fuzzy-search roadmaps, phases, tasks and reviews by title and body",
+            object(
                 &["query"],
                 json!({
-                    "query": string(),
-                    "type": array_of(enum_of(KINDS)),
-                    "status": string(),
-                    "project": project(),
-                    "tag": array_of(string()),
-                    "limit": { "type": "integer", "minimum": 0, "default": DEFAULT_LIMIT },
-                    "min_score_ratio": {
-                        "type": "number",
-                        "minimum": 0,
-                        "maximum": 1,
-                        "default": DEFAULT_MIN_SCORE_RATIO
-                    }
+                    "query": described(
+                        string(),
+                        "The search query (fuzzy matched against titles and body content)"
+                    ),
+                    "type": described(
+                        array_of(enum_of(KINDS)),
+                        "Filter by item type. Repeat, or give a comma-separated list (e.g. \
+                         `--type roadmap,phase,task`), to search several types"
+                    ),
+                    "status": described(string(), "Filter by status (e.g., done, in-progress, open)"),
+                    "project": described(project(), "Filter by project"),
+                    "tag": described(
+                        array_of(string()),
+                        "Filter by tag. Repeat to require multiple tags (AND)"
+                    ),
+                    "limit": described(
+                        json!({ "type": "integer", "minimum": 0, "default": DEFAULT_LIMIT }),
+                        "Maximum number of results to return"
+                    ),
+                    "min_score_ratio": described(
+                        json!({
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1,
+                            "default": DEFAULT_MIN_SCORE_RATIO
+                        }),
+                        "Minimum score ratio (0.0–1.0). Results below this fraction of the top \
+                         score are dropped. Default: 0.25. Use 0 to disable"
+                    )
                 }),
             ),
-            output: array_of(object_with(&["kind", "title"])),
-            mutates: false,
+            array_of(object_with(&["kind", "title"])),
             // `rdm search` takes `--project` as a plain filter: no default.
-            hints: rdm_host::AdapterHints {
-                positional: vec!["query".to_string()],
-                ..rdm_host::AdapterHints::default()
-            },
-            renders: Vec::new(),
-            view: false,
-        },
-        OperationSpec {
-            name: "backlog.report".to_string(),
-            summary: "Report stale tasks, duplicate and tag clusters, and archivable roadmaps"
-                .to_string(),
-            input: object(
+            AdapterHints::default()
+                .positional(&["query"])
+                .flag("tag", FlagHint::default().comma_separated(false))
+                .command(CommandHint::default().path(&["search"])),
+        ),
+        spec(
+            "backlog.report",
+            "Report stale tasks, duplicate and tag clusters, and archivable roadmaps",
+            object(
                 &["project"],
                 json!({
-                    "project": project(),
-                    "older_than": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "default": DEFAULT_STALE_THRESHOLD_DAYS
-                    },
-                    "tag": string()
+                    "project": described(project(), "Project to report on"),
+                    "older_than": described(
+                        json!({
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": DEFAULT_STALE_THRESHOLD_DAYS
+                        }),
+                        "Staleness threshold in days: a task is flagged once its `created` date \
+                         is at least this many days in the past. Default: 60"
+                    ),
+                    "tag": described(string(), "Restrict every section to items carrying this tag")
                 }),
             ),
-            output: object_with(&[
+            object_with(&[
                 "stale_tasks",
                 "duplicate_clusters",
                 "tag_clusters",
                 "archivable_roadmaps",
             ]),
-            mutates: false,
-            hints: rdm_extkit::hints(&[], None),
-            renders: Vec::new(),
-            view: false,
-        },
-        OperationSpec {
-            name: "tag.list".to_string(),
-            summary: "List the tags in use, most-used first, with roadmap and task counts"
-                .to_string(),
-            input: object(&["project"], json!({ "project": project() })),
-            output: array_of(object_with(&["tag", "count", "roadmaps", "tasks"])),
-            mutates: false,
-            hints: rdm_extkit::hints(&[], None),
-            renders: Vec::new(),
-            view: false,
-        },
+            command(
+                CommandHint::default()
+                    .group_about(
+                        "Backlog grooming signals (stale tasks, duplicates, tag clusters, \
+                         archivable roadmaps)",
+                    )
+                    .about(
+                        "Surfaces stale tasks, likely-duplicate task clusters (via the existing \
+                         fuzzy search matcher), thematic tag clusters, and archivable roadmaps. \
+                         Performs zero writes.",
+                    ),
+            ),
+        ),
+        spec(
+            "tag.list",
+            "List the tags in use, most-used first, with roadmap and task counts",
+            object(
+                &["project"],
+                json!({ "project": described(project(), "Project to list tags for") }),
+            ),
+            array_of(object_with(&["tag", "count", "roadmaps", "tasks"])),
+            command(
+                CommandHint::default()
+                    .group_about("Inspect tags in use across a project")
+                    .about(
+                        "Counts roadmaps and tasks (all statuses, including terminal ones); \
+                         phases and archived roadmaps are not scanned. Tags are compared \
+                         verbatim — `CLI` and `cli` are distinct tags. Performs zero writes.",
+                    ),
+            ),
+        ),
     ]
 }
 
@@ -208,6 +269,26 @@ impl Extension for SearchExtension {
             other => Err(KIT.unknown_operation(other)),
         }
     }
+
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        use crate::display::view;
+        let output = request.output;
+        let built = match request.op {
+            "search.query" => view::search(output),
+            "backlog.report" => view::backlog(output),
+            "tag.list" => view::tags(output),
+            other => return Err(KIT.unknown_operation(other)),
+        };
+        built.map_err(|err| {
+            KIT.internal(
+                "unreadable-output",
+                format!(
+                    "`{}` returned output its view cannot read: {err}",
+                    request.op
+                ),
+            )
+        })
+    }
 }
 
 #[cfg(test)]
@@ -224,5 +305,26 @@ mod tests {
         for op in ["search.query", "backlog.report", "tag.list"] {
             assert_eq!(host.operation(op).map(|(ext, _)| ext), Some("search"));
         }
+        // Each is a command, described through the shared vocabulary; all
+        // but `rdm search`, whose `--project` is a plain filter, resolve a
+        // project.
+        let reserved = ["root", "format", "no-index", "help", "body"];
+        for (op, words, project) in [
+            ("search.query", &["search"][..], false),
+            ("backlog.report", &["backlog", "report"], true),
+            ("tag.list", &["tag", "list"], true),
+        ] {
+            let (_, spec) = host.operation(op).unwrap();
+            let shape = rdm_host::adapter::CommandShape::new(spec, &reserved)
+                .unwrap_or_else(|err| panic!("{op}: {err}"));
+            assert_eq!(shape.path, words, "{op}");
+            assert_eq!(shape.project.is_some(), project, "{op}");
+            assert!(spec.view, "{op}");
+        }
+        // `--type` splits at commas, `--tag` does not.
+        let (_, search) = host.operation("search.query").unwrap();
+        let shape = rdm_host::adapter::CommandShape::new(search, &reserved).unwrap();
+        assert!(shape.param("type").unwrap().comma_separated);
+        assert!(!shape.param("tag").unwrap().comma_separated);
     }
 }

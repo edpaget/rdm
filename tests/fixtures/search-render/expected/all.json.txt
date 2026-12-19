@@ -1,120 +1,120 @@
 [
   {
-    "kind": "roadmap",
     "identifier": "lantern",
+    "kind": "roadmap",
     "project": "test",
-    "title": "Lantern Repairs",
-    "snippet": "Lantern Repairs",
-    "score": 192,
-    "tags": [
-      "light"
-    ],
-    "roadmap": "lantern",
     "ref": "lantern",
-    "review_ref": "roadmap/lantern"
-  },
-  {
-    "kind": "phase",
-    "identifier": "lantern/phase-1-wick",
-    "project": "test",
-    "title": "Trim the lantern wick",
-    "snippet": "Trim the lantern wick",
+    "review_ref": "roadmap/lantern",
+    "roadmap": "lantern",
     "score": 192,
+    "snippet": "Lantern Repairs",
     "tags": [
       "light"
     ],
-    "status": "done",
-    "roadmap": "lantern",
-    "stem": "phase-1-wick",
-    "ref": "lantern/phase-1-wick",
-    "review_ref": "phase/lantern/phase-1-wick"
+    "title": "Lantern Repairs"
   },
   {
+    "identifier": "lantern/phase-1-wick",
     "kind": "phase",
-    "identifier": "lantern/phase-2-glass",
     "project": "test",
-    "title": "Polish the lantern glass",
-    "snippet": "Polish the lantern glass",
-    "score": 192,
-    "status": "in-progress",
+    "ref": "lantern/phase-1-wick",
+    "review_ref": "phase/lantern/phase-1-wick",
     "roadmap": "lantern",
-    "stem": "phase-2-glass",
-    "ref": "lantern/phase-2-glass",
-    "review_ref": "phase/lantern/phase-2-glass"
+    "score": 192,
+    "snippet": "Trim the lantern wick",
+    "status": "done",
+    "stem": "phase-1-wick",
+    "tags": [
+      "light"
+    ],
+    "title": "Trim the lantern wick"
   },
   {
-    "kind": "task",
-    "identifier": "buy-oil",
+    "identifier": "lantern/phase-2-glass",
+    "kind": "phase",
     "project": "test",
-    "title": "Buy lantern oil",
-    "snippet": "Buy lantern oil",
+    "ref": "lantern/phase-2-glass",
+    "review_ref": "phase/lantern/phase-2-glass",
+    "roadmap": "lantern",
     "score": 192,
+    "snippet": "Polish the lantern glass",
+    "status": "in-progress",
+    "stem": "phase-2-glass",
+    "title": "Polish the lantern glass"
+  },
+  {
+    "identifier": "buy-oil",
+    "kind": "task",
+    "project": "test",
+    "ref": "task/buy-oil",
+    "review_ref": "task/buy-oil",
+    "score": 192,
+    "slug": "buy-oil",
+    "snippet": "Buy lantern oil",
+    "status": "open",
     "tags": [
       "light",
       "shop"
     ],
-    "status": "open",
-    "slug": "buy-oil",
-    "ref": "task/buy-oil",
-    "review_ref": "task/buy-oil"
+    "title": "Buy lantern oil"
   },
   {
-    "kind": "task",
     "identifier": "clean-shed",
+    "kind": "task",
     "project": "test",
-    "title": "Clean the shed",
-    "snippet": "Sweep the floor, sort the shelves, oil the hinges, throw out the broken chairs, ...",
-    "score": 192,
-    "status": "done",
-    "slug": "clean-shed",
     "ref": "task/clean-shed",
-    "review_ref": "task/clean-shed"
+    "review_ref": "task/clean-shed",
+    "score": 192,
+    "slug": "clean-shed",
+    "snippet": "Sweep the floor, sort the shelves, oil the hinges, throw out the broken chairs, ...",
+    "status": "done",
+    "title": "Clean the shed"
   },
   {
-    "kind": "task",
     "identifier": "lantern-hood",
+    "kind": "task",
     "project": "test",
-    "title": "Lantern hood",
-    "snippet": "Lantern hood",
+    "ref": "task/lantern-hood",
+    "review_ref": "task/lantern-hood",
     "score": 192,
+    "slug": "lantern-hood",
+    "snippet": "Lantern hood",
+    "status": "open",
     "tags": [
       "light"
     ],
-    "status": "open",
-    "slug": "lantern-hood",
-    "ref": "task/lantern-hood",
-    "review_ref": "task/lantern-hood"
+    "title": "Lantern hood"
   },
   {
-    "kind": "task",
     "identifier": "lantern-hook",
-    "project": "test",
-    "title": "Lantern hook",
-    "snippet": "Lantern hook",
-    "score": 192,
-    "status": "done",
-    "slug": "lantern-hook",
-    "ref": "task/lantern-hook",
-    "review_ref": "task/lantern-hook"
-  },
-  {
-    "kind": "review",
-    "identifier": "2026-01-09-1000-abcd",
-    "project": "test",
-    "title": "review of task/buy-oil",
-    "snippet": "Looks fine.\n\n\nThe lantern takes a smaller can.",
-    "score": 192
-  },
-  {
     "kind": "task",
-    "identifier": "a-loose-match",
     "project": "test",
-    "title": "Plan the entire run",
-    "snippet": "Plan the entire run",
-    "score": 131,
-    "status": "open",
-    "slug": "a-loose-match",
+    "ref": "task/lantern-hook",
+    "review_ref": "task/lantern-hook",
+    "score": 192,
+    "slug": "lantern-hook",
+    "snippet": "Lantern hook",
+    "status": "done",
+    "title": "Lantern hook"
+  },
+  {
+    "identifier": "2026-01-09-1000-abcd",
+    "kind": "review",
+    "project": "test",
+    "score": 192,
+    "snippet": "Looks fine.\n\n\nThe lantern takes a smaller can.",
+    "title": "review of task/buy-oil"
+  },
+  {
+    "identifier": "a-loose-match",
+    "kind": "task",
+    "project": "test",
     "ref": "task/a-loose-match",
-    "review_ref": "task/a-loose-match"
+    "review_ref": "task/a-loose-match",
+    "score": 131,
+    "slug": "a-loose-match",
+    "snippet": "Plan the entire run",
+    "status": "open",
+    "title": "Plan the entire run"
   }
 ]

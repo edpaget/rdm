@@ -113,8 +113,8 @@ fn human_output_shows_tag_with_count() {
         .args(["tag", "list", "--project", "fbm"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("cli (3)"))
-        .stdout(predicate::str::contains("web-ui (5)"));
+        .stdout(predicate::str::contains("cli     3      0         3"))
+        .stdout(predicate::str::contains("web-ui  5      1         4"));
 }
 
 #[test]
@@ -215,21 +215,23 @@ fn resolves_default_project_without_flag() {
         .args(["tag", "list"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("cli (1)"));
+        .stdout(predicate::str::contains("cli  1"));
 }
 
 #[test]
-fn table_format_is_rejected_with_actionable_error() {
+fn table_format_draws_the_tag_table() {
     let dir = TempDir::new().unwrap();
     init(&dir);
+    create_task(&dir, "t1", "cli");
 
     rdm()
         .arg("--root")
         .arg(dir.path())
         .args(["tag", "list", "--project", "fbm", "--format", "table"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("--format table is not supported"));
+        .success()
+        .stdout(predicate::str::contains("Roadmaps"))
+        .stdout(predicate::str::contains("cli"));
 }
 
 // --- Pin: tag commands and tag filters before the kernel tag facility ---
@@ -438,7 +440,8 @@ fn tag_list_output_is_as_before() {
     );
     assert_eq!(
         demo_stdout(p, &["tag", "list"]),
-        "bug (2)\ncli (2)\nCLI (1)\napi (1)\n"
+        "Tag  Count  Roadmaps  Tasks\nbug  2      0         2\ncli  2      1         1\n\
+         CLI  1      0         1\napi  1      1         0\n"
     );
 }
 
@@ -525,11 +528,12 @@ fn tag_filtered_lists_are_as_before() {
     );
     assert_eq!(
         demo_stdout(p, search),
-        "| # | Type | Title | Identifier | Snippet |\n|---|---|---|---|---|\n| 1 | roadmap | Alpha | alpha | Alpha |\n| 2 | phase | A | alpha/a | A |\n| 3 | task | t1 | t1 | t1 |\n"
+        "#  Type     Title  Identifier  Snippet\n1  roadmap  Alpha  alpha       Alpha\n\
+         2  phase    A      alpha/a     A\n3  task     t1     t1          t1\n"
     );
     let reviews = &["search", "", "--tag", "cli", "--type", "review"];
     assert_eq!(demo_json(p, reviews), json!([]));
-    assert_eq!(demo_stdout(p, reviews), "No results found for ''.\n");
+    assert_eq!(demo_stdout(p, reviews), "No results found.\n");
 
     // A task's age moves with the clock; everything else is pinned.
     let backlog = &["backlog", "report", "--tag", "cli"];
@@ -555,7 +559,7 @@ fn tag_filtered_lists_are_as_before() {
         .into_owned();
     assert_eq!(
         human,
-        "## Stale tasks\n\n- t1 — t1 (open, N days old, created 2026-01-01)\n\n## Duplicate clusters\n\nNo duplicate clusters.\n\n## Tag clusters\n\nNo tag clusters.\n\n## Archivable roadmaps\n\nNo archivable roadmaps.\n"
+        "## Stale tasks\n\nt1 — t1 (open, N days old, created 2026-01-01)\n\n## Duplicate clusters\n\nNo duplicate clusters.\n\n## Tag clusters\n\nNo tag clusters.\n\n## Archivable roadmaps\n\nNo archivable roadmaps.\n"
     );
 }
 
@@ -710,7 +714,7 @@ fn tag_list_names_a_malformed_task_as_before() {
     assert!(out.stdout.is_empty());
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
-        "error: failed to list tags: failed to parse frontmatter in projects/demo/tasks/t2.md: \
+        "error: failed to parse frontmatter in projects/demo/tasks/t2.md: \
          unknown variant `bogus`, expected one of open, in-progress, needs-review, reviewed, \
          done, blocked, wont-fix at line 4, column 9\n"
     );

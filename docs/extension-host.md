@@ -799,8 +799,9 @@ and each mutating command has one that stages the same changes (its write
 rows, run on two copies of one seeded repo).
 
 - **Generated commands.** `rdm task …`, `rdm roadmap …`, `rdm phase …`,
-  `rdm plan …`, `rdm review …`, `rdm link …`, `rdm backlinks` and `rdm
-  migrate links` are generated from their operations (see
+  `rdm plan …`, `rdm review …`, `rdm link …`, `rdm backlinks`, `rdm
+  migrate links`, `rdm search`, `rdm tag list` and `rdm backlog report`
+  are generated from their operations (see
   [The generated CLI](#the-generated-cli)): their adapter hints state the
   command's interface, and their views its text and markdown output, so for
   those commands the operation is the command. The roadmap group's other
@@ -836,10 +837,12 @@ rows, run on two copies of one seeded repo).
   needs-review warning through `Host::warn`. Error text is not held to
   parity.
 - **Top-level verbs** with no CLI group: `rdm list` → `roadmap.overview`,
-  `rdm next` → `phase.next`, `rdm tree` → `tree.show`, `rdm search` →
-  `search.query`, `rdm describe` → `describe.show`, `rdm promote` →
-  `roadmap.promote`, `rdm cost` → `cost.session`. `rdm backlinks` is
-  `link.backlinks`, generated at that path by its command hint.
+  `rdm next` → `phase.next`, `rdm tree` → `tree.show`, `rdm describe` →
+  `describe.show`, `rdm promote` → `roadmap.promote`, `rdm cost` →
+  `cost.session`. `rdm backlinks` is `link.backlinks` and `rdm search`
+  `search.query`, each generated at that path by its command hint;
+  `search.query` hints no project, since `rdm search --project` is a
+  filter no default fills in.
 
 ### In scope (74)
 
@@ -1191,7 +1194,8 @@ The derived first-party commands (`rdm worktree …` and the rest) still
 call rdm's library directly rather than through the host, and a generated
 built-in command (`rdm task …`, `rdm roadmap …`, `rdm phase …`,
 `rdm plan …`, `rdm review …`, `rdm link …`, `rdm backlinks`, `rdm migrate
-links`) runs on the built-in host
+links`, `rdm search`, `rdm tag list`, `rdm backlog report`) runs on the
+built-in host
 alone, so a
 trusted executable's `pre-write` and `validate` subscribers see writes made
 through `rdm op call`, not writes made by those commands.
@@ -1237,7 +1241,8 @@ with the worktrees extension's `review.source` every `rdm review …`
 command (a group may hold several built-in extensions' operations), and
 the links extension's five command operations make every `rdm link …`
 command, `rdm backlinks` (a top-level verb, by its hint's `path`) and `rdm
-migrate links`; a
+migrate links`, and the search extension's three make `rdm search` (a
+top-level verb), `rdm tag list` and `rdm backlog report`; a
 built-in's
 generated command runs on the built-in host
 alone, so no executable extension is started for it. A built-in group that
