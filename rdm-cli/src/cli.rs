@@ -116,30 +116,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: RunCommand,
     },
-    /// Promote a task to a new roadmap, or consolidate it into an existing one.
-    #[cfg(feature = "ext-roadmaps")]
-    Promote {
-        /// Task slug to promote.
-        task_slug: String,
-        /// Roadmap slug for a brand-new roadmap (1:1 promotion). Mutually
-        /// exclusive with `--into`.
-        #[arg(long, conflicts_with = "into")]
-        roadmap_slug: Option<String>,
-        /// Slug of an existing roadmap to fold the task into as a new
-        /// trailing phase. Mutually exclusive with `--roadmap-slug`.
-        #[arg(long, conflicts_with = "roadmap_slug")]
-        into: Option<String>,
-        /// Phase body content when consolidating via `--into`. Accepts any
-        /// text verbatim and always takes precedence over stdin.
-        #[arg(long)]
-        body: Option<String>,
-        /// Suppress interactive editor for phase body content (applies to `--into`).
-        #[arg(long)]
-        no_edit: bool,
-        /// Project the task belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
     /// Generate agent configuration for AI coding assistants.
     #[cfg(feature = "ext-agent-config")]
     AgentConfig {
@@ -172,22 +148,6 @@ pub(crate) enum Command {
         /// plugin-channel install, which never runs --skills; re-run after changing `[models]`.
         #[arg(long, conflicts_with_all = ["skills", "plugin", "user"])]
         agents: bool,
-    },
-    /// Describe the rdm data model (entities and their fields).
-    Describe {
-        /// Entity name to describe (project, roadmap, phase, task). Omit to list all.
-        entity: Option<String>,
-    },
-    /// Show a hierarchical tree of a project's roadmaps, phases, and tasks.
-    #[cfg(feature = "ext-roadmaps")]
-    Tree {
-        /// Project to show the tree for.
-        #[arg(long)]
-        project: Option<String>,
-        /// Show only active work: in-progress, needs-review, and reviewed
-        /// phases and tasks (roadmaps with no active phase are left out).
-        #[arg(long)]
-        active: bool,
     },
     /// Show this session's uncommitted changes and sync status in the plan repo.
     #[cfg(feature = "git")]
@@ -285,29 +245,6 @@ pub(crate) enum Command {
         /// `RDM_SERVER_QUICK_FILTERS` env var.
         #[arg(long = "quick-filter")]
         quick_filter: Vec<String>,
-    },
-    /// List roadmaps and their progress.
-    #[cfg(feature = "ext-roadmaps")]
-    List {
-        /// Project to list roadmaps for.
-        #[arg(long)]
-        project: Option<String>,
-        /// List all projects and roadmaps.
-        #[arg(long)]
-        all: bool,
-        /// Filter by tag. Repeat to require multiple tags (AND).
-        #[arg(long = "tag")]
-        tags: Vec<String>,
-    },
-    /// Show the next actionable phase in a roadmap.
-    #[cfg(feature = "ext-roadmaps")]
-    Next {
-        /// Roadmap to resolve the next actionable phase for.
-        #[arg(long)]
-        roadmap: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
     },
     /// Show what rdm resolved for the current environment: plan repo root,
     /// project, default branch, default output format, and the running

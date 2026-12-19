@@ -118,13 +118,14 @@ fn run() -> Result<()> {
     let repo = paths::open_repo(cli.root, cli.format, &global_config, None)?;
 
     // Guard: non-init commands require rdm.toml to exist at the resolved root.
-    // Exempt commands (Init, Bootstrap, Describe, AgentConfig, Hook, Model,
-    // Info) are allowed to proceed without rdm.toml.
+    // Exempt commands (Init, Bootstrap, AgentConfig, Hook, Model, Info) are
+    // allowed to proceed without rdm.toml (as is the generated `rdm
+    // describe`, by its hint).
     let exempt = match &cli.command {
-        // Info is diagnostic, like Describe/Model — it must work pre-`rdm
-        // init` so a plugin resolving its environment can detect "no plan
-        // repo here" rather than being blocked by this guard first.
-        Command::Init { .. } | Command::Describe { .. } | Command::Info { .. } => true,
+        // Info is diagnostic, like Model — it must work pre-`rdm init` so a
+        // plugin resolving its environment can detect "no plan repo here"
+        // rather than being blocked by this guard first.
+        Command::Init { .. } | Command::Info { .. } => true,
         #[cfg(feature = "ext-models")]
         Command::Model { .. } => true,
         #[cfg(feature = "ext-agent-config")]
@@ -141,7 +142,6 @@ fn run() -> Result<()> {
     #[cfg_attr(
         not(any(
             feature = "ext-runs",
-            feature = "ext-roadmaps",
             feature = "ext-worktrees",
             feature = "git",
             feature = "server"
@@ -208,33 +208,6 @@ fn run() -> Result<()> {
             let mut store = commands::make_store(&root)?;
             commands::run::run(command, &mut store, &repo_config, &global_config, format)?;
         }
-
-        #[cfg(feature = "ext-roadmaps")]
-        Command::Promote {
-            task_slug,
-            roadmap_slug,
-            into,
-            body,
-            no_edit,
-            project,
-        } => commands::promote::run(
-            &root,
-            &repo_config,
-            &global_config,
-            task_slug,
-            roadmap_slug,
-            into,
-            body,
-            no_edit,
-            project,
-        )?,
-
-        #[cfg(feature = "ext-roadmaps")]
-        Command::Tree { project, active } => {
-            commands::tree::run(&root, &repo_config, &global_config, format, project, active)?
-        }
-
-        Command::Describe { entity } => commands::describe::run(format, entity)?,
 
         #[cfg(feature = "ext-agent-config")]
         Command::AgentConfig {
@@ -323,17 +296,6 @@ fn run() -> Result<()> {
 
         Command::Session { command } => {
             commands::session::run(&root, format, command)?;
-        }
-
-        #[cfg(feature = "ext-roadmaps")]
-        Command::List { project, all, tags } => {
-            commands::list::run(&root, &repo_config, format, project, all, &tags)?
-        }
-
-        #[cfg(feature = "ext-roadmaps")]
-        Command::Next { roadmap, project } => {
-            let mut store = commands::make_store(&root)?;
-            commands::next::run(&mut store, &repo_config, format, roadmap, project)?;
         }
 
         Command::Info { project } => commands::info::run(

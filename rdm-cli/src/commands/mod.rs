@@ -13,26 +13,17 @@ pub mod config;
 pub mod cost;
 #[cfg(feature = "ext-runs")]
 pub mod cost_report;
-pub mod describe;
 pub mod ext;
 pub mod generated;
 pub mod info;
 pub mod init;
-#[cfg(feature = "ext-roadmaps")]
-pub mod list;
 #[cfg(feature = "ext-models")]
 pub mod model;
-#[cfg(feature = "ext-roadmaps")]
-pub mod next;
 pub mod op;
 pub mod project;
-#[cfg(feature = "ext-roadmaps")]
-pub mod promote;
 #[cfg(feature = "ext-runs")]
 pub mod run;
 pub mod session;
-#[cfg(feature = "ext-roadmaps")]
-pub mod tree;
 
 #[cfg(feature = "git")]
 pub mod bootstrap;
@@ -234,7 +225,7 @@ pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> 
 /// goes through the host's `task.*` operations, whoever serves them (see
 /// `rdm_extkit::items::Hosted`). `host` is this build's
 /// ([`crate::extensions::host`]).
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-runs"))]
+#[cfg(feature = "ext-runs")]
 pub(crate) fn hosted<'a, S: rdm_core::store::VersionedStore>(
     store: &'a mut S,
     host: &'a mut rdm_host::ExtensionHost<'static>,

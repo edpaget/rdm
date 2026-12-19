@@ -1862,88 +1862,6 @@ mod tests {
         augmented
     }
 
-    /// The derived interface of `rdm [<group>] <verb>`, as the generated
-    /// `ours` lists it: a derived flag parsed by a `FromStr` lists no
-    /// values, so where `ours` lists them the derived parser must accept
-    /// each one — after `baseline(verb, flag)`, what the command needs to
-    /// parse at all — and refuse any other, and the fact is then the same.
-    /// `group` is `None` for a top-level verb.
-    #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
-    fn derived_interface(
-        group: Option<&str>,
-        baseline: fn(&str, &str) -> Vec<&'static str>,
-        root: &Command,
-        verb: &Command,
-        ours: &Command,
-    ) -> Vec<String> {
-        let name = verb.get_name();
-        let mut facts = interface_of(verb);
-        for arg in ours.get_arguments() {
-            let listed: Vec<String> = arg
-                .get_possible_values()
-                .iter()
-                .map(|value| value.get_name().to_string())
-                .collect();
-            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
-                continue;
-            };
-            let flag = format!("--{long}");
-            let parses = |value: &str| {
-                let mut argv = vec!["rdm"];
-                argv.extend(group);
-                argv.push(name);
-                argv.extend(baseline(name, &flag));
-                argv.extend([flag.as_str(), value]);
-                root.clone().try_get_matches_from(argv).is_ok()
-            };
-            let Some(fact) = facts
-                .iter_mut()
-                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
-            else {
-                continue;
-            };
-            if fact.contains(" one of ") {
-                continue;
-            }
-            for value in &listed {
-                assert!(parses(value), "{group:?} {name} {flag} {value}");
-            }
-            assert!(!parses("not-a-value"), "{group:?} {name} {flag}");
-            fact.push_str(&format!(" one of {}", listed.join("|")));
-        }
-        facts
-    }
-
-    /// The derived interface of every verb of `rdm <group>`, beside the
-    /// generated `group`'s: see [`derived_interface`].
-    ///
-    /// Unused while no derived group is being compared with its generated
-    /// one.
-    #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
-    #[allow(dead_code)]
-    fn derived_group_interface(
-        name: &str,
-        baseline: fn(&str, &str) -> Vec<&'static str>,
-        derived: &Command,
-        generated: &Command,
-    ) -> Vec<(String, Vec<String>)> {
-        derived
-            .find_subcommand(name)
-            .unwrap_or_else(|| panic!("rdm {name}"))
-            .get_subcommands()
-            .filter(|verb| verb.get_name() != "help")
-            .map(|verb| {
-                let ours = generated
-                    .find_subcommand(verb.get_name())
-                    .unwrap_or_else(|| panic!("{name} {}", verb.get_name()));
-                (
-                    verb.get_name().to_string(),
-                    derived_interface(Some(name), baseline, derived, verb, ours),
-                )
-            })
-            .collect()
-    }
-
     /// What one argv comes to on the `root` command: each argument the
     /// command line gave, by how a user names it (`--<long>`, or `#<index>`
     /// for a positional), with how many values it took — or the kind of
@@ -2293,41 +2211,65 @@ mod tests {
         &["promote", "t", "--roadmap-slug", "r", "--no-edit"],
     ];
 
+    /// The interface `rdm tree`, `rdm next`, `rdm list`, `rdm promote` and
+    /// `rdm describe` had as derived commands, which the generated ones
+    /// keep — but for promote's `--body` and `--no-edit`, which conflict
+    /// with `--roadmap-slug` ([`PROMOTE_PROBES`]): see [`interface_of`].
+    #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
+    const LISTING_INTERFACE: &[(&str, &[&str])] = &[
+        ("tree", &["--active", "--project takes 1"]),
+        ("next", &["--project takes 1", "--roadmap required takes 1"]),
+        (
+            "list",
+            &["--all", "--project takes 1", "--tag takes 1 repeatable"],
+        ),
+        (
+            "promote",
+            &[
+                "#1 required takes 1",
+                "--body takes 1",
+                "--into takes 1",
+                "--no-edit",
+                "--project takes 1",
+                "--roadmap-slug takes 1",
+                "--body × --roadmap-slug",
+                "--into × --roadmap-slug",
+                "--no-edit × --roadmap-slug",
+            ],
+        ),
+        ("describe", &["#1 takes 1"]),
+    ];
+
     #[cfg(all(feature = "ext-roadmaps", feature = "ext-projects"))]
     #[test]
-    fn every_listing_command_keeps_its_derived_interface() {
-        use clap::error::ErrorKind::ArgumentConflict;
-        let mut derived = Cli::command();
-        derived.build();
-        let root = generated_root();
-        let expected: Vec<(&str, Vec<String>)> = LISTING_VERBS
+    fn every_listing_command_keeps_its_interface() {
+        use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
+        let pinned: Vec<(&str, Vec<&str>)> = LISTING_INTERFACE
             .iter()
-            .map(|(verb, _)| {
-                let theirs = derived.find_subcommand(verb).unwrap();
-                let ours = root.find_subcommand(verb).unwrap();
-                let facts = derived_interface(None, |_, _| Vec::new(), &derived, theirs, ours);
-                // What the derived `rdm promote` refused itself, beside
-                // `--roadmap-slug`, the generated one refuses as a conflict
-                // (conflicts follow the arguments, sorted).
-                let (mut facts, mut conflicts): (Vec<String>, Vec<String>) =
-                    facts.into_iter().partition(|fact| !fact.contains(" × "));
-                if *verb == "promote" {
-                    conflicts.extend([
-                        "--body × --roadmap-slug".to_string(),
-                        "--no-edit × --roadmap-slug".to_string(),
-                    ]);
-                    conflicts.sort();
-                }
-                facts.extend(conflicts);
-                (*verb, facts)
-            })
+            .map(|(verb, facts)| (*verb, facts.to_vec()))
             .collect();
-        assert_top_level_interface(&root, &expected);
+        assert_top_level_interface(&generated_root(), &pinned);
+        // What the derived commands made of the probes.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
         let augmented = surface.augment(Cli::command());
         assert_eq!(
             probe(&augmented, LISTING_PROBES),
-            probe(&Cli::command(), LISTING_PROBES)
+            [
+                given(&[("--all", 1), ("--project", 1)]),
+                given(&[("--tag", 1)]),
+                Err(MissingRequiredArgument),
+                given(&[("--active", 1)]),
+                given(&[]),
+                given(&[("#1", 1)]),
+                Err(ArgumentConflict),
+                given(&[("#1", 1), ("--body", 1), ("--into", 1), ("--no-edit", 1)]),
+            ]
         );
         assert_eq!(
             probe(&augmented, PROMOTE_PROBES),

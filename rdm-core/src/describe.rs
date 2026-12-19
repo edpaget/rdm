@@ -91,100 +91,6 @@ pub fn all_entities(kinds: &KindRegistry) -> Vec<EntityInfo> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Formatting
-// ---------------------------------------------------------------------------
-
-/// Formats all entities as a human-readable list.
-#[must_use]
-pub fn format_entity_list(entities: &[EntityInfo]) -> String {
-    let mut out = String::new();
-    out.push_str("Entity types:\n\n");
-    for e in entities {
-        out.push_str(&format!("  {} — {}\n", e.name, e.description));
-    }
-    out.push_str("\nUse `rdm describe <entity>` to see fields.\n");
-    out
-}
-
-/// Formats a single entity as a human-readable field table.
-#[must_use]
-pub fn format_entity_detail(entity: &EntityInfo) -> String {
-    let mut out = String::new();
-    out.push_str(&format!("{} — {}\n\n", entity.name, entity.description));
-    out.push_str("Fields:\n\n");
-    for f in &entity.fields {
-        let req = if f.required { "required" } else { "optional" };
-        out.push_str(&format!("  {} ({}, {})\n", f.name, f.type_name, req));
-        out.push_str(&format!("    {}\n", f.description));
-        if !f.enum_values.is_empty() {
-            out.push_str(&format!("    values: {}\n", f.enum_values.join(", ")));
-        }
-        if !f.terminal_values.is_empty() {
-            out.push_str(&format!("    terminal: {}\n", f.terminal_values.join(", ")));
-        }
-        if !f.value_flags.is_empty() {
-            out.push_str(&format!(
-                "    flags: {}\n",
-                format_value_flags(&f.value_flags)
-            ));
-        }
-    }
-    out
-}
-
-/// Renders value flags as `blocked → --reason, …`.
-fn format_value_flags(flags: &[ValueFlagInfo]) -> String {
-    flags
-        .iter()
-        .map(|vf| format!("{} → --{}", vf.value, vf.flag))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// Formats all entities as a Markdown list.
-#[must_use]
-pub fn format_entity_list_md(entities: &[EntityInfo]) -> String {
-    let mut out = String::new();
-    out.push_str("## Entity Types\n\n");
-    for e in entities {
-        out.push_str(&format!("- **{}** — {}\n", e.name, e.description));
-    }
-    out
-}
-
-/// Formats a single entity as a Markdown field table.
-#[must_use]
-pub fn format_entity_detail_md(entity: &EntityInfo) -> String {
-    let mut out = String::new();
-    out.push_str(&format!("## {}\n\n", entity.name));
-    out.push_str(&format!("{}\n\n", entity.description));
-    out.push_str("| Field | Type | Required | Values | Description |\n");
-    out.push_str("|-------|------|----------|--------|-------------|\n");
-    for f in &entity.fields {
-        let req = if f.required { "yes" } else { "no" };
-        let mut vals = if f.enum_values.is_empty() {
-            "—".to_string()
-        } else {
-            f.enum_values.join(", ")
-        };
-        if !f.terminal_values.is_empty() {
-            vals.push_str(&format!("<br>terminal: {}", f.terminal_values.join(", ")));
-        }
-        if !f.value_flags.is_empty() {
-            vals.push_str(&format!(
-                "<br>flags: {}",
-                format_value_flags(&f.value_flags)
-            ));
-        }
-        out.push_str(&format!(
-            "| {} | {} | {} | {} | {} |\n",
-            f.name, f.type_name, req, vals, f.description
-        ));
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,15 +281,6 @@ mod tests {
     }
 
     #[test]
-    fn format_entity_list_contains_all_names() {
-        let entities = all_entities(&described_kinds());
-        let output = format_entity_list(&entities);
-        for e in &entities {
-            assert!(output.contains(e.name), "missing entity: {}", e.name);
-        }
-    }
-
-    #[test]
     fn non_status_fields_carry_no_status_metadata() {
         for entity in all_entities(&described_kinds()) {
             for f in &entity.fields {
@@ -396,21 +293,5 @@ mod tests {
                 assert!(f.value_flags.is_empty(), "{}.{}", entity.name, f.name);
             }
         }
-    }
-
-    #[test]
-    fn format_entity_list_md_has_heading() {
-        let entities = all_entities(&described_kinds());
-        let output = format_entity_list_md(&entities);
-        assert!(output.contains("## Entity Types"));
-        assert!(output.contains("**project**"));
-    }
-
-    #[test]
-    fn format_entity_detail_md_has_table() {
-        let output = format_entity_detail_md(&sprocket());
-        assert!(output.contains("## sprocket"));
-        assert!(output.contains("| Field |"));
-        assert!(output.contains("open, parked, done"));
     }
 }

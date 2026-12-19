@@ -16,14 +16,7 @@ use crate::{extensions, generated};
 /// The built-in operations the derived CLI serves as a top-level verb
 /// rather than as `rdm <group> <verb>`, each with that verb; the list
 /// `docs/extension-host.md` § "First-party operations" documents.
-const TOP_LEVEL_VERBS: [(&str, &str); 6] = [
-    ("roadmap.overview", "list"),
-    ("phase.next", "next"),
-    ("tree.show", "tree"),
-    ("describe.show", "describe"),
-    ("roadmap.promote", "promote"),
-    ("cost.session", "cost"),
-];
+const TOP_LEVEL_VERBS: [(&str, &str); 1] = [("cost.session", "cost")];
 
 /// Every operation registered with `host`, in registration order, with the
 /// command that runs it beside the `derived` CLI.

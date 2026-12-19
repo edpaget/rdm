@@ -1,7 +1,8 @@
 //! Hierarchical tree view of plan repo contents.
 //!
-//! Builds and formats a tree representation showing projects, roadmaps,
-//! phases, and tasks with their statuses.
+//! Builds a tree representation showing projects, roadmaps, phases, and
+//! tasks with their statuses; `tree.show`'s view prints it
+//! ([`crate::display::view::tree`]).
 use serde::Serialize;
 
 use crate::model::{Phase, Roadmap};
@@ -167,75 +168,6 @@ fn build_task_node(task: &TaskLeaf) -> TreeNode {
     )
 }
 
-/// Formats a tree as a human-readable string with Unicode box-drawing characters.
-#[must_use]
-pub fn format_tree(node: &TreeNode) -> String {
-    let mut out = String::new();
-    out.push_str(&format_root_line(node));
-    out.push('\n');
-    let len = node.children.len();
-    for (i, child) in node.children.iter().enumerate() {
-        let is_last = i == len - 1;
-        format_subtree(child, "", is_last, &mut out);
-    }
-    out
-}
-
-fn format_root_line(node: &TreeNode) -> String {
-    match &node.status {
-        Some(s) => format!("{} ({})", node.name, s),
-        None => node.name.clone(),
-    }
-}
-
-fn format_subtree(node: &TreeNode, prefix: &str, is_last: bool, out: &mut String) {
-    let connector = if is_last {
-        "\u{2514}\u{2500}\u{2500} "
-    } else {
-        "\u{251c}\u{2500}\u{2500} "
-    };
-    let label = match &node.status {
-        Some(s) => format!("{}{}{} [{}]", prefix, connector, node.name, s),
-        None => format!("{}{}{}", prefix, connector, node.name),
-    };
-    out.push_str(&label);
-    out.push('\n');
-
-    let child_prefix = if is_last {
-        format!("{prefix}    ")
-    } else {
-        format!("{prefix}\u{2502}   ")
-    };
-    let len = node.children.len();
-    for (i, child) in node.children.iter().enumerate() {
-        let child_is_last = i == len - 1;
-        format_subtree(child, &child_prefix, child_is_last, out);
-    }
-}
-
-/// Formats a tree as a Markdown indented list.
-#[must_use]
-pub fn format_tree_md(node: &TreeNode) -> String {
-    let mut out = String::new();
-    out.push_str(&format!("# {}\n\n", node.name));
-    for child in &node.children {
-        format_tree_md_node(child, 0, &mut out);
-    }
-    out
-}
-
-fn format_tree_md_node(node: &TreeNode, depth: usize, out: &mut String) {
-    let indent = "  ".repeat(depth);
-    let label = match &node.status {
-        Some(s) => format!("{indent}- **{}** `{s}`\n", node.name),
-        None => format!("{indent}- **{}**\n", node.name),
-    };
-    out.push_str(&label);
-    for child in &node.children {
-        format_tree_md_node(child, depth + 1, out);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,47 +220,6 @@ mod tests {
     }
 
     #[test]
-    fn tree_human_format_contains_project_and_children() {
-        let tree = make_tree();
-        let output = format_tree(&tree);
-        assert!(output.contains("myproject"));
-        assert!(output.contains("alpha"));
-        assert!(output.contains("phase-1-setup"));
-        assert!(output.contains("[done]"));
-        assert!(output.contains("[in-progress]"));
-        assert!(output.contains("fix-bug"));
-        assert!(output.contains("[open]"));
-    }
-
-    #[test]
-    fn tree_human_format_uses_box_drawing() {
-        let tree = make_tree();
-        let output = format_tree(&tree);
-        assert!(
-            output.contains("\u{251c}\u{2500}\u{2500}")
-                || output.contains("\u{2514}\u{2500}\u{2500}")
-        );
-    }
-
-    #[test]
-    fn tree_md_format_contains_headings_and_items() {
-        let tree = make_tree();
-        let output = format_tree_md(&tree);
-        assert!(output.contains("# myproject"));
-        assert!(output.contains("- **alpha**"));
-        assert!(output.contains("- **phase-1-setup** `done`"));
-        assert!(output.contains("- **fix-bug** `open`"));
-    }
-
-    #[test]
-    fn tree_md_format_indents_children() {
-        let tree = make_tree();
-        let output = format_tree_md(&tree);
-        // Phases should be indented under roadmap
-        assert!(output.contains("  - **phase-1-setup**"));
-    }
-
-    #[test]
     fn tree_json_serializes() {
         let tree = make_tree();
         let json = serde_json::to_string_pretty(&tree).unwrap();
@@ -337,19 +228,5 @@ mod tests {
         assert!(json.contains("\"roadmap\""));
         assert!(json.contains("\"phase\""));
         assert!(json.contains("\"task\""));
-    }
-
-    #[test]
-    fn tree_empty_project() {
-        let tree = TreeNode {
-            name: "empty".to_string(),
-            kind: TreeNodeKind::Project,
-            status: None,
-            item_ref: None,
-            review_ref: None,
-            children: Vec::new(),
-        };
-        let output = format_tree(&tree);
-        assert_eq!(output, "empty\n");
     }
 }

@@ -320,16 +320,29 @@ mod tests {
     }
 
     #[test]
-    fn format_entity_detail_shows_fields() {
+    fn the_task_entry_describes_its_status_and_priority() {
         let entity = task_entity();
-        let output = rdm_core::describe::format_entity_detail(&entity);
-        assert!(output.contains("task"));
-        assert!(output.contains("status"));
-        assert!(output.contains("priority"));
-        assert!(
-            output.contains("open, in-progress, needs-review, reviewed, done, blocked, wont-fix")
+        assert_eq!(entity.name, "task");
+        let status = field(&entity, "status");
+        assert_eq!(
+            status.enum_values,
+            [
+                "open",
+                "in-progress",
+                "needs-review",
+                "reviewed",
+                "done",
+                "blocked",
+                "wont-fix"
+            ]
         );
-        assert!(output.contains("    terminal: done, wont-fix\n"));
-        assert!(output.contains("    flags: blocked → --reason, wont-fix → --reason\n"));
+        assert_eq!(status.terminal_values, ["done", "wont-fix"]);
+        let flags: Vec<(&str, &str)> = status
+            .value_flags
+            .iter()
+            .map(|vf| (vf.value, vf.flag))
+            .collect();
+        assert_eq!(flags, [("blocked", "reason"), ("wont-fix", "reason")]);
+        field(&entity, "priority");
     }
 }
