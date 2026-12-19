@@ -1,5 +1,9 @@
 $ rdm link resolve rdm:phase/orphan/3 --format human --project test
 status: 0
 --- stdout
-rdm:phase/orphan/3 -> projects/test/roadmaps/orphan/phase-3-three.md (exists)
+Kind: item
+Path: projects/test/roadmaps/orphan/phase-3-three.md
+Exists: yes
 --- stderr
+
+  (18 uncommitted change(s) — run `rdm status` for details)

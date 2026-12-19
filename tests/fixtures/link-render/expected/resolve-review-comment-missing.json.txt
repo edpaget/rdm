@@ -2,9 +2,11 @@ $ rdm link resolve rdm:review/2026-01-11-1000-bbbb#c9 --format json --project te
 status: 0
 --- stdout
 {
+  "exists": false,
   "kind": "item",
   "path": "projects/test/reviews/2026-01-11-1000-bbbb.md",
-  "exists": false,
   "reviewed": "task/stamped"
 }
 --- stderr
+
+  (18 uncommitted change(s) — run `rdm status` for details)

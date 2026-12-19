@@ -2,17 +2,21 @@ $ rdm migrate links --format human
 status: 0
 --- stdout
 Rewrote 5 document(s):
-  projects/other/roadmaps/solo/roadmap.md (phases)
-  projects/test/roadmaps/alpha/roadmap.md (phases, dependencies)
-  projects/test/archive/roadmaps/old/roadmap.md (phases, dependencies)
-  projects/test/plans/plan-a.md (implements, supersedes)
-  projects/test/reviews/2026-03-03-1000-aaaa.md (implements)
-Raised min_rdm_version in rdm.toml to 0.24.2
-Left 4 bare reference(s) as written:
-  projects/test/roadmaps/alpha/roadmap.md phases: "phase-6-f\nmore\n" (multi-line block scalar — edit by hand)
-  projects/test/roadmaps/alpha/roadmap.md phases: "phase-7-g" (anchored — edit by hand)
-  projects/test/roadmaps/beta/roadmap.md phases: "phase-1-x" (anchored — edit by hand)
-  projects/test/roadmaps/beta/roadmap.md dependencies: "phase-1-x" (aliased — edit by hand)
+
+projects/other/roadmaps/solo/roadmap.md (phases)
+projects/test/roadmaps/alpha/roadmap.md (phases, dependencies)
+projects/test/archive/roadmaps/old/roadmap.md (phases, dependencies)
+projects/test/plans/plan-a.md (implements, supersedes)
+projects/test/reviews/2026-03-03-1000-aaaa.md (implements)
+
+Raised min_rdm_version in rdm.toml to 0.24.2.
+
+Left 4 bare reference(s) as written, to edit by hand:
+
+projects/test/roadmaps/alpha/roadmap.md phases: "phase-6-f\nmore\n" (multi-line block scalar)
+projects/test/roadmaps/alpha/roadmap.md phases: "phase-7-g" (anchored)
+projects/test/roadmaps/beta/roadmap.md phases: "phase-1-x" (anchored)
+projects/test/roadmaps/beta/roadmap.md dependencies: "phase-1-x" (aliased)
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 --- file projects/other/project.md

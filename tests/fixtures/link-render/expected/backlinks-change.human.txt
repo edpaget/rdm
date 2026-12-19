@@ -2,4 +2,4 @@ $ rdm backlinks change/02e5ccc709debb289c2e58be6b4016176cd9ac96 --format human -
 status: 1
 --- stdout
 --- stderr
-error: failed to find backlinks: 'change/02e5ccc709debb289c2e58be6b4016176cd9ac96' names commits in the source repository, not a document in the plan repo — its comment anchors resolve through `rdm review show`, and its code is linked with rdm:src/<path>@<sha>
+error: 'change/02e5ccc709debb289c2e58be6b4016176cd9ac96' names commits in the source repository, not a document in the plan repo — its comment anchors resolve through `rdm review show`, and its code is linked with rdm:src/<path>@<sha>

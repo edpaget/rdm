@@ -2,8 +2,10 @@ $ rdm link resolve rdm:phase/orphan/3 --format json --project test
 status: 0
 --- stdout
 {
+  "exists": true,
   "kind": "item",
-  "path": "projects/test/roadmaps/orphan/phase-3-three.md",
-  "exists": true
+  "path": "projects/test/roadmaps/orphan/phase-3-three.md"
 }
 --- stderr
+
+  (18 uncommitted change(s) — run `rdm status` for details)

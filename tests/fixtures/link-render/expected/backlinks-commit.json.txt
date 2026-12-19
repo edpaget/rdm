@@ -3,48 +3,54 @@ status: 0
 --- stdout
 [
   {
-    "kind": "task",
-    "slug": "pinned",
+    "document": "task/pinned",
     "found_in": "body",
-    "range_start": 83,
+    "kind": "task",
+    "level": "commit",
+    "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
     "range_end": 141,
-    "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "range_start": 83,
     "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
-    "level": "commit",
+    "slug": "pinned",
     "unverified": false
   },
   {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
     "comment": null,
-    "found_in": "field",
+    "document": "review/2026-01-10-1000-aaaa",
     "field": "head",
-    "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
-    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
-    "level": "commit",
-    "unverified": false
-  },
-  {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
-    "comment": 1,
     "found_in": "field",
-    "field": "applied_commit",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
+    "level": "commit",
     "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
     "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
-    "level": "commit",
     "unverified": false
   },
   {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
     "comment": 1,
-    "found_in": "anchor",
+    "document": "review/2026-01-10-1000-aaaa#comment-1",
+    "field": "applied_commit",
+    "found_in": "field",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
+    "level": "commit",
     "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
     "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "unverified": false
+  },
+  {
+    "comment": 1,
+    "document": "review/2026-01-10-1000-aaaa#comment-1",
+    "found_in": "anchor",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
     "level": "commit",
+    "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
     "reason": "whole-document",
+    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
     "unverified": false
   }
 ]
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

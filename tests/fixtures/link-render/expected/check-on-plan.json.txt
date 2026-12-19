@@ -2,23 +2,27 @@ $ rdm link check --on plan/plan-a --format json --project test
 status: 1
 --- stdout
 {
-  "on": "plan/plan-a",
-  "links_checked": 2,
+  "broken": true,
   "code_links_checked": 0,
   "commit_links_checked": 0,
   "dangling": [
     {
+      "document": "plan/plan-a",
       "kind": "plan",
-      "slug": "plan-a",
-      "range_start": 43,
       "range_end": 66,
-      "uri": "rdm:task/ghost",
-      "target": "task/ghost"
+      "range_start": 43,
+      "slug": "plan-a",
+      "target": "task/ghost",
+      "uri": "rdm:task/ghost"
     }
   ],
   "diagnostics": [],
+  "links_checked": 2,
   "missing_at_rev": [],
-  "unresolved_commits": [],
-  "path_verification_skipped": "not inside a source-repo checkout"
+  "on": "plan/plan-a",
+  "path_verification_skipped": "not inside a source-repo checkout",
+  "unresolved_commits": []
 }
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

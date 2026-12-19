@@ -2,24 +2,28 @@ $ rdm link check --on phase/alpha/10 --format json --project test
 status: 1
 --- stdout
 {
-  "on": "phase/alpha/phase-10-ten",
-  "links_checked": 3,
+  "broken": true,
   "code_links_checked": 1,
   "commit_links_checked": 0,
   "dangling": [
     {
+      "document": "phase/alpha/phase-10-ten",
       "kind": "phase",
+      "range_end": 77,
+      "range_start": 41,
       "roadmap": "alpha",
       "stem": "phase-10-ten",
-      "range_start": 41,
-      "range_end": 77,
-      "uri": "rdm:phase/alpha/phase-9-gone",
-      "target": "phase/alpha/phase-9-gone"
+      "target": "phase/alpha/phase-9-gone",
+      "uri": "rdm:phase/alpha/phase-9-gone"
     }
   ],
   "diagnostics": [],
+  "links_checked": 3,
   "missing_at_rev": [],
-  "unresolved_commits": [],
-  "path_verification_skipped": "not inside a source-repo checkout"
+  "on": "phase/alpha/phase-10-ten",
+  "path_verification_skipped": "not inside a source-repo checkout",
+  "unresolved_commits": []
 }
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

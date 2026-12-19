@@ -2,4 +2,4 @@ $ rdm link check --on task/missing --format human --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to check document links: document not found: task/missing
+error: document not found: task/missing

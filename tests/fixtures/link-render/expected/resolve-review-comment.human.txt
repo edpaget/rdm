@@ -1,7 +1,11 @@
 $ rdm link resolve rdm:review/2026-01-11-1000-bbbb#c2 --format human --project test
 status: 0
 --- stdout
-rdm:review/2026-01-11-1000-bbbb#c2 -> projects/test/reviews/2026-01-11-1000-bbbb.md (exists)
-  reviews task/stamped
-  comment 2: unresolved
+Kind: item
+Path: projects/test/reviews/2026-01-11-1000-bbbb.md
+Exists: yes
+Reviews: task/stamped
+Comment: 2: unresolved
 --- stderr
+
+  (18 uncommitted change(s) — run `rdm status` for details)

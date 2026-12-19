@@ -1,7 +1,16 @@
 $ rdm link check --on plan/plan-a --format human --project test
 status: 1
 --- stdout
-dangling link in plan/plan-a: rdm:task/ghost -> task/ghost does not exist
+plan/plan-a: 2 link(s) checked (0 code link(s), 0 commit link(s)).
+
+## Dangling links
+
+Document     Link            Target
+plan/plan-a  rdm:task/ghost  task/ghost
+
 1 problem(s) found.
-note: path verification skipped: not inside a source-repo checkout
+
+Note: path verification skipped: not inside a source-repo checkout
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

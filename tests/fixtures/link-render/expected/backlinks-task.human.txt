@@ -1,11 +1,13 @@
 $ rdm backlinks task/stamped --format human --project test
 status: 0
 --- stdout
-task/stamped: 6 backlink(s)
-  roadmap/alpha
-  phase/alpha/phase-2-two
-  task/pinned
-  plan/plan-a  [implements]
-  review/2026-01-10-1000-aaaa  [implements via rdm:plan/plan-a]
-  review/2026-01-10-1000-aaaa#comment-1
+Kind     Document                               Where
+roadmap  roadmap/alpha                          body
+phase    phase/alpha/phase-2-two                body
+task     task/pinned                            body
+plan     plan/plan-a                            implements
+review   review/2026-01-10-1000-aaaa            implements via rdm:plan/plan-a
+review   review/2026-01-10-1000-aaaa#comment-1  body
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

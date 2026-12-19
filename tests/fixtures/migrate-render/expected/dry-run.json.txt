@@ -2,98 +2,99 @@ $ rdm migrate links --dry-run --format json
 status: 0
 --- stdout
 {
-  "dry_run": true,
   "documents": [
     {
-      "path": "projects/other/roadmaps/solo/roadmap.md",
-      "project": "other",
-      "kind": "roadmap",
-      "id": "solo",
       "fields": [
         "phases"
-      ]
+      ],
+      "id": "solo",
+      "kind": "roadmap",
+      "path": "projects/other/roadmaps/solo/roadmap.md",
+      "project": "other"
     },
     {
-      "path": "projects/test/roadmaps/alpha/roadmap.md",
-      "project": "test",
-      "kind": "roadmap",
+      "fields": [
+        "phases",
+        "dependencies"
+      ],
       "id": "alpha",
-      "fields": [
-        "phases",
-        "dependencies"
-      ]
-    },
-    {
-      "path": "projects/test/archive/roadmaps/old/roadmap.md",
-      "project": "test",
       "kind": "roadmap",
-      "id": "old",
+      "path": "projects/test/roadmaps/alpha/roadmap.md",
+      "project": "test"
+    },
+    {
       "fields": [
         "phases",
         "dependencies"
-      ]
+      ],
+      "id": "old",
+      "kind": "roadmap",
+      "path": "projects/test/archive/roadmaps/old/roadmap.md",
+      "project": "test"
     },
     {
-      "path": "projects/test/plans/plan-a.md",
-      "project": "test",
-      "kind": "plan",
-      "id": "plan-a",
       "fields": [
         "implements",
         "supersedes"
-      ]
+      ],
+      "id": "plan-a",
+      "kind": "plan",
+      "path": "projects/test/plans/plan-a.md",
+      "project": "test"
     },
     {
-      "path": "projects/test/reviews/2026-03-03-1000-aaaa.md",
-      "project": "test",
-      "kind": "review",
-      "id": "2026-03-03-1000-aaaa",
       "fields": [
         "implements"
-      ]
+      ],
+      "id": "2026-03-03-1000-aaaa",
+      "kind": "review",
+      "path": "projects/test/reviews/2026-03-03-1000-aaaa.md",
+      "project": "test"
     }
   ],
+  "dry_run": true,
   "min_rdm_version": "0.24.2",
   "skipped": [
     {
+      "field": "phases",
+      "id": "alpha",
+      "kind": "roadmap",
       "path": "projects/test/roadmaps/alpha/roadmap.md",
       "project": "test",
-      "kind": "roadmap",
-      "id": "alpha",
-      "field": "phases",
-      "value": "phase-6-f\nmore\n",
-      "reason": "multi-line-block"
+      "reason": "multi-line-block",
+      "value": "phase-6-f\nmore\n"
     },
     {
+      "field": "phases",
+      "id": "alpha",
+      "kind": "roadmap",
       "path": "projects/test/roadmaps/alpha/roadmap.md",
       "project": "test",
-      "kind": "roadmap",
-      "id": "alpha",
-      "field": "phases",
-      "value": "phase-7-g",
-      "reason": "anchored"
+      "reason": "anchored",
+      "value": "phase-7-g"
     },
     {
+      "field": "phases",
+      "id": "beta",
+      "kind": "roadmap",
       "path": "projects/test/roadmaps/beta/roadmap.md",
       "project": "test",
-      "kind": "roadmap",
-      "id": "beta",
-      "field": "phases",
-      "value": "phase-1-x",
-      "reason": "anchored"
+      "reason": "anchored",
+      "value": "phase-1-x"
     },
     {
-      "path": "projects/test/roadmaps/beta/roadmap.md",
-      "project": "test",
-      "kind": "roadmap",
-      "id": "beta",
       "field": "dependencies",
-      "value": "phase-1-x",
-      "reason": "alias"
+      "id": "beta",
+      "kind": "roadmap",
+      "path": "projects/test/roadmaps/beta/roadmap.md",
+      "project": "test",
+      "reason": "alias",
+      "value": "phase-1-x"
     }
   ]
 }
 --- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
 --- file projects/other/project.md
 ---
 name: other

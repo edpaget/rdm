@@ -3464,6 +3464,7 @@ Summary.
         unresolved,
         &vec![
             serde_json::json!({
+                "document": format!("review/{id}"),
                 "kind": "review",
                 "id": id,
                 "comment": null,
@@ -3472,6 +3473,7 @@ Summary.
                 "rev": missing_base,
             }),
             serde_json::json!({
+                "document": format!("review/{id}#comment-2"),
                 "kind": "review",
                 "id": id,
                 "comment": 2,
@@ -3523,6 +3525,7 @@ fn backlinks_to_a_commit_find_the_reviews_recorded_against_it() {
     assert_eq!(
         entries,
         serde_json::json!([{
+            "document": format!("review/{id}"),
             "kind": "review",
             "id": id,
             "comment": null,
@@ -3562,7 +3565,13 @@ fn backlinks_to_a_commit_find_the_reviews_recorded_against_it() {
 
     let (ok, stdout, stderr) = run_rdm(plan.path(), src.path(), &["backlinks", &head_ref]);
     assert!(ok, "{stderr}");
-    assert!(stdout.contains(&format!("review/{id}  [head]")), "{stdout}");
+    let row = format!("review/{id} head {head_ref} commit");
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.split_whitespace().collect::<Vec<_>>().join(" ") == row),
+        "{stdout}"
+    );
 
     // A file is a backlinks target too: the seeded range comment is on it.
     let entries = rdm_json(
@@ -4131,6 +4140,7 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
         entries,
         serde_json::json!([
             {
+                "document": "task/a-floating",
                 "kind": "task",
                 "slug": "a-floating",
                 "found_in": "body",
@@ -4143,6 +4153,7 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
                 "unverified": false,
             },
             {
+                "document": format!("review/{id}#comment-1"),
                 "kind": "review",
                 "id": id,
                 "comment": 1,
@@ -4155,6 +4166,7 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
                 "unverified": false,
             },
             {
+                "document": format!("review/{id}#comment-2"),
                 "kind": "review",
                 "id": id,
                 "comment": 2,
@@ -4184,6 +4196,7 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
         at_commit,
         serde_json::json!([
             {
+                "document": format!("review/{id}"),
                 "kind": "review",
                 "id": id,
                 "comment": null,
@@ -4195,6 +4208,7 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
                 "unverified": false,
             },
             {
+                "document": format!("review/{id}#comment-3"),
                 "kind": "review",
                 "id": id,
                 "comment": 3,
@@ -4206,6 +4220,7 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
                 "unverified": false,
             },
             {
+                "document": format!("review/{id}#comment-4"),
                 "kind": "review",
                 "id": id,
                 "comment": 4,
@@ -4225,16 +4240,16 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
         &["backlinks", "rdm:src/src/lib.rs"],
     );
     assert!(ok, "{stderr}");
-    assert!(
-        stdout.contains(&format!(
-            "review/{id}#comment-2  [anchor]  rdm:src/src/lib.rs@{topic}  (file: outside-hunk)"
-        )),
-        "{stdout}"
-    );
-    assert!(
-        stdout.contains("task/a-floating  rdm:src/src/lib.rs#L1  (range)"),
-        "{stdout}"
-    );
+    let rows: Vec<String> = stdout
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    for row in [
+        format!("review/{id}#comment-2 anchor rdm:src/src/lib.rs@{topic} file: outside-hunk"),
+        "task/a-floating body rdm:src/src/lib.rs#L1 range".to_string(),
+    ] {
+        assert!(rows.contains(&row), "{row:?} not in\n{stdout}");
+    }
 }
 
 /// AC3: narrowing by revision and by line range changes the result set as
@@ -4291,7 +4306,7 @@ fn backlinks_on_a_path_distinguishes_empty_from_missing() {
         &["backlinks", "rdm:src/src/lib.rs"],
     );
     assert!(ok, "{stderr}");
-    assert!(stdout.contains("no annotations found"), "{stdout}");
+    assert!(stdout.contains("No backlinks found"), "{stdout}");
 
     for (reference, expected) in [
         ("rdm:src/src/nope.rs", "does not exist"),
@@ -5956,41 +5971,45 @@ fn backlinks_through_plans_and_to_code_are_reported_as_before() {
     assert_eq!(
         rdm_json(p, s, &["backlinks", "phase/auth/phase-1-design"]),
         json!([
-            {"kind": "plan", "slug": "design-plan", "field": "implements"},
-            {"kind": "review", "id": id, "comment": null, "field": "implements",
-             "via": "rdm:plan/design-plan"},
+            {"document": "plan/design-plan", "kind": "plan", "slug": "design-plan",
+             "field": "implements"},
+            {"document": format!("review/{id}"), "kind": "review", "id": id, "comment": null,
+             "field": "implements", "via": "rdm:plan/design-plan"},
         ])
     );
     assert_eq!(
         rdm_json(p, s, &["backlinks", "plan/design-plan"]),
         json!([
-            {"kind": "review", "id": id, "comment": null, "field": "implements"},
+            {"document": format!("review/{id}"), "kind": "review", "id": id, "comment": null,
+             "field": "implements"},
         ])
     );
     let at_topic = format!("rdm:src@{topic}");
     assert_eq!(
         rdm_json(p, s, &["backlinks", &format!("src@{topic}")]),
         json!([
-            {"kind": "task", "slug": "pinned", "found_in": "body",
+            {"document": "task/pinned", "kind": "task", "slug": "pinned", "found_in": "body",
              "range_start": 87, "range_end": 140, "link": at_topic, "rev": topic,
              "level": "commit", "unverified": false},
-            {"kind": "review", "id": id, "comment": null, "found_in": "field",
-             "field": "head", "link": at_topic, "rev": topic, "level": "commit",
-             "unverified": false},
-            {"kind": "review", "id": id, "comment": 1, "found_in": "body",
+            {"document": format!("review/{id}"), "kind": "review", "id": id, "comment": null,
+             "found_in": "field", "field": "head", "link": at_topic, "rev": topic,
+             "level": "commit", "unverified": false},
+            {"document": format!("review/{id}#comment-1"), "kind": "review", "id": id,
+             "comment": 1, "found_in": "body",
              "range_start": 6, "range_end": 59, "link": at_topic, "rev": topic,
              "level": "commit", "unverified": false},
-            {"kind": "review", "id": id, "comment": 1, "found_in": "anchor",
+            {"document": format!("review/{id}#comment-1"), "kind": "review", "id": id,
+             "comment": 1, "found_in": "anchor",
              "link": at_topic, "rev": topic, "level": "commit",
              "reason": "whole-document", "unverified": false},
         ])
     );
     let on_path = json!([
-        {"kind": "phase", "roadmap": "auth", "stem": "design",
+        {"document": "phase/auth/design", "kind": "phase", "roadmap": "auth", "stem": "design",
          "found_in": "body", "range_start": 6, "range_end": 31,
          "link": format!("rdm:src/src/lib.rs@{topic}"), "path": "src/lib.rs",
          "rev": topic, "level": "file", "unverified": false},
-        {"kind": "task", "slug": "pinned", "found_in": "body",
+        {"document": "task/pinned", "kind": "task", "slug": "pinned", "found_in": "body",
          "range_start": 7, "range_end": 77,
          "link": format!("rdm:src/src/lib.rs@{main}#L2-L4"), "path": "src/lib.rs",
          "rev": main, "lines": {"start": 2, "end": 4}, "level": "range",
@@ -6314,7 +6333,7 @@ fn backlinks_on_binary_directory_and_submodule_paths_as_before() {
 
     let (ok, stdout, stderr) = run_rdm(plan.path(), src.path(), &["backlinks", "src/bin.dat"]);
     assert!(ok, "{stderr}");
-    assert_eq!(stdout, "src/bin.dat: no annotations found.\n");
+    assert_eq!(stdout, "No backlinks found.\n");
     assert_eq!(
         rdm_json(plan.path(), src.path(), &["backlinks", "src/bin.dat"]),
         serde_json::json!([])
@@ -6359,7 +6378,7 @@ fn backlinks_on_binary_directory_and_submodule_paths_as_before() {
             assert_eq!(String::from_utf8(out.stdout).unwrap(), "", "{reference}");
             assert_eq!(
                 String::from_utf8(out.stderr).unwrap(),
-                format!("error: failed to find code annotations: {message}\n"),
+                format!("error: {message}\n"),
                 "{reference} {format:?}"
             );
         }
@@ -6396,7 +6415,7 @@ fn backlinks_on_an_empty_or_dot_segment_path_reports_it_not_found() {
             assert_eq!(
                 String::from_utf8(out.stderr).unwrap(),
                 format!(
-                    "error: failed to find code annotations: '{path}' does not exist at {head} in the source repository — check the path (it is relative to the source repository root)\n"
+                    "error: '{path}' does not exist at {head} in the source repository — check the path (it is relative to the source repository root)\n"
                 ),
                 "{reference} {format:?}"
             );

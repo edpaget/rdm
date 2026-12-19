@@ -2,23 +2,27 @@ $ rdm link check --on roadmap/delta --format json --project test
 status: 1
 --- stdout
 {
-  "on": "roadmap/delta",
-  "links_checked": 1,
+  "broken": true,
   "code_links_checked": 0,
   "commit_links_checked": 0,
   "dangling": [
     {
+      "document": "roadmap/delta",
       "kind": "roadmap",
-      "roadmap": "delta",
-      "range_start": 6,
       "range_end": 30,
-      "uri": "rdm:task/nope",
-      "target": "task/nope"
+      "range_start": 6,
+      "roadmap": "delta",
+      "target": "task/nope",
+      "uri": "rdm:task/nope"
     }
   ],
   "diagnostics": [],
+  "links_checked": 1,
   "missing_at_rev": [],
-  "unresolved_commits": [],
-  "path_verification_skipped": "not inside a source-repo checkout"
+  "on": "roadmap/delta",
+  "path_verification_skipped": "not inside a source-repo checkout",
+  "unresolved_commits": []
 }
 --- stderr
+
+  (18 uncommitted change(s) — run `rdm status` for details)

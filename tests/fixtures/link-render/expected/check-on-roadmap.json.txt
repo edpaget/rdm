@@ -2,23 +2,27 @@ $ rdm link check --on roadmap/alpha --format json --project test
 status: 1
 --- stdout
 {
-  "on": "roadmap/alpha",
-  "links_checked": 2,
+  "broken": true,
   "code_links_checked": 0,
   "commit_links_checked": 0,
   "dangling": [
     {
+      "document": "roadmap/alpha",
       "kind": "roadmap",
-      "roadmap": "alpha",
-      "range_start": 38,
       "range_end": 65,
-      "uri": "rdm:roadmap/nope",
-      "target": "roadmap/nope"
+      "range_start": 38,
+      "roadmap": "alpha",
+      "target": "roadmap/nope",
+      "uri": "rdm:roadmap/nope"
     }
   ],
   "diagnostics": [],
+  "links_checked": 2,
   "missing_at_rev": [],
-  "unresolved_commits": [],
-  "path_verification_skipped": "not inside a source-repo checkout"
+  "on": "roadmap/alpha",
+  "path_verification_skipped": "not inside a source-repo checkout",
+  "unresolved_commits": []
 }
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

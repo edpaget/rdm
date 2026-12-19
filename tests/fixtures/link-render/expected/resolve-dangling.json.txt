@@ -2,8 +2,10 @@ $ rdm link resolve rdm:task/nope --format json --project test
 status: 0
 --- stdout
 {
+  "exists": false,
   "kind": "item",
-  "path": "projects/test/tasks/nope.md",
-  "exists": false
+  "path": "projects/test/tasks/nope.md"
 }
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

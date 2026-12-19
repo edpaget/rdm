@@ -3,22 +3,27 @@ status: 0
 --- stdout
 [
   {
+    "document": "task/review-links",
     "kind": "task",
-    "slug": "review-links",
+    "range_end": 45,
     "range_start": 4,
-    "range_end": 45
+    "slug": "review-links"
   },
   {
+    "document": "task/review-links",
     "kind": "task",
-    "slug": "review-links",
+    "range_end": 103,
     "range_start": 51,
-    "range_end": 103
+    "slug": "review-links"
   },
   {
+    "document": "task/review-links",
     "kind": "task",
-    "slug": "review-links",
+    "range_end": 150,
     "range_start": 107,
-    "range_end": 150
+    "slug": "review-links"
   }
 ]
 --- stderr
+
+  (18 uncommitted change(s) — run `rdm status` for details)

@@ -799,7 +799,8 @@ and each mutating command has one that stages the same changes (its write
 rows, run on two copies of one seeded repo).
 
 - **Generated commands.** `rdm task …`, `rdm roadmap …`, `rdm phase …`,
-  `rdm plan …` and `rdm review …` are generated from their operations (see
+  `rdm plan …`, `rdm review …`, `rdm link …`, `rdm backlinks` and `rdm
+  migrate links` are generated from their operations (see
   [The generated CLI](#the-generated-cli)): their adapter hints state the
   command's interface, and their views its text and markdown output, so for
   those commands the operation is the command. The roadmap group's other
@@ -812,7 +813,8 @@ rows, run on two copies of one seeded repo).
   extensions call, no `rdm review` command. The `review` group spans two
   extensions: `rdm review source` is the worktrees extension's
   `review.source`, every other `rdm review` command the reviews
-  extension's.
+  extension's. `link.check`'s output carries `broken`, which its
+  `fails_when` hint makes the command's exit 1.
 - **Inputs** are the command's flags in snake_case, the CLI's string
   values, clap's defaults, `additionalProperties: false`. Conflicts the
   schema cannot express, and the command's own refusals, are checked in the
@@ -835,9 +837,9 @@ rows, run on two copies of one seeded repo).
   parity.
 - **Top-level verbs** with no CLI group: `rdm list` → `roadmap.overview`,
   `rdm next` → `phase.next`, `rdm tree` → `tree.show`, `rdm search` →
-  `search.query`, `rdm describe` → `describe.show`, `rdm backlinks` →
-  `link.backlinks`, `rdm promote` → `roadmap.promote`, `rdm cost` →
-  `cost.session`.
+  `search.query`, `rdm describe` → `describe.show`, `rdm promote` →
+  `roadmap.promote`, `rdm cost` → `cost.session`. `rdm backlinks` is
+  `link.backlinks`, generated at that path by its command hint.
 
 ### In scope (74)
 
@@ -1114,8 +1116,8 @@ Every command that builds the extension host registers the trusted
 executables: `rdm op list` and `rdm op call` reach their operations,
 `rdm commit` delivers `post-commit` to their subscribers, and their
 [generated commands](#the-generated-cli) — and `rdm --help`, which lists
-them — build it too. A derived command (`rdm link …` and the rest) never
-builds it: it reads no manifest and starts no extension.
+them — build it too. A derived command (`rdm worktree …` and the rest)
+never builds it: it reads no manifest and starts no extension.
 
 ### `rdm ext`
 
@@ -1185,10 +1187,11 @@ already built); the
 first-party commands still call rdm's library directly (above), so what a
 requirement guarantees today is that the extension is present and in range.
 
-The derived first-party commands (`rdm link …` and the rest) still
+The derived first-party commands (`rdm worktree …` and the rest) still
 call rdm's library directly rather than through the host, and a generated
 built-in command (`rdm task …`, `rdm roadmap …`, `rdm phase …`,
-`rdm plan …`, `rdm review …`) runs on the built-in host
+`rdm plan …`, `rdm review …`, `rdm link …`, `rdm backlinks`, `rdm migrate
+links`) runs on the built-in host
 alone, so a
 trusted executable's `pre-write` and `validate` subscribers see writes made
 through `rdm op call`, not writes made by those commands.
@@ -1231,7 +1234,10 @@ every `rdm roadmap …` and `rdm phase …` command is too, as the plans
 extension's five `plan.*` command operations make every `rdm plan …`
 command, and the reviews extension's eleven `review.*` command operations
 with the worktrees extension's `review.source` every `rdm review …`
-command (a group may hold several built-in extensions' operations); a
+command (a group may hold several built-in extensions' operations), and
+the links extension's five command operations make every `rdm link …`
+command, `rdm backlinks` (a top-level verb, by its hint's `path`) and `rdm
+migrate links`; a
 built-in's
 generated command runs on the built-in host
 alone, so no executable extension is started for it. A built-in group that

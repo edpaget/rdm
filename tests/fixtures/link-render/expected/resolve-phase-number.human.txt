@@ -1,5 +1,9 @@
 $ rdm link resolve rdm:phase/alpha/10 --format human --project test
 status: 0
 --- stdout
-rdm:phase/alpha/10 -> projects/test/roadmaps/alpha/phase-10-ten.md (exists)
+Kind: item
+Path: projects/test/roadmaps/alpha/phase-10-ten.md
+Exists: yes
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

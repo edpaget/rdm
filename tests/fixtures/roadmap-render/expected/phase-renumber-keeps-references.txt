@@ -1,27 +1,37 @@
 $ rdm link resolve rdm:phase/alpha/phase-2-two --project test
 status: 0
 --- stdout
-rdm:phase/alpha/phase-2-two -> projects/test/roadmaps/alpha/phase-2-two.md (exists)
+Kind: item
+Path: projects/test/roadmaps/alpha/phase-2-two.md
+Exists: yes
 --- stderr
 $ rdm link resolve rdm:phase/alpha/phase-3-three --project test
 status: 0
 --- stdout
-rdm:phase/alpha/phase-3-three -> projects/test/roadmaps/alpha/phase-3-three.md (exists)
+Kind: item
+Path: projects/test/roadmaps/alpha/phase-3-three.md
+Exists: yes
 --- stderr
 $ rdm link resolve rdm:phase/mixed/phase-1-legacy --project test
 status: 0
 --- stdout
-rdm:phase/mixed/phase-1-legacy -> projects/test/roadmaps/mixed/phase-1-legacy.md (exists)
+Kind: item
+Path: projects/test/roadmaps/mixed/phase-1-legacy.md
+Exists: yes
 --- stderr
 $ rdm link resolve rdm:phase/mixed/bare --project test
 status: 0
 --- stdout
-rdm:phase/mixed/bare -> projects/test/roadmaps/mixed/bare.md (exists)
+Kind: item
+Path: projects/test/roadmaps/mixed/bare.md
+Exists: yes
 --- stderr
 $ rdm link resolve rdm:phase/mixed/phase-5-bare --project test
 status: 0
 --- stdout
-rdm:phase/mixed/phase-5-bare -> projects/test/roadmaps/mixed/bare.md (exists)
+Kind: item
+Path: projects/test/roadmaps/mixed/bare.md
+Exists: yes
 --- stderr
 $ rdm phase renumber 1 --to 4 --roadmap alpha --project test
 status: 0
@@ -44,34 +54,59 @@ status: 0
 $ rdm link resolve rdm:phase/alpha/phase-2-two --project test
 status: 0
 --- stdout
-rdm:phase/alpha/phase-2-two -> projects/test/roadmaps/alpha/phase-2-two.md (exists)
+Kind: item
+Path: projects/test/roadmaps/alpha/phase-2-two.md
+Exists: yes
 --- stderr
+
+  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/alpha/phase-3-three --project test
 status: 0
 --- stdout
-rdm:phase/alpha/phase-3-three -> projects/test/roadmaps/alpha/phase-3-three.md (exists)
+Kind: item
+Path: projects/test/roadmaps/alpha/phase-3-three.md
+Exists: yes
 --- stderr
+
+  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/mixed/phase-1-legacy --project test
 status: 0
 --- stdout
-rdm:phase/mixed/phase-1-legacy -> projects/test/roadmaps/mixed/phase-1-legacy.md (exists)
+Kind: item
+Path: projects/test/roadmaps/mixed/phase-1-legacy.md
+Exists: yes
 --- stderr
+
+  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/mixed/bare --project test
 status: 0
 --- stdout
-rdm:phase/mixed/bare -> projects/test/roadmaps/mixed/bare.md (exists)
+Kind: item
+Path: projects/test/roadmaps/mixed/bare.md
+Exists: yes
 --- stderr
+
+  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/mixed/phase-5-bare --project test
 status: 0
 --- stdout
-rdm:phase/mixed/phase-5-bare -> projects/test/roadmaps/mixed/bare.md (exists)
+Kind: item
+Path: projects/test/roadmaps/mixed/bare.md
+Exists: yes
 --- stderr
+
+  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm link check --project test
 status: 0
 --- stdout
-project: all links resolve cleanly (5 link(s) checked, 0 code link(s)).
-note: path verification skipped: not inside a source-repo checkout
+project: 5 link(s) checked (0 code link(s), 0 commit link(s)).
+
+All links resolve cleanly.
+
+Note: path verification skipped: not inside a source-repo checkout
 --- stderr
+
+  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm review list --on phase/alpha/phase-3-three --project test
 status: 0
 --- stdout

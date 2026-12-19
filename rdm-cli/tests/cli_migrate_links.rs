@@ -447,8 +447,9 @@ fn migrate_links_twice_stages_nothing_the_second_time() {
     assert_eq!(
         repo.ok(&["migrate", "links"]),
         format!(
-            "No bare references to migrate; 1 left as written:\n  \
-             {ALPHA} phases: \"phase-9-z\" (anchored — edit by hand)\n"
+            "No bare references to migrate.\n\n\
+             Left 1 bare reference(s) as written, to edit by hand:\n\n\
+             {ALPHA} phases: \"phase-9-z\" (anchored)\n"
         )
     );
     assert_eq!(repo.staged(), Vec::<String>::new());
@@ -477,13 +478,13 @@ fn migrate_links_dry_run_reports_and_stages_nothing() {
     assert_eq!(
         human,
         format!(
-            "Would rewrite 5 document(s):\n  \
-             {GAMMA} (phases)\n  \
-             {PLAN} (implements)\n  \
-             {ALPHA} (phases, dependencies)\n  \
-             {ARCHIVED} (phases, dependencies)\n  \
-             {REVIEW} (implements)\n\
-             Would raise min_rdm_version in rdm.toml to {floor}\n"
+            "Would rewrite 5 document(s):\n\n\
+             {GAMMA} (phases)\n\
+             {PLAN} (implements)\n\
+             {ALPHA} (phases, dependencies)\n\
+             {ARCHIVED} (phases, dependencies)\n\
+             {REVIEW} (implements)\n\n\
+             Would raise min_rdm_version in rdm.toml to {floor}.\n"
         )
     );
 
@@ -529,24 +530,24 @@ fn migrate_links_reports_the_references_it_leaves_as_written() {
     let floor = links_floor();
     let left = |verb: &str| {
         format!(
-            "{verb} 3 bare reference(s) as written:\n  \
-             {GAMMA} phases: \"phase-1-g\" (anchored — edit by hand)\n  \
-             {GAMMA} dependencies: \"phase-1-g\" (aliased — edit by hand)\n  \
-             {ARCHIVED} phases: \"phase-2-two\\nlines\\n\" (multi-line block scalar — edit by hand)\n"
+            "{verb} 3 bare reference(s) as written, to edit by hand:\n\n\
+             {GAMMA} phases: \"phase-1-g\" (anchored)\n\
+             {GAMMA} dependencies: \"phase-1-g\" (aliased)\n\
+             {ARCHIVED} phases: \"phase-2-two\\nlines\\n\" (multi-line block scalar)\n"
         )
     };
     let rewritten = format!(
-        "  {PLAN} (implements)\n  \
-         {ALPHA} (phases, dependencies)\n  \
-         {ARCHIVED} (phases, dependencies)\n  \
-         {REVIEW} (implements)\n"
+        "\n{PLAN} (implements)\n\
+         {ALPHA} (phases, dependencies)\n\
+         {ARCHIVED} (phases, dependencies)\n\
+         {REVIEW} (implements)\n\n"
     );
 
     assert_eq!(
         repo.ok(&["migrate", "links", "--dry-run"]),
         format!(
             "Would rewrite 4 document(s):\n{rewritten}\
-             Would raise min_rdm_version in rdm.toml to {floor}\n{}",
+             Would raise min_rdm_version in rdm.toml to {floor}.\n\n{}",
             left("Would leave")
         )
     );
@@ -590,7 +591,7 @@ fn migrate_links_reports_the_references_it_leaves_as_written() {
         repo.ok(&["migrate", "links"]),
         format!(
             "Rewrote 4 document(s):\n{rewritten}\
-             Raised min_rdm_version in rdm.toml to {floor}\n{}",
+             Raised min_rdm_version in rdm.toml to {floor}.\n\n{}",
             left("Left")
         )
     );

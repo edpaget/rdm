@@ -3,28 +3,34 @@ status: 0
 --- stdout
 [
   {
+    "document": "plan/plan-b",
     "kind": "plan",
-    "slug": "plan-b",
+    "range_end": 33,
     "range_start": 8,
-    "range_end": 33
+    "slug": "plan-b"
   },
   {
+    "document": "plan/plan-b",
+    "field": "implements",
     "kind": "plan",
-    "slug": "plan-b",
-    "field": "implements"
+    "slug": "plan-b"
   },
   {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
     "comment": null,
-    "field": "implements"
+    "document": "review/2026-01-10-1000-aaaa",
+    "field": "implements",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review"
   },
   {
-    "kind": "review",
-    "id": "2026-01-11-1000-bbbb",
     "comment": 2,
-    "range_start": 4,
-    "range_end": 31
+    "document": "review/2026-01-11-1000-bbbb#comment-2",
+    "id": "2026-01-11-1000-bbbb",
+    "kind": "review",
+    "range_end": 31,
+    "range_start": 4
   }
 ]
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

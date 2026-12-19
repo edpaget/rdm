@@ -2,4 +2,4 @@ $ rdm link check --on bogus --format json --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to resolve --on target: invalid review target 'bogus' — expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<head-sha>
+error: invalid review target 'bogus' — expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<head-sha>

@@ -130,8 +130,8 @@ points at. `rdm link resolve rdm:review/<id>#c2` reports:
 - A comment the review does not have gives `exists: false`, with `reviewed`
   and without `comment`.
 
-The text form prints the same below the usual line: `  reviews
-task/fix-login` and `  comment 2: resolved 8..22`.
+The text form prints the same among the link's other fields: `Reviews:
+task/fix-login` and `Comment: 2: resolved 8..22`.
 
 ## `rdm link check`
 

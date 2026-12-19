@@ -23,25 +23,46 @@ Uncommitted changes:
 $ rdm link resolve rdm:phase/alpha/phase-3-three --project test
 status: 0
 --- stdout
-rdm:phase/alpha/phase-3-three -> projects/test/roadmaps/alpha/phase-3-three.md (exists)
+Kind: item
+Path: projects/test/roadmaps/alpha/phase-3-three.md
+Exists: yes
 --- stderr
+
+  (7 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/delta/phase-2-two --project test
 status: 0
 --- stdout
-rdm:phase/delta/phase-2-two -> projects/test/roadmaps/delta/phase-2-two.md (exists)
+Kind: item
+Path: projects/test/roadmaps/delta/phase-2-two.md
+Exists: yes
 --- stderr
+
+  (7 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/alpha/phase-2-two --project test
 status: 0
 --- stdout
-rdm:phase/alpha/phase-2-two -> projects/test/roadmaps/alpha/phase-2-two.md (missing)
+Kind: item
+Path: projects/test/roadmaps/alpha/phase-2-two.md
+Exists: no
 --- stderr
+
+  (7 uncommitted change(s) — run `rdm status` for details)
 $ rdm link check --project test
 status: 1
 --- stdout
-dangling link in task/refers: rdm:phase/alpha/phase-2-two -> phase/alpha/phase-2-two does not exist
+project: 2 link(s) checked (0 code link(s), 0 commit link(s)).
+
+## Dangling links
+
+Document     Link                         Target
+task/refers  rdm:phase/alpha/phase-2-two  phase/alpha/phase-2-two
+
 1 problem(s) found.
-note: path verification skipped: not inside a source-repo checkout
+
+Note: path verification skipped: not inside a source-repo checkout
 --- stderr
+
+  (7 uncommitted change(s) — run `rdm status` for details)
 $ rdm review list --on phase/alpha/phase-3-three --project test
 status: 0
 --- stdout

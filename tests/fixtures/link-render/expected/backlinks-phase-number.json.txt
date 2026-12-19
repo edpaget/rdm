@@ -3,31 +3,37 @@ status: 0
 --- stdout
 [
   {
+    "document": "phase/alpha/phase-10-ten",
     "kind": "phase",
-    "roadmap": "alpha",
-    "stem": "phase-10-ten",
+    "range_end": 116,
     "range_start": 82,
-    "range_end": 116
+    "roadmap": "alpha",
+    "stem": "phase-10-ten"
   },
   {
+    "document": "task/broken",
     "kind": "task",
-    "slug": "broken",
+    "range_end": 109,
     "range_start": 75,
-    "range_end": 109
+    "slug": "broken"
   },
   {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
     "comment": null,
-    "range_start": 22,
-    "range_end": 46
+    "document": "review/2026-01-10-1000-aaaa",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
+    "range_end": 46,
+    "range_start": 22
   },
   {
-    "kind": "review",
-    "id": "2026-01-11-1000-bbbb",
     "comment": 1,
-    "range_start": 38,
-    "range_end": 72
+    "document": "review/2026-01-11-1000-bbbb#comment-1",
+    "id": "2026-01-11-1000-bbbb",
+    "kind": "review",
+    "range_end": 72,
+    "range_start": 38
   }
 ]
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

@@ -1620,7 +1620,8 @@ mod tests {
         feature = "ext-tasks",
         feature = "ext-roadmaps",
         feature = "ext-plans",
-        feature = "ext-reviews"
+        feature = "ext-reviews",
+        feature = "ext-links"
     ))]
     fn arg_fact(arg: &Arg) -> String {
         let mut fact = arg
@@ -1670,7 +1671,8 @@ mod tests {
         feature = "ext-tasks",
         feature = "ext-roadmaps",
         feature = "ext-plans",
-        feature = "ext-reviews"
+        feature = "ext-reviews",
+        feature = "ext-links"
     ))]
     fn interface_of(verb: &Command) -> Vec<String> {
         let own = |arg: &&Arg| !arg.is_global_set() && arg.get_long() != Some("help");
@@ -1781,7 +1783,8 @@ mod tests {
         feature = "ext-tasks",
         feature = "ext-roadmaps",
         feature = "ext-plans",
-        feature = "ext-reviews"
+        feature = "ext-reviews",
+        feature = "ext-links"
     ))]
     fn generated_group(group: &str) -> Command {
         let (_, surface) = first_party();
@@ -1796,7 +1799,8 @@ mod tests {
         feature = "ext-tasks",
         feature = "ext-roadmaps",
         feature = "ext-plans",
-        feature = "ext-reviews"
+        feature = "ext-reviews",
+        feature = "ext-links"
     ))]
     fn assert_interface<V: AsRef<str>, F: AsRef<str>>(
         name: &str,
@@ -1818,15 +1822,129 @@ mod tests {
         }
     }
 
+    /// Asserts that each top-level verb of `expected` is a command of the
+    /// built `root` with its interface ([`interface_of`]); the root's other
+    /// verbs are not checked.
+    #[cfg(feature = "ext-links")]
+    fn assert_top_level_interface<V: AsRef<str>, F: AsRef<str>>(
+        root: &Command,
+        expected: &[(V, Vec<F>)],
+    ) {
+        for (verb, facts) in expected {
+            let verb = verb.as_ref();
+            let command = root
+                .find_subcommand(verb)
+                .unwrap_or_else(|| panic!("rdm {verb}"));
+            let actual = interface_of(command);
+            let facts: Vec<&str> = facts.iter().map(AsRef::as_ref).collect();
+            assert_eq!(actual, facts, "{verb}: {actual:#?}");
+        }
+    }
+
+    /// The augmented `rdm` command, built.
+    #[cfg(feature = "ext-links")]
+    fn generated_root() -> Command {
+        let (_, surface) = first_party();
+        let mut augmented = surface.augment(Cli::command());
+        augmented.build();
+        augmented
+    }
+
+    /// The derived interface of `rdm [<group>] <verb>`, as the generated
+    /// `ours` lists it: a derived flag parsed by a `FromStr` lists no
+    /// values, so where `ours` lists them the derived parser must accept
+    /// each one — after `baseline(verb, flag)`, what the command needs to
+    /// parse at all — and refuse any other, and the fact is then the same.
+    /// `group` is `None` for a top-level verb.
+    #[cfg(feature = "ext-links")]
+    fn derived_interface(
+        group: Option<&str>,
+        baseline: fn(&str, &str) -> Vec<&'static str>,
+        root: &Command,
+        verb: &Command,
+        ours: &Command,
+    ) -> Vec<String> {
+        let name = verb.get_name();
+        let mut facts = interface_of(verb);
+        for arg in ours.get_arguments() {
+            let listed: Vec<String> = arg
+                .get_possible_values()
+                .iter()
+                .map(|value| value.get_name().to_string())
+                .collect();
+            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
+                continue;
+            };
+            let flag = format!("--{long}");
+            let parses = |value: &str| {
+                let mut argv = vec!["rdm"];
+                argv.extend(group);
+                argv.push(name);
+                argv.extend(baseline(name, &flag));
+                argv.extend([flag.as_str(), value]);
+                root.clone().try_get_matches_from(argv).is_ok()
+            };
+            let Some(fact) = facts
+                .iter_mut()
+                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
+            else {
+                continue;
+            };
+            if fact.contains(" one of ") {
+                continue;
+            }
+            for value in &listed {
+                assert!(parses(value), "{group:?} {name} {flag} {value}");
+            }
+            assert!(!parses("not-a-value"), "{group:?} {name} {flag}");
+            fact.push_str(&format!(" one of {}", listed.join("|")));
+        }
+        facts
+    }
+
+    /// The derived interface of every verb of `rdm <group>`, beside the
+    /// generated `group`'s: see [`derived_interface`].
+    #[cfg(feature = "ext-links")]
+    fn derived_group_interface(
+        name: &str,
+        baseline: fn(&str, &str) -> Vec<&'static str>,
+        derived: &Command,
+        generated: &Command,
+    ) -> Vec<(String, Vec<String>)> {
+        derived
+            .find_subcommand(name)
+            .unwrap_or_else(|| panic!("rdm {name}"))
+            .get_subcommands()
+            .filter(|verb| verb.get_name() != "help")
+            .map(|verb| {
+                let ours = generated
+                    .find_subcommand(verb.get_name())
+                    .unwrap_or_else(|| panic!("{name} {}", verb.get_name()));
+                (
+                    verb.get_name().to_string(),
+                    derived_interface(Some(name), baseline, derived, verb, ours),
+                )
+            })
+            .collect()
+    }
+
     /// What one argv comes to on the `root` command: each argument the
     /// command line gave, by how a user names it (`--<long>`, or `#<index>`
     /// for a positional), with how many values it took — or the kind of
     /// clap error that refuses it.
-    #[cfg(any(feature = "ext-roadmaps", feature = "ext-reviews"))]
+    #[cfg(any(
+        feature = "ext-roadmaps",
+        feature = "ext-reviews",
+        feature = "ext-links"
+    ))]
     type Probed = Result<Vec<(String, usize)>, clap::error::ErrorKind>;
 
     /// [`Probed`] for each of `argvs` on `root`.
-    #[cfg(any(feature = "ext-roadmaps", feature = "ext-reviews"))]
+    #[cfg(any(
+        feature = "ext-roadmaps",
+        feature = "ext-reviews",
+        feature = "ext-links"
+    ))]
     fn probe(root: &Command, argvs: &[&[&str]]) -> Vec<Probed> {
         let mut built = root.clone();
         built.build();
@@ -1883,6 +2001,87 @@ mod tests {
                 "rdm {command}"
             );
         }
+    }
+
+    #[cfg(feature = "ext-links")]
+    #[test]
+    fn every_link_command_is_generated_by_the_links_extension() {
+        let (_, surface) = first_party();
+        let root = generated_root();
+        let mut commands: Vec<String> = ["link", "migrate"]
+            .iter()
+            .flat_map(|group| {
+                root.find_subcommand(group)
+                    .unwrap()
+                    .get_subcommands()
+                    .map(Command::get_name)
+                    .filter(|verb| *verb != "help")
+                    .map(move |verb| format!("{group} {verb}"))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        commands.push("backlinks".to_string());
+        assert_eq!(
+            commands,
+            [
+                "link check",
+                "link list",
+                "link resolve",
+                "migrate links",
+                "backlinks"
+            ]
+        );
+        for command in commands {
+            assert!(
+                surface.commands().any(|(op, words)| words == command
+                    && op.first_party
+                    && op.extension == "links"),
+                "rdm {command}"
+            );
+        }
+    }
+
+    /// What `interface_of` cannot see of the link commands: which argument
+    /// a command needs.
+    #[cfg(feature = "ext-links")]
+    const LINK_PROBES: &[&[&str]] = &[
+        &["link", "check"],
+        &["link", "check", "--on", "task/t"],
+        &["link", "list"],
+        &["link", "resolve"],
+        &["backlinks"],
+        &["migrate", "links", "--dry-run"],
+    ];
+
+    #[cfg(feature = "ext-links")]
+    #[test]
+    fn every_link_command_keeps_its_derived_interface() {
+        let mut derived = Cli::command();
+        derived.build();
+        let no_baseline: fn(&str, &str) -> Vec<&'static str> = |_, _| Vec::new();
+        for group in ["link", "migrate"] {
+            let generated = generated_group(group);
+            let expected = derived_group_interface(group, no_baseline, &derived, &generated);
+            assert_interface(group, &generated, &expected);
+        }
+        let root = generated_root();
+        let expected: Vec<(&str, Vec<String>)> = ["backlinks"]
+            .into_iter()
+            .map(|verb| {
+                let theirs = derived.find_subcommand(verb).unwrap();
+                let ours = root.find_subcommand(verb).unwrap();
+                (
+                    verb,
+                    derived_interface(None, no_baseline, &derived, theirs, ours),
+                )
+            })
+            .collect();
+        assert_top_level_interface(&root, &expected);
+        let (_, surface) = first_party();
+        assert_eq!(
+            probe(&surface.augment(Cli::command()), LINK_PROBES),
+            probe(&Cli::command(), LINK_PROBES)
+        );
     }
 
     /// What `interface_of` cannot see of the phase commands: which

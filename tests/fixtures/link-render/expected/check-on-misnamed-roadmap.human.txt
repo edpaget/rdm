@@ -1,7 +1,16 @@
 $ rdm link check --on roadmap/delta --format human --project test
 status: 1
 --- stdout
-dangling link in roadmap/delta: rdm:task/nope -> task/nope does not exist
+roadmap/delta: 1 link(s) checked (0 code link(s), 0 commit link(s)).
+
+## Dangling links
+
+Document       Link           Target
+roadmap/delta  rdm:task/nope  task/nope
+
 1 problem(s) found.
-note: path verification skipped: not inside a source-repo checkout
+
+Note: path verification skipped: not inside a source-repo checkout
 --- stderr
+
+  (18 uncommitted change(s) — run `rdm status` for details)

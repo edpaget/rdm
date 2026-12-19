@@ -2,23 +2,27 @@ $ rdm link check --on task/pinned --format json --project test
 status: 1
 --- stdout
 {
-  "on": "task/pinned",
-  "links_checked": 5,
+  "broken": true,
   "code_links_checked": 2,
   "commit_links_checked": 1,
   "dangling": [
     {
+      "document": "task/pinned",
       "kind": "task",
-      "slug": "pinned",
-      "range_start": 209,
       "range_end": 230,
-      "uri": "rdm:task/nope",
-      "target": "task/nope"
+      "range_start": 209,
+      "slug": "pinned",
+      "target": "task/nope",
+      "uri": "rdm:task/nope"
     }
   ],
   "diagnostics": [],
+  "links_checked": 5,
   "missing_at_rev": [],
-  "unresolved_commits": [],
-  "path_verification_skipped": "not inside a source-repo checkout"
+  "on": "task/pinned",
+  "path_verification_skipped": "not inside a source-repo checkout",
+  "unresolved_commits": []
 }
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

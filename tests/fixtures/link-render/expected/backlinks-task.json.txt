@@ -3,42 +3,50 @@ status: 0
 --- stdout
 [
   {
+    "document": "roadmap/alpha",
     "kind": "roadmap",
-    "roadmap": "alpha",
+    "range_end": 33,
     "range_start": 6,
-    "range_end": 33
+    "roadmap": "alpha"
   },
   {
+    "document": "phase/alpha/phase-2-two",
     "kind": "phase",
-    "roadmap": "alpha",
-    "stem": "phase-2-two",
+    "range_end": 97,
     "range_start": 70,
-    "range_end": 97
+    "roadmap": "alpha",
+    "stem": "phase-2-two"
   },
   {
+    "document": "task/pinned",
     "kind": "task",
-    "slug": "pinned",
+    "range_end": 262,
     "range_start": 235,
-    "range_end": 262
+    "slug": "pinned"
   },
   {
-    "kind": "plan",
-    "slug": "plan-a",
-    "field": "implements"
-  },
-  {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
-    "comment": null,
+    "document": "plan/plan-a",
     "field": "implements",
+    "kind": "plan",
+    "slug": "plan-a"
+  },
+  {
+    "comment": null,
+    "document": "review/2026-01-10-1000-aaaa",
+    "field": "implements",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
     "via": "rdm:plan/plan-a"
   },
   {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
     "comment": 1,
-    "range_start": 43,
-    "range_end": 70
+    "document": "review/2026-01-10-1000-aaaa#comment-1",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
+    "range_end": 70,
+    "range_start": 43
   }
 ]
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

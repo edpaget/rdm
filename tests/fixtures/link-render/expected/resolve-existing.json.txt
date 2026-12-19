@@ -2,8 +2,10 @@ $ rdm link resolve rdm:task/stamped --format json --project test
 status: 0
 --- stdout
 {
+  "exists": true,
   "kind": "item",
-  "path": "projects/test/tasks/stamped.md",
-  "exists": true
+  "path": "projects/test/tasks/stamped.md"
 }
 --- stderr
+
+  (17 uncommitted change(s) — run `rdm status` for details)

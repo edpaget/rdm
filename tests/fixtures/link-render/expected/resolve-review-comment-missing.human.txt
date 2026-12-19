@@ -1,6 +1,10 @@
 $ rdm link resolve rdm:review/2026-01-11-1000-bbbb#c9 --format human --project test
 status: 0
 --- stdout
-rdm:review/2026-01-11-1000-bbbb#c9 -> projects/test/reviews/2026-01-11-1000-bbbb.md (missing)
-  reviews task/stamped
+Kind: item
+Path: projects/test/reviews/2026-01-11-1000-bbbb.md
+Exists: no
+Reviews: task/stamped
 --- stderr
+
+  (18 uncommitted change(s) — run `rdm status` for details)

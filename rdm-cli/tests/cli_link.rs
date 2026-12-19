@@ -151,7 +151,7 @@ fn check_reports_parse_diagnostic_distinct_from_dangling_and_missing_at_rev() {
         .code(1)
         .stdout(predicate::str::contains("task/malformed"))
         .stdout(predicate::str::contains("rdm:foo/bar"))
-        .stdout(predicate::str::contains("parse error"));
+        .stdout(predicate::str::contains("Parse errors"));
 
     let json = json_stdout(
         rdm()
@@ -270,9 +270,9 @@ fn list_resolves_outgoing_links_and_handles_empty_document() {
             .any(|e| e["uri"] == "rdm:task/also-missing" && e["exists"] == false)
     );
 
-    // Same populated document, default (text) format: a summary line plus
-    // one rendered `format_resolved` line per link, showing the resolved
-    // path and exists/missing state — not just the empty-list branch.
+    // Same populated document, default (text) format: one row per link,
+    // showing the resolved path and whether it exists — not just the
+    // empty-list branch.
     rdm()
         .arg("--root")
         .arg(plan.path())
@@ -280,13 +280,10 @@ fn list_resolves_outgoing_links_and_handles_empty_document() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "task/referrer: 2 outgoing link(s)",
+            "rdm:task/fix-login     item  yes     projects/demo/tasks/fix-login.md",
         ))
         .stdout(predicate::str::contains(
-            "rdm:task/fix-login -> projects/demo/tasks/fix-login.md (exists)",
-        ))
-        .stdout(predicate::str::contains(
-            "rdm:task/also-missing -> projects/demo/tasks/also-missing.md (missing)",
+            "rdm:task/also-missing  item  no      projects/demo/tasks/also-missing.md",
         ));
 
     // Empty document: JSON `[]`, text summary line, both exit 0.
@@ -308,7 +305,7 @@ fn list_resolves_outgoing_links_and_handles_empty_document() {
         .args(["link", "list", "--on", "task/no-links", "--project", "demo"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("no outgoing links"));
+        .stdout(predicate::str::contains("No outgoing links"));
 }
 
 // --- AC4: `link resolve` emits the documented JSON shape; item exists flag ---
@@ -367,8 +364,8 @@ fn resolve_reports_end_line_and_web_url_for_a_line_range_when_source_configured(
     );
 }
 
-// --- `resolve`/`list`'s default (text) format renders both an item and a
-// code link via `format_resolved` — not just their JSON shapes ---
+// --- `resolve`'s default (text) format renders both an item and a code
+// link — not just their JSON shapes ---
 
 #[test]
 fn resolve_default_format_renders_item_and_code_links_as_text() {
@@ -382,8 +379,8 @@ fn resolve_default_format_renders_item_and_code_links_as_text() {
         .args(["link", "resolve", "rdm:task/present", "--project", "demo"])
         .assert()
         .success()
-        .stdout(predicate::str::contains(
-            "rdm:task/present -> projects/demo/tasks/present.md (exists)",
+        .stdout(predicate::eq(
+            "Kind: item\nPath: projects/demo/tasks/present.md\nExists: yes\n",
         ));
 
     rdm()
@@ -398,8 +395,9 @@ fn resolve_default_format_renders_item_and_code_links_as_text() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains(
-            "rdm:src/a/b.rs@abc#L5-L12 -> a/b.rs@abc#L5-L12 (https://github.com/acme/widgets/blob/abc/a/b.rs#L5-L12)",
+        .stdout(predicate::eq(
+            "Kind: code\nPath: a/b.rs\nRev: abc\nLines: L5-L12\n\
+             Web URL: https://github.com/acme/widgets/blob/abc/a/b.rs#L5-L12\n",
         ));
 }
 
@@ -478,7 +476,7 @@ fn backlinks_lists_referencing_documents_and_handles_empty_result() {
         .args(["backlinks", "task/unrelated", "--project", "demo"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("no backlinks found"));
+        .stdout(predicate::str::contains("No backlinks found"));
 
     let empty_json = json_stdout(rdm().arg("--root").arg(plan.path()).args([
         "backlinks",
@@ -1312,17 +1310,18 @@ fn resolve_reports_the_same_result_for_every_link_form() {
         };
         assert_eq!(
             text("rdm:phase/auth/2"),
-            "rdm:phase/auth/2 -> projects/demo/roadmaps/auth/build.md (exists)\n"
+            "Kind: item\nPath: projects/demo/roadmaps/auth/build.md\nExists: yes\n"
         );
         let (code, commit) = if with_source {
             (
-                "rdm:src/a/b.rs@abc1234#L3 -> a/b.rs@abc1234#L3 (https://example.com/org/repo/blob/abc1234/a/b.rs#L3)\n",
-                "rdm:src@abc1234 -> commit abc1234 (https://example.com/org/repo/commit/abc1234)\n",
+                "Kind: code\nPath: a/b.rs\nRev: abc1234\nLines: L3\n\
+                 Web URL: https://example.com/org/repo/blob/abc1234/a/b.rs#L3\n",
+                "Kind: commit\nRev: abc1234\nWeb URL: https://example.com/org/repo/commit/abc1234\n",
             )
         } else {
             (
-                "rdm:src/a/b.rs@abc1234#L3 -> a/b.rs@abc1234#L3\n",
-                "rdm:src@abc1234 -> commit abc1234\n",
+                "Kind: code\nPath: a/b.rs\nRev: abc1234\nLines: L3\n",
+                "Kind: commit\nRev: abc1234\n",
             )
         };
         assert_eq!(text("rdm:src/a/b.rs@abc1234#L3"), code);
@@ -1378,12 +1377,13 @@ fn check_reports_the_same_findings_for_every_link_form() {
     let nongit = TempDir::new().unwrap();
 
     let dangling = |start: usize, end: usize, uri: &str| {
-        json!({"kind": "task", "slug": "linker", "range_start": start, "range_end": end,
+        json!({"document": "task/linker", "kind": "task", "slug": "linker",
+               "range_start": start, "range_end": end,
                "uri": uri, "target": uri.strip_prefix("rdm:").unwrap()})
     };
     let diagnostic = |start: usize, end: usize, uri: &str, error: Option<&str>| {
-        let mut value = json!({"kind": "task", "slug": "linker", "range_start": start,
-                               "range_end": end, "uri": uri});
+        let mut value = json!({"document": "task/linker", "kind": "task", "slug": "linker",
+                               "range_start": start, "range_end": end, "uri": uri});
         if let Some(error) = error {
             value["error"] = Value::from(error);
         }
@@ -1430,7 +1430,8 @@ fn check_reports_the_same_findings_for_every_link_form() {
         "diagnostics": expected_diagnostics,
         "missing_at_rev": [],
         "unresolved_commits": [],
-        "path_verification_skipped": "not inside a source-repo checkout"
+        "path_verification_skipped": "not inside a source-repo checkout",
+        "broken": true
     });
 
     for scope in [None, Some("task/linker")] {
@@ -1466,15 +1467,9 @@ fn check_reports_the_same_findings_for_every_link_form() {
     let no_document = format!(
         "'{change_ref}' names commits in the source repository, not a document in the plan repo — its comment anchors resolve through `rdm review show`, and its code is linked with rdm:src/<path>@<sha>"
     );
-    for (args, context) in [
-        (
-            vec!["link", "check", "--on", change_ref.as_str()],
-            "failed to check document links",
-        ),
-        (
-            vec!["link", "list", "--on", change_ref.as_str()],
-            "failed to load document",
-        ),
+    for args in [
+        vec!["link", "check", "--on", change_ref.as_str()],
+        vec!["link", "list", "--on", change_ref.as_str()],
     ] {
         let out = rdm_in(plan.path(), &args)
             .assert()
@@ -1485,7 +1480,7 @@ fn check_reports_the_same_findings_for_every_link_form() {
             .clone();
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            format!("error: {context}: {no_document}\n"),
+            format!("error: {no_document}\n"),
             "{args:?}"
         );
     }
@@ -1554,13 +1549,13 @@ fn backlinks_find_every_reference_form_as_before() {
     let review = started.split('\'').nth(1).unwrap().to_string();
 
     let expected = json!([
-        {"kind": "phase", "roadmap": "auth", "stem": "build",
+        {"document": "phase/auth/build", "kind": "phase", "roadmap": "auth", "stem": "build",
          "range_start": 4, "range_end": 43},
-        {"kind": "phase", "roadmap": "auth", "stem": "design",
+        {"document": "phase/auth/design", "kind": "phase", "roadmap": "auth", "stem": "design",
          "range_start": 4, "range_end": 27},
-        {"kind": "plan", "slug": "p", "field": "implements"},
-        {"kind": "review", "id": review, "comment": null, "field": "implements",
-         "via": "rdm:plan/p"},
+        {"document": "plan/p", "kind": "plan", "slug": "p", "field": "implements"},
+        {"document": format!("review/{review}"), "kind": "review", "id": review,
+         "comment": null, "field": "implements", "via": "rdm:plan/p"},
     ]);
     for target in ["phase/auth/1", "phase/auth/phase-1-design"] {
         let json = json_stdout(&mut rdm_in(
@@ -1581,7 +1576,7 @@ fn backlinks_find_every_reference_form_as_before() {
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
         format!(
-            "error: failed to find backlinks: '{change_ref}' names commits in the source repository, not a document in the plan repo — its comment anchors resolve through `rdm review show`, and its code is linked with rdm:src/<path>@<sha>\n"
+            "error: '{change_ref}' names commits in the source repository, not a document in the plan repo — its comment anchors resolve through `rdm review show`, and its code is linked with rdm:src/<path>@<sha>\n"
         )
     );
 }
@@ -1738,7 +1733,8 @@ fn resolve_reports_where_an_anchored_review_comment_is() {
     assert_eq!(
         stdout_of(p, &["link", "resolve", &uri]),
         format!(
-            "{uri} -> projects/demo/reviews/{review}.md (exists)\n  reviews task/t\n  comment 1: resolved {start}..{end}\n"
+            "Kind: item\nPath: projects/demo/reviews/{review}.md\nExists: yes\nReviews: task/t\n\
+             Comment: 1: resolved {start}..{end}\n"
         )
     );
 }
@@ -1765,7 +1761,8 @@ fn backlinks_take_a_document_of_any_registered_kind() {
     assert_eq!(
         entries,
         json!([{
-            "kind": "task", "slug": "citing", "range_start": 0, "range_end": link.len(),
+            "document": "task/citing", "kind": "task", "slug": "citing",
+            "range_start": 0, "range_end": link.len(),
         }])
     );
 
@@ -1953,6 +1950,21 @@ fn stdout_of(plan: &Path, args: &[&str]) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// The rows of a table `rdm` printed as text, under its header, each with
+/// its cells' padding collapsed to one space — or, for an empty table, its
+/// one line.
+fn table_rows(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let rows = if lines.len() == 1 {
+        &lines[..]
+    } else {
+        &lines[1..]
+    };
+    rows.iter()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
 #[test]
 fn backlinks_list_every_referring_document_as_before() {
     use serde_json::json;
@@ -1960,57 +1972,63 @@ fn backlinks_list_every_referring_document_as_before() {
     let p = plan.path();
 
     let design = json!([
-        {"kind": "phase", "roadmap": "auth", "stem": "build",
+        {"document": "phase/auth/build", "kind": "phase", "roadmap": "auth", "stem": "build",
          "range_start": 6, "range_end": 32},
-        {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
-        {"kind": "plan", "slug": "p", "field": "implements"},
-        {"kind": "review", "id": review, "comment": null,
-         "range_start": 9, "range_end": 35},
-        {"kind": "review", "id": review, "comment": 1,
-         "range_start": 7, "range_end": 46},
+        {"document": "task/t", "kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
+        {"document": "plan/p", "kind": "plan", "slug": "p", "field": "implements"},
+        {"document": format!("review/{review}"), "kind": "review", "id": review,
+         "comment": null, "range_start": 9, "range_end": 35},
+        {"document": format!("review/{review}#comment-1"), "kind": "review", "id": review,
+         "comment": 1, "range_start": 7, "range_end": 46},
     ]);
-    let design_text = format!(
-        "phase/auth/design: 5 backlink(s)\n  phase/auth/build\n  task/t\n  plan/p  [implements]\n  review/{review}\n  review/{review}#comment-1\n"
-    );
+    let design_text = vec![
+        "phase phase/auth/build body".to_string(),
+        "task task/t body".to_string(),
+        "plan plan/p implements".to_string(),
+        format!("review review/{review} body"),
+        format!("review review/{review}#comment-1 body"),
+    ];
+    let none = || vec!["No backlinks found.".to_string()];
     let cases = [
         ("phase/auth/1", design.clone(), design_text.clone()),
         ("phase/auth/phase-1-design", design, design_text),
         (
             "phase/auth/2",
             json!([
-                {"kind": "phase", "roadmap": "auth", "stem": "design",
-                 "range_start": 55, "range_end": 80},
+                {"document": "phase/auth/design", "kind": "phase", "roadmap": "auth",
+                 "stem": "design", "range_start": 55, "range_end": 80},
             ]),
-            "phase/auth/build: 1 backlink(s)\n  phase/auth/design\n".to_string(),
+            vec!["phase phase/auth/design body".to_string()],
         ),
         (
             "task/t",
             json!([
-                {"kind": "roadmap", "roadmap": "auth", "range_start": 6, "range_end": 21},
-                {"kind": "phase", "roadmap": "auth", "stem": "design",
-                 "range_start": 3, "range_end": 18},
-                {"kind": "phase", "roadmap": "auth", "stem": "design",
-                 "range_start": 25, "range_end": 46},
-                {"kind": "plan", "slug": "p", "range_start": 7, "range_end": 22},
-                {"kind": "plan", "slug": "q", "field": "implements"},
-                {"kind": "review", "id": review, "comment": 2,
-                 "range_start": 8, "range_end": 23},
-                {"kind": "run", "run": EDGE_RUN_ID, "range_start": 4, "range_end": 19},
+                {"document": "roadmap/auth", "kind": "roadmap", "roadmap": "auth",
+                 "range_start": 6, "range_end": 21},
+                {"document": "phase/auth/design", "kind": "phase", "roadmap": "auth",
+                 "stem": "design", "range_start": 3, "range_end": 18},
+                {"document": "phase/auth/design", "kind": "phase", "roadmap": "auth",
+                 "stem": "design", "range_start": 25, "range_end": 46},
+                {"document": "plan/p", "kind": "plan", "slug": "p",
+                 "range_start": 7, "range_end": 22},
+                {"document": "plan/q", "kind": "plan", "slug": "q", "field": "implements"},
+                {"document": format!("review/{review}#comment-2"), "kind": "review",
+                 "id": review, "comment": 2, "range_start": 8, "range_end": 23},
+                {"document": format!("run/{EDGE_RUN_ID}"), "kind": "run", "run": EDGE_RUN_ID,
+                 "range_start": 4, "range_end": 19},
             ]),
-            format!(
-                "task/t: 7 backlink(s)\n  roadmap/auth\n  phase/auth/design\n  phase/auth/design\n  plan/p\n  plan/q  [implements]\n  review/{review}#comment-2\n  run/{EDGE_RUN_ID}\n"
-            ),
+            vec![
+                "roadmap roadmap/auth body".to_string(),
+                "phase phase/auth/design body".to_string(),
+                "phase phase/auth/design body".to_string(),
+                "plan plan/p body".to_string(),
+                "plan plan/q implements".to_string(),
+                format!("review review/{review}#comment-2 body"),
+                format!("run run/{EDGE_RUN_ID} body"),
+            ],
         ),
-        (
-            "plan/q",
-            json!([]),
-            "plan/q: no backlinks found.\n".to_string(),
-        ),
-        (
-            "roadmap/auth",
-            json!([]),
-            "roadmap/auth: no backlinks found.\n".to_string(),
-        ),
+        ("plan/q", json!([]), none()),
+        ("roadmap/auth", json!([]), none()),
     ];
     for (target, json, text) in cases {
         assert_eq!(
@@ -2018,7 +2036,11 @@ fn backlinks_list_every_referring_document_as_before() {
             json,
             "{target}"
         );
-        assert_eq!(stdout_of(p, &["backlinks", target]), text, "{target}");
+        assert_eq!(
+            table_rows(&stdout_of(p, &["backlinks", target])),
+            text,
+            "{target}"
+        );
     }
 }
 
@@ -2030,13 +2052,9 @@ fn list_reports_each_documents_outgoing_links_as_before() {
     let item =
         |uri: &str, path: &str| json!({"uri": uri, "kind": "item", "path": path, "exists": true});
     let to_t = || item("rdm:task/t", "projects/demo/tasks/t.md");
-    let t_line = "  rdm:task/t -> projects/demo/tasks/t.md (exists)\n";
+    let t_row = || "rdm:task/t item yes projects/demo/tasks/t.md".to_string();
     let cases = [
-        (
-            "roadmap/auth",
-            json!([to_t()]),
-            format!("roadmap/auth: 1 outgoing link(s)\n{t_line}"),
-        ),
+        ("roadmap/auth", json!([to_t()]), vec![t_row()]),
         (
             "phase/auth/1",
             json!([
@@ -2044,9 +2062,11 @@ fn list_reports_each_documents_outgoing_links_as_before() {
                 to_t(),
                 item("rdm:phase/auth/2", "projects/demo/roadmaps/auth/build.md"),
             ]),
-            format!(
-                "phase/auth/design: 3 outgoing link(s)\n{t_line}{t_line}  rdm:phase/auth/2 -> projects/demo/roadmaps/auth/build.md (exists)\n"
-            ),
+            vec![
+                t_row(),
+                t_row(),
+                "rdm:phase/auth/2 item yes projects/demo/roadmaps/auth/build.md".to_string(),
+            ],
         ),
         (
             "task/t",
@@ -2054,18 +2074,13 @@ fn list_reports_each_documents_outgoing_links_as_before() {
                 "rdm:phase/auth/phase-1-design",
                 "projects/demo/roadmaps/auth/design.md"
             )]),
-            "task/t: 1 outgoing link(s)\n  rdm:phase/auth/phase-1-design -> projects/demo/roadmaps/auth/design.md (exists)\n".to_string(),
+            vec![
+                "rdm:phase/auth/phase-1-design item yes projects/demo/roadmaps/auth/design.md"
+                    .to_string(),
+            ],
         ),
-        (
-            "task/u",
-            json!([]),
-            "task/u: no outgoing links.\n".to_string(),
-        ),
-        (
-            "plan/p",
-            json!([to_t()]),
-            format!("plan/p: 1 outgoing link(s)\n{t_line}"),
-        ),
+        ("task/u", json!([]), vec!["No outgoing links.".to_string()]),
+        ("plan/p", json!([to_t()]), vec![t_row()]),
     ];
     for (target, json, text) in cases {
         assert_eq!(
@@ -2077,7 +2092,7 @@ fn list_reports_each_documents_outgoing_links_as_before() {
             "{target}"
         );
         assert_eq!(
-            stdout_of(p, &["link", "list", "--on", target]),
+            table_rows(&stdout_of(p, &["link", "list", "--on", target])),
             text,
             "{target}"
         );
@@ -2178,8 +2193,17 @@ fn link_check_both(plan: &Path, cwd: &Path, on: Option<&str>) -> (i32, Value, St
 }
 
 fn missing_finding(slug: &str, start: usize, end: usize, path: &str, rev: &str) -> Value {
-    serde_json::json!({"kind": "task", "slug": slug, "range_start": start,
-                       "range_end": end, "path": path, "rev": rev})
+    serde_json::json!({"document": format!("task/{slug}"), "kind": "task", "slug": slug,
+                       "range_start": start, "range_end": end, "path": path, "rev": rev})
+}
+
+/// `expected`, a `link check` report, with `broken` as the findings say.
+fn with_broken(mut expected: Value) -> Value {
+    let broken = ["dangling", "diagnostics", "missing_at_rev"]
+        .iter()
+        .any(|key| !expected[key].as_array().unwrap().is_empty());
+    expected["broken"] = Value::Bool(broken);
+    expected
 }
 
 #[test]
@@ -2211,7 +2235,7 @@ fn check_verifies_code_and_commit_links_by_entry_kind_as_before() {
     );
     create_list_task(plan.path(), "kinds", &body);
 
-    let expected = json!({
+    let expected = with_broken(json!({
         "links_checked": 13,
         "code_links_checked": 10,
         "commit_links_checked": 3,
@@ -2223,14 +2247,20 @@ fn check_verifies_code_and_commit_links_by_entry_kind_as_before() {
             missing_finding("kinds", 234, 260, "gone.rs", "topic"),
         ],
         "unresolved_commits": [
-            {"kind": "task", "slug": "kinds", "range_start": 409, "range_end": 446,
+            {"document": "task/kinds", "kind": "task", "slug": "kinds",
+             "range_start": 409, "range_end": 446,
              "uri": "rdm:src@deadbeefdeadbeefdeadbeef", "rev": "deadbeefdeadbeefdeadbeef"}
         ]
-    });
-    let expected_text = "missing at rev in task/kinds: vendor/lib@HEAD does not exist at that revision\n\
-missing at rev in task/kinds: never.rs@HEAD does not exist at that revision\n\
-missing at rev in task/kinds: gone.rs@topic does not exist at that revision\n\
-unresolved commit link in task/kinds: rdm:src@deadbeefdeadbeefdeadbeef — commit deadbeefdeadbeefdeadbeef not found in this checkout (reported, not failing)\n\
+    }));
+    let expected_text = "project: 13 link(s) checked (10 code link(s), 3 commit link(s)).\n\n\
+## Missing at revision\n\n\
+Document    Path        Rev\n\
+task/kinds  vendor/lib  HEAD\n\
+task/kinds  never.rs    HEAD\n\
+task/kinds  gone.rs     topic\n\n\
+## Unresolved commits (reported, not failing)\n\n\
+Document    Link                              Rev\n\
+task/kinds  rdm:src@deadbeefdeadbeefdeadbeef  deadbeefdeadbeefdeadbeef\n\n\
 3 problem(s) found.\n";
     for cwd in [src.path().to_path_buf(), src.path().join("src")] {
         let (code, json, text) = link_check_both(plan.path(), &cwd, None);
@@ -2276,7 +2306,7 @@ fn check_with_a_project_default_branch_verifies_unpinned_links_there_as_before()
     assert_eq!(code, 0);
     assert_eq!(
         json,
-        json!({
+        with_broken(json!({
             "links_checked": 1,
             "code_links_checked": 1,
             "commit_links_checked": 0,
@@ -2284,11 +2314,12 @@ fn check_with_a_project_default_branch_verifies_unpinned_links_there_as_before()
             "diagnostics": [],
             "missing_at_rev": [],
             "unresolved_commits": []
-        })
+        }))
     );
     assert_eq!(
         text,
-        "project: all links resolve cleanly (1 link(s) checked, 1 code link(s)).\n"
+        "project: 1 link(s) checked (1 code link(s), 0 commit link(s)).\n\n\
+         All links resolve cleanly.\n"
     );
 
     set_project_source_with_default_branch(plan.path(), &repo, "topic");
@@ -2296,7 +2327,7 @@ fn check_with_a_project_default_branch_verifies_unpinned_links_there_as_before()
     assert_eq!(code, 1);
     assert_eq!(
         json,
-        json!({
+        with_broken(json!({
             "links_checked": 1,
             "code_links_checked": 1,
             "commit_links_checked": 0,
@@ -2304,11 +2335,15 @@ fn check_with_a_project_default_branch_verifies_unpinned_links_there_as_before()
             "diagnostics": [],
             "missing_at_rev": [missing_finding("unpinned", 2, 22, "gone.rs", "topic")],
             "unresolved_commits": []
-        })
+        }))
     );
     assert_eq!(
         text,
-        "missing at rev in task/unpinned: gone.rs@topic does not exist at that revision\n1 problem(s) found.\n"
+        "project: 1 link(s) checked (1 code link(s), 0 commit link(s)).\n\n\
+         ## Missing at revision\n\n\
+         Document       Path     Rev\n\
+         task/unpinned  gone.rs  topic\n\n\
+         1 problem(s) found.\n"
     );
 }
 
@@ -2359,7 +2394,7 @@ fn check_reads_non_canonical_link_paths_as_before() {
         assert_eq!(code, 1, "{}", cwd.display());
         assert_eq!(
             json,
-            json!({
+            with_broken(json!({
                 "on": "task/noncanon",
                 "links_checked": 8,
                 "code_links_checked": 8,
@@ -2368,7 +2403,7 @@ fn check_reads_non_canonical_link_paths_as_before() {
                 "diagnostics": [],
                 "missing_at_rev": missing,
                 "unresolved_commits": []
-            }),
+            })),
             "{}",
             cwd.display()
         );
@@ -2390,7 +2425,7 @@ fn check_reports_a_directory_link_whose_first_entry_is_a_submodule_missing() {
         assert_eq!(code, 1, "{}", cwd.display());
         assert_eq!(
             json,
-            json!({
+            with_broken(json!({
                 "on": "task/vendored",
                 "links_checked": 1,
                 "code_links_checked": 1,
@@ -2399,13 +2434,17 @@ fn check_reports_a_directory_link_whose_first_entry_is_a_submodule_missing() {
                 "diagnostics": [],
                 "missing_at_rev": [missing_finding("vendored", 2, 27, "vendor/", "HEAD")],
                 "unresolved_commits": []
-            }),
+            })),
             "{}",
             cwd.display()
         );
         assert_eq!(
             text,
-            "missing at rev in task/vendored: vendor/@HEAD does not exist at that revision\n1 problem(s) found.\n",
+            "task/vendored: 1 link(s) checked (1 code link(s), 0 commit link(s)).\n\n\
+             ## Missing at revision\n\n\
+             Document       Path     Rev\n\
+             task/vendored  vendor/  HEAD\n\n\
+             1 problem(s) found.\n",
             "{}",
             cwd.display()
         );
