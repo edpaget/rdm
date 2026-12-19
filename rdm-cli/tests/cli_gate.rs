@@ -1182,6 +1182,8 @@ fn started_head_scopes_the_second_phase_review_and_satisfies_the_gate() {
             "phase/auth/phase-2-impl",
             "--project",
             "demo",
+            "--format",
+            "json",
         ])
         .current_dir(src.path())
         .assert()
@@ -1211,6 +1213,8 @@ fn started_head_scopes_the_second_phase_review_and_satisfies_the_gate() {
             &base_head,
             "--project",
             "demo",
+            "--format",
+            "json",
         ])
         .current_dir(src.path())
         .assert()
@@ -1415,6 +1419,8 @@ fn review_source_falls_back_when_started_head_is_not_an_ancestor_at_the_binary_b
             "phase/auth/phase-2-impl",
             "--project",
             "demo",
+            "--format",
+            "json",
         ])
         .current_dir(src.path())
         .assert()
@@ -1475,6 +1481,8 @@ fn review_source_with_no_started_head_falls_back_to_merge_base_with_a_note() {
             "phase/auth/phase-1-design",
             "--project",
             "demo",
+            "--format",
+            "json",
         ])
         .current_dir(src.path())
         .assert()
@@ -1855,7 +1863,16 @@ fn task_started_head_scopes_review_source_to_the_tasks_own_commit() {
     let out = rdm()
         .arg("--root")
         .arg(plan.path())
-        .args(["review", "source", "--on", "task/solo", "--project", "demo"])
+        .args([
+            "review",
+            "source",
+            "--on",
+            "task/solo",
+            "--project",
+            "demo",
+            "--format",
+            "json",
+        ])
         .current_dir(src.path())
         .assert()
         .success()
@@ -2123,6 +2140,8 @@ fn review_source_base_follows_the_projects_default_branch() {
             "phase/auth/phase-1-design",
             "--project",
             "demo",
+            "--format",
+            "json",
         ])
         .current_dir(p)
         .assert()

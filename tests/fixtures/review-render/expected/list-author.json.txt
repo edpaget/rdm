@@ -3,40 +3,40 @@ status: 0
 --- stdout
 [
   {
-    "id": "2026-01-09-1000-ffff",
-    "author": "someone-else",
-    "target": {
-      "kind": "task",
-      "slug": "other",
-      "ref": "task/other",
-      "item_ref": "task/other"
-    },
-    "state": "addressed",
-    "verdict": "approve",
-    "created": "2026-01-09T10:00:00Z",
-    "submitted": "2026-01-09T10:05:00Z",
     "anchors_degraded": 0,
+    "author": "someone-else",
     "body": "Fine.\n",
     "comments": [
       {
-        "id": 1,
-        "status": "addressed",
-        "closed": true,
         "anchor_state": "whole-document",
         "body": "Tidy the wording.",
+        "closed": true,
+        "id": 1,
         "reply": "Done.",
         "resolution": {
-          "state": "unresolved",
-          "current": null
+          "current": null,
+          "state": "unresolved"
         },
+        "status": "addressed",
         "target": {
-          "link": "rdm:task/other",
           "level": "plan-item",
+          "link": "rdm:task/other",
           "reason": "whole-document",
           "unverified": false
         }
       }
-    ]
+    ],
+    "created": "2026-01-09T10:00:00Z",
+    "id": "2026-01-09-1000-ffff",
+    "state": "addressed",
+    "submitted": "2026-01-09T10:05:00Z",
+    "target": {
+      "item_ref": "task/other",
+      "kind": "task",
+      "ref": "task/other",
+      "slug": "other"
+    },
+    "verdict": "approve"
   }
 ]
 --- stderr

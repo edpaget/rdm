@@ -6,16 +6,17 @@ status: 0
 Target: task/fix-it
 State: submitted
 Author: tester
-Created: 2026-01-11 10:00:00 UTC
+Created: 2026-01-11T10:00:00Z
 Verdict: request-changes
-Submitted: 2026-01-11 10:05:00 UTC
+Submitted: 2026-01-11T10:05:00Z
 
-Comments:
+## Comments
 
-Comment 1 — open (resolved)
+### Comment 1 — open (resolved)
+
   > Fix the bug
 
-Comment 2 — open (unresolved)
+### Comment 2 — open (unresolved)
 --- stderr
 
   (14 uncommitted change(s) — run `rdm status` for details)

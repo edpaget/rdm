@@ -3909,6 +3909,8 @@ fn every_anchor_state_category_is_distinguishable() {
             "whole-document",
             "--body",
             "Refused at run time.",
+            "--format",
+            "json",
         ],
     );
     assert!(
@@ -3916,19 +3918,18 @@ fn every_anchor_state_category_is_distinguishable() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let lines: Vec<&str> = stdout.lines().collect();
-    assert_eq!(lines.len(), 1, "exactly one JSON line on stdout: {stdout}");
-    let line: Value = serde_json::from_str(lines[0]).unwrap();
+    // The stored comment, with the refusal as a warning beside it.
+    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let line = &printed["output"];
     assert_eq!(line["review_id"], id.as_str());
     assert_eq!(line["comment_id"], 3);
     assert_eq!(line["anchored"], false);
     assert_eq!(line["anchor_state"], "quote-not-found");
     assert_eq!(line["intended_path"], "src/lib.rs");
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let warning = printed["warnings"][0]["message"].as_str().unwrap();
     assert!(
-        stderr.contains("warning: anchor refused (") && stderr.contains("stored whole-document"),
-        "the refusal is reported on stderr: {stderr}"
+        warning.starts_with("anchor refused (") && warning.ends_with("stored whole-document"),
+        "the refusal is reported as a warning: {printed}"
     );
 
     let j = review_json(plan.path(), src.path(), &id);
@@ -3972,6 +3973,8 @@ fn fall_back_mode_reports_an_anchored_comment() {
             "whole-document",
             "--body",
             "Anchors fine.",
+            "--format",
+            "json",
         ],
     );
     assert!(
@@ -4564,6 +4567,8 @@ fn a_unique_quote_in_a_file_the_change_never_touched_is_outside_hunk() {
                 "whole-document",
                 "--body",
                 "You missed this file.",
+                "--format",
+                "json",
             ],
         );
         assert!(
@@ -4571,7 +4576,9 @@ fn a_unique_quote_in_a_file_the_change_never_touched_is_outside_hunk() {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        serde_json::from_slice(&out.stdout).unwrap()
+        // A refused anchor's comment is printed beside its warning.
+        let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+        printed.get("output").cloned().unwrap_or(printed)
     };
 
     let line = fall_back("fn only_here() {}");
@@ -6068,7 +6075,7 @@ fn change_comment_refuses_a_binary_file_as_before() {
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
         format!(
-            "error: failed to add comment: git error: {topic}:bin.dat is not valid UTF-8 — a change review can only anchor comments in text files\n"
+            "error: git error: {topic}:bin.dat is not valid UTF-8 — a change review can only anchor comments in text files\n"
         )
     );
     assert!(
@@ -6092,7 +6099,7 @@ fn change_comment_refuses_a_submodule_path_as_before() {
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
         format!(
-            "error: failed to add comment: 'vendor/lib' is a submodule at {topic} — anchor a comment to a file, or omit --path/--quote for a whole-change comment\n"
+            "error: 'vendor/lib' is a submodule at {topic} — anchor a comment to a file, or omit --path/--quote for a whole-change comment\n"
         )
     );
 }
@@ -6259,27 +6266,38 @@ Base: {base}
 Branch: feature
 Implements: rdm:plan/design-plan
 
-Comments:
+## Comments
 
-Comment 1 — open (resolved)
+### Comment 1 — open (resolved)
+
   > fn one_feature() {{}}
+
 One.
+
 Source: rdm:src/src/lib.rs@{head}#L1
 
-Comment 2 — open (drifted)
+### Comment 2 — open (drifted)
+
   > fn three_feature() {{}}
+
 Three.
+
 Source: rdm:src/src/lib.rs@{head}#L3
 
-Comment 3 — open (unresolved)
+### Comment 3 — open (unresolved)
+
 Gone.
+
 Source: rdm:src/gone.rs@{head}#L2
 
-Comment 4 — open (unresolved)
+### Comment 4 — open (unresolved)
+
 Turned.
+
 Source: rdm:src/turned@{head}#L2
 
-Comment 5 — open (unresolved)
+### Comment 5 — open (unresolved)
+
 Whole."
         )
     );
@@ -6402,7 +6420,7 @@ fn change_comment_on_a_missing_glob_path_reports_the_path() {
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
         format!(
-            "error: failed to add comment: 'nope*.rs' does not exist at {topic} — check the path (it is relative to the source repository root), or omit --path/--quote for a whole-change comment\n"
+            "error: 'nope*.rs' does not exist at {topic} — check the path (it is relative to the source repository root), or omit --path/--quote for a whole-change comment\n"
         )
     );
 }

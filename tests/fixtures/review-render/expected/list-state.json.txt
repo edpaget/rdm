@@ -3,136 +3,136 @@ status: 0
 --- stdout
 [
   {
-    "id": "2026-01-11-1100-eeee",
-    "author": "tester",
-    "target": {
-      "kind": "change",
-      "head": "e86de0e6534c180068b653769108876d01138b9d",
-      "base": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
-      "ref": "change/e86de0e6534c180068b653769108876d01138b9d"
-    },
-    "head_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
-    "base_link": "rdm:src@c0185beaf7f2634ee59a72bea3433c7d19ebe351",
-    "state": "submitted",
-    "verdict": "comment",
-    "created": "2026-01-11T11:00:00Z",
-    "submitted": "2026-01-11T11:05:00Z",
-    "change_branch": "main",
     "anchors_degraded": 0,
+    "author": "tester",
+    "base_link": "rdm:src@c0185beaf7f2634ee59a72bea3433c7d19ebe351",
     "body": "The change.\n",
+    "change_branch": "main",
     "comments": [
       {
-        "id": 1,
-        "status": "open",
-        "closed": false,
         "anchor": {
           "anchor_type": "file-quote",
+          "end_line": 4,
+          "occurrence": 1,
           "path": "src/lib.rs",
           "quote": "fn four_renamed() {}",
-          "occurrence": 1,
-          "start_line": 4,
-          "end_line": 4
+          "start_line": 4
         },
         "body": "Rename it back.",
+        "closed": false,
+        "id": 1,
         "resolution": {
-          "state": "resolved",
-          "quote": "fn four_renamed() {}",
-          "range_start": 38,
-          "range_end": 58,
           "body": "original",
-          "current": null
+          "current": null,
+          "quote": "fn four_renamed() {}",
+          "range_end": 58,
+          "range_start": 38,
+          "state": "resolved"
         },
         "source_link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4",
+        "status": "open",
         "target": {
-          "link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4",
           "level": "range",
+          "link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4",
           "unverified": false
         }
       },
       {
-        "id": 2,
-        "status": "addressed",
-        "closed": true,
-        "applied_commit": "e86de0e6534c180068b653769108876d01138b9d",
-        "applied_commit_repo": "source",
-        "applied_commit_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
         "anchor_state": "whole-document",
+        "applied_commit": "e86de0e6534c180068b653769108876d01138b9d",
+        "applied_commit_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+        "applied_commit_repo": "source",
         "body": "Looks right otherwise.",
+        "closed": true,
+        "id": 2,
         "resolution": {
-          "state": "unresolved",
-          "current": null
+          "current": null,
+          "state": "unresolved"
         },
+        "status": "addressed",
         "target": {
-          "link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
           "level": "commit",
+          "link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
           "reason": "whole-document",
           "unverified": false
         }
       }
-    ]
+    ],
+    "created": "2026-01-11T11:00:00Z",
+    "head_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+    "id": "2026-01-11-1100-eeee",
+    "state": "submitted",
+    "submitted": "2026-01-11T11:05:00Z",
+    "target": {
+      "base": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+      "head": "e86de0e6534c180068b653769108876d01138b9d",
+      "kind": "change",
+      "ref": "change/e86de0e6534c180068b653769108876d01138b9d"
+    },
+    "verdict": "comment"
   },
   {
-    "id": "2026-01-11-1000-dddd",
-    "author": "tester",
-    "target": {
-      "kind": "task",
-      "slug": "fix-it",
-      "ref": "task/fix-it",
-      "item_ref": "task/fix-it"
-    },
-    "state": "submitted",
-    "verdict": "request-changes",
-    "created": "2026-01-11T10:00:00Z",
-    "submitted": "2026-01-11T10:05:00Z",
     "anchors_degraded": 0,
+    "author": "tester",
     "body": "Needs work.\n",
     "comments": [
       {
-        "id": 1,
-        "status": "open",
-        "closed": false,
         "anchor": {
           "anchor_type": "text-quote",
-          "quote": "Fix the bug",
           "prefix": "",
+          "quote": "Fix the bug",
           "suffix": " in the lexer."
         },
         "body": "Which bug?",
+        "closed": false,
+        "id": 1,
         "resolution": {
-          "state": "resolved",
-          "quote": "Fix the bug",
-          "range_start": 0,
-          "range_end": 11,
           "body": "current",
           "current": {
-            "range_start": 0,
-            "range_end": 11
-          }
+            "range_end": 11,
+            "range_start": 0
+          },
+          "quote": "Fix the bug",
+          "range_end": 11,
+          "range_start": 0,
+          "state": "resolved"
         },
+        "status": "open",
         "target": {
-          "link": "rdm:task/fix-it",
           "level": "plan-item",
+          "link": "rdm:task/fix-it",
           "unverified": false
         }
       },
       {
-        "id": 2,
-        "status": "open",
-        "closed": false,
         "anchor_state": "whole-document",
         "body": "Add a test.",
+        "closed": false,
+        "id": 2,
         "resolution": {
-          "state": "unresolved",
-          "current": null
+          "current": null,
+          "state": "unresolved"
         },
+        "status": "open",
         "target": {
-          "link": "rdm:task/fix-it",
           "level": "plan-item",
+          "link": "rdm:task/fix-it",
           "reason": "whole-document",
           "unverified": false
         }
       }
-    ]
+    ],
+    "created": "2026-01-11T10:00:00Z",
+    "id": "2026-01-11-1000-dddd",
+    "state": "submitted",
+    "submitted": "2026-01-11T10:05:00Z",
+    "target": {
+      "item_ref": "task/fix-it",
+      "kind": "task",
+      "ref": "task/fix-it",
+      "slug": "fix-it"
+    },
+    "verdict": "request-changes"
   }
 ]
 --- stderr

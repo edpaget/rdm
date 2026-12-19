@@ -2,67 +2,67 @@ $ rdm review show 2026-01-11-1000-dddd --format json --project test
 status: 0
 --- stdout
 {
-  "id": "2026-01-11-1000-dddd",
-  "author": "tester",
-  "target": {
-    "kind": "task",
-    "slug": "fix-it",
-    "ref": "task/fix-it",
-    "item_ref": "task/fix-it"
-  },
-  "state": "submitted",
-  "verdict": "request-changes",
-  "created": "2026-01-11T10:00:00Z",
-  "submitted": "2026-01-11T10:05:00Z",
   "anchors_degraded": 0,
+  "author": "tester",
   "body": "Needs work.\n",
   "comments": [
     {
-      "id": 1,
-      "status": "open",
-      "closed": false,
       "anchor": {
         "anchor_type": "text-quote",
-        "quote": "Fix the bug",
         "prefix": "",
+        "quote": "Fix the bug",
         "suffix": " in the lexer."
       },
       "body": "Which bug?",
+      "closed": false,
+      "id": 1,
       "resolution": {
-        "state": "resolved",
-        "quote": "Fix the bug",
-        "range_start": 0,
-        "range_end": 11,
         "body": "current",
         "current": {
-          "range_start": 0,
-          "range_end": 11
-        }
+          "range_end": 11,
+          "range_start": 0
+        },
+        "quote": "Fix the bug",
+        "range_end": 11,
+        "range_start": 0,
+        "state": "resolved"
       },
+      "status": "open",
       "target": {
-        "link": "rdm:task/fix-it",
         "level": "plan-item",
+        "link": "rdm:task/fix-it",
         "unverified": false
       }
     },
     {
-      "id": 2,
-      "status": "open",
-      "closed": false,
       "anchor_state": "whole-document",
       "body": "Add a test.",
+      "closed": false,
+      "id": 2,
       "resolution": {
-        "state": "unresolved",
-        "current": null
+        "current": null,
+        "state": "unresolved"
       },
+      "status": "open",
       "target": {
-        "link": "rdm:task/fix-it",
         "level": "plan-item",
+        "link": "rdm:task/fix-it",
         "reason": "whole-document",
         "unverified": false
       }
     }
-  ]
+  ],
+  "created": "2026-01-11T10:00:00Z",
+  "id": "2026-01-11-1000-dddd",
+  "state": "submitted",
+  "submitted": "2026-01-11T10:05:00Z",
+  "target": {
+    "item_ref": "task/fix-it",
+    "kind": "task",
+    "ref": "task/fix-it",
+    "slug": "fix-it"
+  },
+  "verdict": "request-changes"
 }
 --- stderr
 

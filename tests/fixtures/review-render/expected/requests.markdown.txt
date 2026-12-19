@@ -1,10 +1,8 @@
 $ rdm review requests --format markdown --project test
 status: 0
 --- stdout
-## Reviews
-
 | Id | Target | State | Verdict | Author | Comments |
-|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- |
 | 2026-01-11-1000-dddd | task/fix-it | submitted | request-changes | tester | 2/2 open |
 --- stderr
 

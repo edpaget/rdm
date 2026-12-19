@@ -1066,6 +1066,8 @@ fn review_source_keeps_the_items_started_head_beside_a_malformed_sibling_phase_a
             "phase/my-roadmap/phase-1-foo",
             "--project",
             "demo",
+            "--format",
+            "json",
         ])
         .assert()
         .success();

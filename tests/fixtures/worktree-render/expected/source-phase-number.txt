@@ -6,18 +6,21 @@ status: 0
 $ (in {repo}) rdm review source --on phase/alpha/1 --project test
 status: 0
 --- stdout
-{
-  "item": "phase/alpha/phase-1-one",
-  "repository": "<source>/repo/.git",
-  "path": "<source>/repo__worktrees/roadmap-alpha",
-  "branch": "roadmap/alpha",
-  "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
-  "head": "b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119",
-  "changedFiles": [
-    "parser.rs"
-  ],
-  "diffText": "diff --git a/parser.rs b/parser.rs\nnew file mode 100644\nindex 0000000..ebb104c\n--- /dev/null\n+++ b/parser.rs\n@@ -0,0 +1 @@\n+fn parse() {}\n",
-  "noCode": false,
-  "baseNote": "no started_head recorded for this item; base defaulted to the merge-base with 'main'"
-}
+Item: phase/alpha/phase-1-one
+Repository: <source>/repo/.git
+Path: <source>/repo__worktrees/roadmap-alpha
+Branch: roadmap/alpha
+Base: cbddfb78649a036900c7fc08edf8f63af0fb43dd
+Head: b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119
+Base note: no started_head recorded for this item; base defaulted to the merge-base with 'main'
+
+parser.rs
+
+diff --git a/parser.rs b/parser.rs
+new file mode 100644
+index 0000000..ebb104c
+--- /dev/null
++++ b/parser.rs
+@@ -0,0 +1 @@
++fn parse() {}
 --- stderr

@@ -4,8 +4,11 @@
 use rdm_core::item_ref::ItemRef;
 use rdm_core::ops::status_write::SourceBinding;
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{boolean, object, object_with, project, slug, string};
-use rdm_host::{Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
+use rdm_extkit::schema::{boolean, described, object, object_with, project, slug, string};
+use rdm_host::{
+    AdapterHints, CommandHint, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec,
+    View, ViewRequest,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -18,7 +21,9 @@ use crate::status::{HostWorktrees, StatusRequest, worktree_status};
 ///
 /// - **`review.source`**: the committed source identity a review of an item
 ///   binds — the registered checkout, its branch, the base and head, the
-///   changed files and the diff — as `rdm review source` prints it.
+///   changed files and the diff. It is the `rdm review source` command,
+///   generated from its spec and printed through its view
+///   ([`crate::display::review_source`]).
 /// - **`worktree.status`**: the worktree side of one `phase.update` or
 ///   `task.update` status write — the explicit source binding's identity,
 ///   the validated `start_commit`, and the `reviewed` gate's observation of
@@ -53,15 +58,38 @@ fn operations() -> Vec<OperationSpec> {
             input: object(
                 &["project", "on"],
                 json!({
-                    "project": project(), "on": slug(), "source": string(), "base": string(),
-                    "expected_head": string(), "expected_branch": string(), "no_code": boolean()
+                    "project": described(project(), "Project the item belongs to"),
+                    "on": described(slug(), "Intended phase/<roadmap>/<stem> or task/<slug>"),
+                    "source": described(
+                        string(),
+                        "Existing registered source checkout (task bindings also require --base)"
+                    ),
+                    "base": described(string(), "Explicit committed review base"),
+                    "expected_head": described(
+                        string(),
+                        "Full expected source HEAD; refuse a moved checkout. The one exception \
+                         is `--no-code`, which reports a moved head as `headMovedFrom` and \
+                         exits 0"
+                    ),
+                    "expected_branch": described(string(), "Expected source branch"),
+                    "no_code": described(
+                        boolean(),
+                        "Declare an intentional review with no committed code diff. It also \
+                         turns a HEAD that differs from `--expected-head` into a \
+                         `headMovedFrom` field on the report instead of a refusal"
+                    )
                 }),
             ),
             output: object_with(&["item", "repository", "path", "branch", "base", "head"]),
             mutates: false,
-            hints: rdm_extkit::hints(&[], None),
+            hints: AdapterHints::default().project("project").command(
+                CommandHint::default().about(
+                    "Never creates or changes a worktree: it reads the registered checkout's \
+                     committed range.",
+                ),
+            ),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
         OperationSpec {
             name: "worktree.status".to_string(),
@@ -121,6 +149,18 @@ fn fail(err: crate::Error) -> ExtensionError {
 impl Extension for WorktreesExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+    }
+
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        if request.op != "review.source" {
+            return Err(KIT.unknown_operation(request.op));
+        }
+        crate::display::review_source(request.output).map_err(|err| {
+            KIT.internal(
+                "unreadable-output",
+                format!("`review.source` returned output its view cannot read: {err}"),
+            )
+        })
     }
 
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
@@ -185,5 +225,31 @@ impl Extension for WorktreesExtension {
             }
             other => Err(KIT.unknown_operation(other)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manifest_registers() {
+        let kinds = rdm_core::vocabulary::base_registry();
+        let host = rdm_host::ExtensionHost::builder(kinds)
+            .extension(Box::new(WorktreesExtension::new()))
+            .build();
+        assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+        // `review.source` is `rdm review source`, with `--on` a required
+        // flag and no positional, described through the shared vocabulary;
+        // `worktree.status`, which the status writers call, is no command.
+        let reserved = ["root", "format", "no-index", "help", "body"];
+        let (_, spec) = host.operation("review.source").unwrap();
+        let shape = rdm_host::adapter::CommandShape::new(spec, &reserved).unwrap();
+        assert_eq!(shape.path, ["review", "source"]);
+        assert_eq!(shape.project.as_deref(), Some("project"));
+        assert!(spec.view);
+        let (_, spec) = host.operation("worktree.status").unwrap();
+        assert!(spec.hints.command.is_none());
+        assert!(!spec.view);
     }
 }

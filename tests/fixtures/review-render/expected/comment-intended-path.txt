@@ -2,47 +2,50 @@ $ rdm review comment 2026-01-10-1200-cccc --intended-path src/lib.rs --anchor-st
 status: 0
 --- stdout
 Added comment 1 to review '2026-01-10-1200-cccc'
+
+Anchor state: outside-hunk
+Intended path: src/lib.rs
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm review show 2026-01-10-1200-cccc --format json --project test
 status: 0
 --- stdout
 {
-  "id": "2026-01-10-1200-cccc",
-  "author": "tester",
-  "target": {
-    "kind": "change",
-    "head": "e86de0e6534c180068b653769108876d01138b9d",
-    "base": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
-    "ref": "change/e86de0e6534c180068b653769108876d01138b9d"
-  },
-  "head_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
-  "base_link": "rdm:src@c0185beaf7f2634ee59a72bea3433c7d19ebe351",
-  "state": "draft",
-  "created": "2026-01-10T12:00:00Z",
-  "change_branch": "main",
   "anchors_degraded": 1,
+  "author": "tester",
+  "base_link": "rdm:src@c0185beaf7f2634ee59a72bea3433c7d19ebe351",
   "body": "",
+  "change_branch": "main",
   "comments": [
     {
-      "id": 1,
-      "status": "open",
-      "closed": false,
       "anchor_state": "outside-hunk",
-      "intended_path": "src/lib.rs",
       "body": "Elsewhere in the file.",
+      "closed": false,
+      "id": 1,
+      "intended_path": "src/lib.rs",
       "resolution": {
-        "state": "unresolved",
-        "current": null
+        "current": null,
+        "state": "unresolved"
       },
+      "status": "open",
       "target": {
-        "link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d",
         "level": "file",
+        "link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d",
         "reason": "outside-hunk",
         "unverified": false
       }
     }
-  ]
+  ],
+  "created": "2026-01-10T12:00:00Z",
+  "head_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+  "id": "2026-01-10-1200-cccc",
+  "state": "draft",
+  "target": {
+    "base": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+    "head": "e86de0e6534c180068b653769108876d01138b9d",
+    "kind": "change",
+    "ref": "change/e86de0e6534c180068b653769108876d01138b9d"
+  }
 }
 --- stderr
 
@@ -55,14 +58,15 @@ status: 0
 Target: change/e86de0e6534c180068b653769108876d01138b9d
 State: draft
 Author: tester
-Created: 2026-01-10 12:00:00 UTC
+Created: 2026-01-10T12:00:00Z
 Base: c0185beaf7f2634ee59a72bea3433c7d19ebe351
 Branch: main
 Anchors degraded: 1
 
-Comments:
+## Comments
 
-Comment 1 — open (unresolved)
+### Comment 1 — open (unresolved)
+
 Elsewhere in the file.
 --- stderr
 

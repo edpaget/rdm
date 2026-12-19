@@ -6,9 +6,9 @@ status: 0
 - **Target:** change/e86de0e6534c180068b653769108876d01138b9d
 - **State:** submitted
 - **Author:** tester
-- **Created:** 2026-01-11 11:00:00 UTC
+- **Created:** 2026-01-11T11:00:00Z
 - **Verdict:** comment
-- **Submitted:** 2026-01-11 11:05:00 UTC
+- **Submitted:** 2026-01-11T11:05:00Z
 - **Base:** c0185beaf7f2634ee59a72bea3433c7d19ebe351
 - **Branch:** main
 
@@ -17,12 +17,18 @@ The change.
 ## Comments
 
 ### Comment 1 — open (resolved)
-> fn four_renamed() {}Rename it back.
-Source: rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4
+
+> fn four_renamed() {}
+
+Rename it back.
+
+- **Source:** rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4
 
 ### Comment 2 — addressed (unresolved)
+
 Looks right otherwise.
-Applied commit: e86de0e6534c180068b653769108876d01138b9d (source repo)
+
+- **Applied commit:** e86de0e6534c180068b653769108876d01138b9d (source repo)
 --- stderr
 
   (14 uncommitted change(s) — run `rdm status` for details)

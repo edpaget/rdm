@@ -2,4 +2,4 @@ $ rdm review comment 2026-01-10-1200-cccc --quote fn one() {} --body x --no-edit
 status: 1
 --- stdout
 --- stderr
-error: failed to add comment: --quote on a change review needs --path <repo-relative path> naming the file the quote lives in
+error: --quote on a change review needs --path <repo-relative path> naming the file the quote lives in

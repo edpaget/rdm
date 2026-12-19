@@ -6,17 +6,20 @@ status: 0
 $ (in {repo}) rdm review source --on task/fix-it --source {wt:task-fix-it} --base {head:repo} --project test
 status: 0
 --- stdout
-{
-  "item": "task/fix-it",
-  "repository": "<source>/repo/.git",
-  "path": "<source>/repo__worktrees/task-fix-it",
-  "branch": "task/fix-it",
-  "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
-  "head": "13969a0b45a6bdb0ba9af3efccbb95619028f4eb",
-  "changedFiles": [
-    "lexer.rs"
-  ],
-  "diffText": "diff --git a/lexer.rs b/lexer.rs\nnew file mode 100644\nindex 0000000..063c5f6\n--- /dev/null\n+++ b/lexer.rs\n@@ -0,0 +1 @@\n+fn lex() {}\n",
-  "noCode": false
-}
+Item: task/fix-it
+Repository: <source>/repo/.git
+Path: <source>/repo__worktrees/task-fix-it
+Branch: task/fix-it
+Base: cbddfb78649a036900c7fc08edf8f63af0fb43dd
+Head: 13969a0b45a6bdb0ba9af3efccbb95619028f4eb
+
+lexer.rs
+
+diff --git a/lexer.rs b/lexer.rs
+new file mode 100644
+index 0000000..063c5f6
+--- /dev/null
++++ b/lexer.rs
+@@ -0,0 +1 @@
++fn lex() {}
 --- stderr

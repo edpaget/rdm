@@ -8,71 +8,71 @@ $ rdm review update 2026-01-11-1000-dddd --comment 1 --status addressed --applie
 status: 0
 --- stdout
 {
-  "id": "2026-01-11-1000-dddd",
-  "author": "tester",
-  "target": {
-    "kind": "task",
-    "slug": "fix-it",
-    "ref": "task/fix-it",
-    "item_ref": "task/fix-it"
-  },
-  "state": "submitted",
-  "verdict": "request-changes",
-  "created": "2026-01-11T10:00:00Z",
-  "submitted": "2026-01-11T10:05:00Z",
   "anchors_degraded": 0,
+  "author": "tester",
   "body": "Needs work.\n",
   "comments": [
     {
-      "id": 1,
-      "status": "addressed",
-      "closed": true,
-      "applied_commit": "e86de0e6534c180068b653769108876d01138b9d",
-      "applied_commit_repo": "source",
-      "applied_commit_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
       "anchor": {
         "anchor_type": "text-quote",
-        "quote": "Fix the bug",
         "prefix": "",
+        "quote": "Fix the bug",
         "suffix": " in the lexer."
       },
+      "applied_commit": "e86de0e6534c180068b653769108876d01138b9d",
+      "applied_commit_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+      "applied_commit_repo": "source",
       "body": "Which bug?",
+      "closed": true,
+      "id": 1,
       "resolution": {
-        "state": "resolved",
-        "quote": "Fix the bug",
-        "range_start": 0,
-        "range_end": 11,
         "body": "current",
         "current": {
-          "range_start": 0,
-          "range_end": 11
-        }
+          "range_end": 11,
+          "range_start": 0
+        },
+        "quote": "Fix the bug",
+        "range_end": 11,
+        "range_start": 0,
+        "state": "resolved"
       },
+      "status": "addressed",
       "target": {
-        "link": "rdm:task/fix-it",
         "level": "plan-item",
+        "link": "rdm:task/fix-it",
         "unverified": false
       }
     },
     {
-      "id": 2,
-      "status": "addressed",
-      "closed": true,
       "anchor_state": "whole-document",
       "body": "Add a test.",
+      "closed": true,
+      "id": 2,
       "reply": "Added.",
       "resolution": {
-        "state": "unresolved",
-        "current": null
+        "current": null,
+        "state": "unresolved"
       },
+      "status": "addressed",
       "target": {
-        "link": "rdm:task/fix-it",
         "level": "plan-item",
+        "link": "rdm:task/fix-it",
         "reason": "whole-document",
         "unverified": false
       }
     }
-  ]
+  ],
+  "created": "2026-01-11T10:00:00Z",
+  "id": "2026-01-11-1000-dddd",
+  "state": "submitted",
+  "submitted": "2026-01-11T10:05:00Z",
+  "target": {
+    "item_ref": "task/fix-it",
+    "kind": "task",
+    "ref": "task/fix-it",
+    "slug": "fix-it"
+  },
+  "verdict": "request-changes"
 }
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
@@ -90,21 +90,26 @@ status: 0
 Target: task/fix-it
 State: addressed
 Author: tester
-Created: 2026-01-11 10:00:00 UTC
+Created: 2026-01-11T10:00:00Z
 Verdict: request-changes
-Submitted: 2026-01-11 10:05:00 UTC
+Submitted: 2026-01-11T10:05:00Z
 
 Needs work.
 
-Comments:
+## Comments
 
-Comment 1 — addressed (resolved)
+### Comment 1 — addressed (resolved)
+
   > Fix the bug
+
 Which bug?
+
 Applied commit: e86de0e6534c180068b653769108876d01138b9d (source repo)
 
-Comment 2 — addressed (unresolved)
+### Comment 2 — addressed (unresolved)
+
 Add a test.
+
 Reply: Added.
 --- stderr
 

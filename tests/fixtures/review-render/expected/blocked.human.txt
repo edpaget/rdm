@@ -1,5 +1,8 @@
 $ rdm review blocked --format human --project test
 status: 0
 --- stdout
-phase alpha/phase-2-two  Two  — Waiting on the vendor.
+Phase              Title  Reason
+alpha/phase-2-two  Two    Waiting on the vendor.
 --- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

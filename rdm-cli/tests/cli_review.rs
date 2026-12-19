@@ -720,7 +720,8 @@ fn restamp_fails_open_when_head_unresolvable() {
 #[test]
 fn restamp_text_format_reports_noop_and_refresh() {
     // The human-readable output: "Nothing to restamp." on a no-op, and a
-    // "restamped <kind> <identifier> -> <sha>" line after a genuine refresh.
+    // table row of the item's kind, identifier and new sha after a genuine
+    // refresh.
     let plan = init_plan_repo();
     let src = TempDir::new().unwrap();
     git(src.path(), &["init", "-b", "branch-a"]);
@@ -746,8 +747,10 @@ fn restamp_text_format_reports_noop_and_refresh() {
     let sha = head_sha(src.path());
     let refreshed = restamp_text(&plan, src.path());
     assert!(
-        refreshed.contains(&format!("restamped task item-x -> {sha}")),
-        "refresh must print the restamped line with the new sha: {refreshed:?}"
+        refreshed
+            .lines()
+            .any(|row| row.split_whitespace().collect::<Vec<_>>() == ["task", "item-x", &sha]),
+        "refresh must print the restamped row with the new sha: {refreshed:?}"
     );
 }
 
@@ -1595,6 +1598,25 @@ fn review_comment_empty_body_errors() {
         .args(["review", "comment", &id, "--no-edit", "--project", "demo"])
         .assert()
         .failure()
+        .stderr(predicate::str::contains(
+            "--body: required property is missing",
+        ));
+    // A blank body is no body either.
+    rdm()
+        .arg("--root")
+        .arg(plan.path())
+        .args([
+            "review",
+            "comment",
+            &id,
+            "--body",
+            "  ",
+            "--no-edit",
+            "--project",
+            "demo",
+        ])
+        .assert()
+        .failure()
         .stderr(predicate::str::contains("comment body must not be empty"));
 }
 
@@ -2243,7 +2265,7 @@ fn review_list_filters_by_on_state_verdict_author() {
 }
 
 #[test]
-fn review_show_rejects_table_format_and_supports_no_body() {
+fn review_show_takes_table_format_and_supports_no_body() {
     let plan = init_plan_repo();
     create_task_with_body(&plan, "shown", "Body with a notable phrase inside.");
     let id = start_review(&plan, "task/shown");
@@ -2278,8 +2300,8 @@ fn review_show_rejects_table_format_and_supports_no_body() {
             "table",
         ])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("not supported for 'review show'"));
+        .success()
+        .stdout(predicate::str::contains(&id));
 
     // --no-body suppresses comment bodies but keeps metadata + anchors.
     rdm()
@@ -2328,7 +2350,7 @@ fn review_delete_draft_ok_submitted_requires_force() {
         .args(["review", "delete", &submitted, "--project", "demo"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--force"));
+        .stderr(predicate::str::contains("un-forced deletion"));
     rdm()
         .arg("--root")
         .arg(plan.path())
@@ -2345,17 +2367,27 @@ fn review_delete_draft_ok_submitted_requires_force() {
 }
 
 #[test]
-fn review_help_groups_the_two_families() {
-    rdm()
+fn review_help_names_both_families() {
+    let help = rdm()
         .args(["review", "--help"])
         .assert()
         .success()
         .stdout(predicate::str::contains("Author document reviews"))
         .stdout(predicate::str::contains("awaiting implementation review"))
-        .stdout(predicate::str::contains("pending, restamp, blocked"))
-        .stdout(predicate::str::contains(
-            "start, comment, submit, list, show, update, delete, requests",
-        ));
+        .get_output()
+        .stdout
+        .clone();
+    let help = String::from_utf8(help).unwrap();
+    for verb in [
+        "start", "comment", "submit", "list", "show", "update", "delete", "requests", "pending",
+        "restamp", "blocked",
+    ] {
+        assert!(
+            help.lines()
+                .any(|line| line.split_whitespace().next() == Some(verb)),
+            "{verb}: {help}"
+        );
+    }
 }
 
 #[test]
@@ -2425,7 +2457,7 @@ fn review_pending_unaffected_by_document_reviews() {
 }
 
 #[test]
-fn review_submit_whitespace_body_without_comments_names_body_flag() {
+fn review_submit_whitespace_body_without_comments_is_refused_as_empty() {
     // A whitespace-only --body is treated as no summary; with no comments
     // either, the error must say the passed --body was blank rather than
     // claim no summary was given.
@@ -2448,7 +2480,7 @@ fn review_submit_whitespace_body_without_comments_names_body_flag() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--body you passed is blank"));
+        .stderr(predicate::str::contains("has no comments and no summary"));
 }
 
 #[test]
@@ -3093,16 +3125,26 @@ fn an_out_of_range_line_is_refused_or_stored_whole_document_with_its_reason() {
             "--body",
             "Too far.",
             "--no-edit",
+            "--format",
+            "json",
         ],
     )
     .success()
-    .stderr(predicate::str::contains("line 50 out of range"))
     .get_output()
     .stdout
     .clone();
-    let line: Value = serde_json::from_slice(&out).unwrap();
+    // The refusal is a warning beside the stored comment.
+    let printed: Value = serde_json::from_slice(&out).unwrap();
+    let line = &printed["output"];
     assert_eq!(line["anchored"], false);
     assert_eq!(line["anchor_state"], "line-out-of-range");
+    assert!(
+        printed["warnings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("line 50 out of range"),
+        "{printed}"
+    );
 
     let c = &show_review_json(&plan, &id)["comments"][0];
     assert!(c.get("anchor").is_none(), "{c}");
@@ -3221,9 +3263,15 @@ fn a_malformed_line_range_is_refused_by_the_parser() {
             ],
         )
         .failure()
-        .code(2)
+        .code(1)
         .stderr(predicate::str::contains("invalid line range"));
     }
+    assert!(
+        show_review_json(&plan, &id)["comments"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -3693,7 +3741,7 @@ fn review_list_mine_without_a_resolvable_author_errors() {
         .env_remove("USERNAME")
         .assert()
         .failure()
-        .stderr(predicate::str::contains("cannot determine review author"));
+        .stderr(predicate::str::contains("mine needs an actor"));
 }
 
 #[test]
@@ -4097,7 +4145,7 @@ fn review_targets_are_stored_and_reported_as_before() {
         assert_eq!(
             String::from_utf8(out).unwrap(),
             format!(
-                "error: failed to resolve review target: invalid review target '{on}' — expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<head-sha>\n"
+                "error: invalid review target '{on}' — expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<head-sha>\n"
             ),
             "{on}"
         );

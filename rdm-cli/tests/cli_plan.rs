@@ -1472,7 +1472,7 @@ fn references_that_name_no_item_are_refused_as_plan_and_review_links() {
             fs::write(dir.path().join(&review_path), text).unwrap();
             assert_eq!(
                 stderr_of(&["review", "show", review_id]),
-                refused("failed to load review: ", &review_path, line, problem),
+                refused("", &review_path, line, problem),
                 "{raw}"
             );
         }

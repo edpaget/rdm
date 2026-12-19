@@ -365,7 +365,14 @@ pub fn write_parity_in(
     } else {
         a.ok(&cli, opts)
     };
-    let op_out = b.op(op, &input, opts);
+    // Both sides print the `{output, warnings}` envelope when the call
+    // warned, as `rdm review comment --on-anchor-failure whole-document`
+    // does on a refused anchor.
+    let op_out = if compare.output {
+        b.op_json(op, &input, opts)
+    } else {
+        b.op(op, &input, opts)
+    };
     let redacted = |repo: &Repo| -> Vec<Staged> {
         let mut staged: Vec<Staged> = repo
             .staged()

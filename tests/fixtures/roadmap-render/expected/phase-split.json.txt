@@ -116,9 +116,8 @@ rdm:phase/mixed/phase-5-bare -> projects/test/roadmaps/mixed/bare.md (exists)
 $ rdm review list --on phase/alpha/phase-2-two --project test
 status: 0
 --- stdout
-| Id | Target | State | Verdict | Author | Comments |
-|---|---|---|---|---|---|
-| 2026-01-11-1100-bbbb | phase/alpha/phase-2-two | submitted | request-changes | tester | 0/0 open |
+Id                    Target                   State      Verdict          Author  Comments
+2026-01-11-1100-bbbb  phase/alpha/phase-2-two  submitted  request-changes  tester  0/0 open
 --- stderr
 
   (5 uncommitted change(s) — run `rdm status` for details)

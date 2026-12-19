@@ -234,17 +234,26 @@ rdm review comment <id> --path src/lib.rs --quote "<text>" \
 it **refuses** it, store the comment without one instead of failing: the
 refusal's reason goes into `anchor_state` and the requested `--path` (when it
 normalizes to a linkable repo-relative path) into `intended_path`. The command
-exits 0 either way and prints exactly one compact JSON line on stdout:
+exits 0 either way. With `--format json` it prints the stored comment:
 
 ```
-{"review_id":"…","comment_id":3,"anchored":false,"anchor_state":"outside-hunk","intended_path":"src/lib.rs"}
 {"review_id":"…","comment_id":4,"anchored":true}
 ```
 
-The refusal text goes to stderr as one
-`warning: anchor refused (<refusal>); stored whole-document` line, so text a
-caller supplied (the quote) never appears in the machine line. The default,
-`--on-anchor-failure refuse`, keeps the historical behavior.
+and, when the anchor was refused, that comment inside the document that
+carries the refusal as a warning:
+
+```
+{"output":{"review_id":"…","comment_id":3,"anchored":false,"anchor_state":"outside-hunk","intended_path":"src/lib.rs"},"warnings":[{"code":"reviews.anchor-refused","message":"anchor refused (<refusal>); stored whole-document"}]}
+```
+
+The text formats print the `Added comment <n> to review '<id>'` sentence, with
+the stored anchor state (and intended path) when the anchor was lost, and the
+refusal on stderr as one
+`warning: anchor refused (<refusal>); stored whole-document` line. The
+comment's own fields are built from stored values, so text a caller supplied
+(the quote) never appears in them. The default, `--on-anchor-failure refuse`,
+keeps the historical behavior.
 
 Only the anchor refusals map to a reason:
 

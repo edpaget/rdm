@@ -91,3 +91,102 @@ pub fn pruned(results: &[PruneResult], dry_run: bool) -> String {
     }
     out
 }
+
+/// `rdm review source`: the source identity a review of an item binds — its
+/// item, repository, checkout, branch, base and head, a head that moved
+/// from the expected one, why the base fell back, and a declared no-code
+/// review — then its changed files and its diff, in the shared rendering
+/// vocabulary.
+///
+/// # Errors
+///
+/// The decode error, when `output` is not a source identity.
+pub fn review_source(output: &serde_json::Value) -> Result<rdm_host::View, serde_json::Error> {
+    let identity: crate::source::ReviewSource = serde_json::from_value(output.clone())?;
+    let mut fields = vec![
+        ("Item", identity.item),
+        ("Repository", identity.repository),
+        ("Path", identity.path),
+        ("Branch", identity.branch),
+        ("Base", identity.base),
+        ("Head", identity.head),
+    ];
+    if let Some(moved) = identity.head_moved_from {
+        fields.push(("Head moved from", moved));
+    }
+    if let Some(note) = identity.base_note {
+        fields.push(("Base note", note));
+    }
+    if identity.no_code {
+        fields.push(("No code", "declared".to_string()));
+    }
+    let mut view = rdm_host::View::new().fields(fields);
+    if !identity.changed_files.is_empty() {
+        view = view.list(identity.changed_files);
+    }
+    if !identity.diff_text.is_empty() {
+        view = view.body(identity.diff_text);
+    }
+    Ok(view)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rdm_host::view::NoSpell;
+    use serde_json::json;
+
+    fn identity(extra: serde_json::Value) -> serde_json::Value {
+        let mut identity = json!({
+            "item": "rdm:task/fix",
+            "repository": "/src/.git",
+            "path": "/src",
+            "branch": "task/fix",
+            "base": "b".repeat(40),
+            "head": "a".repeat(40),
+            "changedFiles": ["src/lib.rs"],
+            "diffText": "diff --git a/src/lib.rs b/src/lib.rs\n",
+            "noCode": false
+        });
+        identity
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        identity
+    }
+
+    #[test]
+    fn review_source_lists_the_identity_its_files_and_its_diff() {
+        assert_eq!(
+            review_source(&identity(json!({}))).unwrap().text(&NoSpell),
+            format!(
+                "Item: rdm:task/fix\nRepository: /src/.git\nPath: /src\nBranch: task/fix\n\
+                 Base: {}\nHead: {}\n\nsrc/lib.rs\n\n\
+                 diff --git a/src/lib.rs b/src/lib.rs\n",
+                "b".repeat(40),
+                "a".repeat(40)
+            )
+        );
+    }
+
+    #[test]
+    fn review_source_names_a_moved_head_a_base_note_and_no_code() {
+        let text = review_source(&identity(json!({
+            "changedFiles": [],
+            "diffText": "",
+            "noCode": true,
+            "headMovedFrom": "c".repeat(40),
+            "baseNote": "merge-base with main"
+        })))
+        .unwrap()
+        .text(&NoSpell);
+        assert!(
+            text.ends_with(&format!(
+                "Head moved from: {}\nBase note: merge-base with main\nNo code: declared\n",
+                "c".repeat(40)
+            )),
+            "{text}"
+        );
+        assert!(review_source(&json!({})).is_err());
+    }
+}

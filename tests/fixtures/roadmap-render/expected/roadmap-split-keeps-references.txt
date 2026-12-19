@@ -45,9 +45,8 @@ note: path verification skipped: not inside a source-repo checkout
 $ rdm review list --on phase/alpha/phase-3-three --project test
 status: 0
 --- stdout
-| Id | Target | State | Verdict | Author | Comments |
-|---|---|---|---|---|---|
-| 2026-01-11-1000-aaaa | phase/alpha/phase-3-three | submitted | comment | tester | 0/0 open |
+Id                    Target                     State      Verdict  Author  Comments
+2026-01-11-1000-aaaa  phase/alpha/phase-3-three  submitted  comment  tester  0/0 open
 --- stderr
 
   (7 uncommitted change(s) — run `rdm status` for details)

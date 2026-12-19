@@ -2,4 +2,4 @@ $ rdm review update 2026-01-11-1000-dddd --comment 9 --status addressed --projec
 status: 1
 --- stdout
 --- stderr
-error: failed to update review: comment 9 not found in review '2026-01-11-1000-dddd'
+error: comment 9 not found in review '2026-01-11-1000-dddd'

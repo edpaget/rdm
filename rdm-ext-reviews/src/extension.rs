@@ -1,9 +1,16 @@
-//! The `reviews` extension: the review commands as host operations over
-//! this crate's review logic.
+//! The `reviews` extension: the review operations over this crate's review
+//! logic, which are the `rdm review` commands but `review source` (the
+//! worktrees extension's).
 //!
-//! A command that prints JSON has an operation returning that JSON;
-//! `review.submit` returns the submitted review, `review.delete` names what
-//! it deleted, and `review.comment` returns the comment it added.
+//! Each command is generated from its operation's spec and printed through
+//! its view ([`crate::display::view`]). `review.show`, `review.list` and
+//! `review.requests` return the reviews as `review show --format json`
+//! prints them, `review.start`, `review.submit` and `review.update` the
+//! review they wrote, `review.delete` names what it deleted, and
+//! `review.comment` returns the comment it added, warning when the anchor
+//! it was asked for was refused and the comment stored whole-document.
+//! `review.annotations` and `review.records` are no command: other
+//! extensions call them.
 //!
 //! Documents are read and written through a [`HostStore`]. A `change/`
 //! review's anchors are read through the source the caller attached
@@ -28,10 +35,11 @@ use rdm_core::model::{AnchorState, ReviewTarget};
 use rdm_core::ops::BodyUpdate;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
-    array_of, boolean, enum_of, integer, object, object_with, project, slug, string,
+    array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
 };
 use rdm_host::{
-    Extension, ExtensionError, Host, HostChangeSource, HostStore, Manifest, OperationSpec, RepoRole,
+    AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
+    HostChangeSource, HostStore, Manifest, OperationSpec, RepoRole, View, ViewRequest,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -61,186 +69,484 @@ fn review_schema() -> Value {
     object_with(&["id", "author", "target", "state", "created", "comments"])
 }
 
-#[allow(clippy::too_many_arguments)]
-fn op(
-    name: &str,
-    summary: &str,
-    required: &[&str],
+/// The comment statuses `review update --status` sets.
+const COMMENT_STATUSES: &[&str] = &["open", "addressed", "wont-fix"];
+
+/// Every anchor state a comment may record, as
+/// [`AnchorState::KNOWN`] spells them.
+fn anchor_states() -> Vec<&'static str> {
+    AnchorState::KNOWN.iter().map(AnchorState::as_str).collect()
+}
+
+struct Op {
+    name: &'static str,
+    summary: &'static str,
+    required: &'static [&'static str],
     properties: Value,
     output: Value,
     mutates: bool,
-    positional: &[&str],
-    body: Option<&str>,
-) -> OperationSpec {
+    hints: AdapterHints,
+}
+
+/// `op`'s spec. An operation that is a command describes its output in the
+/// shared rendering vocabulary ([`ReviewsExtension::view`]).
+fn spec(op: Op) -> OperationSpec {
     OperationSpec {
-        name: name.to_string(),
-        summary: summary.to_string(),
-        input: object(required, properties),
-        output,
-        mutates,
-        hints: rdm_extkit::hints(positional, body),
+        name: op.name.to_string(),
+        summary: op.summary.to_string(),
+        input: object(op.required, op.properties),
+        output: op.output,
+        mutates: op.mutates,
+        view: op.hints.command.is_some(),
+        hints: op.hints,
         renders: Vec::new(),
-        view: false,
     }
 }
 
+/// The hints of an `rdm review <verb>` command: placed as `review <verb>`,
+/// its `project` resolved as every command resolves one, `positional` in
+/// order, and `about` its long help.
+fn command(positional: &[&str], about: Option<&str>) -> AdapterHints {
+    let mut hint = CommandHint::default();
+    if let Some(about) = about {
+        hint = hint.about(about);
+    }
+    AdapterHints::default()
+        .positional(positional)
+        .project("project")
+        .command(hint)
+}
+
+/// A flag whose value may start with `-`.
+fn hyphen() -> FlagHint {
+    FlagHint::default().hyphen_values()
+}
+
+/// A flag whose value is shown as `name` in help.
+fn named(name: &str) -> FlagHint {
+    FlagHint::default().value_name(name)
+}
+
+/// The help of a review command's `review_id`.
+fn review_id(what: &str) -> Value {
+    described(slug(), what)
+}
+
+/// The help of a review command's `project`.
+fn project_of(what: &str) -> Value {
+    described(project(), what)
+}
+
+const PENDING_ABOUT: &str = "Scope is decided by *branch identity* first: an item is in scope \
+when its stamped `review_branch` equals the current checkout's branch (keeping roadmaps exactly \
+isolated). When the item carries no branch stamp (legacy / pre-stamp) or the current checkout \
+has no resolvable branch (detached HEAD, a non-repo cwd, or git unavailable), it falls back to \
+SHA reachability — keeping items whose stamped `review_sha` is reachable from HEAD, and failing \
+open on any git error so work is never silently hidden. This is the shared source of truth for \
+the review Stop hook and the `rdm-review` skill.";
+
+const RESTAMP_ABOUT: &str = "Run this after amending or rebasing a commit while an item is \
+still `needs-review`: the original stamp would otherwise point at a now-dangling commit and the \
+item could silently drop out of `review pending` scope (via the SHA-reachability fallback). \
+Scope matches `review pending` exactly, so it only ever touches items this checkout already \
+owns. It is idempotent — items already stamped at the current HEAD/branch are left untouched \
+(no plan-repo write). The review Stop hook calls this automatically before checking scope, so \
+it normally runs transparently.";
+
+const BLOCKED_ABOUT: &str = "A blocked phase is one a dispatched run could not resolve on its \
+own: an ambiguous acceptance criterion, an architectural decision with no clear default, an \
+exhausted retry budget, or a hard external dependency. This surfaces them all in one place so \
+they can be answered in a batch.";
+
+const START_ABOUT: &str = "Stamps the plan-repo HEAD as the review's `created_commit`, so quote \
+anchors added later are derived against the version of the target the reviewer is looking \
+at.\n\nWith `--on change/<sha>` (or `--on change/HEAD` from inside a source checkout) the review \
+targets the *code* instead: the revision is rev-parsed to a full SHA and pinned, and its base is \
+recorded (`--base`, else the merge-base with the project's default branch). With `--follows \
+<review-id>` the change review is a follow-up of an earlier one and covers only the commits \
+since that review's head.";
+
+const COMMENT_ABOUT: &str = "With `--quote`, the quoted text is located in the comment's \
+document as of the review's `created_commit` and a text-quote anchor (quote + ~32 chars of \
+surrounding context) is derived automatically. Without `--quote`, the comment applies to the \
+whole document. A quote that occurs more than once needs `--occurrence <n>` or `--near-line \
+<line>` (the occurrence starting nearest that line).\n\nOn a `change/` review, `--quote` \
+additionally requires `--path`: the quote is located in that file's content at the reviewed \
+head and must fall inside a hunk the change touches.\n\nWith `--line <start>[-<end>]` (instead \
+of `--quote`), the comment is anchored to those 1-based body lines of the comment's document as \
+of the review's `created_commit`, and rdm captures their text as the anchor's snippet. Copy line \
+numbers from `show --numbered --at <created_commit>`. Not valid on a `change/` review.\n\nA \
+comment without `--quote` or `--line` records why it has no anchor: pass `--anchor-state` (and, \
+on a change review, `--intended-path`) to record a reason, or omit both for a deliberate \
+whole-document comment. With `--on-anchor-failure whole-document`, a refused anchor is stored \
+whole-document with core's reason instead of failing, with a warning naming the refusal.\n\nOn \
+a `change/` review, `--document <ref>` records that the comment is about a plan-repo document — \
+the reviewed item or its implementation plan — rather than a source file. It is a \
+whole-document comment on that document, not a lost anchor.";
+
+const SUBMIT_ABOUT: &str = "After submission the comment structure is locked; only comment \
+resolutions (status, applied commit, reply) may change.";
+
+const UPDATE_ABOUT: &str = "Transitions are validated by the review lifecycle: `dismissed` \
+closes a draft or submitted review without acting on it; `addressed` requires a submitted \
+review whose comments are all resolved.";
+
+/// The help of `--on` where it names the item under review.
+const ON_HELP: &str = "The item under review: `roadmap/<slug>`, \
+`phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`, `plan/<slug>`, or `change/<sha-or-rev>` \
+(including `change/HEAD`)";
+
 #[allow(clippy::too_many_lines)]
 fn operations() -> Vec<OperationSpec> {
-    vec![
-        op(
-            "review.blocked",
-            "List the blocked phases, with the reason each is blocked",
-            &["project"],
-            json!({ "project": project() }),
-            array_of(object_with(&["identifier", "project", "title"])),
-            false,
-            &[],
-            None,
-        ),
-        op(
-            "review.list",
-            "List reviews, by target, state, verdict, author or open comments",
-            &["project"],
-            json!({
-                "project": project(), "on": slug(), "state": enum_of(STATES),
-                "verdict": enum_of(VERDICTS), "author": string(), "mine": boolean(),
-                "open_comments": boolean()
+    let anchor_states = anchor_states();
+    [
+        Op {
+            name: "review.blocked",
+            summary: "List the blocked phases, with the reason each is blocked",
+            required: &["project"],
+            properties: json!({ "project": project_of("Project to inspect") }),
+            output: array_of(object_with(&["identifier", "project", "title"])),
+            mutates: false,
+            hints: command(&[], Some(BLOCKED_ABOUT)),
+        },
+        Op {
+            name: "review.list",
+            summary: "List reviews, by target, state, verdict, author or open comments",
+            required: &["project"],
+            properties: json!({
+                "project": project_of("Project to list reviews for"),
+                "on": described(
+                    slug(),
+                    "Keep only reviews of this target: `roadmap/<slug>`, \
+                     `phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`, `plan/<slug>`, or \
+                     `change/<sha>` (matched on the head SHA; the recorded base is provenance \
+                     and is not compared)"
+                ),
+                "state": described(
+                    enum_of(STATES),
+                    "Keep only reviews in this state (draft, submitted, addressed, dismissed)"
+                ),
+                "verdict": described(
+                    enum_of(VERDICTS),
+                    "Keep only reviews with this verdict (approve, request-changes, comment)"
+                ),
+                "author": described(
+                    string(),
+                    "Keep only reviews by this author (see also --mine)"
+                ),
+                "mine": described(
+                    boolean(),
+                    "Keep only reviews by the resolved review author — the same resolution \
+                     `review start` uses (`RDM_REVIEW_AUTHOR`, then `$USER`/`$USERNAME`)"
+                ),
+                "open_comments": described(
+                    boolean(),
+                    "Keep only reviews holding at least one open comment (a comment that is \
+                     neither addressed nor wont-fix). Combines with every other filter"
+                )
             }),
-            array_of(review_schema()),
-            false,
-            &[],
-            None,
-        ),
-        op(
-            "review.requests",
-            "The submitted reviews requesting changes",
-            &["project"],
-            json!({ "project": project() }),
-            array_of(review_schema()),
-            false,
-            &[],
-            None,
-        ),
-        op(
-            "review.show",
-            "Show a review with each comment's anchor resolved",
-            &["project", "review_id"],
-            json!({ "project": project(), "review_id": slug(), "no_body": boolean() }),
-            review_schema(),
-            false,
-            &["review_id"],
-            None,
-        ),
-        op(
-            "review.start",
-            "Start a draft review of a roadmap, phase, task or plan",
-            &["project", "on"],
-            json!({
-                "project": project(), "on": slug(), "base": slug(), "implements": slug(),
-                "follows": slug(), "author": string(), "body": string()
+            output: array_of(review_schema()),
+            mutates: false,
+            hints: command(&[], Some("Newest first (by `created`, ties broken by id)."))
+                .conflict("mine", "author"),
+        },
+        Op {
+            name: "review.requests",
+            summary: "The submitted reviews requesting changes",
+            required: &["project"],
+            properties: json!({ "project": project_of("Project to list requests for") }),
+            output: array_of(review_schema()),
+            mutates: false,
+            hints: command(
+                &[],
+                Some(
+                    "The agent work queue (shorthand for `list --state submitted --verdict \
+                     request-changes`).",
+                ),
+            ),
+        },
+        Op {
+            name: "review.show",
+            summary: "Show a review with each comment's anchor resolved",
+            required: &["project", "review_id"],
+            properties: json!({
+                "project": project_of("Project the review belongs to"),
+                "review_id": review_id("Id of the review to show"),
+                "no_body": described(
+                    boolean(),
+                    "Suppress the summary and comment bodies (metadata only)"
+                )
             }),
-            review_schema(),
-            true,
-            &[],
-            Some("body"),
-        ),
-        op(
-            "review.comment",
-            "Add a comment to a draft review, anchored or whole-document",
-            &["project", "review_id", "body"],
-            json!({
-                "project": project(), "review_id": slug(), "quote": string(), "path": slug(),
-                "occurrence": integer(1), "near_line": integer(1), "line": slug(),
-                "doc": slug(), "anchor_state": slug(), "intended_path": slug(),
-                "document": slug(),
-                "on_anchor_failure": enum_of(&["refuse", "whole-document"]),
-                "body": string()
+            output: review_schema(),
+            mutates: false,
+            hints: command(
+                &["review_id"],
+                Some(
+                    "The summary plus each comment with its anchor quote and resolution state \
+                     (resolved / drifted / unresolved).",
+                ),
+            ),
+        },
+        Op {
+            name: "review.start",
+            summary: "Start a draft review of a roadmap, phase, task, plan or code change",
+            required: &["project", "on"],
+            properties: json!({
+                "project": project_of("Project the target belongs to"),
+                "on": described(slug(), ON_HELP),
+                "base": described(
+                    slug(),
+                    "For a `change/` review: the revision the change is diffed against. \
+                     Defaults to the merge-base of the head with the project's default branch"
+                ),
+                "implements": described(
+                    slug(),
+                    "For a `change/` review: the implementation plan this change implements \
+                     (`rdm:plan/<slug>` or `plan/<slug>`). When omitted inside a recognized \
+                     worktree, inferred from the item's single `approved` plan"
+                ),
+                "follows": described(
+                    slug(),
+                    "For a `change/` review: the id of the earlier change review this one \
+                     follows. The new review covers the commits from that review's head to \
+                     `<head>`, so its base is that head (`--base` cannot be combined with it) \
+                     and it implements the same plan. Refused when that head is not an \
+                     ancestor of `<head>`"
+                ),
+                "author": described(
+                    string(),
+                    "Review author (defaults to $RDM_REVIEW_AUTHOR, then $USER)"
+                ),
+                "body": described(string(), "Initial summary body for the review")
             }),
-            object_with(&["review_id", "comment_id", "anchored"]),
-            true,
-            &["review_id"],
-            Some("body"),
-        ),
-        op(
-            "review.submit",
-            "Submit a draft review with a verdict",
-            &["project", "review_id", "verdict"],
-            json!({
-                "project": project(), "review_id": slug(), "verdict": enum_of(VERDICTS),
-                "body": string()
+            output: review_schema(),
+            mutates: true,
+            hints: command(&[], None)
+                .body("body", BodyInput::FlagOrEditor)
+                .flag("body", hyphen())
+                .flag("follows", named("REVIEW_ID"))
+                .conflict("follows", "base")
+                .command(CommandHint::default().about(START_ABOUT).group_about(
+                    "Author document reviews and inspect items awaiting \
+                             implementation review",
+                )),
+        },
+        Op {
+            name: "review.comment",
+            summary: "Add a comment to a draft review, anchored or whole-document",
+            required: &["project", "review_id", "body"],
+            properties: json!({
+                "project": project_of("Project the review belongs to"),
+                "review_id": review_id("Id of the draft review to comment on"),
+                "quote": described(
+                    string(),
+                    "Exact text in the target's body the comment is anchored to"
+                ),
+                "path": described(
+                    slug(),
+                    "On a `change/` review: the source-repo-relative path of the file the \
+                     quote lives in. A path containing `@` or `#` is refused — the \
+                     `rdm:src/<path>@<rev>#L<n>` permalink grammar reserves both, so the \
+                     derived link would not resolve back to the file"
+                ),
+                "occurrence": described(
+                    integer(1),
+                    "Which occurrence of `--quote` to anchor to (1-based), when the quoted \
+                     text appears more than once. Occurrences are counted without overlap (the \
+                     quote \"aa\" occurs twice in \"aaaa\", not three times)"
+                ),
+                "near_line": described(
+                    integer(1),
+                    "When `--quote` occurs more than once, anchor to the occurrence whose first \
+                     line is nearest this 1-based line (the earlier one on a tie): a line of the \
+                     document as numbered by `show --numbered` at the review's \
+                     `created_commit`, or on a `change/` review a line of `--path` at the \
+                     reviewed head. A quote that occurs once anchors as without it. Mutually \
+                     exclusive with `--occurrence`"
+                ),
+                "line": described(
+                    slug(),
+                    "Anchor to a range of 1-based body lines, `N` or `N-M`, as numbered by \
+                     `show --numbered` at the review's `created_commit` (not valid on a \
+                     `change/` review). Mutually exclusive with `--quote`"
+                ),
+                "doc": described(
+                    slug(),
+                    "Scope the comment to one of the roadmap's phases \
+                     (`phase/<stem-or-number>`). Only valid on roadmap reviews"
+                ),
+                "anchor_state": described(
+                    enum_of(&anchor_states),
+                    "Why this anchorless comment has no anchor (e.g. `outside-hunk`, \
+                     `path-missing`). Omitted, a comment without `--quote` is recorded as \
+                     `whole-document`"
+                ),
+                "intended_path": described(
+                    slug(),
+                    "On a `change/` review: the source-repo-relative file an anchorless \
+                     comment is about. For a comment without `--quote`; `--on-anchor-failure \
+                     whole-document` records the requested `--path` itself"
+                ),
+                "document": described(
+                    slug(),
+                    "On a `change/` review: the plan-repo document this comment is about \
+                     (`phase/<roadmap>/<stem-or-number>`, `task/<slug>`, `plan/<slug>` or \
+                     `roadmap/<slug>`), for a finding about a plan-repo document rather than a \
+                     source file"
+                ),
+                "on_anchor_failure": described(
+                    enum_of(&["refuse", "whole-document"]),
+                    "What to do when the requested anchor is refused: `refuse` (the default) \
+                     fails the command; `whole-document` stores the comment without an anchor, \
+                     recording core's reason (and the requested `--path` as its intended path), \
+                     exits 0, and warns of the refusal"
+                ),
+                "body": described(string(), "Comment text")
             }),
-            review_schema(),
-            true,
-            &["review_id"],
-            Some("body"),
-        ),
-        op(
-            "review.update",
-            "Resolve a review's comment, or close the review",
-            &["project", "review_id"],
-            json!({
-                "project": project(), "review_id": slug(),
-                "state": enum_of(&["addressed", "dismissed"]), "comment": integer(1),
-                "status": slug(), "applied_commit": slug(), "reply": string()
+            output: object_with(&["review_id", "comment_id", "anchored"]),
+            mutates: true,
+            hints: command(&["review_id"], Some(COMMENT_ABOUT))
+                .body("body", BodyInput::FlagOrEditor)
+                .flag("body", hyphen())
+                .flag("quote", hyphen())
+                .flag("near_line", named("LINE"))
+                .flag("line", named("START[-END]"))
+                .flag("anchor_state", named("STATE"))
+                .flag("intended_path", named("PATH"))
+                .flag("document", named("REF"))
+                .flag("on_anchor_failure", named("MODE"))
+                .requires("path", "quote")
+                .requires("occurrence", "quote")
+                .requires("near_line", "quote")
+                .requires_one_of("on_anchor_failure", &["quote", "line"])
+                .conflict("near_line", "occurrence")
+                .conflict("line", "quote")
+                .conflict("line", "anchor_state")
+                .conflict("line", "intended_path")
+                .conflict("anchor_state", "quote")
+                .conflict("intended_path", "quote")
+                .conflict("document", "quote")
+                .conflict("document", "path")
+                .conflict("document", "line")
+                .conflict("document", "intended_path")
+                .conflict("document", "on_anchor_failure")
+                .conflict("on_anchor_failure", "anchor_state"),
+        },
+        Op {
+            name: "review.submit",
+            summary: "Submit a draft review with a verdict",
+            required: &["project", "review_id", "verdict"],
+            properties: json!({
+                "project": project_of("Project the review belongs to"),
+                "review_id": review_id("Id of the draft review to submit"),
+                "verdict": described(
+                    enum_of(VERDICTS),
+                    "Overall verdict (approve, request-changes, or comment)"
+                ),
+                "body": described(
+                    string(),
+                    "Replace the review's summary body before submitting"
+                )
             }),
-            review_schema(),
-            true,
-            &["review_id"],
-            None,
-        ),
-        op(
-            "review.pending",
-            "The needs-review items in scope of the invoking checkout",
-            &["project"],
-            json!({ "project": project() }),
-            array_of(object_with(&["kind", "identifier", "project", "title"])),
-            false,
-            &[],
-            None,
-        ),
-        op(
-            "review.restamp",
-            "Restamp the in-scope needs-review items with the checkout's HEAD",
-            &["project"],
-            json!({ "project": project() }),
-            array_of(object_with(&["kind", "identifier", "project"])),
-            true,
-            &[],
-            None,
-        ),
-        op(
-            "review.delete",
-            "Delete a draft review, or a submitted one with `force`",
-            &["project", "review_id"],
-            json!({ "project": project(), "review_id": slug(), "force": boolean() }),
-            object_with(&["deleted"]),
-            true,
-            &["review_id"],
-            None,
-        ),
-        op(
-            "review.annotations",
-            "The review comments anchored on a code location",
-            &["project", "query"],
-            json!({ "project": project(), "query": { "type": "object" } }),
-            object_with(&["parts"]),
-            false,
-            &[],
-            None,
-        ),
-        op(
-            "review.records",
-            "Every review of a project as recorded, by id, with no anchor resolved",
-            &["project"],
-            json!({ "project": project(), "no_body": boolean() }),
-            array_of(object_with(&[
+            output: review_schema(),
+            mutates: true,
+            hints: command(&["review_id"], Some(SUBMIT_ABOUT))
+                .body("body", BodyInput::FlagOrEditor)
+                .flag("body", hyphen()),
+        },
+        Op {
+            name: "review.update",
+            summary: "Resolve a review's comment, or close the review",
+            required: &["project", "review_id"],
+            properties: json!({
+                "project": project_of("Project the review belongs to"),
+                "review_id": review_id("Id of the review to update"),
+                "state": described(
+                    enum_of(&["addressed", "dismissed"]),
+                    "Transition the review to a terminal state"
+                ),
+                "comment": described(
+                    integer(1),
+                    "Comment id to update (see `rdm review show` for ids)"
+                ),
+                "status": described(
+                    enum_of(COMMENT_STATUSES),
+                    "New resolution status for the comment (addressed or wont-fix)"
+                ),
+                "applied_commit": described(slug(), "Commit SHA that addressed the comment"),
+                "reply": described(string(), "Reply note recorded on the comment")
+            }),
+            output: review_schema(),
+            mutates: true,
+            hints: command(&["review_id"], Some(UPDATE_ABOUT))
+                .flag("reply", hyphen())
+                .requires("status", "comment")
+                .requires("applied_commit", "comment")
+                .requires("reply", "comment")
+                .adapter_flag(AdapterFlag::ignored(
+                    "no-edit",
+                    Some(
+                        "Accepted for uniformity with the other mutators; `review update` never \
+                         opens an editor, so this is a no-op",
+                    ),
+                )),
+        },
+        Op {
+            name: "review.pending",
+            summary: "List the needs-review items in scope of the current source-repo checkout",
+            required: &["project"],
+            properties: json!({ "project": project_of("Project to inspect") }),
+            output: array_of(object_with(&["kind", "identifier", "project", "title"])),
+            mutates: false,
+            hints: command(&[], Some(PENDING_ABOUT)),
+        },
+        Op {
+            name: "review.restamp",
+            summary: "Restamp every in-scope needs-review item with the current source-repo \
+                      HEAD and branch",
+            required: &["project"],
+            properties: json!({ "project": project_of("Project to inspect") }),
+            output: array_of(object_with(&["kind", "identifier", "project"])),
+            mutates: true,
+            hints: command(&[], Some(RESTAMP_ABOUT)),
+        },
+        Op {
+            name: "review.delete",
+            summary: "Delete a review (drafts only, unless forced)",
+            required: &["project", "review_id"],
+            properties: json!({
+                "project": project_of("Project the review belongs to"),
+                "review_id": review_id("Id of the review to delete"),
+                "force": described(boolean(), "Delete even a submitted or terminal review")
+            }),
+            output: object_with(&["deleted"]),
+            mutates: true,
+            hints: command(&["review_id"], None),
+        },
+        Op {
+            name: "review.annotations",
+            summary: "The review comments anchored on a code location",
+            required: &["project", "query"],
+            properties: json!({ "project": project(), "query": { "type": "object" } }),
+            output: object_with(&["parts"]),
+            mutates: false,
+            hints: rdm_extkit::hints(&[], None),
+        },
+        Op {
+            name: "review.records",
+            summary: "Every review of a project as recorded, by id, with no anchor resolved",
+            required: &["project"],
+            properties: json!({ "project": project(), "no_body": boolean() }),
+            output: array_of(object_with(&[
                 "id", "author", "target", "state", "body", "comments",
             ])),
-            false,
-            &[],
-            None,
-        ),
+            mutates: false,
+            hints: rdm_extkit::hints(&[], None),
+        },
     ]
+    .into_iter()
+    .map(spec)
+    .collect()
 }
 
 #[derive(Deserialize)]
@@ -529,6 +835,33 @@ impl Extension for ReviewsExtension {
 
     fn kinds(&self) -> Vec<rdm_core::kind::KindSpec> {
         vec![crate::kind::REVIEW_KIND]
+    }
+
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        use crate::display::view;
+        let output = request.output;
+        let built = match request.op {
+            "review.show" => view::show(output),
+            "review.list" | "review.requests" => view::list(output),
+            "review.start" => view::start(output),
+            "review.comment" => view::comment(output),
+            "review.submit" => view::submit(output),
+            "review.update" => view::update(output),
+            "review.delete" => view::delete(output),
+            "review.pending" => view::pending(output),
+            "review.restamp" => view::restamp(output),
+            "review.blocked" => view::blocked(output),
+            other => return Err(KIT.unknown_operation(other)),
+        };
+        built.map_err(|err| {
+            KIT.internal(
+                "unreadable-output",
+                format!(
+                    "`{}` returned output its view cannot read: {err}",
+                    request.op
+                ),
+            )
+        })
     }
 
     #[allow(clippy::too_many_lines)]
@@ -830,6 +1163,12 @@ impl Extension for ReviewsExtension {
                     mode,
                 )
                 .map_err(core)?;
+                if let Some(refusal) = &added.refusal {
+                    store.host().warn(KIT.warning(
+                        "anchor-refused",
+                        format!("anchor refused ({refusal}); stored whole-document"),
+                    ));
+                }
                 KIT.output(json::comment_added_to_json(
                     &review_id,
                     &added.doc,
@@ -1055,6 +1394,37 @@ mod tests {
                 host.operation(&op.name).map(|(ext, _)| ext),
                 Some("reviews")
             );
+        }
+        // Every review command but `review source` (the worktrees
+        // extension's) shapes as `rdm review <verb>`, described through the
+        // shared vocabulary; the operations other extensions call are no
+        // command.
+        let reserved = ["root", "format", "no-index", "help", "body"];
+        for op in [
+            "review.blocked",
+            "review.list",
+            "review.requests",
+            "review.show",
+            "review.start",
+            "review.comment",
+            "review.submit",
+            "review.update",
+            "review.pending",
+            "review.restamp",
+            "review.delete",
+        ] {
+            let (_, spec) = host.operation(op).unwrap();
+            let shape = rdm_host::adapter::CommandShape::new(spec, &reserved)
+                .unwrap_or_else(|err| panic!("{op}: {err}"));
+            let (group, verb) = op.split_once('.').unwrap();
+            assert_eq!(shape.path, [group, verb]);
+            assert_eq!(shape.project.as_deref(), Some("project"), "{op}");
+            assert!(spec.view, "{op}");
+        }
+        for op in ["review.annotations", "review.records"] {
+            let (_, spec) = host.operation(op).unwrap();
+            assert!(spec.hints.command.is_none(), "{op}");
+            assert!(!spec.view, "{op}");
         }
     }
 }

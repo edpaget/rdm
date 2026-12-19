@@ -2,4 +2,4 @@ $ rdm review update 2026-01-11-1000-dddd --comment 1 --project test
 status: 1
 --- stdout
 --- stderr
-error: pass at least one of --status, --applied-commit, or --reply with --comment 1
+error: pass at least one of status, applied_commit or reply with comment

@@ -2,4 +2,4 @@ $ rdm review submit 2026-01-10-1000-aaaa --verdict approve --body   --no-edit --
 status: 1
 --- stdout
 --- stderr
-error: review '2026-01-10-1000-aaaa' has no comments, and the --body you passed is blank — pass non-empty summary text to --body (or add a comment first)
+error: review '2026-01-10-1000-aaaa' has no comments and no summary — add at least one before submitting

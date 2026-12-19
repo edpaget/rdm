@@ -2,4 +2,4 @@ $ rdm review comment 2026-01-10-1000-aaaa --quote no such text --body x --no-edi
 status: 1
 --- stdout
 --- stderr
-error: failed to add comment: quote "no such text" not found in the current document — check the exact text (including punctuation and whitespace), or omit --quote for a whole-document comment
+error: quote "no such text" not found in the current document — check the exact text (including punctuation and whitespace), or omit --quote for a whole-document comment

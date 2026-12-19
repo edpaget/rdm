@@ -1581,7 +1581,12 @@ mod tests {
     /// how many values it takes, whether it repeats, how its values split,
     /// whether a value may start with `-`, its default and the values it
     /// accepts.
-    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps", feature = "ext-plans"))]
+    #[cfg(any(
+        feature = "ext-tasks",
+        feature = "ext-roadmaps",
+        feature = "ext-plans",
+        feature = "ext-reviews"
+    ))]
     fn arg_fact(arg: &Arg) -> String {
         let mut fact = arg
             .get_long()
@@ -1626,7 +1631,12 @@ mod tests {
     /// The interface of the built `verb` command: one [`arg_fact`] line per
     /// argument but the global ones and `--help`, sorted, then one `a × b`
     /// line per conflicting pair.
-    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps", feature = "ext-plans"))]
+    #[cfg(any(
+        feature = "ext-tasks",
+        feature = "ext-roadmaps",
+        feature = "ext-plans",
+        feature = "ext-reviews"
+    ))]
     fn interface_of(verb: &Command) -> Vec<String> {
         let own = |arg: &&Arg| !arg.is_global_set() && arg.get_long() != Some("help");
         let mut facts: Vec<String> = verb.get_arguments().filter(own).map(arg_fact).collect();
@@ -1732,7 +1742,12 @@ mod tests {
     ];
 
     /// The generated `rdm <group>` commands, built.
-    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps", feature = "ext-plans"))]
+    #[cfg(any(
+        feature = "ext-tasks",
+        feature = "ext-roadmaps",
+        feature = "ext-plans",
+        feature = "ext-reviews"
+    ))]
     fn generated_group(group: &str) -> Command {
         let (_, surface) = first_party();
         let mut augmented = surface.augment(Cli::command());
@@ -1742,7 +1757,12 @@ mod tests {
 
     /// Asserts that the built `rdm <name>` group has exactly the verbs of
     /// `expected`, each with its interface ([`interface_of`]).
-    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps", feature = "ext-plans"))]
+    #[cfg(any(
+        feature = "ext-tasks",
+        feature = "ext-roadmaps",
+        feature = "ext-plans",
+        feature = "ext-reviews"
+    ))]
     fn assert_interface<V: AsRef<str>, F: AsRef<str>>(
         name: &str,
         group: &Command,
@@ -1767,11 +1787,11 @@ mod tests {
     /// command line gave, by how a user names it (`--<long>`, or `#<index>`
     /// for a positional), with how many values it took — or the kind of
     /// clap error that refuses it.
-    #[cfg(feature = "ext-roadmaps")]
+    #[cfg(any(feature = "ext-roadmaps", feature = "ext-reviews"))]
     type Probed = Result<Vec<(String, usize)>, clap::error::ErrorKind>;
 
     /// [`Probed`] for each of `argvs` on `root`.
-    #[cfg(feature = "ext-roadmaps")]
+    #[cfg(any(feature = "ext-roadmaps", feature = "ext-reviews"))]
     fn probe(root: &Command, argvs: &[&[&str]]) -> Vec<Probed> {
         let mut built = root.clone();
         built.build();
@@ -2280,6 +2300,179 @@ mod tests {
             .map(|(verb, facts)| (*verb, facts.to_vec()))
             .collect();
         assert_interface("plan", &generated_group("plan"), &pinned);
+    }
+
+    #[cfg(feature = "ext-reviews")]
+    #[test]
+    fn every_review_command_is_generated_by_a_builtin_extension() {
+        let (_, surface) = first_party();
+        let augmented = surface.augment(Cli::command());
+        let group = augmented.find_subcommand("review").unwrap();
+        let verbs: Vec<&str> = group.get_subcommands().map(Command::get_name).collect();
+        assert!(!verbs.is_empty());
+        for verb in verbs {
+            let command = format!("review {verb}");
+            // `review source` is the worktrees extension's; every other
+            // review command the reviews extension's.
+            let owner = if verb == "source" {
+                "worktrees"
+            } else {
+                "reviews"
+            };
+            assert!(
+                surface
+                    .commands()
+                    .any(|(op, words)| words == command && op.first_party && op.extension == owner),
+                "rdm {command}"
+            );
+        }
+    }
+
+    /// What `rdm review <verb>` needs given, before `<flag>`, to parse at
+    /// all: `--on-anchor-failure` an anchor request, which `--anchor-state`
+    /// must not have.
+    #[cfg(all(feature = "git", feature = "ext-reviews"))]
+    fn review_baseline(verb: &str, flag: &str) -> Vec<&'static str> {
+        match (verb, flag) {
+            ("list", _) => vec![],
+            ("update", _) => vec!["r", "--comment", "1"],
+            ("comment", "--on-anchor-failure") => vec!["r", "--line", "1", "--body", "b"],
+            ("comment", _) => vec!["r", "--body", "b"],
+            _ => vec!["r"],
+        }
+    }
+
+    /// The derived interface of `rdm <group> <verb>`, as the generated
+    /// `ours` lists it: a derived flag parsed by a `FromStr` lists no
+    /// values, so where `ours` lists them the derived parser must accept
+    /// each one — after `baseline(verb, flag)`, what the command needs to
+    /// parse at all — and refuse any other, and the fact is then the same.
+    #[cfg(all(feature = "git", feature = "ext-reviews"))]
+    fn derived_interface(
+        group: &str,
+        baseline: fn(&str, &str) -> Vec<&'static str>,
+        root: &Command,
+        verb: &Command,
+        ours: &Command,
+    ) -> Vec<String> {
+        let name = verb.get_name();
+        let mut facts = interface_of(verb);
+        for arg in ours.get_arguments() {
+            let listed: Vec<String> = arg
+                .get_possible_values()
+                .iter()
+                .map(|value| value.get_name().to_string())
+                .collect();
+            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
+                continue;
+            };
+            let flag = format!("--{long}");
+            let parses = |value: &str| {
+                let mut argv = vec!["rdm", group, name];
+                argv.extend(baseline(name, &flag));
+                argv.extend([flag.as_str(), value]);
+                root.clone().try_get_matches_from(argv).is_ok()
+            };
+            let Some(fact) = facts
+                .iter_mut()
+                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
+            else {
+                continue;
+            };
+            if fact.contains(" one of ") {
+                continue;
+            }
+            for value in &listed {
+                assert!(parses(value), "{group} {name} {flag} {value}");
+            }
+            assert!(!parses("not-a-value"), "{group} {name} {flag}");
+            fact.push_str(&format!(" one of {}", listed.join("|")));
+        }
+        facts
+    }
+
+    /// What `interface_of` cannot see of the review commands: which
+    /// arguments require another, or one of several, and that a value
+    /// starting with `-` is one value.
+    #[cfg(all(feature = "git", feature = "ext-reviews"))]
+    const REVIEW_PROBES: &[&[&str]] = &[
+        &[
+            "review",
+            "comment",
+            "r",
+            "--on-anchor-failure",
+            "refuse",
+            "--body",
+            "b",
+        ],
+        &[
+            "review",
+            "comment",
+            "r",
+            "--line",
+            "1",
+            "--on-anchor-failure",
+            "whole-document",
+            "--body",
+            "b",
+        ],
+        &[
+            "review",
+            "comment",
+            "r",
+            "--quote",
+            "q",
+            "--on-anchor-failure",
+            "whole-document",
+            "--body",
+            "b",
+        ],
+        &["review", "comment", "r", "--path", "p", "--body", "b"],
+        &["review", "comment", "r", "--occurrence", "2", "--body", "b"],
+        &["review", "comment", "r", "--near-line", "3", "--body", "b"],
+        &["review", "comment", "r", "--quote", "-q", "--body", "-b"],
+        &["review", "start", "--on", "task/t", "--body", "-x"],
+        &[
+            "review",
+            "submit",
+            "r",
+            "--verdict",
+            "approve",
+            "--body",
+            "-x",
+        ],
+        &["review", "update", "r", "--comment", "1", "--reply", "-x"],
+        &["review", "update", "r", "--status", "addressed"],
+        &["review", "update", "r", "--applied-commit", "abc"],
+        &["review", "update", "r", "--reply", "x"],
+    ];
+
+    #[cfg(all(feature = "git", feature = "ext-reviews"))]
+    #[test]
+    fn every_review_command_keeps_its_derived_interface() {
+        let mut derived = Cli::command();
+        derived.build();
+        let derived_group = derived.find_subcommand("review").unwrap();
+        let generated = generated_group("review");
+        let expected: Vec<(String, Vec<String>)> = derived_group
+            .get_subcommands()
+            .filter(|verb| verb.get_name() != "help")
+            .map(|verb| {
+                let ours = generated
+                    .find_subcommand(verb.get_name())
+                    .unwrap_or_else(|| panic!("review {}", verb.get_name()));
+                (
+                    verb.get_name().to_string(),
+                    derived_interface("review", review_baseline, &derived, verb, ours),
+                )
+            })
+            .collect();
+        assert_interface("review", &generated, &expected);
+        let (_, surface) = first_party();
+        assert_eq!(
+            probe(&surface.augment(Cli::command()), REVIEW_PROBES),
+            probe(&Cli::command(), REVIEW_PROBES)
+        );
     }
 
     #[test]

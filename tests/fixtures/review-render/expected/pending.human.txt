@@ -1,6 +1,9 @@
 $ rdm review pending --format human --project test
 status: 0
 --- stdout
-phase alpha/phase-1-one  One
-task fix-it  Fix it
+Kind   Item               Title
+phase  alpha/phase-1-one  One
+task   fix-it             Fix it
 --- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

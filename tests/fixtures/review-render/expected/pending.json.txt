@@ -20,3 +20,5 @@ status: 0
   }
 ]
 --- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

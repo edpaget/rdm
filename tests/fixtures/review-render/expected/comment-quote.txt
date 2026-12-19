@@ -8,48 +8,48 @@ $ rdm review show 2026-01-10-1000-aaaa --format json --project test
 status: 0
 --- stdout
 {
-  "id": "2026-01-10-1000-aaaa",
-  "author": "tester",
-  "target": {
-    "kind": "task",
-    "slug": "fix-it",
-    "ref": "task/fix-it",
-    "item_ref": "task/fix-it"
-  },
-  "state": "draft",
-  "created": "2026-01-10T10:00:00Z",
   "anchors_degraded": 0,
+  "author": "tester",
   "body": "",
   "comments": [
     {
-      "id": 1,
-      "status": "open",
-      "closed": false,
       "anchor": {
         "anchor_type": "text-quote",
-        "quote": "drops tokens",
         "prefix": "e lexer drops tokens.\nThe lexer ",
+        "quote": "drops tokens",
         "suffix": " again.\n"
       },
       "body": "Which tokens?",
+      "closed": false,
+      "id": 1,
       "resolution": {
-        "state": "resolved",
-        "quote": "drops tokens",
-        "range_start": 61,
-        "range_end": 73,
         "body": "current",
         "current": {
-          "range_start": 61,
-          "range_end": 73
-        }
+          "range_end": 73,
+          "range_start": 61
+        },
+        "quote": "drops tokens",
+        "range_end": 73,
+        "range_start": 61,
+        "state": "resolved"
       },
+      "status": "open",
       "target": {
-        "link": "rdm:task/fix-it",
         "level": "plan-item",
+        "link": "rdm:task/fix-it",
         "unverified": false
       }
     }
-  ]
+  ],
+  "created": "2026-01-10T10:00:00Z",
+  "id": "2026-01-10-1000-aaaa",
+  "state": "draft",
+  "target": {
+    "item_ref": "task/fix-it",
+    "kind": "task",
+    "ref": "task/fix-it",
+    "slug": "fix-it"
+  }
 }
 --- stderr
 
@@ -62,12 +62,14 @@ status: 0
 Target: task/fix-it
 State: draft
 Author: tester
-Created: 2026-01-10 10:00:00 UTC
+Created: 2026-01-10T10:00:00Z
 
-Comments:
+## Comments
 
-Comment 1 — open (resolved)
+### Comment 1 — open (resolved)
+
   > drops tokens
+
 Which tokens?
 --- stderr
 

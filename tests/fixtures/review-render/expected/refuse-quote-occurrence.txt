@@ -2,4 +2,4 @@ $ rdm review comment 2026-01-10-1000-aaaa --quote drops tokens --occurrence 3 --
 status: 1
 --- stdout
 --- stderr
-error: failed to add comment: --occurrence 3 is out of range for quote "drops tokens" — only 2 occurrence(s) found (valid: 1..=2)
+error: --occurrence 3 is out of range for quote "drops tokens" — only 2 occurrence(s) found (valid: 1..=2)

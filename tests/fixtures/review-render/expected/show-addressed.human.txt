@@ -6,16 +6,18 @@ status: 0
 Target: task/other
 State: addressed
 Author: someone-else
-Created: 2026-01-09 10:00:00 UTC
+Created: 2026-01-09T10:00:00Z
 Verdict: approve
-Submitted: 2026-01-09 10:05:00 UTC
+Submitted: 2026-01-09T10:05:00Z
 
 Fine.
 
-Comments:
+## Comments
 
-Comment 1 — addressed (unresolved)
+### Comment 1 — addressed (unresolved)
+
 Tidy the wording.
+
 Reply: Done.
 --- stderr
 

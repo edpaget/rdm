@@ -2,4 +2,4 @@ $ rdm review submit 2026-01-11-1000-dddd --verdict approve --no-edit --project t
 status: 1
 --- stdout
 --- stderr
-error: failed to submit review: review '2026-01-11-1000-dddd' is not a draft — comment structure, submission, and un-forced deletion all require the draft state
+error: review '2026-01-11-1000-dddd' is not a draft — comment structure, submission, and un-forced deletion all require the draft state

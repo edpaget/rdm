@@ -1,7 +1,7 @@
 //! Shared, isolated `git` test helper for `rdm-cli`'s integration tests that
 //! drive real project-repo git state: `cli_worktree.rs`, `cli_gate.rs`,
-//! `cli_verify.rs`, `cli_review_change.rs`, `cli_phase.rs`, `cli_task.rs`,
-//! and the `workflow_review/`, `workflow_passes/`, `distribution/`,
+//! `cli_verify.rs`, `cli_review_change.rs`, `cli_review_interface.rs`,
+//! `cli_phase.rs`, `cli_task.rs`, and the `workflow_review/`, `workflow_passes/`, `distribution/`,
 //! `cli_loops/`, `golden_json/` and `concurrency/` test binaries (through
 //! `common/plan_fixture.rs`). Included via
 //! `#[path = "git_test_support.rs"] mod git_test_support;` from each — it is

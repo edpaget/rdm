@@ -2389,6 +2389,8 @@ fn in_progress_status_alone_never_records_started_head() {
             "phase/two-way/phase-1-core",
             "--project",
             "fbm",
+            "--format",
+            "json",
         ])
         .current_dir(src.path())
         .assert()

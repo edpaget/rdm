@@ -8,52 +8,52 @@ $ rdm review show 2026-01-10-1100-bbbb --format json --project test
 status: 0
 --- stdout
 {
-  "id": "2026-01-10-1100-bbbb",
-  "author": "tester",
-  "target": {
-    "kind": "roadmap",
-    "roadmap": "alpha",
-    "ref": "roadmap/alpha",
-    "item_ref": "alpha"
-  },
-  "state": "draft",
-  "created": "2026-01-10T11:00:00Z",
   "anchors_degraded": 0,
+  "author": "tester",
   "body": "",
   "comments": [
     {
-      "id": 1,
+      "anchor": {
+        "anchor_type": "text-quote",
+        "prefix": "Build the parser.\n",
+        "quote": "Then test",
+        "suffix": " the parser.\n"
+      },
+      "body": "Test what?",
+      "closed": false,
       "doc": {
         "kind": "phase",
         "stem": "phase-1-one"
       },
-      "status": "open",
-      "closed": false,
-      "anchor": {
-        "anchor_type": "text-quote",
-        "quote": "Then test",
-        "prefix": "Build the parser.\n",
-        "suffix": " the parser.\n"
-      },
-      "body": "Test what?",
+      "id": 1,
       "resolution": {
-        "state": "resolved",
-        "quote": "Then test",
-        "range_start": 18,
-        "range_end": 27,
         "body": "current",
         "current": {
-          "range_start": 18,
-          "range_end": 27
-        }
+          "range_end": 27,
+          "range_start": 18
+        },
+        "quote": "Then test",
+        "range_end": 27,
+        "range_start": 18,
+        "state": "resolved"
       },
+      "status": "open",
       "target": {
-        "link": "rdm:phase/alpha/phase-1-one",
         "level": "plan-item",
+        "link": "rdm:phase/alpha/phase-1-one",
         "unverified": false
       }
     }
-  ]
+  ],
+  "created": "2026-01-10T11:00:00Z",
+  "id": "2026-01-10-1100-bbbb",
+  "state": "draft",
+  "target": {
+    "item_ref": "alpha",
+    "kind": "roadmap",
+    "ref": "roadmap/alpha",
+    "roadmap": "alpha"
+  }
 }
 --- stderr
 
@@ -66,12 +66,14 @@ status: 0
 Target: roadmap/alpha
 State: draft
 Author: tester
-Created: 2026-01-10 11:00:00 UTC
+Created: 2026-01-10T11:00:00Z
 
-Comments:
+## Comments
 
-Comment 1 — open (resolved) [doc: phase/phase-1-one]
+### Comment 1 — open (resolved) [doc: phase/phase-1-one]
+
   > Then test
+
 Test what?
 --- stderr
 
