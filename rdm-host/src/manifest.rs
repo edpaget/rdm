@@ -183,7 +183,11 @@ pub struct AdapterHints {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub flags: BTreeMap<String, FlagHint>,
     /// Pairs of parameters that may not be given together, each an input
-    /// property or the name of one of [`adapter_flags`](Self::adapter_flags).
+    /// property or the name of one of [`adapter_flags`](Self::adapter_flags)
+    /// — or, beside an editor body ([`BodyInput::edits`]), the `no-edit`
+    /// switch it adds. So may the names in [`requires`](Self::requires),
+    /// [`required_unless`](Self::required_unless) and
+    /// [`requires_one_of`](Self::requires_one_of).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<[String; 2]>,
     /// Pairs `[a, b]`: `a` may be given only together with `b`. Each an
@@ -404,6 +408,15 @@ pub struct CommandHint {
     /// The help line of the command's parent group (`Manage tasks`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_about: Option<String>,
+    /// A boolean output property: when the output has it `true`, the
+    /// adapter prints the output as usual and then exits with a failure
+    /// status (`link check` on a broken link).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fails_when: Option<String>,
+    /// Whether the command runs with or without a plan repo: without one,
+    /// the operation is called over an empty store (`describe`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub without_plan_repo: bool,
 }
 
 impl CommandHint {
@@ -432,6 +445,21 @@ impl CommandHint {
     #[must_use]
     pub fn group_about(mut self, about: impl Into<String>) -> CommandHint {
         self.group_about = Some(about.into());
+        self
+    }
+
+    /// The hint with the command failing when output property `property`
+    /// is `true`.
+    #[must_use]
+    pub fn fails_when(mut self, property: impl Into<String>) -> CommandHint {
+        self.fails_when = Some(property.into());
+        self
+    }
+
+    /// The hint with the command running with or without a plan repo.
+    #[must_use]
+    pub fn without_plan_repo(mut self) -> CommandHint {
+        self.without_plan_repo = true;
         self
     }
 }
@@ -545,7 +573,8 @@ pub enum ManifestError {
         property: String,
     },
     /// An adapter hint names a property the output schema does not declare
-    /// (a numbered adapter flag's printed property).
+    /// (a numbered adapter flag's printed property, or a command's
+    /// `fails_when`).
     InvalidOutputHint {
         /// The operation.
         op: String,
@@ -655,10 +684,10 @@ impl Manifest {
     /// and every operation are well named, no operation name repeats, every
     /// hinted property is a top-level property of its operation's input
     /// schema (a conflict's, requires' or required-unless' may instead be
-    /// one of its adapter flags, and a
-    /// numbered adapter flag's is a top-level property of its output
-    /// schema), and every subscription names a kind and an event no other
-    /// subscription names.
+    /// one of its adapter flags, or `no-edit` beside an editor body, and a
+    /// numbered adapter flag's or the command's `fails_when` is a top-level
+    /// property of its output schema), and every subscription names a kind
+    /// and an event no other subscription names.
     ///
     /// Schemas are not compiled here; see [`OperationSpec::compile`].
     ///
@@ -690,11 +719,16 @@ impl Manifest {
                 .map(|props| props.keys().map(String::as_str).collect())
                 .unwrap_or_default();
             let hints = &op.hints;
-            let adapter_flags: BTreeSet<&str> = hints
+            let mut adapter_flags: BTreeSet<&str> = hints
                 .adapter_flags
                 .iter()
                 .map(|flag| flag.flag.as_str())
                 .collect();
+            // An editor body's `--no-edit` is the adapter's, and may be named
+            // as one of its flags.
+            if hints.body.is_some() && hints.body_input.is_some_and(BodyInput::edits) {
+                adapter_flags.insert(crate::adapter::NO_EDIT_FLAG);
+            }
             let one_of = hints
                 .requires_one_of
                 .iter()
@@ -729,10 +763,19 @@ impl Manifest {
                 .and_then(Value::as_object)
                 .map(|props| props.keys().map(String::as_str).collect())
                 .unwrap_or_default();
-            for flag in &hints.adapter_flags {
-                if let AdapterAction::Numbered { property } = &flag.action
-                    && !outputs.contains(property.as_str())
-                {
+            let numbered = hints
+                .adapter_flags
+                .iter()
+                .filter_map(|flag| match &flag.action {
+                    AdapterAction::Numbered { property } => Some(property),
+                    _ => None,
+                });
+            let fails_when = hints
+                .command
+                .iter()
+                .filter_map(|command| command.fails_when.as_ref());
+            for property in numbered.chain(fails_when) {
+                if !outputs.contains(property.as_str()) {
                     return Err(ManifestError::InvalidOutputHint {
                         op: op.name.clone(),
                         property: property.clone(),

@@ -68,7 +68,8 @@ require `"^0.1.6"`.
 operation's `hints` in the manifest: `body_input` (`flag`, `piped`,
 `editor` or `flag-or-editor`), `project`, `flags` (with a flag's
 `hyphen_values`), `conflicts`, `requires`, `required_unless`,
-`requires_one_of`, `adapter_flags` and `command`
+`requires_one_of`, `adapter_flags` and `command` (with its `fails_when`
+and `without_plan_repo`)
 (see [the host's Operations](extension-host.md#operations)). Each is
 optional and absent from the encoding when empty, so the change is
 additive: an older host ignores them and generates the command its older
@@ -76,7 +77,7 @@ hints describe. It also adds an operation spec's `view` and the
 [`op/view`](#opview) method that answers it: the host sends `op/view` only
 for an operation that sets `view`, so an older child is never sent one. A
 view's `hint` block may carry a `label` (absent, `Next`), and a view may
-hold a `quote` block. An extension that relies on
+hold a `quote` block and a `tree` block. An extension that relies on
 any of these should require `"^0.1.7"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a

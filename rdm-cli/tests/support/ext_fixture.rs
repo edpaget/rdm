@@ -99,6 +99,11 @@ impl Fixture {
 
     /// `rdm --root <repo>`, isolated from the real user config and cache.
     pub fn rdm(&self) -> Command {
+        self.rdm_at(self.root.path())
+    }
+
+    /// `rdm --root <root>`, isolated as [`rdm`](Fixture::rdm) is.
+    pub fn rdm_at(&self, root: &Path) -> Command {
         let mut cmd = Command::cargo_bin("rdm").unwrap();
         cmd.env_remove("RDM_ROOT")
             .env_remove("RDM_PROJECT")
@@ -113,7 +118,7 @@ impl Fixture {
             .env("GIT_COMMITTER_EMAIL", "test@test.com")
             .timeout(Duration::from_secs(60))
             .arg("--root")
-            .arg(self.root.path());
+            .arg(root);
         cmd
     }
 

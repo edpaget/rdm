@@ -479,6 +479,82 @@ fn a_command_hint_places_the_command() {
 }
 
 #[test]
+fn a_command_hints_failure_status_and_plan_repo_freedom_reach_the_shape() {
+    let shape = |command: CommandHint| {
+        CommandShape::new(
+            &spec(
+                "acme.check",
+                json!({ "type": "object", "properties": {} }),
+                AdapterHints::default().command(command),
+            ),
+            &[],
+        )
+        .unwrap()
+    };
+    let plain = shape(CommandHint::default());
+    assert_eq!((plain.fails_when, plain.without_plan_repo), (None, false));
+    let hinted = shape(
+        CommandHint::default()
+            .fails_when("broken")
+            .without_plan_repo(),
+    );
+    assert_eq!(hinted.fails_when.as_deref(), Some("broken"));
+    assert!(hinted.without_plan_repo);
+}
+
+/// A promote-like operation: a body and `--no-edit` read only with `into`.
+fn fold(body: BodyInput, hints: AdapterHints) -> Result<CommandShape, ShapeError> {
+    CommandShape::new(
+        &spec(
+            "acme.fold",
+            json!({
+                "type": "object",
+                "properties": { "into": { "type": "string" }, "body": { "type": "string" } }
+            }),
+            hints.body("body", body),
+        ),
+        &[],
+    )
+}
+
+#[test]
+fn an_editor_bodys_no_edit_may_be_named_in_a_relation() {
+    let prop = |name: &str| Conflicting::Property(name.to_string());
+    let no_edit = || Conflicting::AdapterFlag("no-edit".to_string());
+    let shape = fold(
+        BodyInput::Editor,
+        AdapterHints::default()
+            .requires("body", "into")
+            .requires("no-edit", "into")
+            .conflict("into", "no-edit"),
+    )
+    .unwrap();
+    assert_eq!(
+        shape.requires,
+        vec![[prop("body"), prop("into")], [no_edit(), prop("into")]]
+    );
+    assert_eq!(shape.conflicts, vec![[prop("into"), no_edit()]]);
+    assert!(
+        fold(
+            BodyInput::FlagOrEditor,
+            AdapterHints::default().requires_one_of("into", &["no-edit"])
+        )
+        .is_ok()
+    );
+    // Beside a body no editor reads there is no `--no-edit`.
+    for body in [BodyInput::Flag, BodyInput::Piped] {
+        assert_eq!(
+            fold(body, AdapterHints::default().requires("no-edit", "into")).unwrap_err(),
+            ShapeError::UnknownConflict {
+                op: "acme.fold".to_string(),
+                name: "no-edit".to_string()
+            },
+            "{body:?}"
+        );
+    }
+}
+
+#[test]
 fn a_body_reads_as_its_requiredness_says_unless_hinted() {
     let body_of = |required: &[&str], hints: AdapterHints| {
         CommandShape::new(

@@ -1,6 +1,6 @@
 //! The rendering vocabulary an operation's output is described in for a
 //! person: a [`View`] of [`Block`]s — headings, key/value fields, tables,
-//! lists, text, a document body, quoted text and next-step hints.
+//! lists, text, a document body, quoted text, trees and next-step hints.
 //!
 //! An extension builds a view from an operation's output
 //! ([`Extension::view`](crate::extension::Extension::view)); an adapter
@@ -24,6 +24,7 @@
 //! | text | the text | the text |
 //! | body | verbatim | verbatim |
 //! | quote | each line as `  > line` (`  >` when empty) | each line as `> line` (`>` when empty) |
+//! | tree | one line per item, `├── ` (`└── ` for the last) before it, its children under `│   ` (`    ` below the last), a note as ` [note]` | nested `- **text**` lines, two spaces a level, a note as `` `note` `` after the text |
 //! | hint | `<label>: <command>`, else `Hint: <text>` | ``> **<label>:** `<command>` ``, else `> **Hint:** <text>` |
 //!
 //! A table with no rows prints its `empty` text when it has one and nothing
@@ -108,6 +109,12 @@ pub enum Block {
         /// The quoted text.
         text: String,
     },
+    /// A hierarchy: items, each with its children (a project's roadmaps and
+    /// their phases, say).
+    Tree {
+        /// The top-level items, in order.
+        items: Vec<TreeItem>,
+    },
     /// A hint at what to do next.
     Hint {
         /// The hint, printed when the next step cannot be spelled.
@@ -132,6 +139,76 @@ pub struct Field {
     pub label: String,
     /// Its value.
     pub value: String,
+}
+
+/// One item of a [`Block::Tree`]: its text, a note beside it (a status,
+/// say), and its children.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeItem {
+    /// Its text.
+    pub text: String,
+    /// The note beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Its children, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<TreeItem>,
+}
+
+impl TreeItem {
+    /// An item of `text`, with no note and no children.
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> TreeItem {
+        TreeItem {
+            text: text.into(),
+            note: None,
+            children: Vec::new(),
+        }
+    }
+
+    /// The item with note `note`.
+    #[must_use]
+    pub fn note(mut self, note: impl Into<String>) -> TreeItem {
+        self.note = Some(note.into());
+        self
+    }
+
+    /// The item with `children`.
+    #[must_use]
+    pub fn children(mut self, children: Vec<TreeItem>) -> TreeItem {
+        self.children = children;
+        self
+    }
+}
+
+/// `items` drawn as text, under `prefix`: `├── ` before each but the last,
+/// `└── ` before it, and its children under `│   ` (or `    ` below the
+/// last), a note as ` [note]`.
+fn text_tree(items: &[TreeItem], prefix: &str, out: &mut String) {
+    for (index, item) in items.iter().enumerate() {
+        let last = index + 1 == items.len();
+        let connector = if last { "└── " } else { "├── " };
+        out.push_str(&format!("{prefix}{connector}{}", item.text));
+        if let Some(note) = &item.note {
+            out.push_str(&format!(" [{note}]"));
+        }
+        out.push('\n');
+        let continued = if last { "    " } else { "│   " };
+        text_tree(&item.children, &format!("{prefix}{continued}"), out);
+    }
+}
+
+/// `items` drawn as a markdown list nested `depth` levels deep, two spaces
+/// a level: `- **text**`, a note as `` `note` `` after it.
+fn markdown_tree(items: &[TreeItem], depth: usize, out: &mut String) {
+    for item in items {
+        out.push_str(&format!("{}- **{}**", "  ".repeat(depth), item.text));
+        if let Some(note) = &item.note {
+            out.push_str(&format!(" `{note}`"));
+        }
+        out.push('\n');
+        markdown_tree(&item.children, depth + 1, out);
+    }
 }
 
 /// A next step: an operation and the input to call it with
@@ -278,6 +355,14 @@ impl Block {
                     })
                     .collect()
             }
+            Block::Tree { items } => {
+                let mut out = String::new();
+                match flavor {
+                    Flavor::Text => text_tree(items, "", &mut out),
+                    Flavor::Markdown => markdown_tree(items, 0, &mut out),
+                }
+                out
+            }
             Block::Hint { text, next, label } => {
                 let spelled = next
                     .as_ref()
@@ -371,6 +456,12 @@ impl View {
     #[must_use]
     pub fn quote(self, text: impl Into<String>) -> View {
         self.push(Block::Quote { text: text.into() })
+    }
+
+    /// The view with a tree of `items` appended.
+    #[must_use]
+    pub fn tree(self, items: Vec<TreeItem>) -> View {
+        self.push(Block::Tree { items })
     }
 
     /// The view with a hint appended: `next`, spelled by the adapter, else

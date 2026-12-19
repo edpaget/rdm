@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use rdm_host::adapter::Generic;
 use rdm_host::semver::{Version, VersionReq};
-use rdm_host::view::{Block, NextStep, NoSpell, Spell, View};
+use rdm_host::view::{Block, NextStep, NoSpell, Spell, TreeItem, View};
 use rdm_host::{
     AdapterHints, Error, ErrorClass, Extension, ExtensionError, ExtensionHost, Fault, Host,
     Manifest, OperationSpec, ViewRequest,
@@ -220,6 +220,78 @@ fn a_quote_reads_as_quoted_lines() {
         serde_json::from_value::<View>(encoded).unwrap().blocks,
         vec![Block::Quote {
             text: "q".to_string()
+        }]
+    );
+}
+
+/// A project's roadmaps and their phases, and a task.
+fn tree() -> View {
+    View::new().heading(1, "demo").tree(vec![
+        TreeItem::new("alpha").children(vec![
+            TreeItem::new("1 core").note("done"),
+            TreeItem::new("2 rest")
+                .note("in-progress")
+                .children(vec![TreeItem::new("leaf")]),
+        ]),
+        TreeItem::new("beta"),
+        TreeItem::new("fix-bug").note("open"),
+    ])
+}
+
+#[test]
+fn a_tree_reads_as_nested_branches_and_lists() {
+    assert_eq!(
+        tree().text(&NoSpell),
+        "# demo\n\
+         \n\
+         ├── alpha\n\
+         │   ├── 1 core [done]\n\
+         │   └── 2 rest [in-progress]\n\
+         │       └── leaf\n\
+         ├── beta\n\
+         └── fix-bug [open]\n"
+    );
+    assert_eq!(
+        tree().markdown(&NoSpell),
+        "# demo\n\
+         \n\
+         - **alpha**\n\
+         \x20 - **1 core** `done`\n\
+         \x20 - **2 rest** `in-progress`\n\
+         \x20   - **leaf**\n\
+         - **beta**\n\
+         - **fix-bug** `open`\n"
+    );
+    // An empty tree prints nothing, and no blank line for it.
+    assert_eq!(
+        View::new()
+            .paragraph("a")
+            .tree(Vec::new())
+            .paragraph("b")
+            .text(&NoSpell),
+        "a\n\nb\n"
+    );
+}
+
+#[test]
+fn a_tree_round_trips_through_json() {
+    let view = tree();
+    let encoded = serde_json::to_value(&view).unwrap();
+    assert_eq!(encoded["blocks"][1]["block"], json!("tree"));
+    assert_eq!(
+        encoded["blocks"][1]["items"][2],
+        json!({ "text": "fix-bug", "note": "open" }),
+        "an item without children or note encodes neither"
+    );
+    assert_eq!(serde_json::from_value::<View>(encoded).unwrap(), view);
+    let decoded: View = serde_json::from_value(json!({
+        "blocks": [{ "block": "tree", "items": [{ "text": "a" }] }]
+    }))
+    .unwrap();
+    assert_eq!(
+        decoded.blocks,
+        vec![Block::Tree {
+            items: vec![TreeItem::new("a")]
         }]
     );
 }

@@ -66,9 +66,18 @@
 //!   `rdm <n>-hello`; `<n>.hidden {}` returns `{}` and is no command at all;
 //! - `<n>.card {id}` returns `{id}` and describes it in the shared rendering
 //!   vocabulary ([`Extension::view`]): a level-2 heading `Card <id>`, an `Id`
-//!   field and a hint whose next step is `<n>.compose {project: "p", slug:
-//!   <id>}` — or fails to, with `<n>.render-failed`, when the scenario's
-//!   `fail_render` says so;
+//!   field, a tree (`<id>` noted `card`, its children `front` and `back`,
+//!   `back`'s child `corner`) and a hint whose next step is `<n>.compose
+//!   {project: "p", slug: <id>}` — or fails to, with `<n>.render-failed`,
+//!   when the scenario's `fail_render` says so;
+//! - `<n>.verdict {bad?}` returns `{bad}` (false by default), and its command
+//!   fails when `bad` is true (`fails_when`);
+//! - `<n>.about {}` returns `{about: "fixture"}`, and its command runs with or
+//!   without a plan repo (`without_plan_repo`);
+//! - `<n>.pick {project?}` returns its input — a project the adapter fills
+//!   in only when it resolves one;
+//! - `<n>.fold {into?, body?}` returns its input — an editor body read only
+//!   with `--into`: the body and the editor's `--no-edit` each require it;
 //! - each name in the scenario's `echo_as` is one more operation that
 //!   behaves as `<n>.echo`, whatever its group — a `help` verb, or a
 //!   built-in's operation name.
@@ -94,8 +103,8 @@ use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, EdgeQuery, ErrorClass, Event, EventName,
     Extension, ExtensionError, FlagHint, Host, Manifest, NextStep, OperationSpec, Reason,
-    RenderFormat, RenderRequest, RepoFacet, RepoRole, Subscription, Verdict, View, ViewRequest,
-    Warning,
+    RenderFormat, RenderRequest, RepoFacet, RepoRole, Subscription, TreeItem, Verdict, View,
+    ViewRequest, Warning,
 };
 use rdm_kernel::kind::DocRef;
 use rdm_kernel::query::{self, DocQuery};
@@ -862,6 +871,66 @@ impl Extension for ScenarioExtension {
                         }),
                     )
                 },
+                OperationSpec {
+                    hints: AdapterHints::default()
+                        .command(CommandHint::default().fails_when("bad")),
+                    ..self.op(
+                        "verdict",
+                        false,
+                        json!({
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": { "bad": { "type": "boolean" } }
+                        }),
+                        json!({
+                            "type": "object",
+                            "required": ["bad"],
+                            "properties": { "bad": { "type": "boolean" } }
+                        }),
+                    )
+                },
+                OperationSpec {
+                    hints: AdapterHints::default()
+                        .command(CommandHint::default().without_plan_repo()),
+                    ..self.op(
+                        "about",
+                        false,
+                        json!({ "type": "object", "additionalProperties": false }),
+                        object(&["about"]),
+                    )
+                },
+                OperationSpec {
+                    hints: AdapterHints::default().project("project"),
+                    ..self.op(
+                        "pick",
+                        false,
+                        json!({
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": { "project": { "type": "string" } }
+                        }),
+                        json!({ "type": "object" }),
+                    )
+                },
+                OperationSpec {
+                    hints: AdapterHints::default()
+                        .body("body", BodyInput::Editor)
+                        .requires("body", "into")
+                        .requires("no-edit", "into"),
+                    ..self.op(
+                        "fold",
+                        false,
+                        json!({
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "into": { "type": "string" },
+                                "body": { "type": "string" }
+                            }
+                        }),
+                        json!({ "type": "object" }),
+                    )
+                },
             ]
             .into_iter()
             .chain(echoes)
@@ -940,8 +1009,10 @@ impl Extension for ScenarioExtension {
             )),
             "bad-output" => Ok(json!("not an object")),
             "note" => Ok(json!({ "id": input["id"], "text": input["text"] })),
-            "amend" | "greet" | "hello" | "card" | "renumber" => Ok(input),
+            "amend" | "greet" | "hello" | "card" | "renumber" | "pick" | "fold" => Ok(input),
             "hidden" => Ok(json!({})),
+            "verdict" => Ok(json!({ "bad": input["bad"].as_bool().unwrap_or(false) })),
+            "about" => Ok(json!({ "about": "fixture" })),
             "compose" => Ok(json!({
                 "reason": host.context().get("fixture.reason").cloned().unwrap_or(Value::Null),
                 "body": input.get("body").cloned().unwrap_or_else(|| json!("")),
@@ -995,6 +1066,10 @@ impl Extension for ScenarioExtension {
         Ok(View::new()
             .heading(2, format!("Card {id}"))
             .fields([("Id", id)])
+            .tree(vec![TreeItem::new(id).note("card").children(vec![
+                TreeItem::new("front"),
+                TreeItem::new("back").children(vec![TreeItem::new("corner")]),
+            ])])
             .hint(
                 "compose it",
                 Some(NextStep {

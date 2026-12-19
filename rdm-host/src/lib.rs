@@ -109,6 +109,6 @@ pub use registry::{
 };
 pub use schema::{Schema, SchemaError, Violation};
 pub use store_port::HostStore;
-pub use view::{Block, Field, NextStep, NoSpell, Spell, View};
+pub use view::{Block, Field, NextStep, NoSpell, Spell, TreeItem, View};
 pub use workspace::{RepoFacet, RepoLocation, RepoPorts, RepoRole, Workspace};
 pub use workspace_port::{HostChangeSource, HostWorktreeRepo};

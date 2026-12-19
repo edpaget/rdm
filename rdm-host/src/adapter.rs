@@ -29,9 +29,12 @@
 //! - **Required.** A property in `required` is required — except the
 //!   body, which an adapter may read from elsewhere (rdm reads a required
 //!   body from piped stdin) and which the host's validation then requires,
-//!   the `project` hint's property, which the adapter resolves itself, and a
-//!   property whose schema gives a `default`, which stands in for it. An env
-//!   hint names the variable whose value stands in for an absent argument.
+//!   the `project` hint's property, which the adapter resolves itself (one
+//!   the schema does not require is filled in only when its resolution
+//!   finds a project, and otherwise left out for the operation to judge),
+//!   and a property whose schema gives a `default`, which stands in for it.
+//!   An env hint names the variable whose value stands in for an absent
+//!   argument.
 //! - **Spelling.** A `flags` hint respells a property's flag (`long`), names
 //!   its value in help (`value_name`), keeps a list flag's commas in its
 //!   values (`comma_separated: false`), lets one occurrence take several
@@ -43,7 +46,9 @@
 //!   (piped stdin, else an editor, which the adapter's `--no-edit`
 //!   suppresses) or `flag-or-editor` (an editor, which `--no-edit`
 //!   suppresses; stdin is never read). Absent, a required body is `piped`
-//!   and an optional one `flag`.
+//!   and an optional one `flag`. A body that a `requires` pair lets be given
+//!   only together with another parameter is read from elsewhere only when
+//!   that parameter is given.
 //! - **Adapter flags and conflicts.** `adapter_flags` are flags of the
 //!   adapter's own, which set no property ([`AdapterAction`]); `conflicts`
 //!   are pairs of parameters — properties or adapter flags — that may not be
@@ -53,12 +58,18 @@
 //!   makes `a` required unless `b` is given, so `a` must be a property the
 //!   schema does not require. Each side is a property or an adapter flag,
 //!   as a conflict's is. A `requires_one_of` entry `(a, [b, …])` lets `a`
-//!   be given only together with at least one of the others.
+//!   be given only together with at least one of the others. Beside an
+//!   editor body, any of these may name its `no-edit` switch
+//!   ([`NO_EDIT_FLAG`]), as an adapter flag.
 //! - **Place.** The `command` hint's `path` is the command's words:
 //!   `<group> <verb>` when absent, one word for a top-level verb, none for
 //!   an operation that is no command ([`CommandShape::is_command`]); its
 //!   `aliases` name the last word too, `about` is long help and
 //!   `group_about` the parent group's help line.
+//! - **Running.** The `command` hint's `fails_when` names a boolean output
+//!   property: when the output has it `true`, the command prints the output
+//!   and then fails. Its `without_plan_repo` lets the command run with no
+//!   plan repo.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -158,6 +169,11 @@ pub struct CommandShape {
     /// The entries `(a, [b, …])` where `a` may be given only together with
     /// at least one of the others.
     pub requires_one_of: Vec<(Conflicting, Vec<Conflicting>)>,
+    /// The boolean output property whose `true` makes the command fail
+    /// after printing its output.
+    pub fails_when: Option<String>,
+    /// Whether the command runs with or without a plan repo.
+    pub without_plan_repo: bool,
 }
 
 /// One side of a pair of parameters: a conflict
@@ -859,7 +875,9 @@ impl CommandShape {
         let side = |name: &String| {
             if params.iter().any(|param| &param.property == name) {
                 Some(Conflicting::Property(name.clone()))
-            } else if hints.adapter_flags.iter().any(|flag| &flag.flag == name) {
+            } else if hints.adapter_flags.iter().any(|flag| &flag.flag == name)
+                || (body_input.edits() && name == NO_EDIT_FLAG)
+            {
                 Some(Conflicting::AdapterFlag(name.clone()))
             } else {
                 None
@@ -911,6 +929,8 @@ impl CommandShape {
             aliases: command.aliases,
             about: command.about,
             group_about: command.group_about,
+            fails_when: command.fails_when,
+            without_plan_repo: command.without_plan_repo,
             summary: spec.summary.clone(),
             params,
             body_input,

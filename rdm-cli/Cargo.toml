@@ -15,6 +15,9 @@ path = "src/main.rs"
 [dependencies]
 rdm-core = { path = "../rdm-core" }
 rdm-host = { path = "../rdm-host" }
+# The empty store a generated command that runs without a plan repo is
+# called over (`rdm_kernel::MemoryStore`).
+rdm-kernel = { path = "../rdm-kernel" }
 # The status-write sequence `phase update`/`task update` share with the
 # `phase.update`/`task.update` operations (`rdm_extkit::status::prepare_write`).
 rdm-extkit = { path = "../rdm-extkit" }

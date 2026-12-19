@@ -185,7 +185,9 @@ renders it, with whatever it knows about how to satisfy one.
     `hyphen_values` lets a value start with `-` (`--body "- a list"`) — the
     body's own flag included;
   - `conflicts`, pairs that may not be given together, each an input
-    property or an adapter flag;
+    property or an adapter flag — or, beside an `editor` or
+    `flag-or-editor` body, the `no-edit` switch it adds (as may the names
+    in `requires`, `required_unless` and `requires_one_of`);
   - `requires`, pairs `[a, b]` where `a` may be given only together with
     `b`, and `required_unless`, pairs `[a, b]` where `a` must be given
     unless `b` is — each side an input property or an adapter flag, as a
@@ -200,16 +202,19 @@ renders it, with whatever it knows about how to satisfy one.
     flag's value becomes that call-context entry) or `numbered`
     (`{property}`: print only that output property, its lines numbered;
     refused with `--format json`/`table`);
-  - `command`, where the operation sits: `path` (its words — absent,
-    `<group> <verb>`; one word, a top-level verb; none, no command),
-    `aliases` of the last word, `about` (long help) and `group_about` (the
-    parent group's help line).
+  - `command`, where the operation sits and how it runs: `path` (its words
+    — absent, `<group> <verb>`; one word, a top-level verb; none, no
+    command), `aliases` of the last word, `about` (long help),
+    `group_about` (the parent group's help line), `fails_when` (a boolean
+    output property: when the output has it `true`, the command prints the
+    output and then exits 1) and `without_plan_repo` (the command runs with
+    or without a plan repo).
 
   Every property a hint names must be a top-level property of the input
   schema — a `conflicts`, `requires`, `required_unless` or
   `requires_one_of` entry's may instead be one of the operation's adapter
-  flags, and a `numbered` flag's
-  must be one of the output schema
+  flags (or an editor body's `no-edit`), and a `numbered` flag's and
+  `fails_when` must be one of the output schema
   (`invalid-output-hint` otherwise). Every hint but `positional`, `env` and
   `body` arrived in host API `0.1.7`; an extension using one should require
   `^0.1.7`. `rdm` reads them to shape an operation as a command: see
@@ -249,6 +254,9 @@ of `Block`s —
   printed verbatim);
 - `quote { text }`: quoted source text, such as what a review comment
   anchors to (`View::quote`). It arrived in host API `0.1.7`;
+- `tree { items: [{ text, note?, children? }] }`: a hierarchy, such as a
+  project's roadmaps and their phases (`View::tree`, `TreeItem`). It
+  arrived in host API `0.1.7`;
 - `hint { text, next?, label? }`: what to do next, `next` naming an
   operation and its input (`{ op, input }`) rather than a command line,
   since only the adapter knows which command runs an operation and how to
@@ -279,6 +287,7 @@ one blank line apart and every line ends with a line feed:
 | list | one item per line | `- item` lines |
 | text, body | as given | as given |
 | quote | each line as `  > line` (`  >` when empty) | each line as `> line` (`>` when empty) |
+| tree | one line per item, `├── ` (`└── ` for the last) before it, its children under `│   ` (`    ` below the last), a note as ` [note]` | nested `- **text**` lines, two spaces a level, a note as `` `note` `` after the text |
 | hint | `<label>: <command>` (`Next` when unlabelled), else `Hint: <text>` | ``> **<label>:** `<command>` ``, else `> **Hint:** <text>` |
 
 A table with no rows prints its `empty` text, or nothing. The `spell`
@@ -1279,13 +1288,18 @@ callable through `rdm op call`.
   and `flag` reads it from nowhere else — stdin is never read. With no
   `body_input`, a required body is `piped` and an optional one `flag`. The
   command line never requires a body, and the host's validation does once
-  it is resolved. A body that is also positional, and a property spelled
+  it is resolved. A body a `requires` pair lets be given only together with
+  another parameter is read from stdin or an editor only when that
+  parameter is given; without it, neither is touched. A body that is also
+  positional, and a property spelled
   `--no-edit` beside an `editor` or `flag-or-editor` body, make the
   operation no command.
 - **Project.** The `project` hint's property is an optional `--<flag>`;
   when it is not given, rdm resolves it as every command resolves
   `--project`: `RDM_PROJECT`, else the repo's `default_project`, else the
-  command fails naming them.
+  command fails naming them. When the input schema does not require the
+  property, a project that does not resolve is left out instead, for the
+  operation to judge.
 - **Required.** A property in `required` is a required argument, which its
   env variable may supply; the body and the project are the exceptions
   above, and a property whose schema gives a `default` is not required —
@@ -1340,7 +1354,17 @@ extensions and without an `rdm.toml`; it runs as one top-level call with
 the review author as actor, prints the staged notice for a mutating
 operation, and warns of each `post-write` failure, as `rdm op call` does.
 After a read-only operation it prints the uncommitted-changes hint every
-read command prints.
+read command prints. A command whose `command` hint sets
+`without_plan_repo` is the exception to the `rdm.toml` refusal (a repo too
+new is still refused): at a root with no `rdm.toml` its operation is called
+over an empty store with no workspace attached, and no uncommitted hint is
+printed.
+
+**Exit status.** A command exits 0 when its operation succeeds, 1 when
+rdm or the operation refuses it, and 2 for a command-line error. A command
+whose `command` hint names a `fails_when` output property prints its
+output in the requested format as usual and then exits 1 when the output
+has that property `true`.
 
 **Output.** `--format json` prints the operation's output, as `rdm op call`
 does, in the same `{"output", "warnings"}` envelope when the operation

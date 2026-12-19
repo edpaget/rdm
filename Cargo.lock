@@ -2233,6 +2233,7 @@ dependencies = [
  "rdm-extkit",
  "rdm-git",
  "rdm-host",
+ "rdm-kernel",
  "rdm-server",
  "rdm-store-fs",
  "rdm-store-git",

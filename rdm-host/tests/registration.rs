@@ -5,8 +5,8 @@
 mod support;
 
 use rdm_host::{
-    AdapterFlag, AdapterHints, BodyInput, Error, EventDetail, EventName, ExtensionHost, FlagHint,
-    Manifest, ManifestError, OperationSpec, Ports, RefusalReason,
+    AdapterFlag, AdapterHints, BodyInput, CommandHint, Error, EventDetail, EventName,
+    ExtensionHost, FlagHint, Manifest, ManifestError, OperationSpec, Ports, RefusalReason,
 };
 use rdm_kernel::Store;
 use rdm_kernel::kind::{KindHooks, KindSpec, Layout, Roles};
@@ -395,6 +395,90 @@ fn every_interface_hint_must_name_what_it_hints() {
         }
     );
     assert!(err.to_string().contains("output schema"), "{err}");
+
+    // A command's `fails_when` names an output property.
+    assert_eq!(
+        spec(AdapterHints::default().command(CommandHint::default().fails_when("body"))).check(),
+        Ok(())
+    );
+    assert_eq!(
+        spec(AdapterHints::default().command(CommandHint::default().fails_when("broken"))).check(),
+        Err(ManifestError::InvalidOutputHint {
+            op: "gamma.run".to_string(),
+            property: "broken".to_string()
+        })
+    );
+}
+
+#[test]
+fn an_editor_bodys_no_edit_may_be_named_in_a_relation() {
+    let spec = |body: BodyInput, hints: AdapterHints| Manifest {
+        name: "gamma".to_string(),
+        version: rdm_host::semver::Version::new(1, 0, 0),
+        api: rdm_host::semver::VersionReq::parse("^0.1").unwrap(),
+        requires: Default::default(),
+        operations: vec![OperationSpec {
+            name: "gamma.fold".to_string(),
+            summary: "fold".to_string(),
+            input: json!({
+                "type": "object",
+                "properties": { "into": { "type": "string" }, "body": { "type": "string" } }
+            }),
+            output: json!({}),
+            mutates: false,
+            hints: hints.body("body", body),
+            renders: Vec::new(),
+            view: false,
+        }],
+        subscriptions: Vec::new(),
+    };
+    for body in [BodyInput::Editor, BodyInput::FlagOrEditor] {
+        for hints in [
+            AdapterHints::default().requires("no-edit", "into"),
+            AdapterHints::default().conflict("into", "no-edit"),
+            AdapterHints::default().required_unless("into", "no-edit"),
+            AdapterHints::default().requires_one_of("into", &["no-edit"]),
+        ] {
+            assert_eq!(spec(body, hints).check(), Ok(()), "{body:?}");
+        }
+    }
+    // Beside a body no editor reads, there is no `--no-edit` to name.
+    for body in [BodyInput::Flag, BodyInput::Piped] {
+        assert_eq!(
+            spec(body, AdapterHints::default().requires("no-edit", "into")).check(),
+            Err(ManifestError::InvalidHint {
+                op: "gamma.fold".to_string(),
+                property: "no-edit".to_string()
+            }),
+            "{body:?}"
+        );
+    }
+}
+
+#[test]
+fn a_command_hints_failure_status_and_plan_repo_freedom_round_trip() {
+    let hint = CommandHint::default()
+        .fails_when("broken")
+        .without_plan_repo();
+    let encoded = serde_json::to_value(&hint).unwrap();
+    assert_eq!(
+        encoded,
+        json!({ "fails_when": "broken", "without_plan_repo": true })
+    );
+    assert_eq!(
+        serde_json::from_value::<CommandHint>(encoded).unwrap(),
+        hint
+    );
+    // Absent, neither is encoded, and an older hint decodes to neither.
+    assert_eq!(
+        serde_json::to_value(CommandHint::default()).unwrap(),
+        json!({})
+    );
+    let decoded: CommandHint = serde_json::from_value(json!({ "about": "a" })).unwrap();
+    assert_eq!(
+        (decoded.fails_when, decoded.without_plan_repo),
+        (None, false)
+    );
 }
 
 #[test]

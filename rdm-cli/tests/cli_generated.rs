@@ -356,14 +356,19 @@ fn an_operation_that_describes_its_output_is_rendered_through_its_view() {
     let fx = Fixture::new();
     trust(&fx, "acme", Scenario::new("acme"));
 
-    // The view, its next step spelled as the generated command that runs it.
+    // The view, its tree drawn and its next step spelled as the generated
+    // command that runs it.
     assert_eq!(
         stdout(&fx, &["acme", "card", "c1"]),
-        "## Card c1\n\nId: c1\n\nNext: rdm acme compose c1 --project p\n"
+        "## Card c1\n\nId: c1\n\n\
+         └── c1 [card]\n    ├── front\n    └── back\n        └── corner\n\n\
+         Next: rdm acme compose c1 --project p\n"
     );
     assert_eq!(
         stdout(&fx, &["acme", "card", "c1", "--format", "markdown"]),
-        "## Card c1\n\n- **Id:** c1\n\n> **Next:** `rdm acme compose c1 --project p`\n"
+        "## Card c1\n\n- **Id:** c1\n\n\
+         - **c1** `card`\n  - **front**\n  - **back**\n    - **corner**\n\n\
+         > **Next:** `rdm acme compose c1 --project p`\n"
     );
     // JSON is the output, and a table the generic one: neither is a view.
     assert_eq!(
@@ -393,6 +398,150 @@ fn an_operation_that_describes_its_output_is_rendered_through_its_view() {
         stderr.contains("warning: extension `acme` could not describe `acme.card`'s output"),
         "{stderr}"
     );
+}
+
+#[test]
+fn a_command_fails_once_its_output_is_printed_when_the_output_says_so() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    for format in ["human", "json", "table", "markdown"] {
+        let out = output(&fx, &["acme", "verdict", "--bad", "--format", format]);
+        assert_eq!(out.status.code(), Some(1), "{format}: {out:?}");
+        let printed = String::from_utf8(out.stdout).unwrap();
+        assert!(printed.contains("true"), "{format}: {printed}");
+        if format == "json" {
+            let printed: Value = serde_json::from_str(&printed).unwrap();
+            assert_eq!(printed, json!({ "bad": true }));
+        }
+        assert!(
+            !String::from_utf8(out.stderr).unwrap().contains("error"),
+            "{format}: the failure is the status alone"
+        );
+
+        let out = output(&fx, &["acme", "verdict", "--format", format]);
+        assert_eq!(out.status.code(), Some(0), "{format}: {out:?}");
+        assert!(
+            String::from_utf8(out.stdout).unwrap().contains("false"),
+            "{format}"
+        );
+    }
+}
+
+#[test]
+fn a_command_that_runs_without_a_plan_repo_needs_none() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    // A root that is not even a git repository.
+    let bare = tempfile::TempDir::new().unwrap();
+    let out = fx
+        .rdm_at(bare.path())
+        .args(["acme", "about", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(printed, json!({ "about": "fixture" }));
+    // Every other command still needs one.
+    let out = fx
+        .rdm_at(bare.path())
+        .args(["acme", "echo", "--text", "hi"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("no plan repo found"), "{stderr}");
+
+    // In a plan repo it runs as any command does; in one too new for this
+    // rdm it is refused.
+    assert_eq!(
+        fx.run_json(&["acme", "about", "--format", "json"]),
+        json!({ "about": "fixture" })
+    );
+    set_min_rdm_version(fx.root.path(), "999.0.0");
+    fx.rdm()
+        .args(["acme", "about"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("999.0.0"));
+}
+
+#[test]
+fn an_optional_project_is_filled_in_only_when_one_resolves() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    // No `--project`, no `RDM_PROJECT` and no `default_project`: left out.
+    assert_eq!(
+        fx.run_json(&["acme", "pick", "--format", "json"]),
+        json!({})
+    );
+    assert_eq!(
+        fx.run_json(&["acme", "pick", "--project", "q", "--format", "json"]),
+        json!({ "project": "q" })
+    );
+    let out = fx
+        .rdm()
+        .env("RDM_PROJECT", "r")
+        .args(["acme", "pick", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(printed, json!({ "project": "r" }));
+}
+
+#[test]
+fn a_body_that_requires_another_argument_is_read_only_with_it() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    // Without `--into`, piped stdin is never read as the body.
+    let out = piped(&fx, &["acme", "fold", "--format", "json"], "piped\n");
+    assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), json!({}));
+    // With it, the body is read from stdin, and `--body` wins over stdin.
+    let out = piped(
+        &fx,
+        &["acme", "fold", "--into", "i", "--format", "json"],
+        "piped\n",
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({ "into": "i", "body": "piped" })
+    );
+    let out = piped(
+        &fx,
+        &[
+            "acme", "fold", "--into", "i", "--body", "given", "--format", "json",
+        ],
+        "piped\n",
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        json!({ "into": "i", "body": "given" })
+    );
+    // `--body` and `--no-edit` are refused without `--into`.
+    for args in [
+        &["acme", "fold", "--no-edit"][..],
+        &["acme", "fold", "--body", "b"][..],
+    ] {
+        let out = output(&fx, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(
+            String::from_utf8(out.stderr).unwrap().contains("--into"),
+            "{args:?}"
+        );
+    }
+    fx.run_json(&[
+        "acme",
+        "fold",
+        "--into",
+        "i",
+        "--no-edit",
+        "--format",
+        "json",
+    ]);
 }
 
 /// `rdm <args>` with `stdin` piped, asserting success: its stdout.

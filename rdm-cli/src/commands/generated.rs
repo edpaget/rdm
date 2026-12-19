@@ -5,13 +5,14 @@
 //! requested format.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
 use rdm_core::config::GlobalConfig;
-use rdm_host::adapter::{CommandShape, Generic, NO_EDIT_FLAG, ParamSource, Raw};
+use rdm_host::adapter::{CommandShape, Conflicting, Generic, NO_EDIT_FLAG, ParamSource, Raw};
 use rdm_host::{
-    AdapterAction, Block, BodyInput, ExtensionHost, RenderFormat, Spell, View, Warning,
+    AdapterAction, Block, BodyInput, ExtensionHost, Ports, RenderFormat, Spell, View, Warning,
 };
 use serde_json::Value;
 
@@ -37,11 +38,18 @@ pub(crate) struct Invocation {
 ///
 /// Before the call it fills in what the adapter resolves: the project, when
 /// the operation hints one and it was not given (`RDM_PROJECT`, else the
-/// repo's `default_project`), the body as the operation's body input says,
-/// and each context flag's call-context entry. A numbered flag prints only
+/// repo's `default_project`; one the input schema does not require only
+/// when that finds one), the body as the operation's body input says, and
+/// each context flag's call-context entry. A numbered flag prints only
 /// the output property it names, numbered, and is refused with an explicit
 /// `--format json` or `table`. After a read-only operation the uncommitted
 /// hint is printed, as every read command prints it.
+///
+/// A command whose `command` hint says it runs without a plan repo is not
+/// refused for a root with no `rdm.toml`: it is called over an empty store,
+/// with no workspace, and prints no uncommitted hint. One whose hint names a
+/// `fails_when` output property exits with status 1, once everything is
+/// printed, when its output has that property `true`.
 pub(crate) fn run(
     host: &mut ExtensionHost<'_>,
     op: &GeneratedOp,
@@ -60,7 +68,11 @@ pub(crate) fn run(
     // extensions, so no trusted executable starts otherwise.
     let checking = (!op.first_party).then_some(&*host);
     let repo = crate::paths::open_repo(root, format, global, checking)?;
-    repo.require_plan_repo()?;
+    let in_repo = match repo.require_plan_repo() {
+        Ok(()) => true,
+        Err(_) if op.shape.without_plan_repo => false,
+        Err(err) => return Err(err),
+    };
 
     let numbered = op
         .shape
@@ -78,14 +90,19 @@ pub(crate) fn run(
     if let Some(project) = &op.shape.project
         && !raw.contains_key(project)
     {
-        let resolved = crate::paths::resolve_project(None, &repo.config)?;
-        raw.insert(project.clone(), Raw::Values(vec![resolved]));
+        // A project the operation requires must resolve; an optional one is
+        // filled in only when it does, and otherwise left to the operation.
+        let resolved = crate::paths::resolve_project(None, &repo.config);
+        let resolved = if requires(&op.spec.input, project) {
+            Some(resolved?)
+        } else {
+            resolved.ok()
+        };
+        if let Some(resolved) = resolved {
+            raw.insert(project.clone(), Raw::Values(vec![resolved]));
+        }
     }
-    resolve_body(
-        &op.shape,
-        &mut raw,
-        adapter_flags.contains_key(NO_EDIT_FLAG),
-    )?;
+    resolve_body(&op.shape, &mut raw, &adapter_flags)?;
     let input = checked_input(host, &op.shape, &raw)?;
 
     let mut context = super::op::call_context(&[])?;
@@ -98,7 +115,12 @@ pub(crate) fn run(
                 .map_err(|err| anyhow!("--{}: {err}", flag.flag))?;
         }
     }
-    let outcome = super::op::invoke(host, &repo.root, &op.spec.name, input, &context)?;
+    let outcome = if in_repo {
+        super::op::invoke(host, &repo.root, &op.spec.name, input, &context)?
+    } else {
+        let mut store = rdm_kernel::MemoryStore::new();
+        super::op::invoke_on(host, Ports::new(&mut store, &context), &op.spec.name, input)?
+    };
     if let Some((_, property)) = numbered {
         super::op::print_warnings(&outcome.warnings);
         let body = outcome.output.get(property).and_then(Value::as_str);
@@ -116,24 +138,43 @@ pub(crate) fn run(
             spell,
         )?;
     }
-    if !op.spec.mutates {
+    if !op.spec.mutates && in_repo {
         super::maybe_print_uncommitted_hint(&super::make_store(&repo.root)?);
     }
-    super::op::report(&outcome, op.spec.mutates);
+    super::op::report(&outcome, op.spec.mutates && in_repo);
+    if let Some(property) = &op.shape.fails_when
+        && outcome.output.get(property) == Some(&Value::Bool(true))
+    {
+        std::io::stdout()
+            .flush()
+            .context("failed to flush the output")?;
+        std::process::exit(1);
+    }
     Ok(())
+}
+
+/// Whether input schema `input` requires property `property`.
+fn requires(input: &Value, property: &str) -> bool {
+    input
+        .get("required")
+        .and_then(Value::as_array)
+        .is_some_and(|required| required.iter().any(|name| name == property))
 }
 
 /// Fills in a body that `--body` did not give, as the operation's body input
 /// says: from piped stdin (`piped`), or from piped stdin and else an editor
-/// unless `no_edit` (`editor`) — the create family's rule: `--body` is
-/// authoritative and trailing newlines are trimmed — or from an editor at a
-/// terminal unless `no_edit`, never reading stdin (`flag-or-editor`). A
-/// `flag` body is `--body` only, so stdin is never read.
+/// unless `--no-edit` was given (`editor`) — the create family's rule:
+/// `--body` is authoritative and trailing newlines are trimmed — or from an
+/// editor at a terminal unless `--no-edit`, never reading stdin
+/// (`flag-or-editor`). A `flag` body is `--body` only, so stdin is never
+/// read; nor is it, and no editor opens, for a body a `requires` pair lets be
+/// given only with another parameter that was not given.
 fn resolve_body(
     shape: &CommandShape,
     raw: &mut BTreeMap<String, Raw>,
-    no_edit: bool,
+    adapter_flags: &BTreeMap<String, Option<String>>,
 ) -> Result<()> {
+    let no_edit = adapter_flags.contains_key(NO_EDIT_FLAG);
     let (no_edit, reads_stdin) = match shape.body_input {
         BodyInput::Flag => return Ok(()),
         BodyInput::Piped => (true, true),
@@ -147,6 +188,16 @@ fn resolve_body(
     else {
         return Ok(());
     };
+    let given = |side: &Conflicting| match side {
+        Conflicting::Property(property) => raw.contains_key(property),
+        Conflicting::AdapterFlag(flag) => adapter_flags.contains_key(flag),
+    };
+    let partnerless = shape.requires.iter().any(|[a, b]| {
+        matches!(a, Conflicting::Property(property) if *property == body.property) && !given(b)
+    });
+    if partnerless {
+        return Ok(());
+    }
     let given = match raw.remove(&body.property) {
         Some(Raw::Values(values)) => values.into_iter().last(),
         _ => None,

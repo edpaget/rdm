@@ -1350,6 +1350,41 @@ mod tests {
         assert!(help.contains("stdin is never read"), "{help}");
     }
 
+    #[test]
+    fn an_editor_bodys_no_edit_may_require_another_argument() {
+        use clap::error::ErrorKind;
+        let host = host_of(vec![Box::new(ScenarioExtension::new(Scenario::new(
+            "acme",
+        )))]);
+        let derived = Cli::command();
+        let surface = Surface::new(&host, &derived, &crate::extensions::builtin_names());
+        let augmented = surface.augment(derived);
+        augmented.clone().debug_assert();
+        let parse = |args: &[&str]| {
+            augmented
+                .clone()
+                .try_get_matches_from(["rdm", "acme", "fold"].iter().chain(args))
+        };
+        for alone in [&["--no-edit"][..], &["--body", "b"][..]] {
+            assert_eq!(
+                parse(alone).unwrap_err().kind(),
+                ErrorKind::MissingRequiredArgument,
+                "{alone:?}"
+            );
+        }
+        let matches = parse(&["--into", "i", "--no-edit", "--body", "b"]).unwrap();
+        let (op, verb) = surface.matched(&matches).unwrap();
+        assert_eq!(
+            op.shape.input(&raw_values(&op.shape, verb)).unwrap(),
+            json!({ "into": "i", "body": "b" })
+        );
+        assert_eq!(
+            adapter_values(&op.shape, verb),
+            BTreeMap::from([("no-edit".to_string(), None)])
+        );
+        parse(&[]).unwrap();
+    }
+
     /// The help `command` renders, as text.
     fn help_of(command: &Command) -> String {
         command.clone().render_long_help().to_string()

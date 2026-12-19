@@ -7,6 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow};
 use rdm_core::config::GlobalConfig;
 use rdm_host::{CallContext, CallOutcome, ExtensionHost, Ports, Warning};
+use rdm_kernel::VersionedStore;
 use serde_json::{Value, json};
 
 use crate::{OpCommand, OutputFormat};
@@ -184,12 +185,22 @@ pub(crate) fn invoke(
     // names, when it names one.
     let project = input.get("project").and_then(Value::as_str);
     let workspace = crate::workspace::WorkspaceOwner::discover(&store, root, project);
-    host.call(
+    invoke_on(
+        host,
         Ports::new(&mut store, context).with_workspace(workspace.ports()),
         name,
         input,
     )
-    .map_err(|err| match err {
+}
+
+/// Runs operation `name` on `input` as one top-level call over `ports`.
+pub(crate) fn invoke_on<S: VersionedStore>(
+    host: &mut ExtensionHost<'_>,
+    ports: Ports<'_, S>,
+    name: &str,
+    input: Value,
+) -> Result<CallOutcome> {
+    host.call(ports, name, input).map_err(|err| match err {
         rdm_host::Error::UnknownOperation { .. } => {
             anyhow!("{err} — list them with `rdm op list`")
         }
