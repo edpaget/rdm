@@ -85,16 +85,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: Option<BootstrapSubcommand>,
     },
-    /// View or modify configuration.
-    Config {
-        #[command(subcommand)]
-        command: ConfigCommand,
-    },
-    /// Manage projects.
-    Project {
-        #[command(subcommand)]
-        command: ProjectCommand,
-    },
     /// List and call the operations registered by rdm's extensions
     /// (experimental; the operation surface is not yet stable).
     #[command(hide = true)]
@@ -247,104 +237,6 @@ pub(crate) enum Command {
         #[arg(long)]
         project: Option<String>,
     },
-    /// Resolve or inspect the model-tier sizing policy for dispatch steps.
-    #[cfg(feature = "ext-models")]
-    Model {
-        #[command(subcommand)]
-        command: ModelCommand,
-    },
-}
-
-#[cfg(feature = "ext-models")]
-#[derive(Subcommand)]
-pub(crate) enum ModelCommand {
-    /// Resolve a dispatch step (plus optional tier hint) to a concrete model id
-    /// (text) or a `{step, host, preset, tier, model, effort, provider, agent}` profile
-    /// (`--format json`; the escalating steps add `escalations`; `agent`, the agent
-    /// definition to dispatch through, is claude-host only). An unset review-find-cross
-    /// prints nothing (text) or null model/effort/provider and no agent (JSON).
-    Resolve {
-        /// Dispatch step: plan, implement, review-find, review-verify, review-consolidate, mechanical,
-        /// the escalating plan-revise / implement-rework, or review-find-cross (the
-        /// cross-provider finder; unset unless `[models.cross_find]` or a preset names a model).
-        step: String,
-        /// Caller tier hint (small, medium, large, frontier) overriding the step's configured/default tier.
-        #[arg(long)]
-        tier: Option<String>,
-        /// The item's tier; review-verify only: raises the refuter to at least the
-        /// implementer's tier for that item.
-        #[arg(long)]
-        item_tier: Option<String>,
-        /// Host whose profile table to resolve against: claude (default) or codex.
-        #[arg(long)]
-        host: Option<String>,
-        /// Model preset to resolve with; overrides RDM_MODEL_PRESET and the `[models] preset` key.
-        #[arg(long)]
-        preset: Option<String>,
-        /// Resolve with no preset, ignoring RDM_MODEL_PRESET and the `[models] preset` key.
-        #[arg(long, conflicts_with = "preset")]
-        no_preset: bool,
-        /// Escalating rounds before this one (plan-revise / implement-rework only).
-        #[arg(long, default_value_t = 0)]
-        prior_escalations: u32,
-        /// This round follows a surviving blocking review finding (escalates one rung).
-        #[arg(long)]
-        blocking_finding: bool,
-        /// This round follows a failed verification gate (escalates one rung; with
-        /// --blocking-finding the round still counts once).
-        #[arg(long)]
-        verify_failed: bool,
-    },
-    /// Show the resolved model policy for a host: active preset, selectable presets, tier profiles, review and plan floors, escalation cap, and each step's no-hint profile.
-    Show {
-        /// Host whose profile table to show: claude (default) or codex.
-        #[arg(long)]
-        host: Option<String>,
-        /// Model preset to show; overrides RDM_MODEL_PRESET and the `[models] preset` key.
-        #[arg(long)]
-        preset: Option<String>,
-        /// Show the policy with no preset, ignoring RDM_MODEL_PRESET and the `[models] preset` key.
-        #[arg(long, conflicts_with = "preset")]
-        no_preset: bool,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ProjectCommand {
-    /// Create a new project.
-    Create {
-        /// Project slug (used in directory names).
-        name: String,
-        /// Human-readable title.
-        #[arg(long)]
-        title: Option<String>,
-    },
-    /// Show project details.
-    Show {
-        /// Project slug.
-        name: String,
-    },
-    /// Configure a project's source code repository.
-    ///
-    /// This is the only supported way to set `Project::source` — the
-    /// repository `rdm:src/` links and `change/<ref>` reviews resolve
-    /// against. Editing the plan repo by hand is not a substitute.
-    Update {
-        /// Project slug.
-        name: String,
-        /// Repository locator (a clone URL or a filesystem path).
-        #[arg(long, conflicts_with = "clear_source")]
-        source_repo: Option<String>,
-        /// Branch `rdm:src/` links resolve against when no `@<rev>` is given.
-        /// Requires a configured or simultaneously supplied `--source-repo`.
-        #[arg(long, conflicts_with = "clear_source")]
-        source_branch: Option<String>,
-        /// Remove the configured source repository entirely.
-        #[arg(long, conflicts_with_all = ["source_repo", "source_branch"])]
-        clear_source: bool,
-    },
-    /// List all projects.
-    List,
 }
 
 #[derive(Subcommand)]
@@ -607,55 +499,6 @@ pub(crate) enum WorktreeCommand {
         /// Report what would be pruned without removing anything.
         #[arg(long)]
         dry_run: bool,
-    },
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ConfigCommand {
-    /// Get the resolved value of a config key.
-    Get {
-        /// Config key (e.g. default_project, default_format, remote.default,
-        /// root, server.quick_filters, dispatch.verify).
-        key: String,
-        /// Print only the value, with no `(source: ...)` annotation, and print
-        /// nothing at all when the key is unset. Intended for scripts and
-        /// agents that consume the value verbatim.
-        #[arg(long)]
-        raw: bool,
-        /// Resolve the key for this project, reporting a `[projects.<name>]`
-        /// override when one is set. Only the project-scopable keys
-        /// (dispatch.verify, gates.reviewed, default_branch, max_refutations)
-        /// are accepted. Never taken from RDM_PROJECT or default_project.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Set a config key.
-    Set {
-        /// Config key to set.
-        key: String,
-        /// Value to set. For `server.quick_filters`, use the
-        /// `Label:tag,Label2:tag2` form (e.g. `Bug:bug,Refactor:refactor`);
-        /// an empty string clears all chips. `dispatch.verify` is repo-only
-        /// (rejected with `--global`) and takes one non-empty command string.
-        value: String,
-        /// Write to global config instead of repo config.
-        #[arg(long)]
-        global: bool,
-        /// Write a per-project override to `[projects.<name>]` in the repo
-        /// config instead of the plan-repo-wide value. Only the
-        /// project-scopable keys (dispatch.verify, gates.reviewed,
-        /// default_branch, max_refutations) are accepted. Never taken from
-        /// RDM_PROJECT or default_project.
-        #[arg(long, conflicts_with = "global")]
-        project: Option<String>,
-    },
-    /// List all config keys with their resolved values and sources.
-    List {
-        /// List only the project-scopable keys (dispatch.verify,
-        /// gates.reviewed, default_branch, max_refutations), each resolved
-        /// for this project. Never taken from RDM_PROJECT or default_project.
-        #[arg(long)]
-        project: Option<String>,
     },
 }
 

@@ -327,7 +327,7 @@ fn resolve_invalid_tier_errors_once() {
 #[test]
 fn resolve_both_invalid_reports_step_error_only() {
     // `step` is parsed before `tier`, so when both are invalid the step error
-    // is the one surfaced (documented precedence in commands/model.rs).
+    // is the one surfaced.
     let dir = TempDir::new().unwrap();
     let assert = rdm()
         .arg("--root")

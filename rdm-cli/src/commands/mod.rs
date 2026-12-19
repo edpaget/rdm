@@ -4,19 +4,15 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use is_terminal::IsTerminal;
 
-use crate::{AppStore, OutputFormat};
+use crate::AppStore;
 
 #[cfg(feature = "ext-agent-config")]
 pub mod agent_config;
-pub mod config;
 pub mod ext;
 pub mod generated;
 pub mod info;
 pub mod init;
-#[cfg(feature = "ext-models")]
-pub mod model;
 pub mod op;
-pub mod project;
 pub mod session;
 
 #[cfg(feature = "git")]
@@ -195,45 +191,6 @@ pub fn open_editor() -> Result<Option<String>> {
     } else {
         Ok(Some(body))
     }
-}
-
-pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> {
-    if format != OutputFormat::Human {
-        bail!(
-            "--format {format} is not supported for '{command_name}'; use --format human or omit --format"
-        );
-    }
-    Ok(())
-}
-
-/// Runs a mutating op as a single transaction and prints the staging hint.
-///
-/// Runs `f`, then flushes the store once, as [`rdm_core::ops::mutate`] does,
-/// so the entity write and the single staged flush happen together.
-/// `context` labels any failure. `f` may fail with any error type — a core
-/// error, or an extension's own — and the failure's chain prints as that
-/// error's own.
-///
-/// The trailing `rdm commit` hint is always printed — staging is the only
-/// workflow, and the hint names the caller's *changeset* rather than the
-/// working tree because that is what the eventual `rdm commit` will land:
-/// this is the first place an agent meets the concept, so it must not imply
-/// the whole plan repo is about to be swept up.
-pub fn commit_mutation<T, E>(
-    store: &mut AppStore,
-    context: &str,
-    f: impl FnOnce(&mut AppStore) -> std::result::Result<T, E>,
-) -> Result<T>
-where
-    E: std::error::Error + Send + Sync + 'static,
-{
-    let out = f(store).with_context(|| context.to_string())?;
-    rdm_core::store::Store::commit(store)
-        .map_err(rdm_core::error::Error::from)
-        .with_context(|| context.to_string())?;
-    #[cfg(feature = "git")]
-    eprintln!("  (staged in this session's changeset — run `rdm commit` to persist)");
-    Ok(out)
 }
 
 /// Prints a hint about uncommitted changes.

@@ -91,25 +91,17 @@ fn run() -> Result<()> {
         return commands::ext::run(command, cli.root, &global_config, cli.format);
     }
 
-    // Handle config commands early — some don't need a repo.
-    if let Command::Config { command } = cli.command {
-        paths::ensure_openable(cli.root.clone(), &global_config, None)?;
-        return commands::config::run(command, &cli.root, &global_config);
-    }
-
     let repo = paths::open_repo(cli.root, cli.format, &global_config, None)?;
 
     // Guard: non-init commands require rdm.toml to exist at the resolved root.
-    // Exempt commands (Init, Bootstrap, AgentConfig, Hook, Model, Info) are
-    // allowed to proceed without rdm.toml (as is the generated `rdm
-    // describe`, by its hint).
+    // Exempt commands (Init, Bootstrap, AgentConfig, Hook, Info) are
+    // allowed to proceed without rdm.toml (as are the generated `rdm
+    // describe`, `rdm model` and `rdm config`, by their hints).
     let exempt = match &cli.command {
-        // Info is diagnostic, like Model — it must work pre-`rdm init` so a
-        // plugin resolving its environment can detect "no plan repo here"
-        // rather than being blocked by this guard first.
+        // Info is diagnostic — it must work pre-`rdm init` so a plugin
+        // resolving its environment can detect "no plan repo here" rather
+        // than being blocked by this guard first.
         Command::Init { .. } | Command::Info { .. } => true,
-        #[cfg(feature = "ext-models")]
-        Command::Model { .. } => true,
         #[cfg(feature = "ext-agent-config")]
         Command::AgentConfig { .. } => true,
         #[cfg(feature = "git")]
@@ -138,7 +130,7 @@ fn run() -> Result<()> {
     } = repo;
 
     match cli.command {
-        Command::Config { .. } | Command::Ext { .. } => {
+        Command::Ext { .. } => {
             unreachable!("handled above")
         }
         Command::Init {
@@ -167,11 +159,6 @@ fn run() -> Result<()> {
         } => commands::bootstrap::run_command(
             plan_repo, path, branch, init, token, command, print_root, cli.format,
         )?,
-
-        Command::Project { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::project::run(command, &mut store, format)?;
-        }
 
         Command::Op { command } => commands::op::run(command, &root, &global_config, format)?,
 
@@ -273,15 +260,6 @@ fn run() -> Result<()> {
             cli.format,
             project,
         )?,
-
-        #[cfg(feature = "ext-models")]
-        Command::Model { command } => {
-            // Strict: a rejected `[models]` table — in the repo `rdm.toml` or
-            // the global config — must fail loudly here, not resolve built-in
-            // defaults behind a warning.
-            let model_config = paths::load_model_config_strict(&root)?;
-            commands::model::run(command, &model_config, format)?;
-        }
     }
 
     Ok(())

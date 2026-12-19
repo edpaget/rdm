@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
-use rdm_core::config::{GlobalConfig, KNOWN_KEYS, REPO_ONLY_KEYS, ResolvedValue};
+use anyhow::{Result, bail};
+use rdm_core::config::{GlobalConfig, ResolvedValue};
 use rdm_core::root::GlobalConfigFile;
 
 /// Returns the path to the global config file.
@@ -189,6 +189,7 @@ pub fn resolve_remote_name(
 /// parsed, or validated.
 #[cfg(feature = "ext-models")]
 pub fn load_model_config_strict(root: &Path) -> Result<rdm_ext_models::config::ModelsConfig> {
+    use anyhow::Context;
     use rdm_ext_models::config::{LoadError, load_strict};
     let config_path = root.join("rdm.toml");
     let repo = match std::fs::read_to_string(&config_path) {
@@ -280,42 +281,6 @@ pub fn resolve_config_value(
 pub fn save_global_config(config: &GlobalConfig) -> Result<()> {
     rdm_core::root::write_global_config(config)?;
     Ok(())
-}
-
-/// Sets a field on a global config by key name, with validation.
-///
-/// # Errors
-///
-/// Returns an error if the key is unknown or the value is invalid.
-pub fn set_global_config_field(config: &mut GlobalConfig, key: &str, value: &str) -> Result<()> {
-    match key {
-        "root" => config.root = Some(PathBuf::from(value)),
-        "default_project" => config.default_project = Some(value.to_string()),
-        "default_format" => {
-            config.default_format = Some(value.to_string());
-            config.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
-        }
-        "remote.default" => {
-            config.remote.get_or_insert_with(Default::default).default = Some(value.to_string());
-        }
-        "default_branch" => config.default_branch = Some(value.to_string()),
-        "max_refutations" => {
-            config.max_refutations = Some(rdm_core::config::parse_max_refutations(key, value)?);
-        }
-        "server.quick_filters" | "dispatch.verify" | "gates.reviewed" => {
-            bail!("'{key}' can only be set in repo config — omit --global")
-        }
-        _ => bail!(
-            "unknown config key: {key} — valid keys: {}",
-            KNOWN_KEYS.join(", ")
-        ),
-    }
-    Ok(())
-}
-
-/// Checks if a key is repo-only (cannot be set with `--global`).
-pub fn is_repo_only(key: &str) -> bool {
-    REPO_ONLY_KEYS.contains(&key)
 }
 
 /// Expands `~` and resolves `.`/`..` in a path.
@@ -653,24 +618,6 @@ mod tests {
         let config = load_repo_config(temp.path());
         assert_eq!(config.default_project, Some("my-proj".to_string()));
     }
-    #[test]
-    fn dispatch_verify_is_repo_only() {
-        assert!(is_repo_only("dispatch.verify"));
-        assert!(!rdm_core::config::is_global_only("dispatch.verify"));
-        let mut global = GlobalConfig::default();
-        let err = set_global_config_field(&mut global, "dispatch.verify", "bash scripts/ci.sh")
-            .expect_err("the global config must refuse dispatch.verify");
-        assert!(
-            err.to_string().contains("omit --global"),
-            "the global rejection reuses the repo-only message: {err}"
-        );
-        assert_eq!(
-            rdm_core::config::global_value(&global, "dispatch.verify"),
-            None,
-            "the global config has no dispatch.verify to read"
-        );
-    }
-
     #[test]
     fn resolve_config_value_dispatch_verify_reports_repo_source() {
         let mut repo = rdm_core::config::Config::default();

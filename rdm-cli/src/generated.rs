@@ -1060,7 +1060,7 @@ mod tests {
                     .chain(sub.get_all_aliases().map(str::to_string))
             })
             .collect();
-        assert!(names.iter().any(|name| name == "project"));
+        assert!(names.iter().any(|name| name == "session"));
         assert!(names.iter().any(|name| name == "op"));
         for name in &names {
             let name = name.as_str();
@@ -1234,7 +1234,7 @@ mod tests {
             ),
             spec("zz.help", object(json!({}), &[]), AdapterHints::default()),
             spec(
-                "project.extra",
+                "session.extra",
                 object(json!({}), &[]),
                 AdapterHints::default(),
             ),
@@ -1284,7 +1284,7 @@ mod tests {
         for op in ["help.me", "ext.me", "op.me"] {
             assert!(matches!(skipped[op], SkipReason::ReservedGroup(_)), "{op}");
         }
-        for op in ["project.extra", "init.me"] {
+        for op in ["session.extra", "init.me"] {
             assert!(matches!(skipped[op], SkipReason::DerivedGroup(_)), "{op}");
         }
         assert!(!skipped.contains_key("zz.fine"));
@@ -1294,12 +1294,12 @@ mod tests {
         let message = surface
             .skipped
             .iter()
-            .find(|skipped| skipped.op == "project.extra")
+            .find(|skipped| skipped.op == "session.extra")
             .unwrap()
             .to_string();
-        assert!(message.contains("rdm project"), "{message}");
+        assert!(message.contains("rdm session"), "{message}");
         assert!(
-            message.contains("rdm op call project.extra --input"),
+            message.contains("rdm op call session.extra --input"),
             "{message}"
         );
 
@@ -1717,7 +1717,7 @@ mod tests {
     }
 
     /// A built-in extension `fake`: `fake.init` placed at `rdm init`,
-    /// `config.peek` at `rdm config peek` (a whole derived group's place),
+    /// `session.peek` at `rdm session peek` (a whole derived group's place),
     /// `fake.go` at `rdm fake go`, and `fake.quiet`, which opts out.
     fn fake_builtin() -> Specs {
         let hinted = |name: &str, command: CommandHint| {
@@ -1731,7 +1731,7 @@ mod tests {
             "fake".to_string(),
             vec![
                 hinted("fake.init", CommandHint::default().path(&["init"])),
-                hinted("config.peek", CommandHint::default()),
+                hinted("session.peek", CommandHint::default()),
                 hinted("fake.go", CommandHint::default()),
                 spec(
                     "fake.quiet",
@@ -1751,7 +1751,7 @@ mod tests {
                 vec![
                     spec("fake.more", object(json!({}), &[]), AdapterHints::default()),
                     spec(
-                        "config.more",
+                        "session.more",
                         object(json!({}), &[]),
                         AdapterHints::default(),
                     ),
@@ -1769,7 +1769,10 @@ mod tests {
             commands,
             BTreeMap::from([
                 ("init".to_string(), ("fake.init".to_string(), true)),
-                ("config peek".to_string(), ("config.peek".to_string(), true)),
+                (
+                    "session peek".to_string(),
+                    ("session.peek".to_string(), true),
+                ),
                 ("fake go".to_string(), ("fake.go".to_string(), true)),
                 ("acme ok".to_string(), ("acme.ok".to_string(), false)),
             ])
@@ -1787,7 +1790,7 @@ mod tests {
             SkipReason::FirstPartyGroup(_)
         ));
         assert!(matches!(
-            skipped["config.more"],
+            skipped["session.more"],
             SkipReason::FirstPartyGroup(_)
         ));
 
@@ -1800,7 +1803,7 @@ mod tests {
                 .count()
         };
         assert_eq!(named("init"), 1);
-        assert_eq!(named("config"), 1);
+        assert_eq!(named("session"), 1);
         let init = augmented.find_subcommand("init").unwrap();
         assert_eq!(init.get_about().unwrap().to_string(), "fake.init summary");
         assert_eq!(
@@ -1808,7 +1811,7 @@ mod tests {
             derived.find_subcommand("init").unwrap().get_display_order()
         );
         let peek: Vec<&str> = augmented
-            .find_subcommand("config")
+            .find_subcommand("session")
             .unwrap()
             .get_subcommands()
             .map(Command::get_name)
@@ -1817,7 +1820,7 @@ mod tests {
         // A derived command no first-party one replaces is unchanged.
         for sub in derived
             .get_subcommands()
-            .filter(|sub| !["init", "config"].contains(&sub.get_name()))
+            .filter(|sub| !["init", "session"].contains(&sub.get_name()))
         {
             let same = augmented.find_subcommand(sub.get_name()).unwrap();
             assert_eq!(help_of(same), help_of(sub), "{}", sub.get_name());
@@ -1833,13 +1836,13 @@ mod tests {
         assert!(op.first_party);
         let matches = augmented
             .clone()
-            .try_get_matches_from(["rdm", "project", "list"])
+            .try_get_matches_from(["rdm", "info"])
             .unwrap();
         assert!(surface.matched(&matches).is_none());
         assert!(
             augmented
                 .clone()
-                .try_get_matches_from(["rdm", "config", "get", "x"])
+                .try_get_matches_from(["rdm", "session", "id"])
                 .is_err()
         );
         assert!(!wants_generated(&os(&["init"]), &augmented));
@@ -3711,34 +3714,119 @@ mod tests {
         &["config", "set", "k"],
     ];
 
-    /// What a model, project or config command needs beside `flag` to
-    /// parse at all.
-    #[cfg(all(feature = "ext-models", feature = "ext-projects"))]
-    fn model_config_baseline(verb: &str, _flag: &str) -> Vec<&'static str> {
-        match verb {
-            "resolve" => vec!["plan"],
-            "create" | "show" | "update" => vec!["p"],
-            "get" => vec!["k"],
-            "set" => vec!["k", "v"],
-            _ => Vec::new(),
-        }
-    }
+    /// The interface every `rdm model` command had as a derived command.
+    #[cfg(feature = "ext-models")]
+    const MODEL_INTERFACE: &[(&str, &[&str])] = &[
+        (
+            "resolve",
+            &[
+                "#1 required takes 1",
+                "--blocking-finding",
+                "--host takes 1",
+                "--item-tier takes 1",
+                "--no-preset",
+                "--preset takes 1",
+                "--prior-escalations takes 1 default 0",
+                "--tier takes 1",
+                "--verify-failed",
+                "--no-preset × --preset",
+            ],
+        ),
+        (
+            "show",
+            &[
+                "--host takes 1",
+                "--no-preset",
+                "--preset takes 1",
+                "--no-preset × --preset",
+            ],
+        ),
+    ];
+
+    /// The interface every `rdm project` command had as a derived command.
+    #[cfg(feature = "ext-projects")]
+    const PROJECT_INTERFACE: &[(&str, &[&str])] = &[
+        ("create", &["#1 required takes 1", "--title takes 1"]),
+        ("list", &[]),
+        ("show", &["#1 required takes 1"]),
+        (
+            "update",
+            &[
+                "#1 required takes 1",
+                "--clear-source",
+                "--source-branch takes 1",
+                "--source-repo takes 1",
+                "--clear-source × --source-branch",
+                "--clear-source × --source-repo",
+            ],
+        ),
+    ];
+
+    /// The interface every `rdm config` command had as a derived command.
+    #[cfg(feature = "ext-projects")]
+    const CONFIG_INTERFACE: &[(&str, &[&str])] = &[
+        (
+            "get",
+            &["#1 required takes 1", "--project takes 1", "--raw"],
+        ),
+        ("list", &["--project takes 1"]),
+        (
+            "set",
+            &[
+                "#1 required takes 1",
+                "#2 required takes 1",
+                "--global",
+                "--project takes 1",
+                "--global × --project",
+            ],
+        ),
+    ];
 
     #[cfg(all(feature = "ext-models", feature = "ext-projects"))]
     #[test]
-    fn every_model_project_and_config_command_keeps_its_derived_interface() {
-        let mut derived = Cli::command();
-        derived.build();
-        for group in ["model", "project", "config"] {
-            let generated = generated_group(group);
-            let expected =
-                derived_group_interface(group, model_config_baseline, &derived, &generated);
-            assert_interface(group, &generated, &expected);
+    fn every_model_project_and_config_command_keeps_its_interface() {
+        use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
+        let pinned = |table: &[(&'static str, &'static [&'static str])]| {
+            table
+                .iter()
+                .map(|(verb, facts)| (*verb, facts.to_vec()))
+                .collect::<Vec<_>>()
+        };
+        for (group, table) in [
+            ("model", MODEL_INTERFACE),
+            ("project", PROJECT_INTERFACE),
+            ("config", CONFIG_INTERFACE),
+        ] {
+            assert_interface(group, &generated_group(group), &pinned(table));
+            assert_own_interface(&generated_root(), group, &[] as &[&str]);
         }
+        // What the derived commands made of the probes.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
         assert_eq!(
             probe(&surface.augment(Cli::command()), MODEL_CONFIG_PROBES),
-            probe(&Cli::command(), MODEL_CONFIG_PROBES)
+            [
+                Err(MissingRequiredArgument),
+                Err(ArgumentConflict),
+                given(&[
+                    ("#1", 1),
+                    ("--blocking-finding", 1),
+                    ("--prior-escalations", 1),
+                    ("--tier", 1),
+                    ("--verify-failed", 1),
+                ]),
+                given(&[("--no-preset", 1)]),
+                Err(ArgumentConflict),
+                Err(ArgumentConflict),
+                given(&[("#1", 1), ("--project", 1), ("--raw", 1)]),
+                Err(ArgumentConflict),
+                Err(MissingRequiredArgument),
+            ]
         );
     }
 }
