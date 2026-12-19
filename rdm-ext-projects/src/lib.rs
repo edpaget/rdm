@@ -115,6 +115,10 @@ const PROJECT_ABOUT: &str = "Manage projects";
 /// `rdm config`'s help line.
 const CONFIG_ABOUT: &str = "View or modify configuration";
 
+/// `rdm verify`'s help line, shared with the worktrees extension's
+/// `verify.run`.
+const VERIFY_ABOUT: &str = "Resolve and run the project's configured verification command";
+
 /// The `--project` of the `config` commands: a plain flag, never filled in
 /// from `RDM_PROJECT` or `default_project`.
 const CONFIG_PROJECT: &str = "Resolve the key for this project, reporting a `[projects.<name>]` \
@@ -311,8 +315,17 @@ fn operations() -> Vec<OperationSpec> {
         ),
         OperationSpec {
             name: "verify.resolve".to_string(),
-            summary: "Resolve a project's configured verification command".to_string(),
-            input: object(&["project"], json!({ "project": project() })),
+            summary: "Report the configured verification command, or `unresolved`".to_string(),
+            input: object(
+                &["project"],
+                json!({
+                    "project": described(
+                        project(),
+                        "Project whose command to resolve: `RDM_DISPATCH_VERIFY` first, then \
+                         that project's override, then the plan-repo-wide value"
+                    )
+                }),
+            ),
             output: json!({
                 "type": "object",
                 "required": ["command", "resolved"],
@@ -322,9 +335,17 @@ fn operations() -> Vec<OperationSpec> {
                 }
             }),
             mutates: false,
-            hints: rdm_extkit::hints(&[], None),
+            hints: positional(&[]).project("project").command(
+                CommandHint::default()
+                    .path(&["verify", "resolve"])
+                    .group_about(VERIFY_ABOUT)
+                    .about(
+                        "Always exits 0 — this is a query. Callers key off the `resolved` \
+                         field of `--format json`, never off the process exit code.",
+                    ),
+            ),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
         OperationSpec {
             name: "describe.show".to_string(),
@@ -476,6 +497,7 @@ impl Extension for ProjectsExtension {
             "config.get" => display::view::config_value(output),
             "config.list" => display::view::config_list(output),
             "config.set" => display::view::config_set(output),
+            "verify.resolve" => display::view::verify_resolve(output),
             other => return Err(KIT.unknown_operation(other)),
         };
         built.map_err(|err| {
@@ -648,7 +670,7 @@ mod tests {
         // `describe.show` is `rdm describe`, a top-level verb, and every
         // project and config operation `rdm <group> <verb>`, each with no
         // project hint and printed through its view; `verify.resolve` is
-        // no command yet.
+        // `rdm verify resolve`, its project resolved as every command's.
         let reserved = ["root", "format", "no-index", "help", "body"];
         let commands = [
             ("describe.show", &["describe"][..], true, false),
@@ -677,8 +699,11 @@ mod tests {
             Some(("raw", "value"))
         );
         let (_, verify) = host.operation("verify.resolve").unwrap();
-        assert!(verify.hints.command.is_none());
-        assert!(!verify.view);
+        let shape = rdm_host::adapter::CommandShape::new(verify, &reserved).unwrap();
+        assert_eq!(shape.path, ["verify", "resolve"]);
+        assert_eq!(shape.project.as_deref(), Some("project"));
+        assert!(!shape.without_plan_repo && !shape.local);
+        assert!(verify.view);
     }
 
     /// `config.set` with `global` and a repo-only key is refused as invalid

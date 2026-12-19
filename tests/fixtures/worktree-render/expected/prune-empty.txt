@@ -8,6 +8,7 @@ status: 0
 --- stdout
 {
   "branch_kept": 0,
+  "dry_run": false,
   "failed": 0,
   "removed": 0,
   "results": [],

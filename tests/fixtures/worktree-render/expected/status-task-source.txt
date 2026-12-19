@@ -41,5 +41,8 @@ review_branch: task/fix-it
 ---
 
 Fix the bug in the lexer.
+
 verify: passed (cat <plan>/projects/test/tasks/fix-it.md)
 --- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

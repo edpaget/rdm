@@ -7,7 +7,7 @@
 //! pin a review of an item binds ([`source`]), the worktree side of a
 //! `phase update`/`task update` status write ([`status`]), how it reaches
 //! plan items ([`items`]), the `rdm worktree` compositions over `rdm-git`
-//! ([`commands`]) with their JSON ([`json`]) and human output
+//! ([`commands`]) with their JSON ([`json`]) and views
 //! ([`display`]), and `rdm verify run` ([`verify`]), plus its refusals
 //! ([`Error`]).
 //!
@@ -20,14 +20,13 @@
 //! git mechanics (`ItemRef`, adding, listing and removing worktrees,
 //! `GitWorktreeRepo`) are `rdm-git`'s.
 //!
-//! The crate is reached two ways:
-//!
-//! - **Host operations** ([`WorktreesExtension`]): `review.source` and
-//!   `worktree.status`. The `phase.update` and `task.update` operations
-//!   reach the worktree side of their write through `worktree.status`.
-//! - **Direct calls** by `rdm phase update`, `rdm task update`,
-//!   `rdm worktree …` and `rdm verify run`, which do not run through the
-//!   host for it (they read plan items through it).
+//! The crate is reached through its host operations
+//! ([`WorktreesExtension`]): `review.source` and `worktree.status`, which
+//! the `phase.update` and `task.update` operations call for the worktree
+//! side of their write, and the local operations `worktree.add`,
+//! `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`
+//! and `verify.run`, which the generated `rdm worktree …` and `rdm verify
+//! run` commands run.
 //!
 //! It reads plan items only through the host's item operations
 //! (the shared `rdm_extkit::items::PlanItems`, re-exported as
@@ -35,9 +34,9 @@
 //! and `roadmap.get`, and a roadmap's progress through `roadmap.show` —
 //! never the store.
 //! It depends on `rdm-host`, `rdm-core`, the shared `rdm-extkit`, and on
-//! `rdm-git` for the code-repository compositions behind the CLI's
-//! `rdm worktree` and `rdm verify run` (an operation reads git only through
-//! the host's workspace ports) — and on no other extension crate. The
+//! `rdm-git` for the code-repository compositions behind its local
+//! operations (its other operations read git only through the host's
+//! workspace ports) — and on no other extension crate. The
 //! `rdm` binary compiles it in behind its default `ext-worktrees` cargo
 //! feature.
 

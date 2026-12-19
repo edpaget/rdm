@@ -7,16 +7,16 @@ $ (in {wt:roadmap-beta}) rdm worktree current --project test --format json
 status: 0
 --- stdout
 {
-  "item": "beta",
   "branch": "roadmap/beta",
-  "path": "<source>/repo__worktrees/roadmap-beta",
+  "done_phases": 1,
+  "item": "beta",
   "kind": "roadmap",
-  "roadmap": "beta",
+  "path": "<source>/repo__worktrees/roadmap-beta",
+  "progress": "complete",
+  "rdm_managed": true,
   "ref": "beta",
   "review_ref": "roadmap/beta",
-  "rdm_managed": true,
-  "total_phases": 1,
-  "done_phases": 1,
-  "progress": "complete"
+  "roadmap": "beta",
+  "total_phases": 1
 }
 --- stderr

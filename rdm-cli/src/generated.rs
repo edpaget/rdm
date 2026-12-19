@@ -1929,7 +1929,8 @@ mod tests {
         feature = "ext-search",
         feature = "ext-runs",
         feature = "ext-models",
-        feature = "ext-projects"
+        feature = "ext-projects",
+        feature = "ext-worktrees"
     ))]
     fn arg_fact(arg: &Arg) -> String {
         let mut fact = arg
@@ -1984,7 +1985,8 @@ mod tests {
         feature = "ext-search",
         feature = "ext-runs",
         feature = "ext-models",
-        feature = "ext-projects"
+        feature = "ext-projects",
+        feature = "ext-worktrees"
     ))]
     fn interface_of(verb: &Command) -> Vec<String> {
         let own = |arg: &&Arg| !arg.is_global_set() && arg.get_long() != Some("help");
@@ -2100,7 +2102,8 @@ mod tests {
         feature = "ext-search",
         feature = "ext-runs",
         feature = "ext-models",
-        feature = "ext-projects"
+        feature = "ext-projects",
+        feature = "ext-worktrees"
     ))]
     fn generated_group(group: &str) -> Command {
         let (_, surface) = first_party();
@@ -2120,7 +2123,8 @@ mod tests {
         feature = "ext-search",
         feature = "ext-runs",
         feature = "ext-models",
-        feature = "ext-projects"
+        feature = "ext-projects",
+        feature = "ext-worktrees"
     ))]
     fn assert_interface<V: AsRef<str>, F: AsRef<str>>(
         name: &str,
@@ -2184,7 +2188,8 @@ mod tests {
         feature = "ext-roadmaps",
         feature = "ext-runs",
         feature = "ext-models",
-        feature = "ext-projects"
+        feature = "ext-projects",
+        feature = "ext-worktrees"
     ))]
     fn generated_root() -> Command {
         let (_, surface) = first_party();
@@ -2202,7 +2207,12 @@ mod tests {
     // Only a live check against a derived command calls it, and between a
     // family's generation and its pinning none may be in place.
     #[allow(dead_code)]
-    #[cfg(any(feature = "ext-runs", feature = "ext-models", feature = "ext-projects"))]
+    #[cfg(any(
+        feature = "ext-runs",
+        feature = "ext-models",
+        feature = "ext-projects",
+        feature = "ext-worktrees"
+    ))]
     fn derived_interface(
         group: Option<&str>,
         baseline: fn(&str, &str) -> Vec<&'static str>,
@@ -2252,7 +2262,12 @@ mod tests {
     /// generated `group`'s: see [`derived_interface`].
     // As `derived_interface`: unused while no live check is in place.
     #[allow(dead_code)]
-    #[cfg(any(feature = "ext-runs", feature = "ext-models", feature = "ext-projects"))]
+    #[cfg(any(
+        feature = "ext-runs",
+        feature = "ext-models",
+        feature = "ext-projects",
+        feature = "ext-worktrees"
+    ))]
     fn derived_group_interface(
         name: &str,
         baseline: fn(&str, &str) -> Vec<&'static str>,
@@ -2287,7 +2302,8 @@ mod tests {
         feature = "ext-search",
         feature = "ext-runs",
         feature = "ext-models",
-        feature = "ext-projects"
+        feature = "ext-projects",
+        feature = "ext-worktrees"
     ))]
     type Probed = Result<Vec<(String, usize)>, clap::error::ErrorKind>;
 
@@ -2299,7 +2315,8 @@ mod tests {
         feature = "ext-search",
         feature = "ext-runs",
         feature = "ext-models",
-        feature = "ext-projects"
+        feature = "ext-projects",
+        feature = "ext-worktrees"
     ))]
     fn probe(root: &Command, argvs: &[&[&str]]) -> Vec<Probed> {
         let mut built = root.clone();
@@ -3827,6 +3844,91 @@ mod tests {
                 Err(ArgumentConflict),
                 Err(MissingRequiredArgument),
             ]
+        );
+    }
+
+    #[cfg(all(feature = "ext-worktrees", feature = "ext-projects"))]
+    #[test]
+    fn every_worktree_and_verify_command_is_generated() {
+        let (_, surface) = first_party();
+        let root = generated_root();
+        for (group, verbs) in [
+            (
+                "worktree",
+                &[
+                    ("add", "worktrees"),
+                    ("current", "worktrees"),
+                    ("list", "worktrees"),
+                    ("prune", "worktrees"),
+                    ("remove", "worktrees"),
+                ][..],
+            ),
+            ("verify", &[("resolve", "projects"), ("run", "worktrees")]),
+        ] {
+            let mut listed: Vec<&str> = root
+                .find_subcommand(group)
+                .unwrap()
+                .get_subcommands()
+                .map(Command::get_name)
+                .filter(|verb| *verb != "help")
+                .collect();
+            listed.sort_unstable();
+            let expected: Vec<&str> = verbs.iter().map(|(verb, _)| *verb).collect();
+            assert_eq!(listed, expected, "rdm {group}");
+            for (verb, extension) in verbs {
+                let command = format!("{group} {verb}");
+                assert!(
+                    surface.commands().any(|(op, words)| words == command
+                        && op.first_party
+                        && op.extension == *extension),
+                    "rdm {command}"
+                );
+            }
+        }
+    }
+
+    /// What `interface_of` cannot see of the worktree and verify commands:
+    /// a missing positional, an unknown flag, the switches together.
+    #[cfg(all(feature = "ext-worktrees", feature = "ext-projects"))]
+    const WORKTREE_PROBES: &[&[&str]] = &[
+        &["worktree", "add"],
+        &["worktree", "list", "--project", "p"],
+        &["worktree", "remove", "t", "--delete-branch", "--force"],
+        &[
+            "worktree",
+            "prune",
+            "--dry-run",
+            "--force",
+            "--delete-branch",
+        ],
+        &["verify", "run", "--item", "x"],
+        &["verify", "resolve", "--project", "p"],
+    ];
+
+    /// What a worktree or verify command needs beside `flag` to parse at
+    /// all.
+    #[cfg(all(feature = "ext-worktrees", feature = "ext-projects"))]
+    fn worktree_baseline(verb: &str, _flag: &str) -> Vec<&'static str> {
+        match verb {
+            "add" | "remove" => vec!["x"],
+            _ => Vec::new(),
+        }
+    }
+
+    #[cfg(all(feature = "ext-worktrees", feature = "ext-projects"))]
+    #[test]
+    fn every_worktree_and_verify_command_keeps_its_derived_interface() {
+        let mut derived = Cli::command();
+        derived.build();
+        for group in ["worktree", "verify"] {
+            let generated = generated_group(group);
+            let expected = derived_group_interface(group, worktree_baseline, &derived, &generated);
+            assert_interface(group, &generated, &expected);
+        }
+        let (_, surface) = first_party();
+        assert_eq!(
+            probe(&surface.augment(Cli::command()), WORKTREE_PROBES),
+            probe(&Cli::command(), WORKTREE_PROBES)
         );
     }
 }

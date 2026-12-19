@@ -41,5 +41,8 @@ started_head: cbddfb78649a036900c7fc08edf8f63af0fb43dd
 ---
 
 Fix the bug in the lexer.
+
 verify: passed (cat <plan>/projects/test/tasks/fix-it.md)
 --- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

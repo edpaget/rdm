@@ -22,61 +22,61 @@ $ (in {wt:roadmap-alpha}) rdm worktree current --project test --format json
 status: 0
 --- stdout
 {
-  "item": "alpha",
   "branch": "roadmap/alpha",
-  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "done_phases": 1,
+  "item": "alpha",
   "kind": "roadmap",
-  "roadmap": "alpha",
+  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "progress": "1/2 done",
+  "rdm_managed": true,
   "ref": "alpha",
   "review_ref": "roadmap/alpha",
-  "rdm_managed": true,
-  "total_phases": 2,
-  "done_phases": 1,
-  "progress": "1/2 done"
+  "roadmap": "alpha",
+  "total_phases": 2
 }
 --- stderr
 $ (in {wt:roadmap-alpha}) rdm worktree current --format json
 status: 0
 --- stdout
 {
-  "item": "alpha",
   "branch": "roadmap/alpha",
-  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "item": "alpha",
   "kind": "roadmap",
-  "roadmap": "alpha",
+  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "rdm_managed": true,
   "ref": "alpha",
   "review_ref": "roadmap/alpha",
-  "rdm_managed": true
+  "roadmap": "alpha"
 }
 --- stderr
 $ (in {wt:phase-alpha-phase-1-one}) rdm worktree current --project test --format json
 status: 0
 --- stdout
 {
-  "item": "alpha/phase-1-one",
   "branch": "phase/alpha/phase-1-one",
-  "path": "<source>/repo__worktrees/phase-alpha-phase-1-one",
+  "item": "alpha/phase-1-one",
   "kind": "phase",
-  "roadmap": "alpha",
-  "stem": "phase-1-one",
+  "path": "<source>/repo__worktrees/phase-alpha-phase-1-one",
+  "rdm_managed": true,
   "ref": "alpha/phase-1-one",
   "review_ref": "phase/alpha/phase-1-one",
-  "rdm_managed": true,
-  "status": "in-progress"
+  "roadmap": "alpha",
+  "status": "in-progress",
+  "stem": "phase-1-one"
 }
 --- stderr
 $ (in {wt:task-fix-it}) rdm worktree current --project test --format json
 status: 0
 --- stdout
 {
-  "item": "task/fix-it",
   "branch": "task/fix-it",
-  "path": "<source>/repo__worktrees/task-fix-it",
+  "item": "task/fix-it",
   "kind": "task",
-  "slug": "fix-it",
+  "path": "<source>/repo__worktrees/task-fix-it",
+  "rdm_managed": true,
   "ref": "task/fix-it",
   "review_ref": "task/fix-it",
-  "rdm_managed": true,
+  "slug": "fix-it",
   "status": "in-progress"
 }
 --- stderr

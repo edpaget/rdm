@@ -18,5 +18,6 @@ status: 0
 --- stdout
 * main
   roadmap/alpha
+
 verify: passed (git branch --list)
 --- stderr

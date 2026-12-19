@@ -41,5 +41,8 @@ review_branch: roadmap/alpha
 ---
 
 Build the parser.
+
 verify: passed (cat <plan>/projects/test/roadmaps/alpha/phase-1-one.md)
 --- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

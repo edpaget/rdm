@@ -719,8 +719,10 @@ Each is compiled into `rdm` as a cargo feature of `rdm-cli`, on by default,
 and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
 `rdm-ext-runs` also depends on `rdm-transcript`, the transcript reader.
 `rdm-ext-worktrees` also depends on `rdm-git`, for the code-repository
-compositions behind the CLI-only `rdm worktree` and `rdm verify run`
-commands; its operations read git only through the host's workspace ports:
+compositions behind its local operations (`worktree.add`, `worktree.list`,
+`worktree.current`, `worktree.remove`, `worktree.prune` and `verify.run`),
+which the `rdm worktree` and `rdm verify run` commands run; its other
+operations read git only through the host's workspace ports:
 
 | Crate | Feature | Operations |
 |---|---|---|
@@ -735,7 +737,7 @@ commands; its operations read git only through the host's workspace ports:
 | `rdm-ext-reviews` | `ext-reviews` | `review.*` (including `review.annotations`) |
 | `rdm-ext-agent-config` | `ext-agent-config` | (none) |
 | `rdm-ext-gates` | `ext-gates` | `gate.check` (`validate` on `phase`, `task`) |
-| `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status` |
+| `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `verify.run` |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
@@ -782,7 +784,8 @@ alone.
 
 Worktrees followed (`extract-review-workflow` phase 4): `rdm-ext-worktrees`
 holds the worktree probe, the review-source pin, the worktree side of a
-status write, the `rdm worktree` compositions and `rdm verify run`.
+status write, the `rdm worktree` compositions and `rdm verify run`, each of
+the last two a local operation the generated command runs.
 `phase.update` and `task.update` reach the worktree side of their write
 through the read-only `worktree.status` operation, and the gate receives
 its observation from them as data; `rdm review source` runs `review.source`,
@@ -795,7 +798,8 @@ extension's own `not-found` means the item does not exist; any other
 failure (the item's own file does not parse, no extension offers the
 operation) is reported as it is. `rdm worktree`, `rdm verify run` and
 `rdm review source` exist only with the `ext-worktrees` feature (which
-needs `git`).
+needs `git`); `rdm verify resolve`, the projects extension's
+`verify.resolve`, only with `ext-projects`.
 
 Tasks followed (`extract-roadmaps-and-tasks` phase 1): `rdm task` is
 generated from `rdm_ext_tasks`' operations and exists only with the
@@ -846,7 +850,8 @@ rows, run on two copies of one seeded repo).
   migrate links`, `rdm search`, `rdm tag list`, `rdm backlog report`,
   `rdm list`, `rdm next`, `rdm tree`, `rdm promote`, `rdm describe`,
   `rdm run …`, `rdm cost`, `rdm cost report`, `rdm model …`, `rdm
-  project …` and `rdm config …` are generated from their operations (see
+  project …`, `rdm config …`, `rdm worktree …` and `rdm verify …` are
+  generated from their operations (see
   [The generated CLI](#the-generated-cli)): their adapter hints state the
   command's interface, and their views its text and markdown output, so for
   those commands the operation is the command. The roadmap group's other
@@ -859,10 +864,16 @@ rows, run on two copies of one seeded repo).
   extensions call, no `rdm review` command. The `review` group spans two
   extensions: `rdm review source` is the worktrees extension's
   `review.source`, every other `rdm review` command the reviews
-  extension's. `link.check`'s output carries `broken`, which its
+  extension's, and so does the `verify` group: `rdm verify resolve` is the
+  projects extension's `verify.resolve`, `rdm verify run` the worktrees
+  extension's `verify.run`. `link.check`'s output carries `broken`, which its
   `fails_when` hint makes the command's exit 1. `model.agents` and
-  `model.step`, which other extensions call, are no `rdm model` command,
-  and `verify.resolve` no command at all. `config set --global` is
+  `model.step`, which other extensions call, are no `rdm model` command.
+  The five `worktree.*` command operations and `verify.run` are local
+  operations: they create, list and remove code-repo checkouts and
+  branches, or spawn the verification command, in the directory the
+  command was run in; `verify.run`'s `status` is its exit status (its
+  `exits_with` hint). `config set --global` is
   `config.set` with `global`, a local operation: it writes the user's
   global config file, outside the plan repo and the changeset, and refuses
   a repo-only key.
@@ -897,7 +908,7 @@ rows, run on two copies of one seeded repo).
   so `rdm list --all` runs with none resolvable; `describe.show` hints no
   project and runs without a plan repo.
 
-### In scope (74)
+### In scope (80)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -974,6 +985,12 @@ rows, run on two copies of one seeded repo).
 | model resolve | JSON read | `model.resolve` | models |
 | model show | JSON read | `model.show` | models |
 | verify resolve | JSON read | `verify.resolve` | projects |
+| verify run | local: spawns the configured command; exit status from its output | `verify.run` | worktrees |
+| worktree add | local: creates or reuses a code-repo checkout | `worktree.add` | worktrees |
+| worktree list | local read | `worktree.list` | worktrees |
+| worktree current | local read | `worktree.current` | worktrees |
+| worktree remove | local: removes a checkout and its branch | `worktree.remove` | worktrees |
+| worktree prune | local: removes done items' checkouts | `worktree.prune` | worktrees |
 | describe | JSON read | `describe.show` | projects |
 
 Two operations of the `models` extension have no command: other
@@ -1043,9 +1060,9 @@ does; a plan that does not exist is `plans.plan-not-found` (class
 review; a `comment` one never calls it, and with no extension offering
 it the review lands alone.
 
-### Excluded (32)
+### Excluded (26)
 
-The common reason: an operation is one changeset over the plan repo's store, run inside a session the adapter owns. These commands act on something else: git and session machinery, the code repo, child processes, or files outside the plan repo.
+The common reason: these commands act on the machinery an operation runs inside — the plan repo's git state, the session the adapter owns, the process itself — or happen before any store exists. Code-repo checkouts, child processes and files outside the plan repo are no longer reasons on their own: a local operation acts on the adapter's machine (see [Workspace ports](#workspace-ports)).
 
 | Command(s) | Reason |
 |---|---|
@@ -1055,8 +1072,6 @@ The common reason: an operation is one changeset over the plan repo's store, run
 | remote add, remove, list, fetch, push, pull | Git remotes and the network. |
 | hook uninstall | Git hook files. |
 | init, bootstrap, bootstrap doctor | Provisioning before a store exists (principles §1(a)). |
-| worktree add, list, current, remove, prune | Create and remove code-repo checkouts and branches, or report the invoking checkout's identity. The code repo is not plan data; the workspace ports (decision 3) are read-only on purpose. |
-| verify run | Spawns the configured verification command and passes its exit code through. A child process is not a changeset. (`verify resolve` is in scope.) |
 | serve | Process lifecycle. |
 | agent-config | Emits files into a consumer repo, not a changeset over the plan repo (principles §1). It is served by `rdm-ext-agent-config`, a built-in extension with no operations; which command runs an operation, for the guide's generated command reference, is the adapter's knowledge. |
 | info | Reports how the adapter process resolved itself: root discovery, default format, binary path and version. That happens before and outside any call. |
@@ -1171,7 +1186,7 @@ Every command that builds the extension host registers the trusted
 executables: `rdm op list` and `rdm op call` reach their operations,
 `rdm commit` delivers `post-commit` to their subscribers, and their
 [generated commands](#the-generated-cli) — and `rdm --help`, which lists
-them — build it too. A derived command (`rdm worktree …` and the rest)
+them — build it too. A derived command (`rdm status …` and the rest)
 never builds it: it reads no manifest and starts no extension.
 
 ### `rdm ext`
@@ -1243,12 +1258,13 @@ already built); the
 first-party commands still call rdm's library directly (above), so what a
 requirement guarantees today is that the extension is present and in range.
 
-The derived first-party commands (`rdm worktree …` and the rest) still
+The derived first-party commands (`rdm status …` and the rest) still
 call rdm's library directly rather than through the host, and a generated
 built-in command (`rdm task …`, `rdm roadmap …`, `rdm phase …`,
 `rdm plan …`, `rdm review …`, `rdm link …`, `rdm backlinks`, `rdm migrate
 links`, `rdm search`, `rdm tag list`, `rdm backlog report`, `rdm list`,
-`rdm next`, `rdm tree`, `rdm promote`, `rdm describe`) runs on the
+`rdm next`, `rdm tree`, `rdm promote`, `rdm describe`, `rdm worktree …`,
+`rdm verify …` and the rest) runs on the
 built-in host
 alone, so a
 trusted executable's `pre-write` and `validate` subscribers see writes made
@@ -1305,7 +1321,10 @@ run …` command, `rdm cost` (the `cost` group's own command) and `rdm cost
 report`, and the models extension's `model.resolve` and `model.show` make
 `rdm model resolve` and `rdm model show`, and the projects extension's
 `project.*` and `config.*` operations every `rdm project …` and `rdm
-config …` command (`verify.resolve` hints no command); a
+config …` command, and the worktrees extension's five `worktree.*` local
+operations every `rdm worktree …` command, as its `verify.run` with the
+projects extension's `verify.resolve` make `rdm verify run` and `rdm verify
+resolve`; a
 built-in's
 generated command runs on the built-in host
 alone, so no executable extension is started for it. A built-in group that
@@ -1315,7 +1334,7 @@ operation without a `command` hint (the kernel's `doc.*`, the four op-only
 task operations, `roadmap.get`, `roadmap.records`, `phase.get`,
 `phase.stamp-review`, `plan.apply-verdict`,
 `review.annotations`, `review.records`, `worktree.status`, `model.agents`,
-`model.step`, `verify.resolve` and the rest) has
+`model.step` and the rest) has
 no
 generated command: it keeps its derived
 command, if it has one, and stays reachable through `rdm op call`.

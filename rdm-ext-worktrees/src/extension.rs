@@ -1,23 +1,31 @@
 //! The `worktrees` extension: the review-source pin and the worktree side
 //! of a status write as host operations.
 
+use std::path::{Path, PathBuf};
+
+use rdm_core::config::ResolvedValue;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::ops::status_write::SourceBinding;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{boolean, described, object, object_with, project, slug, string};
+use rdm_git::worktree::{PruneOptions, RemoveOptions, WorktreeError};
 use rdm_host::{
-    AdapterHints, CommandHint, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec,
-    View, ViewRequest,
+    AdapterHints, CommandHint, ErrorClass, Extension, ExtensionError, Host, HostStore, Manifest,
+    OperationSpec, RepoRole, View, ViewRequest,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::items::PlanItems;
+use crate::json::{WorktreeJson, prune_json};
 use crate::status::{HostWorktrees, StatusRequest, worktree_status};
+use crate::verify::{
+    EXIT_ITEM_UNRESOLVED, EXIT_UNRESOLVED, EXIT_UNRUNNABLE, item_worktree, multi_line_refusal,
+};
 
 /// The built-in `worktrees` extension.
 ///
-/// It offers two read-only operations:
+/// It offers two read-only operations over the host's workspace ports:
 ///
 /// - **`review.source`**: the committed source identity a review of an item
 ///   binds — the registered checkout, its branch, the base and head, the
@@ -29,10 +37,16 @@ use crate::status::{HostWorktrees, StatusRequest, worktree_status};
 ///   the validated `start_commit`, and the `reviewed` gate's observation of
 ///   the item's worktree — which those writers call.
 ///
-/// Both read the repositories through the host's workspace ports, and plan
-/// items only through the item operations (`phase.get`, `task.get`,
-/// `roadmap.get`, and `roadmap.show` for a roadmap's progress; see
-/// [`crate::items`]).
+/// Both read the repositories through the host's workspace ports. Six
+/// **local** operations act on the machine the adapter runs on, in the
+/// directory it was invoked in, through `rdm-git` ([`crate::commands`]):
+/// `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`
+/// and `worktree.prune` (the `rdm worktree` commands), and `verify.run`,
+/// which spawns the project's verification command (`rdm verify run`, its
+/// exit status the command's). None stages a plan-repo write. Every
+/// operation reads plan items only through the item operations
+/// (`phase.get`, `task.get`, `roadmap.get`, and `roadmap.show` for a
+/// roadmap's progress; see [`crate::items`]).
 #[derive(Debug, Default)]
 pub struct WorktreesExtension;
 
@@ -114,6 +128,245 @@ fn operations() -> Vec<OperationSpec> {
             view: false,
         },
     ]
+    .into_iter()
+    .chain(local_operations())
+    .collect()
+}
+
+/// `rdm worktree`'s help line.
+const WORKTREE_ABOUT: &str = "Manage git worktrees keyed to plan items in the project (code) repo";
+
+/// `rdm verify`'s help line, shared with the projects extension's
+/// `verify.resolve`.
+const VERIFY_ABOUT: &str = "Resolve and run the project's configured verification command";
+
+/// `rdm worktree <verb>`: a local command whose warnings stay on stderr,
+/// with long help `about` when it has one.
+fn worktree_command(verb: &str, about: Option<&str>) -> CommandHint {
+    let command = CommandHint::default()
+        .path(&["worktree", verb])
+        .group_about(WORKTREE_ABOUT)
+        .warnings_on_stderr();
+    match about {
+        Some(about) => command.about(about),
+        None => command,
+    }
+}
+
+/// A local operation: it acts on the adapter's machine — a git repository,
+/// or a process it spawns — and stages nothing, printed through its view.
+fn local(
+    name: &str,
+    summary: &str,
+    input: Value,
+    output: Value,
+    hints: AdapterHints,
+) -> OperationSpec {
+    OperationSpec {
+        name: name.to_string(),
+        summary: summary.to_string(),
+        input,
+        output,
+        mutates: false,
+        hints: hints.local(),
+        renders: Vec::new(),
+        view: true,
+    }
+}
+
+/// One worktree, as the worktree operations answer it ([`WorktreeJson`]).
+fn worktree_output() -> Value {
+    object_with(&["item", "branch", "path"])
+}
+
+#[allow(clippy::too_many_lines)]
+fn local_operations() -> Vec<OperationSpec> {
+    vec![
+        local(
+            "worktree.add",
+            "Create (or reuse) a worktree for a plan item",
+            object(
+                &["project", "item"],
+                json!({
+                    "item": described(string(), "Plan item to key the worktree/branch to"),
+                    "base": described(
+                        string(),
+                        "Base ref to branch from (defaults to the invoking checkout's current \
+                         branch, falling back to HEAD if detached)"
+                    ),
+                    "project": described(project(), "Project to resolve the item against")
+                }),
+            ),
+            worktree_output(),
+            AdapterHints::default()
+                .positional(&["item"])
+                .project("project")
+                .command(worktree_command(
+                    "add",
+                    Some(
+                        "The item is `<roadmap>/<phase-stem-or-number>`, `task/<slug>`, or a \
+                         bare `<roadmap>` (one worktree on `roadmap/<slug>` shared by all its \
+                         phases).",
+                    ),
+                )),
+        ),
+        local(
+            "worktree.list",
+            "List rdm-managed worktrees in the current project repo",
+            object(&[], json!({})),
+            json!({ "type": "array", "items": worktree_output() }),
+            AdapterHints::default().command(worktree_command("list", None)),
+        ),
+        local(
+            "worktree.current",
+            "Report the plan item the current checkout corresponds to",
+            object(
+                &[],
+                json!({
+                    "project": described(
+                        project(),
+                        "Project to load the item's status from (best-effort: without one, the \
+                         status is omitted)"
+                    )
+                }),
+            ),
+            json!({ "type": ["object", "null"] }),
+            AdapterHints::default()
+                .project("project")
+                .command(worktree_command(
+                    "current",
+                    Some(
+                        "Detection prefers the rdm worktree marker; otherwise the item is \
+                         inferred from the branch name (`phase/<roadmap>/<stem>`, \
+                         `task/<slug>`, or `roadmap/<slug>`), so a hand-made worktree or the \
+                         main checkout sitting on an item branch is also recognized. Prints \
+                         \"Not in an rdm worktree.\" (text) / `null` (JSON) and exits 0 when \
+                         the checkout is on neither — e.g. the main checkout on `main`. The \
+                         `rdm-do` skill uses this to decide whether to reuse the current \
+                         worktree or create a new one. With a resolvable project, the JSON \
+                         also carries the item's `status` (or a roadmap's progress).",
+                    ),
+                )),
+        ),
+        local(
+            "worktree.remove",
+            "Remove an rdm-managed worktree by item or path",
+            object(
+                &["project", "target"],
+                json!({
+                    "target": described(
+                        string(),
+                        "Item (`<roadmap>/<phase-stem-or-number>`, `task/<slug>`, or \
+                         `<roadmap>`) or worktree path"
+                    ),
+                    "delete_branch": described(boolean(), "Also delete the worktree's branch"),
+                    "force": described(
+                        boolean(),
+                        "Remove even if dirty (and force-delete the branch)"
+                    ),
+                    "project": described(
+                        project(),
+                        "Project to resolve a phase-number item against"
+                    )
+                }),
+            ),
+            object_with(&["item", "branch", "path", "target"]),
+            AdapterHints::default()
+                .positional(&["target"])
+                .project("project")
+                .command(worktree_command("remove", None)),
+        ),
+        local(
+            "worktree.prune",
+            "Remove every worktree whose plan item is already `done`, in one pass",
+            object(
+                &["project"],
+                json!({
+                    "project": described(
+                        project(),
+                        "Project to resolve worktree items against"
+                    ),
+                    "delete_branch": described(
+                        boolean(),
+                        "Also delete each pruned worktree's branch"
+                    ),
+                    "force": described(
+                        boolean(),
+                        "Prune even dirty worktrees (and force-delete their branches)"
+                    ),
+                    "dry_run": described(
+                        boolean(),
+                        "Report what would be pruned without removing anything"
+                    )
+                }),
+            ),
+            object_with(&["results", "dry_run"]),
+            AdapterHints::default()
+                .project("project")
+                .command(worktree_command(
+                    "prune",
+                    Some(
+                        "Enumerates rdm-managed worktrees, keeps only those whose item \
+                         resolves to a `done` status, and removes them. Dirty worktrees are \
+                         skipped unless `--force`; `--delete-branch` also deletes each pruned \
+                         branch; `--dry-run` reports what would be removed without removing \
+                         anything.",
+                    ),
+                )),
+        ),
+        local(
+            "verify.run",
+            "Run the configured verification command and report its result",
+            object(
+                &["project"],
+                json!({
+                    "item": described(
+                        string(),
+                        "Plan item whose worktree to run in. Accepts the `rdm worktree add` \
+                         grammar (`<roadmap>/<phase>`, `task/<slug>`, or a bare `<roadmap>`) \
+                         as well as the kind-prefixed `phase/<roadmap>/<stem>`, \
+                         `roadmap/<slug>`, or `task/<slug>` grammar `--on`/`--implements` use \
+                         — a phase always resolves to its roadmap's shared worktree. \
+                         `plan/<slug>` and `change/<sha>` name no worktree and are refused. \
+                         Omit to run in the current directory"
+                    ),
+                    "project": described(
+                        project(),
+                        "Project the item belongs to; the command is resolved for it \
+                         (`RDM_DISPATCH_VERIFY` first, then that project's override, then the \
+                         plan-repo-wide value)"
+                    )
+                }),
+            ),
+            json!({
+                "type": "object",
+                "required": ["resolved", "command", "exit", "tail", "status"],
+                "properties": {
+                    "resolved": boolean(),
+                    "command": { "type": ["string", "null"] },
+                    "exit": { "type": ["integer", "null"] },
+                    "tail": { "type": ["string", "null"] },
+                    "status": { "type": "integer" }
+                }
+            }),
+            AdapterHints::default().project("project").command(
+                CommandHint::default()
+                    .path(&["verify", "run"])
+                    .group_about(VERIFY_ABOUT)
+                    .about(
+                        "Exit codes: 2 when no command is configured; the command's own exit \
+                         code once it runs (so `rdm verify run && …` composes); 1 when the \
+                         command was killed by a signal — fail-closed, because an unrunnable \
+                         verification is never a pass; 3 when `--item` names no worktree. A \
+                         command that legitimately exits 2 is indistinguishable from \
+                         `unresolved` by exit code alone, which is why the JSON payload's \
+                         `resolved` field is the contract.",
+                    )
+                    .warnings_on_stderr()
+                    .exits_with("status"),
+            ),
+        ),
+    ]
 }
 
 #[derive(Deserialize)]
@@ -146,19 +399,339 @@ fn fail(err: crate::Error) -> ExtensionError {
     err.into_extension_error()
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddInput {
+    project: String,
+    item: String,
+    base: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoInput {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CurrentInput {
+    project: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveInput {
+    project: String,
+    target: String,
+    #[serde(default)]
+    delete_branch: bool,
+    #[serde(default)]
+    force: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PruneInput {
+    project: String,
+    #[serde(default)]
+    delete_branch: bool,
+    #[serde(default)]
+    force: bool,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifyRunInput {
+    project: String,
+    item: Option<String>,
+}
+
+/// The directory the adapter was invoked in: where a local operation runs
+/// (the workspace's checkout location).
+fn invoking_dir(host: &dyn Host) -> Result<PathBuf, ExtensionError> {
+    match host.repo_location(RepoRole::Checkout) {
+        Some(Ok(location)) => Ok(PathBuf::from(location.path)),
+        Some(Err(why)) => Err(KIT.internal(
+            "no-invoking-directory",
+            format!("cannot determine current directory: {why}"),
+        )),
+        None => Err(KIT.internal(
+            "no-invoking-directory",
+            "cannot determine current directory: the adapter records no checkout",
+        )),
+    }
+}
+
+/// The plan repo's root, as the adapter records it.
+fn plan_root(host: &dyn Host) -> Result<PathBuf, ExtensionError> {
+    host.plan_location()
+        .map(|location| PathBuf::from(location.path))
+        .ok_or_else(|| {
+            KIT.internal(
+                "no-plan-location",
+                "cannot locate the plan repo: the adapter records none",
+            )
+        })
+}
+
+/// `rdm-git`'s worktree error as the operation's failure, its message kept.
+fn worktree_error(err: &WorktreeError) -> ExtensionError {
+    let (code, class) = match err {
+        WorktreeError::NotAGitRepo(_) => ("not-a-git-repo", ErrorClass::InvalidInput),
+        WorktreeError::NoSuchDirectory(_) => ("no-such-directory", ErrorClass::InvalidInput),
+        WorktreeError::IsPlanRepo(_) => ("is-plan-repo", ErrorClass::Refused),
+        WorktreeError::Dirty(_) => ("dirty", ErrorClass::Refused),
+        WorktreeError::UnmergedBranch(_) => ("unmerged-branch", ErrorClass::Refused),
+        WorktreeError::NotRdmWorktree(_) => ("not-rdm-worktree", ErrorClass::Refused),
+        WorktreeError::NotFound(_) => ("worktree-not-found", ErrorClass::NotFound),
+        WorktreeError::GitMissing => ("git-missing", ErrorClass::Internal),
+        WorktreeError::Git(_) => ("git", ErrorClass::Internal),
+    };
+    ExtensionError::new(format!("{}.{code}", KIT.ns()), err.to_string(), class)
+}
+
+/// [`crate::commands::ResolveError`] as the operation's failure: an item
+/// operation's own failure as it is, else `rdm-git`'s.
+fn resolve_error(err: crate::commands::ResolveError) -> ExtensionError {
+    match err {
+        crate::commands::ResolveError::Worktree(err) => worktree_error(&err),
+        crate::commands::ResolveError::Lookup(err) => err,
+    }
+}
+
+/// `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`,
+/// `worktree.prune` and `verify.run`: the local operations, each running
+/// in the directory the adapter was invoked in.
+fn call_local(op: &str, raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
+    let cwd = invoking_dir(store.host_ref())?;
+    match op {
+        "worktree.add" => {
+            let AddInput {
+                project,
+                item,
+                base,
+            } = KIT.input(raw)?;
+            let plan_root = plan_root(store.host_ref())?;
+            let info = crate::commands::add(
+                &mut PlanItems::new(&mut *store),
+                &project,
+                &cwd,
+                &plan_root,
+                &item,
+                base.as_deref(),
+            )
+            .map_err(resolve_error)?;
+            if !info.created {
+                store
+                    .host()
+                    .warn(KIT.warning("existing", "(existing worktree — nothing to create)"));
+            }
+            KIT.output(WorktreeJson {
+                created: Some(info.created),
+                ..WorktreeJson::of(&info)
+            })
+        }
+        "worktree.list" => {
+            let NoInput {} = KIT.input(raw)?;
+            let worktrees = crate::commands::list(&cwd).map_err(|e| worktree_error(&e))?;
+            KIT.output(
+                worktrees
+                    .iter()
+                    .map(|w| WorktreeJson {
+                        dirty: Some(w.dirty),
+                        ..WorktreeJson::of(w)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
+        "worktree.current" => {
+            let CurrentInput { project } = KIT.input(raw)?;
+            let current = crate::commands::current(&cwd).map_err(|e| worktree_error(&e))?;
+            let Some(current) = current else {
+                return Ok(Value::Null);
+            };
+            let target = current
+                .item_ref()
+                .map(|item| rdm_core::model::ReviewTarget::from(crate::items::to_core(&item)));
+            // Best-effort: no project, or an unreadable item, leaves the
+            // state out rather than failing the command.
+            let state = match (&target, &project) {
+                (Some(target), Some(project)) => {
+                    crate::items::state(&mut PlanItems::new(&mut *store), project, target)
+                }
+                _ => None,
+            };
+            KIT.output(WorktreeJson {
+                rdm_managed: Some(current.rdm_managed),
+                state,
+                ..WorktreeJson::new(&current.item, &current.branch, &current.path, target)
+            })
+        }
+        "worktree.remove" => {
+            let RemoveInput {
+                project,
+                target,
+                delete_branch,
+                force,
+            } = KIT.input(raw)?;
+            let removed = crate::commands::remove(
+                &mut PlanItems::new(&mut *store),
+                &project,
+                &cwd,
+                &target,
+                RemoveOptions {
+                    force,
+                    delete_branch,
+                },
+            )
+            .map_err(|e| worktree_error(&e))?;
+            let mut output = KIT.output(WorktreeJson {
+                branch_deleted: Some(removed.branch_deleted),
+                ..WorktreeJson::of(&removed.info)
+            })?;
+            output["target"] = Value::String(target);
+            Ok(output)
+        }
+        "worktree.prune" => {
+            let PruneInput {
+                project,
+                delete_branch,
+                force,
+                dry_run,
+            } = KIT.input(raw)?;
+            let results = crate::commands::prune(
+                &mut PlanItems::new(&mut *store),
+                &project,
+                &cwd,
+                PruneOptions {
+                    delete_branch,
+                    force,
+                    dry_run,
+                },
+            )
+            .map_err(|e| worktree_error(&e))?;
+            let mut output = prune_json(&results);
+            output["dry_run"] = Value::Bool(dry_run);
+            Ok(output)
+        }
+        "verify.run" => {
+            let VerifyRunInput { project, item } = KIT.input(raw)?;
+            verify_run(store, &cwd, &project, item.as_deref())
+        }
+        other => Err(KIT.unknown_operation(other)),
+    }
+}
+
+/// `verify.run`: resolves `project`'s verification command as
+/// `verify.resolve` does and runs it in `item`'s worktree, else in `cwd`.
+/// Its `status` is the command's exit status: [`EXIT_UNRESOLVED`] when no
+/// command is configured, [`EXIT_ITEM_UNRESOLVED`] when `item` names no
+/// worktree (warned, with why), the command's own once it ran, and
+/// [`EXIT_UNRUNNABLE`] when it was killed by a signal.
+fn verify_run(
+    store: &mut HostStore<'_>,
+    cwd: &Path,
+    project: &str,
+    item: Option<&str>,
+) -> Result<Value, ExtensionError> {
+    let report = |resolved: bool,
+                  command: Option<&str>,
+                  exit: Option<i32>,
+                  tail: Option<&str>,
+                  status: i32| {
+        json!({
+            "resolved": resolved,
+            "command": command,
+            "exit": exit,
+            "tail": tail,
+            "status": status,
+        })
+    };
+    let repo = rdm_extkit::status::repo_config(store);
+    let global = rdm_extkit::status::global_config();
+    let resolved =
+        rdm_core::config::resolve_verify(project, &repo, &global, |key| std::env::var(key).ok())
+            .map_err(|e| KIT.core(e))?;
+    let Some(ResolvedValue {
+        value: command,
+        source,
+    }) = resolved
+    else {
+        return Ok(report(false, None, None, None, EXIT_UNRESOLVED));
+    };
+    if command.contains('\n') {
+        return Err(KIT.invalid_input(multi_line_refusal(source, project)));
+    }
+    let dir = match item {
+        Some(raw) => {
+            let plan_root = plan_root(store.host_ref())?;
+            match item_worktree(
+                &mut PlanItems::new(&mut *store),
+                project,
+                cwd,
+                &plan_root,
+                raw,
+            ) {
+                Ok(dir) => dir,
+                Err(why) => {
+                    // `resolved: true`, because the command IS configured —
+                    // only its checkout is unknown, so it never ran.
+                    store.host().warn(KIT.warning("item-unresolved", why));
+                    return Ok(report(
+                        true,
+                        Some(&command),
+                        None,
+                        None,
+                        EXIT_ITEM_UNRESOLVED,
+                    ));
+                }
+            }
+        }
+        None => cwd.to_path_buf(),
+    };
+    let ran = crate::verify::run(&command, &dir).map_err(|err| {
+        KIT.internal(
+            "verify-unrunnable",
+            format!(
+                "failed to run the configured verification command in {}: {err}",
+                dir.display()
+            ),
+        )
+    })?;
+    Ok(report(
+        true,
+        Some(&command),
+        ran.exit,
+        Some(&ran.tail),
+        ran.exit.unwrap_or(EXIT_UNRUNNABLE),
+    ))
+}
+
 impl Extension for WorktreesExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
     fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
-        if request.op != "review.source" {
-            return Err(KIT.unknown_operation(request.op));
-        }
-        crate::display::review_source(request.output).map_err(|err| {
+        use crate::display::view;
+        let built = match request.op {
+            "review.source" => crate::display::review_source(request.output),
+            "worktree.add" => view::add(request.output),
+            "worktree.list" => view::list(request.output),
+            "worktree.current" => view::current(request.output),
+            "worktree.remove" => view::remove(request.output),
+            "worktree.prune" => view::prune(request.output),
+            "verify.run" => view::verify_run(request.output),
+            other => return Err(KIT.unknown_operation(other)),
+        };
+        built.map_err(|err| {
             KIT.internal(
                 "unreadable-output",
-                format!("`review.source` returned output its view cannot read: {err}"),
+                format!(
+                    "`{}` returned output its view cannot read: {err}",
+                    request.op
+                ),
             )
         })
     }
@@ -223,7 +796,7 @@ impl Extension for WorktreesExtension {
                 .map_err(fail)?;
                 KIT.output(status)
             }
-            other => Err(KIT.unknown_operation(other)),
+            other => call_local(other, raw, &mut store),
         }
     }
 }
@@ -251,5 +824,149 @@ mod tests {
         let (_, spec) = host.operation("worktree.status").unwrap();
         assert!(spec.hints.command.is_none());
         assert!(!spec.view);
+        assert!(!spec.hints.local);
+
+        // The local operations are the `rdm worktree` and `rdm verify run`
+        // commands: each stages nothing, keeps its warnings on stderr and
+        // prints through its view; `verify run` exits with its `status`.
+        let local = [
+            ("worktree.add", &["worktree", "add"][..], Some("project")),
+            ("worktree.list", &["worktree", "list"], None),
+            (
+                "worktree.current",
+                &["worktree", "current"],
+                Some("project"),
+            ),
+            ("worktree.remove", &["worktree", "remove"], Some("project")),
+            ("worktree.prune", &["worktree", "prune"], Some("project")),
+            ("verify.run", &["verify", "run"], Some("project")),
+        ];
+        for (op, path, project) in local {
+            let (extension, spec) = host.operation(op).unwrap();
+            assert_eq!(extension, "worktrees", "{op}");
+            let shape = rdm_host::adapter::CommandShape::new(spec, &reserved).unwrap();
+            assert_eq!(shape.path, path, "{op}");
+            assert_eq!(shape.project.as_deref(), project, "{op}");
+            assert!(shape.local && shape.warnings_on_stderr, "{op}");
+            assert!(!shape.without_plan_repo, "{op}");
+            assert!(spec.view && !spec.mutates, "{op}");
+            let expected = (op == "verify.run").then_some("status");
+            assert_eq!(shape.exits_with.as_deref(), expected, "{op}");
+        }
+    }
+
+    #[test]
+    fn a_worktree_reads_as_its_path_and_a_list_as_a_table() {
+        use rdm_host::view::NoSpell;
+        let worktree = json!({ "item": "alpha", "branch": "roadmap/alpha", "path": "/w/alpha" });
+        assert_eq!(
+            crate::display::view::add(&worktree).unwrap().text(&NoSpell),
+            "/w/alpha\n"
+        );
+        let mut dirty = worktree.clone();
+        dirty["dirty"] = json!(true);
+        let listed = crate::display::view::list(&json!([dirty])).unwrap();
+        assert!(matches!(
+            listed.blocks.as_slice(),
+            [rdm_host::Block::Table { rows, .. }]
+                if rows == &[vec!["alpha", "roadmap/alpha", "/w/alpha", "yes"]]
+        ));
+        assert_eq!(
+            crate::display::view::list(&json!([]))
+                .unwrap()
+                .text(&NoSpell),
+            "No rdm worktrees.\n"
+        );
+    }
+
+    #[test]
+    fn the_current_checkout_reads_as_its_item_or_none() {
+        use rdm_host::view::NoSpell;
+        let current = |output: Value| {
+            crate::display::view::current(&output)
+                .unwrap()
+                .text(&NoSpell)
+        };
+        assert_eq!(current(Value::Null), "Not in an rdm worktree.\n");
+        assert_eq!(
+            current(json!({
+                "item": "task/fix", "branch": "task/fix", "path": "/w", "rdm_managed": false
+            })),
+            "task/fix  task/fix  /w  (inferred from branch)\n"
+        );
+        assert_eq!(
+            current(json!({
+                "item": "task/fix", "branch": "task/fix", "path": "/w", "rdm_managed": true
+            })),
+            "task/fix  task/fix  /w\n"
+        );
+    }
+
+    #[test]
+    fn a_removal_and_a_prune_read_as_what_they_did() {
+        use rdm_host::view::NoSpell;
+        assert_eq!(
+            crate::display::view::remove(&json!({
+                "item": "alpha", "branch": "roadmap/alpha", "path": "/w", "target": "alpha"
+            }))
+            .unwrap()
+            .text(&NoSpell),
+            "Removed worktree for alpha\n"
+        );
+        let report = |results: Value, dry_run: bool| {
+            json!({
+                "results": results, "dry_run": dry_run, "removed": 1, "would_remove": 0,
+                "skipped_dirty": 0, "branch_kept": 0, "failed": 1
+            })
+        };
+        assert_eq!(
+            crate::display::view::prune(&report(json!([]), false))
+                .unwrap()
+                .text(&NoSpell),
+            "No done worktrees to prune.\n"
+        );
+        let pruned = crate::display::view::prune(&report(
+            json!([
+                { "item": "a", "branch": "b", "path": "/a", "action": "removed" },
+                { "item": "c", "branch": "d", "path": "/c", "action": "failed", "error": "boom" }
+            ]),
+            false,
+        ))
+        .unwrap()
+        .text(&NoSpell);
+        assert!(pruned.contains("failed: boom"), "{pruned}");
+        assert!(
+            pruned.ends_with("1 removed, 0 branch kept, 0 skipped (dirty), 1 failed.\n"),
+            "{pruned}"
+        );
+    }
+
+    #[test]
+    fn a_verification_reads_as_its_tail_and_its_outcome() {
+        use rdm_host::view::NoSpell;
+        let verified = |output: Value| {
+            crate::display::view::verify_run(&output)
+                .unwrap()
+                .text(&NoSpell)
+        };
+        let report = |exit: Value, tail: Value, status: i32| json!({ "resolved": true, "command": "make", "exit": exit, "tail": tail, "status": status });
+        assert_eq!(
+            verified(json!({
+                "resolved": false, "command": null, "exit": null, "tail": null, "status": 2
+            })),
+            "unresolved\n"
+        );
+        assert_eq!(
+            verified(report(json!(0), json!("ok\n"), 0)),
+            "ok\n\nverify: passed (make)\n"
+        );
+        assert_eq!(
+            verified(report(json!(7), json!(""), 7)),
+            "verify: FAILED with exit 7 (make)\n"
+        );
+        assert_eq!(
+            verified(report(Value::Null, Value::Null, 3)),
+            "verify: FAILED — the command was not run to completion (make)\n"
+        );
     }
 }

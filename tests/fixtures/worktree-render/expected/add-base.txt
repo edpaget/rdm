@@ -13,11 +13,13 @@ status: 0
 --- stdout
 feature work
 initial
+
 verify: passed (git log --format=%s)
 --- stderr
 $ (in {repo}) RDM_DISPATCH_VERIFY="git log --format=%s" rdm verify run --item alpha --project test
 status: 0
 --- stdout
 initial
+
 verify: passed (git log --format=%s)
 --- stderr

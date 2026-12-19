@@ -8,14 +8,14 @@ status: 0
 --- stdout
 [
   {
-    "item": "task/fix-it",
     "branch": "task/fix-it",
-    "path": "<source>/repo__worktrees/task-fix-it",
+    "dirty": false,
+    "item": "task/fix-it",
     "kind": "task",
-    "slug": "fix-it",
+    "path": "<source>/repo__worktrees/task-fix-it",
     "ref": "task/fix-it",
     "review_ref": "task/fix-it",
-    "dirty": false
+    "slug": "fix-it"
   }
 ]
 --- stderr

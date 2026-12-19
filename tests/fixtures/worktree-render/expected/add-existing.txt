@@ -8,4 +8,4 @@ status: 0
 --- stdout
 <source>/repo__worktrees/roadmap-alpha
 --- stderr
-(existing worktree — nothing to create)
+warning: (existing worktree — nothing to create)

@@ -26,9 +26,11 @@ status: 0
 $ (in {repo}) rdm worktree prune --dry-run --project test
 status: 0
 --- stdout
+Item               Path                                                                                                                Outcome
 alpha/phase-2-two  <source>/repo__worktrees/phase-alpha-phase-2-two  would remove
-beta  <source>/repo__worktrees/roadmap-beta  would remove
-task/shipped  <source>/repo__worktrees/task-shipped  would remove
+beta               <source>/repo__worktrees/roadmap-beta             would remove
+task/shipped       <source>/repo__worktrees/task-shipped             would remove
+
 3 would be removed, 0 skipped (dirty).
 --- stderr
 $ (in {repo}) rdm worktree prune --dry-run --project test --format json
@@ -36,6 +38,7 @@ status: 0
 --- stdout
 {
   "branch_kept": 0,
+  "dry_run": true,
   "failed": 0,
   "removed": 0,
   "results": [
@@ -65,9 +68,10 @@ status: 0
 $ (in {repo}) rdm worktree list
 status: 0
 --- stdout
-alpha/phase-2-two  phase/alpha/phase-2-two  <source>/repo__worktrees/phase-alpha-phase-2-two
-alpha  roadmap/alpha  <source>/repo__worktrees/roadmap-alpha
-beta  roadmap/beta  <source>/repo__worktrees/roadmap-beta
-task/fix-it  task/fix-it  <source>/repo__worktrees/task-fix-it
-task/shipped  task/shipped  <source>/repo__worktrees/task-shipped
+Item               Branch                   Path                                                                                                                Dirty
+alpha/phase-2-two  phase/alpha/phase-2-two  <source>/repo__worktrees/phase-alpha-phase-2-two  no
+alpha              roadmap/alpha            <source>/repo__worktrees/roadmap-alpha            no
+beta               roadmap/beta             <source>/repo__worktrees/roadmap-beta             no
+task/fix-it        task/fix-it              <source>/repo__worktrees/task-fix-it              no
+task/shipped       task/shipped             <source>/repo__worktrees/task-shipped             no
 --- stderr

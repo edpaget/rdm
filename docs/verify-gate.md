@@ -330,19 +330,20 @@ exits 0.
 Runs the command via `sh -c` in the item's worktree (or the current directory when
 `--item` is omitted), merging stdout and stderr — a verification command's diagnosis
 routinely lands on stderr, and reading one stream would miss it.
-`verify run` is the worktrees extension's (`rdm_ext_worktrees::verify`, compiled in by
-the default `ext-worktrees` feature); `verify resolve` is configuration and stays with
-`rdm-core`'s resolver.
+`verify run` is the worktrees extension's local `verify.run` operation
+(`rdm_ext_worktrees::verify`, compiled in by the default `ext-worktrees` feature), its
+exit code the payload's `status`; `verify resolve` is the projects extension's
+`verify.resolve` (the default `ext-projects` feature), over `rdm-core`'s resolver.
 
 ```json
-{ "resolved": true, "command": "bash scripts/ci.sh", "exit": 7, "tail": "…" }
+{ "resolved": true, "command": "bash scripts/ci.sh", "exit": 7, "tail": "…", "status": 7 }
 ```
 
 `--item` accepts both the `rdm worktree add` grammar (`<roadmap>/<phase>`, `task/<slug>`,
 or a bare `<roadmap>`) and the kind-prefixed `phase/<roadmap>/<stem>`, `roadmap/<slug>`,
 or `task/<slug>` grammar that `--on`/`--implements` use — a phase always resolves to its
 roadmap's shared worktree, never a per-phase one. An item with no worktree prints an
-actionable error to stderr naming the `rdm worktree add` that would create one, and exits
+actionable `warning:` line to stderr naming the `rdm worktree add` that would create one, and exits
 `3` (see below) — the command is configured, but there is nowhere to run it. `--on`'s
 other two kinds, `plan/<slug>` and `change/<sha>`, name no worktree and are refused up
 front with a message naming the grammar `--item` accepts, rather than being misread as a

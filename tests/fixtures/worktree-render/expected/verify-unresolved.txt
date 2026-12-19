@@ -10,6 +10,7 @@ status: 2
   "command": null,
   "exit": null,
   "resolved": false,
+  "status": 2,
   "tail": null
 }
 --- stderr

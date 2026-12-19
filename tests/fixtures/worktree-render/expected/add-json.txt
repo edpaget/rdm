@@ -2,27 +2,28 @@ $ (in {repo}) rdm worktree add alpha --project test --format json
 status: 0
 --- stdout
 {
-  "item": "alpha",
   "branch": "roadmap/alpha",
-  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "created": true,
+  "item": "alpha",
   "kind": "roadmap",
-  "roadmap": "alpha",
+  "path": "<source>/repo__worktrees/roadmap-alpha",
   "ref": "alpha",
   "review_ref": "roadmap/alpha",
-  "created": true
+  "roadmap": "alpha"
 }
 --- stderr
 $ (in {repo}) rdm worktree add alpha --project test --format json
 status: 0
 --- stdout
 {
-  "item": "alpha",
   "branch": "roadmap/alpha",
-  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "created": false,
+  "item": "alpha",
   "kind": "roadmap",
-  "roadmap": "alpha",
+  "path": "<source>/repo__worktrees/roadmap-alpha",
   "ref": "alpha",
   "review_ref": "roadmap/alpha",
-  "created": false
+  "roadmap": "alpha"
 }
 --- stderr
+warning: (existing worktree — nothing to create)

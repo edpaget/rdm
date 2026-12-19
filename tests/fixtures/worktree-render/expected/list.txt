@@ -11,32 +11,33 @@ status: 0
 $ (in {repo}) rdm worktree list
 status: 0
 --- stdout
-alpha  roadmap/alpha  <source>/repo__worktrees/roadmap-alpha
-task/fix-it  task/fix-it  <source>/repo__worktrees/task-fix-it (dirty)
+Item         Branch         Path                                                                                                      Dirty
+alpha        roadmap/alpha  <source>/repo__worktrees/roadmap-alpha  no
+task/fix-it  task/fix-it    <source>/repo__worktrees/task-fix-it    yes
 --- stderr
 $ (in {repo}) rdm worktree list --format json
 status: 0
 --- stdout
 [
   {
-    "item": "alpha",
     "branch": "roadmap/alpha",
-    "path": "<source>/repo__worktrees/roadmap-alpha",
+    "dirty": false,
+    "item": "alpha",
     "kind": "roadmap",
-    "roadmap": "alpha",
+    "path": "<source>/repo__worktrees/roadmap-alpha",
     "ref": "alpha",
     "review_ref": "roadmap/alpha",
-    "dirty": false
+    "roadmap": "alpha"
   },
   {
-    "item": "task/fix-it",
     "branch": "task/fix-it",
-    "path": "<source>/repo__worktrees/task-fix-it",
+    "dirty": true,
+    "item": "task/fix-it",
     "kind": "task",
-    "slug": "fix-it",
+    "path": "<source>/repo__worktrees/task-fix-it",
     "ref": "task/fix-it",
     "review_ref": "task/fix-it",
-    "dirty": true
+    "slug": "fix-it"
   }
 ]
 --- stderr

@@ -2,6 +2,7 @@ $ (in {repo}) RDM_DISPATCH_VERIFY="echo all good" rdm verify run --project test
 status: 0
 --- stdout
 all good
+
 verify: passed (echo all good)
 --- stderr
 $ (in {repo}) RDM_DISPATCH_VERIFY="echo all good" rdm verify run --project test --format json
@@ -11,6 +12,7 @@ status: 0
   "command": "echo all good",
   "exit": 0,
   "resolved": true,
+  "status": 0,
   "tail": "all good\n"
 }
 --- stderr

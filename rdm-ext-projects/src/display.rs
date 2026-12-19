@@ -263,11 +263,42 @@ pub mod view {
         Ok(View::new().paragraph(format!("Set {} = {} in {place}", set.key, set.value)))
     }
 
+    /// `verify.resolve`: the configured verification command, or
+    /// `unresolved`.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a resolution.
+    pub fn verify_resolve(output: &Value) -> Result<View, serde_json::Error> {
+        #[derive(Deserialize)]
+        struct Resolved {
+            command: Option<String>,
+        }
+        let resolved: Resolved = serde_json::from_value(output.clone())?;
+        Ok(View::new().paragraph(resolved.command.unwrap_or_else(|| "unresolved".to_string())))
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
         use rdm_host::NoSpell;
         use serde_json::json;
+
+        #[test]
+        fn a_verification_command_reads_as_itself_or_unresolved() {
+            assert_eq!(
+                verify_resolve(&json!({ "resolved": true, "command": "make ci" }))
+                    .unwrap()
+                    .text(&NoSpell),
+                "make ci\n"
+            );
+            assert_eq!(
+                verify_resolve(&json!({ "resolved": false, "command": null }))
+                    .unwrap()
+                    .text(&NoSpell),
+                "unresolved\n"
+            );
+        }
 
         #[test]
         fn a_project_reads_as_its_title_name_and_body() {

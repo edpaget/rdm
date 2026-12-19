@@ -233,7 +233,8 @@ impl PruneCounts {
 }
 
 /// The `rdm worktree prune --format json` object: each result, with the
-/// retention reason of a removed-branch-kept one, and the counts.
+/// retention reason of a removed-branch-kept one and the error of a failed
+/// one, and the counts.
 #[must_use]
 pub fn prune_json(results: &[PruneResult]) -> Value {
     let arr: Vec<_> = results
@@ -250,6 +251,10 @@ pub fn prune_json(results: &[PruneResult]) -> Value {
             // text note; absent for every other action.
             if let PruneAction::RemovedBranchKept { reason } = &r.action {
                 obj["reason"] = Value::String(reason.clone());
+            }
+            // And a failed removal's error.
+            if let PruneAction::Failed(error) = &r.action {
+                obj["error"] = Value::String(error.clone());
             }
             obj
         })
