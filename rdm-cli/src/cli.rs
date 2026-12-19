@@ -97,39 +97,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ExtCommand,
     },
-    /// Generate agent configuration for AI coding assistants.
-    #[cfg(feature = "ext-agent-config")]
-    AgentConfig {
-        /// Target platform (claude, agents-md, codex, cursor, copilot, pi).
-        #[arg(default_value = "agents-md")]
-        platform: String,
-        /// Project name to embed in generated examples.
-        #[arg(long)]
-        project: Option<String>,
-        /// Write to platform-conventional path within this directory.
-        #[arg(long)]
-        out: Option<PathBuf>,
-        /// Path to a principles/conventions file to reference in generated instructions.
-        #[arg(long)]
-        principles_file: Option<String>,
-        /// Generate skill files instead of instructions (Claude, Codex manual lane, or Pi).
-        #[arg(long, conflicts_with = "plugin")]
-        skills: bool,
-        /// Write to the user-level config directory (e.g. ~/.claude/) instead of a project directory.
-        /// Mutually exclusive with --out.
-        #[arg(long, conflicts_with = "out")]
-        user: bool,
-        /// Generate a Claude Code plugin tree (manifest + skills/ + workflows/) instead of an
-        /// instruction file or raw skills. Claude-only, and mutually exclusive with --skills.
-        /// Requires --out (not --user — a plugin is installed into ~/.claude, not written there).
-        #[arg(long, conflicts_with = "skills")]
-        plugin: bool,
-        /// Write only the model-specific agent definitions the plan repo's `[models]` policy
-        /// needs, into `<out>/.claude/agents/` (Claude only; requires --out). For a
-        /// plugin-channel install, which never runs --skills; re-run after changing `[models]`.
-        #[arg(long, conflicts_with_all = ["skills", "plugin", "user"])]
-        agents: bool,
-    },
     /// Show this session's uncommitted changes and sync status in the plan repo.
     #[cfg(feature = "git")]
     Status {

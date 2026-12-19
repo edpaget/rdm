@@ -2206,100 +2206,6 @@ mod tests {
         augmented
     }
 
-    /// The derived interface of `rdm [<group>] <verb>`, as the generated
-    /// `ours` lists it: a derived flag parsed by a `FromStr` lists no
-    /// values, so where `ours` lists them the derived parser must accept
-    /// each one — after `baseline(verb, flag)`, what the command needs to
-    /// parse at all — and refuse any other, and the fact is then the same.
-    /// `group` is `None` for a top-level verb.
-    // Only a live check against a derived command calls it, and between a
-    // family's generation and its pinning none may be in place.
-    #[allow(dead_code)]
-    #[cfg(any(
-        feature = "ext-runs",
-        feature = "ext-models",
-        feature = "ext-projects",
-        feature = "ext-worktrees",
-        feature = "ext-agent-config"
-    ))]
-    fn derived_interface(
-        group: Option<&str>,
-        baseline: fn(&str, &str) -> Vec<&'static str>,
-        root: &Command,
-        verb: &Command,
-        ours: &Command,
-    ) -> Vec<String> {
-        let name = verb.get_name();
-        let mut facts = interface_of(verb);
-        for arg in ours.get_arguments() {
-            let listed: Vec<String> = arg
-                .get_possible_values()
-                .iter()
-                .map(|value| value.get_name().to_string())
-                .collect();
-            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
-                continue;
-            };
-            let flag = format!("--{long}");
-            let parses = |value: &str| {
-                let mut argv = vec!["rdm"];
-                argv.extend(group);
-                argv.push(name);
-                argv.extend(baseline(name, &flag));
-                argv.extend([flag.as_str(), value]);
-                root.clone().try_get_matches_from(argv).is_ok()
-            };
-            let Some(fact) = facts
-                .iter_mut()
-                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
-            else {
-                continue;
-            };
-            if fact.contains(" one of ") {
-                continue;
-            }
-            for value in &listed {
-                assert!(parses(value), "{group:?} {name} {flag} {value}");
-            }
-            assert!(!parses("not-a-value"), "{group:?} {name} {flag}");
-            fact.push_str(&format!(" one of {}", listed.join("|")));
-        }
-        facts
-    }
-
-    /// The derived interface of every verb of `rdm <group>`, beside the
-    /// generated `group`'s: see [`derived_interface`].
-    // As `derived_interface`: unused while no live check is in place.
-    #[allow(dead_code)]
-    #[cfg(any(
-        feature = "ext-runs",
-        feature = "ext-models",
-        feature = "ext-projects",
-        feature = "ext-worktrees"
-    ))]
-    fn derived_group_interface(
-        name: &str,
-        baseline: fn(&str, &str) -> Vec<&'static str>,
-        derived: &Command,
-        generated: &Command,
-    ) -> Vec<(String, Vec<String>)> {
-        derived
-            .find_subcommand(name)
-            .unwrap_or_else(|| panic!("rdm {name}"))
-            .get_subcommands()
-            .filter(|verb| verb.get_name() != "help")
-            .map(|verb| {
-                let ours = generated
-                    .find_subcommand(verb.get_name())
-                    .unwrap_or_else(|| panic!("{name} {}", verb.get_name()));
-                (
-                    verb.get_name().to_string(),
-                    derived_interface(Some(name), baseline, derived, verb, ours),
-                )
-            })
-            .collect()
-    }
-
     /// What one argv comes to on the `root` command: each argument the
     /// command line gave, by how a user names it (`--<long>`, or `#<index>`
     /// for a positional), with how many values it took — or the kind of
@@ -4017,20 +3923,52 @@ mod tests {
         &["agent-config", "pi", "--plugin", "--out", "d"],
     ];
 
+    /// The interface `rdm agent-config` had as a derived command.
+    #[cfg(feature = "ext-agent-config")]
+    const AGENT_CONFIG_INTERFACE: &[&str] = &[
+        "#1 takes 1 default agents-md",
+        "--agents",
+        "--out takes 1",
+        "--plugin",
+        "--principles-file takes 1",
+        "--project takes 1",
+        "--skills",
+        "--user",
+        "--agents × --plugin",
+        "--agents × --skills",
+        "--agents × --user",
+        "--out × --user",
+        "--plugin × --skills",
+    ];
+
     #[cfg(feature = "ext-agent-config")]
     #[test]
-    fn agent_config_keeps_its_derived_interface() {
-        let mut derived = Cli::command();
-        derived.build();
-        let root = generated_root();
-        let verb = derived.find_subcommand("agent-config").unwrap();
-        let ours = root.find_subcommand("agent-config").unwrap();
-        let expected = derived_interface(None, |_, _| Vec::new(), &derived, verb, ours);
-        assert_top_level_interface(&root, &[("agent-config", expected)]);
+    fn agent_config_keeps_its_interface() {
+        use clap::error::ErrorKind::ArgumentConflict;
+        assert_top_level_interface(
+            &generated_root(),
+            &[("agent-config", AGENT_CONFIG_INTERFACE.to_vec())],
+        );
+        // What the derived command made of the probes; `pi --plugin`
+        // parses, and the operation refuses it.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
         assert_eq!(
             probe(&surface.augment(Cli::command()), AGENT_CONFIG_PROBES),
-            probe(&Cli::command(), AGENT_CONFIG_PROBES)
+            [
+                given(&[]),
+                Err(ArgumentConflict),
+                Err(ArgumentConflict),
+                Err(ArgumentConflict),
+                Err(ArgumentConflict),
+                Err(ArgumentConflict),
+                given(&[("#1", 1), ("--out", 1), ("--plugin", 1)]),
+            ]
         );
     }
 }

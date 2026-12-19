@@ -93,16 +93,14 @@ fn run() -> Result<()> {
     let repo = paths::open_repo(cli.root, cli.format, &global_config, None)?;
 
     // Guard: non-init commands require rdm.toml to exist at the resolved root.
-    // Exempt commands (Init, Bootstrap, AgentConfig, Hook, Info) are
-    // allowed to proceed without rdm.toml (as are the generated `rdm
-    // describe`, `rdm model` and `rdm config`, by their hints).
+    // Exempt commands (Init, Bootstrap, Hook, Info) are allowed to proceed
+    // without rdm.toml (as are the generated `rdm describe`, `rdm model`,
+    // `rdm config` and `rdm agent-config`, by their hints).
     let exempt = match &cli.command {
         // Info is diagnostic — it must work pre-`rdm init` so a plugin
         // resolving its environment can detect "no plan repo here" rather
         // than being blocked by this guard first.
         Command::Init { .. } | Command::Info { .. } => true,
-        #[cfg(feature = "ext-agent-config")]
-        Command::AgentConfig { .. } => true,
         #[cfg(feature = "git")]
         Command::Bootstrap { .. } | Command::Hook { .. } => true,
         // All other commands require rdm.toml.
@@ -160,29 +158,6 @@ fn run() -> Result<()> {
         )?,
 
         Command::Op { command } => commands::op::run(command, &root, &global_config, format)?,
-
-        #[cfg(feature = "ext-agent-config")]
-        Command::AgentConfig {
-            platform,
-            project,
-            out,
-            principles_file,
-            skills,
-            user,
-            plugin,
-            agents,
-        } => commands::agent_config::run(
-            platform,
-            project,
-            out,
-            principles_file,
-            skills,
-            user,
-            plugin,
-            agents,
-            &root,
-            &global_config,
-        )?,
 
         #[cfg(feature = "server")]
         Command::Serve {

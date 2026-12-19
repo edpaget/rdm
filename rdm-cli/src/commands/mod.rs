@@ -6,8 +6,6 @@ use is_terminal::IsTerminal;
 
 use crate::AppStore;
 
-#[cfg(feature = "ext-agent-config")]
-pub mod agent_config;
 pub mod ext;
 pub mod generated;
 pub mod info;
