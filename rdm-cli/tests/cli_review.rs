@@ -2754,7 +2754,7 @@ fn review_submit_no_body_no_hang_with_open_stdin_pipe() {
 
 /// Same as [`run_with_open_stdin_pipe`], but with additional environment
 /// variables layered over the child's inherited environment — used below to
-/// prove that `resolve_review_body`'s non-interactive path is gated by the
+/// prove that `resolve_terminal_body`'s non-interactive path is gated by the
 /// **TTY check**, not merely by `--no-edit`. `run_with_open_stdin_pipe` never
 /// needed this: every one of its callers already passes `--no-edit`.
 fn run_with_open_stdin_pipe_env(
@@ -2792,8 +2792,8 @@ fn run_with_open_stdin_pipe_env(
 }
 
 /// Regression coverage gap (tests-2): no test previously drove
-/// `resolve_review_body` with `--no-edit` **absent** against a non-TTY
-/// stdin. `resolve_review_body` (rdm-cli/src/commands/mod.rs) only opens
+/// `resolve_terminal_body` with `--no-edit` **absent** against a non-TTY
+/// stdin. `resolve_terminal_body` (rdm-cli/src/commands/mod.rs) only opens
 /// `$EDITOR`/`$VISUAL` when `!no_edit && io::stdin().is_terminal()` — the TTY
 /// check, not `no_edit` alone, is what keeps a non-interactive caller (an
 /// agent's Bash tool, stdin a pipe that is never closed) from ever launching
@@ -2806,12 +2806,12 @@ fn run_with_open_stdin_pipe_env(
 /// "the editor really launched"). If the TTY guard were dropped (e.g.
 /// `if !no_edit { open_editor() }`, discarding the `is_terminal()` half),
 /// `open_editor()` would run `false`, its `status()` would come back
-/// non-zero, and `resolve_review_body` would bail with "editor exited with
+/// non-zero, and `resolve_terminal_body` would bail with "editor exited with
 /// non-zero status" — so this test would start failing immediately, well
 /// within the 5-second hang timeout `run_with_open_stdin_pipe_env` enforces.
 ///
 /// Confirmed by hand while writing this test: temporarily rewriting
-/// `resolve_review_body` to `if !no_edit { open_editor() } else { Ok(None) }`
+/// `resolve_terminal_body` to `if !no_edit { open_editor() } else { Ok(None) }`
 /// (dropping the `is_terminal()` conjunct) turns this red with exactly that
 /// message; reverted immediately after.
 #[test]

@@ -196,6 +196,11 @@ pub struct AdapterHints {
     /// `a` is one the input schema does not require.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_unless: Vec<[String; 2]>,
+    /// Entries `(a, [b, …])`: `a` may be given only together with at least
+    /// one of the others. Each name an input property or the name of one of
+    /// [`adapter_flags`](Self::adapter_flags).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires_one_of: Vec<(String, Vec<String>)>,
     /// Flags that are the adapter's, not input properties.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adapter_flags: Vec<AdapterFlag>,
@@ -216,6 +221,18 @@ pub enum BodyInput {
     /// `--body`, else piped stdin, else an editor at a terminal unless the
     /// adapter's `--no-edit` is given (which the adapter adds).
     Editor,
+    /// `--body`, else an editor at a terminal unless the adapter's
+    /// `--no-edit` is given (which the adapter adds); stdin is never read.
+    FlagOrEditor,
+}
+
+impl BodyInput {
+    /// Whether the body may come from an editor, so the adapter adds
+    /// `--no-edit` to suppress it.
+    #[must_use]
+    pub fn edits(self) -> bool {
+        matches!(self, BodyInput::Editor | BodyInput::FlagOrEditor)
+    }
 }
 
 /// How one property is spelled and read as a flag
@@ -238,6 +255,10 @@ pub struct FlagHint {
     /// (`--from a b`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub multiple_values: bool,
+    /// Whether the flag's value may start with `-` (`--body "- a list"`),
+    /// rather than being read as another flag.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hyphen_values: bool,
 }
 
 impl FlagHint {
@@ -266,6 +287,13 @@ impl FlagHint {
     #[must_use]
     pub fn multiple_values(mut self) -> FlagHint {
         self.multiple_values = true;
+        self
+    }
+
+    /// The hint with the flag's value allowed to start with `-`.
+    #[must_use]
+    pub fn hyphen_values(mut self) -> FlagHint {
+        self.hyphen_values = true;
         self
     }
 }
@@ -466,6 +494,15 @@ impl AdapterHints {
         self
     }
 
+    /// The hints with `a` given only together with at least one of
+    /// `others`.
+    #[must_use]
+    pub fn requires_one_of(mut self, a: impl Into<String>, others: &[&str]) -> AdapterHints {
+        self.requires_one_of
+            .push((a.into(), others.iter().map(ToString::to_string).collect()));
+        self
+    }
+
     /// The hints with one more adapter flag.
     #[must_use]
     pub fn adapter_flag(mut self, flag: AdapterFlag) -> AdapterHints {
@@ -658,12 +695,17 @@ impl Manifest {
                 .iter()
                 .map(|flag| flag.flag.as_str())
                 .collect();
+            let one_of = hints
+                .requires_one_of
+                .iter()
+                .flat_map(|(a, others)| std::iter::once(a).chain(others));
             let conflicting = hints
                 .conflicts
                 .iter()
                 .chain(&hints.requires)
                 .chain(&hints.required_unless)
                 .flatten()
+                .chain(one_of)
                 .filter(|name| !adapter_flags.contains(name.as_str()));
             let hinted = hints
                 .positional

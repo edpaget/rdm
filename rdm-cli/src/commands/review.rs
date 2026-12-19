@@ -13,7 +13,7 @@ use rdm_ext_reviews::ops::{
 use rdm_ext_reviews::pending::{PendingReviewItem, PendingReviewKind};
 use rdm_ext_reviews::{display, json};
 
-use super::{commit_mutation, maybe_print_uncommitted_hint, resolve_review_body};
+use super::{commit_mutation, maybe_print_uncommitted_hint, resolve_terminal_body};
 use crate::paths;
 use crate::table;
 use crate::{AppStore, OutputFormat, ReviewCommand};
@@ -243,7 +243,7 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             let author = paths::resolve_review_author(author)?;
-            let body = resolve_review_body(body, no_edit)?;
+            let body = resolve_terminal_body(body, no_edit)?;
             let parsed = rdm_core::model::parse_review_target_ref(
                 crate::extensions::kinds(),
                 store,
@@ -366,7 +366,7 @@ pub fn run(
                     .context("failed to resolve --document")
                 })
                 .transpose()?;
-            let Some(body) = rdm_ext_reviews::ops::nonblank(resolve_review_body(body, no_edit)?)
+            let Some(body) = rdm_ext_reviews::ops::nonblank(resolve_terminal_body(body, no_edit)?)
             else {
                 bail!("comment body must not be empty — pass --body <text>");
             };
@@ -439,7 +439,7 @@ pub fn run(
             // this call site (and the comment arm) instead of living in
             // `BodyUpdate::apply`, whose exact-emptiness semantics other
             // entities (task/phase/roadmap update) already depend on.
-            let raw_body = resolve_review_body(body, no_edit)?;
+            let raw_body = resolve_terminal_body(body, no_edit)?;
             let blank_body_given = raw_body.as_deref().is_some_and(|b| b.trim().is_empty());
             if blank_body_given {
                 let existing = rdm_ext_reviews::ops::get_review(store, &project, &review_id)

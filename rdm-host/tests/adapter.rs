@@ -107,6 +107,7 @@ fn a_hinted_spec_is_shaped_as_a_command() {
             multiple_values: false,
             default: None,
             value_name_hint: None,
+            hyphen_values: false,
         }
     );
     let body = shape.param("text").unwrap();
@@ -509,6 +510,98 @@ fn a_body_reads_as_its_requiredness_says_unless_hinted() {
         BodyInput::Editor
     );
     assert_eq!(body_of(&[], AdapterHints::default()), BodyInput::Flag);
+    assert_eq!(
+        body_of(
+            &[],
+            AdapterHints::default().body("text", BodyInput::FlagOrEditor)
+        ),
+        BodyInput::FlagOrEditor
+    );
+}
+
+/// A review-comment-like operation: a flag-or-editor body and a quote whose
+/// values may start with `-`, and a mode that needs a quote or a line.
+fn comment(hints: AdapterHints) -> Result<CommandShape, ShapeError> {
+    CommandShape::new(
+        &spec(
+            "acme.comment",
+            json!({
+                "type": "object",
+                "properties": {
+                    "quote": { "type": "string" },
+                    "line": { "type": "string" },
+                    "mode": { "type": "string" },
+                    "no_edit": { "type": "boolean" },
+                    "body": { "type": "string" }
+                }
+            }),
+            hints,
+        ),
+        &["help"],
+    )
+}
+
+#[test]
+fn a_flag_or_editor_body_adds_no_edit_and_refuses_a_property_spelled_so() {
+    let hints = || {
+        AdapterHints::default()
+            .body("body", BodyInput::FlagOrEditor)
+            .flag("no_edit", FlagHint::default().long("skip"))
+    };
+    let shape = comment(hints()).unwrap();
+    assert_eq!(shape.body_input, BodyInput::FlagOrEditor);
+    assert!(BodyInput::FlagOrEditor.edits() && BodyInput::Editor.edits());
+    assert!(!BodyInput::Flag.edits() && !BodyInput::Piped.edits());
+    // `--no-edit` is the adapter's, so neither a property nor an adapter
+    // flag may be spelled so.
+    assert_eq!(
+        comment(AdapterHints::default().body("body", BodyInput::FlagOrEditor)).unwrap_err(),
+        ShapeError::NoEditClash {
+            op: "acme.comment".to_string(),
+            property: "no_edit".to_string()
+        }
+    );
+    assert_eq!(
+        comment(hints().adapter_flag(AdapterFlag::ignored("no-edit", None))).unwrap_err(),
+        ShapeError::AdapterFlagClash {
+            op: "acme.comment".to_string(),
+            flag: "no-edit".to_string()
+        }
+    );
+}
+
+#[test]
+fn hyphen_values_and_requires_one_of_reach_the_shape() {
+    let shape = comment(
+        AdapterHints::default()
+            .body("body", BodyInput::Flag)
+            .flag("quote", FlagHint::default().hyphen_values())
+            .flag("body", FlagHint::default().hyphen_values())
+            .requires_one_of("mode", &["quote", "line"]),
+    )
+    .unwrap();
+    assert!(shape.param("quote").unwrap().hyphen_values);
+    assert!(shape.param("body").unwrap().hyphen_values);
+    assert!(!shape.param("line").unwrap().hyphen_values);
+    let prop = |name: &str| Conflicting::Property(name.to_string());
+    assert_eq!(
+        shape.requires_one_of,
+        vec![(prop("mode"), vec![prop("quote"), prop("line")])]
+    );
+    for hints in [
+        AdapterHints::default().requires_one_of("nope", &["quote"]),
+        AdapterHints::default().requires_one_of("mode", &["quote", "nope"]),
+    ] {
+        let err = comment(hints).unwrap_err();
+        assert_eq!(
+            err,
+            ShapeError::UnknownConflict {
+                op: "acme.comment".to_string(),
+                name: "nope".to_string()
+            }
+        );
+        assert!(err.to_string().contains("requires-one-of"), "{err}");
+    }
 }
 
 #[test]
@@ -703,6 +796,29 @@ fn hints_round_trip_and_old_hints_still_parse() {
     assert_eq!(
         serde_json::from_value::<AdapterHints>(text).unwrap(),
         paired
+    );
+    let review = AdapterHints::default()
+        .body("body", BodyInput::FlagOrEditor)
+        .flag("quote", FlagHint::default().hyphen_values())
+        .requires_one_of("mode", &["quote", "line"]);
+    let text = serde_json::to_value(&review).unwrap();
+    assert_eq!(
+        text,
+        json!({
+            "body": "body",
+            "body_input": "flag-or-editor",
+            "flags": { "quote": { "hyphen_values": true } },
+            "requires_one_of": [["mode", ["quote", "line"]]]
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<AdapterHints>(text).unwrap(),
+        review
+    );
+    assert_eq!(
+        serde_json::to_value(FlagHint::default()).unwrap(),
+        json!({}),
+        "hyphen_values is not written when false"
     );
     let old: AdapterHints =
         serde_json::from_value(json!({ "positional": ["a"], "body": "b" })).unwrap();

@@ -145,7 +145,8 @@ pub fn resolve_body(body_flag: Option<String>, no_edit: bool) -> Result<Option<S
     }
 }
 
-/// Resolve body content for a `review start`/`comment`/`submit` invocation.
+/// Resolve body content for a `review start`/`comment`/`submit` invocation,
+/// and for any generated command whose body is `flag-or-editor`.
 ///
 /// Unlike [`resolve_body`] (used by the `create`-family commands, where a
 /// piped-heredoc body is documented ergonomics), this helper **never reads
@@ -166,8 +167,7 @@ pub fn resolve_body(body_flag: Option<String>, no_edit: bool) -> Result<Option<S
 /// the same class of bug in `task`/`phase`/`roadmap update`): `start`,
 /// `comment`, and `submit` have no existing value to "keep", so that type
 /// doesn't fit here.
-#[cfg(all(feature = "git", feature = "ext-reviews"))]
-pub fn resolve_review_body(body_flag: Option<String>, no_edit: bool) -> Result<Option<String>> {
+pub fn resolve_terminal_body(body_flag: Option<String>, no_edit: bool) -> Result<Option<String>> {
     if let Some(b) = body_flag {
         return Ok(Some(b));
     }
@@ -404,18 +404,18 @@ mod make_store_tests {
     }
 }
 
-#[cfg(all(test, feature = "git"))]
-mod resolve_review_body_tests {
+#[cfg(test)]
+mod resolve_terminal_body_tests {
     use super::*;
 
     /// `--body` is authoritative for review write commands too, verbatim
     /// through special characters.
     #[test]
-    fn resolve_review_body_returns_special_character_body_verbatim() {
+    fn resolve_terminal_body_returns_special_character_body_verbatim() {
         let special =
             "backtick `code` em-dash — curly “quotes” ellipsis … shell $!\\;|<>*~&& --no-edit";
 
-        let result = resolve_review_body(Some(special.to_string()), true).unwrap();
+        let result = resolve_terminal_body(Some(special.to_string()), true).unwrap();
 
         assert_eq!(result, Some(special.to_string()));
     }
@@ -424,8 +424,8 @@ mod resolve_review_body_tests {
     /// whether the test process's own stdin happens to be a TTY — `no_edit`
     /// short-circuits before the TTY check.
     #[test]
-    fn resolve_review_body_no_edit_without_body_is_none() {
-        let result = resolve_review_body(None, true).unwrap();
+    fn resolve_terminal_body_no_edit_without_body_is_none() {
+        let result = resolve_terminal_body(None, true).unwrap();
 
         assert_eq!(result, None);
     }

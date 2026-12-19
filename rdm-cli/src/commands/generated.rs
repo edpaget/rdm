@@ -126,17 +126,19 @@ pub(crate) fn run(
 /// Fills in a body that `--body` did not give, as the operation's body input
 /// says: from piped stdin (`piped`), or from piped stdin and else an editor
 /// unless `no_edit` (`editor`) — the create family's rule: `--body` is
-/// authoritative and trailing newlines are trimmed. A `flag` body is
-/// `--body` only, so stdin is never read.
+/// authoritative and trailing newlines are trimmed — or from an editor at a
+/// terminal unless `no_edit`, never reading stdin (`flag-or-editor`). A
+/// `flag` body is `--body` only, so stdin is never read.
 fn resolve_body(
     shape: &CommandShape,
     raw: &mut BTreeMap<String, Raw>,
     no_edit: bool,
 ) -> Result<()> {
-    let no_edit = match shape.body_input {
+    let (no_edit, reads_stdin) = match shape.body_input {
         BodyInput::Flag => return Ok(()),
-        BodyInput::Piped => true,
-        BodyInput::Editor => no_edit,
+        BodyInput::Piped => (true, true),
+        BodyInput::Editor => (no_edit, true),
+        BodyInput::FlagOrEditor => (no_edit, false),
     };
     let Some(body) = shape
         .params
@@ -149,7 +151,12 @@ fn resolve_body(
         Some(Raw::Values(values)) => values.into_iter().last(),
         _ => None,
     };
-    if let Some(text) = super::resolve_body(given, no_edit)? {
+    let resolved = if reads_stdin {
+        super::resolve_body(given, no_edit)?
+    } else {
+        super::resolve_terminal_body(given, no_edit)?
+    };
+    if let Some(text) = resolved {
         raw.insert(body.property.clone(), Raw::Values(vec![text]));
     }
     Ok(())

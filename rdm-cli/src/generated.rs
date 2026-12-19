@@ -26,7 +26,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use clap::builder::PossibleValuesParser;
-use clap::{Arg, ArgAction, ArgMatches, Command, CommandFactory};
+use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command, CommandFactory};
 use rdm_core::config::GlobalConfig;
 use rdm_host::adapter::{
     BODY_FLAG, CommandShape, Conflicting, NO_EDIT_FLAG, Param, ParamKind, ParamSource, Raw,
@@ -617,7 +617,7 @@ fn shell_word(word: &str) -> String {
 }
 
 /// The clap command of one generated operation: its last word, its
-/// aliases, help, parameters, adapter flags and conflicts.
+/// aliases, help, parameters, adapter flags, conflicts and requirements.
 fn verb_command(shape: &CommandShape) -> Command {
     let mut verb = Command::new(shape.verb.clone())
         .about(shape.summary.clone())
@@ -630,7 +630,7 @@ fn verb_command(shape: &CommandShape) -> Command {
         .iter()
         .map(|param| arg(param, shape.body_input))
         .collect();
-    if shape.body_input == BodyInput::Editor {
+    if shape.body_input.edits() {
         args.push(
             Arg::new(flag_id(NO_EDIT_FLAG))
                 .long(NO_EDIT_FLAG)
@@ -650,7 +650,22 @@ fn verb_command(shape: &CommandShape) -> Command {
     relate(&shape.conflicts, Arg::conflicts_with);
     relate(&shape.requires, Arg::requires);
     relate(&shape.required_unless, Arg::required_unless_present);
-    verb.args(args)
+    // `a` needs at least one of the others: a group of them, which `a`
+    // requires.
+    let mut groups = Vec::new();
+    for (a, others) in &shape.requires_one_of {
+        let a = conflict_id(a);
+        let group = format!("any:{a}");
+        if let Some(arg) = args.iter_mut().find(|arg| arg.get_id() == a.as_str()) {
+            *arg = arg.clone().requires(group.clone());
+        }
+        groups.push(
+            ArgGroup::new(group)
+                .multiple(true)
+                .args(others.iter().map(conflict_id)),
+        );
+    }
+    verb.args(args).groups(groups)
 }
 
 /// The clap id of adapter flag `flag`.
@@ -714,6 +729,9 @@ fn arg(param: &Param, body_input: BodyInput) -> Arg {
     if let Some(values) = &param.possible_values {
         arg = arg.value_parser(PossibleValuesParser::new(values.clone()));
     }
+    if param.hyphen_values {
+        arg = arg.allow_hyphen_values(true);
+    }
     if let Some(var) = &param.env {
         arg = arg.env(var.clone());
     }
@@ -727,6 +745,7 @@ fn arg(param: &Param, body_input: BodyInput) -> Arg {
         BodyInput::Flag => None,
         BodyInput::Piped => Some("or piped on stdin"),
         BodyInput::Editor => Some("or piped on stdin, else written in an editor"),
+        BodyInput::FlagOrEditor => Some("else written in an editor; stdin is never read"),
     };
     let help = match (param.source, suffix, &param.help) {
         (ParamSource::Body, Some(suffix), Some(help)) => Some(format!("{help} ({suffix})")),
@@ -747,7 +766,7 @@ pub(crate) fn adapter_values(
     matches: &ArgMatches,
 ) -> BTreeMap<String, Option<String>> {
     let mut given = BTreeMap::new();
-    if shape.body_input == BodyInput::Editor && matches.get_flag(&flag_id(NO_EDIT_FLAG)) {
+    if shape.body_input.edits() && matches.get_flag(&flag_id(NO_EDIT_FLAG)) {
         given.insert(NO_EDIT_FLAG.to_string(), None);
     }
     for flag in &shape.adapter_flags {
@@ -1274,6 +1293,63 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_flag_or_editor_body_hyphen_values_and_requires_one_of_satisfy_clap() {
+        use clap::error::ErrorKind;
+        let comment = spec(
+            "zz.comment",
+            object(
+                json!({
+                    "quote": { "type": "string" },
+                    "line": { "type": "string" },
+                    "mode": { "type": "string" },
+                    "body": { "type": "string" }
+                }),
+                &[],
+            ),
+            AdapterHints::default()
+                .body("body", BodyInput::FlagOrEditor)
+                .flag("body", FlagHint::default().hyphen_values())
+                .flag("quote", FlagHint::default().hyphen_values())
+                .requires_one_of("mode", &["quote", "line"]),
+        );
+        let host = host_of(vec![Box::new(Specs("zz".to_string(), vec![comment]))]);
+        let derived = Cli::command();
+        let surface = Surface::new(&host, &derived, &crate::extensions::builtin_names());
+        let augmented = surface.augment(derived);
+        augmented.clone().debug_assert();
+        let parse = |args: &[&str]| {
+            augmented
+                .clone()
+                .try_get_matches_from(["rdm", "zz", "comment"].iter().chain(args))
+        };
+        // A value starting with `-` is the flag's one value.
+        let matches = parse(&["--quote", "-q", "--body", "- a list", "--no-edit"]).unwrap();
+        let (op, verb) = surface.matched(&matches).unwrap();
+        assert_eq!(
+            op.shape.input(&raw_values(&op.shape, verb)).unwrap(),
+            json!({ "quote": "-q", "body": "- a list" })
+        );
+        assert_eq!(
+            adapter_values(&op.shape, verb),
+            BTreeMap::from([("no-edit".to_string(), None)])
+        );
+        // `--line` takes no hyphen value.
+        assert!(parse(&["--line", "-1"]).is_err());
+        // `--mode` needs `--quote` or `--line`.
+        assert_eq!(
+            parse(&["--mode", "m"]).unwrap_err().kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+        parse(&["--mode", "m", "--quote", "q"]).unwrap();
+        parse(&["--mode", "m", "--line", "1"]).unwrap();
+        parse(&["--mode", "m", "--line", "1", "--quote", "q"]).unwrap();
+        parse(&["--quote", "q"]).unwrap();
+        let generated = augmented.find_subcommand("zz").unwrap();
+        let help = help_of(generated.find_subcommand("comment").unwrap());
+        assert!(help.contains("stdin is never read"), "{help}");
+    }
+
     /// The help `command` renders, as text.
     fn help_of(command: &Command) -> String {
         command.clone().render_long_help().to_string()
@@ -1503,7 +1579,8 @@ mod tests {
     /// What a user can observe of `arg`, as one line: how it is named
     /// (`--<long>`, or `#<index>` for a positional), whether it is required,
     /// how many values it takes, whether it repeats, how its values split,
-    /// its default and the values it accepts.
+    /// whether a value may start with `-`, its default and the values it
+    /// accepts.
     #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps", feature = "ext-plans"))]
     fn arg_fact(arg: &Arg) -> String {
         let mut fact = arg
@@ -1527,6 +1604,9 @@ mod tests {
             }
             if let Some(delimiter) = arg.get_value_delimiter() {
                 fact.push_str(&format!(" split '{delimiter}'"));
+            }
+            if arg.is_allow_hyphen_values_set() {
+                fact.push_str(" hyphen-values");
             }
             for default in arg.get_default_values() {
                 fact.push_str(&format!(" default {}", default.to_string_lossy()));

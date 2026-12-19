@@ -65,15 +65,18 @@ extension that reads another kind's statuses through the registry should
 require `"^0.1.6"`.
 
 `0.1.7` adds the adapter hints that state a whole command interface to an
-operation's `hints` in the manifest: `body_input`, `project`, `flags`,
-`conflicts`, `requires`, `required_unless`, `adapter_flags` and `command`
+operation's `hints` in the manifest: `body_input` (`flag`, `piped`,
+`editor` or `flag-or-editor`), `project`, `flags` (with a flag's
+`hyphen_values`), `conflicts`, `requires`, `required_unless`,
+`requires_one_of`, `adapter_flags` and `command`
 (see [the host's Operations](extension-host.md#operations)). Each is
 optional and absent from the encoding when empty, so the change is
 additive: an older host ignores them and generates the command its older
 hints describe. It also adds an operation spec's `view` and the
 [`op/view`](#opview) method that answers it: the host sends `op/view` only
 for an operation that sets `view`, so an older child is never sent one. A
-view's `hint` block may carry a `label` (absent, `Next`). An extension that relies on
+view's `hint` block may carry a `label` (absent, `Next`), and a view may
+hold a `quote` block. An extension that relies on
 any of these should require `"^0.1.7"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
@@ -1005,9 +1008,9 @@ Result:
             "type": "object",
             "required": ["block"],
             "properties": {
-              "block": { "enum": ["heading", "fields", "table", "list", "text", "body", "hint"] }
+              "block": { "enum": ["heading", "fields", "table", "list", "text", "body", "quote", "hint"] }
             },
-            "$comment": "heading {level, text}; fields {fields: [{label, value}]}; table {columns, rows, empty?}; list {items}; text {text}; body {text}; hint {text, next?: {op, input}}"
+            "$comment": "heading {level, text}; fields {fields: [{label, value}]}; table {columns, rows, empty?}; list {items}; text {text}; body {text}; quote {text}; hint {text, next?: {op, input}, label?}"
           }
         }
       }

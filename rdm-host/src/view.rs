@@ -1,6 +1,6 @@
 //! The rendering vocabulary an operation's output is described in for a
 //! person: a [`View`] of [`Block`]s — headings, key/value fields, tables,
-//! lists, text, a document body and next-step hints.
+//! lists, text, a document body, quoted text and next-step hints.
 //!
 //! An extension builds a view from an operation's output
 //! ([`Extension::view`](crate::extension::Extension::view)); an adapter
@@ -23,6 +23,7 @@
 //! | list | one item per line | `- item` lines |
 //! | text | the text | the text |
 //! | body | verbatim | verbatim |
+//! | quote | each line as `  > line` (`  >` when empty) | each line as `> line` (`>` when empty) |
 //! | hint | `<label>: <command>`, else `Hint: <text>` | ``> **<label>:** `<command>` ``, else `> **Hint:** <text>` |
 //!
 //! A table with no rows prints its `empty` text when it has one and nothing
@@ -100,6 +101,11 @@ pub enum Block {
     /// A document body, printed verbatim.
     Body {
         /// The body.
+        text: String,
+    },
+    /// Quoted source text: what a comment anchors to, say.
+    Quote {
+        /// The quoted text.
         text: String,
     },
     /// A hint at what to do next.
@@ -260,6 +266,18 @@ impl Block {
                 })
                 .collect(),
             Block::Text { text } | Block::Body { text } => line_ended(text),
+            Block::Quote { text } => {
+                let prefix = match flavor {
+                    Flavor::Text => "  > ",
+                    Flavor::Markdown => "> ",
+                };
+                text.lines()
+                    .map(|line| match line {
+                        "" => format!("{}\n", prefix.trim_end()),
+                        line => format!("{prefix}{line}\n"),
+                    })
+                    .collect()
+            }
             Block::Hint { text, next, label } => {
                 let spelled = next
                     .as_ref()
@@ -347,6 +365,12 @@ impl View {
     #[must_use]
     pub fn body(self, text: impl Into<String>) -> View {
         self.push(Block::Body { text: text.into() })
+    }
+
+    /// The view with quoted source text appended.
+    #[must_use]
+    pub fn quote(self, text: impl Into<String>) -> View {
+        self.push(Block::Quote { text: text.into() })
     }
 
     /// The view with a hint appended: `next`, spelled by the adapter, else

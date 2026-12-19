@@ -34,14 +34,16 @@
 //!   hint names the variable whose value stands in for an absent argument.
 //! - **Spelling.** A `flags` hint respells a property's flag (`long`), names
 //!   its value in help (`value_name`), keeps a list flag's commas in its
-//!   values (`comma_separated: false`) and lets one occurrence take several
-//!   values (`multiple_values`). A schema `default` is the parameter's
-//!   default value, as text.
+//!   values (`comma_separated: false`), lets one occurrence take several
+//!   values (`multiple_values`) and lets a value start with `-`
+//!   (`hyphen_values`). A schema `default` is the parameter's default value,
+//!   as text.
 //! - **Body input.** The `body_input` hint says where the body comes from
-//!   besides `--body`: `flag` (nowhere), `piped` (piped stdin) or `editor`
+//!   besides `--body`: `flag` (nowhere), `piped` (piped stdin), `editor`
 //!   (piped stdin, else an editor, which the adapter's `--no-edit`
-//!   suppresses). Absent, a required body is `piped` and an optional one
-//!   `flag`.
+//!   suppresses) or `flag-or-editor` (an editor, which `--no-edit`
+//!   suppresses; stdin is never read). Absent, a required body is `piped`
+//!   and an optional one `flag`.
 //! - **Adapter flags and conflicts.** `adapter_flags` are flags of the
 //!   adapter's own, which set no property ([`AdapterAction`]); `conflicts`
 //!   are pairs of parameters — properties or adapter flags — that may not be
@@ -50,7 +52,8 @@
 //!   be given only together with `b`; a `required_unless` pair `[a, b]`
 //!   makes `a` required unless `b` is given, so `a` must be a property the
 //!   schema does not require. Each side is a property or an adapter flag,
-//!   as a conflict's is.
+//!   as a conflict's is. A `requires_one_of` entry `(a, [b, …])` lets `a`
+//!   be given only together with at least one of the others.
 //! - **Place.** The `command` hint's `path` is the command's words:
 //!   `<group> <verb>` when absent, one word for a top-level verb, none for
 //!   an operation that is no command ([`CommandShape::is_command`]); its
@@ -70,8 +73,8 @@ use crate::view::{NoSpell, View};
 /// The flag a required or optional body is always read from.
 pub const BODY_FLAG: &str = "body";
 
-/// The switch an editor body ([`BodyInput::Editor`]) adds, suppressing the
-/// editor.
+/// The switch an editor body ([`BodyInput::Editor`],
+/// [`BodyInput::FlagOrEditor`]) adds, suppressing the editor.
 pub const NO_EDIT_FLAG: &str = "no-edit";
 
 /// An operation as an adapter-neutral command: `<group> <verb>` and its
@@ -152,12 +155,15 @@ pub struct CommandShape {
     pub requires: Vec<[Conflicting; 2]>,
     /// The pairs `[a, b]` where `a` is required unless `b` is given.
     pub required_unless: Vec<[Conflicting; 2]>,
+    /// The entries `(a, [b, …])` where `a` may be given only together with
+    /// at least one of the others.
+    pub requires_one_of: Vec<(Conflicting, Vec<Conflicting>)>,
 }
 
 /// One side of a pair of parameters: a conflict
 /// ([`CommandShape::conflicts`]), a requirement
-/// ([`CommandShape::requires`]) or a stand-in
-/// ([`CommandShape::required_unless`]).
+/// ([`CommandShape::requires`], [`CommandShape::requires_one_of`]) or a
+/// stand-in ([`CommandShape::required_unless`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Conflicting {
     /// The parameter of this input property.
@@ -201,6 +207,8 @@ pub struct Param {
     pub default: Option<String>,
     /// The name of its value in help, when a hint names it.
     pub value_name_hint: Option<String>,
+    /// Whether its value may start with `-`, from its `flags` hint.
+    pub hyphen_values: bool,
 }
 
 /// Where a parameter's value comes from on a command line.
@@ -336,8 +344,8 @@ pub enum ShapeError {
         /// The property.
         property: String,
     },
-    /// A conflict, requires or required-unless pair names neither a
-    /// parameter nor an adapter flag.
+    /// A conflict, requires, required-unless or requires-one-of hint names
+    /// neither a parameter nor an adapter flag.
     UnknownConflict {
         /// The operation.
         op: String,
@@ -428,8 +436,9 @@ impl fmt::Display for ShapeError {
             ),
             ShapeError::UnknownConflict { op, name } => write!(
                 f,
-                "operation `{op}` pairs `{name}` in a conflicts, requires or required-unless \
-                 hint, but it is neither an input property nor one of its adapter flags"
+                "operation `{op}` names `{name}` in a conflicts, requires, required-unless or \
+                 requires-one-of hint, but it is neither an input property nor one of its \
+                 adapter flags"
             ),
             ShapeError::RequiredUnlessRequired { op, property } => write!(
                 f,
@@ -650,8 +659,9 @@ impl CommandShape {
     /// not an object schema, a property cannot be a flag or would be one the
     /// adapter reserves or another property's, the positionals are out of
     /// order, the body is also positional, an adapter flag is unusable or
-    /// taken, a conflicts, requires or required-unless pair names nothing or
-    /// makes a required property required unless another is given, or the
+    /// taken, a conflicts, requires, required-unless or requires-one-of hint
+    /// names nothing, a required-unless pair makes a required property
+    /// required unless another is given, or the
     /// command path is malformed.
     pub fn new(spec: &OperationSpec, reserved_flags: &[&str]) -> Result<CommandShape, ShapeError> {
         let op = spec.name.clone();
@@ -747,6 +757,7 @@ impl CommandShape {
                     default
                 },
                 value_name_hint: hint.value_name.clone(),
+                hyphen_values: hint.hyphen_values,
                 kind,
             }
         };
@@ -806,7 +817,7 @@ impl CommandShape {
                     flag: param.flag,
                 });
             }
-            if body_input == BodyInput::Editor && param.flag == NO_EDIT_FLAG {
+            if body_input.edits() && param.flag == NO_EDIT_FLAG {
                 return Err(ShapeError::NoEditClash {
                     op,
                     property: name.to_string(),
@@ -827,7 +838,7 @@ impl CommandShape {
         if params.iter().any(|param| param.source == ParamSource::Body) {
             taken.insert(BODY_FLAG);
         }
-        if body_input == BodyInput::Editor {
+        if body_input.edits() {
             taken.insert(NO_EDIT_FLAG);
         }
         for adapter_flag in &hints.adapter_flags {
@@ -871,6 +882,19 @@ impl CommandShape {
         let conflicts = pairs(&hints.conflicts).map_err(unknown)?;
         let requires = pairs(&hints.requires).map_err(unknown)?;
         let required_unless = pairs(&hints.required_unless).map_err(unknown)?;
+        let requires_one_of = hints
+            .requires_one_of
+            .iter()
+            .map(|(a, others)| {
+                let a = side(a).ok_or_else(|| a.clone())?;
+                let others = others
+                    .iter()
+                    .map(|other| side(other).ok_or_else(|| other.clone()))
+                    .collect::<Result<Vec<_>, String>>()?;
+                Ok((a, others))
+            })
+            .collect::<Result<Vec<_>, String>>()
+            .map_err(unknown)?;
         if let Some([Conflicting::Property(property), _]) = required_unless.iter().find(
             |[a, _]| matches!(a, Conflicting::Property(name) if required.contains(name.as_str())),
         ) {
@@ -895,6 +919,7 @@ impl CommandShape {
             conflicts,
             requires,
             required_unless,
+            requires_one_of,
         })
     }
 

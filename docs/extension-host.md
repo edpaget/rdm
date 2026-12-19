@@ -171,15 +171,19 @@ renders it, with whatever it knows about how to satisfy one.
   - `env`, a property's default taken from an environment variable;
   - `body`, the property that is the document body, and `body_input`, where
     else it comes from: `flag` (`--body` only), `piped` (`--body`, else
-    piped stdin) or `editor` (`--body`, else piped stdin, else an editor at
-    a terminal unless `--no-edit`, which the adapter adds). Absent, a
+    piped stdin), `editor` (`--body`, else piped stdin, else an editor at
+    a terminal unless `--no-edit`, which the adapter adds) or
+    `flag-or-editor` (`--body`, else an editor at a terminal unless
+    `--no-edit`, which the adapter adds; stdin is never read). Absent, a
     required body is `piped` and an optional one `flag`;
   - `project`, the property naming the project: an optional flag the
     adapter fills from its own resolution when it is not given;
   - `flags`, per property: `long` respells its flag (`{"tags": {"long":
     "tag"}}` is `--tag`), `value_name` names its value in help, a list
-    flag's `comma_separated: false` keeps `--tag a,b` one value, and
-    `multiple_values` lets one occurrence take several (`--from a b`);
+    flag's `comma_separated: false` keeps `--tag a,b` one value,
+    `multiple_values` lets one occurrence take several (`--from a b`), and
+    `hyphen_values` lets a value start with `-` (`--body "- a list"`) — the
+    body's own flag included;
   - `conflicts`, pairs that may not be given together, each an input
     property or an adapter flag;
   - `requires`, pairs `[a, b]` where `a` may be given only together with
@@ -187,6 +191,9 @@ renders it, with whatever it knows about how to satisfy one.
     unless `b` is — each side an input property or an adapter flag, as a
     conflict's is. A `required_unless` pair's `a` must be a property the
     input schema does not require, or the operation is no command;
+  - `requires_one_of`, entries `[a, [b, …]]` where `a` may be given only
+    together with at least one of the others, each name an input property
+    or an adapter flag;
   - `adapter_flags`, flags that are the adapter's and set no property, each
     `{flag, help?, action}`: `ignored` (accepted, no effect — kept for
     callers that still pass it), `context` (`{key, value_name?}`: the
@@ -199,8 +206,9 @@ renders it, with whatever it knows about how to satisfy one.
     parent group's help line).
 
   Every property a hint names must be a top-level property of the input
-  schema — a `conflicts`, `requires` or `required_unless` pair's may
-  instead be one of the operation's adapter flags, and a `numbered` flag's
+  schema — a `conflicts`, `requires`, `required_unless` or
+  `requires_one_of` entry's may instead be one of the operation's adapter
+  flags, and a `numbered` flag's
   must be one of the output schema
   (`invalid-output-hint` otherwise). Every hint but `positional`, `env` and
   `body` arrived in host API `0.1.7`; an extension using one should require
@@ -239,6 +247,8 @@ of `Block`s —
   when there are none;
 - `list { items }`, `text { text }`, and `body { text }` (a document body,
   printed verbatim);
+- `quote { text }`: quoted source text, such as what a review comment
+  anchors to (`View::quote`). It arrived in host API `0.1.7`;
 - `hint { text, next?, label? }`: what to do next, `next` naming an
   operation and its input (`{ op, input }`) rather than a command line,
   since only the adapter knows which command runs an operation and how to
@@ -268,6 +278,7 @@ one blank line apart and every line ends with a line feed:
 | table | a header row and the rows, columns padded two spaces apart | a GFM pipe table, `\|` escaped and line breaks as spaces |
 | list | one item per line | `- item` lines |
 | text, body | as given | as given |
+| quote | each line as `  > line` (`  >` when empty) | each line as `> line` (`>` when empty) |
 | hint | `<label>: <command>` (`Next` when unlabelled), else `Hint: <text>` | ``> **<label>:** `<command>` ``, else `> **Hint:** <text>` |
 
 A table with no rows prints its `empty` text, or nothing. The `spell`
@@ -1254,12 +1265,14 @@ callable through `rdm op call`.
   `body_input`: `piped` reads it from piped stdin when `--body` is not given
   (trailing newlines are trimmed, no editor opens), `editor` does too and
   otherwise opens `$VISUAL`/`$EDITOR` at a terminal, adding `--no-edit` to
-  suppress that, and `flag` reads it from nowhere else — stdin is never
-  read. With no `body_input`, a required body is `piped` and an optional one
-  `flag`. The command line never requires a body, and the host's validation
-  does once it is resolved. A body that is also positional, and a property
-  spelled `--no-edit` beside an `editor` body, make the operation no
-  command.
+  suppress that, `flag-or-editor` opens the editor the same way but never
+  reads stdin (so a command run with stdin an open pipe never waits on it),
+  and `flag` reads it from nowhere else — stdin is never read. With no
+  `body_input`, a required body is `piped` and an optional one `flag`. The
+  command line never requires a body, and the host's validation does once
+  it is resolved. A body that is also positional, and a property spelled
+  `--no-edit` beside an `editor` or `flag-or-editor` body, make the
+  operation no command.
 - **Project.** The `project` hint's property is an optional `--<flag>`;
   when it is not given, rdm resolves it as every command resolves
   `--project`: `RDM_PROJECT`, else the repo's `default_project`, else the
@@ -1277,7 +1290,10 @@ callable through `rdm op call`.
   `comma_separated: false` keeps `--tag a,b` one value, and its
   `multiple_values` lets one occurrence take several, `--from a b`),
   several arguments as the last positional; anything else is JSON text; a
-  property with no `type` is JSON when it parses and text otherwise.
+  property with no `type` is JSON when it parses and text otherwise. A
+  `flags` hint's `hyphen_values` lets a flag's value start with `-`
+  (`--body "- a list"`, clap's `allow_hyphen_values`) instead of being
+  read as another flag.
 - **Adapter flags** are rdm's, not the operation's: an `ignored` flag is a
   switch accepted with no effect; a `context` flag takes a value that
   becomes the call-context entry its `key` names (`--override-gate
@@ -1291,7 +1307,9 @@ callable through `rdm op call`.
 - **Requires and required-unless.** A `requires` pair `[a, b]` is clap's
   `requires` on `a`: `a` without `b` is refused (exit 2). A
   `required_unless` pair `[a, b]` is clap's `required_unless_present` on
-  `a`: with neither given, `a` is a missing required argument (exit 2).
+  `a`: with neither given, `a` is a missing required argument (exit 2). A
+  `requires_one_of` entry `[a, [b, …]]` is a clap group of the others,
+  which `a` requires: `a` with none of them is refused (exit 2).
 - **Help** is the property's `description`; the verb's is the operation's
   `summary`, with the `command` hint's `about` under it in `--help`, its
   `aliases` listed beside it, and its group's help line the first

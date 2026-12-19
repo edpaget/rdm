@@ -189,6 +189,42 @@ fn a_view_round_trips_through_json() {
 }
 
 #[test]
+fn a_quote_reads_as_quoted_lines() {
+    let view = View::new()
+        .heading(3, "Comment 1")
+        .quote("first line\n\nthird line")
+        .body("The comment.");
+    assert_eq!(
+        view.text(&NoSpell),
+        "### Comment 1\n\n  > first line\n  >\n  > third line\n\nThe comment.\n"
+    );
+    assert_eq!(
+        view.markdown(&NoSpell),
+        "### Comment 1\n\n> first line\n>\n> third line\n\nThe comment.\n"
+    );
+    // An empty quote prints nothing, and no blank line for it.
+    assert_eq!(
+        View::new()
+            .paragraph("a")
+            .quote("")
+            .paragraph("b")
+            .text(&NoSpell),
+        "a\n\nb\n"
+    );
+    let encoded = serde_json::to_value(View::new().quote("q")).unwrap();
+    assert_eq!(
+        encoded["blocks"][0],
+        json!({ "block": "quote", "text": "q" })
+    );
+    assert_eq!(
+        serde_json::from_value::<View>(encoded).unwrap().blocks,
+        vec![Block::Quote {
+            text: "q".to_string()
+        }]
+    );
+}
+
+#[test]
 fn a_labelled_hint_names_its_step_with_its_label() {
     let step = || {
         Some(NextStep {

@@ -351,6 +351,23 @@ fn every_interface_hint_must_name_what_it_hints() {
         invalid("nope")
     );
     assert_eq!(
+        spec(AdapterHints::default().requires_one_of("nope", &["slug"])).check(),
+        invalid("nope")
+    );
+    assert_eq!(
+        spec(AdapterHints::default().requires_one_of("slug", &["no-edit", "nope"])).check(),
+        invalid("no-edit")
+    );
+    assert_eq!(
+        spec(
+            AdapterHints::default()
+                .adapter_flag(AdapterFlag::ignored("no-edit", None))
+                .requires_one_of("slug", &["no-edit"])
+        )
+        .check(),
+        Ok(())
+    );
+    assert_eq!(
         spec(
             AdapterHints::default()
                 .adapter_flag(AdapterFlag::ignored("no-edit", None))
