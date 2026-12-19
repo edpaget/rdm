@@ -1721,8 +1721,8 @@ For a plan-repo document target, a survivor with a line span gets ONE command:
 value is built from the normalized safe integers, so no finder text reaches the
 command line, and rdm captures the snippet from the document at the review's
 `created_commit`. A span past the end of the body is refused as
-`line-out-of-range`, which core stores whole-document and reports on the one
-JSON line; the ladder tallies it with the SAME emitter
+`line-out-of-range`, which core stores whole-document and reports in the
+command's `--format json` output; the ladder tallies it with the SAME emitter
 (`persistFallbackComment`) the path-anchored line uses, so it counts in
 `anchorsDegraded=` like any other lost anchor and never parks.
 
@@ -1743,8 +1743,9 @@ is unchanged. When core refuses the anchor — `QuoteOutsideChangedHunks`,
 its own reason in the stored `anchor_state` and the requested path in
 `intended_path`, and exits 0. Any other failure (usage, store, git, source
 discovery) still exits nonzero and aborts the ladder through the line's
-`|| exit 1`. The command prints one JSON line on stdout; the ladder reads its
-`anchor_state` (present only on a refusal) and, when set, tallies the comment
+`|| exit 1`. The ladder runs the command with `--format json`, so it prints
+the stored comment as JSON on stdout; the ladder reads its `anchor_state`
+(present only on a refusal) and, when set, tallies the comment
 into a run-time counter (`RDM_PERSIST_RUNTIME_DEGRADED`). This is a mechanical
 property of the emitted bytes, not something a caller has to remember to do —
 see "The all-anchors-degraded signal (AC4)" below for how the tally reaches the
@@ -1897,13 +1898,14 @@ treats it like any other persist failure.
 Mechanically: a per-finding `mktemp` scratch file
 (`RDM_PERSIST_COMMENT_JSON`, same hygiene as `RDM_PERSIST_START_JSON` —
 created with `mktemp`, `|| exit 1`, removed after use, including on the
-failure path) captures the anchored `review comment` line's JSON line; `sed`
-reads its `anchor_state` into `RDM_PERSIST_ANCHOR_REASON`. When that is
-non-empty the comment is counted into `RDM_PERSIST_RUNTIME_DEGRADED`, and the
-`head-not-in-source` check runs. The reason is read by enum value, never from
-the refusal's prose: the refusal text (which can echo the finder's quote) goes
-to stderr, and every caller-supplied string in the JSON line is JSON-escaped,
-so no quote or path can forge the `"anchor_state"` key the ladder reads.
+failure path) captures the anchored `review comment` line's `--format json`
+output; `sed` reads its `anchor_state` into `RDM_PERSIST_ANCHOR_REASON`. When
+that is non-empty the comment is counted into `RDM_PERSIST_RUNTIME_DEGRADED`,
+and the `head-not-in-source` check runs. The reason is read by enum value,
+never from the refusal's prose: the refusal text (which can echo the finder's
+quote) is at most a JSON string value (a warning's message), and every
+caller-supplied string in the output is JSON-escaped, so no quote or path can
+forge the `"anchor_state"` key the ladder reads.
 
 A build-time drop and a whole-document-by-design finding are recorded
 directly: `review comment --anchor-state <reason> [--intended-path <path>]`

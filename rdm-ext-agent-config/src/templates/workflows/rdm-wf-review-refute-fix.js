@@ -2195,7 +2195,8 @@ function isChangeTarget(ref) {
 // path absent at the reviewed head, …) is rdm-core's to name: the path-anchored
 // line runs `review comment --on-anchor-failure whole-document`, and core
 // records its own reason in the comment's stored `anchor_state` and reports it
-// in the one JSON line that command prints. This writer never re-derives it.
+// in the JSON that command prints under `--format json`. This writer never
+// re-derives it.
 const PERSIST_DEGRADED_REASONS = ['path-missing', 'outside-hunk', 'start-fallback'];
 
 // The persist ACK round-trip is GONE, and with it PERSIST_ACK_SCHEMA,
@@ -2875,10 +2876,11 @@ function shellQuote(value) { return "'" + String(value).replace(/'/g, "'\"'\"'")
 // Only rdm-core knows at RUN TIME whether the anchor lands (a quote inside a
 // touched hunk, a path present at the reviewed head, a line range inside the
 // body). `--on-anchor-failure whole-document` makes core store a refused
-// anchor whole-document with its own reason (`anchor_state`), exit 0, and
-// print ONE JSON line on stdout — captured in a per-finding mktemp scratch
-// file (same hygiene as RDM_PERSIST_START_JSON: `mktemp`, `|| exit 1`,
-// removed after use, including on the failure path).
+// anchor whole-document with its own reason (`anchor_state`) and exit 0; run
+// with `--format json`, the command prints the stored comment as JSON on
+// stdout — captured in a per-finding mktemp scratch file (same hygiene as
+// RDM_PERSIST_START_JSON: `mktemp`, `|| exit 1`, removed after use, including
+// on the failure path).
 function persistFallbackComment(bin, anchorFlags, proj) {
   const IND = '  ';
   return (
@@ -2887,15 +2889,16 @@ function persistFallbackComment(bin, anchorFlags, proj) {
     bin +
     ' review comment "$RDM_REVIEW_ID" ' +
     anchorFlags +
-    ' --on-anchor-failure whole-document --body "$RDM_PERSIST_BODY" --no-edit' +
+    ' --on-anchor-failure whole-document --body "$RDM_PERSIST_BODY" --no-edit --format json' +
     proj +
     ' > "$RDM_PERSIST_COMMENT_JSON" < /dev/null || { rm -f "$RDM_PERSIST_COMMENT_JSON"; exit 1; }\n' +
     // The reported `anchor_state` is present ONLY when the anchor was
-    // refused (an anchored comment's line carries none). The refusal TEXT,
-    // which can echo the finder's quote, goes to stderr and never into this
-    // line, and every caller-supplied string value in the line is
-    // JSON-escaped — so no quote or path can forge an `"anchor_state"` key
-    // for this `sed` to match.
+    // refused (an anchored comment's JSON carries none), on its own line of
+    // the document. The refusal TEXT, which can echo the finder's quote,
+    // never forms a key: it travels, if at all, as a JSON string (a
+    // warning's message), and every caller-supplied string value in the
+    // document is JSON-escaped — so no quote or path can forge an
+    // `"anchor_state"` key for this `sed` to match.
     'RDM_PERSIST_ANCHOR_REASON=$(sed -n \'s/.*"anchor_state"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\' "$RDM_PERSIST_COMMENT_JSON" | head -n 1)\n' +
     'rm -f "$RDM_PERSIST_COMMENT_JSON"\n' +
     'if [ -n "$RDM_PERSIST_ANCHOR_REASON" ]; then\n' +
@@ -3158,8 +3161,9 @@ function persistReviewCommands(result, target, cfg, opts) {
         // `anchorPath` exists at the reviewed head. `--on-anchor-failure
         // whole-document` makes core store a refused anchor whole-document
         // with its own reason (`anchor_state`) and this path as the intended
-        // path, exit 0, and print ONE JSON line on stdout — captured in a
-        // per-finding mktemp scratch file (same hygiene as
+        // path and exit 0, and `--format json` prints the stored comment as
+        // JSON on stdout — captured in a per-finding mktemp scratch file
+        // (same hygiene as
         // RDM_PERSIST_START_JSON above: `mktemp`, `|| exit 1`, removed after
         // use, including on the failure path). When the finding names a line
         // of this same file, `--near-line` (writer-built digits from
