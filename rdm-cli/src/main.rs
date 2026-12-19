@@ -83,24 +83,6 @@ fn run() -> Result<()> {
 
     let global_config = paths::load_global_config();
 
-    // Bare `cost` reads Claude Code transcripts, not the plan repo: it needs
-    // no root, no `rdm.toml` and no project, so no check below refuses it.
-    // `cost report` reads run records, so it opens the plan repo like any
-    // other command.
-    #[cfg(feature = "ext-runs")]
-    if let Command::Cost {
-        command: None,
-        session,
-        workflow_run,
-    } = cli.command
-    {
-        return commands::cost::run(
-            session,
-            workflow_run,
-            cli.format.unwrap_or(OutputFormat::Human),
-        );
-    }
-
     // `rdm ext` manages what a plan repo's required extensions are checked
     // against, so it is refused only for a repo requiring a newer rdm, not
     // for an unmet requirement: it is how one is met.
@@ -159,16 +141,6 @@ fn run() -> Result<()> {
         Command::Config { .. } | Command::Ext { .. } => {
             unreachable!("handled above")
         }
-        #[cfg(feature = "ext-runs")]
-        Command::Cost { command: None, .. } => unreachable!("handled above"),
-        #[cfg(feature = "ext-runs")]
-        Command::Cost {
-            command: Some(CostCommand::Report { roadmap, project }),
-            ..
-        } => {
-            let store = commands::make_store(&root)?;
-            commands::cost_report::run(&store, &repo_config, &roadmap, project, format)?;
-        }
         Command::Init {
             default_project,
             default_format,
@@ -202,12 +174,6 @@ fn run() -> Result<()> {
         }
 
         Command::Op { command } => commands::op::run(command, &root, &global_config, format)?,
-
-        #[cfg(feature = "ext-runs")]
-        Command::Run { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::run::run(command, &mut store, &repo_config, &global_config, format)?;
-        }
 
         #[cfg(feature = "ext-agent-config")]
         Command::AgentConfig {

@@ -4,8 +4,7 @@
 //! The emitter cannot know this: it is the adapter's knowledge. An
 //! operation [`generated::Surface`] generates a command for — a trusted
 //! executable's, or a built-in's that opts in — is that command; any other
-//! built-in operation is served by the derived CLI, as `rdm <group> <verb>`
-//! or as one of the top-level verbs.
+//! built-in operation is served by the derived CLI, as `rdm <group> <verb>`.
 
 use clap::Command;
 use rdm_ext_agent_config::{CommandReference, ReferenceEntry};
@@ -13,20 +12,14 @@ use rdm_host::ExtensionHost;
 
 use crate::{extensions, generated};
 
-/// The built-in operations the derived CLI serves as a top-level verb
-/// rather than as `rdm <group> <verb>`, each with that verb; the list
-/// `docs/extension-host.md` § "First-party operations" documents.
-const TOP_LEVEL_VERBS: [(&str, &str); 1] = [("cost.session", "cost")];
-
 /// Every operation registered with `host`, in registration order, with the
 /// command that runs it beside the `derived` CLI.
 ///
 /// An operation the surface generates runs as its generated command. Any
-/// other built-in extension's operation runs as its top-level verb
-/// ([`TOP_LEVEL_VERBS`]), else as `<group> <verb>` when the derived CLI —
-/// with the first-party commands in place — has that command, else through
-/// `rdm op call` only, as does an executable's operation that is not
-/// generated.
+/// other built-in extension's operation runs as `<group> <verb>` when the
+/// derived CLI — with the first-party commands in place — has that
+/// command, else through `rdm op call` only, as does an executable's
+/// operation that is not generated.
 pub(crate) fn command_reference(host: &ExtensionHost<'_>, derived: &Command) -> CommandReference {
     let builtin = extensions::builtin_names();
     let surface = generated::Surface::new(host, derived, &builtin);
@@ -55,9 +48,6 @@ pub(crate) fn command_reference(host: &ExtensionHost<'_>, derived: &Command) -> 
 
 /// The derived command that serves the built-in operation `name`.
 fn derived_command(name: &str, derived: &Command) -> Option<String> {
-    if let Some((_, verb)) = TOP_LEVEL_VERBS.iter().find(|(op, _)| *op == name) {
-        return Some((*verb).to_string());
-    }
     let (group, verb) = name.split_once('.')?;
     derived
         .find_subcommand(group)?

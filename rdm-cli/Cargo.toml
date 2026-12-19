@@ -18,9 +18,6 @@ rdm-host = { path = "../rdm-host" }
 # The empty store a generated command that runs without a plan repo is
 # called over (`rdm_kernel::MemoryStore`).
 rdm-kernel = { path = "../rdm-kernel" }
-# The status-write sequence `phase update`/`task update` share with the
-# `phase.update`/`task.update` operations (`rdm_extkit::status::prepare_write`).
-rdm-extkit = { path = "../rdm-extkit" }
 rdm-ext-tasks = { path = "../rdm-ext-tasks", optional = true }
 rdm-ext-reviews = { path = "../rdm-ext-reviews", optional = true }
 rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps", optional = true }
@@ -34,7 +31,6 @@ rdm-ext-models = { path = "../rdm-ext-models", optional = true }
 rdm-ext-gates = { path = "../rdm-ext-gates", optional = true }
 rdm-ext-worktrees = { path = "../rdm-ext-worktrees", optional = true }
 rdm-store-fs = { path = "../rdm-store-fs" }
-rdm-transcript = { path = "../rdm-transcript", optional = true }
 rdm-git = { path = "../rdm-git", optional = true }
 rdm-store-git = { path = "../rdm-store-git", optional = true }
 rdm-server = { path = "../rdm-server", optional = true }
@@ -58,7 +54,7 @@ ext-tasks = ["dep:rdm-ext-tasks"]
 ext-reviews = ["dep:rdm-ext-reviews"]
 ext-roadmaps = ["dep:rdm-ext-roadmaps"]
 ext-links = ["dep:rdm-ext-links"]
-ext-runs = ["dep:rdm-ext-runs", "dep:rdm-transcript", "ext-models"]
+ext-runs = ["dep:rdm-ext-runs", "ext-models"]
 ext-agent-config = ["dep:rdm-ext-agent-config", "ext-models"]
 ext-plans = ["dep:rdm-ext-plans"]
 ext-search = ["dep:rdm-ext-search"]

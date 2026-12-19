@@ -1,7 +1,3 @@
-#[cfg(feature = "ext-runs")]
-use rdm_core::document::Document;
-#[cfg(feature = "ext-runs")]
-use rdm_ext_runs::model::Run;
 use tabled::builder::Builder;
 use tabled::settings::peaker::Priority;
 use tabled::settings::{Style, Width};
@@ -10,33 +6,6 @@ fn terminal_width() -> usize {
     terminal_size::terminal_size()
         .map(|(w, _)| w.0 as usize)
         .unwrap_or(120)
-}
-
-/// Renders runs as a table; an `open` run's status reads `open (incomplete)`.
-#[cfg(feature = "ext-runs")]
-pub fn format_run_table(runs: &[(String, Document<Run>)]) -> String {
-    if runs.is_empty() {
-        return "No runs found.\n".to_string();
-    }
-    let rows = runs
-        .iter()
-        .map(|(id, doc)| {
-            let fm = &doc.frontmatter;
-            vec![
-                id.clone(),
-                fm.driver.to_string(),
-                fm.target.label(),
-                rdm_ext_runs::display::status_label(fm),
-                fm.started
-                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                fm.units.len().to_string(),
-            ]
-        })
-        .collect();
-    build_table_dyn(
-        vec!["ID", "Driver", "Target", "Status", "Started", "Units"],
-        rows,
-    )
 }
 
 #[cfg(feature = "ext-worktrees")]

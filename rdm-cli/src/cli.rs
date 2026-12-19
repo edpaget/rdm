@@ -8,8 +8,6 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
-#[cfg(feature = "ext-runs")]
-use rdm_ext_runs::model::RunDriver;
 
 #[derive(Parser)]
 #[command(
@@ -108,13 +106,6 @@ pub(crate) enum Command {
     Ext {
         #[command(subcommand)]
         command: ExtCommand,
-    },
-    /// Record what an autonomous-lane run drove, in which session, and each
-    /// dispatched unit's time window and outcome.
-    #[cfg(feature = "ext-runs")]
-    Run {
-        #[command(subcommand)]
-        command: RunCommand,
     },
     /// Generate agent configuration for AI coding assistants.
     #[cfg(feature = "ext-agent-config")]
@@ -262,55 +253,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ModelCommand,
     },
-    /// Report the tokens a Claude Code session, or one Workflow run in it,
-    /// spent, per model and per token class, with a per-source breakdown.
-    ///
-    /// Reads the session transcripts under `$CLAUDE_CONFIG_DIR/projects`
-    /// (default `~/.claude/projects`). Local and read-only: it needs no plan
-    /// repo and never touches the network. Tokens only, no dollars. With no
-    /// selector it reports the session named by `CLAUDE_CODE_SESSION_ID`.
-    /// `--format json` prints the full report on stdout (warnings inside it);
-    /// `table` and `markdown` print the human rendering.
-    ///
-    /// `rdm cost report --roadmap <slug>` instead joins the roadmap's run
-    /// records to their sessions' spend by time window: tokens per roadmap
-    /// and per phase. Unlike bare `rdm cost`, it reads the plan repo.
-    #[cfg(feature = "ext-runs")]
-    #[command(args_conflicts_with_subcommands = true)]
-    Cost {
-        #[command(subcommand)]
-        command: Option<CostCommand>,
-        /// The session uuid to report.
-        #[arg(long, value_name = "UUID", conflicts_with = "workflow_run")]
-        session: Option<String>,
-        /// A Workflow run id (`wf_…`, the prefix optional): report only that
-        /// run's agents.
-        #[arg(long, value_name = "WF_ID")]
-        workflow_run: Option<String>,
-    },
-}
-
-#[cfg(feature = "ext-runs")]
-#[derive(Subcommand)]
-pub(crate) enum CostCommand {
-    /// What a roadmap's recorded runs spent: roadmap totals, a per-phase
-    /// breakdown (tokens by class, attempts, wall clock), run overhead,
-    /// itemised unattributed spend and an excluded count.
-    ///
-    /// Joins every run record targeting the roadmap to its Claude Code
-    /// session by time window. A source launched inside a unit's window
-    /// counts toward that phase; main-session turns count by their own
-    /// timestamps. A run whose session is gone is reported as missing, and
-    /// the rest of the report still prints. Tokens only. `--format json`
-    /// prints the full report on stdout (warnings inside it).
-    Report {
-        /// The roadmap to report.
-        #[arg(long)]
-        roadmap: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
 }
 
 #[cfg(feature = "ext-models")]
@@ -403,157 +345,6 @@ pub(crate) enum ProjectCommand {
     },
     /// List all projects.
     List,
-}
-
-#[cfg(feature = "ext-runs")]
-#[derive(Subcommand)]
-pub(crate) enum RunCommand {
-    /// Record a new open run and print its id.
-    ///
-    /// The human output is the bare id on its own line, so
-    /// `id=$(rdm run record ...)` captures it. The session uuid is
-    /// `--session-uuid` if given, else the raw `CLAUDE_CODE_SESSION_ID`,
-    /// else none (the run then cannot be joined to spend).
-    #[command(group(
-        clap::ArgGroup::new("target")
-            .required(true)
-            .args(["roadmap", "task"])
-    ))]
-    Record {
-        /// Which lane driver is opening the run: `autopilot` or
-        /// `dispatch-phase`.
-        #[arg(long)]
-        driver: RunDriver,
-        /// The roadmap the run drives.
-        #[arg(long)]
-        roadmap: Option<String>,
-        /// The task the run drives.
-        #[arg(long)]
-        task: Option<String>,
-        /// The Claude Code session uuid to record (overrides
-        /// `CLAUDE_CODE_SESSION_ID`).
-        #[arg(long, value_name = "UUID")]
-        session_uuid: Option<String>,
-        /// Free-form invocation arguments of the driver.
-        #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
-        args: Option<String>,
-        /// Project the run belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Start a unit entry on an open run.
-    ///
-    /// Refused while another unit of the run is still open. A second start
-    /// of the same unit records the next attempt.
-    UnitStart {
-        /// Run id.
-        id: String,
-        /// Phase stem or number on a roadmap run; the task slug on a task
-        /// run.
-        #[arg(long)]
-        unit: String,
-        /// Project the run belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// End the run's open unit entry with an outcome.
-    UnitEnd {
-        /// Run id.
-        id: String,
-        /// The unit's outcome (free-form, e.g. reviewed, rework, escalated).
-        #[arg(long)]
-        outcome: String,
-        /// Project the run belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Record the profile a round of the run's open unit ran on.
-    ///
-    /// Round 0 is the unit's initial resolution of a step; higher rounds are
-    /// its revise/rework rounds. The entry is plain data — rdm does not
-    /// compare rounds.
-    Round {
-        /// Run id.
-        id: String,
-        /// The dispatch step the round resolved, as `rdm model resolve`
-        /// accepts it (e.g. implement, implement-rework).
-        #[arg(long)]
-        step: String,
-        /// The model id rdm requested for the round (as `rdm model resolve`
-        /// reported it — never the transcript's model).
-        #[arg(long)]
-        model: String,
-        /// The reasoning effort the round requested (low, medium, high,
-        /// xhigh, max).
-        #[arg(long)]
-        effort: String,
-        /// The round number: 0 for the initial resolution, higher for
-        /// revise/rework rounds.
-        #[arg(long)]
-        round: u32,
-        /// The provider the round was routed to, when known.
-        #[arg(long)]
-        provider: Option<String>,
-        /// Project the run belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Close an open run with a stop reason.
-    Close {
-        /// Run id.
-        id: String,
-        /// Why the run stopped.
-        #[arg(long, allow_hyphen_values = true)]
-        stop_reason: String,
-        /// Terminal status: `closed` (default) or `abandoned` for an
-        /// interrupted run.
-        #[arg(long, default_value = "closed")]
-        status: RunEndArg,
-        /// Project the run belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// List runs, oldest first.
-    List {
-        /// Only runs driving this roadmap.
-        #[arg(long)]
-        roadmap: Option<String>,
-        /// Only runs driving this task.
-        #[arg(long)]
-        task: Option<String>,
-        /// Project to list runs for.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Show a run and its unit entries.
-    Show {
-        /// Run id.
-        id: String,
-        /// Project the run belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-}
-
-/// Terminal statuses accepted by `rdm run close --status`; `open` is
-/// deliberately unrepresentable.
-#[cfg(feature = "ext-runs")]
-#[derive(Debug, Clone, Copy, ValueEnum)]
-pub(crate) enum RunEndArg {
-    /// The driver finished.
-    Closed,
-    /// The driver was interrupted.
-    Abandoned,
-}
-
-#[cfg(feature = "ext-runs")]
-impl From<RunEndArg> for rdm_ext_runs::ops::RunEnd {
-    fn from(arg: RunEndArg) -> Self {
-        match arg {
-            RunEndArg::Closed => Self::Closed,
-            RunEndArg::Abandoned => Self::Abandoned,
-        }
-    }
 }
 
 #[derive(Subcommand)]

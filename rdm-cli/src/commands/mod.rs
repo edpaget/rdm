@@ -9,10 +9,6 @@ use crate::{AppStore, OutputFormat};
 #[cfg(feature = "ext-agent-config")]
 pub mod agent_config;
 pub mod config;
-#[cfg(feature = "ext-runs")]
-pub mod cost;
-#[cfg(feature = "ext-runs")]
-pub mod cost_report;
 pub mod ext;
 pub mod generated;
 pub mod info;
@@ -21,8 +17,6 @@ pub mod init;
 pub mod model;
 pub mod op;
 pub mod project;
-#[cfg(feature = "ext-runs")]
-pub mod run;
 pub mod session;
 
 #[cfg(feature = "git")]
@@ -52,14 +46,6 @@ pub mod worktree;
 
 #[cfg(feature = "server")]
 pub mod serve;
-
-/// The environment variable Claude Code sets to the running session's uuid.
-///
-/// Read raw by `rdm cost` (its default session) and `rdm run record` (the
-/// session a run is recorded against); neither hashes it or consults any
-/// other harness variable.
-#[cfg(feature = "ext-runs")]
-pub const CLAUDE_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 
 /// Opens a store for an existing plan repo.
 pub fn make_store(root: &Path) -> Result<AppStore> {
@@ -218,19 +204,6 @@ pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> 
         );
     }
     Ok(())
-}
-
-/// `store` joined to `host`: how a command hands a function both the store
-/// it writes and the host it reads plan items through — every task read
-/// goes through the host's `task.*` operations, whoever serves them (see
-/// `rdm_extkit::items::Hosted`). `host` is this build's
-/// ([`crate::extensions::host`]).
-#[cfg(feature = "ext-runs")]
-pub(crate) fn hosted<'a, S: rdm_core::store::VersionedStore>(
-    store: &'a mut S,
-    host: &'a mut rdm_host::ExtensionHost<'static>,
-) -> rdm_extkit::items::Hosted<'a, 'static, S> {
-    rdm_extkit::items::Hosted::new(store, host, rdm_host::CallContext::new(None))
 }
 
 /// Runs a mutating op as a single transaction and prints the staging hint.

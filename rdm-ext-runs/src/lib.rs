@@ -4,24 +4,22 @@
 //!
 //! The crate owns run records and cost reporting: the `run` kind ([`kind`],
 //! [`model`]), the run operations and run-file I/O ([`ops`]), their refusals ([`Error`]), their JSON ([`json`]),
-//! their terminal and Markdown rendering ([`display`]), the roadmap cost
-//! report that joins runs to session spend ([`cost_report`]), and the human
-//! output of the spend commands ([`render`]). The `rdm run …` and
-//! `rdm cost …` commands call these functions directly, and so does the
-//! extension.
+//! the views of the run and cost commands ([`display`]), and the roadmap
+//! cost report that joins runs to session spend ([`cost_report`]).
 //!
 //! [`RunsExtension`] offers them as host operations: `run.record`,
 //! `run.unit-start`, `run.unit-end`, `run.round`, `run.close`, `run.list`,
-//! `run.show`, `cost.session` and `cost.report`. Each returns what the
-//! command prints with `--format json`. Run records are read and written
-//! through a [`HostStore`](rdm_host::HostStore); the clock is read at each
-//! call, as the commands read it.
+//! `run.show`, `cost.session` and `cost.report`. Each carries a command
+//! hint, so every `rdm run …` command, `rdm cost` and `rdm cost report` is
+//! generated from them, printed through its view. Run records are read and
+//! written through a [`HostStore`](rdm_host::HostStore); the clock is read
+//! at each call.
 //!
 //! The cost operations read Claude Code's transcripts through
-//! [`rdm_transcript::FsTranscriptSource::from_env`], the source the
-//! commands use, located by `CLAUDE_CONFIG_DIR` (else `HOME`). The
-//! commands' fallbacks to `CLAUDE_CODE_SESSION_ID` — `run record`'s session
-//! uuid and `cost`'s session — are adapter defaults, offered as hints.
+//! [`rdm_transcript::FsTranscriptSource::from_env`], located by
+//! `CLAUDE_CONFIG_DIR` (else `HOME`). The fallbacks to
+//! `CLAUDE_CODE_SESSION_ID` — `run record`'s session uuid and `cost`'s
+//! session — are adapter defaults, offered as hints.
 //!
 //! [`RunsExtension`] declares the kind, whose typed view is [`Run`], through
 //! [`Extension::kinds`](rdm_host::Extension::kinds), so a host with the
@@ -42,7 +40,6 @@ pub mod json;
 pub mod kind;
 pub mod model;
 pub mod ops;
-pub mod render;
 
 pub use error::{Error, Result};
 pub use extension::RunsExtension;

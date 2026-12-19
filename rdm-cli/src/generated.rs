@@ -2194,6 +2194,8 @@ mod tests {
     /// each one — after `baseline(verb, flag)`, what the command needs to
     /// parse at all — and refuse any other, and the fact is then the same.
     /// `group` is `None` for a top-level verb.
+    // Unused until the models, projects and config commands' live checks.
+    #[allow(dead_code)]
     #[cfg(any(feature = "ext-runs", feature = "ext-models", feature = "ext-projects"))]
     fn derived_interface(
         group: Option<&str>,
@@ -2242,6 +2244,8 @@ mod tests {
 
     /// The derived interface of every verb of `rdm <group>`, beside the
     /// generated `group`'s: see [`derived_interface`].
+    // Unused until the models, projects and config commands' live checks.
+    #[allow(dead_code)]
     #[cfg(any(feature = "ext-runs", feature = "ext-models", feature = "ext-projects"))]
     fn derived_group_interface(
         name: &str,
@@ -3505,53 +3509,132 @@ mod tests {
         &["cost", "report"],
     ];
 
-    /// What a run command needs beside `flag` to parse at all.
+    /// The interface every `rdm run` command had as a derived command, which
+    /// the generated ones keep: see [`interface_of`]. The derived `--driver`
+    /// parsed with a `FromStr` accepting exactly the values listed here, and
+    /// `--roadmap` and `--task` formed one required group, which the
+    /// generated `run record` states as a conflict.
     #[cfg(feature = "ext-runs")]
-    fn run_baseline(verb: &str, _flag: &str) -> Vec<&'static str> {
-        match verb {
-            "record" => vec!["--roadmap", "r"],
-            "close" => vec!["x", "--stop-reason", "y"],
-            _ => Vec::new(),
-        }
-    }
+    const RUN_INTERFACE: &[(&str, &[&str])] = &[
+        (
+            "close",
+            &[
+                "#1 required takes 1",
+                "--project takes 1",
+                "--status takes 1 default closed one of closed|abandoned",
+                "--stop-reason required takes 1 hyphen-values",
+            ],
+        ),
+        (
+            "list",
+            &["--project takes 1", "--roadmap takes 1", "--task takes 1"],
+        ),
+        (
+            "record",
+            &[
+                "--args takes 1 hyphen-values",
+                "--driver required takes 1 one of autopilot|dispatch-phase",
+                "--project takes 1",
+                "--roadmap takes 1",
+                "--session-uuid takes 1",
+                "--task takes 1",
+                "--roadmap × --task",
+            ],
+        ),
+        (
+            "round",
+            &[
+                "#1 required takes 1",
+                "--effort required takes 1",
+                "--model required takes 1",
+                "--project takes 1",
+                "--provider takes 1",
+                "--round required takes 1",
+                "--step required takes 1",
+            ],
+        ),
+        ("show", &["#1 required takes 1", "--project takes 1"]),
+        (
+            "unit-end",
+            &[
+                "#1 required takes 1",
+                "--outcome required takes 1",
+                "--project takes 1",
+            ],
+        ),
+        (
+            "unit-start",
+            &[
+                "#1 required takes 1",
+                "--project takes 1",
+                "--unit required takes 1",
+            ],
+        ),
+    ];
+
+    /// The interface `rdm cost` had as a derived command: its own arguments
+    /// (`""`) and its one verb's.
+    #[cfg(feature = "ext-runs")]
+    const COST_INTERFACE: &[(&str, &[&str])] = &[
+        (
+            "",
+            &[
+                "--session takes 1",
+                "--workflow-run takes 1",
+                "--session × --workflow-run",
+            ],
+        ),
+        (
+            "report",
+            &["--project takes 1", "--roadmap required takes 1"],
+        ),
+    ];
 
     #[cfg(feature = "ext-runs")]
     #[test]
-    fn every_run_command_keeps_its_derived_interface() {
-        let mut derived = Cli::command();
-        derived.build();
-        let run = generated_group("run");
-        let mut expected = derived_group_interface("run", run_baseline, &derived, &run);
-        // The derived `run record` made `--roadmap` and `--task` one
-        // required group, whose members conflict without saying so to
-        // `get_arg_conflicts_with`; the generated one states the conflict
-        // (and RUN_PROBES checks both refuse the pair alike).
-        for (verb, facts) in &mut expected {
-            if verb == "record" {
-                facts.push("--roadmap × --task".to_string());
-            }
-        }
-        assert_interface("run", &run, &expected);
-        let cost = generated_group("cost");
-        let expected = derived_group_interface("cost", run_baseline, &derived, &cost);
-        assert_interface("cost", &cost, &expected);
-        assert_own_interface(
-            &generated_root(),
-            "cost",
-            &interface_of(derived.find_subcommand("cost").unwrap()),
-        );
+    fn every_run_command_keeps_its_interface() {
+        use clap::error::ErrorKind::{ArgumentConflict, InvalidValue, MissingRequiredArgument};
+        let pinned = |table: &[(&'static str, &'static [&'static str])]| {
+            table
+                .iter()
+                .filter(|(verb, _)| !verb.is_empty())
+                .map(|(verb, facts)| (*verb, facts.to_vec()))
+                .collect::<Vec<_>>()
+        };
+        assert_interface("run", &generated_group("run"), &pinned(RUN_INTERFACE));
+        assert_interface("cost", &generated_group("cost"), &pinned(COST_INTERFACE));
+        assert_own_interface(&generated_root(), "cost", COST_INTERFACE[0].1);
+        // What the derived commands made of the probes.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
         let augmented = surface.augment(Cli::command());
         assert_eq!(
             probe(&augmented, RUN_PROBES),
-            probe(&Cli::command(), RUN_PROBES)
+            [
+                Err(MissingRequiredArgument),
+                Err(ArgumentConflict),
+                given(&[("#1", 1), ("--stop-reason", 1)]),
+                Err(InvalidValue),
+                given(&[
+                    ("#1", 1),
+                    ("--effort", 1),
+                    ("--model", 1),
+                    ("--round", 1),
+                    ("--step", 1),
+                ]),
+                given(&[]),
+                Err(ArgumentConflict),
+                Err(ArgumentConflict),
+                Err(MissingRequiredArgument),
+            ]
         );
-        // An unknown driver is a usage error (exit 2) in both, which the
-        // derived `FromStr` parser reports as a failed validation and the
-        // generated possible values as an invalid value.
-        use clap::error::ErrorKind::{InvalidValue, ValueValidation};
+        // An unknown driver is a usage error (exit 2), as it was derived.
         let bogus: &[&[&str]] = &[&["run", "record", "--driver", "bogus", "--roadmap", "r"]];
         assert_eq!(probe(&augmented, bogus), [Err(InvalidValue)]);
-        assert_eq!(probe(&Cli::command(), bogus), [Err(ValueValidation)]);
     }
 }

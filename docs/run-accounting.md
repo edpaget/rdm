@@ -155,8 +155,9 @@ any other command (`--project` > `RDM_PROJECT` > `default_project`). It exits 0 
 sessions are missing, and prints a one-line report when no run targets the roadmap.
 
 The join lives in `rdm_ext_runs::cost_report`, which reads transcripts only through the
-`TranscriptSource` port. The CLI loads the runs, builds the filesystem source and prints the
-report as `rdm_ext_runs::render` renders it.
+`TranscriptSource` port. The `cost.report` operation loads the runs, builds the filesystem
+source and returns the report, which `rdm cost report` prints through the runs extension's
+view (`rdm_ext_runs::display::view`).
 
 ### Identifier spaces
 
