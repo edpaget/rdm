@@ -2,7 +2,7 @@ $ rdm model show
 status: 1
 --- stdout
 --- stderr
-error: invalid config at <root>/rdm.toml: failed to parse config: TOML parse error at line 1, column 10
+error: failed to parse config: TOML parse error at line 1, column 10
   |
 1 | models = 3
   |          ^

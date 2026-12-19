@@ -1,24 +1,26 @@
 $ rdm model show --format markdown
 status: 0
 --- stdout
-preset: team (from config)
-presets: fable, fable-build, team, zeta
-host: claude
-small: claude-haiku-4-5 @ low
-medium: claude-sonnet-4-6 @ high
-large: opus @ high
-frontier: fable @ max
-review_floor: large
-plan_floor: medium
-escalation_cap: high
+- **preset:** team (from config)
+- **presets:** fable, fable-build, team, zeta
+- **host:** claude
+- **small:** claude-haiku-4-5 @ low
+- **medium:** claude-sonnet-4-6 @ high
+- **large:** opus @ high
+- **frontier:** fable @ max
+- **review_floor:** large
+- **plan_floor:** medium
+- **escalation_cap:** high
 
-plan: opus @ high
-implement: claude-haiku-4-5 @ low
-review-find: opus @ high
-review-verify: opus @ xhigh
-mechanical: claude-haiku-4-5 @ low
-review-consolidate: opus @ high
-plan-revise: opus @ high
-implement-rework: claude-sonnet-4-6 @ high
-review-find-cross: openai/gpt-5 @ high
+| Step | Model | Effort |
+| --- | --- | --- |
+| plan | opus | high |
+| implement | claude-haiku-4-5 | low |
+| review-find | opus | high |
+| review-verify | opus | xhigh |
+| mechanical | claude-haiku-4-5 | low |
+| review-consolidate | opus | high |
+| plan-revise | opus | high |
+| implement-rework | claude-sonnet-4-6 | high |
+| review-find-cross | openai/gpt-5 | high |
 --- stderr

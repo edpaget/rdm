@@ -2,12 +2,13 @@ $ rdm model resolve review-find-cross --format json
 status: 0
 --- stdout
 {
-  "step": "review-find-cross",
-  "host": "claude",
-  "preset": null,
-  "tier": "medium",
-  "model": null,
   "effort": null,
-  "provider": null
+  "host": "claude",
+  "model": null,
+  "preset": null,
+  "provider": null,
+  "step": "review-find-cross",
+  "tier": "medium"
 }
 --- stderr
+warning: review-find-cross is unset — configure a model in [models.cross_find] or a preset's steps.review-find-cross to turn it on

@@ -2196,7 +2196,8 @@ mod tests {
     /// each one — after `baseline(verb, flag)`, what the command needs to
     /// parse at all — and refuse any other, and the fact is then the same.
     /// `group` is `None` for a top-level verb.
-    // Unused until the models, projects and config commands' live checks.
+    // Only a live check against a derived command calls it, and between a
+    // family's generation and its pinning none may be in place.
     #[allow(dead_code)]
     #[cfg(any(feature = "ext-runs", feature = "ext-models", feature = "ext-projects"))]
     fn derived_interface(
@@ -2246,7 +2247,7 @@ mod tests {
 
     /// The derived interface of every verb of `rdm <group>`, beside the
     /// generated `group`'s: see [`derived_interface`].
-    // Unused until the models, projects and config commands' live checks.
+    // As `derived_interface`: unused while no live check is in place.
     #[allow(dead_code)]
     #[cfg(any(feature = "ext-runs", feature = "ext-models", feature = "ext-projects"))]
     fn derived_group_interface(
@@ -3638,5 +3639,106 @@ mod tests {
         // An unknown driver is a usage error (exit 2), as it was derived.
         let bogus: &[&[&str]] = &[&["run", "record", "--driver", "bogus", "--roadmap", "r"]];
         assert_eq!(probe(&augmented, bogus), [Err(InvalidValue)]);
+    }
+
+    #[cfg(all(feature = "ext-models", feature = "ext-projects"))]
+    #[test]
+    fn every_model_project_and_config_command_is_generated() {
+        let (_, surface) = first_party();
+        let root = generated_root();
+        for (group, extension, count) in [
+            ("model", "models", 2),
+            ("project", "projects", 4),
+            ("config", "projects", 3),
+        ] {
+            let verbs: Vec<&str> = root
+                .find_subcommand(group)
+                .unwrap()
+                .get_subcommands()
+                .map(Command::get_name)
+                .filter(|verb| *verb != "help")
+                .collect();
+            assert_eq!(verbs.len(), count, "{group}: {verbs:?}");
+            for verb in verbs {
+                let command = format!("{group} {verb}");
+                assert!(
+                    surface.commands().any(|(op, words)| words == command
+                        && op.first_party
+                        && op.extension == extension),
+                    "rdm {command}"
+                );
+            }
+        }
+    }
+
+    /// What `interface_of` cannot see of the model, project and config
+    /// commands: a missing positional, the conflicts, the escalation flags
+    /// together, `--raw` beside a project.
+    #[cfg(all(feature = "ext-models", feature = "ext-projects"))]
+    const MODEL_CONFIG_PROBES: &[&[&str]] = &[
+        &["model", "resolve"],
+        &["model", "resolve", "plan", "--preset", "p", "--no-preset"],
+        &[
+            "model",
+            "resolve",
+            "plan",
+            "--prior-escalations",
+            "2",
+            "--blocking-finding",
+            "--verify-failed",
+            "--tier",
+            "small",
+        ],
+        &["model", "show", "--no-preset"],
+        &[
+            "project",
+            "update",
+            "p",
+            "--source-repo",
+            "r",
+            "--clear-source",
+        ],
+        &[
+            "project",
+            "update",
+            "p",
+            "--source-branch",
+            "b",
+            "--clear-source",
+        ],
+        &["config", "get", "k", "--raw", "--project", "p"],
+        &["config", "set", "k", "v", "--global", "--project", "p"],
+        &["config", "set", "k"],
+    ];
+
+    /// What a model, project or config command needs beside `flag` to
+    /// parse at all.
+    #[cfg(all(feature = "ext-models", feature = "ext-projects"))]
+    fn model_config_baseline(verb: &str, _flag: &str) -> Vec<&'static str> {
+        match verb {
+            "resolve" => vec!["plan"],
+            "create" | "show" | "update" => vec!["p"],
+            "get" => vec!["k"],
+            "set" => vec!["k", "v"],
+            _ => Vec::new(),
+        }
+    }
+
+    #[cfg(all(feature = "ext-models", feature = "ext-projects"))]
+    #[test]
+    fn every_model_project_and_config_command_keeps_its_derived_interface() {
+        let mut derived = Cli::command();
+        derived.build();
+        for group in ["model", "project", "config"] {
+            let generated = generated_group(group);
+            let expected =
+                derived_group_interface(group, model_config_baseline, &derived, &generated);
+            assert_interface(group, &generated, &expected);
+        }
+        let (_, surface) = first_party();
+        assert_eq!(
+            probe(&surface.augment(Cli::command()), MODEL_CONFIG_PROBES),
+            probe(&Cli::command(), MODEL_CONFIG_PROBES)
+        );
     }
 }

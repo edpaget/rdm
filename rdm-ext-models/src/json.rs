@@ -46,6 +46,10 @@ pub struct ModelPolicyJson {
     pub host: String,
     /// The active preset's name; always serialized, `null` when none.
     pub preset: Option<String>,
+    /// Where the active preset was selected (`flag`, `env` or `config`);
+    /// present only with a preset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset_source: Option<String>,
     /// Every selectable preset name, built-in and configured, sorted.
     pub presets: Vec<String>,
     /// The small tier's model.

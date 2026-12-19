@@ -2,14 +2,14 @@ $ rdm model resolve implement-rework --prior-escalations 2 --blocking-finding --
 status: 0
 --- stdout
 {
-  "step": "implement-rework",
-  "host": "claude",
-  "preset": null,
-  "tier": "large",
-  "model": "opus",
-  "effort": "xhigh",
-  "provider": "opus",
   "agent": "rdm-effort-xhigh",
-  "escalations": 3
+  "effort": "xhigh",
+  "escalations": 3,
+  "host": "claude",
+  "model": "opus",
+  "preset": null,
+  "provider": "opus",
+  "step": "implement-rework",
+  "tier": "large"
 }
 --- stderr

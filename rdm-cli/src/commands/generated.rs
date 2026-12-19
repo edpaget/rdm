@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use rdm_core::config::GlobalConfig;
@@ -14,6 +14,8 @@ use rdm_host::adapter::{CommandShape, Conflicting, Generic, NO_EDIT_FLAG, ParamS
 use rdm_host::{
     AdapterAction, Block, BodyInput, ExtensionHost, Ports, RenderFormat, Spell, View, Warning,
 };
+use rdm_kernel::store::{DirEntry, Revision};
+use rdm_kernel::{RelPath, Store, VersionedStore};
 use serde_json::Value;
 
 use crate::OutputFormat;
@@ -49,9 +51,10 @@ pub(crate) struct Invocation {
 ///
 /// A command whose `command` hint says it runs without a plan repo is not
 /// refused for a root with no `rdm.toml`: it is called, with no workspace,
-/// over the root's store when one opens (a git checkout), else over an
-/// empty store — when a mutating operation wrote to that one, the command
-/// fails, as nothing was written — and prints no uncommitted hint. One whose hint names a
+/// over the root's store when one opens (a git checkout), and prints no
+/// uncommitted hint. At a root whose store does not open, with or without
+/// an `rdm.toml`, it is called over the root's files read-only, and a write
+/// fails the command, as nothing can be written there. One whose hint names a
 /// `fails_when` output property exits with status 1, once everything is
 /// printed, when its output has that property `true`.
 pub(crate) fn run(
@@ -119,28 +122,22 @@ pub(crate) fn run(
                 .map_err(|err| anyhow!("--{}: {err}", flag.flag))?;
         }
     }
-    // Without a plan repo, the operation runs over the root's own store when
-    // one opens (a git checkout), else over an empty one, which nothing may
-    // write to.
-    let (outcome, staged) = if in_repo {
+    // A command that runs without a plan repo runs over the root's own store
+    // when one opens (a git checkout), with no workspace when the root holds
+    // no `rdm.toml`; else over the root's files, read-only.
+    let store_opens = !op.shape.without_plan_repo || super::make_store(&repo.root).is_ok();
+    let (outcome, staged) = if in_repo && store_opens {
         let outcome = super::op::invoke(host, &repo.root, &op.spec.name, input, &context)?;
         (outcome, op.spec.mutates)
-    } else if let Ok(mut store) = super::make_store(&repo.root) {
+    } else if store_opens {
+        let mut store = super::make_store(&repo.root)?;
         let outcome =
             super::op::invoke_on(host, Ports::new(&mut store, &context), &op.spec.name, input)?;
         (outcome, op.spec.mutates)
     } else {
-        let mut store = rdm_kernel::MemoryStore::new();
+        let mut store = RootFiles::new(&repo.root);
         let outcome =
             super::op::invoke_on(host, Ports::new(&mut store, &context), &op.spec.name, input)?;
-        // Every write the call flushed advanced the store's head.
-        use rdm_kernel::VersionedStore;
-        if store.head_sha()? != rdm_kernel::MemoryStore::new().head_sha()? {
-            bail!(
-                "no plan repo at {}: nothing was written",
-                repo.root.display()
-            );
-        }
         (outcome, false)
     };
     let value = op
@@ -171,7 +168,7 @@ pub(crate) fn run(
             spell,
         )?;
     }
-    if !op.spec.mutates && in_repo {
+    if !op.spec.mutates && in_repo && store_opens {
         super::maybe_print_uncommitted_hint(&super::make_store(&repo.root)?);
     }
     super::op::report(&outcome, staged);
@@ -184,6 +181,77 @@ pub(crate) fn run(
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// The files at a root whose store does not open (no git checkout), as a
+/// command that runs without a plan repo reads them: every read is the
+/// file's, and every write is refused, as nothing can be written there.
+struct RootFiles {
+    files: rdm_store_fs::FsStore,
+    root: PathBuf,
+}
+
+impl RootFiles {
+    fn new(root: &Path) -> RootFiles {
+        RootFiles {
+            files: rdm_store_fs::FsStore::new(root).with_kinds(crate::extensions::kinds()),
+            root: root.to_path_buf(),
+        }
+    }
+
+    /// The refusal of every write.
+    fn refused(&self) -> rdm_kernel::Error {
+        rdm_kernel::Error::Io(std::io::Error::other(format!(
+            "no plan repo at {}: nothing was written",
+            self.root.display()
+        )))
+    }
+}
+
+impl Store for RootFiles {
+    fn read(&self, path: &RelPath) -> rdm_kernel::Result<String> {
+        self.files.read(path)
+    }
+
+    fn exists(&self, path: &RelPath) -> bool {
+        self.files.exists(path)
+    }
+
+    fn list(&self, path: &RelPath) -> rdm_kernel::Result<Vec<DirEntry>> {
+        self.files.list(path)
+    }
+
+    fn write(&mut self, _path: &RelPath, _content: String) -> rdm_kernel::Result<()> {
+        Err(self.refused())
+    }
+
+    fn delete(&mut self, _path: &RelPath) -> rdm_kernel::Result<()> {
+        Err(self.refused())
+    }
+
+    fn commit(&mut self) -> rdm_kernel::Result<()> {
+        Ok(())
+    }
+
+    fn discard(&mut self) {}
+
+    fn modified(&self, path: &RelPath) -> rdm_kernel::Result<Option<std::time::SystemTime>> {
+        self.files.modified(path)
+    }
+}
+
+impl VersionedStore for RootFiles {
+    fn head_sha(&self) -> rdm_kernel::Result<String> {
+        self.files.head_sha()
+    }
+
+    fn fetch_body_at(&self, path: &RelPath, sha: &str) -> rdm_kernel::Result<String> {
+        self.files.fetch_body_at(path, sha)
+    }
+
+    fn revisions_of(&self, path: &RelPath) -> rdm_kernel::Result<Vec<Revision>> {
+        self.files.revisions_of(path)
+    }
 }
 
 /// Whether input schema `input` requires property `property`.

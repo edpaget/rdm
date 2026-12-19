@@ -9,6 +9,7 @@ status: 0
   "medium": "opus",
   "plan_floor": "medium",
   "preset": "fable",
+  "preset_source": "config",
   "presets": [
     "fable",
     "fable-build"

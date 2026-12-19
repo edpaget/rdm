@@ -2,100 +2,101 @@ $ rdm model show --preset fable --format json
 status: 0
 --- stdout
 {
+  "escalation_cap": "xhigh",
+  "frontier": "opus",
   "host": "claude",
+  "large": "opus",
+  "medium": "opus",
+  "plan_floor": "medium",
   "preset": "fable",
+  "preset_source": "flag",
   "presets": [
     "fable",
     "fable-build"
   ],
-  "small": "opus",
-  "medium": "opus",
-  "large": "opus",
-  "frontier": "opus",
-  "review_floor": "medium",
-  "plan_floor": "medium",
-  "escalation_cap": "xhigh",
   "profiles": {
-    "small": {
-      "model": "opus",
-      "effort": "low"
-    },
-    "medium": {
-      "model": "opus",
-      "effort": "medium"
+    "frontier": {
+      "effort": "xhigh",
+      "model": "opus"
     },
     "large": {
-      "model": "opus",
-      "effort": "high"
+      "effort": "high",
+      "model": "opus"
     },
-    "frontier": {
-      "model": "opus",
-      "effort": "xhigh"
+    "medium": {
+      "effort": "medium",
+      "model": "opus"
+    },
+    "small": {
+      "effort": "low",
+      "model": "opus"
     }
   },
+  "review_floor": "medium",
+  "small": "opus",
   "steps": [
     {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
       "step": "plan",
-      "tier": "medium",
-      "model": "fable",
-      "effort": "medium",
-      "provider": "fable"
+      "tier": "medium"
     },
     {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
       "step": "implement",
-      "tier": "medium",
-      "model": "fable",
-      "effort": "medium",
-      "provider": "fable"
+      "tier": "medium"
     },
     {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
       "step": "review-find",
-      "tier": "medium",
-      "model": "fable",
-      "effort": "medium",
-      "provider": "fable"
+      "tier": "medium"
     },
     {
+      "effort": "high",
+      "model": "fable",
+      "provider": "fable",
       "step": "review-verify",
-      "tier": "large",
-      "model": "fable",
-      "effort": "high",
-      "provider": "fable"
+      "tier": "large"
     },
     {
-      "step": "mechanical",
-      "tier": "small",
-      "model": "opus",
       "effort": "low",
-      "provider": "opus"
+      "model": "opus",
+      "provider": "opus",
+      "step": "mechanical",
+      "tier": "small"
     },
     {
-      "step": "review-consolidate",
-      "tier": "large",
-      "model": "fable",
       "effort": "high",
-      "provider": "fable"
+      "model": "fable",
+      "provider": "fable",
+      "step": "review-consolidate",
+      "tier": "large"
     },
     {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
       "step": "plan-revise",
-      "tier": "medium",
-      "model": "fable",
-      "effort": "medium",
-      "provider": "fable"
+      "tier": "medium"
     },
     {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
       "step": "implement-rework",
-      "tier": "medium",
-      "model": "fable",
-      "effort": "medium",
-      "provider": "fable"
+      "tier": "medium"
     },
     {
-      "step": "review-find-cross",
-      "tier": "medium",
-      "model": null,
       "effort": null,
-      "provider": null
+      "model": null,
+      "provider": null,
+      "step": "review-find-cross",
+      "tier": "medium"
     }
   ]
 }

@@ -1248,6 +1248,7 @@ pub fn show_view(
     ModelPolicyJson {
         host: host.to_string(),
         preset: selected.map(|s| s.name.clone()),
+        preset_source: selected.map(|s| s.source.label().to_string()),
         presets,
         small: profile(ModelTier::Small).model,
         medium: profile(ModelTier::Medium).model,

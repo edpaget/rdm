@@ -61,7 +61,7 @@ fn op_json(repo: &Repo, op: &str, input: &Value) -> Value {
     serde_json::from_str(&out).unwrap_or_else(|e| panic!("`{op}` printed no JSON ({e}):\n{out}"))
 }
 
-/// `config get <key> [--project <p>]`, raw and annotated, against
+/// `config get <key> [--project <p>]`, raw and as JSON, against
 /// `config.get`: the same value, the same source.
 fn config_get_parity(key: &str, project: Option<&str>) {
     let repo = fresh();
@@ -75,20 +75,24 @@ fn config_get_parity(key: &str, project: Option<&str>) {
         &args(&[cli.as_slice(), &["--raw"]].concat()),
         &Opts::default(),
     );
-    let annotated = repo.ok(&args(&cli), &Opts::default());
+    let printed: Value = serde_json::from_str(&repo.ok(
+        &args(&[cli.as_slice(), &["--format", "json"]].concat()),
+        &Opts::default(),
+    ))
+    .expect("`config get --format json` prints JSON");
     let got = op_json(&repo, "config.get", &input);
     assert_eq!(got["key"], json!(key), "{got}");
+    assert!(got["source"].is_string(), "a set key has a source: {got}");
     assert_eq!(
         got["value"].as_str(),
         Some(raw.trim_end_matches('\n')),
         "`config.get` {input} differs from `rdm {} --raw`",
         cli.join(" ")
     );
-    let source = got["source"].as_str().expect("a set key has a source");
     assert_eq!(
-        annotated.trim_end_matches('\n'),
-        format!("{}  (source: {source})", raw.trim_end_matches('\n')),
-        "`config.get` {input} differs from `rdm {}`",
+        got,
+        printed,
+        "`config.get` {input} differs from `rdm {} --format json`",
         cli.join(" ")
     );
 }
@@ -103,44 +107,27 @@ fn config_get_scoped() {
     config_get_parity("dispatch.verify", Some("fbm"));
 }
 
-/// One `config list` line as the entry `config.list` should return.
-fn list_line_entry(line: &str) -> Value {
-    let (key, rest) = line
-        .split_once(' ')
-        .unwrap_or_else(|| panic!("a config list line: {line:?}"));
-    let rest = rest.trim_start();
-    if rest == "(not set)" {
-        return json!({ "key": key });
-    }
-    if let Some(error) = rest.strip_prefix("(error: ") {
-        return json!({ "key": key, "error": error.strip_suffix(')').expect("a closing paren") });
-    }
-    let (value, source) = rest
-        .rsplit_once("  (source: ")
-        .unwrap_or_else(|| panic!("a value and a source: {line:?}"));
-    json!({
-        "key": key,
-        "value": value,
-        "source": source.strip_suffix(')').expect("a closing paren"),
-    })
-}
-
 #[test]
 fn config_list() {
     let repo = fresh();
     for project in [None, Some("fbm")] {
-        let mut cli = vec!["config", "list"];
+        let mut cli = vec!["config", "list", "--format", "json"];
         let mut input = json!({});
         if let Some(project) = project {
             cli.extend(["--project", project]);
             input["project"] = json!(project);
         }
         let text = repo.ok(&args(&cli), &Opts::default());
-        let expected: Vec<Value> = text.lines().map(list_line_entry).collect();
+        let printed: Value =
+            serde_json::from_str(&text).expect("`config list --format json` prints JSON");
         let got = op_json(&repo, "config.list", &input);
+        assert!(
+            got.as_array().is_some_and(|entries| !entries.is_empty()),
+            "{got}"
+        );
         assert_eq!(
             got,
-            Value::Array(expected),
+            printed,
             "`config.list` {input} differs from `rdm {}`:\n{text}",
             cli.join(" ")
         );

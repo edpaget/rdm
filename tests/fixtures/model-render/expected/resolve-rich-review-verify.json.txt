@@ -2,13 +2,13 @@ $ rdm model resolve review-verify --format json
 status: 0
 --- stdout
 {
-  "step": "review-verify",
-  "host": "claude",
-  "preset": "team",
-  "tier": "large",
-  "model": "opus",
+  "agent": "rdm-effort-xhigh",
   "effort": "xhigh",
+  "host": "claude",
+  "model": "opus",
+  "preset": "team",
   "provider": "opus",
-  "agent": "rdm-effort-xhigh"
+  "step": "review-verify",
+  "tier": "large"
 }
 --- stderr

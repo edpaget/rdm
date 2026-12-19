@@ -216,9 +216,9 @@ fn resolve_json_honors_configured_step_and_model_with_hint_precedence() {
 }
 
 #[test]
-fn resolve_non_json_formats_preserve_plain_model_output() {
+fn resolve_text_formats_preserve_plain_model_output() {
     let dir = TempDir::new().unwrap();
-    for format in ["human", "markdown", "table"] {
+    for format in ["human", "markdown"] {
         rdm()
             .arg("--root")
             .arg(dir.path())
@@ -380,13 +380,13 @@ fn show_human_lists_bindings_floor_and_steps() {
                 .and(predicate::str::contains("review_floor: medium"))
                 .and(predicate::str::contains("plan_floor: medium"))
                 .and(predicate::str::contains("escalation_cap: xhigh"))
-                .and(predicate::str::contains("plan-revise: opus @ medium"))
-                .and(predicate::str::contains("implement-rework: opus @ medium"))
-                .and(predicate::str::contains("plan: opus @ medium"))
-                .and(predicate::str::contains("review-verify: opus @ high"))
-                .and(predicate::str::contains("mechanical: opus @ low"))
-                .and(predicate::str::contains("review-consolidate: opus @ high"))
-                .and(predicate::str::contains("review-find-cross: unset")),
+                .and(predicate::str::is_match(r"(?m)^plan-revise +opus +medium$").unwrap())
+                .and(predicate::str::is_match(r"(?m)^implement-rework +opus +medium$").unwrap())
+                .and(predicate::str::is_match(r"(?m)^plan +opus +medium$").unwrap())
+                .and(predicate::str::is_match(r"(?m)^review-verify +opus +high$").unwrap())
+                .and(predicate::str::is_match(r"(?m)^mechanical +opus +low$").unwrap())
+                .and(predicate::str::is_match(r"(?m)^review-consolidate +opus +high$").unwrap())
+                .and(predicate::str::is_match(r"(?m)^review-find-cross +unset *$").unwrap()),
         );
 }
 
@@ -770,17 +770,15 @@ fn resolve_item_tier_rejected_on_other_steps() {
 }
 
 #[test]
-fn show_table_rejected() {
+fn show_takes_the_table_format() {
     let dir = TempDir::new().unwrap();
     rdm()
         .arg("--root")
         .arg(dir.path())
         .args(["model", "show", "--format", "table"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "--format table is not supported for 'model show'",
-        ));
+        .success()
+        .stdout(predicate::str::contains("escalation_cap"));
 }
 
 #[test]

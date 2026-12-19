@@ -9,6 +9,7 @@ status: 0
   "medium": "claude-sonnet-4-6",
   "plan_floor": "medium",
   "preset": "team",
+  "preset_source": "config",
   "presets": [
     "fable",
     "fable-build",

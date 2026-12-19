@@ -2,13 +2,13 @@ $ rdm model resolve implement --tier large --format json
 status: 0
 --- stdout
 {
-  "step": "implement",
-  "host": "claude",
-  "preset": null,
-  "tier": "large",
-  "model": "opus",
+  "agent": "rdm-effort-high",
   "effort": "high",
+  "host": "claude",
+  "model": "opus",
+  "preset": null,
   "provider": "opus",
-  "agent": "rdm-effort-high"
+  "step": "implement",
+  "tier": "large"
 }
 --- stderr

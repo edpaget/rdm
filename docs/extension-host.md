@@ -738,8 +738,10 @@ the first: the `run.*`, `cost.session` and `cost.report` operations call
 when the `ext-runs` feature compiles the crate in. Agent-config followed: `rdm
 agent-config` calls only `rdm_ext_agent_config` and exists only with the
 `ext-agent-config` feature; the crate registers no operation. Search
-followed, then model policy: `rdm model` calls only `rdm_ext_models` and
-exists only with the `ext-models` feature. Model policy is also the first
+followed, then model policy: `rdm model` is generated from the models
+extension's operations and exists only with the `ext-models` feature, as
+`rdm project` and `rdm config` are from the projects extension's and exist
+only with `ext-projects`. Model policy is also the first
 family other extensions reach through the host rather than by linking it:
 `run.round` checks its step with `model.step`, and the `rdm agent-config`
 adapter asks `model.agents` which model-specific agents to render, so
@@ -828,8 +830,9 @@ rows, run on two copies of one seeded repo).
 - **Generated commands.** `rdm task …`, `rdm roadmap …`, `rdm phase …`,
   `rdm plan …`, `rdm review …`, `rdm link …`, `rdm backlinks`, `rdm
   migrate links`, `rdm search`, `rdm tag list`, `rdm backlog report`,
-  `rdm list`, `rdm next`, `rdm tree`, `rdm promote` and `rdm describe`
-  are generated from their operations (see
+  `rdm list`, `rdm next`, `rdm tree`, `rdm promote`, `rdm describe`,
+  `rdm run …`, `rdm cost`, `rdm cost report`, `rdm model …`, `rdm
+  project …` and `rdm config …` are generated from their operations (see
   [The generated CLI](#the-generated-cli)): their adapter hints state the
   command's interface, and their views its text and markdown output, so for
   those commands the operation is the command. The roadmap group's other
@@ -843,7 +846,12 @@ rows, run on two copies of one seeded repo).
   extensions: `rdm review source` is the worktrees extension's
   `review.source`, every other `rdm review` command the reviews
   extension's. `link.check`'s output carries `broken`, which its
-  `fails_when` hint makes the command's exit 1.
+  `fails_when` hint makes the command's exit 1. `model.agents` and
+  `model.step`, which other extensions call, are no `rdm model` command,
+  and `verify.resolve` no command at all. `config set --global` is
+  `config.set` with `global`, a local operation: it writes the user's
+  global config file, outside the plan repo and the changeset, and refuses
+  a repo-only key.
 - **Inputs** are the command's flags in snake_case, the CLI's string
   values, clap's defaults, `additionalProperties: false`. Conflicts the
   schema cannot express, and the command's own refusals, are checked in the
@@ -948,7 +956,7 @@ rows, run on two copies of one seeded repo).
 | project list | JSON read | `project.list` | projects |
 | config get | text read (named by the phase body: "config queries") | `config.get` | projects |
 | config list | text read (same) | `config.list` | projects |
-| config set | mutating (repo and `--project` scope; `--global` excluded below) | `config.set` | projects |
+| config set | mutating (repo and `--project` scope); with `--global`, a local operation writing the global config | `config.set` | projects |
 | model resolve | JSON read | `model.resolve` | models |
 | model show | JSON read | `model.show` | models |
 | verify resolve | JSON read | `verify.resolve` | projects |
@@ -1042,7 +1050,6 @@ The common reason: an operation is one changeset over the plan repo's store, run
 
 Variants excluded inside in-scope commands:
 
-- `config set --global`: it writes the user's global config file, outside the plan repo and the changeset. `config.set` refuses `global`.
 - `--numbered` show bodies: a text rendering refused under JSON; the operation's `body` is the data.
 - `--format table|markdown`: renderings.
 
@@ -1281,7 +1288,10 @@ extension's `roadmap.overview`, `phase.next`, `tree.show` and
 and `rdm promote`, and the projects extension's `describe.show` makes
 `rdm describe`, and the runs extension's nine operations make every `rdm
 run …` command, `rdm cost` (the `cost` group's own command) and `rdm cost
-report`; a
+report`, and the models extension's `model.resolve` and `model.show` make
+`rdm model resolve` and `rdm model show`, and the projects extension's
+`project.*` and `config.*` operations every `rdm project …` and `rdm
+config …` command (`verify.resolve` hints no command); a
 built-in's
 generated command runs on the built-in host
 alone, so no executable extension is started for it. A built-in group that
@@ -1290,7 +1300,8 @@ operation in that group is skipped (`first-party group`). A built-in
 operation without a `command` hint (the kernel's `doc.*`, the four op-only
 task operations, `roadmap.get`, `roadmap.records`, `phase.get`,
 `phase.stamp-review`, `plan.apply-verdict`,
-`review.annotations`, `review.records`, `worktree.status` and the rest) has
+`review.annotations`, `review.records`, `worktree.status`, `model.agents`,
+`model.step`, `verify.resolve` and the rest) has
 no
 generated command: it keeps its derived
 command, if it has one, and stays reachable through `rdm op call`.
@@ -1427,9 +1438,10 @@ read command prints. A command whose `command` hint sets
 `without_plan_repo` is the exception to the `rdm.toml` refusal (a repo too
 new is still refused): at a root with no `rdm.toml` its operation is called
 with no workspace attached over the root's own store when one opens (a git
-checkout), else over an empty store, and no uncommitted hint is printed. A
-mutating operation that writes to that empty store fails the command
-(exit 1, `no plan repo at <root>: nothing was written`).
+checkout), and no uncommitted hint is printed. At a root whose store does
+not open — not a git checkout, with or without an `rdm.toml` — it is
+called over the root's files read-only, and an operation that writes there
+fails the command (exit 1, `no plan repo at <root>: nothing was written`).
 
 **Exit status.** A command exits 0 when its operation succeeds, 1 when
 rdm or the operation refuses it, and 2 for a command-line error. A command

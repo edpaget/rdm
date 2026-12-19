@@ -5,11 +5,12 @@
 //! The crate owns model policy: turning a dispatch step into a model and a
 //! reasoning effort on a host ([`policy`]), the `[models]` configuration
 //! table it reads and validates ([`config`]), the JSON `rdm model resolve`
-//! and `rdm model show` print ([`json`]), and the policy's refusals
-//! ([`Error`]). The `rdm model` commands call these functions directly.
+//! and `rdm model show` print with `--format json` ([`json`]) and their
+//! views ([`display`]), and the policy's refusals ([`Error`]).
 //!
 //! [`ModelsExtension`] offers the policy as host operations:
-//! `model.resolve` (`rdm model resolve`), `model.show` (`rdm model show`),
+//! `model.resolve` and `model.show`, from which `rdm model resolve` and
+//! `rdm model show` are generated,
 //! `model.agents`, the model-specific agents the policy dispatches through
 //! (what `rdm agent-config` renders), and `model.step`, which checks a
 //! dispatch step name for an extension that records one. Other extensions
@@ -26,6 +27,7 @@
 //! its default `ext-models` cargo feature.
 
 pub mod config;
+pub mod display;
 mod error;
 mod extension;
 pub mod json;

@@ -2,13 +2,13 @@ $ rdm model resolve review-find --format json
 status: 0
 --- stdout
 {
-  "step": "review-find",
-  "host": "claude",
-  "preset": null,
-  "tier": "medium",
-  "model": "opus",
+  "agent": "rdm-effort-medium",
   "effort": "medium",
+  "host": "claude",
+  "model": "opus",
+  "preset": null,
   "provider": "opus",
-  "agent": "rdm-effort-medium"
+  "step": "review-find",
+  "tier": "medium"
 }
 --- stderr

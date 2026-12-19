@@ -2,14 +2,14 @@ $ rdm model resolve plan-revise --verify-failed --format json
 status: 0
 --- stdout
 {
-  "step": "plan-revise",
-  "host": "claude",
-  "preset": null,
-  "tier": "medium",
-  "model": "opus",
-  "effort": "high",
-  "provider": "opus",
   "agent": "rdm-effort-high",
-  "escalations": 1
+  "effort": "high",
+  "escalations": 1,
+  "host": "claude",
+  "model": "opus",
+  "preset": null,
+  "provider": "opus",
+  "step": "plan-revise",
+  "tier": "medium"
 }
 --- stderr

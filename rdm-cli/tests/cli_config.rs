@@ -502,9 +502,7 @@ fn config_set_and_get_max_refutations() {
         .args(["config", "list"])
         .assert()
         .success()
-        .stdout(
-            predicate::str::is_match(r"max_refutations\s+8\s+\(source: repo config\)").unwrap(),
-        );
+        .stdout(predicate::str::is_match(r"(?m)^max_refutations +8 +repo config$").unwrap());
 }
 
 #[test]
@@ -698,9 +696,7 @@ fn config_blank_max_refutations_env_falls_through_to_config() {
             .args(["config", "list"])
             .assert()
             .success()
-            .stdout(
-                predicate::str::is_match(r"max_refutations\s+0\s+\(source: repo config\)").unwrap(),
-            );
+            .stdout(predicate::str::is_match(r"(?m)^max_refutations +0 +repo config$").unwrap());
     }
 }
 
@@ -758,9 +754,7 @@ fn config_project_max_refutations_is_reported_for_that_project_only() {
         .args(["config", "list", "--project", "web"])
         .assert()
         .success()
-        .stdout(
-            predicate::str::is_match(r"max_refutations\s+3\s+\(source: project config\)").unwrap(),
-        );
+        .stdout(predicate::str::is_match(r"(?m)^max_refutations +3 +project config$").unwrap());
 
     // Another project, and no project at all, still see the repo-wide value.
     rdm_in(&config_dir)
@@ -1306,8 +1300,8 @@ fn config_set_against_an_uninitialized_root_fails_actionably() {
         .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_project", "my-proj"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("failed to open git repository"));
+        .code(1)
+        .stderr(predicate::str::contains("nothing was written"));
 
     // And no git-less rdm.toml was silently written.
     assert!(!root_dir.path().join("rdm.toml").exists());
@@ -1419,7 +1413,8 @@ fn config_list_project_lists_exactly_the_scopable_keys() {
         .stdout
         .clone();
     let out = String::from_utf8(out).unwrap();
-    let lines: Vec<&str> = out.lines().collect();
+    // Under the table's header row.
+    let lines: Vec<&str> = out.lines().skip(1).collect();
     let keys: Vec<&str> = lines
         .iter()
         .map(|l| l.split_whitespace().next().unwrap())
@@ -1441,7 +1436,10 @@ fn config_list_project_lists_exactly_the_scopable_keys() {
             .unwrap()
     };
     assert!(
-        line("dispatch.verify").contains("X  (source: project config)"),
+        line("dispatch.verify")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            == ["dispatch.verify", "X", "project", "config"],
         "{out}"
     );
     assert!(line("gates.reviewed").contains("(not set)"), "{out}");

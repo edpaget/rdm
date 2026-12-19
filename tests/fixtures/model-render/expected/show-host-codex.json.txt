@@ -2,100 +2,100 @@ $ rdm model show --host codex --format json
 status: 0
 --- stdout
 {
+  "escalation_cap": "xhigh",
+  "frontier": "gpt-6-astra",
   "host": "codex",
+  "large": "gpt-6-astra",
+  "medium": "gpt-6-sol",
+  "plan_floor": "medium",
   "preset": null,
   "presets": [
     "fable",
     "fable-build"
   ],
-  "small": "gpt-6-sol",
-  "medium": "gpt-6-sol",
-  "large": "gpt-6-astra",
-  "frontier": "gpt-6-astra",
-  "review_floor": "medium",
-  "plan_floor": "medium",
-  "escalation_cap": "xhigh",
   "profiles": {
-    "small": {
-      "model": "gpt-6-sol",
-      "effort": "medium"
-    },
-    "medium": {
-      "model": "gpt-6-sol",
-      "effort": "high"
+    "frontier": {
+      "effort": "xhigh",
+      "model": "gpt-6-astra"
     },
     "large": {
-      "model": "gpt-6-astra",
-      "effort": "medium"
+      "effort": "medium",
+      "model": "gpt-6-astra"
     },
-    "frontier": {
-      "model": "gpt-6-astra",
-      "effort": "xhigh"
+    "medium": {
+      "effort": "high",
+      "model": "gpt-6-sol"
+    },
+    "small": {
+      "effort": "medium",
+      "model": "gpt-6-sol"
     }
   },
+  "review_floor": "medium",
+  "small": "gpt-6-sol",
   "steps": [
     {
+      "effort": "high",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
       "step": "plan",
-      "tier": "medium",
-      "model": "gpt-6-sol",
-      "effort": "high",
-      "provider": "gpt-6-sol"
+      "tier": "medium"
     },
     {
+      "effort": "high",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
       "step": "implement",
-      "tier": "medium",
-      "model": "gpt-6-sol",
-      "effort": "high",
-      "provider": "gpt-6-sol"
+      "tier": "medium"
     },
     {
+      "effort": "high",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
       "step": "review-find",
-      "tier": "medium",
-      "model": "gpt-6-sol",
-      "effort": "high",
-      "provider": "gpt-6-sol"
+      "tier": "medium"
     },
     {
+      "effort": "medium",
+      "model": "gpt-6-astra",
+      "provider": "gpt-6-astra",
       "step": "review-verify",
-      "tier": "large",
-      "model": "gpt-6-astra",
-      "effort": "medium",
-      "provider": "gpt-6-astra"
+      "tier": "large"
     },
     {
+      "effort": "medium",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
       "step": "mechanical",
-      "tier": "small",
-      "model": "gpt-6-sol",
-      "effort": "medium",
-      "provider": "gpt-6-sol"
+      "tier": "small"
     },
     {
-      "step": "review-consolidate",
-      "tier": "large",
+      "effort": "medium",
       "model": "gpt-6-astra",
-      "effort": "medium",
-      "provider": "gpt-6-astra"
+      "provider": "gpt-6-astra",
+      "step": "review-consolidate",
+      "tier": "large"
     },
     {
+      "effort": "high",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
       "step": "plan-revise",
-      "tier": "medium",
-      "model": "gpt-6-sol",
-      "effort": "high",
-      "provider": "gpt-6-sol"
+      "tier": "medium"
     },
     {
+      "effort": "high",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
       "step": "implement-rework",
-      "tier": "medium",
-      "model": "gpt-6-sol",
-      "effort": "high",
-      "provider": "gpt-6-sol"
+      "tier": "medium"
     },
     {
-      "step": "review-find-cross",
-      "tier": "medium",
-      "model": null,
       "effort": null,
-      "provider": null
+      "model": null,
+      "provider": null,
+      "step": "review-find-cross",
+      "tier": "medium"
     }
   ]
 }

@@ -1,6 +1,6 @@
-//! The projects extension's views: what `rdm describe` prints with
-//! `--format human` and `--format markdown`, through the shared rendering
-//! framework.
+//! The projects extension's views: what `rdm describe`, `rdm project …` and
+//! `rdm config …` print with `--format human`, `table` and `markdown`,
+//! through the shared rendering framework.
 
 /// Each command operation's output in the shared rendering vocabulary
 /// ([`rdm_host::view`]), decoded from the JSON the operation returns.
@@ -111,11 +111,229 @@ pub mod view {
             ))
     }
 
+    /// A project, as far as its views read it.
+    #[derive(Deserialize)]
+    struct Project {
+        name: String,
+        title: String,
+        #[serde(default)]
+        body: String,
+        source: Option<Source>,
+    }
+
+    /// A project's source repository.
+    #[derive(Deserialize)]
+    struct Source {
+        repo: String,
+        default_branch: Option<String>,
+    }
+
+    /// `project.create`: the project it created.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a project.
+    pub fn project_created(output: &Value) -> Result<View, serde_json::Error> {
+        let project: Project = serde_json::from_value(output.clone())?;
+        Ok(View::new().paragraph(format!("Created project '{}'", project.name)))
+    }
+
+    /// `project.update`: the project's source as it now stands.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a project.
+    pub fn project_updated(output: &Value) -> Result<View, serde_json::Error> {
+        let project: Project = serde_json::from_value(output.clone())?;
+        Ok(View::new().paragraph(match project.source {
+            Some(source) => format!(
+                "Project '{}' source: {}{}",
+                project.name,
+                source.repo,
+                source
+                    .default_branch
+                    .map(|branch| format!(" (branch: {branch})"))
+                    .unwrap_or_default()
+            ),
+            None => format!("Project '{}' source cleared", project.name),
+        }))
+    }
+
+    /// `project.show`: the project's title, its name and its body.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a project.
+    pub fn project(output: &Value) -> Result<View, serde_json::Error> {
+        let project: Project = serde_json::from_value(output.clone())?;
+        let view = View::new()
+            .heading(1, project.title)
+            .fields([("Name", project.name)]);
+        Ok(if project.body.is_empty() {
+            view
+        } else {
+            view.body(project.body)
+        })
+    }
+
+    /// `project.list`: every project's name.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a list of names.
+    pub fn projects(output: &Value) -> Result<View, serde_json::Error> {
+        let names: Vec<String> = serde_json::from_value(output.clone())?;
+        Ok(if names.is_empty() {
+            View::new().paragraph("No projects yet.")
+        } else {
+            View::new().list(names)
+        })
+    }
+
+    /// A resolved configuration key.
+    #[derive(Deserialize)]
+    struct ConfigValue {
+        key: String,
+        value: String,
+        source: String,
+        project: Option<String>,
+    }
+
+    /// `config.get`: the value with its source, or that it is not set.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is neither a resolved key nor `null`.
+    pub fn config_value(output: &Value) -> Result<View, serde_json::Error> {
+        let value: Option<ConfigValue> = serde_json::from_value(output.clone())?;
+        Ok(View::new().paragraph(match value {
+            Some(value) => format!("{}  (source: {})", value.value, value.source),
+            None => "(not set)".to_string(),
+        }))
+    }
+
+    /// One row of `config.list`.
+    #[derive(Deserialize)]
+    struct ConfigEntry {
+        key: String,
+        value: Option<String>,
+        source: Option<String>,
+        error: Option<String>,
+    }
+
+    /// `config.list`: every key, its value and where it came from.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a list of entries.
+    pub fn config_list(output: &Value) -> Result<View, serde_json::Error> {
+        let entries: Vec<ConfigEntry> = serde_json::from_value(output.clone())?;
+        let rows = entries
+            .into_iter()
+            .map(|entry| {
+                let (value, source) = match (entry.value, entry.error) {
+                    (_, Some(error)) => (format!("(error: {error})"), String::new()),
+                    (Some(value), None) => (value, entry.source.unwrap_or_default()),
+                    (None, None) => ("(not set)".to_string(), String::new()),
+                };
+                vec![entry.key, value, source]
+            })
+            .collect();
+        Ok(View::new().table(
+            ["Key", "Value", "Source"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            rows,
+            Some("No keys.".to_string()),
+        ))
+    }
+
+    /// `config.set`: the key as set, and where.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a set key.
+    pub fn config_set(output: &Value) -> Result<View, serde_json::Error> {
+        let set: ConfigValue = serde_json::from_value(output.clone())?;
+        let place = match &set.project {
+            Some(project) => format!("project config for '{project}'"),
+            None => set.source,
+        };
+        Ok(View::new().paragraph(format!("Set {} = {} in {place}", set.key, set.value)))
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
         use rdm_host::NoSpell;
         use serde_json::json;
+
+        #[test]
+        fn a_project_reads_as_its_title_name_and_body() {
+            let project = json!({ "name": "fbm", "title": "FBM", "body": "About.\n" });
+            assert_eq!(
+                project_created(&project).unwrap().text(&NoSpell),
+                "Created project 'fbm'\n"
+            );
+            assert_eq!(
+                self::project(&project).unwrap().text(&NoSpell),
+                "# FBM\n\nName: fbm\n\nAbout.\n"
+            );
+            let sourced = json!({
+                "name": "fbm", "title": "FBM", "body": "",
+                "source": { "repo": "r", "default_branch": "main" }
+            });
+            assert_eq!(
+                project_updated(&sourced).unwrap().text(&NoSpell),
+                "Project 'fbm' source: r (branch: main)\n"
+            );
+            assert_eq!(
+                project_updated(&project).unwrap().text(&NoSpell),
+                "Project 'fbm' source cleared\n"
+            );
+            assert_eq!(
+                projects(&json!([])).unwrap().text(&NoSpell),
+                "No projects yet.\n"
+            );
+            assert!(self::project(&json!([])).is_err());
+        }
+
+        #[test]
+        fn a_config_value_reads_with_its_source_or_as_not_set() {
+            assert_eq!(
+                config_value(&json!({ "key": "k", "value": "v", "source": "repo config" }))
+                    .unwrap()
+                    .text(&NoSpell),
+                "v  (source: repo config)\n"
+            );
+            assert_eq!(
+                config_value(&Value::Null).unwrap().text(&NoSpell),
+                "(not set)\n"
+            );
+            let set = |project: Option<&str>, source: &str| {
+                let mut output = json!({ "key": "k", "value": "v", "source": source });
+                if let Some(project) = project {
+                    output["project"] = json!(project);
+                }
+                config_set(&output).unwrap().text(&NoSpell)
+            };
+            assert_eq!(set(None, "global config"), "Set k = v in global config\n");
+            assert_eq!(set(None, "repo config"), "Set k = v in repo config\n");
+            assert_eq!(
+                set(Some("p"), "project config"),
+                "Set k = v in project config for 'p'\n"
+            );
+            let list = config_list(&json!([
+                { "key": "a", "value": "1", "source": "default" },
+                { "key": "b" },
+                { "key": "c", "error": "bad" }
+            ]))
+            .unwrap()
+            .text(&NoSpell);
+            assert!(list.contains("(not set)"), "{list}");
+            assert!(list.contains("(error: bad)"), "{list}");
+        }
 
         #[test]
         fn every_entity_is_a_row_and_one_is_its_field_table() {

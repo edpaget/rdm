@@ -6,10 +6,10 @@ use rdm_core::model::{ModelTier, ParseError};
 use rdm_core::root::{GlobalConfigText, read_global_config_text};
 use rdm_core::store::Store;
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{array_of, boolean, integer, object, object_with, string};
+use rdm_extkit::schema::{array_of, boolean, described, object, object_with, string};
 use rdm_host::{
-    AdapterHints, Extension, ExtensionError, Host as HostApi, HostStore, Manifest, OperationSpec,
-    Warning,
+    AdapterHints, CommandHint, Extension, ExtensionError, Host as HostApi, HostStore, Manifest,
+    OperationSpec, View, ViewRequest, Warning,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -105,25 +105,93 @@ fn model_policy_schema() -> Value {
     ])
 }
 
-/// The preset-selection inputs `model resolve` and `model show` share.
-fn preset_properties(properties: &mut Value) {
-    properties["preset"] = string();
-    properties["no_preset"] = boolean();
+/// The preset-selection inputs `model resolve` and `model show` share,
+/// `verb` naming what each does with the preset.
+fn preset_properties(properties: &mut Value, verb: &str) {
+    properties["preset"] = described(
+        string(),
+        &format!(
+            "Model preset to {verb} with; overrides RDM_MODEL_PRESET and the `[models] preset` \
+             key"
+        ),
+    );
+    properties["no_preset"] = described(
+        boolean(),
+        &format!(
+            "{} with no preset, ignoring RDM_MODEL_PRESET and the `[models] preset` key",
+            if verb == "resolve" {
+                "Resolve"
+            } else {
+                "Show the policy"
+            }
+        ),
+    );
+}
+
+/// A tier, host or similar name the operation parses itself, so a bad value
+/// is the operation's refusal (exit 1), not the command line's.
+fn named(values: &[&str], description: &str) -> Value {
+    described(string(), &format!("{description} ({})", values.join(", ")))
+}
+
+/// `rdm model`'s help line.
+const MODEL_ABOUT: &str = "Resolve or inspect the model-tier sizing policy for dispatch steps";
+
+/// `rdm model <verb>`: runs with or without a plan repo, its warnings on
+/// stderr so its JSON stays the bare object scripts read.
+fn model_command(verb: &str, about: &str) -> CommandHint {
+    CommandHint::default()
+        .path(&["model", verb])
+        .about(about)
+        .group_about(MODEL_ABOUT)
+        .without_plan_repo()
+        .warnings_on_stderr()
 }
 
 fn operations() -> Vec<OperationSpec> {
     let mut resolve_properties = json!({
-        "step": string(),
-        "tier": { "enum": TIERS },
-        "item_tier": { "enum": TIERS },
-        "host": { "enum": HOSTS },
-        "prior_escalations": integer(0),
-        "blocking_finding": boolean(),
-        "verify_failed": boolean()
+        "step": described(
+            string(),
+            "Dispatch step: plan, implement, review-find, review-verify, review-consolidate, \
+             mechanical, the escalating plan-revise / implement-rework, or review-find-cross \
+             (the cross-provider finder; unset unless `[models.cross_find]` or a preset names \
+             a model)"
+        ),
+        "tier": named(
+            TIERS,
+            "Caller tier hint overriding the step's configured/default tier"
+        ),
+        "item_tier": named(
+            TIERS,
+            "The item's tier; review-verify only: raises the refuter to at least the \
+             implementer's tier for that item"
+        ),
+        "host": named(
+            HOSTS,
+            "Host whose profile table to resolve against; claude by default"
+        ),
+        "prior_escalations": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Escalating rounds before this one (plan-revise / implement-rework \
+                            only)"
+        },
+        "blocking_finding": described(
+            boolean(),
+            "This round follows a surviving blocking review finding (escalates one rung)"
+        ),
+        "verify_failed": described(
+            boolean(),
+            "This round follows a failed verification gate (escalates one rung; with \
+             --blocking-finding the round still counts once)"
+        )
     });
-    preset_properties(&mut resolve_properties);
-    let mut show_properties = json!({ "host": { "enum": HOSTS } });
-    preset_properties(&mut show_properties);
+    preset_properties(&mut resolve_properties, "resolve");
+    let mut show_properties = json!({
+        "host": named(HOSTS, "Host whose profile table to show; claude by default")
+    });
+    preset_properties(&mut show_properties, "show");
     vec![
         OperationSpec {
             name: "model.resolve".to_string(),
@@ -131,9 +199,18 @@ fn operations() -> Vec<OperationSpec> {
             input: object(&["step"], resolve_properties),
             output: resolved_model_schema(),
             mutates: false,
-            hints: positional(&["step"]),
+            hints: positional(&["step"])
+                .conflict("preset", "no_preset")
+                .command(model_command(
+                    "resolve",
+                    "Prints the concrete model id (text), or with `--format json` a `{step, \
+                     host, preset, tier, model, effort, provider, agent}` profile (the \
+                     escalating steps add `escalations`; `agent`, the agent definition to \
+                     dispatch through, is claude-host only). An unset review-find-cross prints \
+                     nothing (text) or null model/effort/provider and no agent (JSON).",
+                )),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
         OperationSpec {
             name: "model.show".to_string(),
@@ -141,9 +218,15 @@ fn operations() -> Vec<OperationSpec> {
             input: object(&[], show_properties),
             output: model_policy_schema(),
             mutates: false,
-            hints: positional(&[]),
+            hints: positional(&[])
+                .conflict("preset", "no_preset")
+                .command(model_command(
+                    "show",
+                    "The active preset, the selectable presets, the tier profiles, the review \
+                     and plan floors, the escalation cap, and each step's no-hint profile.",
+                )),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
         OperationSpec {
             name: "model.agents".to_string(),
@@ -286,6 +369,23 @@ impl Extension for ModelsExtension {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        let built = match request.op {
+            "model.resolve" => crate::display::resolve(request.output),
+            "model.show" => crate::display::show(request.output),
+            other => return Err(KIT.unknown_operation(other)),
+        };
+        built.map_err(|err| {
+            KIT.internal(
+                "unreadable-output",
+                format!(
+                    "`{}` returned output its view cannot read: {err}",
+                    request.op
+                ),
+            )
+        })
+    }
+
     fn call(
         &mut self,
         op: &str,
@@ -330,6 +430,16 @@ impl Extension for ModelsExtension {
                     },
                 )
                 .map_err(|e| e.into_extension_error(KIT))?;
+                let mut warnings = warnings;
+                if view.model.is_none() {
+                    warnings.push(KIT.warning(
+                        "step-unset",
+                        format!(
+                            "{step} is unset — configure a model in [models.cross_find] or a \
+                             preset's steps.{step} to turn it on"
+                        ),
+                    ));
+                }
                 Ok(warned(&mut store, warnings, KIT.output(view)?))
             }
             "model.show" => {

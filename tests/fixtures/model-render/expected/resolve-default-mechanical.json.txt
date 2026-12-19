@@ -2,13 +2,13 @@ $ rdm model resolve mechanical --format json
 status: 0
 --- stdout
 {
-  "step": "mechanical",
-  "host": "claude",
-  "preset": null,
-  "tier": "small",
-  "model": "opus",
+  "agent": "rdm-effort-low",
   "effort": "low",
+  "host": "claude",
+  "model": "opus",
+  "preset": null,
   "provider": "opus",
-  "agent": "rdm-effort-low"
+  "step": "mechanical",
+  "tier": "small"
 }
 --- stderr

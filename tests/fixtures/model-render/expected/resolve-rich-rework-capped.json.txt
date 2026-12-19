@@ -2,14 +2,14 @@ $ rdm model resolve implement-rework --prior-escalations 3 --blocking-finding --
 status: 0
 --- stdout
 {
-  "step": "implement-rework",
-  "host": "claude",
-  "preset": "team",
-  "tier": "frontier",
-  "model": "fable",
-  "effort": "high",
-  "provider": "fable",
   "agent": "rdm-effort-high",
-  "escalations": 4
+  "effort": "high",
+  "escalations": 4,
+  "host": "claude",
+  "model": "fable",
+  "preset": "team",
+  "provider": "fable",
+  "step": "implement-rework",
+  "tier": "frontier"
 }
 --- stderr

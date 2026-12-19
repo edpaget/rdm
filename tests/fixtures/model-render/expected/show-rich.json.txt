@@ -2,102 +2,103 @@ $ rdm model show --format json
 status: 0
 --- stdout
 {
+  "escalation_cap": "high",
+  "frontier": "fable",
   "host": "claude",
+  "large": "opus",
+  "medium": "claude-sonnet-4-6",
+  "plan_floor": "medium",
   "preset": "team",
+  "preset_source": "config",
   "presets": [
     "fable",
     "fable-build",
     "team",
     "zeta"
   ],
-  "small": "claude-haiku-4-5",
-  "medium": "claude-sonnet-4-6",
-  "large": "opus",
-  "frontier": "fable",
-  "review_floor": "large",
-  "plan_floor": "medium",
-  "escalation_cap": "high",
   "profiles": {
-    "small": {
-      "model": "claude-haiku-4-5",
-      "effort": "low"
-    },
-    "medium": {
-      "model": "claude-sonnet-4-6",
-      "effort": "high"
+    "frontier": {
+      "effort": "max",
+      "model": "fable"
     },
     "large": {
-      "model": "opus",
-      "effort": "high"
+      "effort": "high",
+      "model": "opus"
     },
-    "frontier": {
-      "model": "fable",
-      "effort": "max"
+    "medium": {
+      "effort": "high",
+      "model": "claude-sonnet-4-6"
+    },
+    "small": {
+      "effort": "low",
+      "model": "claude-haiku-4-5"
     }
   },
+  "review_floor": "large",
+  "small": "claude-haiku-4-5",
   "steps": [
     {
+      "effort": "high",
+      "model": "opus",
+      "provider": "opus",
       "step": "plan",
-      "tier": "large",
-      "model": "opus",
-      "effort": "high",
-      "provider": "opus"
+      "tier": "large"
     },
     {
+      "effort": "low",
+      "model": "claude-haiku-4-5",
+      "provider": "anthropic",
       "step": "implement",
-      "tier": "small",
-      "model": "claude-haiku-4-5",
-      "effort": "low",
-      "provider": "anthropic"
+      "tier": "small"
     },
     {
+      "effort": "high",
+      "model": "opus",
+      "provider": "opus",
       "step": "review-find",
-      "tier": "large",
-      "model": "opus",
-      "effort": "high",
-      "provider": "opus"
+      "tier": "large"
     },
     {
-      "step": "review-verify",
-      "tier": "large",
-      "model": "opus",
       "effort": "xhigh",
-      "provider": "opus"
+      "model": "opus",
+      "provider": "opus",
+      "step": "review-verify",
+      "tier": "large"
     },
     {
-      "step": "mechanical",
-      "tier": "small",
-      "model": "claude-haiku-4-5",
       "effort": "low",
-      "provider": "anthropic"
+      "model": "claude-haiku-4-5",
+      "provider": "anthropic",
+      "step": "mechanical",
+      "tier": "small"
     },
     {
+      "effort": "high",
+      "model": "opus",
+      "provider": "opus",
       "step": "review-consolidate",
-      "tier": "large",
-      "model": "opus",
-      "effort": "high",
-      "provider": "opus"
+      "tier": "large"
     },
     {
+      "effort": "high",
+      "model": "opus",
+      "provider": "opus",
       "step": "plan-revise",
-      "tier": "large",
-      "model": "opus",
-      "effort": "high",
-      "provider": "opus"
+      "tier": "large"
     },
     {
-      "step": "implement-rework",
-      "tier": "medium",
+      "effort": "high",
       "model": "claude-sonnet-4-6",
-      "effort": "high",
-      "provider": "anthropic"
+      "provider": "anthropic",
+      "step": "implement-rework",
+      "tier": "medium"
     },
     {
-      "step": "review-find-cross",
-      "tier": "large",
-      "model": "openai/gpt-5",
       "effort": "high",
-      "provider": "openai"
+      "model": "openai/gpt-5",
+      "provider": "openai",
+      "step": "review-find-cross",
+      "tier": "large"
     }
   ]
 }

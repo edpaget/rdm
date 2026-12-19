@@ -407,7 +407,7 @@ fn format_human_on_project_show() {
 }
 
 #[test]
-fn format_table_on_project_show_returns_error() {
+fn format_table_on_project_show_prints_the_project() {
     let dir = TempDir::new().unwrap();
     setup_test_data(&dir);
 
@@ -416,8 +416,8 @@ fn format_table_on_project_show_returns_error() {
         .arg(dir.path())
         .args(["project", "show", "acme", "--format", "table"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("not supported"));
+        .success()
+        .stdout(predicate::str::contains("acme"));
 }
 
 #[test]

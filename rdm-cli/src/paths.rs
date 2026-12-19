@@ -270,31 +270,15 @@ pub fn resolve_config_value(
     rdm_core::config::resolve_unscoped(key, repo, global)
 }
 
-/// Saves the global config to the XDG config path.
-///
-/// Creates the parent directory if it does not exist.
-///
-/// **Audit exemption:** this writes `$XDG_CONFIG_HOME`, never `$RDM_ROOT`,
-/// so it never needs to go through the plan repo's `Store` and is one of the
-/// allowlisted raw `fs::write` sites in `no_raw_fs_write_audit`.
+/// Saves the global config to the XDG config path, as
+/// [`rdm_core::root::write_global_config`] writes it.
 ///
 /// # Errors
 ///
 /// Returns an error if the global config path cannot be determined, or if
 /// serialization or file I/O fails.
 pub fn save_global_config(config: &GlobalConfig) -> Result<()> {
-    let path = global_config_path()
-        .ok_or_else(|| anyhow::anyhow!("cannot determine global config path — is $HOME set?"))?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-    let toml_str = config
-        .to_toml()
-        .map_err(|e| anyhow::anyhow!("{e}"))
-        .context("failed to serialize global config")?;
-    std::fs::write(&path, toml_str)
-        .with_context(|| format!("failed to write {}", path.display()))?;
+    rdm_core::root::write_global_config(config)?;
     Ok(())
 }
 

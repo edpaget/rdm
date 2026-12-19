@@ -166,6 +166,37 @@ pub fn load_global_config() -> GlobalConfig {
     read_global_config().or_default()
 }
 
+/// Writes `config` to the global config file ([`global_config_path`]),
+/// creating its directory when it does not exist, and returns the path
+/// written.
+///
+/// The writer beside [`read_global_config`]: the file is the user's, outside
+/// every plan repo, so it is written directly, never through a store.
+///
+/// # Errors
+///
+/// [`Error::Io`] when neither `$XDG_CONFIG_HOME` nor `$HOME` is set, or when
+/// the directory or the file cannot be written (naming the path), and
+/// [`Error::ConfigSerialize`] when `config` does not serialize.
+pub fn write_global_config(config: &GlobalConfig) -> Result<PathBuf> {
+    let path = global_config_path().ok_or_else(|| {
+        Error::Io(std::io::Error::other(
+            "cannot determine global config path — is $HOME set?",
+        ))
+    })?;
+    let failed = |target: &Path, e: std::io::Error| {
+        Error::Io(std::io::Error::new(
+            e.kind(),
+            format!("failed to write {}: {e}", target.display()),
+        ))
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| failed(parent, e))?;
+    }
+    std::fs::write(&path, config.to_toml()?).map_err(|e| failed(&path, e))?;
+    Ok(path)
+}
+
 /// Resolves the plan repo root using the priority chain:
 ///
 /// 1. `explicit` — a caller-supplied override (e.g. an already-merged `--root`

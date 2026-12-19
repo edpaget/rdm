@@ -273,11 +273,12 @@ fn config_set_preserves_min_rdm_version() {
         contents.contains("min_rdm_version = \"0.0.1\""),
         "{contents}"
     );
+    // `rdm config` honours the repo's default format, now `json`.
     fx.rdm()
         .args(["config", "get", "min_rdm_version"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("0.0.1  (source: repo config)"));
+        .stdout(predicate::str::contains("\"value\": \"0.0.1\""));
     fx.run_ok(&["config", "set", "min_rdm_version", "0.0.2"]);
     let contents = std::fs::read_to_string(fx.rdm_toml()).unwrap();
     assert!(
@@ -288,7 +289,7 @@ fn config_set_preserves_min_rdm_version() {
         .args(["config", "get", "min_rdm_version"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("0.0.2  (source: repo config)"));
+        .stdout(predicate::str::contains("\"value\": \"0.0.2\""));
     let before = std::fs::read(fx.rdm_toml()).unwrap();
     fx.rdm()
         .args(["config", "set", "min_rdm_version", "latest"])

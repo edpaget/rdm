@@ -3,6 +3,7 @@ status: 0
 --- stdout
 Set default_project = x in repo config
 --- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
 --- file rdm.toml
 default_project = "x"
 

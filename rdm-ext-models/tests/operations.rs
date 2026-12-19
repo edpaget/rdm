@@ -124,6 +124,65 @@ fn the_manifest_registers_exactly_the_model_operations() {
             ("model.step", "models"),
         ]
     );
+    // `model resolve` and `model show` are commands that run with or
+    // without a plan repo, their warnings on stderr, printed through their
+    // views; `model.agents` and `model.step` are no command.
+    let reserved = ["root", "format", "no-index", "help", "body"];
+    for (op, path) in [
+        ("model.resolve", ["model", "resolve"]),
+        ("model.show", ["model", "show"]),
+    ] {
+        let (_, spec) = host.operation(op).unwrap();
+        let shape = rdm_host::adapter::CommandShape::new(spec, &reserved).unwrap();
+        assert_eq!(shape.path, path, "{op}");
+        assert_eq!(shape.project, None, "{op}");
+        assert!(shape.without_plan_repo && shape.warnings_on_stderr, "{op}");
+        assert!(!shape.local, "{op}");
+        assert!(spec.view, "{op}");
+    }
+    for op in ["model.agents", "model.step"] {
+        let (_, spec) = host.operation(op).unwrap();
+        assert!(spec.hints.command.is_none() && !spec.view, "{op}");
+    }
+}
+
+#[test]
+fn an_unset_step_resolves_to_no_model_and_warns() {
+    let mut host = host();
+    let mut store = MemoryStore::new();
+    let context = CallContext::new(None);
+    let outcome = host
+        .call(
+            Ports::new(&mut store, &context),
+            "model.resolve",
+            json!({ "step": "review-find-cross" }),
+        )
+        .unwrap();
+    assert_eq!(outcome.output["model"], Value::Null);
+    assert_eq!(
+        outcome
+            .warnings
+            .iter()
+            .map(|warning| warning.code.as_str())
+            .collect::<Vec<_>>(),
+        ["models.step-unset"]
+    );
+    assert!(
+        outcome.warnings[0]
+            .message
+            .contains("review-find-cross is unset"),
+        "{:?}",
+        outcome.warnings
+    );
+    // A tier that is no tier is the operation's refusal, not a schema one.
+    let err = host
+        .call(
+            Ports::new(&mut store, &context),
+            "model.resolve",
+            json!({ "step": "plan", "tier": "bogus" }),
+        )
+        .unwrap_err();
+    assert_eq!(err.class(), ErrorClass::InvalidInput, "{err}");
 }
 
 #[test]

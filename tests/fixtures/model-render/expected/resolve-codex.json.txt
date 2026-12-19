@@ -2,12 +2,12 @@ $ rdm model resolve implement --host codex --format json
 status: 0
 --- stdout
 {
-  "step": "implement",
-  "host": "codex",
-  "preset": null,
-  "tier": "medium",
-  "model": "gpt-6-sol",
   "effort": "high",
-  "provider": "gpt-6-sol"
+  "host": "codex",
+  "model": "gpt-6-sol",
+  "preset": null,
+  "provider": "gpt-6-sol",
+  "step": "implement",
+  "tier": "medium"
 }
 --- stderr

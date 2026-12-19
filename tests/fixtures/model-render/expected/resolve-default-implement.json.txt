@@ -2,13 +2,13 @@ $ rdm model resolve implement --format json
 status: 0
 --- stdout
 {
-  "step": "implement",
-  "host": "claude",
-  "preset": null,
-  "tier": "medium",
-  "model": "opus",
+  "agent": "rdm-effort-medium",
   "effort": "medium",
+  "host": "claude",
+  "model": "opus",
+  "preset": null,
   "provider": "opus",
-  "agent": "rdm-effort-medium"
+  "step": "implement",
+  "tier": "medium"
 }
 --- stderr

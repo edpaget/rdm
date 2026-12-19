@@ -3,6 +3,7 @@ status: 0
 --- stdout
 Set default_format = json in global config
 --- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
 --- file <config>/rdm/config.toml
 default_project = "home"
 default_format = "json"
