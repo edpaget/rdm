@@ -2137,87 +2137,69 @@ mod tests {
         }
     }
 
-    /// What `rdm plan <verb>` needs given, before `<flag>`, to parse at all.
+    /// The interface every `rdm plan` command had as a derived command, which
+    /// the generated ones keep: see [`interface_of`]. The derived `--status`
+    /// of `plan list` parsed with a `FromStr` accepting exactly the values
+    /// listed here.
     #[cfg(feature = "ext-plans")]
-    fn plan_baseline(verb: &str, _flag: &str) -> Vec<&'static str> {
-        match verb {
-            "list" => vec![],
-            "create" => vec!["a", "--implements", "task/t"],
-            _ => vec!["a"],
-        }
-    }
-
-    /// The derived interface of `rdm <group> <verb>`, as the generated
-    /// `ours` lists it: a derived flag parsed by a `FromStr` (`--status`)
-    /// lists no values, so where `ours` lists them the derived parser must
-    /// accept each one — after `baseline(verb, flag)`, what the command
-    /// needs to parse at all — and refuse any other, and the fact is then
-    /// the same.
-    #[cfg(feature = "ext-plans")]
-    fn derived_interface(
-        group: &str,
-        baseline: fn(&str, &str) -> Vec<&'static str>,
-        root: &Command,
-        verb: &Command,
-        ours: &Command,
-    ) -> Vec<String> {
-        let name = verb.get_name();
-        let mut facts = interface_of(verb);
-        for arg in ours.get_arguments() {
-            let listed: Vec<String> = arg
-                .get_possible_values()
-                .iter()
-                .map(|value| value.get_name().to_string())
-                .collect();
-            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
-                continue;
-            };
-            let flag = format!("--{long}");
-            let parses = |value: &str| {
-                let mut argv = vec!["rdm", group, name];
-                argv.extend(baseline(name, &flag));
-                argv.extend([flag.as_str(), value]);
-                root.clone().try_get_matches_from(argv).is_ok()
-            };
-            let Some(fact) = facts
-                .iter_mut()
-                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
-            else {
-                continue;
-            };
-            if fact.contains(" one of ") {
-                continue;
-            }
-            for value in &listed {
-                assert!(parses(value), "{group} {name} {flag} {value}");
-            }
-            assert!(!parses("not-a-value"), "{group} {name} {flag}");
-            fact.push_str(&format!(" one of {}", listed.join("|")));
-        }
-        facts
-    }
+    const PLAN_INTERFACE: &[(&str, &[&str])] = &[
+        (
+            "create",
+            &[
+                "#1 required takes 1",
+                "--body takes 1",
+                "--implements required takes 1",
+                "--no-edit",
+                "--project takes 1",
+                "--supersedes takes 1",
+                "--title takes 1",
+            ],
+        ),
+        (
+            "delete",
+            &["#1 required takes 1", "--force", "--project takes 1"],
+        ),
+        (
+            "list",
+            &[
+                "--implements takes 1",
+                "--project takes 1",
+                "--status takes 1 one of draft|approved|changes-requested|superseded",
+            ],
+        ),
+        (
+            "show",
+            &[
+                "#1 required takes 1",
+                "--at takes 1",
+                "--no-body",
+                "--numbered",
+                "--project takes 1",
+                "--no-body × --numbered",
+            ],
+        ),
+        (
+            "update",
+            &[
+                "#1 required takes 1",
+                "--body takes 1",
+                "--clear-body",
+                "--no-edit",
+                "--project takes 1",
+                "--title takes 1",
+                "--body × --clear-body",
+            ],
+        ),
+    ];
 
     #[cfg(feature = "ext-plans")]
     #[test]
-    fn every_plan_command_keeps_its_derived_interface() {
-        let mut derived = Cli::command();
-        derived.build();
-        let derived_group = derived.find_subcommand("plan").unwrap();
-        let generated = generated_group("plan");
-        let expected: Vec<(String, Vec<String>)> = derived_group
-            .get_subcommands()
-            .filter(|verb| verb.get_name() != "help")
-            .map(|verb| {
-                let ours = generated
-                    .find_subcommand(verb.get_name())
-                    .unwrap_or_else(|| panic!("plan {}", verb.get_name()));
-                (
-                    verb.get_name().to_string(),
-                    derived_interface("plan", plan_baseline, &derived, verb, ours),
-                )
-            })
+    fn every_plan_command_keeps_its_interface() {
+        let pinned: Vec<(&str, Vec<&str>)> = PLAN_INTERFACE
+            .iter()
+            .map(|(verb, facts)| (*verb, facts.to_vec()))
             .collect();
-        assert_interface("plan", &generated, &expected);
+        assert_interface("plan", &generated_group("plan"), &pinned);
     }
 
     #[test]

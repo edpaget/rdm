@@ -4,7 +4,7 @@
 //!
 //! The crate owns plans' logic: the plan operations ([`ops`]: create with
 //! supersede, filter, show assembly, update, delete), their refusals
-//! ([`Error`]), and their JSON ([`json`]) and human output ([`display`]).
+//! ([`Error`]), and their JSON ([`json`]) and views ([`display`]).
 //!
 //! The extension declares the `plan` kind ([`rdm_host::Extension::kinds`]),
 //! and the crate holds its declaration and typed view: the spec

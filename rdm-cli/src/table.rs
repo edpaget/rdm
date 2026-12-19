@@ -1,12 +1,9 @@
 #[cfg(any(
     feature = "ext-roadmaps",
-    feature = "ext-plans",
     feature = "ext-runs",
     all(feature = "git", feature = "ext-reviews")
 ))]
 use rdm_core::document::Document;
-#[cfg(feature = "ext-plans")]
-use rdm_ext_plans::model::Plan;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_ext_reviews::model::Review;
 #[cfg(feature = "ext-roadmaps")]
@@ -66,27 +63,6 @@ pub fn format_roadmap_table(entries: &[RoadmapWithPhases]) -> String {
         headers.push("Tags");
     }
     build_table_dyn(headers, rows)
-}
-
-/// Renders implementation plans as a table.
-#[cfg(feature = "ext-plans")]
-pub fn format_plan_table(plans: &[(String, Document<Plan>)]) -> String {
-    if plans.is_empty() {
-        return "No plans found.\n".to_string();
-    }
-    let rows = plans
-        .iter()
-        .map(|(slug, doc)| {
-            let fm = &doc.frontmatter;
-            vec![
-                slug.clone(),
-                fm.title.clone(),
-                fm.status.to_string(),
-                format!("rdm:{}", fm.implements.label()),
-            ]
-        })
-        .collect();
-    build_table_dyn(vec!["Slug", "Title", "Status", "Implements"], rows)
 }
 
 /// Renders runs as a table; an `open` run's status reads `open (incomplete)`.

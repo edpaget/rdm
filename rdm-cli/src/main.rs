@@ -116,16 +116,6 @@ fn run() -> Result<()> {
     }
 
     let repo = paths::open_repo(cli.root, cli.format, &global_config, None)?;
-    // `show --numbered` prints only the numbered body; an explicit request
-    // for a structured format alongside it is a contradiction, not a
-    // preference to silently ignore.
-    if let Some(explicit @ (OutputFormat::Json | OutputFormat::Table)) = cli.format
-        && cli.command.is_numbered_show()
-    {
-        anyhow::bail!(
-            "--numbered prints the plain numbered body and cannot be combined with --format {explicit}; drop --format (or use --format human/markdown)"
-        );
-    }
 
     // Guard: non-init commands require rdm.toml to exist at the resolved root.
     // Exempt commands (Init, Bootstrap, Describe, AgentConfig, Hook, Model,
@@ -201,12 +191,6 @@ fn run() -> Result<()> {
         }
 
         Command::Op { command } => commands::op::run(command, &root, &global_config, format)?,
-
-        #[cfg(feature = "ext-plans")]
-        Command::Plan { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::plan::run(command, &mut store, &repo_config, &global_config, format)?;
-        }
 
         #[cfg(feature = "ext-runs")]
         Command::Run { command } => {

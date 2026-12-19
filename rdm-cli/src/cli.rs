@@ -3,7 +3,7 @@
 //! Holds the top-level [`Cli`] parser, the [`Command`] enum, every subcommand
 //! enum, and the small value-enum helpers ([`ItemKindArg`], [`OutputFormat`]).
 //! `main.rs` re-exports these (`pub(crate) use cli::*`) so command modules keep
-//! referring to `crate::PlanCommand`, `crate::OutputFormat`, etc.
+//! referring to `crate::ReviewCommand`, `crate::OutputFormat`, etc.
 
 use std::path::PathBuf;
 
@@ -12,8 +12,6 @@ use clap::{Parser, Subcommand, ValueEnum};
 use rdm_core::item_ref::ItemKind;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::AnchorState;
-#[cfg(feature = "ext-plans")]
-use rdm_ext_plans::model::PlanStatus;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_ext_reviews::model::{ReviewCommentStatus, ReviewState, Verdict};
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
@@ -118,12 +116,6 @@ pub(crate) enum Command {
     Ext {
         #[command(subcommand)]
         command: ExtCommand,
-    },
-    /// Manage implementation plans.
-    #[cfg(feature = "ext-plans")]
-    Plan {
-        #[command(subcommand)]
-        command: PlanCommand,
     },
     /// Record what an autonomous-lane run drove, in which session, and each
     /// dispatched unit's time window and outcome.
@@ -671,120 +663,6 @@ pub(crate) enum ProjectCommand {
     },
     /// List all projects.
     List,
-}
-
-impl Command {
-    /// Whether this is a `plan show --numbered`, whose output is always the
-    /// numbered body and never JSON or a table.
-    pub(crate) fn is_numbered_show(&self) -> bool {
-        match self {
-            #[cfg(feature = "ext-plans")]
-            Command::Plan {
-                command: PlanCommand::Show { numbered, .. },
-            } => *numbered,
-            _ => false,
-        }
-    }
-}
-
-#[cfg(feature = "ext-plans")]
-#[derive(Subcommand)]
-pub(crate) enum PlanCommand {
-    /// Create a new implementation plan.
-    Create {
-        /// Plan slug.
-        slug: String,
-        /// Human-readable title.
-        #[arg(long)]
-        title: Option<String>,
-        /// The phase or task this plan implements:
-        /// `phase/<roadmap>/<stem-or-number>` or `task/<slug>`.
-        #[arg(long)]
-        implements: String,
-        /// An earlier plan this one replaces (`plan/<slug>`). Creating this
-        /// plan marks the named one `superseded`.
-        #[arg(long)]
-        supersedes: Option<String>,
-        /// Project to create the plan in.
-        #[arg(long)]
-        project: Option<String>,
-        /// Body content for the plan. Accepts any text verbatim (backticks,
-        /// em-dashes, other Unicode/punctuation included) and always takes
-        /// precedence over stdin — stdin is never read once this is set.
-        #[arg(long)]
-        body: Option<String>,
-        /// Suppress interactive editor for body content.
-        #[arg(long)]
-        no_edit: bool,
-    },
-    /// Show a plan, with the reviews targeting it.
-    Show {
-        /// Plan slug.
-        slug: String,
-        /// Project the plan belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Suppress body content in output.
-        #[arg(long)]
-        no_body: bool,
-        /// Read the body as it was at a specific git revision.
-        #[arg(long)]
-        at: Option<String>,
-        /// Print only the body, each line prefixed with its 1-based number
-        /// (`cat -n` style: the number right-aligned in 6 columns, a tab,
-        /// then the line) — the numbering `review comment --line` anchors
-        /// to. Composes with `--at`; refused with `--format json`/`table`.
-        #[arg(long, conflicts_with = "no_body")]
-        numbered: bool,
-    },
-    /// List plans.
-    List {
-        /// Project to list plans for.
-        #[arg(long)]
-        project: Option<String>,
-        /// Only plans implementing this phase or task
-        /// (`phase/<roadmap>/<stem-or-number>` or `task/<slug>`).
-        #[arg(long)]
-        implements: Option<String>,
-        /// Filter by status (draft, approved, changes-requested, superseded).
-        #[arg(long)]
-        status: Option<PlanStatus>,
-    },
-    /// Update a plan's title and/or body.
-    ///
-    /// A plan's status is derived from reviews (`rdm review submit --verdict`)
-    /// and from a later plan's `--supersedes`, so there is no `--status` flag.
-    Update {
-        /// Plan slug.
-        slug: String,
-        /// Project the plan belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// New title (renames the plan in place; the slug is unchanged).
-        #[arg(long)]
-        title: Option<String>,
-        /// Body content for the plan. Accepts any text verbatim and always
-        /// takes precedence over stdin — `update` never reads stdin at all.
-        #[arg(long, conflicts_with = "clear_body")]
-        body: Option<String>,
-        /// Clear an existing body (replace it with an empty string).
-        #[arg(long, conflicts_with = "body")]
-        clear_body: bool,
-        /// Suppress interactive editor for body content.
-        #[arg(long)]
-        no_edit: bool,
-    },
-    /// Delete a plan.
-    Delete {
-        /// Plan slug to delete.
-        slug: String,
-        /// Project the plan belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Confirm deletion (required).
-        #[arg(long)]
-        force: bool,
-    },
 }
 
 #[cfg(feature = "ext-runs")]
