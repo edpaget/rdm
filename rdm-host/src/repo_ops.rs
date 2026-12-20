@@ -21,10 +21,10 @@
 //! writes journal under, never one named by the input or the context, but
 //! for `repo.commit`'s explicit `changeset`.
 //!
-//! Two call-context entries, set by the adapter, name remotes: `repo.status-remote`,
-//! the remote `repo.status` reports sync against, and `repo.default-remote`,
-//! the one `remote.fetch`, `remote.push` and `remote.pull` use when the input
-//! names none.
+//! Two call-context entries, set by the adapter through [`with_remotes`],
+//! name remotes: `repo.status-remote`, the remote `repo.status` reports
+//! sync against, and `repo.default-remote`, the one `remote.fetch`,
+//! `remote.push` and `remote.pull` use when the input names none.
 
 use std::collections::BTreeMap;
 
@@ -53,6 +53,42 @@ pub const STATUS_REMOTE: &str = "repo.status-remote";
 /// The call-context entry naming the remote `remote.fetch`, `remote.push`
 /// and `remote.pull` use when the input names none.
 pub const DEFAULT_REMOTE: &str = "repo.default-remote";
+
+/// `context` with the remotes the plan repo's config names: `status` as
+/// [`STATUS_REMOTE`] and `default` as [`DEFAULT_REMOTE`], each only when
+/// it is named and `context` does not set that entry already.
+///
+/// Every adapter builds a host operation's context through it, from the
+/// remotes rdm-core's `ConfiguredRemotes` resolves, so `rdm status` and
+/// `POST /ops/repo.status` report sync against the same remote.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::CallContext;
+/// use rdm_host::repo_ops::{DEFAULT_REMOTE, STATUS_REMOTE, with_remotes};
+/// use serde_json::json;
+///
+/// let given = CallContext::new(None)
+///     .with_entry(DEFAULT_REMOTE, json!("named"))
+///     .unwrap();
+/// let context = with_remotes(given, None, Some("origin".to_string()));
+/// assert_eq!(context.get(STATUS_REMOTE), None);
+/// assert_eq!(context.get(DEFAULT_REMOTE), Some(&json!("named")));
+/// ```
+#[must_use]
+pub fn with_remotes(
+    context: CallContext,
+    status: Option<String>,
+    default: Option<String>,
+) -> CallContext {
+    [(STATUS_REMOTE, status), (DEFAULT_REMOTE, default)]
+        .into_iter()
+        .fold(context, |context, (key, remote)| match remote {
+            Some(remote) => context.or_entry(key, Value::String(remote)),
+            None => context,
+        })
+}
 
 /// The host's own `repo` extension: see the [module docs](self).
 #[derive(Debug, Default)]

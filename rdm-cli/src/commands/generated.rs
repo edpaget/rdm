@@ -116,11 +116,8 @@ pub(crate) fn run(
     resolve_body(&op.shape, &mut raw, &adapter_flags)?;
     let input = checked_input(host, &op.shape, &raw)?;
 
-    let mut context = super::op::with_remotes(
-        super::op::call_context(&[])?,
-        &repo.raw_config,
-        &repo.config,
-    )?;
+    let mut context =
+        super::op::with_remotes(super::op::call_context(&[])?, &repo.raw_config, global);
     for flag in &op.shape.adapter_flags {
         if let AdapterAction::Context { key, .. } = &flag.action
             && let Some(Some(value)) = adapter_flags.get(&flag.flag)

@@ -22,7 +22,7 @@ pub fn run(command: OpCommand, repo: &crate::paths::OpenRepo, global: &GlobalCon
             context,
         } => {
             let context = call_context(&context)?;
-            let context = with_remotes(context, &repo.raw_config, &repo.config)?;
+            let context = with_remotes(context, &repo.raw_config, global);
             call(&mut host, &repo.root, &name, &input, &context, repo.format)
         }
     }
@@ -105,38 +105,16 @@ pub(crate) fn call_context(entries: &[String]) -> Result<CallContext> {
     Ok(context)
 }
 
-/// `context` with the two remotes the host's plan-repo operations read, as
-/// the plan repo's config names them, each only when it does and the
-/// context does not already set it: `repo.status-remote`, the repo
-/// `rdm.toml`'s own `remote.default` (`raw`), which `rdm status` reports
-/// sync against, so a global default never changes it; and
-/// `repo.default-remote`, the `remote.default` of the config with the
-/// global one filling in (`merged`), which `rdm remote fetch|push|pull`
-/// use when no remote is named.
+/// `context` with the remotes the host's plan-repo operations read, as
+/// `raw`, the plan repo's `rdm.toml` as written, and `global` name them
+/// ([`rdm_core::config::ConfiguredRemotes`]).
 pub(crate) fn with_remotes(
-    mut context: CallContext,
+    context: CallContext,
     raw: &rdm_core::config::Config,
-    merged: &rdm_core::config::Config,
-) -> Result<CallContext> {
-    let default = |config: &rdm_core::config::Config| {
-        config
-            .remote
-            .as_ref()
-            .and_then(|remote| remote.default.clone())
-    };
-    for (key, remote) in [
-        (rdm_host::repo_ops::STATUS_REMOTE, default(raw)),
-        (rdm_host::repo_ops::DEFAULT_REMOTE, default(merged)),
-    ] {
-        if let Some(remote) = remote
-            && context.get(key).is_none()
-        {
-            context = context
-                .with_entry(key, Value::String(remote))
-                .map_err(|err| anyhow!("{err}"))?;
-        }
-    }
-    Ok(context)
+    global: &GlobalConfig,
+) -> CallContext {
+    let remotes = rdm_core::config::ConfiguredRemotes::new(raw, global);
+    rdm_host::repo_ops::with_remotes(context, remotes.status, remotes.default)
 }
 
 /// Calls operation `name` with the JSON `input` as one top-level call over

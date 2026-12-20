@@ -102,6 +102,51 @@ fn dirty(root: &Path) -> Vec<String> {
         .collect()
 }
 
+/// A git command at `dir` with a throwaway identity, its ambient git
+/// environment scrubbed (the pre-commit hook exports `GIT_DIR` and friends).
+fn git(dir: &Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .output()
+        .unwrap()
+}
+
+/// Leaves the plan repo at `dir` mid-merge with `conflict.md` unresolved,
+/// as an operator's conflicting pull would, using raw git.
+fn start_conflicting_merge(dir: &Path) {
+    let ok = |args: &[&str]| {
+        let out = git(dir, args);
+        assert!(out.status.success(), "git {args:?} failed: {out:?}");
+    };
+    ok(&["checkout", "-q", "-b", "side"]);
+    std::fs::write(dir.join("conflict.md"), "side\n").unwrap();
+    ok(&["add", "conflict.md"]);
+    ok(&["commit", "-q", "-m", "side"]);
+    ok(&["checkout", "-q", "-"]);
+    std::fs::write(dir.join("conflict.md"), "main\n").unwrap();
+    ok(&["add", "conflict.md"]);
+    ok(&["commit", "-q", "-m", "main"]);
+    let out = git(dir, &["merge", "side"]);
+    assert!(
+        !out.status.success(),
+        "the merge was expected to conflict: {out:?}"
+    );
+}
+
 #[tokio::test]
 async fn status_answers_with_the_output_and_the_warnings() {
     let (_dir, addr, client) = spawn(true).await;
@@ -126,6 +171,38 @@ async fn status_answers_with_the_output_and_the_warnings() {
         "{body}"
     );
     assert_eq!(body["output"]["merge"], Value::Null);
+}
+
+#[tokio::test]
+async fn status_reports_sync_against_the_plan_repo_s_remote_default() {
+    let (dir, addr, client) = spawn(true).await;
+    let bare = TempDir::new().unwrap();
+    assert!(git(bare.path(), &["init", "--bare", "-q"]).status.success());
+    let mut store = GitStore::new(dir.path()).unwrap();
+    let repo: &mut dyn PlanRepo = &mut store;
+    repo.add_remote("origin", bare.path().to_str().unwrap())
+        .unwrap();
+    repo.push("origin", false).unwrap();
+    repo.fetch("origin").unwrap();
+
+    let resp = call(&client, addr, "repo.status", json!({})).await;
+    let status = body(resp).await;
+    assert_eq!(status["output"]["sync"], Value::Null, "{status}");
+
+    // `remote.default` set, and one commit the remote does not have.
+    let config = dir.path().join("rdm.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("\n[remote]\ndefault = \"origin\"\n");
+    std::fs::write(&config, text).unwrap();
+    store.commit_whole_tree("set remote.default").unwrap();
+
+    let resp = call(&client, addr, "repo.status", json!({})).await;
+    assert_eq!(resp.status(), 200);
+    let status = body(resp).await;
+    let sync = &status["output"]["sync"];
+    assert_eq!(sync["remote"], "origin", "{status}");
+    assert_eq!(sync["ahead"], 1, "{status}");
+    assert_eq!(sync["behind"], 0, "{status}");
 }
 
 #[tokio::test]
@@ -198,6 +275,33 @@ async fn discard_needs_force() {
     let resp = call(&client, addr, "repo.discard", json!({ "force": true })).await;
     assert_eq!(resp.status(), 200);
     assert!(dirty(dir.path()).is_empty(), "{:?}", dirty(dir.path()));
+}
+
+#[tokio::test]
+async fn discard_is_forbidden_while_the_operator_s_merge_is_in_progress() {
+    let (dir, addr, client) = spawn(true).await;
+    start_conflicting_merge(dir.path());
+    // The operator's resolution, made in the tree.
+    std::fs::write(dir.path().join("conflict.md"), "resolved\n").unwrap();
+
+    let resp = call(&client, addr, "repo.discard", json!({ "force": true })).await;
+    assert_eq!(resp.status(), 403);
+    let detail = body(resp).await["detail"].as_str().unwrap().to_string();
+    assert!(detail.contains("rdm discard --force"), "{detail}");
+
+    let mut store = GitStore::new(dir.path()).unwrap();
+    let repo: &mut dyn PlanRepo = &mut store;
+    assert!(repo.merge_in_progress().unwrap(), "the merge was aborted");
+    assert_eq!(
+        repo.unmerged().unwrap(),
+        vec!["conflict.md".to_string()],
+        "the merge's conflicts are intact"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("conflict.md")).unwrap(),
+        "resolved\n",
+        "the operator's resolution survives"
+    );
 }
 
 #[tokio::test]

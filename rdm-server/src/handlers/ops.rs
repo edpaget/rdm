@@ -15,6 +15,10 @@
 //! While the server is bound to loopback ([`AppState::loopback_only`]), a
 //! request whose `Host` header does not name a loopback host is refused
 //! (403), which defeats DNS rebinding.
+//!
+//! Each call's context carries the remotes the plan repo's config names
+//! (`rdm_core::config::ConfiguredRemotes`, read on each call), as the CLI's
+//! does, so `repo.status` reports the same sync as `rdm status`.
 
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
@@ -34,6 +38,11 @@ use crate::state::AppState;
 enum Policy {
     /// Answered, unless an input the check refuses is given.
     Allowed(fn(&Value) -> Option<&'static str>),
+    /// Answered as [`Policy::Allowed`], but refused (403) while a merge is
+    /// in progress, which the operation would abort: the server never
+    /// starts one, so the merge is the operator's. The operator runs the
+    /// command named at the server's shell.
+    AllowedOutsideMerge(fn(&Value) -> Option<&'static str>, &'static str),
     /// Refused (403): the operator runs it at the server's shell, with the
     /// command named.
     Refused(&'static str),
@@ -67,7 +76,9 @@ fn commit_input(input: &Value) -> Option<&'static str> {
 }
 
 /// `repo.discard`: only the server's own changeset; `all` destroys every
-/// session's work.
+/// session's work. Outside a merge only ([`Policy::AllowedOutsideMerge`]):
+/// a discard aborts the merge in progress first, and with it every
+/// resolution the operator has made.
 fn discard_input(input: &Value) -> Option<&'static str> {
     set(input, "all").then_some("rdm discard --force --all")
 }
@@ -82,7 +93,7 @@ fn policy(op: &str) -> Option<Policy> {
     Some(match op {
         "repo.status" => Policy::Allowed(status_input),
         "repo.commit" => Policy::Allowed(commit_input),
-        "repo.discard" => Policy::Allowed(discard_input),
+        "repo.discard" => Policy::AllowedOutsideMerge(discard_input, "rdm discard --force"),
         "repo.conflicts" | "session.id" | "session.journal" | "session.list" => {
             Policy::Allowed(any_input)
         }
@@ -186,7 +197,7 @@ pub async fn call_operation(
     };
     let refused_with = match policy {
         Policy::Refused(command) => Some(command),
-        Policy::Allowed(check) => check(&input),
+        Policy::Allowed(check) | Policy::AllowedOutsideMerge(check, _) => check(&input),
     };
     if let Some(command) = refused_with {
         return forbidden(format!(
@@ -196,7 +207,29 @@ pub async fn call_operation(
     }
 
     let mut store = state.store();
-    let context = CallContext::new(None);
+    if let Policy::AllowedOutsideMerge(_, command) = policy
+        && let Some(repo) = store.plan_repo()
+    {
+        match repo.merge_in_progress() {
+            Ok(false) => {}
+            Ok(true) => {
+                return forbidden(format!(
+                    "`{name}` is not served over HTTP while a merge is in progress: it would \
+                     abort the operator's merge — run `{command}` at the server's shell"
+                ));
+            }
+            Err(err) => {
+                return problem_detail_into_response(ProblemDetail::from(
+                    &rdm_core::error::Error::from(err),
+                ));
+            }
+        }
+    }
+    // Read on each call, so a long-lived server sees a `remote.default` set
+    // after it started.
+    let remotes = rdm_core::config::ConfiguredRemotes::at(&state.plan_root);
+    let context =
+        rdm_host::repo_ops::with_remotes(CallContext::new(None), remotes.status, remotes.default);
     let outcome = crate::host::host().call(Ports::new(&mut store, &context), &name, input);
     match outcome {
         Ok(outcome) => {
@@ -250,7 +283,9 @@ mod tests {
     #[test]
     fn the_policy_refuses_the_inputs_that_reach_beyond_the_server_s_changeset() {
         let allowed = |op: &str, input: Value| match policy(op) {
-            Some(Policy::Allowed(check)) => check(&input).is_none(),
+            Some(Policy::Allowed(check) | Policy::AllowedOutsideMerge(check, _)) => {
+                check(&input).is_none()
+            }
             _ => false,
         };
         assert!(allowed("repo.status", json!({})));

@@ -391,6 +391,8 @@ pub trait Host {
     ///
     /// [`crate::Error::UnknownOperation`], [`crate::Error::InvalidInput`],
     /// [`crate::Error::Reentrant`], [`crate::Error::ExtensionUnavailable`],
+    /// [`crate::Error::TopLevelOnly`] for a host operation (`repo.*`,
+    /// `session.*`, `remote.*`), which runs only as a top-level call,
     /// or, while an event is delivered, [`crate::Error::WriteInEvent`] for a
     /// mutating operation, before anything runs; otherwise what
     /// the operation fails with, or — when its extension is an executable

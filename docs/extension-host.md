@@ -726,12 +726,15 @@ The host operations ([Host operations](#host-operations)) read two entries
 naming remotes, both strings the adapter sets from its configuration:
 `repo.status-remote`, the remote `repo.status` reports sync against, and
 `repo.default-remote`, the one `remote.fetch`, `remote.push` and
-`remote.pull` use when their input names none. The CLI sets both in every
-call context it builds, its generated commands' and `rdm op call`'s (where
-a `--context` entry overrides it): `repo.status-remote` from the plan
-repo's own `rdm.toml` `remote.default` only, so a global default never
-changes what `rdm status` reports or fetches, and `repo.default-remote`
-from that, else the global config's `remote.default`. Without the entry,
+`remote.pull` use when their input names none. Which remote each is, is
+rdm-core's rule (`config::ConfiguredRemotes`): `repo.status-remote` is the
+plan repo's own `rdm.toml` `remote.default` only, so a global default never
+changes what `rdm status` reports or fetches, and `repo.default-remote` is
+that, else the global config's `remote.default`. Every adapter sets both
+through `rdm_host::repo_ops::with_remotes`: the CLI in every call context
+it builds, its generated commands' and `rdm op call`'s (where a
+`--context` entry overrides it), and `rdm serve` in each `/ops` call's,
+reading the config on each call. Without the entry,
 `repo.status` reports no sync and fetches nothing, and a remote operation
 given no name is refused (`repo.no-remote`, class `invalid-input`).
 

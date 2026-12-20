@@ -1220,6 +1220,70 @@ fn reviewed_gate_enabled_at_with_env(
     resolve_reviewed_gate(Some(project), &config, env)
 }
 
+/// The remotes a plan repo's config names for its version-control
+/// operations, which every interface sets on the call context of the
+/// host's plan-repo operations (`repo.status`, `remote.fetch` and the
+/// rest).
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::{Config, ConfiguredRemotes, GlobalConfig, RemoteConfig};
+///
+/// let global = GlobalConfig {
+///     remote: Some(RemoteConfig { default: Some("origin".to_string()) }),
+///     ..Default::default()
+/// };
+/// let remotes = ConfiguredRemotes::new(&Config::default(), &global);
+/// assert_eq!(remotes.status, None);
+/// assert_eq!(remotes.default.as_deref(), Some("origin"));
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConfiguredRemotes {
+    /// The remote `rdm status` reports sync against: the plan repo's own
+    /// `remote.default`. A global `remote.default` never sets it, so a
+    /// machine-wide default does not change what a repo's status reports.
+    pub status: Option<String>,
+    /// The remote `rdm remote fetch`, `push` and `pull` use when none is
+    /// named: `remote.default`, the global config's filling in when the
+    /// plan repo sets no `[remote]` table.
+    pub default: Option<String>,
+}
+
+impl ConfiguredRemotes {
+    /// The remotes `repo`, a plan repo's `rdm.toml` as written, and
+    /// `global`, the global config, name.
+    #[must_use]
+    pub fn new(repo: &Config, global: &GlobalConfig) -> ConfiguredRemotes {
+        let named = |config: &Config| {
+            config
+                .remote
+                .as_ref()
+                .and_then(|remote| remote.default.clone())
+        };
+        ConfiguredRemotes {
+            status: named(repo),
+            default: named(&repo.with_global_defaults(global)),
+        }
+    }
+
+    /// The remotes `<plan_root>/rdm.toml` and the global config file
+    /// ([`crate::root::load_global_config`]) name, read now.
+    ///
+    /// The entry point for callers that hold a plan root but no loaded
+    /// config — the HTTP server, which reads them on each call so a
+    /// long-lived process sees a `remote.default` set after it started. A
+    /// missing or malformed file names no remote.
+    #[must_use]
+    pub fn at(plan_root: &Path) -> ConfiguredRemotes {
+        let repo = std::fs::read_to_string(plan_root.join(REPO_CONFIG_FILE))
+            .ok()
+            .and_then(|c| Config::from_toml(&c).ok())
+            .unwrap_or_default();
+        ConfiguredRemotes::new(&repo, &crate::root::load_global_config())
+    }
+}
+
 /// Validates that a `default_format` value (if present) is one of the known formats.
 fn validate_format(format: &Option<String>) -> Result<()> {
     if let Some(f) = format
@@ -3622,5 +3686,52 @@ reviewed = true
         assert!(err.to_string().contains("'extensions.required'"), "{err}");
         let err = invalid("extensions = 3\n");
         assert!(err.to_string().contains("'extensions'"), "{err}");
+    }
+
+    #[test]
+    fn status_reports_sync_against_the_repo_s_own_remote_and_the_rest_default_to_the_global() {
+        let named = |name: &str| {
+            Some(RemoteConfig {
+                default: Some(name.to_string()),
+            })
+        };
+        let global = GlobalConfig {
+            remote: named("global"),
+            ..Default::default()
+        };
+        let repo = Config {
+            remote: named("repo"),
+            ..Default::default()
+        };
+        assert_eq!(
+            ConfiguredRemotes::new(&repo, &global),
+            ConfiguredRemotes {
+                status: Some("repo".to_string()),
+                default: Some("repo".to_string()),
+            }
+        );
+        assert_eq!(
+            ConfiguredRemotes::new(&Config::default(), &global),
+            ConfiguredRemotes {
+                status: None,
+                default: Some("global".to_string()),
+            }
+        );
+    }
+
+    #[test]
+    fn the_configured_remotes_at_a_root_are_its_rdm_toml_s() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            dir.path().join(REPO_CONFIG_FILE),
+            "[remote]\ndefault = \"origin\"\n",
+        )
+        .unwrap();
+        let remotes = ConfiguredRemotes::at(dir.path());
+        assert_eq!(remotes.status.as_deref(), Some("origin"));
+        assert_eq!(remotes.default.as_deref(), Some("origin"));
+
+        std::fs::write(dir.path().join(REPO_CONFIG_FILE), "not = = toml [[[").unwrap();
+        assert_eq!(ConfiguredRemotes::at(dir.path()).status, None);
     }
 }

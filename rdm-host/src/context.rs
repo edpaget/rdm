@@ -73,6 +73,13 @@ impl CallContext {
         Ok(self)
     }
 
+    /// The context with entry `key`, one the host itself defines, set to
+    /// `value` unless it is set already.
+    pub(crate) fn or_entry(mut self, key: &str, value: Value) -> CallContext {
+        self.entries.entry(key.to_string()).or_insert(value);
+        self
+    }
+
     /// Who is calling, when the adapter knows.
     #[must_use]
     pub fn actor(&self) -> Option<&str> {

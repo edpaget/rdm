@@ -128,7 +128,13 @@ impl ExtensionHost<'_> {
     /// either, every write is discarded and the extension stays
     /// unavailable for the rest of the host's life —
     /// [`Error::Refused`] when a `pre-write` or `validate` subscriber
-    /// refused, or [`Error::Kernel`] when the commit fails.
+    /// refused, [`Error::Kernel`] when the commit fails,
+    /// [`Error::NoPlanRepo`] when `op` is a host operation and
+    /// `ports.store` offers no plan repo, or [`Error::TopLevelOnly`],
+    /// refused before it runs, when an operation or event handler of the
+    /// call calls a host operation through its [`Host`]; this call fails
+    /// with it, as that operation's [`Error::Extension`], only when the
+    /// operation passes it on (see [Host operations](#host-operations)).
     ///
     /// # Host operations
     ///
