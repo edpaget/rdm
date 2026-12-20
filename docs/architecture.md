@@ -30,7 +30,7 @@ rdm (workspace)
 
 ## Core Is the Source of Truth
 
-All business logic, data models, parsing, and domain rules live in `rdm-core`. The core crate performs no filesystem or network I/O — all storage is abstracted behind the `Store` trait, and I/O implementations live in separate crates (`rdm-store-fs`, `rdm-store-git`).
+Each domain rule lives in the extension crate (`rdm-ext-*`) that owns it, with that feature's business logic, its kinds' typed models and their parsing; `rdm-core` holds only the shared layer that more than one extension must agree on, over the mechanism in `rdm-kernel`. The core crate performs no filesystem or network I/O — all storage is abstracted behind the `Store` trait, and I/O implementations live in separate crates (`rdm-store-fs`, `rdm-store-git`).
 
 New interfaces — whether an editor integration or a WASM module — import and call `rdm-core`. They do not duplicate logic.
 
