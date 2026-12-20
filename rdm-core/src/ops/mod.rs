@@ -11,7 +11,7 @@ pub mod history;
 pub mod id;
 /// Plan repo initialization.
 pub mod init;
-/// Project operations: create, list.
+/// Creating and listing projects.
 pub mod project;
 /// What `phase update`/`task update` read from the invoking environment
 /// before a status write.

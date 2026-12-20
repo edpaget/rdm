@@ -6,10 +6,13 @@
 //! `project.list`), the plan repo's configuration (`config.get`,
 //! `config.list`, `config.set`), the configured verification command
 //! (`verify.resolve`) and the data model (`describe.show`) — by wrapping
-//! the same `rdm_core` functions the matching commands call. Each operation
-//! runs them over a [`HostStore`], so every read and write of the plan repo
-//! goes through the host, and returns the `rdm_core::json` value the command
-//! prints with `--format json`. The model policy operations belong to the
+//! the same functions the matching commands call. Each operation runs them
+//! over a [`HostStore`], so every read and write of the plan repo goes
+//! through the host, and returns the [`json`] value the command prints with
+//! `--format json`. A project's source update ([`project`]) with its
+//! refusals ([`Error`]) and the `describe` listing ([`describe`]) live in
+//! this crate; creating and listing projects, and the configuration
+//! resolvers, are `rdm_core`'s. The model policy operations belong to the
 //! `models` extension.
 //!
 //! Configuration is resolved as the commands resolve it: `rdm.toml` is read
@@ -33,8 +36,6 @@
 use std::collections::BTreeMap;
 
 use rdm_core::config::Config;
-use rdm_core::json;
-use rdm_core::ops::project::SourceUpdate;
 use rdm_core::store::Store;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, described, object, project, slug, string, strings};
@@ -43,8 +44,16 @@ use rdm_host::{
     Manifest, OperationSpec, View, ViewRequest,
 };
 
+pub mod describe;
 pub mod display;
+pub mod error;
 pub mod global;
+pub mod json;
+pub mod project;
+
+pub use error::{Error, Result};
+
+use crate::project::SourceUpdate;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -452,7 +461,11 @@ fn env(key: &str) -> Option<String> {
 /// An unknown or retired key, a repo-only one, a value the key refuses and
 /// a `project` beside `global` are invalid input, refused before the file is
 /// touched; a file that cannot be written is internal.
-fn set_global(key: &str, value: &str, project: Option<&str>) -> Result<Value, ExtensionError> {
+fn set_global(
+    key: &str,
+    value: &str,
+    project: Option<&str>,
+) -> std::result::Result<Value, ExtensionError> {
     if project.is_some() {
         return Err(KIT.invalid_input("`global` and `project` conflict"));
     }
@@ -482,11 +495,11 @@ fn repo_config_lenient(store: &impl Store) -> Config {
 }
 
 impl Extension for ProjectsExtension {
-    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+    fn manifest(&mut self) -> std::result::Result<Manifest, ExtensionError> {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
-    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+    fn view(&mut self, request: &ViewRequest<'_>) -> std::result::Result<View, ExtensionError> {
         let output = request.output;
         let built = match request.op {
             "describe.show" => display::view::describe(output),
@@ -516,7 +529,7 @@ impl Extension for ProjectsExtension {
         op: &str,
         raw: Value,
         host: &mut dyn HostApi,
-    ) -> Result<Value, ExtensionError> {
+    ) -> std::result::Result<Value, ExtensionError> {
         let mut store = HostStore::new(host);
         match op {
             "project.create" => {
@@ -540,9 +553,9 @@ impl Extension for ProjectsExtension {
                 } = KIT.input(raw)?;
                 let update =
                     SourceUpdate::from_args(&name, source_repo, source_branch, clear_source)
-                        .map_err(|e| KIT.core(e))?;
-                let doc = rdm_core::ops::project::update_project_source(&mut store, &name, update)
-                    .map_err(|e| KIT.core(e))?;
+                        .map_err(Error::into_extension_error)?;
+                let doc = project::update_project_source(&mut store, &name, update)
+                    .map_err(Error::into_extension_error)?;
                 KIT.output(json::project_to_json(&doc))
             }
             "project.list" => {
@@ -623,7 +636,7 @@ impl Extension for ProjectsExtension {
             }
             "describe.show" => {
                 let DescribeInput { entity } = KIT.input(raw)?;
-                let entities = rdm_core::describe::all_entities(store.host_ref().kinds());
+                let entities = describe::all_entities(store.host_ref().kinds());
                 match entity {
                     None => KIT.output(entities),
                     Some(name) => match entities.iter().find(|e| e.name == name) {

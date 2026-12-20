@@ -194,12 +194,6 @@ pub enum Error {
         /// The field name (`"body"`, `"priority"`, `"tags"`, or `"source"`).
         field: String,
     },
-    /// A project source update named no change to make: neither a repository
-    /// locator, nor a default branch, nor a request to clear the source.
-    ProjectSourceUpdateEmpty(String),
-    /// A project source update supplied only a default branch, and the project
-    /// has no configured source repository for that branch to belong to.
-    ProjectSourceRepoMissing(String),
     /// A staged write was derived from content another process has since
     /// changed, so flushing it would silently drop that other work.
     ///
@@ -445,14 +439,6 @@ impl std::fmt::Display for Error {
             Error::ConflictingUpdate { field } => {
                 write!(f, "cannot set both '{field}' and 'clear_{field}'")
             }
-            Error::ProjectSourceUpdateEmpty(name) => write!(
-                f,
-                "nothing to update for project '{name}'; pass --source-repo <locator>, --source-branch <branch>, or --clear-source"
-            ),
-            Error::ProjectSourceRepoMissing(name) => write!(
-                f,
-                "project '{name}' has no source repository configured; pass --source-repo <locator> alongside --source-branch"
-            ),
             Error::StaleWrite { item, path } => {
                 write!(
                     f,

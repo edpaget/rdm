@@ -222,7 +222,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::DocumentNotFound(_)
         | E::BodyAtRevisionMissing { .. }
         | E::RevisionUnknown { .. }
-        | E::ProjectSourceRepoMissing(_)
         | E::ExtensionNotTrusted { .. } => ErrorClass::NotFound,
         E::AlreadyInitialized
         | E::DuplicateSlug(_)
@@ -251,8 +250,7 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::InvalidQuickFilters { .. }
         | E::EmptyTitle
         | E::InvalidTag(_)
-        | E::ConflictingUpdate { .. }
-        | E::ProjectSourceUpdateEmpty(_) => ErrorClass::InvalidInput,
+        | E::ConflictingUpdate { .. } => ErrorClass::InvalidInput,
         _ => ErrorClass::Internal,
     }
 }
