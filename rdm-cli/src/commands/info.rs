@@ -13,10 +13,38 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use clap::parser::ValueSource;
 use rdm_core::config::{Config, ConfigSource, GlobalConfig};
-use rdm_core::json::InfoJson;
+use serde::Serialize;
 
 use crate::OutputFormat;
 use crate::paths;
+
+/// What `rdm` actually resolved for the current environment: the plan repo
+/// root, the selected project (if any), the defaults that would govern an
+/// unqualified command, and the running binary's version and path. Powers
+/// `rdm info --format json`, the single-call discovery contract an editor or
+/// plugin integration resolves
+/// `{root, project, default_branch, default_format, version, binary}`
+/// against.
+#[derive(Debug, Clone, Serialize)]
+pub struct InfoJson {
+    /// The resolved plan repo root path.
+    pub root: String,
+    /// The resolved project, if one could be determined. Omitted (not
+    /// `null`) when no project resolves, so a plugin can detect "no project
+    /// selected here" by the key's absence.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The default branch that would govern review- and land-time behavior.
+    pub default_branch: String,
+    /// The default output format that would govern an unqualified command.
+    pub default_format: String,
+    /// The running rdm binary's crate version (e.g. `0.22.2`).
+    pub version: String,
+    /// The running rdm binary's path, as reported by the OS. Omitted (not
+    /// `null`) when the OS cannot report it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binary: Option<String>,
+}
 
 /// One resolved field, paired with the source it came from. `source` is
 /// `None` for an unresolved `project`, and for `version`/`binary`, which
@@ -224,4 +252,50 @@ fn render_markdown(fields: &[InfoField]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn info_json_omits_project_when_none() {
+        let info = InfoJson {
+            root: "/tmp/plan-repo".to_string(),
+            project: None,
+            default_branch: "main".to_string(),
+            default_format: "human".to_string(),
+            version: "1.2.3".to_string(),
+            binary: None,
+        };
+        let v = serde_json::to_value(&info).unwrap();
+        assert!(
+            v.get("project").is_none(),
+            "the 'project' key must be absent entirely when unresolved, not present as null: {v}"
+        );
+        assert_eq!(v["root"], "/tmp/plan-repo");
+        assert_eq!(v["default_branch"], "main");
+        assert_eq!(v["default_format"], "human");
+        assert_eq!(v["version"], "1.2.3", "version is always present: {v}");
+        assert!(
+            v.get("binary").is_none(),
+            "the 'binary' key must be absent entirely when unknown, not present as null: {v}"
+        );
+    }
+
+    #[test]
+    fn info_json_includes_project_when_some() {
+        let info = InfoJson {
+            root: "/tmp/plan-repo".to_string(),
+            project: Some("rdm".to_string()),
+            default_branch: "main".to_string(),
+            default_format: "json".to_string(),
+            version: "1.2.3".to_string(),
+            binary: Some("/usr/local/bin/rdm".to_string()),
+        };
+        let v = serde_json::to_value(&info).unwrap();
+        assert_eq!(v["project"], "rdm");
+        assert_eq!(v["version"], "1.2.3");
+        assert_eq!(v["binary"], "/usr/local/bin/rdm");
+    }
 }

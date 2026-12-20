@@ -21,11 +21,11 @@ const END_MARKER: &str = ">>> plan-review-driver:end";
 const LIB: &str = ".claude/workflows/lib/plan-review.mjs";
 const WORKFLOW: &str = ".claude/workflows/rdm-wf-plan-review.js";
 
-/// The workspace root — the parent of `rdm-core/`.
+/// The workspace root — the parent of `rdm-ext-agent-config/`.
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .expect("rdm-core has a parent directory")
+        .expect("rdm-ext-agent-config has a parent directory")
         .to_path_buf()
 }
 

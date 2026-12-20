@@ -24,38 +24,6 @@ pub struct PlanRefJson {
 }
 
 // ---------------------------------------------------------------------------
-// Info types
-// ---------------------------------------------------------------------------
-
-/// What `rdm` actually resolved for the current environment: the plan repo
-/// root, the selected project (if any), the defaults that would govern an
-/// unqualified command, and the running binary's version and path. Powers
-/// `rdm info --format json`, the single-call discovery contract an editor or
-/// plugin integration resolves
-/// `{root, project, default_branch, default_format, version, binary}`
-/// against.
-#[derive(Debug, Clone, Serialize)]
-pub struct InfoJson {
-    /// The resolved plan repo root path.
-    pub root: String,
-    /// The resolved project, if one could be determined. Omitted (not
-    /// `null`) when no project resolves, so a plugin can detect "no project
-    /// selected here" by the key's absence.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
-    /// The default branch that would govern review- and land-time behavior.
-    pub default_branch: String,
-    /// The default output format that would govern an unqualified command.
-    pub default_format: String,
-    /// The running rdm binary's crate version (e.g. `0.22.2`).
-    pub version: String,
-    /// The running rdm binary's path, as reported by the OS. Omitted (not
-    /// `null`) when the OS cannot report it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub binary: Option<String>,
-}
-
-// ---------------------------------------------------------------------------
 // Conversion helpers
 // ---------------------------------------------------------------------------
 
@@ -116,52 +84,6 @@ pub fn target_reason_json(
 /// Reserved: it is never an [`AnchorState`](crate::model::AnchorState)
 /// value, and `AnchorState::from_str` rejects it.
 pub const ANCHOR_STATE_NOT_RECORDED: &str = "not-recorded";
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn info_json_omits_project_when_none() {
-        let info = InfoJson {
-            root: "/tmp/plan-repo".to_string(),
-            project: None,
-            default_branch: "main".to_string(),
-            default_format: "human".to_string(),
-            version: "1.2.3".to_string(),
-            binary: None,
-        };
-        let v = serde_json::to_value(&info).unwrap();
-        assert!(
-            v.get("project").is_none(),
-            "the 'project' key must be absent entirely when unresolved, not present as null: {v}"
-        );
-        assert_eq!(v["root"], "/tmp/plan-repo");
-        assert_eq!(v["default_branch"], "main");
-        assert_eq!(v["default_format"], "human");
-        assert_eq!(v["version"], "1.2.3", "version is always present: {v}");
-        assert!(
-            v.get("binary").is_none(),
-            "the 'binary' key must be absent entirely when unknown, not present as null: {v}"
-        );
-    }
-
-    #[test]
-    fn info_json_includes_project_when_some() {
-        let info = InfoJson {
-            root: "/tmp/plan-repo".to_string(),
-            project: Some("rdm".to_string()),
-            default_branch: "main".to_string(),
-            default_format: "json".to_string(),
-            version: "1.2.3".to_string(),
-            binary: Some("/usr/local/bin/rdm".to_string()),
-        };
-        let v = serde_json::to_value(&info).unwrap();
-        assert_eq!(v["project"], "rdm");
-        assert_eq!(v["version"], "1.2.3");
-        assert_eq!(v["binary"], "/usr/local/bin/rdm");
-    }
-}
 
 // ---------------------------------------------------------------------------
 // History (`rdm phase history` / `rdm task history`)
