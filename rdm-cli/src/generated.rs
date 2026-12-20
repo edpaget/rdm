@@ -1069,7 +1069,7 @@ mod tests {
                     .chain(sub.get_all_aliases().map(str::to_string))
             })
             .collect();
-        assert!(names.iter().any(|name| name == "session"));
+        assert!(names.iter().any(|name| name == "info"));
         assert!(names.iter().any(|name| name == "op"));
         for name in &names {
             let name = name.as_str();
@@ -1243,7 +1243,7 @@ mod tests {
             ),
             spec("zz.help", object(json!({}), &[]), AdapterHints::default()),
             spec(
-                "session.extra",
+                "info.extra",
                 object(json!({}), &[]),
                 AdapterHints::default(),
             ),
@@ -1293,7 +1293,7 @@ mod tests {
         for op in ["help.me", "ext.me", "op.me"] {
             assert!(matches!(skipped[op], SkipReason::ReservedGroup(_)), "{op}");
         }
-        for op in ["session.extra", "init.me"] {
+        for op in ["info.extra", "init.me"] {
             assert!(matches!(skipped[op], SkipReason::DerivedGroup(_)), "{op}");
         }
         assert!(!skipped.contains_key("zz.fine"));
@@ -1303,12 +1303,12 @@ mod tests {
         let message = surface
             .skipped
             .iter()
-            .find(|skipped| skipped.op == "session.extra")
+            .find(|skipped| skipped.op == "info.extra")
             .unwrap()
             .to_string();
-        assert!(message.contains("rdm session"), "{message}");
+        assert!(message.contains("rdm info"), "{message}");
         assert!(
-            message.contains("rdm op call session.extra --input"),
+            message.contains("rdm op call info.extra --input"),
             "{message}"
         );
 
@@ -4050,39 +4050,112 @@ mod tests {
         &["session", "adopt"],
     ];
 
-    /// The verbs of `group` in the built `root`, each with its interface.
+    /// The interface the five top-level repo commands had as derived
+    /// commands, which the generated ones keep: see [`interface_of`].
     #[cfg(feature = "git")]
-    fn verbs_of(root: &Command, group: &str) -> Vec<(String, Vec<String>)> {
-        root.find_subcommand(group)
-            .unwrap()
-            .get_subcommands()
-            .filter(|verb| verb.get_name() != "help")
-            .map(|verb| (verb.get_name().to_string(), interface_of(verb)))
-            .collect()
-    }
+    const REPO_INTERFACE: &[(&str, &[&str])] = &[
+        ("status", &["--all", "--fetch"]),
+        (
+            "commit",
+            &[
+                "--all",
+                "--changeset takes 1",
+                "--message short -m takes 1",
+                "--all × --changeset",
+            ],
+        ),
+        ("discard", &["--all", "--force"]),
+        ("conflicts", &[]),
+        ("resolve", &["#1 required takes 1"]),
+    ];
+
+    /// The interface every `rdm session` command had as a derived command.
+    #[cfg(feature = "git")]
+    const SESSION_INTERFACE: &[(&str, &[&str])] = &[
+        ("adopt", &["#1 required takes 1"]),
+        ("discard", &["#1 required takes 1", "--force"]),
+        ("gc", &[]),
+        ("id", &[]),
+        ("journal", &["--id takes 1"]),
+        ("list", &[]),
+    ];
+
+    /// The interface every `rdm remote` command had as a derived command.
+    #[cfg(feature = "git")]
+    const REMOTE_INTERFACE: &[(&str, &[&str])] = &[
+        ("add", &["#1 required takes 1", "#2 required takes 1"]),
+        ("fetch", &["#1 takes 1"]),
+        ("list", &[]),
+        ("pull", &["#1 takes 1"]),
+        ("push", &["#1 takes 1", "--force"]),
+        ("remove", &["#1 required takes 1"]),
+    ];
 
     #[cfg(feature = "git")]
     #[test]
     fn every_repo_command_keeps_its_interface() {
-        let mut derived = Cli::command();
-        derived.build();
+        use clap::error::ErrorKind::{
+            ArgumentConflict, DisplayHelpOnMissingArgumentOrSubcommand, MissingRequiredArgument,
+        };
+        let pinned = |table: &[(&'static str, &'static [&'static str])]| {
+            table
+                .iter()
+                .map(|(verb, facts)| (*verb, facts.to_vec()))
+                .collect::<Vec<_>>()
+        };
         let generated = generated_root();
-        let top: Vec<(&str, Vec<String>)> = ["status", "commit", "discard", "conflicts", "resolve"]
-            .into_iter()
-            .map(|verb| (verb, interface_of(derived.find_subcommand(verb).unwrap())))
-            .collect();
-        assert_top_level_interface(&generated, &top);
-        for group in ["session", "remote"] {
+        assert_top_level_interface(&generated, &pinned(REPO_INTERFACE));
+        for (group, table) in [("session", SESSION_INTERFACE), ("remote", REMOTE_INTERFACE)] {
             assert_interface(
                 group,
                 generated.find_subcommand(group).unwrap(),
-                &verbs_of(&derived, group),
+                &pinned(table),
             );
         }
+        // What the derived commands made of the probes.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
         assert_eq!(
             probe(&surface.augment(Cli::command()), REPO_PROBES),
-            probe(&Cli::command(), REPO_PROBES)
+            [
+                given(&[("--message", 1)]),
+                given(&[("--message", 1)]),
+                given(&[("--all", 1), ("--message", 1)]),
+                Err(ArgumentConflict),
+                given(&[("--all", 1), ("--fetch", 1)]),
+                given(&[("--all", 1), ("--force", 1)]),
+                Err(MissingRequiredArgument),
+                Err(DisplayHelpOnMissingArgumentOrSubcommand),
+                Err(MissingRequiredArgument),
+                given(&[("--force", 1)]),
+                given(&[("#1", 1)]),
+                Err(DisplayHelpOnMissingArgumentOrSubcommand),
+                Err(MissingRequiredArgument),
+                given(&[("--id", 1)]),
+                Err(MissingRequiredArgument),
+            ]
         );
+    }
+
+    /// The CLI's own commands, which no operation generates:
+    /// `docs/extension-host.md` § "The CLI's own commands" lists each with
+    /// why it stays.
+    #[cfg(all(feature = "git", feature = "server"))]
+    #[test]
+    fn the_cli_s_own_commands_are_exactly_the_documented_list() {
+        let cli = Cli::command();
+        let own: BTreeSet<&str> = cli.get_subcommands().map(Command::get_name).collect();
+        assert_eq!(
+            own,
+            BTreeSet::from(["init", "bootstrap", "op", "ext", "hook", "serve", "info"])
+        );
+        let mut built = Cli::command();
+        built.build();
+        assert!(built.find_subcommand("help").is_some(), "clap's help");
     }
 }

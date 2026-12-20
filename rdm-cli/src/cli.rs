@@ -97,73 +97,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: ExtCommand,
     },
-    /// Show this session's uncommitted changes and sync status in the plan repo.
-    #[cfg(feature = "git")]
-    Status {
-        /// Fetch from the default remote before checking sync status.
-        #[arg(long)]
-        fetch: bool,
-        /// Show every uncommitted change in the plan repo, including other
-        /// sessions' — not just this session's changeset.
-        #[arg(long)]
-        all: bool,
-    },
-    /// Commit this session's changeset to git.
-    ///
-    /// By default the commit contains only the paths this session wrote.
-    /// Another session's uncommitted work is never swept in.
-    #[cfg(feature = "git")]
-    Commit {
-        /// Commit message (auto-generated if omitted).
-        #[arg(short, long)]
-        message: Option<String>,
-        /// Commit the whole working tree, including other sessions' changes.
-        #[arg(long)]
-        all: bool,
-        /// Commit a specific changeset instead of this session's — the
-        /// recovery path for an orphaned changeset (`rdm session list`).
-        #[arg(long, value_name = "ID", conflicts_with = "all")]
-        changeset: Option<String>,
-    },
-    /// Discard this session's uncommitted changes, restoring them to HEAD.
-    ///
-    /// Other sessions' uncommitted work — and their rows in the shared
-    /// indexes — survive.
-    #[cfg(feature = "git")]
-    Discard {
-        /// Confirm the destructive operation.
-        #[arg(long)]
-        force: bool,
-        /// Discard the whole working tree, destroying every session's
-        /// uncommitted work. Requires --force as well.
-        #[arg(long)]
-        all: bool,
-    },
-    /// List unresolved merge conflicts with rdm item context.
-    #[cfg(feature = "git")]
-    Conflicts,
-    /// Mark a conflicted file as resolved and auto-complete the merge when all are resolved.
-    #[cfg(feature = "git")]
-    Resolve {
-        /// Path of the file to mark as resolved.
-        file: String,
-    },
-    /// Manage git remotes.
-    #[cfg(feature = "git")]
-    Remote {
-        #[command(subcommand)]
-        command: RemoteCommand,
-    },
     /// Remove the post-merge/post-commit git hook shims an older rdm release installed.
     #[cfg(feature = "git")]
     Hook {
         #[command(subcommand)]
         command: HookCommand,
-    },
-    /// Inspect this session's changeset identity and journal.
-    Session {
-        #[command(subcommand)]
-        command: SessionCommand,
     },
     /// Start the rdm REST API server.
     #[cfg(feature = "server")]
@@ -243,43 +181,6 @@ pub(crate) enum ExtCommand {
 
 #[cfg(feature = "git")]
 #[derive(Subcommand)]
-pub(crate) enum RemoteCommand {
-    /// Add a new remote.
-    Add {
-        /// Remote name (e.g., "origin").
-        name: String,
-        /// Remote URL.
-        url: String,
-    },
-    /// Remove a remote.
-    Remove {
-        /// Remote name to remove.
-        name: String,
-    },
-    /// List all remotes.
-    List,
-    /// Fetch from a remote.
-    Fetch {
-        /// Remote name (defaults to the configured default remote).
-        name: Option<String>,
-    },
-    /// Push local commits to a remote.
-    Push {
-        /// Remote name (defaults to the configured default remote).
-        name: Option<String>,
-        /// Force push (overwrite remote history).
-        #[arg(long)]
-        force: bool,
-    },
-    /// Pull (fetch + fast-forward merge) from a remote.
-    Pull {
-        /// Remote name (defaults to the configured default remote).
-        name: Option<String>,
-    },
-}
-
-#[cfg(feature = "git")]
-#[derive(Subcommand)]
 pub(crate) enum BootstrapSubcommand {
     /// Diagnose a sandbox's readiness to bootstrap a plan repo.
     ///
@@ -303,41 +204,6 @@ pub(crate) enum HookCommand {
     /// Remove the post-merge and post-commit hook shims an older rdm wrote;
     /// hooks rdm did not write are left untouched.
     Uninstall,
-}
-
-/// Observation and orphan-recovery surface over session identity.
-///
-/// Every subcommand is read-only except `adopt`, `discard`, and `gc`, and none
-/// of them touch plan data — session state lives outside the committable tree.
-#[derive(Subcommand)]
-pub(crate) enum SessionCommand {
-    /// Print this session's changeset id (add `--format json` for the rung and
-    /// resolution cost).
-    Id,
-    /// Print the paths a changeset has journaled.
-    Journal {
-        /// Changeset to read. Defaults to this session's own.
-        #[arg(long)]
-        id: Option<String>,
-    },
-    /// List every changeset on disk, flagging orphans.
-    List,
-    /// Re-point this session at an existing (usually orphaned) changeset.
-    Adopt {
-        /// Changeset id to adopt.
-        id: String,
-    },
-    /// Delete a changeset's journal.
-    Discard {
-        /// Changeset id to discard.
-        id: String,
-        /// Confirm the deletion. Required — discarding a journal is
-        /// irreversible.
-        #[arg(long)]
-        force: bool,
-    },
-    /// Remove leases whose owning process is gone or whose pid was recycled.
-    Gc,
 }
 
 /// Output format for command results.

@@ -692,3 +692,17 @@ fn info_markdown_shows_version_and_binary_rows() {
         )))
         .stdout(predicate::str::contains("| binary | "));
 }
+
+/// A build without `git` has no `rdm session`: the host's session
+/// operations need a git store, so the command is a usage error.
+#[cfg(not(feature = "git"))]
+#[test]
+fn a_build_without_git_has_no_session_command() {
+    let dir = bare_dir();
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["session", "id"])
+        .assert()
+        .code(2);
+}

@@ -53,7 +53,6 @@ mod merge;
 mod plan_repo;
 mod remote;
 mod repo;
-mod report;
 
 pub use commit::{ChangesetScope, CommitReport, CommitScope};
 pub use plan_repo::whole_tree_commit;
@@ -67,7 +66,6 @@ pub use rdm_kernel::store::repo::{
     ResolveResult, ScopedCommit, ScopedDiscard, StatusReport, SyncStatus,
 };
 pub use repo::GitRepo;
-pub use report::{MergeState, StatusView};
 
 /// A [`Store`] backed by git, wrapping [`FsStore`] for filesystem operations.
 ///

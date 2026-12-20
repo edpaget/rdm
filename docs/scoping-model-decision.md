@@ -168,7 +168,7 @@ Phase 4 has implemented the session-scoped journal mechanism with the following 
 
 - **On-disk layout**: Journals are stored in the `.git/rdm/` directory (outside the `$RDM_ROOT` committable tree), alongside git metadata. This placement ensures journals are not accidentally committed and are tied to the repository's lifecycle.
 - **Serialization format**: JSONL (JSON Lines) is the format. Each line is a complete JSON record representing one journaled mutation, enabling streaming and append-only writes.
-- **Implementation**: Core session and journal logic resides in `rdm-core/src/session/` (see `journal.rs`, `lease.rs`, `process.rs`, `mod.rs`), and CLI surface is in `rdm-cli/src/commands/session.rs`.
+- **Implementation**: Core session and journal logic resides in `rdm-core/src/session/` (see `journal.rs`, `lease.rs`, `process.rs`, `mod.rs`), and the CLI surface is generated from the host's `session.*` operations (`rdm-host/src/repo_ops.rs`).
 - **Granularity**: The atomic unit is per-mutation — each create, update, or delete operation writes a journal entry recording the file paths it touched.
 - **Cleanup and lifecycle**: Journals are retained until explicitly discarded. `rdm session gc` removes leases whose owning process is gone or whose pid was recycled and never touches a journal; an orphaned changeset is recovered with `rdm session adopt <id>`. Cleanup behavior can be refined in later phases based on operational experience.
 - **CLI surface for session management**: 

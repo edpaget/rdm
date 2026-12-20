@@ -147,30 +147,6 @@ fn resolve_review_author_inner(
     bail!("cannot determine review author — pass --author <name> or set RDM_REVIEW_AUTHOR")
 }
 
-/// Resolves a remote name from an explicit argument or config.
-///
-/// The `config` should already have global defaults merged via
-/// [`Config::with_global_defaults`].
-///
-/// # Errors
-///
-/// Returns an error if no remote name could be determined.
-#[cfg(feature = "git")]
-pub fn resolve_remote_name(
-    name: Option<String>,
-    config: &rdm_core::config::Config,
-) -> Result<String> {
-    if let Some(n) = name {
-        return Ok(n);
-    }
-    if let Some(ref remote) = config.remote
-        && let Some(ref d) = remote.default
-    {
-        return Ok(d.clone());
-    }
-    bail!("no remote specified — pass a remote name or set remote.default in rdm.toml")
-}
-
 /// Loads the repo config from `<root>/rdm.toml`, returning `Default` if missing.
 ///
 /// Emits a warning to stderr if the config file contains invalid TOML.
@@ -417,27 +393,6 @@ mod tests {
         let config = rdm_core::config::Config::default();
         let result = resolve_project_inner(None, None, &config);
         assert!(result.is_err());
-    }
-
-    #[test]
-    #[cfg(feature = "git")]
-    fn resolve_remote_name_flag_wins() {
-        let config = rdm_core::config::Config::default();
-        let result = resolve_remote_name(Some("origin".to_string()), &config).unwrap();
-        assert_eq!(result, "origin");
-    }
-
-    #[test]
-    #[cfg(feature = "git")]
-    fn resolve_remote_name_config_fallback() {
-        let config = rdm_core::config::Config {
-            remote: Some(rdm_core::config::RemoteConfig {
-                default: Some("my-remote".to_string()),
-            }),
-            ..Default::default()
-        };
-        let result = resolve_remote_name(None, &config).unwrap();
-        assert_eq!(result, "my-remote");
     }
 
     #[test]

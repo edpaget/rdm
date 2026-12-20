@@ -109,16 +109,6 @@ fn run() -> Result<()> {
     if !exempt {
         repo.require_plan_repo()?;
     }
-    // Only feature-gated commands read the resolved repo config.
-    #[cfg_attr(
-        not(any(
-            feature = "ext-runs",
-            feature = "ext-worktrees",
-            feature = "git",
-            feature = "server"
-        )),
-        allow(unused_variables)
-    )]
     let paths::OpenRepo {
         root,
         raw_config: raw_repo_config,
@@ -176,45 +166,8 @@ fn run() -> Result<()> {
         } => commands::serve::run(root, &repo_config, port, bind, quick_filter)?,
 
         #[cfg(feature = "git")]
-        Command::Status { fetch, all } => {
-            // Read off the repo's own rdm.toml only: a global `remote.default`
-            // must not change what `rdm status` reports.
-            let remote = raw_repo_config
-                .remote
-                .as_ref()
-                .and_then(|r| r.default.as_deref());
-            commands::status::run(&root, format, remote, fetch, all)?
-        }
-
-        #[cfg(feature = "git")]
-        Command::Commit {
-            message,
-            all,
-            changeset,
-        } => commands::commit::run(&root, &global_config, format, message, all, changeset)?,
-
-        #[cfg(feature = "git")]
-        Command::Discard { force, all } => commands::discard::run(&root, format, force, all)?,
-
-        #[cfg(feature = "git")]
-        Command::Conflicts => commands::conflicts::run(&root)?,
-
-        #[cfg(feature = "git")]
-        Command::Resolve { file } => commands::resolve::run(&root, file)?,
-
-        #[cfg(feature = "git")]
-        Command::Remote { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::remote::run(command, &mut store, &repo_config)?;
-        }
-
-        #[cfg(feature = "git")]
         Command::Hook { command } => {
             commands::hook::run(command)?;
-        }
-
-        Command::Session { command } => {
-            commands::session::run(&root, format, command)?;
         }
 
         Command::Info { project } => commands::info::run(

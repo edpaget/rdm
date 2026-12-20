@@ -11,26 +11,11 @@ pub mod generated;
 pub mod info;
 pub mod init;
 pub mod op;
-pub mod session;
 
 #[cfg(feature = "git")]
 pub mod bootstrap;
 #[cfg(feature = "git")]
-pub mod commit;
-#[cfg(feature = "git")]
-pub mod conflicts;
-#[cfg(feature = "git")]
-pub mod discard;
-#[cfg(feature = "git")]
 pub mod hook;
-#[cfg(feature = "git")]
-pub mod remote;
-#[cfg(feature = "git")]
-pub(crate) mod report_json;
-#[cfg(feature = "git")]
-pub mod resolve;
-#[cfg(feature = "git")]
-pub mod status;
 
 #[cfg(feature = "server")]
 pub mod serve;

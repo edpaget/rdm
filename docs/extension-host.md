@@ -1175,7 +1175,7 @@ it the review lands alone.
 
 ### Excluded (8)
 
-The common reason: these commands act on the machinery an operation runs inside — the plan repo's git state, the session the adapter owns, the process itself — or happen before any store exists. Code-repo checkouts, child processes and files outside the plan repo are no longer reasons on their own: a local operation acts on the adapter's machine (see [Workspace ports](#workspace-ports)).
+The common reason: these commands run before the host exists or outside it — provisioning a plan repo before any store exists, the adapter's own process and git hook files, and the entry point itself. They are the CLI's own commands: see [The CLI's own commands](#the-clis-own-commands). Code-repo checkouts, child processes and files outside the plan repo are no longer reasons on their own: a local operation acts on the adapter's machine (see [Workspace ports](#workspace-ports)).
 
 | Command(s) | Reason |
 |---|---|
@@ -1294,8 +1294,9 @@ Every command that builds the extension host registers the trusted
 executables: `rdm op list` and `rdm op call` reach their operations,
 `rdm commit` delivers `post-commit` to their subscribers, and their
 [generated commands](#the-generated-cli) — and `rdm --help`, which lists
-them — build it too. A derived command (`rdm status …` and the rest)
-never builds it: it reads no manifest and starts no extension.
+them — build it too. One of the CLI's own commands (`rdm info`, `rdm hook
+uninstall` and the rest) never builds it: it reads no manifest and starts
+no extension.
 
 ### `rdm ext`
 
@@ -1399,6 +1400,25 @@ from `rdm --help`; a trusted extension's operations are also commands of
 their own ([The generated CLI](#the-generated-cli)). `op` and `ext` are
 reserved command-group names.
 
+## The CLI's own commands
+
+Every other command is generated from an operation; these few are the
+CLI's own, because they run before the host exists or outside it:
+
+| Command | Why it is the CLI's own |
+|---|---|
+| `rdm init` | Creates the plan repo, so it runs before any store, and so any host, exists. |
+| `rdm bootstrap`, `rdm bootstrap doctor` | Provision and check a plan repo's checkout before a store is opened (principles §1(a)). |
+| `rdm serve` | The server process's lifecycle; its plan-repo operations are served over HTTP as `POST /ops/<name>`. |
+| `rdm hook uninstall` | Removes legacy git hook files from a checkout: no plan-repo document is involved. |
+| `rdm info` | Reports how the adapter process resolved itself (root discovery, default format, binary path, version) before and outside any call. |
+| `rdm ext …` | Trusts and inspects executable extensions: it decides which host is built, so it cannot run inside one. |
+| `rdm op list`, `rdm op call` | The entry point to operations itself. |
+| `rdm help` | clap's own. |
+
+A build without the `git` feature has no `rdm session …` commands: the
+host's plan-repo operations need a git store.
+
 ## The generated CLI
 
 A trusted executable extension's operation `<group>.<verb>` runs as
@@ -1461,8 +1481,8 @@ top-level verb (`rdm <word>`), and an empty one is no command at all (the
 operation stays callable through `rdm op call`, and is not reported as
 skipped). A group or top-level verb is not generated, and each of its
 operations is skipped, when its name — or one of a top-level verb's aliases
-— is a derived command of this build (aliases and hidden commands, `op`
-included) or a reserved name (`help`, `ext`, `op`). A verb `help` is skipped
+— is one of the CLI's own commands in this build (aliases and hidden
+commands, `op` included) or a reserved name (`help`, `ext`, `op`). A verb `help` is skipped
 too: clap reserves it. Verbs are never added to a derived group. Operations
 of several executables may share a group; their verbs merge (operation
 names are unique registry-wide, and an executable can never take a
@@ -1628,4 +1648,4 @@ generated command — no command, `--help`, `help`, or a command the derived
 CLI does not know — and the global config trusts an executable. Then the
 host is built from cached manifests, so an executable starts only on a
 cache miss, and running one generated command starts only its extension.
-A derived command, its help and `--version` never build it.
+One of the CLI's own commands, its help and `--version` never build it.
