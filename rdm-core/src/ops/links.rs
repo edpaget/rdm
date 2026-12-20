@@ -26,7 +26,7 @@ use crate::kernel::Doc;
 use crate::kind::{Backlink, DocRef, FieldCommit, Found, Kind, KindRegistry, SRC};
 use crate::kind_links::{AnnotationQuery, PartAnnotation, TargetLevel};
 use crate::link::{Link, LinkParseError};
-use crate::model::Project;
+use crate::model::{Project, revs_match};
 use crate::source::{
     Presence, SourceObjectKind, SourceObjectLookup, SourceRepo, commit_presence, path_presence,
 };
@@ -934,21 +934,6 @@ fn ensure_project(store: &impl Store, project: &str) -> Result<()> {
     } else {
         Err(Error::ProjectNotFound(project.to_string()))
     }
-}
-
-/// Whether two commit revisions name the same commit as far as core can
-/// tell without a repository: compared case-insensitively, they match when
-/// the shorter is a prefix of the longer.
-///
-/// Both sides are at least 7 hex characters by construction (the
-/// `rdm:src@<sha>` grammar, or a stored full SHA). An ambiguous abbreviation
-/// therefore matches every commit sharing that prefix; only the full SHA is
-/// unambiguous.
-#[must_use]
-pub fn revs_match(a: &str, b: &str) -> bool {
-    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    long.get(..short.len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(short))
 }
 
 /// [`backlinks`] for a [`BacklinkTarget::Commit`]: body commit links and
@@ -2025,34 +2010,7 @@ pub fn verify_links_in_environment(
         .default_branch
         .clone()
         .unwrap_or_else(|| "main".to_string());
-    verify_source_links(&ByRef(checkout), &default_rev, report);
-}
-
-/// A [`SourceRepo`] trait object as a sized [`SourceRepo`], for a caller
-/// holding `&dyn SourceRepo` that calls a function generic over it.
-pub struct ByRef<'a>(pub &'a dyn SourceRepo);
-
-impl SourceRepo for ByRef<'_> {
-    fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
-        self.0.rev_parse(rev)
-    }
-
-    fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<crate::source::SourceEntry> {
-        self.0.read_at(rev, path)
-    }
-
-    fn unified_diff(
-        &self,
-        base: &str,
-        head: &str,
-        path: &str,
-    ) -> rdm_kernel::Result<Option<String>> {
-        self.0.unified_diff(base, head, path)
-    }
-
-    fn location(&self) -> Option<String> {
-        self.0.location()
-    }
+    verify_source_links(&checkout, &default_rev, report);
 }
 
 /// For an item link, the plan-repo-relative path of the document it names

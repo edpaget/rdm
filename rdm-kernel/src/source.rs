@@ -211,6 +211,30 @@ pub trait SourceRepo {
     }
 }
 
+/// A reference to a [`SourceRepo`] is one, so a caller holding a
+/// `&dyn SourceRepo` can pass it where `impl SourceRepo` is expected.
+///
+/// Every method forwards, [`SourceRepo::location`] included, so an
+/// implementation's override of a defaulted method is never shadowed by the
+/// default.
+impl<T: SourceRepo + ?Sized> SourceRepo for &T {
+    fn rev_parse(&self, rev: &str) -> Result<Option<String>> {
+        (**self).rev_parse(rev)
+    }
+
+    fn read_at(&self, rev: &str, path: &str) -> Result<SourceEntry> {
+        (**self).read_at(rev, path)
+    }
+
+    fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
+        (**self).unified_diff(base, head, path)
+    }
+
+    fn location(&self) -> Option<String> {
+        (**self).location()
+    }
+}
+
 /// The history extension of the source port: two read-only queries that
 /// resolving a revision, reading a path and diffing a path cannot answer.
 ///
@@ -797,6 +821,36 @@ mod tests {
         fn unified_diff(&self, _: &str, _: &str, _: &str) -> Result<Option<String>> {
             Err(crate::error::Error::Git("broken".to_string()))
         }
+    }
+
+    /// A [`SourceRepo`] that names where it was read from.
+    struct Located;
+
+    impl SourceRepo for Located {
+        fn rev_parse(&self, rev: &str) -> Result<Option<String>> {
+            Ok((rev == "main").then(|| SHA.to_string()))
+        }
+        fn read_at(&self, _: &str, _: &str) -> Result<SourceEntry> {
+            Ok(SourceEntry::PathMissing)
+        }
+        fn unified_diff(&self, _: &str, _: &str, _: &str) -> Result<Option<String>> {
+            Ok(None)
+        }
+        fn location(&self) -> Option<String> {
+            Some("/srv/source".to_string())
+        }
+    }
+
+    #[test]
+    fn a_dyn_source_repo_reference_answers_as_the_repository_it_names() {
+        fn answers(repo: &impl SourceRepo) -> (Option<String>, Option<String>) {
+            (repo.location(), repo.rev_parse("main").unwrap())
+        }
+        let repo: &dyn SourceRepo = &Located;
+        assert_eq!(
+            answers(&repo),
+            (Some("/srv/source".to_string()), Some(SHA.to_string()))
+        );
     }
 
     #[test]

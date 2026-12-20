@@ -458,7 +458,7 @@ mod tests {
             |_| unreachable!("a source path is not a document"),
         )
         .unwrap();
-        let annotations = rdm_ext_reviews::ops::code_annotations(
+        let annotations = crate::source_repo::code_annotations(
             crate::host::kinds(),
             &store,
             &source,

@@ -381,7 +381,7 @@ fn core_annotations_json(f: &Fixture, reference: &str) -> Vec<Value> {
             .doc_ref())
         })
         .unwrap();
-    rdm_ext_reviews::ops::code_annotations(
+    rdm_server::source_repo::code_annotations(
         rdm_server::host::kinds(),
         &store,
         &source,

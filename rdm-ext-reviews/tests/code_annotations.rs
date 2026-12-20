@@ -1,7 +1,8 @@
 //! The reverse lookup from a code location — `rdm backlinks rdm:src…` —
-//! over review comments: [`rdm_ext_reviews::code_annotations`] composes the
-//! review comments [`rdm_ext_reviews::comment_annotations`] finds with the
-//! document links `rdm_core::ops::links::code_annotations` finds. These
+//! over review comments: the server composes the review comments
+//! [`rdm_ext_reviews::comment_annotations`] finds with the document links
+//! `rdm_core::ops::links::code_annotations` finds, and [`code_annotations`]
+//! here composes them the same way. These
 //! cases moved here, with their names, when review logic left `rdm-core`.
 
 use chrono::{TimeZone, Utc};
@@ -45,14 +46,26 @@ fn setup() -> MemoryStore {
     store
 }
 
-/// [`rdm_ext_reviews::code_annotations`] over the builtin kinds.
+/// Every document link and review comment annotating `target`, over the
+/// builtin kinds: the annotation query, then the review comments
+/// [`rdm_ext_reviews::comment_annotations`] finds for it, then the links'
+/// `code_annotations` over those parts.
 fn code_annotations(
     store: &MemoryStore,
     source: &impl SourceRepo,
     project: &str,
     target: &BacklinkTarget,
 ) -> Result<Vec<CodeAnnotation>> {
-    rdm_ext_reviews::code_annotations(kinds(), store, source, project, target)
+    let query = rdm_core::ops::links::annotation_query(source, target)?;
+    let parts = rdm_ext_reviews::comment_annotations(kinds(), store, source, project, &query)?;
+    Ok(rdm_core::ops::links::code_annotations(
+        kinds(),
+        store,
+        source,
+        project,
+        target,
+        parts,
+    )?)
 }
 
 /// The referring document of builtin kind `kind`, or its part `part`.

@@ -606,6 +606,21 @@ pub fn is_full_commit_sha(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Whether two commit revisions name the same commit as far as core can
+/// tell without a repository: compared case-insensitively, they match when
+/// the shorter is a prefix of the longer.
+///
+/// Both sides are at least 7 hex characters by construction (the
+/// `rdm:src@<sha>` grammar, or a stored full SHA). An ambiguous abbreviation
+/// therefore matches every commit sharing that prefix; only the full SHA is
+/// unambiguous.
+#[must_use]
+pub fn revs_match(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    long.get(..short.len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(short))
+}
+
 impl ReviewTarget {
     /// Validates the syntax of resolved identities before persistence or source use.
     ///

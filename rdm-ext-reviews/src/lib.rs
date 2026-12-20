@@ -33,8 +33,9 @@
 //!   other extensions read reviews through.
 //! - **Direct calls** by the adapters that do not run through the host:
 //!   `rdm review …`, `rdm backlinks`, and the HTTP server.
-//! - **[`code_annotations`]**, the one composition of a code location's
-//!   reverse lookup the CLI and the server share.
+//! - **[`comment_annotations`]**, the review half of a code location's
+//!   reverse lookup, which the server composes with the links extension's
+//!   document links.
 //!
 //! The crate depends on `rdm-host`, `rdm-core` and the shared
 //! `rdm-extkit`, and on no other extension crate. The `rdm` binary
@@ -55,7 +56,7 @@ pub mod pending;
 
 pub use error::{Error, Result};
 pub use extension::ReviewsExtension;
-pub use ops::{code_annotations, comment_annotations};
+pub use ops::comment_annotations;
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what the unit tests read plan-repo files through.

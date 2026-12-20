@@ -84,6 +84,30 @@ pub fn resolve_review_for_project(
     }
 }
 
+/// Every document link and review comment annotating a code location:
+/// `annotation_query` for `target`, then
+/// [`rdm_ext_reviews::comment_annotations`] for it, then the links'
+/// `code_annotations` over those parts.
+///
+/// # Errors
+///
+/// What [`rdm_core::ops::links::annotation_query`],
+/// [`rdm_ext_reviews::comment_annotations`] and
+/// [`rdm_core::ops::links::code_annotations`] return.
+pub fn code_annotations(
+    kinds: &rdm_core::kind::KindRegistry,
+    store: &impl rdm_core::store::Store,
+    source: &impl rdm_core::source::SourceRepo,
+    project: &str,
+    target: &rdm_core::ops::links::BacklinkTarget,
+) -> rdm_ext_reviews::Result<Vec<rdm_core::ops::links::CodeAnnotation>> {
+    let query = rdm_core::ops::links::annotation_query(source, target)?;
+    let parts = rdm_ext_reviews::comment_annotations(kinds, store, source, project, &query)?;
+    Ok(rdm_core::ops::links::code_annotations(
+        kinds, store, source, project, target, parts,
+    )?)
+}
+
 /// What [`code_annotations_for_project`] found for a code location.
 #[derive(Debug)]
 pub enum AnnotationsOutcome {
@@ -96,7 +120,7 @@ pub enum AnnotationsOutcome {
 }
 
 /// Lists what annotates `target` (a commit or a source path) through
-/// [`rdm_ext_reviews::code_annotations`], reading the project's
+/// [`code_annotations`], reading the project's
 /// configured local source repository — the only place this server obtains
 /// a source for it.
 ///
@@ -125,7 +149,7 @@ pub fn code_annotations_for_project(
     // source repository is available — never masked as "could not look". The
     // empty repository handed over here is therefore never consulted.
     if matches!(target, rdm_core::ops::links::BacklinkTarget::Item(_)) {
-        return rdm_ext_reviews::ops::code_annotations(
+        return code_annotations(
             crate::host::kinds(),
             store,
             &rdm_core::source::MemorySourceRepo::new(),
@@ -137,14 +161,8 @@ pub fn code_annotations_for_project(
     #[cfg(feature = "git")]
     {
         match source_for(store, project) {
-            Ok(source) => rdm_ext_reviews::ops::code_annotations(
-                crate::host::kinds(),
-                store,
-                &source,
-                project,
-                target,
-            )
-            .map(AnnotationsOutcome::Found),
+            Ok(source) => code_annotations(crate::host::kinds(), store, &source, project, target)
+                .map(AnnotationsOutcome::Found),
             Err(note) => Ok(AnnotationsOutcome::SourceUnavailable(note)),
         }
     }

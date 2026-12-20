@@ -22,6 +22,28 @@ use rdm_ext_reviews::ops::{
 };
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 
+/// Every document link and review comment annotating `target`: the
+/// annotation query, then the review comments
+/// [`rdm_ext_reviews::comment_annotations`] finds for it, then the links'
+/// `code_annotations` over those parts, as the server composes them.
+fn code_annotations(
+    store: &MemoryStore,
+    source: &MemorySourceRepo,
+    project: &str,
+    target: &BacklinkTarget,
+) -> rdm_ext_reviews::Result<Vec<rdm_core::ops::links::CodeAnnotation>> {
+    let query = rdm_core::ops::links::annotation_query(source, target)?;
+    let parts = rdm_ext_reviews::comment_annotations(kinds(), store, source, project, &query)?;
+    Ok(rdm_core::ops::links::code_annotations(
+        kinds(),
+        store,
+        source,
+        project,
+        target,
+        parts,
+    )?)
+}
+
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
 fn kinds() -> &'static rdm_core::kind::KindRegistry {
@@ -258,8 +280,7 @@ fn a_comment_anchor_annotates_code_as_its_comment() {
         OnAnchorFailure::Refuse,
     )
     .unwrap();
-    let annotations = rdm_ext_reviews::code_annotations(
-        kinds(),
+    let annotations = code_annotations(
         &store,
         &source,
         PROJECT,

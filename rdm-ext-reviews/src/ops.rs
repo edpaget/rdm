@@ -27,7 +27,7 @@ use rdm_extkit::items::{Calls, PlanItems, is_absent, is_unoffered};
 ///
 /// Precedence: the project's own `source.default_branch`, else the plan
 /// repo's `rdm.toml` `default_branch`, else the literal `"main"` — the same
-/// ladder [`rdm_core::ops::links::resolve_code_link`] walks for `rdm:src/`
+/// ladder `rdm_ext_links::ops::resolve_code_link` walks for `rdm:src/`
 /// resolution, kept in core so every interface that starts a change review
 /// picks the same branch.
 ///
@@ -1573,11 +1573,10 @@ fn review_annotations(
     let ReviewTarget::Change { head, .. } = &review.target else {
         return Vec::new();
     };
-    let source = rdm_core::ops::links::ByRef(source);
     let mut out = Vec::new();
     match query {
         AnnotationQuery::Commit { rev } => {
-            if !rdm_core::ops::links::revs_match(head, rev) {
+            if !rdm_core::model::revs_match(head, rev) {
                 return out;
             }
             for comment in &review.comments {
@@ -1624,8 +1623,8 @@ fn review_annotations(
 /// `review/<id>`: reviews in ID order, comments in comment order.
 ///
 /// This is the part half of a code-location reverse lookup;
-/// [`rdm_core::ops::links::code_annotations`] takes it as data and merges it
-/// with the document links it finds itself (see [`code_annotations`]).
+/// `rdm_ext_links::ops::code_annotations` takes it as data and merges it
+/// with the document links it finds itself.
 ///
 /// # Errors
 ///
@@ -1652,30 +1651,6 @@ pub fn comment_annotations(
         }
     }
     Ok(out)
-}
-
-/// Every document link and review comment annotating a code location:
-/// [`rdm_core::ops::links::annotation_query`] for `target`, then
-/// [`comment_annotations`] for it, then
-/// [`rdm_core::ops::links::code_annotations`] over those parts. The one
-/// composition the CLI and the server use.
-///
-/// # Errors
-///
-/// What [`rdm_core::ops::links::annotation_query`], [`comment_annotations`]
-/// and [`rdm_core::ops::links::code_annotations`] return.
-pub fn code_annotations(
-    kinds: &rdm_core::kind::KindRegistry,
-    store: &impl Store,
-    source: &impl rdm_core::source::SourceRepo,
-    project: &str,
-    target: &rdm_core::ops::links::BacklinkTarget,
-) -> Result<Vec<rdm_core::ops::links::CodeAnnotation>> {
-    let query = rdm_core::ops::links::annotation_query(source, target)?;
-    let parts = comment_annotations(kinds, store, source, project, &query)?;
-    Ok(rdm_core::ops::links::code_annotations(
-        kinds, store, source, project, target, parts,
-    )?)
 }
 
 /// Everything a read surface shows about a review's comments, from one pass

@@ -11,7 +11,7 @@ use rdm_core::error::{Error, Result};
 use rdm_core::kind::DocRef;
 use rdm_core::kind_links::{AnnotationQuery, PartAnnotation, TargetLevel};
 use rdm_core::link::Link;
-use rdm_core::model::Project;
+use rdm_core::model::{Project, revs_match};
 use rdm_core::ops::links::*;
 use rdm_core::source::{SourceObjectKind, SourceRepo};
 use rdm_core::store::Store;
