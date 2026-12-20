@@ -236,6 +236,7 @@ fn no_subcommand_shows_usage() {
 // -- init --remote tests --
 
 /// Runs a git command with env vars cleared for test isolation.
+#[cfg(feature = "git")]
 fn git_cmd() -> std::process::Command {
     let mut cmd = std::process::Command::new("git");
     cmd.env_remove("GIT_DIR")
@@ -250,6 +251,7 @@ fn git_cmd() -> std::process::Command {
 
 /// Creates a valid rdm plan repo with a project, then bare-clones it.
 /// Returns (source_dir, bare_dir).
+#[cfg(feature = "git")]
 fn setup_remote_source(xdg: &TempDir) -> (TempDir, TempDir) {
     let source = TempDir::new().unwrap();
     rdm(xdg)
@@ -282,6 +284,7 @@ fn setup_remote_source(xdg: &TempDir) -> (TempDir, TempDir) {
 }
 
 #[test]
+#[cfg(feature = "git")]
 fn init_remote_clones_repo() {
     let xdg = TempDir::new().unwrap();
     let (_source, bare) = setup_remote_source(&xdg);
@@ -304,6 +307,7 @@ fn init_remote_clones_repo() {
 }
 
 #[test]
+#[cfg(feature = "git")]
 fn init_remote_with_default_format() {
     let xdg = TempDir::new().unwrap();
     let (_source, bare) = setup_remote_source(&xdg);
@@ -329,6 +333,7 @@ fn init_remote_with_default_format() {
 }
 
 #[test]
+#[cfg(feature = "git")]
 fn init_remote_rejects_default_project() {
     let xdg = TempDir::new().unwrap();
 
@@ -346,6 +351,7 @@ fn init_remote_rejects_default_project() {
 }
 
 #[test]
+#[cfg(feature = "git")]
 fn init_remote_nonempty_target_fails() {
     let xdg = TempDir::new().unwrap();
     let (_source, bare) = setup_remote_source(&xdg);
@@ -365,6 +371,7 @@ fn init_remote_nonempty_target_fails() {
 }
 
 #[test]
+#[cfg(feature = "git")]
 fn init_remote_invalid_rdm_repo() {
     let xdg = TempDir::new().unwrap();
     // Create a plain git repo (no rdm.toml)
@@ -410,6 +417,7 @@ fn init_remote_invalid_rdm_repo() {
 }
 
 #[test]
+#[cfg(feature = "git")]
 fn init_remote_sets_default_remote() {
     let xdg = TempDir::new().unwrap();
     let (_source, bare) = setup_remote_source(&xdg);
@@ -433,6 +441,7 @@ fn init_remote_sets_default_remote() {
 }
 
 #[test]
+#[cfg(all(feature = "git", feature = "ext-roadmaps"))]
 fn init_remote_repo_is_usable() {
     let xdg = TempDir::new().unwrap();
     let (_source, bare) = setup_remote_source(&xdg);

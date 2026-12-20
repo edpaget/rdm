@@ -420,6 +420,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "git")]
     fn resolve_remote_name_flag_wins() {
         let config = rdm_core::config::Config::default();
         let result = resolve_remote_name(Some("origin".to_string()), &config).unwrap();
@@ -427,6 +428,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "git")]
     fn resolve_remote_name_config_fallback() {
         let config = rdm_core::config::Config {
             remote: Some(rdm_core::config::RemoteConfig {

@@ -90,3 +90,260 @@ tempfile = { workspace = true }
 # Parsing the scbench wrapper's plan-repo `rdm.toml` (`tests/scbench_wrapper_gate`).
 toml = { workspace = true }
 gix = { version = "0.87", default-features = false, features = ["basic", "sha1"] }
+
+# Integration test binaries that drive a feature's commands. Cargo builds a
+# binary only when its required features are on, so every feature
+# combination CI checks also builds and runs its tests: a combination without
+# a binary's features skips it instead of failing to compile it, or failing
+# every test on an unrecognised subcommand. Cargo still auto-discovers every
+# binary not listed here; those run in every combination, with any
+# feature-bound test gated by `#[cfg(feature = ...)]` in the file.
+[[test]]
+name = "cli_agent_config"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews", "ext-agent-config"]
+[[test]]
+name = "cli_agent_config_interface"
+required-features = ["ext-agent-config"]
+[[test]]
+name = "cli_agent_workflow"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews"]
+[[test]]
+name = "cli_backlog"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search"]
+[[test]]
+name = "cli_bootstrap"
+required-features = ["git"]
+[[test]]
+name = "cli_commit"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_config"
+required-features = ["git", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_config_warnings"
+required-features = ["ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_cost"
+required-features = ["ext-runs"]
+[[test]]
+name = "cli_cost_report"
+required-features = ["ext-projects", "ext-runs", "ext-roadmaps"]
+[[test]]
+name = "cli_describe"
+required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews"]
+[[test]]
+name = "cli_ext"
+required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees"]
+[[test]]
+name = "cli_finalize_integrity"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_format"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps"]
+[[test]]
+name = "cli_gate"
+required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "cli_generated"
+required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees"]
+[[test]]
+name = "cli_history_render"
+required-features = ["git", "ext-tasks", "ext-roadmaps"]
+[[test]]
+name = "cli_hook"
+required-features = ["git"]
+[[test]]
+name = "cli_kind_files"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-links", "ext-roadmaps", "ext-reviews"]
+[[test]]
+name = "cli_link"
+required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "cli_link_interface"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-links", "ext-roadmaps"]
+[[test]]
+name = "cli_link_render"
+required-features = ["git", "ext-links", "ext-roadmaps"]
+[[test]]
+name = "cli_list"
+required-features = ["ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_listing_interface"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_loops"
+required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "cli_migrate_links"
+required-features = ["git", "ext-projects", "ext-links", "ext-roadmaps"]
+[[test]]
+name = "cli_migrate_render"
+required-features = ["ext-links"]
+[[test]]
+name = "cli_min_rdm_version"
+required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees"]
+[[test]]
+name = "cli_model"
+required-features = ["git", "ext-plans", "ext-models"]
+[[test]]
+name = "cli_model_config_interface"
+required-features = ["git", "ext-projects", "ext-plans", "ext-roadmaps", "ext-models"]
+[[test]]
+name = "cli_model_render"
+required-features = ["ext-projects", "ext-plans", "ext-agent-config", "ext-models"]
+[[test]]
+name = "cli_next"
+required-features = ["ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_op"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-roadmaps", "ext-agent-config"]
+[[test]]
+name = "cli_phase"
+required-features = ["ext-tasks", "ext-projects", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "cli_phase_interface"
+required-features = ["git", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_plan"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-plans", "ext-links", "ext-roadmaps", "ext-reviews"]
+[[test]]
+name = "cli_plan_interface"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps"]
+[[test]]
+name = "cli_plan_render"
+required-features = ["git", "ext-tasks", "ext-plans", "ext-roadmaps", "ext-reviews"]
+[[test]]
+name = "cli_plan_review"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps"]
+[[test]]
+name = "cli_project"
+required-features = ["ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_project_resolution"
+required-features = ["ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_reference_links"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps"]
+[[test]]
+name = "cli_remote"
+required-features = ["git"]
+[[test]]
+name = "cli_review"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-plans", "ext-links", "ext-roadmaps", "ext-reviews"]
+[[test]]
+name = "cli_review_change"
+required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-links", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "cli_review_interface"
+required-features = ["ext-tasks", "ext-projects", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "cli_review_render"
+required-features = ["git", "ext-roadmaps", "ext-reviews"]
+[[test]]
+name = "cli_roadmap"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_roadmap_interface"
+required-features = ["git", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_roadmap_render"
+required-features = ["ext-tasks", "ext-links", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "cli_run"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-models"]
+[[test]]
+name = "cli_run_interface"
+required-features = ["git", "ext-projects", "ext-runs", "ext-roadmaps"]
+[[test]]
+name = "cli_run_render"
+required-features = ["ext-projects", "ext-runs", "ext-roadmaps", "ext-models"]
+[[test]]
+name = "cli_search"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews"]
+[[test]]
+name = "cli_search_interface"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps"]
+[[test]]
+name = "cli_search_render"
+required-features = ["ext-projects", "ext-search"]
+[[test]]
+name = "cli_serve"
+required-features = ["server"]
+[[test]]
+name = "cli_session"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_status"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_tag"
+required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-roadmaps", "ext-reviews"]
+[[test]]
+name = "cli_task"
+required-features = ["ext-tasks", "ext-projects", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "cli_task_interface"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_task_render"
+required-features = ["ext-tasks", "ext-roadmaps", "ext-worktrees"]
+[[test]]
+name = "cli_tree"
+required-features = ["ext-tasks", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_unknown_frontmatter"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-plans", "ext-runs", "ext-roadmaps", "ext-reviews"]
+[[test]]
+name = "cli_verify"
+required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-worktrees"]
+[[test]]
+name = "cli_worktree"
+required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "cli_worktree_interface"
+required-features = ["ext-projects", "ext-runs", "ext-roadmaps", "ext-worktrees"]
+[[test]]
+name = "cli_worktree_render"
+required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "codex_distribution"
+required-features = ["ext-projects", "ext-roadmaps", "ext-agent-config", "ext-worktrees"]
+[[test]]
+name = "codex_estimate"
+required-features = ["git", "ext-projects", "ext-roadmaps", "ext-models"]
+[[test]]
+name = "codex_estimate_interruption"
+required-features = ["git", "ext-roadmaps"]
+[[test]]
+name = "codex_process"
+required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees"]
+[[test]]
+name = "codex_runtime"
+required-features = ["git", "ext-projects", "ext-plans", "ext-roadmaps", "ext-models"]
+[[test]]
+name = "concurrency"
+required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "distribution"
+required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees"]
+[[test]]
+name = "emacs_package"
+required-features = ["ext-tasks", "ext-projects", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "golden_json"
+required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees"]
+[[test]]
+name = "op_parity"
+required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees"]
+[[test]]
+name = "scbench_wrapper_gate"
+required-features = ["git", "ext-projects"]
+[[test]]
+name = "suite_hygiene"
+required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
+name = "workflow_passes"
+required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees"]
+[[test]]
+name = "workflow_review"
+required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-links", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees"]

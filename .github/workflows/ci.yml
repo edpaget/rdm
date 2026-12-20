@@ -63,6 +63,20 @@ jobs:
           cargo check -p rdm-cli --no-default-features --features git
           cargo check -p rdm-server --no-default-features
 
+      - name: Feature-matrix tests (optional features off)
+        # The same combinations, with their tests built and run. A test binary
+        # that drives a feature's commands declares `required-features` in
+        # rdm-cli/Cargo.toml, so a combination without them skips it; a
+        # feature-bound test inside a binary that runs everywhere is gated by
+        # `#[cfg(feature = ...)]`. The job-wide `-D warnings` applies, so dead
+        # test code in a non-default build fails here too.
+        run: |
+          mise exec node -- cargo nextest run -p rdm-cli --no-default-features
+          mise exec node -- cargo nextest run -p rdm-cli --no-default-features --features server
+          mise exec node -- cargo nextest run -p rdm-cli --no-default-features --features git
+          mise exec node -- cargo nextest run -p rdm-server --no-default-features
+          cargo test --doc -p rdm-server --no-default-features
+
       - name: Test
         # Rust owns Codex fixtures/assertions; Node only executes production JS.
         run: mise exec node -- cargo nextest run

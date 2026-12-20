@@ -25,6 +25,7 @@ fn init_at_xdg_data_dir() {
 }
 
 #[test]
+#[cfg(all(feature = "ext-projects", feature = "ext-roadmaps"))]
 fn commands_work_with_xdg_defaults() {
     let data_dir = TempDir::new().unwrap();
     // Init at XDG data dir
@@ -114,6 +115,7 @@ fn flag_overrides_global_config() {
 }
 
 #[test]
+#[cfg(feature = "ext-roadmaps")]
 fn helpful_error_when_no_repo() {
     let data_dir = TempDir::new().unwrap();
     // No repo initialized, trying to list should give helpful error
@@ -129,6 +131,7 @@ fn helpful_error_when_no_repo() {
 }
 
 #[test]
+#[cfg(all(feature = "ext-projects", feature = "ext-roadmaps"))]
 fn global_config_default_project_fallback() {
     let config_dir = TempDir::new().unwrap();
     let root_dir = TempDir::new().unwrap();
@@ -174,6 +177,7 @@ fn global_config_default_project_fallback() {
 }
 
 #[test]
+#[cfg(all(feature = "ext-projects", feature = "ext-roadmaps"))]
 fn repo_config_overrides_global_for_default_project() {
     let config_dir = TempDir::new().unwrap();
     let root_dir = TempDir::new().unwrap();

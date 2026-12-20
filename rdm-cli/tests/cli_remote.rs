@@ -623,6 +623,7 @@ fn pull_conflicting_shows_items() {
 }
 
 #[test]
+#[cfg(feature = "ext-tasks")]
 fn pull_conflicting_on_a_task_names_it_by_kind() {
     let dir = TempDir::new().unwrap();
     init_repo(&dir);
@@ -960,6 +961,7 @@ fn remote_pull_writes_no_index() {
 /// nothing in rdm writes this content any more — the caller is responsible
 /// for sweeping these untracked/modified paths into a commit (e.g. via
 /// `rdm commit --all`).
+#[cfg(feature = "ext-projects")]
 fn write_fake_index(dir: &std::path::Path, project: &str, roadmap: &str) {
     std::fs::write(
         dir.join("INDEX.md"),
@@ -980,6 +982,7 @@ fn write_fake_index(dir: &std::path::Path, project: &str, roadmap: &str) {
 /// Returns the local plan repo and the bare remote (kept alive by the caller).
 /// The caller runs the merge itself, directly via `git merge` rather than
 /// `rdm remote pull`, which no longer touches `INDEX.md` at all.
+#[cfg(feature = "ext-projects")]
 fn seed_legacy_index_conflict() -> (TempDir, TempDir) {
     let dir = TempDir::new().unwrap();
     init_repo(&dir);
@@ -1094,6 +1097,7 @@ fn seed_legacy_index_conflict() -> (TempDir, TempDir) {
 /// Runs `git merge --no-edit origin/main` with the test `rdm` binary on
 /// `PATH` (so a configured driver, if any, really resolves) and returns the
 /// exit status plus captured stderr.
+#[cfg(feature = "ext-projects")]
 fn merge_origin(dir: &TempDir) -> (std::process::ExitStatus, String) {
     let bin_dir = std::path::Path::new(env!("CARGO_BIN_EXE_rdm"))
         .parent()
@@ -1126,6 +1130,7 @@ fn merge_origin(dir: &TempDir) -> (std::process::ExitStatus, String) {
 /// file, and it is inert), while the stale `.git/config` section is not — see
 /// the control below.
 #[test]
+#[cfg(feature = "ext-projects")]
 fn a_legacy_repo_merges_index_md_via_gits_builtin_three_way() {
     let (dir, bare_dir) = seed_legacy_index_conflict();
     let index_file = dir.path().join("projects/demo/INDEX.md");

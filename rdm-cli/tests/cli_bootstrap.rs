@@ -150,6 +150,7 @@ fn bootstrap_is_idempotent() {
 }
 
 #[test]
+#[cfg(feature = "ext-projects")]
 fn bootstrap_fast_forwards_new_commits() {
     let (source, bare) = make_plan_repo_with_bare();
     let target_parent = TempDir::new().unwrap();
@@ -538,6 +539,7 @@ fn bootstrap_print_root_prints_only_path_to_stdout() {
 }
 
 #[test]
+#[cfg(feature = "ext-projects")]
 fn bootstrap_print_root_fast_forward_reports_only_path() {
     let (source, bare) = make_plan_repo_with_bare();
     let target_parent = TempDir::new().unwrap();
@@ -657,6 +659,7 @@ fn bootstrap_format_json_reports_initialized_for_empty_remote_with_init() {
 }
 
 #[test]
+#[cfg(feature = "ext-projects")]
 fn bootstrap_format_json_reports_fast_forwarded_with_commits_merged() {
     let (source, bare) = make_plan_repo_with_bare();
     let target_parent = TempDir::new().unwrap();
@@ -832,6 +835,7 @@ fn bootstrap_format_markdown_rejected() {
 }
 
 #[test]
+#[cfg(feature = "ext-projects")]
 fn bootstrap_ambient_global_default_format_table_does_not_reject_unflagged_run() {
     let (_source, bare) = make_plan_repo_with_bare();
     let xdg = TempDir::new().unwrap();

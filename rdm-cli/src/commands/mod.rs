@@ -242,7 +242,9 @@ mod resolve_body_tests {
     }
 }
 
-#[cfg(test)]
+// Each test names a document of a kind an extension declares, so a build
+// without that extension has none to run.
+#[cfg(all(test, any(feature = "ext-tasks", feature = "ext-runs")))]
 mod make_store_tests {
     use super::*;
     use rdm_core::kernel::error::Error;
@@ -251,6 +253,7 @@ mod make_store_tests {
     /// The store `make_store` opens (git-backed by default, `FsStore` under
     /// `--no-default-features`) names a stale task by kind and slug, not by
     /// its raw path — whichever arm this build compiled.
+    #[cfg(feature = "ext-tasks")]
     #[test]
     fn make_store_names_a_stale_task_by_kind_and_slug() {
         assert_eq!(stale_item("projects/demo/tasks/fix-bug.md"), "task/fix-bug");
