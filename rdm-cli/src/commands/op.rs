@@ -12,20 +12,19 @@ use serde_json::{Value, json};
 
 use crate::{OpCommand, OutputFormat};
 
-pub fn run(
-    command: OpCommand,
-    root: &Path,
-    global: &GlobalConfig,
-    format: OutputFormat,
-) -> Result<()> {
+pub fn run(command: OpCommand, repo: &crate::paths::OpenRepo, global: &GlobalConfig) -> Result<()> {
     let mut host = crate::extensions::host(global);
     match command {
-        OpCommand::List => list(&host, format),
+        OpCommand::List => list(&host, repo.format),
         OpCommand::Call {
             name,
             input,
             context,
-        } => call(&mut host, root, &name, &input, &context, format),
+        } => {
+            let context = call_context(&context)?;
+            let context = with_remotes(context, &repo.raw_config, &repo.config)?;
+            call(&mut host, &repo.root, &name, &input, &context, repo.format)
+        }
     }
 }
 
@@ -106,6 +105,40 @@ pub(crate) fn call_context(entries: &[String]) -> Result<CallContext> {
     Ok(context)
 }
 
+/// `context` with the two remotes the host's plan-repo operations read, as
+/// the plan repo's config names them, each only when it does and the
+/// context does not already set it: `repo.status-remote`, the repo
+/// `rdm.toml`'s own `remote.default` (`raw`), which `rdm status` reports
+/// sync against, so a global default never changes it; and
+/// `repo.default-remote`, the `remote.default` of the config with the
+/// global one filling in (`merged`), which `rdm remote fetch|push|pull`
+/// use when no remote is named.
+pub(crate) fn with_remotes(
+    mut context: CallContext,
+    raw: &rdm_core::config::Config,
+    merged: &rdm_core::config::Config,
+) -> Result<CallContext> {
+    let default = |config: &rdm_core::config::Config| {
+        config
+            .remote
+            .as_ref()
+            .and_then(|remote| remote.default.clone())
+    };
+    for (key, remote) in [
+        (rdm_host::repo_ops::STATUS_REMOTE, default(raw)),
+        (rdm_host::repo_ops::DEFAULT_REMOTE, default(merged)),
+    ] {
+        if let Some(remote) = remote
+            && context.get(key).is_none()
+        {
+            context = context
+                .with_entry(key, Value::String(remote))
+                .map_err(|err| anyhow!("{err}"))?;
+        }
+    }
+    Ok(context)
+}
+
 /// Calls operation `name` with the JSON `input` as one top-level call over
 /// the plan repo's store, and prints its output; a `post-write`
 /// subscriber's failure is printed as a warning on stderr.
@@ -118,14 +151,13 @@ fn call(
     root: &Path,
     name: &str,
     input: &str,
-    context: &[String],
+    context: &CallContext,
     format: OutputFormat,
 ) -> Result<()> {
-    let context = call_context(context)?;
     let input: Value = serde_json::from_str(input)
         .with_context(|| format!("--input is not valid JSON: {input}"))?;
     let mutates = host.operation(name).is_some_and(|(_, spec)| spec.mutates);
-    let outcome = invoke(host, root, name, input, &context)?;
+    let outcome = invoke(host, root, name, input, context)?;
     let document = if format == OutputFormat::Json {
         json_document(&outcome.output, &outcome.warnings)
     } else {

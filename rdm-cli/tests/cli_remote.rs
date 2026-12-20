@@ -607,7 +607,7 @@ fn pull_conflicting_shows_items() {
         .output()
         .unwrap();
 
-    // Pull should fail with conflict info
+    // Pull should fail, reporting the conflict on stdout
     rdm()
         .arg("--root")
         .arg(dir.path())
@@ -615,9 +615,9 @@ fn pull_conflicting_shows_items() {
         .arg("pull")
         .arg("origin")
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("conflict"))
-        .stderr(predicate::str::contains("shared.md"));
+        .code(1)
+        .stdout(predicate::str::contains("conflict"))
+        .stdout(predicate::str::contains("shared.md"));
 
     let _ = bare_dir;
 }
@@ -686,9 +686,9 @@ fn pull_conflicting_on_a_task_names_it_by_kind() {
         .arg("pull")
         .arg("origin")
         .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "conflict: projects/p/tasks/t.md — Task (project: p, task: t)",
+        .code(1)
+        .stdout(predicate::str::contains(
+            "conflict: projects/p/tasks/t.md — task/t",
         ));
 
     let _ = bare_dir;

@@ -1370,3 +1370,42 @@ fn set_min_rdm_version(root: &Path, version: &str) {
     contents.push_str(&format!("\nmin_rdm_version = \"{version}\"\n"));
     fs::write(path, contents).unwrap();
 }
+
+#[test]
+fn rdm_commit_delivers_post_commit_to_a_subscribed_executable() {
+    use rdm_host::{EventDetail, EventName, Subscription};
+
+    let fx = Fixture::new();
+    let exe = trust(
+        &fx,
+        "acme",
+        Scenario {
+            subscriptions: vec![Subscription {
+                event: EventName::PostCommit,
+                kinds: vec!["task".to_string()],
+                detail: EventDetail::Refs,
+            }],
+            ..Scenario::new("acme")
+        },
+    );
+    // Cache the manifest, so building the host starts nothing.
+    fx.run_ok(&["op", "list"]);
+    fx.run_ok(&[
+        "task",
+        "update",
+        "t",
+        "--title",
+        "T2",
+        "--no-edit",
+        "--project",
+        "p",
+    ]);
+    let before = starts(&exe);
+
+    fx.run_ok(&["commit", "-m", "land the task"]);
+    assert_eq!(
+        starts(&exe),
+        before + 1,
+        "`rdm commit` delivered post-commit to the subscriber"
+    );
+}

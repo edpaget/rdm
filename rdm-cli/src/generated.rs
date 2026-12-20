@@ -1022,6 +1022,12 @@ impl Invoked {
             .expect("parse returns only a matched generated command");
         crate::paths::warn_no_index(matches.get_flag("no_index"));
         let global = global.unwrap_or_else(crate::paths::load_global_config);
+        // A host operation runs on the full host, so `repo.commit`'s
+        // `post-commit` reaches the trusted executables that subscribe to
+        // it; an executable starts only for an event it subscribes to.
+        if op.extension == rdm_host::RepoExtension::NAME {
+            host = crate::extensions::host(&global);
+        }
         let invocation = crate::commands::generated::Invocation {
             raw: raw_values(&op.shape, verb_matches),
             adapter_flags: adapter_values(&op.shape, verb_matches),
@@ -1933,7 +1939,8 @@ mod tests {
         feature = "ext-runs",
         feature = "ext-models",
         feature = "ext-projects",
-        feature = "ext-worktrees"
+        feature = "ext-worktrees",
+        feature = "git"
     ))]
     fn arg_fact(arg: &Arg) -> String {
         let mut fact = arg
@@ -1941,6 +1948,9 @@ mod tests {
             .map(|long| format!("--{long}"))
             .or_else(|| arg.get_index().map(|index| format!("#{index}")))
             .unwrap_or_default();
+        if let Some(short) = arg.get_short() {
+            fact.push_str(&format!(" short -{short}"));
+        }
         if arg.is_required_set() {
             fact.push_str(" required");
         }
@@ -1990,7 +2000,8 @@ mod tests {
         feature = "ext-models",
         feature = "ext-projects",
         feature = "ext-worktrees",
-        feature = "ext-agent-config"
+        feature = "ext-agent-config",
+        feature = "git"
     ))]
     fn interface_of(verb: &Command) -> Vec<String> {
         let own = |arg: &&Arg| !arg.is_global_set() && arg.get_long() != Some("help");
@@ -2128,7 +2139,8 @@ mod tests {
         feature = "ext-runs",
         feature = "ext-models",
         feature = "ext-projects",
-        feature = "ext-worktrees"
+        feature = "ext-worktrees",
+        feature = "git"
     ))]
     fn assert_interface<V: AsRef<str>, F: AsRef<str>>(
         name: &str,
@@ -2157,7 +2169,8 @@ mod tests {
         feature = "ext-links",
         feature = "ext-search",
         feature = "ext-roadmaps",
-        feature = "ext-agent-config"
+        feature = "ext-agent-config",
+        feature = "git"
     ))]
     fn assert_top_level_interface<V: AsRef<str>, F: AsRef<str>>(
         root: &Command,
@@ -2200,7 +2213,8 @@ mod tests {
         feature = "ext-models",
         feature = "ext-projects",
         feature = "ext-worktrees",
-        feature = "ext-agent-config"
+        feature = "ext-agent-config",
+        feature = "git"
     ))]
     fn generated_root() -> Command {
         let (_, surface) = first_party();
@@ -2222,7 +2236,8 @@ mod tests {
         feature = "ext-models",
         feature = "ext-projects",
         feature = "ext-worktrees",
-        feature = "ext-agent-config"
+        feature = "ext-agent-config",
+        feature = "git"
     ))]
     type Probed = Result<Vec<(String, usize)>, clap::error::ErrorKind>;
 
@@ -2236,7 +2251,8 @@ mod tests {
         feature = "ext-models",
         feature = "ext-projects",
         feature = "ext-worktrees",
-        feature = "ext-agent-config"
+        feature = "ext-agent-config",
+        feature = "git"
     ))]
     fn probe(root: &Command, argvs: &[&[&str]]) -> Vec<Probed> {
         let mut built = root.clone();
@@ -3972,6 +3988,101 @@ mod tests {
                 Err(ArgumentConflict),
                 given(&[("#1", 1), ("--out", 1), ("--plugin", 1)]),
             ]
+        );
+    }
+
+    /// Each host plan-repo operation, with the command it is generated as.
+    #[cfg(feature = "git")]
+    const REPO_COMMANDS: &[(&str, &str)] = &[
+        ("status", "repo.status"),
+        ("commit", "repo.commit"),
+        ("discard", "repo.discard"),
+        ("conflicts", "repo.conflicts"),
+        ("resolve", "repo.resolve"),
+        ("session id", "session.id"),
+        ("session journal", "session.journal"),
+        ("session list", "session.list"),
+        ("session adopt", "session.adopt"),
+        ("session discard", "session.discard"),
+        ("session gc", "session.gc"),
+        ("remote add", "remote.add"),
+        ("remote remove", "remote.remove"),
+        ("remote list", "remote.list"),
+        ("remote fetch", "remote.fetch"),
+        ("remote push", "remote.push"),
+        ("remote pull", "remote.pull"),
+    ];
+
+    #[cfg(feature = "git")]
+    #[test]
+    fn every_repo_command_is_generated_by_the_host() {
+        let (_, surface) = first_party();
+        for (words, name) in REPO_COMMANDS {
+            assert!(
+                surface.commands().any(|(op, command)| command == *words
+                    && op.first_party
+                    && op.extension == rdm_host::RepoExtension::NAME
+                    && op.spec.name == *name),
+                "rdm {words}"
+            );
+        }
+    }
+
+    /// What `interface_of` cannot see of the repo, session and remote
+    /// commands: the short flag's spellings, a conflict, missing
+    /// positionals and bare groups.
+    #[cfg(feature = "git")]
+    const REPO_PROBES: &[&[&str]] = &[
+        &["commit", "-m", "x"],
+        &["commit", "-mx"],
+        &["commit", "--message", "x", "--all"],
+        &["commit", "--all", "--changeset", "x"],
+        &["status", "--fetch", "--all"],
+        &["discard", "--force", "--all"],
+        &["resolve"],
+        &["remote"],
+        &["remote", "add", "o"],
+        &["remote", "push", "--force"],
+        &["remote", "fetch", "o"],
+        &["session"],
+        &["session", "discard"],
+        &["session", "journal", "--id", "x"],
+        &["session", "adopt"],
+    ];
+
+    /// The verbs of `group` in the built `root`, each with its interface.
+    #[cfg(feature = "git")]
+    fn verbs_of(root: &Command, group: &str) -> Vec<(String, Vec<String>)> {
+        root.find_subcommand(group)
+            .unwrap()
+            .get_subcommands()
+            .filter(|verb| verb.get_name() != "help")
+            .map(|verb| (verb.get_name().to_string(), interface_of(verb)))
+            .collect()
+    }
+
+    #[cfg(feature = "git")]
+    #[test]
+    fn every_repo_command_keeps_its_interface() {
+        let mut derived = Cli::command();
+        derived.build();
+        let generated = generated_root();
+        let top: Vec<(&str, Vec<String>)> = ["status", "commit", "discard", "conflicts", "resolve"]
+            .into_iter()
+            .map(|verb| (verb, interface_of(derived.find_subcommand(verb).unwrap())))
+            .collect();
+        assert_top_level_interface(&generated, &top);
+        for group in ["session", "remote"] {
+            assert_interface(
+                group,
+                generated.find_subcommand(group).unwrap(),
+                &verbs_of(&derived, group),
+            );
+        }
+        let (_, surface) = first_party();
+        assert_eq!(
+            probe(&surface.augment(Cli::command()), REPO_PROBES),
+            probe(&Cli::command(), REPO_PROBES)
         );
     }
 }

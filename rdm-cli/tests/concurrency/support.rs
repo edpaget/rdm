@@ -242,12 +242,15 @@ pub struct SessionOut {
 }
 
 impl SessionOut {
-    /// Parses the JSON line of one `session id --format json` invocation.
+    /// Parses the JSON document of one `session id --format json`
+    /// invocation: everything from its first line that opens an object.
     pub fn parse(stdout: &str) -> Result<Self, Failure> {
-        let line = stdout
+        let start = stdout
             .lines()
             .find(|l| l.starts_with('{'))
-            .ok_or_else(|| Failure::Infra(format!("no JSON line in: {stdout}")))?;
+            .map(|l| l.as_ptr() as usize - stdout.as_ptr() as usize)
+            .ok_or_else(|| Failure::Infra(format!("no JSON document in: {stdout}")))?;
+        let line = &stdout[start..];
         let v: Value = serde_json::from_str(line).map_err(infra)?;
         Ok(Self {
             id: v["id"]

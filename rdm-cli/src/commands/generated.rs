@@ -12,7 +12,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use rdm_core::config::GlobalConfig;
 use rdm_host::adapter::{CommandShape, Conflicting, Generic, NO_EDIT_FLAG, ParamSource, Raw};
 use rdm_host::{
-    AdapterAction, Block, BodyInput, ExtensionHost, Ports, RenderFormat, Spell, View, Warning,
+    AdapterAction, Block, BodyInput, ExtensionHost, Ports, RenderFormat, RepoExtension, Spell,
+    View, Warning,
 };
 use rdm_kernel::store::{DirEntry, Revision};
 use rdm_kernel::{RelPath, Store, VersionedStore};
@@ -115,7 +116,11 @@ pub(crate) fn run(
     resolve_body(&op.shape, &mut raw, &adapter_flags)?;
     let input = checked_input(host, &op.shape, &raw)?;
 
-    let mut context = super::op::call_context(&[])?;
+    let mut context = super::op::with_remotes(
+        super::op::call_context(&[])?,
+        &repo.raw_config,
+        &repo.config,
+    )?;
     for flag in &op.shape.adapter_flags {
         if let AdapterAction::Context { key, .. } = &flag.action
             && let Some(Some(value)) = adapter_flags.get(&flag.flag)
@@ -186,7 +191,9 @@ pub(crate) fn run(
             spell,
         )?;
     }
-    if !op.spec.mutates && in_repo && store_opens {
+    // A host operation reports the plan repo's state itself.
+    let host_operation = op.extension == RepoExtension::NAME;
+    if !op.spec.mutates && in_repo && store_opens && !host_operation {
         super::maybe_print_uncommitted_hint(&super::make_store(&repo.root)?);
     }
     super::op::report(&outcome, staged);
@@ -433,10 +440,18 @@ fn print_output(
         } else {
             super::op::json_document(output, warnings)
         };
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&document).context("failed to serialize the output")?
-        );
+        // A host operation's bare document keeps the key order its command
+        // has always printed (`rdm commit`'s `commit` first).
+        let ordered = (op.extension == RepoExtension::NAME && document == *output)
+            .then(|| RepoExtension::document(&op.spec.name, output))
+            .flatten();
+        let text = match ordered {
+            Some(text) => text,
+            None => {
+                serde_json::to_string_pretty(&document).context("failed to serialize the output")?
+            }
+        };
+        println!("{text}");
         return Ok(());
     };
     super::op::print_warnings(warnings);

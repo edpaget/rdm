@@ -157,7 +157,16 @@ fn run() -> Result<()> {
             plan_repo, path, branch, init, token, command, print_root, cli.format,
         )?,
 
-        Command::Op { command } => commands::op::run(command, &root, &global_config, format)?,
+        Command::Op { command } => commands::op::run(
+            command,
+            &paths::OpenRepo {
+                root,
+                raw_config: raw_repo_config,
+                config: repo_config,
+                format,
+            },
+            &global_config,
+        )?,
 
         #[cfg(feature = "server")]
         Command::Serve {

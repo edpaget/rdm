@@ -534,7 +534,10 @@ call.
   `CallOutcome::reports`.
 - **Not `local`.** They act on the plan repo's own repository, the one the
   store is, not on the adapter's machine. Whether a remote caller may run
-  one is an adapter's policy, not the `local` hint.
+  one is an adapter's policy, not the `local` hint: rdm-server's is the
+  `POST /ops/<name>` allowlist (`docs/rest-api.md` § Plan-repo
+  operations), which refuses the `remote.*` operations for now — current
+  policy, pending task `remote-commands-over-http`.
 
 ## Deadlines and transport faults
 
@@ -661,13 +664,15 @@ only.
   an error, a crash, a missed deadline, even a `Refuse` — is reported and
   undoes nothing: `CallOutcome::reports` for `post-write`, the return value
   of `ExtensionHost::committed` for `post-commit`. `rdm op call` and
-  `rdm commit` print each as `warning: …` on stderr.
+  the generated commands, `rdm commit` among them, print each as
+  `warning: …` on stderr.
 - **`post-commit` fires after the git commit**, not after the flush: the
   host operation `repo.commit` delivers it once its commit lands, in all
-  three modes and only when a commit was made, wherever it is called
-  (`rdm op call`); an adapter that makes a commit itself calls
-  `ExtensionHost::committed(ports, &CommitInfo { id, paths })` — `rdm
-  commit` still does, until it runs `repo.commit`.
+  three modes and only when a commit was made, wherever it is called:
+  `rdm commit`, `rdm op call repo.commit`, `POST /ops/repo.commit`. `rdm
+  commit` runs on the full host, so a trusted executable that subscribes
+  receives it. An adapter that makes a commit itself calls
+  `ExtensionHost::committed(ports, &CommitInfo { id, paths })`.
 
 ### How a subscriber fails
 
@@ -718,11 +723,15 @@ without status `reviewed`, or has no actor, then reach the gate through the
 decision.
 
 The host operations ([Host operations](#host-operations)) read two entries
-naming remotes, both strings the adapter sets from its configuration
-(through `rdm op call`, as `--context` entries): `repo.status-remote`, the
-remote `repo.status` reports sync against, and `repo.default-remote`, the
-one `remote.fetch`, `remote.push` and `remote.pull` use when their input
-names none. Without the entry,
+naming remotes, both strings the adapter sets from its configuration:
+`repo.status-remote`, the remote `repo.status` reports sync against, and
+`repo.default-remote`, the one `remote.fetch`, `remote.push` and
+`remote.pull` use when their input names none. The CLI sets both in every
+call context it builds, its generated commands' and `rdm op call`'s (where
+a `--context` entry overrides it): `repo.status-remote` from the plan
+repo's own `rdm.toml` `remote.default` only, so a global default never
+changes what `rdm status` reports or fetches, and `repo.default-remote`
+from that, else the global config's `remote.default`. Without the entry,
 `repo.status` reports no sync and fetches nothing, and a remote operation
 given no name is refused (`repo.no-remote`, class `invalid-input`).
 
@@ -925,8 +934,11 @@ rows, run on two copies of one seeded repo).
   migrate links`, `rdm search`, `rdm tag list`, `rdm backlog report`,
   `rdm list`, `rdm next`, `rdm tree`, `rdm promote`, `rdm describe`,
   `rdm run …`, `rdm cost`, `rdm cost report`, `rdm model …`, `rdm
-  project …`, `rdm config …`, `rdm worktree …` and `rdm verify …` are
-  generated from their operations (see
+  project …`, `rdm config …`, `rdm worktree …`, `rdm verify …`, `rdm
+  status`, `rdm commit`, `rdm discard`, `rdm conflicts`, `rdm resolve`,
+  `rdm session …` and `rdm remote …` are generated from their operations
+  (the last seven from the host's own [host
+  operations](#host-operations)) (see
   [The generated CLI](#the-generated-cli)): their adapter hints state the
   command's interface, and their views its text and markdown output, so for
   those commands the operation is the command. The roadmap group's other
@@ -981,14 +993,17 @@ rows, run on two copies of one seeded repo).
   `cost.report`). `rdm backlinks` is `link.backlinks`, `rdm search` `search.query`, `rdm
   list` `roadmap.overview`, `rdm next` `phase.next`, `rdm tree`
   `tree.show`, `rdm promote` `roadmap.promote`, `rdm agent-config`
-  `agent-config.emit` and `rdm describe`
-  `describe.show`, each generated at that path by its command hint.
+  `agent-config.emit`, `rdm describe`
+  `describe.show`, and `rdm status`, `rdm commit`, `rdm discard`, `rdm
+  conflicts` and `rdm resolve` the host's `repo.status`, `repo.commit`,
+  `repo.discard`, `repo.conflicts` and `repo.resolve`, each generated at
+  that path by its command hint.
   `search.query` hints no project, since `rdm search --project` is a
   filter no default fills in; `roadmap.overview` does not require one,
   so `rdm list --all` runs with none resolvable; `describe.show` hints no
   project and runs without a plan repo.
 
-### In scope (81)
+### In scope (98)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -1073,6 +1088,23 @@ rows, run on two copies of one seeded repo).
 | worktree prune | local: removes done items' checkouts | `worktree.prune` | worktrees |
 | describe | JSON read | `describe.show` | projects |
 | agent-config | local: writes the guide, skills, plugin tree or agents into a consumer's repo; needs no plan repo | `agent-config.emit` | agent-config |
+| status | JSON read (bare) | `repo.status` | rdm-host |
+| commit | git commit (bare JSON) | `repo.commit` | rdm-host |
+| discard | git discard (bare JSON) | `repo.discard` | rdm-host |
+| conflicts | read | `repo.conflicts` | rdm-host |
+| resolve | git merge | `repo.resolve` | rdm-host |
+| session id | JSON read (bare) | `session.id` | rdm-host |
+| session journal | JSON read (bare) | `session.journal` | rdm-host |
+| session list | read | `session.list` | rdm-host |
+| session adopt | session state | `session.adopt` | rdm-host |
+| session discard | session state | `session.discard` | rdm-host |
+| session gc | session state | `session.gc` | rdm-host |
+| remote add | git remote | `remote.add` | rdm-host |
+| remote remove | git remote | `remote.remove` | rdm-host |
+| remote list | read | `remote.list` | rdm-host |
+| remote fetch | git remote | `remote.fetch` | rdm-host |
+| remote push | git remote | `remote.push` | rdm-host |
+| remote pull | git merge | `remote.pull` | rdm-host |
 
 Two operations of the `models` extension have no command: other
 extensions and adapters call them. `model.agents` lists the model-specific
@@ -1141,16 +1173,12 @@ does; a plan that does not exist is `plans.plan-not-found` (class
 review; a `comment` one never calls it, and with no extension offering
 it the review lands alone.
 
-### Excluded (25)
+### Excluded (8)
 
 The common reason: these commands act on the machinery an operation runs inside — the plan repo's git state, the session the adapter owns, the process itself — or happen before any store exists. Code-repo checkouts, child processes and files outside the plan repo are no longer reasons on their own: a local operation acts on the adapter's machine (see [Workspace ports](#workspace-ports)).
 
 | Command(s) | Reason |
 |---|---|
-| status, commit, discard | Changeset and session machinery. A commit batches many operations' changesets and happens outside `ExtensionHost::call` (phase 2 decision 2). A call *is* one flush, so commit or discard as an operation would nest that machinery inside itself; `status` is its view. |
-| session id, journal, list, adopt, discard, gc | The session identity an operation runs inside is the adapter's. An operation must not observe or re-point its own changeset. |
-| conflicts, resolve | Git merge state of the plan repo, not documents. |
-| remote add, remove, list, fetch, push, pull | Git remotes and the network. |
 | hook uninstall | Git hook files. |
 | init, bootstrap, bootstrap doctor | Provisioning before a store exists (principles §1(a)). |
 | serve | Process lifecycle. |
@@ -1405,10 +1433,17 @@ config …` command, and the worktrees extension's five `worktree.*` local
 operations every `rdm worktree …` command, as its `verify.run` with the
 projects extension's `verify.resolve` make `rdm verify run` and `rdm verify
 resolve`, and the agent-config extension's `agent-config.emit` makes
-the top-level `rdm agent-config`; a
+the top-level `rdm agent-config`, and the host's own 17 `repo.*`,
+`session.*` and `remote.*` operations make the top-level `rdm status`,
+`rdm commit`, `rdm discard`, `rdm conflicts` and `rdm resolve` and every
+`rdm session …` and `rdm remote …` command (`rdm commit -m` by a flag's
+`short` hint); a
 built-in's
 generated command runs on the built-in host
-alone, so no executable extension is started for it. A built-in group that
+alone, so no executable extension is started for it — but for a host
+operation, which runs on the full host so that `repo.commit`'s
+`post-commit` reaches a trusted executable that subscribes to it (an
+executable starts only for an event it subscribes to). A built-in group that
 is generated takes the place of the derived one, and an executable's
 operation in that group is skipped (`first-party group`). A built-in
 operation without a `command` hint (the kernel's `doc.*`, the four op-only

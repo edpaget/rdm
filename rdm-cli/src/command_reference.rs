@@ -51,9 +51,8 @@ mod tests {
 
     /// The built-in operations with no command: the kernel's queries, the
     /// models, gates, reviews, worktrees, roadmaps and tasks extensions'
-    /// operations other extensions call through the host, and the host's
-    /// own plan-repo operations, which the derived commands still serve.
-    const OPERATION_ONLY: [&str; 36] = [
+    /// operations other extensions call through the host.
+    const OPERATION_ONLY: [&str; 19] = [
         "doc.list",
         "doc.get",
         "edge.list",
@@ -73,28 +72,11 @@ mod tests {
         "task.records",
         "task.stamp-review",
         "task.fold-into",
-        "repo.status",
-        "repo.commit",
-        "repo.discard",
-        "repo.conflicts",
-        "repo.resolve",
-        "session.id",
-        "session.journal",
-        "session.list",
-        "session.adopt",
-        "session.discard",
-        "session.gc",
-        "remote.add",
-        "remote.remove",
-        "remote.list",
-        "remote.fetch",
-        "remote.push",
-        "remote.pull",
     ];
 
     /// The top-level verbs as `docs/extension-host.md` § "First-party
     /// operations" lists them, as `(command, operation)`.
-    const DOCUMENTED_TOP_LEVEL: [(&str, &str); 9] = [
+    const DOCUMENTED_TOP_LEVEL: [(&str, &str); 14] = [
         ("list", "roadmap.overview"),
         ("next", "phase.next"),
         ("tree", "tree.show"),
@@ -104,6 +86,11 @@ mod tests {
         ("promote", "roadmap.promote"),
         ("cost", "cost.session"),
         ("agent-config", "agent-config.emit"),
+        ("status", "repo.status"),
+        ("commit", "repo.commit"),
+        ("discard", "repo.discard"),
+        ("conflicts", "repo.conflicts"),
+        ("resolve", "repo.resolve"),
     ];
 
     /// The command documented to run built-in operation `name`: its

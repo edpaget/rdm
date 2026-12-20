@@ -43,7 +43,7 @@ use crate::context::CallContext;
 use crate::event::CommitInfo;
 use crate::extension::{ErrorClass, Extension, ExtensionError, ViewRequest, Warning};
 use crate::host_api::Host;
-use crate::manifest::{AdapterHints, FlagHint, Manifest, OperationSpec};
+use crate::manifest::{AdapterHints, CommandHint, FlagHint, Manifest, OperationSpec};
 use crate::view::View;
 
 /// The call-context entry naming the remote `repo.status` reports sync
@@ -66,6 +66,58 @@ impl RepoExtension {
     #[must_use]
     pub fn new() -> RepoExtension {
         RepoExtension
+    }
+
+    /// `output`, the output of this extension's operation `op`, as
+    /// pretty-printed JSON with each object's keys in the operation's own
+    /// field order — the order the `rdm status`, `rdm commit` and `rdm
+    /// discard` documents have always had — rather than the sorted order a
+    /// [`Value`] prints in. `None` when `op` is not one of its operations
+    /// or `output` is not its output.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::RepoExtension;
+    /// use serde_json::json;
+    ///
+    /// let output = json!({
+    ///     "advisory": null,
+    ///     "changes": { "others": [], "unattributed": [], "user": [] },
+    ///     "changeset": "s1",
+    ///     "commit": null,
+    ///     "skipped": []
+    /// });
+    /// let text = RepoExtension::document("repo.commit", &output).unwrap();
+    /// assert!(text.starts_with("{\n  \"commit\": null,\n  \"changeset\": \"s1\""));
+    /// assert_eq!(RepoExtension::document("task.list", &output), None);
+    /// ```
+    #[must_use]
+    pub fn document(op: &str, output: &Value) -> Option<String> {
+        fn pretty<T: DeserializeOwned + Serialize>(output: &Value) -> Option<String> {
+            let typed: T = serde_json::from_value(output.clone()).ok()?;
+            serde_json::to_string_pretty(&typed).ok()
+        }
+        match op {
+            "repo.status" => pretty::<StatusOut>(output),
+            "repo.commit" => pretty::<CommitOut>(output),
+            "repo.discard" => pretty::<DiscardOut>(output),
+            "repo.conflicts" => pretty::<ConflictsOut>(output),
+            "repo.resolve" => pretty::<ResolveOut>(output),
+            "session.id" => pretty::<SessionIdOut>(output),
+            "session.journal" => pretty::<JournalOut>(output),
+            "session.list" => pretty::<Vec<ChangesetOut>>(output),
+            "session.discard" => pretty::<SessionDiscardOut>(output),
+            "session.gc" => pretty::<GcOut>(output),
+            "remote.add" => pretty::<RemoteOut>(output),
+            "remote.list" => pretty::<Vec<RemoteOut>>(output),
+            "remote.push" => pretty::<PushOut>(output),
+            "remote.pull" => pretty::<PullOut>(output),
+            "session.adopt" | "remote.remove" | "remote.fetch" => {
+                serde_json::to_string_pretty(output).ok()
+            }
+            _ => None,
+        }
     }
 }
 
@@ -328,6 +380,9 @@ fn remote_name() -> Value {
     })
 }
 
+/// The help line of `rdm session`.
+const SESSION_ABOUT: &str = "Inspect this session's changeset identity and journal.";
+
 fn operations() -> Vec<OperationSpec> {
     let none = || input(&[], json!({}));
     vec![
@@ -365,7 +420,11 @@ fn operations() -> Vec<OperationSpec> {
                     }
                 }
             })),
-            AdapterHints::default(),
+            AdapterHints::default().command(
+                CommandHint::default()
+                    .path(&["status"])
+                    .warnings_on_stderr(),
+            ),
         ),
         op(
             "repo.commit",
@@ -397,7 +456,16 @@ fn operations() -> Vec<OperationSpec> {
             AdapterHints::default()
                 .flag("message", FlagHint::default().short('m'))
                 .flag("changeset", FlagHint::default().value_name("ID"))
-                .conflict("all", "changeset"),
+                .conflict("all", "changeset")
+                .command(
+                    CommandHint::default()
+                        .path(&["commit"])
+                        .about(
+                            "By default the commit contains only the paths this session wrote. \
+                             Another session's uncommitted work is never swept in.",
+                        )
+                        .warnings_on_stderr(),
+                ),
         ),
         op(
             "repo.discard",
@@ -421,7 +489,15 @@ fn operations() -> Vec<OperationSpec> {
                 "skipped": strings(),
                 "changes": changes_schema()
             })),
-            AdapterHints::default(),
+            AdapterHints::default().command(
+                CommandHint::default()
+                    .path(&["discard"])
+                    .about(
+                        "Other sessions' uncommitted work — and their rows in the shared \
+                         indexes — survive.",
+                    )
+                    .warnings_on_stderr(),
+            ),
         ),
         op(
             "repo.conflicts",
@@ -431,7 +507,7 @@ fn operations() -> Vec<OperationSpec> {
                 "merge": { "type": "boolean" },
                 "unmerged": conflicted_schema()
             })),
-            AdapterHints::default(),
+            AdapterHints::default().command(CommandHint::default().path(&["conflicts"])),
         ),
         op(
             "repo.resolve",
@@ -451,7 +527,9 @@ fn operations() -> Vec<OperationSpec> {
                 "remaining": { "type": "integer", "minimum": 0 },
                 "merge_completed": { "type": "boolean" }
             })),
-            AdapterHints::default().positional(&["file"]),
+            AdapterHints::default()
+                .positional(&["file"])
+                .command(CommandHint::default().path(&["resolve"])),
         ),
         op(
             "session.id",
@@ -463,7 +541,11 @@ fn operations() -> Vec<OperationSpec> {
                 "resolve_micros": { "type": "integer", "minimum": 0 },
                 "lease_bootstrapped": { "type": "boolean" }
             })),
-            AdapterHints::default(),
+            AdapterHints::default().command(
+                CommandHint::default()
+                    .group_about(SESSION_ABOUT)
+                    .warnings_on_stderr(),
+            ),
         ),
         op(
             "session.journal",
@@ -492,7 +574,7 @@ fn operations() -> Vec<OperationSpec> {
                     }
                 }
             })),
-            AdapterHints::default(),
+            AdapterHints::default().command(CommandHint::default().warnings_on_stderr()),
         ),
         op(
             "session.list",
@@ -506,7 +588,7 @@ fn operations() -> Vec<OperationSpec> {
                     "liveness": { "enum": ["current", "live", "unleased", "orphaned"] }
                 }))
             }),
-            AdapterHints::default(),
+            AdapterHints::default().command(CommandHint::default()),
         ),
         op(
             "session.adopt",
@@ -516,7 +598,9 @@ fn operations() -> Vec<OperationSpec> {
                 json!({ "id": { "type": "string", "description": "Changeset id to adopt." } }),
             ),
             output(json!({ "id": { "type": "string" } })),
-            AdapterHints::default().positional(&["id"]),
+            AdapterHints::default()
+                .positional(&["id"])
+                .command(CommandHint::default()),
         ),
         op(
             "session.discard",
@@ -535,7 +619,9 @@ fn operations() -> Vec<OperationSpec> {
                 "id": { "type": "string" },
                 "discarded": { "type": "boolean" }
             })),
-            AdapterHints::default().positional(&["id"]),
+            AdapterHints::default()
+                .positional(&["id"])
+                .command(CommandHint::default()),
         ),
         op(
             "session.gc",
@@ -545,7 +631,7 @@ fn operations() -> Vec<OperationSpec> {
                 "leases": { "type": "integer", "minimum": 0 },
                 "journals": { "type": "integer", "minimum": 0 }
             })),
-            AdapterHints::default(),
+            AdapterHints::default().command(CommandHint::default()),
         ),
         op(
             "remote.add",
@@ -562,7 +648,9 @@ fn operations() -> Vec<OperationSpec> {
                 }),
             ),
             output(json!({ "name": { "type": "string" }, "url": { "type": "string" } })),
-            AdapterHints::default().positional(&["name", "url"]),
+            AdapterHints::default()
+                .positional(&["name", "url"])
+                .command(CommandHint::default().group_about("Manage git remotes.")),
         ),
         op(
             "remote.remove",
@@ -578,7 +666,9 @@ fn operations() -> Vec<OperationSpec> {
                 }),
             ),
             output(json!({ "name": { "type": "string" } })),
-            AdapterHints::default().positional(&["name"]),
+            AdapterHints::default()
+                .positional(&["name"])
+                .command(CommandHint::default()),
         ),
         op(
             "remote.list",
@@ -588,14 +678,16 @@ fn operations() -> Vec<OperationSpec> {
                 "type": "array",
                 "items": output(json!({ "name": { "type": "string" }, "url": { "type": "string" } }))
             }),
-            AdapterHints::default(),
+            AdapterHints::default().command(CommandHint::default()),
         ),
         op(
             "remote.fetch",
             "Fetch from a remote",
             input(&[], json!({ "name": remote_name() })),
             output(json!({ "remote": { "type": "string" } })),
-            AdapterHints::default().positional(&["name"]),
+            AdapterHints::default()
+                .positional(&["name"])
+                .command(CommandHint::default()),
         ),
         op(
             "remote.push",
@@ -615,7 +707,9 @@ fn operations() -> Vec<OperationSpec> {
                 "branch": { "type": "string" },
                 "commits_pushed": { "type": "integer", "minimum": 0 }
             })),
-            AdapterHints::default().positional(&["name"]),
+            AdapterHints::default()
+                .positional(&["name"])
+                .command(CommandHint::default()),
         ),
         op(
             "remote.pull",
@@ -629,7 +723,9 @@ fn operations() -> Vec<OperationSpec> {
                 "conflict": { "type": "boolean" },
                 "conflicted": conflicted_schema()
             })),
-            AdapterHints::default().positional(&["name"]),
+            AdapterHints::default()
+                .positional(&["name"])
+                .command(CommandHint::default().fails_when("conflict")),
         ),
     ]
 }

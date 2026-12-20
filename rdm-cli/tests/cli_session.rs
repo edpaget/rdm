@@ -67,7 +67,7 @@ fn journal_paths(dir: &TempDir, session: &str) -> BTreeSet<String> {
             .env("RDM_SESSION", session)
             .args(["session", "journal", "--format", "json"]),
     );
-    let value: serde_json::Value = serde_json::from_str(raw.lines().next_back().unwrap()).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     value["paths"]
         .as_array()
         .unwrap()
@@ -88,7 +88,7 @@ fn explicit_session_env_wins_and_is_reported_as_rung_one() {
             .env("CLAUDE_CODE_SESSION_ID", "abc123")
             .args(["session", "id", "--format", "json"]),
     );
-    let value: serde_json::Value = serde_json::from_str(raw.lines().next_back().unwrap()).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["id"], "explicit-1");
     assert_eq!(value["rung"], 1);
     assert!(value["resolve_micros"].is_number());
@@ -118,7 +118,7 @@ fn session_id_json_reports_whether_this_call_bootstrapped_its_lease() {
             .env("RDM_SESSION", "explicit-1")
             .args(["session", "id", "--format", "json"]),
     );
-    let value: serde_json::Value = serde_json::from_str(raw.lines().next_back().unwrap()).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["lease_bootstrapped"], false);
 
     // Rung 3: a harness variable is derived, never lease-backed.
@@ -127,7 +127,7 @@ fn session_id_json_reports_whether_this_call_bootstrapped_its_lease() {
             .env("CLAUDE_CODE_SESSION_ID", "abc123")
             .args(["session", "id", "--format", "json"]),
     );
-    let value: serde_json::Value = serde_json::from_str(raw.lines().next_back().unwrap()).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     assert_eq!(value["rung"], 3);
     assert_eq!(value["lease_bootstrapped"], false);
 
@@ -191,7 +191,7 @@ fn a_blank_explicit_session_falls_through_instead_of_erroring() {
             .env("RDM_SESSION", "   ")
             .args(["session", "id", "--format", "json"]),
     );
-    let value: serde_json::Value = serde_json::from_str(raw.lines().next_back().unwrap()).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let rung = value["rung"].as_u64().unwrap();
     assert!((2..=4).contains(&rung), "expected a lower rung, got {rung}");
     assert!(!value["id"].as_str().unwrap().is_empty());
@@ -349,7 +349,7 @@ fn list_flags_orphans_and_adopt_repoints_the_caller() {
             .env("RDM_SESSION", "someone-else")
             .args(["session", "list", "--format", "json"]),
     );
-    let listed: serde_json::Value = serde_json::from_str(raw.lines().next_back().unwrap()).unwrap();
+    let listed: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let orphan = listed
         .as_array()
         .unwrap()
@@ -595,7 +595,7 @@ fn two_harness_sessions_view_each_other_unleased_not_orphaned() {
             .env("CLAUDE_CODE_SESSION_ID", "harness-session-b")
             .args(["session", "list", "--format", "json"]),
     );
-    let listed: serde_json::Value = serde_json::from_str(raw.lines().next_back().unwrap()).unwrap();
+    let listed: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let a_changeset = listed
         .as_array()
         .unwrap()
@@ -622,8 +622,7 @@ fn two_harness_sessions_view_each_other_unleased_not_orphaned() {
             .env("CLAUDE_CODE_SESSION_ID", "harness-session-a")
             .args(["session", "list", "--format", "json"]),
     );
-    let a_listed: serde_json::Value =
-        serde_json::from_str(a_own.lines().next_back().unwrap()).unwrap();
+    let a_listed: serde_json::Value = serde_json::from_str(&a_own).unwrap();
     let a_self = a_listed
         .as_array()
         .unwrap()
@@ -707,8 +706,7 @@ fn caller_own_changeset_remains_unflagged() {
             .env("RDM_SESSION", "caller-own")
             .args(["session", "list", "--format", "json"]),
     );
-    let listed: serde_json::Value =
-        serde_json::from_str(json_out.lines().next_back().unwrap()).unwrap();
+    let listed: serde_json::Value = serde_json::from_str(&json_out).unwrap();
     let own = listed
         .as_array()
         .unwrap()
@@ -874,7 +872,7 @@ fn session_list_renders_orphaned_label_for_dead_leases() {
             .env("RDM_SESSION", "some-other-session")
             .args(["session", "list", "--format", "json"]),
     );
-    let listed: serde_json::Value = serde_json::from_str(raw.lines().next_back().unwrap()).unwrap();
+    let listed: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let orphan = listed
         .as_array()
         .unwrap()
