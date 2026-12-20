@@ -2704,11 +2704,9 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
 }
 
 #[test]
-fn describe_path_and_classify_path_for_every_path_rdm_writes() {
+fn the_registry_labels_every_path_rdm_writes() {
     use chrono::{TimeZone, Utc};
-    use rdm_core::conflict::{ConflictItem, ConflictItemKind, classify_path};
     use rdm_core::ops::project;
-    use rdm_core::paths::describe_path;
     use rdm_core::store::{DirEntryKind, RelPath};
     use rdm_ext_roadmaps::ops::{phase, roadmap};
 
@@ -2767,71 +2765,38 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
     rdm_ext_reviews::io::write_review(&mut store, "p", &review_id, &review).unwrap();
     roadmap::archive_roadmap(kinds(), &mut store, "p", "old", true).unwrap();
 
-    let item = |path: &str, kind: ConflictItemKind, roadmap: Option<&str>, slug: Option<&str>| {
-        ConflictItem {
-            path: path.to_string(),
-            project: (kind != ConflictItemKind::Other).then(|| "p".to_string()),
-            kind,
-            roadmap: roadmap.map(str::to_string),
-            slug: slug.map(str::to_string),
-        }
-    };
-    let other = |path: &str| item(path, ConflictItemKind::Other, None, None);
-    let expected: Vec<(String, String, ConflictItem)> = vec![
+    let expected: Vec<(String, String)> = vec![
         (
             "projects/p/project.md".to_string(),
             "projects/p/project.md".to_string(),
-            other("projects/p/project.md"),
         ),
         (
             "projects/p/roadmaps/live/roadmap.md".to_string(),
             "roadmap/live".to_string(),
-            item(
-                "projects/p/roadmaps/live/roadmap.md",
-                ConflictItemKind::Roadmap,
-                Some("live"),
-                Some("live"),
-            ),
         ),
         (
             "projects/p/roadmaps/live/first.md".to_string(),
             "phase/live/first".to_string(),
-            item(
-                "projects/p/roadmaps/live/first.md",
-                ConflictItemKind::Phase,
-                Some("live"),
-                Some("first"),
-            ),
         ),
         (
             "projects/p/archive/roadmaps/old/roadmap.md".to_string(),
             "roadmap/old".to_string(),
-            other("projects/p/archive/roadmaps/old/roadmap.md"),
         ),
         (
             "projects/p/archive/roadmaps/old/first.md".to_string(),
             "phase/old/first".to_string(),
-            other("projects/p/archive/roadmaps/old/first.md"),
         ),
         (
             "projects/p/tasks/fix-it.md".to_string(),
             "task/fix-it".to_string(),
-            item(
-                "projects/p/tasks/fix-it.md",
-                ConflictItemKind::Task,
-                None,
-                Some("fix-it"),
-            ),
         ),
         (
             "projects/p/plans/fix-it-plan.md".to_string(),
             "plan/fix-it-plan".to_string(),
-            other("projects/p/plans/fix-it-plan.md"),
         ),
         (
             format!("projects/p/reviews/{review_id}.md"),
             format!("review/{review_id}"),
-            other(&format!("projects/p/reviews/{review_id}.md")),
         ),
     ];
 
@@ -2852,9 +2817,8 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
     expected_paths.sort();
     assert_eq!(written, expected_paths);
 
-    for (path, label, conflict) in expected {
-        assert_eq!(describe_path(kinds(), &path), label, "{path}");
-        assert_eq!(classify_path(kinds(), &path), conflict, "{path}");
+    for (path, label) in expected {
+        assert_eq!(kinds().label_path(&path), label, "{path}");
     }
 }
 

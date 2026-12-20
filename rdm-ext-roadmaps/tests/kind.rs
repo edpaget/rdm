@@ -102,21 +102,18 @@ fn the_path_builders_spell_where_each_kind_lives() {
 }
 
 #[test]
-fn describe_path_spells_roadmaps_and_phases_as_review_targets_label_them() {
+fn label_path_spells_roadmaps_and_phases_as_review_targets_label_them() {
     // The spellings must match `ReviewTarget::label` exactly, or the CLI
     // ends up with two vocabularies for the same items.
     assert_eq!(
-        rdm_core::paths::describe_path(kinds(), roadmap_path("rdm", "auth").as_str()),
+        kinds().label_path(roadmap_path("rdm", "auth").as_str()),
         ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: "auth".to_string()
         })
         .label()
     );
     assert_eq!(
-        rdm_core::paths::describe_path(
-            kinds(),
-            phase_path("rdm", "auth", "phase-1-design").as_str()
-        ),
+        kinds().label_path(phase_path("rdm", "auth", "phase-1-design").as_str()),
         ReviewTarget::Item(ItemRef::Phase {
             roadmap: "auth".to_string(),
             stem: "phase-1-design".to_string()
@@ -124,10 +121,7 @@ fn describe_path_spells_roadmaps_and_phases_as_review_targets_label_them() {
         .label()
     );
     assert_eq!(
-        rdm_core::paths::describe_path(
-            kinds(),
-            archived_phase_path("rdm", "auth", "phase-1-design").as_str()
-        ),
+        kinds().label_path(archived_phase_path("rdm", "auth", "phase-1-design").as_str()),
         "phase/auth/phase-1-design"
     );
 }
