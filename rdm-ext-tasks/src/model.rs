@@ -7,8 +7,8 @@ use std::str::FromStr;
 
 use chrono::NaiveDate;
 use rdm_core::document::DeclaredKeys;
-use rdm_core::kind::{Lifecycle, StatusValue};
 use rdm_core::model::{GateOverride, ParseError, Priority, StatusNote};
+use rdm_kernel::kind::{Lifecycle, StatusValue};
 use serde::{Deserialize, Serialize};
 
 /// The task kind's status values, each on the shared [`Lifecycle`]: the
@@ -195,14 +195,14 @@ pub struct Task {
 
 impl DeclaredKeys for Task {
     fn declared_keys() -> &'static [&'static str] {
-        rdm_core::kernel::frontmatter::struct_fields::<Self>()
+        rdm_kernel::frontmatter::struct_fields::<Self>()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::kernel::frontmatter::{from_frontmatter as from_str, to_string};
+    use rdm_kernel::frontmatter::{from_frontmatter as from_str, to_string};
 
     #[test]
     fn task_status_is_terminal() {

@@ -3,23 +3,24 @@
 //! answers is what the tasks extension itself writes and answers, byte for
 //! byte, on a canonical task file.
 
-use rdm_core::document::{Document, UnknownKeys};
+use rdm_core::document::Document;
 use rdm_core::model::{GateOverride, Priority};
-use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_tasks::TasksExtension;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::items::{Calls, TopLevel};
 use rdm_extkit::test_support::StoreItems;
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "demo";
 const SLUG: &str = "fix";
 
 /// The registry of the kinds core and the tasks extension declare.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| host().into_kinds());
     &KINDS
 }

@@ -4,9 +4,9 @@
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::io::{parse_stored, parse_stored_at};
-use rdm_core::store::{Store, VersionedStore};
 use rdm_core::vocabulary::ACTIVE;
 use rdm_core::vocabulary::TASK;
+use rdm_kernel::store::{Store, VersionedStore};
 
 use crate::model::Task;
 use crate::{Error, Result};
@@ -105,7 +105,7 @@ pub fn write_task(
 mod tests {
     use super::*;
     use crate::model::TaskStatus;
-    use rdm_core::store::MemoryStore;
+    use rdm_kernel::store::MemoryStore;
 
     fn seed_task(store: &mut MemoryStore, body: &str) {
         let doc = Document {
@@ -125,7 +125,7 @@ mod tests {
                 gate_override: None,
             },
             body: body.to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_task(store, "test", "fix", &doc).unwrap();
     }
@@ -150,7 +150,7 @@ mod tests {
                 gate_override: None,
             },
             body: "Task body.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_task(&mut store, "test", "fix-bug", &doc).unwrap();
         let loaded = load_task(&store, "test", "fix-bug").unwrap();
@@ -243,7 +243,7 @@ The task.
                 gate_override: None,
             },
             body: "The task.\n".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 

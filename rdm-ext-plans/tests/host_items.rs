@@ -5,16 +5,16 @@
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
-use rdm_core::store::MemoryStore;
 use rdm_ext_plans::ops::{CreatePlan, create_plan};
 use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::store::MemoryStore;
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
@@ -152,11 +152,11 @@ fn store_with_a_plan() -> MemoryStore {
                 updated: day,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
-    rdm_core::store::Store::commit(&mut store).unwrap();
+    rdm_kernel::store::Store::commit(&mut store).unwrap();
     store
 }
 

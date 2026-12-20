@@ -4,10 +4,10 @@
 
 use rdm_core::document::Document;
 use rdm_core::model::Priority;
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_tasks::TasksExtension;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, Ports};
+use rdm_kernel::store::{MemoryStore, Store};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "demo";
@@ -30,7 +30,7 @@ fn seed_task(store: &mut MemoryStore, slug: &str, status: TaskStatus, body: &str
             gate_override: None,
         },
         body: body.to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_tasks::io::write_task(store, PROJECT, slug, &doc).unwrap();
 }

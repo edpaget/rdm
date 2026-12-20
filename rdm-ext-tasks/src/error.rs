@@ -92,8 +92,8 @@ impl From<ExtensionError> for Error {
     }
 }
 
-impl From<rdm_core::kernel::Error> for Error {
-    fn from(err: rdm_core::kernel::Error) -> Self {
+impl From<rdm_kernel::Error> for Error {
+    fn from(err: rdm_kernel::Error) -> Self {
         Error::Core(err.into())
     }
 }

@@ -3,14 +3,14 @@
 
 use std::sync::LazyLock;
 
-use rdm_core::describe::{EntityInfo, FieldInfo};
 use rdm_core::document::DeclaredKeys;
-use rdm_core::kernel::error::ViewError;
-use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 use rdm_core::model::StatusNote;
-use rdm_core::store::RelPath;
 use rdm_core::vocabulary::ACTIVE;
 use rdm_core::vocabulary::TASK;
+use rdm_kernel::describe::{EntityInfo, FieldInfo};
+use rdm_kernel::error::ViewError;
+use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+use rdm_kernel::store::RelPath;
 
 use crate::model::{TASK_STATUSES, Task, TaskStatus};
 
@@ -25,7 +25,7 @@ use crate::model::{TASK_STATUSES, Task, TaskStatus};
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::KindRegistry;
+/// use rdm_kernel::kind::KindRegistry;
 ///
 /// let mut kinds = KindRegistry::new();
 /// kinds.register(rdm_ext_tasks::kind::TASK_KIND).unwrap();
@@ -59,7 +59,7 @@ pub const TASK_KIND: KindSpec = KindSpec {
 };
 
 /// The task's entry in `rdm describe`: the task kind's
-/// [`describe`](rdm_core::kind::KindHooks::describe) hook.
+/// [`describe`](rdm_kernel::kind::KindHooks::describe) hook.
 #[must_use]
 pub fn task_entity() -> EntityInfo {
     EntityInfo {

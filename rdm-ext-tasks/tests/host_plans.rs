@@ -4,10 +4,10 @@
 //! read fails `task.show` with that operation's error.
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_tasks::TasksExtension;
 use rdm_extkit::test_support::{PlanReviewStub, StubPlan, unreadable_record_error};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost, Ports};
+use rdm_kernel::store::{MemoryStore, Store};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "demo";

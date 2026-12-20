@@ -4,9 +4,9 @@
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::io::{parse_stored, parse_stored_at};
-use rdm_core::store::{Store, VersionedStore};
 use rdm_core::vocabulary::ACTIVE;
 use rdm_core::vocabulary::PLAN;
+use rdm_kernel::store::{Store, VersionedStore};
 
 use crate::model::Plan;
 use crate::{Error, Result};
@@ -81,7 +81,7 @@ pub fn list_plans(store: &impl Store, project: &str) -> Result<Vec<(String, Docu
 /// Same as [`list_plans`], plus any genuine store failure while folding a
 /// numeric phase stem.
 pub fn plans_implementing(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &impl Store,
     project: &str,
     target: &rdm_core::item_ref::ItemRef,
@@ -152,8 +152,8 @@ mod tests {
     use super::*;
     use crate::model::PlanStatus;
     use rdm_core::item_ref::ItemRef;
-    use rdm_core::store::MemoryStore;
     use rdm_ext_roadmaps::model::{Phase, PhaseStatus, Roadmap};
+    use rdm_kernel::store::MemoryStore;
 
     /// A plan repo holding project `test`.
     fn setup_store() -> MemoryStore {
@@ -187,7 +187,7 @@ mod tests {
                 updated: chrono::NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
             },
             body: body.to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_plan(store, "test", "design", &doc).unwrap();
     }
@@ -271,7 +271,7 @@ Details.
                 updated: "2026-03-15".parse().unwrap(),
             },
             body: "## Approach\n\nDetails.\n".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
@@ -320,7 +320,7 @@ Details.
                     tags: None,
                 },
                 body: String::new(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             },
         )
         .unwrap();
@@ -346,7 +346,7 @@ Details.
                     gate_override: None,
                 },
                 body: String::new(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             },
         )
         .unwrap();
@@ -378,7 +378,7 @@ Details.
                     updated: day,
                 },
                 body: "## Approach\n\nDetails.\n".to_string(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             },
         )
     }

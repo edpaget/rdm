@@ -51,7 +51,7 @@
 //! shared field-update vocabulary `rdm_core::ops::update::*`, and
 //! `rdm_core::json::PlanRefJson`, which phase output embeds too.
 //!
-//! The crate depends on `rdm-host`, `rdm-core` and the shared
+//! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core` and the shared
 //! `rdm-extkit`, and on no other extension crate. The `rdm` binary
 //! compiles it in behind its default `ext-tasks` cargo feature.
 

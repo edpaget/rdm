@@ -2364,6 +2364,7 @@ dependencies = [
  "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-host",
+ "rdm-kernel",
  "serde",
  "serde_json",
 ]
@@ -2458,6 +2459,7 @@ dependencies = [
  "rdm-ext-plans",
  "rdm-extkit",
  "rdm-host",
+ "rdm-kernel",
  "serde",
  "serde_json",
 ]

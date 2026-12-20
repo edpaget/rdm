@@ -115,6 +115,6 @@ pub struct Plan {
 
 impl DeclaredKeys for Plan {
     fn declared_keys() -> &'static [&'static str] {
-        rdm_core::kernel::frontmatter::struct_fields::<Self>()
+        rdm_kernel::frontmatter::struct_fields::<Self>()
     }
 }

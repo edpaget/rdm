@@ -15,11 +15,11 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::item_ref::canonical_item_ref;
-use rdm_core::kind::KindRegistry;
 use rdm_core::model::ReviewTarget;
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
-use rdm_core::store::Store;
 use rdm_extkit::items::{Calls, PlanItems, ReviewRecord, is_unoffered};
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::store::Store;
 
 /// Request describing a new implementation plan to create.
 ///
@@ -167,7 +167,7 @@ pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Resu
             updated: today,
         },
         body: body.unwrap_or_default().to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     crate::io::write_plan(store, project, slug, &doc)?;
     Ok(doc)
@@ -292,7 +292,7 @@ pub fn plan_reviews(
 ///
 /// As [`crate::io::load_plan`] / [`crate::io::load_plan_at`] and
 /// [`plan_reviews`].
-pub fn plan_view<S: rdm_core::store::VersionedStore + Calls>(
+pub fn plan_view<S: rdm_kernel::store::VersionedStore + Calls>(
     store: &mut S,
     project: &str,
     slug: &str,
@@ -461,8 +461,8 @@ pub fn delete_plan(store: &mut impl Store, project: &str, slug: &str) -> Result<
 mod tests {
     use super::*;
     use rdm_core::model::Project;
-    use rdm_core::store::MemoryStore;
     use rdm_ext_roadmaps::model::{Phase, PhaseStatus, Roadmap};
+    use rdm_kernel::store::MemoryStore;
 
     /// A project with one roadmap (`auth`, phase 2 `phase-2-ship`) and one
     /// task (`fix-login`) — the two kinds a plan may implement.
@@ -478,7 +478,7 @@ mod tests {
                         source: None,
                     },
                     body: String::new(),
-                    unknown: rdm_core::document::UnknownKeys::default(),
+                    unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
                 }
                 .render()
                 .unwrap(),
@@ -499,7 +499,7 @@ mod tests {
                     tags: None,
                 },
                 body: String::new(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             },
         )
         .unwrap();
@@ -525,7 +525,7 @@ mod tests {
                     gate_override: None,
                 },
                 body: String::new(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             },
         )
         .unwrap();

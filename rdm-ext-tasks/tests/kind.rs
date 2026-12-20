@@ -4,16 +4,17 @@
 //! declare, and tags as the kernel reads and writes them.
 
 use chrono::NaiveDate;
-use rdm_core::doc::Doc;
-use rdm_core::document::{Document, UnknownKeys};
+use rdm_core::document::Document;
 use rdm_core::model::{GateOverride, Priority};
 use rdm_core::ops::update::TagsUpdate;
-use rdm_core::store::{MemoryStore, RelPath, Store};
-use rdm_core::tags;
 use rdm_core::vocabulary::base_registry;
 use rdm_ext_tasks::TasksExtension;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost, Ports};
+use rdm_kernel::doc::Doc;
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
+use rdm_kernel::tags;
 use serde_json::{Value, json};
 
 const TASK_PATH: &str = "projects/p/tasks/fix-it.md";

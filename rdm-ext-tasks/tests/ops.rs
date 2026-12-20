@@ -4,9 +4,9 @@
 
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::*;
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_tasks::Error;
 use rdm_ext_tasks::model::{Task, TaskStatus};
+use rdm_kernel::store::{MemoryStore, Store};
 
 // -- Task tests --
 
@@ -40,35 +40,35 @@ impl CountingStore {
 }
 
 impl Store for CountingStore {
-    fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<String> {
+    fn read(&self, path: &rdm_kernel::store::RelPath) -> rdm_kernel::Result<String> {
         self.inner.read(path)
     }
 
-    fn exists(&self, path: &rdm_core::store::RelPath) -> bool {
+    fn exists(&self, path: &rdm_kernel::store::RelPath) -> bool {
         self.inner.exists(path)
     }
 
     fn list(
         &self,
-        path: &rdm_core::store::RelPath,
-    ) -> rdm_core::kernel::Result<Vec<rdm_core::store::DirEntry>> {
+        path: &rdm_kernel::store::RelPath,
+    ) -> rdm_kernel::Result<Vec<rdm_kernel::store::DirEntry>> {
         self.inner.list(path)
     }
 
     fn write(
         &mut self,
-        path: &rdm_core::store::RelPath,
+        path: &rdm_kernel::store::RelPath,
         content: String,
-    ) -> rdm_core::kernel::Result<()> {
+    ) -> rdm_kernel::Result<()> {
         self.writes.push(path.as_str().to_string());
         self.inner.write(path, content)
     }
 
-    fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<()> {
+    fn delete(&mut self, path: &rdm_kernel::store::RelPath) -> rdm_kernel::Result<()> {
         self.inner.delete(path)
     }
 
-    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
+    fn commit(&mut self) -> rdm_kernel::Result<()> {
         self.inner.commit()
     }
 
@@ -1679,7 +1679,7 @@ fn write_and_load_task() {
             gate_override: None,
         },
         body: "Details.\n".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_tasks::io::write_task(&mut store, "fbm", "fix-barrel-nulls", &doc).unwrap();
     let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-barrel-nulls").unwrap();

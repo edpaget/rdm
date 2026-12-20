@@ -9,8 +9,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use rdm_core::source::{LinkedWorktree, WorktreeRepo};
-use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_tasks::TasksExtension;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{object, object_with, string};
@@ -18,6 +16,8 @@ use rdm_host::{
     CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host, Manifest,
     OperationSpec, Ports, RepoLocation, RepoPorts, Workspace,
 };
+use rdm_kernel::source::{LinkedWorktree, WorktreeRepo};
+use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "demo";
@@ -269,43 +269,43 @@ fn a_reviewed_update_without_the_worktrees_extension_reaches_the_gate_unobserved
 struct MergedCheckout;
 
 impl WorktreeRepo for MergedCheckout {
-    fn linked_worktrees(&self) -> rdm_core::kernel::Result<Vec<LinkedWorktree>> {
+    fn linked_worktrees(&self) -> rdm_kernel::Result<Vec<LinkedWorktree>> {
         Ok(Vec::new())
     }
 
-    fn status_porcelain(&self, _: &Path) -> rdm_core::kernel::Result<String> {
+    fn status_porcelain(&self, _: &Path) -> rdm_kernel::Result<String> {
         Ok(String::new())
     }
 
-    fn current_branch(&self, _: &Path) -> rdm_core::kernel::Result<Option<String>> {
+    fn current_branch(&self, _: &Path) -> rdm_kernel::Result<Option<String>> {
         Ok(Some("task/solo".to_string()))
     }
 
-    fn head(&self, _: &Path) -> rdm_core::kernel::Result<String> {
+    fn head(&self, _: &Path) -> rdm_kernel::Result<String> {
         Ok("a".repeat(40))
     }
 
-    fn resolve_commit(&self, _: &Path, rev: &str) -> rdm_core::kernel::Result<String> {
+    fn resolve_commit(&self, _: &Path, rev: &str) -> rdm_kernel::Result<String> {
         Ok(rev.to_string())
     }
 
-    fn is_ancestor(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<bool> {
+    fn is_ancestor(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<bool> {
         Ok(true)
     }
 
-    fn merge_base(&self, _: &Path, a: &str, _: &str) -> rdm_core::kernel::Result<String> {
+    fn merge_base(&self, _: &Path, a: &str, _: &str) -> rdm_kernel::Result<String> {
         Ok(a.to_string())
     }
 
-    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<Vec<String>> {
+    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<Vec<String>> {
         Ok(Vec::new())
     }
 
-    fn diff(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<String> {
+    fn diff(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<String> {
         Ok(String::new())
     }
 
-    fn common_dir(&self, path: &Path) -> rdm_core::kernel::Result<PathBuf> {
+    fn common_dir(&self, path: &Path) -> rdm_kernel::Result<PathBuf> {
         Ok(path.join(".git"))
     }
 

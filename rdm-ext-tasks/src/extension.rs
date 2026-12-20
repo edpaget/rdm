@@ -732,7 +732,7 @@ impl Extension for TasksExtension {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
-    fn kinds(&self) -> Vec<rdm_core::kind::KindSpec> {
+    fn kinds(&self) -> Vec<rdm_kernel::kind::KindSpec> {
         vec![crate::kind::TASK_KIND]
     }
 

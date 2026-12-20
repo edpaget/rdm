@@ -3,9 +3,9 @@
 //! task — cannot fail it. A missing task is the extension's own
 //! `not-found`; a task whose own file does not parse is that parse error.
 
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_tasks::TasksExtension;
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, Ports};
+use rdm_kernel::store::{MemoryStore, Store};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "demo";

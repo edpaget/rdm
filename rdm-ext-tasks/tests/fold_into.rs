@@ -4,11 +4,11 @@
 
 use rdm_core::document::Document;
 use rdm_core::model::Priority;
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_tasks::TasksExtension;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::items::{PlanItems, TopLevel};
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::store::{MemoryStore, Store};
 
 const PROJECT: &str = "demo";
 
@@ -33,7 +33,7 @@ fn seed() -> MemoryStore {
             gate_override: None,
         },
         body: "Fix it.\n".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_tasks::io::write_task(&mut store, PROJECT, "fix", &doc).unwrap();
     store.commit().unwrap();

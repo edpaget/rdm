@@ -4,11 +4,13 @@
 use std::sync::LazyLock;
 
 use rdm_core::document::DeclaredKeys;
-use rdm_core::kernel::error::ViewError;
-use rdm_core::kind::{Backlink, KindHooks, KindRegistry, KindSpec, Layout, ReferenceField, Roles};
-use rdm_core::store::RelPath;
 use rdm_core::vocabulary::PLAN;
 use rdm_core::vocabulary::{ACTIVE, IMPLEMENTS};
+use rdm_kernel::error::ViewError;
+use rdm_kernel::kind::{
+    Backlink, KindHooks, KindRegistry, KindSpec, Layout, ReferenceField, Roles,
+};
+use rdm_kernel::store::RelPath;
 
 use crate::model::Plan;
 
@@ -25,7 +27,7 @@ use crate::model::Plan;
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::KindRegistry;
+/// use rdm_kernel::kind::KindRegistry;
 ///
 /// let mut kinds = KindRegistry::new();
 /// kinds.register(rdm_ext_plans::kind::PLAN_KIND).unwrap();

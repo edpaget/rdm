@@ -18,7 +18,7 @@ use rdm_core::model::{ParseError, Priority};
 use rdm_core::ops::update::{
     BodyUpdate, GateOverrideUpdate, ReasonUpdate, TagsUpdate, TitleUpdate,
 };
-use rdm_core::store::Store;
+use rdm_kernel::store::Store;
 
 use crate::error::{Error, Result};
 
@@ -148,7 +148,7 @@ pub fn task_matches(task: &Task, filter: &TaskFilter) -> bool {
         }
     };
     let priority_ok = filter.priority.is_none_or(|p| task.priority == p);
-    let tags_ok = rdm_core::tags::matches_all_tags(task.tags.as_deref(), &filter.tags);
+    let tags_ok = rdm_kernel::tags::matches_all_tags(task.tags.as_deref(), &filter.tags);
     status_ok && priority_ok && tags_ok
 }
 
@@ -183,7 +183,7 @@ pub struct CreateTask<'a> {
     /// Priority level. Required; defaults to [`Priority::Medium`].
     pub priority: Priority,
     /// Optional tags for categorization. Normalized with
-    /// [`rdm_core::tags::normalize_tags`] (trimmed, empties dropped, de-duplicated);
+    /// [`rdm_kernel::tags::normalize_tags`] (trimmed, empties dropped, de-duplicated);
     /// a list that normalizes to empty is stored as no tags.
     pub tags: Option<Vec<String>>,
     /// Markdown body below the frontmatter. `None` yields an empty body.
@@ -223,7 +223,7 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
         tags,
         body,
     } = req;
-    let tags = rdm_core::tags::normalize_optional_tags(tags);
+    let tags = rdm_kernel::tags::normalize_optional_tags(tags);
     if !store.exists(&rdm_core::paths::project_md_path(project)) {
         return Err(CoreError::ProjectNotFound(project.to_string()).into());
     }
@@ -249,7 +249,7 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
             gate_override: None,
         },
         body: body.unwrap_or_default().to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     crate::io::write_task(store, project, slug, &doc)?;
     Ok(doc)
@@ -702,12 +702,12 @@ pub fn merge_tasks(
 mod tests {
     use super::*;
     use chrono::NaiveDate;
-    use rdm_core::store::MemoryStore;
+    use rdm_kernel::store::MemoryStore;
 
     /// Test support for keys rdm does not declare: a copy of the few
     /// helpers `rdm_core`'s own (crate-private) test support offers.
     mod unknown_keys_support {
-        use rdm_core::store::{RelPath, Store};
+        use rdm_kernel::store::{RelPath, Store};
 
         /// Top-level keys no frontmatter type declares, as another tool
         /// might write them.
@@ -1066,7 +1066,7 @@ mod tests {
                 Document {
                     frontmatter: task(TaskStatus::Open, Priority::Low, &[]),
                     body: String::new(),
-                    unknown: rdm_core::document::UnknownKeys::default(),
+                    unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
                 },
             ),
             (
@@ -1074,7 +1074,7 @@ mod tests {
                 Document {
                     frontmatter: task(TaskStatus::Done, Priority::Low, &[]),
                     body: String::new(),
-                    unknown: rdm_core::document::UnknownKeys::default(),
+                    unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
                 },
             ),
             (
@@ -1082,7 +1082,7 @@ mod tests {
                 Document {
                     frontmatter: task(TaskStatus::InProgress, Priority::Low, &[]),
                     body: String::new(),
-                    unknown: rdm_core::document::UnknownKeys::default(),
+                    unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
                 },
             ),
         ];

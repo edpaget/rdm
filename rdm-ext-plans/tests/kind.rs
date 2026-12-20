@@ -5,17 +5,18 @@
 //! references it holds.
 
 use chrono::NaiveDate;
-use rdm_core::doc::Doc;
-use rdm_core::document::{Document, UnknownKeys};
+use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::kind::{DocRef, KindRegistry};
-use rdm_core::link::Link;
-use rdm_core::store::{MemoryStore, RelPath, Store};
-use rdm_core::tags;
 use rdm_core::vocabulary::{IMPLEMENTS, base_registry};
 use rdm_ext_plans::PlansExtension;
 use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost, Ports};
+use rdm_kernel::doc::Doc;
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::kind::{DocRef, KindRegistry};
+use rdm_kernel::link::Link;
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
+use rdm_kernel::tags;
 use serde_json::{Value, json};
 
 const PLAN_PATH: &str = "projects/p/plans/impl.md";
@@ -68,10 +69,10 @@ fn the_plan_kind_is_registered_by_its_extension() {
     );
 
     // A plan link parses through the host's registry, not core's alone.
-    let link = rdm_core::link::parse_in(&kinds, "rdm:plan/impl-auth-v2").unwrap();
+    let link = rdm_kernel::link::parse_in(&kinds, "rdm:plan/impl-auth-v2").unwrap();
     assert_eq!(link, Link::Doc(DocRef::new("plan", "impl-auth-v2")));
     assert_eq!(link.to_string(), "rdm:plan/impl-auth-v2");
-    let err = rdm_core::link::parse_in(&kinds, "rdm:plan/").unwrap_err();
+    let err = rdm_kernel::link::parse_in(&kinds, "rdm:plan/").unwrap_err();
     assert_eq!(
         err.to_string(),
         "invalid item reference in 'rdm:plan/': expected plan/<plan>"

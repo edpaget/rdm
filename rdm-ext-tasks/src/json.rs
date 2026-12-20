@@ -10,8 +10,8 @@ use chrono::NaiveDate;
 use rdm_core::document::Document;
 use rdm_core::item_ref::{ItemKind, ItemRef};
 use rdm_core::json::{PlanRefJson, refs};
-use rdm_core::kind::Lifecycle;
 use rdm_core::model::{GateOverride, Priority, ReviewTarget};
+use rdm_kernel::kind::Lifecycle;
 use serde::Serialize;
 
 /// Full task detail with body.
@@ -210,7 +210,7 @@ mod tests {
                 gate_override: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
