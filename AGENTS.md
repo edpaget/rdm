@@ -2,7 +2,8 @@
 
 rdm is a Rust CLI with a separate git-backed plan repository. Read
 [architectural principles](docs/principles.md) before implementation. Domain
-logic belongs in `rdm-core`; CLI/server are thin adapters, and plan persistence
+logic belongs in the extension crate (`rdm-ext-*`) that owns it, over
+`rdm-core`'s shared layer; CLI/server are thin adapters, and plan persistence
 goes through `Store`. “Zero-dependency” means users need only the binary, not
 that Cargo dependencies are forbidden.
 
