@@ -2,7 +2,6 @@
 //! `validate` subscription on phases and tasks.
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::store::Store;
 use rdm_core::worktree::WorktreeObservation;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{object, object_with, project};
@@ -10,6 +9,7 @@ use rdm_host::{
     EventDetail, EventName, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec,
     Subscription, Verdict,
 };
+use rdm_kernel::store::Store;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 

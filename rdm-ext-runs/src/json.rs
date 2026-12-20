@@ -208,7 +208,7 @@ mod tests {
                 ],
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         let v = serde_json::to_value(run_to_json(&doc)).unwrap();
         assert_eq!(v["units"][0]["rounds"], serde_json::json!([]));

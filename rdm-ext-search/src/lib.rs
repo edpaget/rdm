@@ -22,7 +22,7 @@
 //! ([`Host::kinds`](rdm_host::Host::kinds)), so a searchable kind
 //! registered there is searched with no change here.
 //!
-//! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
+//! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core` and the shared `rdm-extkit`,
 //! and on no other extension crate. The `rdm` binary compiles it in behind
 //! its default `ext-search` cargo feature.
 
@@ -40,8 +40,8 @@ pub use extension::SearchExtension;
 /// The registry of the kinds core and the extensions that own them
 /// declare: what the unit tests read plan-repo files through.
 #[cfg(test)]
-pub(crate) fn test_kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+pub(crate) fn test_kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))

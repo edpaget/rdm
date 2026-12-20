@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 
 use rdm_core::model::{ModelTier, ParseError};
 use rdm_core::root::{GlobalConfigText, read_global_config_text};
-use rdm_core::store::Store;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, described, object, object_with, string};
 use rdm_host::{
     AdapterHints, CommandHint, Extension, ExtensionError, Host as HostApi, HostStore, Manifest,
     OperationSpec, View, ViewRequest, Warning,
 };
+use rdm_kernel::store::Store;
 use serde::Deserialize;
 use serde_json::{Value, json};
 

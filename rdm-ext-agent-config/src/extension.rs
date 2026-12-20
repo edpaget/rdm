@@ -376,9 +376,9 @@ fn view(output: &Value) -> Result<View, serde_json::Error> {
 
 #[cfg(test)]
 mod tests {
-    use rdm_core::store::MemoryStore;
     use rdm_host::view::NoSpell;
     use rdm_host::{CallContext, ExtensionHost, Ports};
+    use rdm_kernel::store::MemoryStore;
 
     use super::*;
 

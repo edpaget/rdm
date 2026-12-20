@@ -4,17 +4,17 @@
 //! stand-in, never in the store. A host that offers no such operations
 //! leaves those items out rather than failing.
 
-use rdm_core::store::MemoryStore;
 use rdm_ext_search::backlog::{ReportOptions, report};
 use rdm_ext_search::search::{SearchFilter, search};
 use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::store::MemoryStore;
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))

@@ -10,6 +10,7 @@ description = "rdm's built-in search extension: fuzzy search and the backlog rep
 [dependencies]
 rdm-host = { path = "../rdm-host" }
 rdm-core = { path = "../rdm-core" }
+rdm-kernel = { path = "../rdm-kernel" }
 rdm-extkit = { path = "../rdm-extkit" }
 serde = { workspace = true }
 serde_json = { workspace = true }

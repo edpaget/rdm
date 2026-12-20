@@ -4,11 +4,11 @@
 //! check the runs extension calls).
 
 use rdm_core::root::GlobalConfigText;
-use rdm_core::store::MemoryStore;
 use rdm_ext_models::ModelsExtension;
 use rdm_ext_models::config::ModelsConfig;
 use rdm_ext_models::policy::{DispatchStep, model_agents};
 use rdm_host::{CallContext, ErrorClass, ExtensionHost, Ports, Warning};
+use rdm_kernel::store::MemoryStore;
 use serde_json::{Value, json};
 
 /// A `[models]` table that reaches non-alias models on the Claude host

@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::ops::status_write::{SourceBinding, SourceStamp, WorktreeStatus};
-use rdm_core::source::WorktreeRepo;
 use rdm_host::{Host, HostWorktreeRepo, RepoFacet, RepoRole};
+use rdm_kernel::source::WorktreeRepo;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};

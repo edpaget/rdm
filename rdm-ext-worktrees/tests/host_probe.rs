@@ -5,8 +5,6 @@
 use std::path::{Path, PathBuf};
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::source::{LinkedWorktree, WorktreeRepo};
-use rdm_core::store::MemoryStore;
 use rdm_ext_worktrees::probe::{RepoWorktreeProbe, WorktreeProbe};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::object;
@@ -14,6 +12,8 @@ use rdm_host::{
     CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host, HostWorktreeRepo,
     Manifest, OperationSpec, Ports, RepoPorts, RepoRole, Workspace,
 };
+use rdm_kernel::source::{LinkedWorktree, WorktreeRepo};
+use rdm_kernel::store::MemoryStore;
 use serde_json::{Value, json};
 
 const PROBE: Kit = Kit::new("alpha");
@@ -61,7 +61,7 @@ impl Extension for ProbeExtension {
 struct DirtyWorktree;
 
 impl WorktreeRepo for DirtyWorktree {
-    fn linked_worktrees(&self) -> rdm_core::kernel::Result<Vec<LinkedWorktree>> {
+    fn linked_worktrees(&self) -> rdm_kernel::Result<Vec<LinkedWorktree>> {
         Ok(vec![LinkedWorktree {
             key: "rm".to_string(),
             branch: "roadmap/rm".to_string(),
@@ -69,39 +69,39 @@ impl WorktreeRepo for DirtyWorktree {
         }])
     }
 
-    fn status_porcelain(&self, _: &Path) -> rdm_core::kernel::Result<String> {
+    fn status_porcelain(&self, _: &Path) -> rdm_kernel::Result<String> {
         Ok(" M src/lib.rs\n".to_string())
     }
 
-    fn current_branch(&self, _: &Path) -> rdm_core::kernel::Result<Option<String>> {
+    fn current_branch(&self, _: &Path) -> rdm_kernel::Result<Option<String>> {
         Ok(Some("roadmap/rm".to_string()))
     }
 
-    fn head(&self, _: &Path) -> rdm_core::kernel::Result<String> {
+    fn head(&self, _: &Path) -> rdm_kernel::Result<String> {
         Ok("abc123".to_string())
     }
 
-    fn resolve_commit(&self, _: &Path, rev: &str) -> rdm_core::kernel::Result<String> {
+    fn resolve_commit(&self, _: &Path, rev: &str) -> rdm_kernel::Result<String> {
         Ok(rev.to_string())
     }
 
-    fn is_ancestor(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<bool> {
+    fn is_ancestor(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<bool> {
         Ok(true)
     }
 
-    fn merge_base(&self, _: &Path, a: &str, _: &str) -> rdm_core::kernel::Result<String> {
+    fn merge_base(&self, _: &Path, a: &str, _: &str) -> rdm_kernel::Result<String> {
         Ok(a.to_string())
     }
 
-    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<Vec<String>> {
+    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<Vec<String>> {
         Ok(vec!["src/lib.rs".to_string()])
     }
 
-    fn diff(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<String> {
+    fn diff(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<String> {
         Ok(String::new())
     }
 
-    fn common_dir(&self, path: &Path) -> rdm_core::kernel::Result<PathBuf> {
+    fn common_dir(&self, path: &Path) -> rdm_kernel::Result<PathBuf> {
         Ok(path.join(".git"))
     }
 

@@ -2,14 +2,14 @@
 //! of each entity.
 //!
 //! Each kind declares its entry through its
-//! [`KindHooks::describe`](rdm_core::kind::KindHooks::describe) hook, and
+//! [`KindHooks::describe`](rdm_kernel::kind::KindHooks::describe) hook, and
 //! [`all_entities`] lists the project and then every registered kind's
 //! entry, so agents and tools inspect rdm's data model at runtime without
 //! reading source code. The supporting types are the kernel's, re-exported
-//! as `rdm_core::describe`.
+//! as `rdm_kernel::describe`.
 
-use rdm_core::describe::{EntityInfo, FieldInfo};
-use rdm_core::kind::KindRegistry;
+use rdm_kernel::describe::{EntityInfo, FieldInfo};
+use rdm_kernel::kind::KindRegistry;
 
 /// The project's entry: the fields of a `project.md` document.
 #[must_use]
@@ -48,13 +48,13 @@ pub fn project_entity() -> EntityInfo {
 
 /// The entity descriptions `rdm describe` lists: the project, then each
 /// kind registered in `kinds` that declares a
-/// [`describe`](rdm_core::kind::KindHooks::describe) hook, in registry order.
+/// [`describe`](rdm_kernel::kind::KindHooks::describe) hook, in registry order.
 ///
 /// # Examples
 ///
 /// ```
-/// use rdm_core::describe::EntityInfo;
-/// use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::describe::EntityInfo;
+/// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_ext_projects::describe::all_entities;
 ///
 /// fn widget() -> EntityInfo {
@@ -125,10 +125,10 @@ mod tests {
     /// is `describe`.
     fn fixture(
         name: &'static str,
-        layouts: &'static [rdm_core::kind::Layout],
+        layouts: &'static [rdm_kernel::kind::Layout],
         describe: Option<fn() -> EntityInfo>,
-    ) -> rdm_core::kind::KindSpec {
-        use rdm_core::kind::{KindHooks, KindSpec, Roles};
+    ) -> rdm_kernel::kind::KindSpec {
+        use rdm_kernel::kind::{KindHooks, KindSpec, Roles};
         KindSpec {
             name,
             id: "{id}",
@@ -202,7 +202,7 @@ mod tests {
     /// A registry of fixture kinds whose `describe` hooks give
     /// [`widget`], [`sprocket`] and [`gadget`].
     fn described_kinds() -> KindRegistry {
-        use rdm_core::kind::Layout;
+        use rdm_kernel::kind::Layout;
         static W: [Layout; 1] = [Layout {
             name: "active",
             template: "projects/{project}/w/{id}.md",
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn all_entities_lists_the_project_then_each_kind_hook_in_registry_order() {
-        use rdm_core::kind::Layout;
+        use rdm_kernel::kind::Layout;
         static W: [Layout; 1] = [Layout {
             name: "active",
             template: "projects/{project}/w/{id}.md",

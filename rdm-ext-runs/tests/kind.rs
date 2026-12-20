@@ -2,17 +2,18 @@
 //! run file's text, and a host the extension is registered on reads run
 //! records as it reads every other kind.
 
-use rdm_core::doc::Doc;
-use rdm_core::document::{Document, UnknownKeys};
-use rdm_core::kind::DocRef;
-use rdm_core::store::{MemoryStore, RelPath, Store};
-use rdm_core::tags;
+use rdm_core::document::Document;
 use rdm_core::vocabulary::base_registry;
 use rdm_ext_links::ops::{BacklinkTarget, backlinks};
 use rdm_ext_runs::RunsExtension;
 use rdm_ext_runs::kind::RUN;
 use rdm_ext_runs::model::{Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost, Ports};
+use rdm_kernel::doc::Doc;
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::kind::DocRef;
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
+use rdm_kernel::tags;
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "2026-09-24-1530-a1b2";

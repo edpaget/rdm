@@ -21,9 +21,9 @@ use chrono::{DateTime, Utc};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::Effort;
-use rdm_core::store::{RelPath, Store};
 use rdm_core::vocabulary::ACTIVE;
 use rdm_extkit::items::{Calls, PlanItems, is_absent, is_phase_number};
+use rdm_kernel::store::{RelPath, Store};
 
 use crate::kind::{RUN, registry};
 use crate::model::{Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
@@ -145,7 +145,7 @@ pub struct CreateRun<'a> {
 /// use chrono::Utc;
 /// use rdm_ext_runs::model::{RunDriver, RunStatus, RunTarget};
 /// use rdm_ext_runs::ops::{CreateRun, create_run};
-/// use rdm_core::store::MemoryStore;
+/// use rdm_kernel::store::MemoryStore;
 ///
 /// let mut store = MemoryStore::new();
 /// rdm_core::ops::init::init(&mut store).unwrap();
@@ -221,7 +221,7 @@ pub fn create_run<S: Store + Calls>(store: &mut S, req: CreateRun<'_>) -> Result
             units: Vec::new(),
         },
         body: String::new(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     write_run(store, project, &id, &doc)?;
     Ok(doc)
@@ -502,7 +502,7 @@ pub struct RecordRound<'a> {
 /// use rdm_core::model::Effort;
 /// use rdm_ext_runs::model::{RunDriver, RunTarget};
 /// use rdm_ext_runs::ops::{CreateRun, RecordRound, create_run, record_round, start_unit};
-/// use rdm_core::store::MemoryStore;
+/// use rdm_kernel::store::MemoryStore;
 ///
 /// let mut store = MemoryStore::new();
 /// rdm_core::ops::init::init(&mut store).unwrap();
@@ -634,9 +634,9 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use rdm_core::ops::id::MAX_ID_ATTEMPTS;
-    use rdm_core::store::MemoryStore;
     use rdm_extkit::test_support::StoreItems;
     use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
+    use rdm_kernel::store::MemoryStore;
 
     /// Writes open task `slug` of project `test`, titled `title`, created
     /// today, as the task file format holds it: the task operations live in
@@ -1469,7 +1469,7 @@ mod tests {
                 ],
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_run(&mut store, "test", id, &doc).unwrap();
         assert!(store.exists(&run_path("test", id)));
@@ -1497,7 +1497,7 @@ mod tests {
                 units: vec![],
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_run(&mut store, "test", id, &doc).unwrap();
         let raw = store.read(&run_path("test", id)).unwrap();
@@ -1600,7 +1600,7 @@ units: []
                 ],
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
@@ -1621,7 +1621,7 @@ units: []
                 units: vec![],
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 

@@ -22,7 +22,6 @@ use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
 use rdm_core::ops::GateOverrideUpdate;
-use rdm_core::store::{MemoryStore, Store};
 use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate};
 use rdm_ext_plans::model::{Plan, PlanStatus};
@@ -31,6 +30,7 @@ use rdm_ext_roadmaps::model::*;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::items::{Calls, Hosted};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost};
+use rdm_kernel::store::{MemoryStore, Store};
 use serde_json::json;
 
 /// The worktree observations a test seeds, per item: what the worktrees
@@ -370,7 +370,7 @@ fn seed() -> MemoryStore {
                 tags: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -396,7 +396,7 @@ fn seed() -> MemoryStore {
                 gate_override: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -421,7 +421,7 @@ fn seed() -> MemoryStore {
                 gate_override: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -446,7 +446,7 @@ fn add_plan(store: &mut MemoryStore, slug: &str, item: &ItemRef, status: PlanSta
                 updated: day(),
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -485,7 +485,7 @@ fn add_change_review(
                 comments: Vec::new(),
             },
             body: "Looks right.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -936,8 +936,8 @@ impl Calls for NoCalls {
         panic!("`{op}` was called, but a write the gate does not guard reads nothing");
     }
 
-    fn kinds(&self) -> &rdm_core::kind::KindRegistry {
-        static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+    fn kinds(&self) -> &rdm_kernel::kind::KindRegistry {
+        static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
             std::sync::LazyLock::new(|| gate_host().into_kinds());
         &KINDS
     }
@@ -1730,7 +1730,7 @@ fn put(store: &mut MemoryStore, review: Review) {
         &Document {
             frontmatter: review,
             body: "Looks right.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();

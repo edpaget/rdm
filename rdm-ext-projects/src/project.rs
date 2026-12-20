@@ -8,7 +8,7 @@
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::Project;
-use rdm_core::store::Store;
+use rdm_kernel::store::Store;
 
 use crate::error::{Error, Result};
 
@@ -142,7 +142,7 @@ mod tests {
     use super::*;
     use rdm_core::model::Source;
     use rdm_core::ops::project::create_project;
-    use rdm_core::store::MemoryStore;
+    use rdm_kernel::store::MemoryStore;
 
     fn store_with_project() -> MemoryStore {
         let mut store = MemoryStore::new();

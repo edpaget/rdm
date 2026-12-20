@@ -31,7 +31,7 @@
 //! extension: a build without it refuses the repo rather than letting
 //! every `reviewed` write through.
 //!
-//! The crate depends on `rdm-host`, `rdm-core` and the shared
+//! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core` and the shared
 //! `rdm-extkit`, and on no other extension crate. The `rdm` binary
 //! compiles it in behind its default `ext-gates` cargo feature.
 

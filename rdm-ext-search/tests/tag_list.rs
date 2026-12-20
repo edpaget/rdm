@@ -3,9 +3,9 @@
 
 use std::sync::LazyLock;
 
-use rdm_core::kind::KindRegistry;
 use rdm_ext_search::tag::*;
 use rdm_host::ExtensionHost;
+use rdm_kernel::kind::KindRegistry;
 
 /// The registry of the kinds the tasks, roadmaps, plans and reviews
 /// extensions declare, over the host builder's base: the registry `rdm`
@@ -25,8 +25,8 @@ fn kinds() -> &'static KindRegistry {
 
 use rdm_core::error::Error;
 use rdm_core::model::Priority;
-use rdm_core::store::MemoryStore;
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
+use rdm_kernel::store::MemoryStore;
 
 fn setup_store() -> MemoryStore {
     let mut store = MemoryStore::new();

@@ -22,7 +22,7 @@
 //! rdm-core keeps a config file's `[models]` table only as an opaque value,
 //! so that rewriting the file keeps it; this crate is its one reader.
 //!
-//! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
+//! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core` and the shared `rdm-extkit`,
 //! and on no other extension crate. The `rdm` binary compiles it in behind
 //! its default `ext-models` cargo feature.
 

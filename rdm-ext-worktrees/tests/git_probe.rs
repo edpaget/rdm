@@ -13,7 +13,6 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use rdm_core::item_ref::ItemRef as CoreItemRef;
-use rdm_core::store::MemoryStore;
 use rdm_ext_worktrees::Error;
 use rdm_ext_worktrees::items::to_core;
 use rdm_ext_worktrees::probe::{RepoWorktreeProbe, WorktreeProbe as _, review_worktree_item};
@@ -23,6 +22,7 @@ use rdm_git::worktree::{
     GitWorktreeRepo, ItemRef, PruneAction, PruneOptions, Result, WorktreeInfo, add, list, prune,
     registered_worktree,
 };
+use rdm_kernel::store::MemoryStore;
 use support::{Items, Phase, Task, context, git, host, repo_fixture};
 
 /// The production probe as rdm composes it: the extension's

@@ -138,7 +138,7 @@ mod tests {
                 source: None,
             },
             body: "Project description.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         let json = project_to_json(&doc);
         assert_eq!(json.name, "acme");

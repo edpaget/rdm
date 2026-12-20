@@ -263,7 +263,7 @@ pub fn normalize_item_grammar<C: Calls>(
             let prefix = raw.split('/').next().unwrap_or(raw);
             match prefix.parse::<rdm_core::model::ReviewTargetKind>() {
                 // Decide refuse-up-front vs fall-through by the same
-                // reserved-slug set `rdm_core::link` enforces everywhere
+                // reserved-slug set `rdm_kernel::link` enforces everywhere
                 // else (`task`, `plan`, `src`, `change`), not a hand-picked
                 // subset of `ReviewTargetKind` — so a malformed reference
                 // under any reserved kind (`task/a/b` included) gets the
@@ -409,7 +409,7 @@ mod tests {
             }
         }
 
-        fn kinds(&self) -> &rdm_core::kind::KindRegistry {
+        fn kinds(&self) -> &rdm_kernel::kind::KindRegistry {
             rdm_core::vocabulary::base_registry()
         }
     }

@@ -25,10 +25,10 @@
 use serde::Serialize;
 
 use rdm_core::error::{Error, Result};
-use rdm_core::kind::KindRegistry;
-use rdm_core::store::Store;
-use rdm_core::tags;
 use rdm_core::vocabulary::{ROADMAP, TASK};
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::store::Store;
+use rdm_kernel::tags;
 
 /// One tag in use, with the number of items carrying it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

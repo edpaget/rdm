@@ -26,8 +26,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::source::{LinkedWorktree, WorktreeRepo};
 use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
+use rdm_kernel::source::{LinkedWorktree, WorktreeRepo};
 
 use crate::error::{Error, Result};
 use crate::source::{ReviewSource, ReviewSourceRequest, resolve_review_source};
@@ -242,7 +242,7 @@ impl<R: WorktreeRepo> WorktreeProbe for RepoWorktreeProbe<R> {
     fn review_source(&self, item: &ItemRef, request: &ReviewSourceRequest) -> Result<ReviewSource> {
         let fail = |message: &str| Error::git(format!("review source: {message}"));
         let entries = self.repo.linked_worktrees().map_err(|e| match e {
-            rdm_core::kernel::Error::Git(message) => fail(&message),
+            rdm_kernel::Error::Git(message) => fail(&message),
             other => fail(&other.to_string()),
         })?;
         let wanted = review_worktree_item(item).ok_or_else(|| fail("unsupported item"))?;
@@ -481,31 +481,31 @@ impl WorktreeProbe for MemoryWorktreeProbe {
 pub struct DynWorktreeRepo<'a>(pub &'a dyn WorktreeRepo);
 
 impl WorktreeRepo for DynWorktreeRepo<'_> {
-    fn linked_worktrees(&self) -> rdm_core::kernel::Result<Vec<LinkedWorktree>> {
+    fn linked_worktrees(&self) -> rdm_kernel::Result<Vec<LinkedWorktree>> {
         self.0.linked_worktrees()
     }
 
-    fn status_porcelain(&self, checkout: &Path) -> rdm_core::kernel::Result<String> {
+    fn status_porcelain(&self, checkout: &Path) -> rdm_kernel::Result<String> {
         self.0.status_porcelain(checkout)
     }
 
-    fn current_branch(&self, checkout: &Path) -> rdm_core::kernel::Result<Option<String>> {
+    fn current_branch(&self, checkout: &Path) -> rdm_kernel::Result<Option<String>> {
         self.0.current_branch(checkout)
     }
 
-    fn head(&self, checkout: &Path) -> rdm_core::kernel::Result<String> {
+    fn head(&self, checkout: &Path) -> rdm_kernel::Result<String> {
         self.0.head(checkout)
     }
 
-    fn resolve_commit(&self, checkout: &Path, rev: &str) -> rdm_core::kernel::Result<String> {
+    fn resolve_commit(&self, checkout: &Path, rev: &str) -> rdm_kernel::Result<String> {
         self.0.resolve_commit(checkout, rev)
     }
 
-    fn is_ancestor(&self, checkout: &Path, a: &str, d: &str) -> rdm_core::kernel::Result<bool> {
+    fn is_ancestor(&self, checkout: &Path, a: &str, d: &str) -> rdm_kernel::Result<bool> {
         self.0.is_ancestor(checkout, a, d)
     }
 
-    fn merge_base(&self, checkout: &Path, a: &str, b: &str) -> rdm_core::kernel::Result<String> {
+    fn merge_base(&self, checkout: &Path, a: &str, b: &str) -> rdm_kernel::Result<String> {
         self.0.merge_base(checkout, a, b)
     }
 
@@ -514,15 +514,15 @@ impl WorktreeRepo for DynWorktreeRepo<'_> {
         checkout: &Path,
         base: &str,
         head: &str,
-    ) -> rdm_core::kernel::Result<Vec<String>> {
+    ) -> rdm_kernel::Result<Vec<String>> {
         self.0.changed_paths(checkout, base, head)
     }
 
-    fn diff(&self, checkout: &Path, base: &str, head: &str) -> rdm_core::kernel::Result<String> {
+    fn diff(&self, checkout: &Path, base: &str, head: &str) -> rdm_kernel::Result<String> {
         self.0.diff(checkout, base, head)
     }
 
-    fn common_dir(&self, checkout: &Path) -> rdm_core::kernel::Result<PathBuf> {
+    fn common_dir(&self, checkout: &Path) -> rdm_kernel::Result<PathBuf> {
         self.0.common_dir(checkout)
     }
 

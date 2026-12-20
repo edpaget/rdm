@@ -4,18 +4,18 @@
 //! the host was built over.
 
 use rdm_core::item_ref::ItemKind;
-use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 use rdm_core::model::Priority;
-use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_search::SearchExtension;
 use rdm_ext_search::search::{ItemStatus, SearchFilter, SearchResult, search};
 use rdm_host::{CallContext, ExtensionHost, Ports};
+use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
 use serde_json::{Value, json};
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))

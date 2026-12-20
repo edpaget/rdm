@@ -3,12 +3,12 @@
 
 use std::sync::LazyLock;
 
-use rdm_core::describe::{EntityInfo, FieldInfo};
 use rdm_core::document::DeclaredKeys;
-use rdm_core::kernel::error::ViewError;
-use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
-use rdm_core::store::RelPath;
 use rdm_core::vocabulary::ACTIVE;
+use rdm_kernel::describe::{EntityInfo, FieldInfo};
+use rdm_kernel::error::ViewError;
+use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+use rdm_kernel::store::RelPath;
 
 use crate::model::Run;
 
@@ -22,7 +22,7 @@ pub const RUN: &str = "run";
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::KindRegistry;
+/// use rdm_kernel::kind::KindRegistry;
 ///
 /// let mut kinds = KindRegistry::new();
 /// kinds.register(rdm_ext_runs::kind::RUN_KIND).unwrap();
@@ -56,7 +56,7 @@ pub const RUN_KIND: KindSpec = KindSpec {
 };
 
 /// The run record's entry in `rdm describe`: the run kind's
-/// [`describe`](rdm_core::kind::KindHooks::describe) hook.
+/// [`describe`](rdm_kernel::kind::KindHooks::describe) hook.
 #[must_use]
 pub fn run_entity() -> EntityInfo {
     EntityInfo {

@@ -6,7 +6,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_runs::RunsExtension;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{object, object_with, string};
@@ -14,6 +13,7 @@ use rdm_host::{
     AdapterHints, CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host,
     Manifest, OperationSpec, Ports,
 };
+use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
 use serde_json::{Value, json};
 
 const RUN_ID: &str = "2026-09-25-0900-c3d4";

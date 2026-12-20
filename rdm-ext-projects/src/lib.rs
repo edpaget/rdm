@@ -30,20 +30,20 @@
 //! command hint, so `rdm project …`, `rdm config …` and `rdm describe` are
 //! generated from them, printed through their views ([`display::view`]).
 //!
-//! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
+//! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core` and the shared `rdm-extkit`,
 //! and on no other extension crate. The `rdm` binary compiles it in behind
 //! its default `ext-projects` cargo feature.
 
 use std::collections::BTreeMap;
 
 use rdm_core::config::Config;
-use rdm_core::store::Store;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, described, object, project, slug, string, strings};
 use rdm_host::{
     AdapterFlag, AdapterHints, CommandHint, Extension, ExtensionError, Host as HostApi, HostStore,
     Manifest, OperationSpec, View, ViewRequest,
 };
+use rdm_kernel::store::Store;
 
 pub mod describe;
 pub mod display;
@@ -728,7 +728,7 @@ mod tests {
         let mut host = rdm_host::ExtensionHost::builder(kinds)
             .extension(Box::new(ProjectsExtension::new()))
             .build();
-        let mut store = rdm_core::store::MemoryStore::with_contents(vec![(
+        let mut store = rdm_kernel::store::MemoryStore::with_contents(vec![(
             "rdm.toml",
             "max_refutations = 2\n",
         )]);
@@ -760,7 +760,7 @@ mod tests {
             )
             .unwrap_err();
         assert!(err.to_string().contains("omit --global"), "{err}");
-        let config = rdm_core::store::RelPath::new("rdm.toml").unwrap();
+        let config = rdm_kernel::store::RelPath::new("rdm.toml").unwrap();
         // The one file `config.set` writes is as it was.
         assert_eq!(store.read(&config).unwrap(), "max_refutations = 2\n");
     }

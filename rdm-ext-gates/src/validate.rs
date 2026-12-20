@@ -25,12 +25,12 @@
 //! transitions, so they are never gated.
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::kernel::Doc;
 use rdm_core::model::GateOverride;
-use rdm_core::store::Store;
 use rdm_core::vocabulary::{PHASE, TASK};
 use rdm_extkit::items::Calls;
 use rdm_host::{CallContext, Change, ChangeAction, Event, Reason, Verdict};
+use rdm_kernel::Doc;
+use rdm_kernel::store::Store;
 use serde::Deserialize;
 
 use crate::error::Error;
@@ -77,7 +77,7 @@ fn entering_reviewed(change: &Change) -> Option<(String, ItemRef)> {
     }
     let status = |text: Option<&str>| {
         text.and_then(|text| Doc::parse(text).ok())
-            .and_then(|doc| rdm_core::query::scalar(&doc, "status").ok().flatten())
+            .and_then(|doc| rdm_kernel::query::scalar(&doc, "status").ok().flatten())
     };
     let before = status(delta.old.as_deref());
     let after = status(delta.new.as_deref());
@@ -108,7 +108,7 @@ fn recorded_override(new: Option<&str>) -> Option<GateOverride> {
     }
     let doc = Doc::parse(new?).ok()?;
     let entry = doc.entry("gate_override")?;
-    rdm_core::kernel::frontmatter::from_frontmatter::<Recorded>(entry)
+    rdm_kernel::frontmatter::from_frontmatter::<Recorded>(entry)
         .ok()
         .map(|recorded| recorded.gate_override)
 }

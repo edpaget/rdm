@@ -11,12 +11,12 @@ use serde::Serialize;
 
 use rdm_core::error::Result;
 use rdm_core::item_ref::{ItemKind, ItemRef};
-use rdm_core::kind::{Kind, KindRegistry};
 use rdm_core::model::ParseError;
-use rdm_core::query::{self, DocQuery};
-use rdm_core::store::Store;
 use rdm_core::vocabulary::{PHASE, REVIEW, ROADMAP, TASK};
 use rdm_extkit::items::{Calls, PlanItems, ReviewRecord, RoadmapRecord, TaskRecord, is_unoffered};
+use rdm_kernel::kind::{Kind, KindRegistry};
+use rdm_kernel::query::{self, DocQuery};
+use rdm_kernel::store::Store;
 
 /// Parses a comma-separated list of item kinds (e.g. `roadmap,phase,task`).
 ///
@@ -312,7 +312,7 @@ pub struct SearchResult {
 /// Searches the plan repo for items matching `query` with optional filters.
 ///
 /// Searches every kind `kinds` marks searchable (its
-/// [`Roles::searchable`](rdm_core::kind::Roles::searchable)), project by
+/// [`Roles::searchable`](rdm_kernel::kind::Roles::searchable)), project by
 /// project, in registration order. Roadmaps, phases, tasks and reviews are
 /// read as the host's records: a title and body each, a review's
 /// comment bodies with its summary, and the filters described on
@@ -529,7 +529,7 @@ fn search_roadmaps<S: Store>(
         return;
     }
     for rm in roadmaps {
-        if !rdm_core::tags::matches_all_tags(rm.tags.as_deref(), required_tags) {
+        if !rdm_kernel::tags::matches_all_tags(rm.tags.as_deref(), required_tags) {
             continue;
         }
         if let Some(result) = scorer.score(
@@ -579,7 +579,7 @@ fn search_phases<S: Store>(
             {
                 continue;
             }
-            if !rdm_core::tags::matches_all_tags(phase.tags.as_deref(), required_tags) {
+            if !rdm_kernel::tags::matches_all_tags(phase.tags.as_deref(), required_tags) {
                 continue;
             }
             let identifier = format!("{roadmap_slug}/{}", phase.stem);
@@ -625,7 +625,7 @@ fn search_tasks<S: Store>(
         {
             continue;
         }
-        if !rdm_core::tags::matches_all_tags(task.tags.as_deref(), required_tags) {
+        if !rdm_kernel::tags::matches_all_tags(task.tags.as_deref(), required_tags) {
             continue;
         }
         if let Some(result) = scorer.score(
@@ -825,11 +825,11 @@ mod tests {
     use super::*;
     use crate::test_kinds;
     use rdm_core::model::Priority;
-    use rdm_core::store::MemoryStore;
     use rdm_extkit::test_support::seed::{
         SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
     };
     use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
+    use rdm_kernel::store::MemoryStore;
 
     fn status(value: &str, phase: bool, task: bool) -> ItemStatus {
         ItemStatus {
@@ -1847,7 +1847,7 @@ mod tests {
                 }],
             },
             body: "Summary mentions zanzibar explicitly.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         rdm_ext_reviews::io::write_review(store, "acme", &id, &doc).unwrap();
         id
@@ -1888,7 +1888,7 @@ mod tests {
                 }],
             },
             body: "Summary mentions aardvark explicitly.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         rdm_ext_reviews::io::write_review(store, "acme", &id, &doc).unwrap();
         id

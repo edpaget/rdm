@@ -33,7 +33,7 @@
 //! [`items::PlanItems`]): each item alone through `phase.get`, `task.get`
 //! and `roadmap.get`, and a roadmap's progress through `roadmap.show` —
 //! never the store.
-//! It depends on `rdm-host`, `rdm-core`, the shared `rdm-extkit`, and on
+//! It depends on `rdm-host`, `rdm-kernel`, `rdm-core`, the shared `rdm-extkit`, and on
 //! `rdm-git` for the code-repository compositions behind its local
 //! operations (its other operations read git only through the host's
 //! workspace ports) — and on no other extension crate. The

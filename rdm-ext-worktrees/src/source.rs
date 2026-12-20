@@ -13,7 +13,7 @@
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
 use rdm_core::ops::status_write::SourceBinding;
-use rdm_core::source::WorktreeRepo;
+use rdm_kernel::source::WorktreeRepo;
 
 use crate::error::{Error, Result};
 use crate::items::{Calls, PlanItems};

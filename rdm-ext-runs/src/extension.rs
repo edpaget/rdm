@@ -2,7 +2,6 @@
 //! crate's own run, JSON and cost-report functions.
 
 use chrono::Utc;
-use rdm_core::kind::KindSpec;
 use rdm_core::model::Effort;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
@@ -12,6 +11,7 @@ use rdm_host::{
     AdapterHints, CommandHint, Extension, ExtensionError, FlagHint, Host, HostStore, Manifest,
     OperationSpec, View, ViewRequest, Warning,
 };
+use rdm_kernel::kind::KindSpec;
 use rdm_transcript::FsTranscriptSource;
 use rdm_transcript::transcript::{
     locate_session, locate_workflow_run, reap_session, reap_workflow_run,

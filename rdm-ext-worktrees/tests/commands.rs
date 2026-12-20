@@ -4,10 +4,10 @@
 
 mod support;
 
-use rdm_core::store::MemoryStore;
 use rdm_ext_worktrees::commands::{ResolveError, resolve_item, resolve_target};
 use rdm_ext_worktrees::{Error, PlanItems, TopLevel, source};
 use rdm_git::worktree::{ItemRef, WorktreeError};
+use rdm_kernel::store::MemoryStore;
 use support::{Items, Phase, Task, context, host, host_without_items, unreadable_error};
 
 /// One roadmap (`my-roadmap`) carrying phase number 2

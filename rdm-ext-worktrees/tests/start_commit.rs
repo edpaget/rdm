@@ -14,7 +14,6 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::store::MemoryStore;
 use rdm_ext_worktrees::status::{HostWorktrees, validate_start_commit};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{object, string};
@@ -23,6 +22,7 @@ use rdm_host::{
     ErrorClass, Extension, ExtensionError, ExtensionHost, Host, Manifest, OperationSpec, Ports,
     RepoPorts, Workspace,
 };
+use rdm_kernel::store::MemoryStore;
 use serde_json::{Value, json};
 use support::{context, git};
 use tempfile::TempDir;

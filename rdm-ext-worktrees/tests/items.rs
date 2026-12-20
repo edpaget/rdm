@@ -12,14 +12,14 @@ use std::path::{Path, PathBuf};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
 use rdm_core::ops::status_write::{SourceBinding, SourceStamp, WorktreeStatus};
-use rdm_core::source::{LinkedWorktree, WorktreeRepo};
-use rdm_core::store::MemoryStore;
 use rdm_core::worktree::WorktreeObservation;
 use rdm_ext_worktrees::items::{WorktreeItemError, resolve, state};
 use rdm_ext_worktrees::json::ItemStateJson;
 use rdm_ext_worktrees::status::{StatusRequest, WorktreePorts, worktree_status};
 use rdm_ext_worktrees::{PlanItems, TopLevel};
 use rdm_host::{Ports, RepoPorts, Workspace};
+use rdm_kernel::source::{LinkedWorktree, WorktreeRepo};
+use rdm_kernel::store::MemoryStore;
 use serde_json::json;
 use support::{Items, context, host, host_without_items, unreadable_error};
 
@@ -247,7 +247,7 @@ fn without_the_item_operations_every_read_reports_them_missing() {
 struct ScriptedRepo;
 
 impl WorktreeRepo for ScriptedRepo {
-    fn linked_worktrees(&self) -> rdm_core::kernel::Result<Vec<LinkedWorktree>> {
+    fn linked_worktrees(&self) -> rdm_kernel::Result<Vec<LinkedWorktree>> {
         Ok(vec![LinkedWorktree {
             key: "rm".to_string(),
             branch: "roadmap/rm".to_string(),
@@ -255,19 +255,19 @@ impl WorktreeRepo for ScriptedRepo {
         }])
     }
 
-    fn status_porcelain(&self, _: &Path) -> rdm_core::kernel::Result<String> {
+    fn status_porcelain(&self, _: &Path) -> rdm_kernel::Result<String> {
         Ok(String::new())
     }
 
-    fn current_branch(&self, _: &Path) -> rdm_core::kernel::Result<Option<String>> {
+    fn current_branch(&self, _: &Path) -> rdm_kernel::Result<Option<String>> {
         Ok(Some("roadmap/rm".to_string()))
     }
 
-    fn head(&self, _: &Path) -> rdm_core::kernel::Result<String> {
+    fn head(&self, _: &Path) -> rdm_kernel::Result<String> {
         Ok("f".repeat(40))
     }
 
-    fn resolve_commit(&self, _: &Path, rev: &str) -> rdm_core::kernel::Result<String> {
+    fn resolve_commit(&self, _: &Path, rev: &str) -> rdm_kernel::Result<String> {
         Ok(if rev == "HEAD" {
             "f".repeat(40)
         } else {
@@ -275,23 +275,23 @@ impl WorktreeRepo for ScriptedRepo {
         })
     }
 
-    fn is_ancestor(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<bool> {
+    fn is_ancestor(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<bool> {
         Ok(true)
     }
 
-    fn merge_base(&self, _: &Path, a: &str, _: &str) -> rdm_core::kernel::Result<String> {
+    fn merge_base(&self, _: &Path, a: &str, _: &str) -> rdm_kernel::Result<String> {
         Ok(format!("merge-base-of-{a}"))
     }
 
-    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<Vec<String>> {
+    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<Vec<String>> {
         Ok(vec!["src/lib.rs".to_string()])
     }
 
-    fn diff(&self, _: &Path, base: &str, head: &str) -> rdm_core::kernel::Result<String> {
+    fn diff(&self, _: &Path, base: &str, head: &str) -> rdm_kernel::Result<String> {
         Ok(format!("diff {base}..{head}"))
     }
 
-    fn common_dir(&self, path: &Path) -> rdm_core::kernel::Result<PathBuf> {
+    fn common_dir(&self, path: &Path) -> rdm_kernel::Result<PathBuf> {
         Ok(path.join(".git"))
     }
 

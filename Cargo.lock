@@ -2317,6 +2317,7 @@ dependencies = [
  "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-host",
+ "rdm-kernel",
  "serde",
  "serde_json",
 ]
@@ -2345,6 +2346,7 @@ dependencies = [
  "rdm-core",
  "rdm-extkit",
  "rdm-host",
+ "rdm-kernel",
  "serde",
  "serde_ignored",
  "serde_json",
@@ -2373,6 +2375,7 @@ dependencies = [
  "rdm-core",
  "rdm-extkit",
  "rdm-host",
+ "rdm-kernel",
  "serde",
  "serde_json",
 ]
@@ -2422,6 +2425,7 @@ dependencies = [
  "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-host",
+ "rdm-kernel",
  "rdm-transcript",
  "serde",
  "serde_json",
@@ -2440,6 +2444,7 @@ dependencies = [
  "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-host",
+ "rdm-kernel",
  "serde",
  "serde_json",
 ]
@@ -2467,6 +2472,7 @@ dependencies = [
  "rdm-extkit",
  "rdm-git",
  "rdm-host",
+ "rdm-kernel",
  "serde",
  "serde_json",
  "tempfile",

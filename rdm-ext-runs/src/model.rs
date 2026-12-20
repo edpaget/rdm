@@ -314,7 +314,7 @@ impl Run {
 mod tests {
     use std::collections::HashSet;
 
-    use rdm_core::kernel::frontmatter::{from_frontmatter as from_str, to_string};
+    use rdm_kernel::frontmatter::{from_frontmatter as from_str, to_string};
 
     use super::*;
 

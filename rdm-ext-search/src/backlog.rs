@@ -12,10 +12,10 @@ use serde::Serialize;
 
 use rdm_core::error::Result;
 use rdm_core::item_ref::ItemKind;
-use rdm_core::kind::KindRegistry;
-use rdm_core::kind::Lifecycle;
-use rdm_core::store::Store;
 use rdm_extkit::items::{Calls, PlanItems, RoadmapRecord, TaskRecord, is_unoffered};
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::kind::Lifecycle;
+use rdm_kernel::store::Store;
 
 use crate::search::SearchFilter;
 
@@ -191,7 +191,7 @@ pub fn report<S: Store + Calls>(
         .iter()
         .filter(|task| {
             opts.tag.as_ref().is_none_or(|t| {
-                rdm_core::tags::matches_all_tags(task.tags.as_deref(), std::slice::from_ref(t))
+                rdm_kernel::tags::matches_all_tags(task.tags.as_deref(), std::slice::from_ref(t))
             })
         })
         .cloned()
@@ -206,7 +206,7 @@ pub fn report<S: Store + Calls>(
         .into_iter()
         .filter(|roadmap| {
             opts.tag.as_ref().is_none_or(|t| {
-                rdm_core::tags::matches_all_tags(roadmap.tags.as_deref(), std::slice::from_ref(t))
+                rdm_kernel::tags::matches_all_tags(roadmap.tags.as_deref(), std::slice::from_ref(t))
             })
         })
         .collect();
@@ -429,26 +429,25 @@ mod tests {
     use crate::test_kinds;
     use rdm_core::error::Error;
     use rdm_core::model::Priority;
-    use rdm_core::store::MemoryStore;
     use rdm_extkit::test_support::seed::{
         SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
     };
     use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
+    use rdm_kernel::store::MemoryStore;
 
     /// Moves roadmap `slug` and its phases to the archive layout straight
     /// through the kind registry: the roadmap operations live in the
     /// roadmaps extension.
     fn archive_roadmap(store: &mut MemoryStore, project: &str, slug: &str) {
-        use rdm_core::kind::DocRef;
         use rdm_core::vocabulary::{ARCHIVE, PHASE, ROADMAP};
+        use rdm_kernel::kind::DocRef;
         let phases = rdm_ext_roadmaps::io::list_phases(store, project, slug).unwrap();
         for doc in phases
             .iter()
             .map(|(stem, _)| DocRef::new(PHASE, format!("{slug}/{stem}")))
             .chain(std::iter::once(DocRef::new(ROADMAP, slug)))
         {
-            rdm_core::kernel::relocate::relocate(test_kinds(), store, project, &doc, ARCHIVE)
-                .unwrap();
+            rdm_kernel::relocate::relocate(test_kinds(), store, project, &doc, ARCHIVE).unwrap();
         }
     }
 
