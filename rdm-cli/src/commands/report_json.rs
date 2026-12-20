@@ -204,7 +204,7 @@ mod tests {
         let mut landed = CommitReport::default();
         landed.sha = Some("abc".to_owned());
         landed.committed = vec!["a.md".to_owned()];
-        let scoped = ScopedCommit::whole_tree(whole.clone(), landed);
+        let scoped = rdm_store_git::whole_tree_commit(whole.clone(), landed);
         assert_eq!(scoped.report, whole);
         let v = serde_json::to_value(commit(&scoped, None)).unwrap();
         assert_eq!(v["commit"], "abc");

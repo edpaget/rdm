@@ -94,5 +94,18 @@ impl From<rdm_kernel::Error> for GitError {
     }
 }
 
+impl From<GitError> for rdm_kernel::Error {
+    /// Carries a porcelain failure across the kernel's plan-repo port
+    /// ([`PlanRepo`](rdm_kernel::store::PlanRepo)) as
+    /// [`Error::Git`](rdm_kernel::Error::Git): a [`GitError::Git`]'s message
+    /// as it is, any other variant's text.
+    fn from(err: GitError) -> Self {
+        match err {
+            GitError::Git(msg) => rdm_kernel::Error::Git(msg),
+            other => rdm_kernel::Error::Git(other.to_string()),
+        }
+    }
+}
+
 /// A convenience `Result` type for git-porcelain operations.
 pub type Result<T> = std::result::Result<T, GitError>;

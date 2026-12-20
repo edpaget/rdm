@@ -6,9 +6,11 @@
 
 mod memory;
 mod overlay;
+pub mod repo;
 
 pub use memory::{MEMORY_EPOCH, MemoryStore};
 pub use overlay::{StagedEntry, StagedOverlay};
+pub use repo::PlanRepo;
 
 use chrono::{DateTime, Utc};
 
@@ -347,6 +349,17 @@ pub trait VersionedStore: Store {
         let _ = rev;
         Err(crate::Error::HistoryUnavailable)
     }
+
+    /// The plan repo's version control beyond its documents — the session's
+    /// changeset, merges and remotes — when this store is backed by a
+    /// repository that keeps them; `None` (the default) when it is not.
+    ///
+    /// The git store offers it. The in-memory and filesystem stores, and a
+    /// store port an extension is handed, keep the default, so an extension
+    /// never reaches the repository through its store.
+    fn plan_repo(&mut self) -> Option<&mut dyn PlanRepo> {
+        None
+    }
 }
 
 /// One committed revision of a stored document, as listed by
@@ -412,6 +425,10 @@ impl VersionedStore for Box<dyn VersionedStore + Send + Sync> {
 
     fn resolve_revision(&self, rev: &str) -> Result<Option<String>> {
         (**self).resolve_revision(rev)
+    }
+
+    fn plan_repo(&mut self) -> Option<&mut dyn PlanRepo> {
+        (**self).plan_repo()
     }
 }
 
@@ -563,5 +580,13 @@ mod tests {
             VersionedStore::revisions_of(&boxed, &path).unwrap(),
             expected
         );
+    }
+
+    #[test]
+    fn the_in_memory_store_keeps_no_plan_repo_boxed_or_not() {
+        let mut plain = MemoryStore::new();
+        assert!(plain.plan_repo().is_none());
+        let mut boxed: Box<dyn VersionedStore + Send + Sync> = Box::new(plain);
+        assert!(VersionedStore::plan_repo(&mut boxed).is_none());
     }
 }

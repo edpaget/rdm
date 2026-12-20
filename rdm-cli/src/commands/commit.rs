@@ -104,7 +104,7 @@ fn commit(
         let commit_report = store
             .commit_whole_tree(&msg)
             .context("failed to create git commit")?;
-        return Ok(ScopedCommit::whole_tree(report, commit_report));
+        return Ok(rdm_store_git::whole_tree_commit(report, commit_report));
     }
 
     Ok(match changeset {

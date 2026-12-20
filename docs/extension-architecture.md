@@ -66,6 +66,11 @@ already means git hooks and `.claude/hooks`. Neither word is used below.
   and git backends, the overlay, staging, the flush precondition, the advisory
   lock, sessions and the per-session changeset journal. These are already
   mechanism-only (principles §3) and move as they are.
+- **The plan-repo port** (`rdm-kernel/src/store/repo.rs`): `PlanRepo`, the
+  plan repo's version control beyond its documents — the session's
+  changeset, merges and remotes — with the file-status report types it
+  returns. A store offers it through `VersionedStore::plan_repo`; the git
+  backend implements it.
 - **Generic documents.** Frontmatter kept as an ordered mapping plus a
   markdown body, read and written by the existing `frontmatter` module.
 - **Projects** as the scope documents live in.
