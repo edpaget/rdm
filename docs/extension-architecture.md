@@ -788,10 +788,13 @@ independently revertible. The operator has committed to the whole sequence
    respells a document's declared reference fields in place, which let
    `reference_scalars`, `ReferenceScalar`, `ReferenceStyle` and `Sharing`
    become crate-private, and `Doc::from_view` let `UnknownKeys::entries`
-   follow. Link checking, backlinks and resolution stay in
-   `rdm_core::ops::links`, generic over a `&KindRegistry`, because they
-   need the project's source config, core's error enum, the source
-   selection and the comment-target vocabulary; and the operations stay in
+   follow. Link checking, backlinks and resolution now live in
+   `rdm_ext_links::ops`, generic over a `&KindRegistry`, with their
+   refusals in `rdm_ext_links::Error` (each with the `links.<variant>` code
+   and the class it had in core); the four things they need, the project's
+   source config, core's error enum, the source selection and the
+   comment-target vocabulary, are all shared below the extensions. The
+   operations stay in
    the built-in `links` extension rather than rdm-host's `kernel`
    extension (decision D7), since rdm-host may reach only the kernel crate
    and the move would rename their error codes from `links.*` to
@@ -1044,25 +1047,88 @@ document struct and status enum live in the extension that owns it:
 `task` in `rdm-ext-tasks`, `plan` in `rdm-ext-plans`, `roadmap` and
 `phase` in `rdm-ext-roadmaps`, `review` in `rdm-ext-reviews` and `run` in
 `rdm-ext-runs`. Below the extensions, `rdm-core` (over `rdm-kernel`)
-holds what more than one of them must agree on:
+holds what more than one of them must agree on. Module by module, with why
+each is shared:
 
-- the kind registry and its base, `vocabulary::base_registry()`, which
-  declares no kind and reserves `change`;
-- the lifecycle vocabulary (`Lifecycle`/`StatusValue`);
-- `vocabulary`: the kind, layout and relation names, the reserved roadmap
-  slugs and the phase alias forms;
-- the reference grammar: `ItemRef`, `ReviewTarget`, `ReviewTargetKind`,
-  `parse_review_target_ref`, `item_ref_uri` and `is_full_commit_sha`;
-- `AnchorState`, for `kind_links`;
-- the field types more than one kind uses: `Priority`, `GateOverride`,
-  `Difficulty`, `ModelTier`, `Effort`, `StatusNote` and `ParseError`;
-- the scope: `Project`, `Source`, config and paths;
-- the kind-generic status write (`ops::status_write`).
+- `vocabulary`: the kind, layout and relation names, reserved roadmap
+  slugs and phase alias forms every extension and adapter spells alike,
+  and `base_registry()`, which every host starts from.
+- `model`: the field types more than one kind uses (`Priority`,
+  `GateOverride`, `Difficulty`, `ModelTier`, `Effort`, `StatusNote`,
+  `ParseError`, `AnchorState`), the review-target grammar (`ReviewTarget`,
+  `ReviewTargetKind`, `parse_review_target_ref`, `is_full_commit_sha`,
+  `revs_match`) and the scope's `Project` and `Source`.
+- `item_ref`: `ItemRef`, `ItemKind`, `item_ref_uri`, `canonical_item_ref`
+  and `resolve_phase_stem_in`, the reference grammar that links, plans,
+  reviews, gates, worktrees, search and the adapters parse.
+- `kind_links`: the vocabulary the links and reviews extensions exchange
+  through `review.annotations` (`AnnotationQuery`, `PartAnnotation`,
+  `CommentTarget`, `TargetLevel`, `TargetReason`), and the not-found error
+  every kind's reader raises (`missing`).
+- `document`: `Document<T>` and `DeclaredKeys`, the typed document every
+  kind's owner reads and writes.
+- `io`: the typed parse at the head and at a revision (`parse_stored`,
+  `parse_stored_at`), `rdm.toml` and `project.md` reads and writes, and
+  the links file-format floor that both the roadmaps writer and the link
+  migration raise (`ensure_links_min_rdm_version`, `links_floor_raise`).
+- `error`: the matchable error enum of the shared layer, with the
+  refusals that shared code raises. A moved feature's own enum wraps it as
+  one transparent `Core` variant ([principles](principles.md) §5).
+  `rdm_extkit` maps it to operation error codes and classes, and the
+  server maps it to problem responses.
+- `config`: `rdm.toml` and the global config: one file, one key table and
+  one validator that the CLI, the server and the gates, models, projects,
+  roadmaps and worktrees extensions read. Decision 14 rejected
+  per-extension config tables.
+- `root`: locating the plan repo and the global config file before any
+  host exists ([principles](principles.md) §1 carve-out (a)).
+- `paths`: the scope's paths (`rdm.toml`, the project directory,
+  `project.md`) and the source-path normalisation that links and reviews
+  share.
+- `source_select`: the one source-repository decision that link check
+  (`rdm-ext-links`) and change reviews (the CLI's and the server's source
+  discovery) both make, with deliberately different fallbacks.
+- `worktree`: the worktree observation that the worktrees extension
+  produces and the gates extension reads through `gate.check`.
+- `json`: the JSON shapes more than one extension emits: `PlanRefJson` and
+  `refs` (plans, roadmaps, tasks, extkit), `target_reason_json` and
+  `ANCHOR_STATE_NOT_RECORDED` (links, reviews), and the history entry
+  (`phase.history`, `task.history`).
+- `display`: the label helpers roadmaps and tasks share
+  (`gate_override_label`, `plans_label`, `has_tags`, `join_tags`), and
+  `body_lines` and `render_numbered_body`, whose numbering review anchors
+  and the CLI's numbered bodies must agree on.
+- `ops` (`mutate`, `mutate_with`): the one-flush mutation seam that the
+  CLI, the server and the extensions route a write through.
+- `ops::status_write`: the kind-generic status write (roadmaps, tasks,
+  worktrees, extkit).
+- `ops::update`: the update request types that roadmaps and tasks both
+  apply.
+- `ops::history`: a kind's typed revision history, read by
+  `phase.history` and `task.history`.
+- `ops::id`: the timestamp ids that reviews and runs mint.
+- `ops::init` and `ops::project` (`create_project`, `list_projects`):
+  creating a plan repo and its first project, which `rdm init` does before
+  any host exists and in every build (`rdm-ext-projects` is an optional
+  feature), and listing projects, which search, `roadmap.overview` and the
+  server span.
+- `link`, `describe`, `frontmatter` (private), `kernel` and the
+  `pub use rdm_kernel::{…}` modules: kernel re-exports. Phase 9 removes
+  them.
+- `test_fixture`: test-only (`#[cfg(test)]`).
 
 Each is shared because extension crates never depend on one another
 (outside dev-dependencies), so whatever two of them must agree on lives
-below them. Deciding what else leaves `rdm-core` is
-rdm:roadmap/retire-rdm-core-facade's.
+below them.
+
+The feature code that used to sit in `rdm-core` now lives with its owner:
+link resolution, backlinks, link check, the link migration and the link
+JSON in `rdm-ext-links`; project source updates, the `describe` listing and
+the project and config JSON in `rdm-ext-projects`; and the tag inventory
+and snippet truncation in `rdm-ext-search`. The refusals that only that
+code raised left `rdm_core::error::Error` with it, for
+`rdm_ext_links::Error` and `rdm_ext_projects::Error`, each keeping the code
+and class it had in core ([principles](principles.md) §5).
 
 ## Risks
 

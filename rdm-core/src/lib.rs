@@ -1,11 +1,20 @@
 #![warn(missing_docs)]
-//! rdm-core: data model, parsing, file I/O, and index generation for rdm.
+//! rdm-core: the shared layer below rdm's extensions.
+//!
+//! It holds what more than one extension or adapter must agree on, since
+//! extension crates never depend on one another: the vocabulary and base
+//! registry, the field types and reference grammar kinds share, the shared
+//! error enum, the plan repo's configuration and scope, and the few
+//! operations more than one owner calls. It declares no kind. Every module
+//! and the reason it is shared are listed in `docs/extension-architecture.md`
+//! § "What the shared crates hold, and why".
 
 /// Plan repo configuration (`rdm.toml`).
 pub mod config;
-/// Model introspection: discover what rdm tracks and the shape of each entity.
+/// The kernel's model introspection types, re-exported.
 pub mod describe;
-/// Display formatting functions for roadmaps, phases, and projects.
+/// The label helpers roadmaps and tasks share, and the body numbering review
+/// anchors and numbered bodies agree on.
 pub mod display;
 /// Generic document wrapper combining frontmatter with a markdown body.
 pub mod document;
@@ -18,7 +27,7 @@ mod frontmatter;
 pub mod io;
 /// The typed view of a reference to a roadmap, phase, task or plan.
 pub mod item_ref;
-/// Serializable JSON output types for CLI and API consumers.
+/// The JSON shapes more than one extension emits.
 pub mod json;
 /// The pieces of link checking and backlinks a kind supplies as code: its
 /// structural commit references, its parts' code anchors, and its
@@ -29,9 +38,7 @@ pub mod kind_links;
 pub mod link;
 /// The field types and reference grammar more than one kind shares.
 pub mod model;
-/// Model-tier sizing policy: resolves a dispatch step (plus an optional
-/// caller hint) to a concrete model id via the `[models]` config.
-/// Domain operations for plan repo entities.
+/// The mutation seam and the operations more than one owner calls.
 pub mod ops;
 /// Path builders for plan repo layout.
 pub mod paths;
@@ -44,6 +51,8 @@ pub mod source_select;
 /// A frontmatter type for the generic document and frontmatter tests.
 #[cfg(test)]
 pub(crate) mod test_fixture;
+/// The kind, layout and relation names every extension spells alike, and
+/// the base registry every host starts from.
 pub mod vocabulary;
 /// The worktree observation vocabulary the worktrees extension answers in
 /// and the `reviewed` transition gate's cleanliness precondition reads.

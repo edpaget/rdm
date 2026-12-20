@@ -827,8 +827,9 @@ operations read git only through the host's workspace ports:
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
-arm composed more than that, the composition lives in `rdm-core` and both
-call it. Parity is held binary against binary by the `op_parity` test
+arm composed more than that, the composition lives in the extension's
+crate (or, for an adapter-only composition, in the adapter) and both call
+it. Parity is held binary against binary by the `op_parity` test
 target (see [First-party operations](#first-party-operations)).
 
 A family moved out of `rdm-core` (step 7 of the
