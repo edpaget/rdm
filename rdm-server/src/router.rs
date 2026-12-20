@@ -14,8 +14,9 @@ pub const CHANGESET_HEADER: &str = "x-rdm-changeset";
 /// Header carrying the "this was staged, not committed" warning and the
 /// exact command that lands it.
 ///
-/// Set on **mutating** responses only (anything that is not a safe method),
-/// and only under the staging-only default: under `--autocommit` the write
+/// Set on **mutating** responses only (anything that is not a safe method,
+/// and not a `/ops/*` host operation, which stages nothing), and only under
+/// the staging-only default: under `--autocommit` the write
 /// did reach a commit, so there is nothing pending to report. Together with
 /// the per-mutation stderr warning this is what makes staging loud per
 /// *mutation* rather than per *process* — a boot line has long scrolled away
@@ -135,6 +136,7 @@ pub fn build_router(state: AppState) -> Router {
             "/projects/{project}/tasks/{task}/promote",
             post(handlers::tasks::promote_task),
         )
+        .route("/ops/{name}", post(handlers::ops::call_operation))
         .route("/static/edit.js", get(handlers::static_assets::edit_js))
         .route(
             "/static/review-highlight.js",
@@ -157,7 +159,10 @@ pub fn build_router(state: AppState) -> Router {
                 let changeset = changeset.clone();
                 let staged_notice = staged_notice.clone();
                 async move {
-                    let mutating = is_mutating(req.method());
+                    // A host operation stages nothing: it reads, or lands
+                    // or drops what is already staged.
+                    let mutating =
+                        is_mutating(req.method()) && !req.uri().path().starts_with("/ops/");
                     let mut response = next.run(req).await;
                     if let Some(id) = changeset
                         && let Ok(value) = axum::http::HeaderValue::from_str(&id)

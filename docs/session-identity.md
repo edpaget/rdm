@@ -793,6 +793,11 @@ through a test-only counter, not time.
 
 ## CLI surface
 
+The session commands run the host's own `session.*` operations
+(`docs/extension-host.md` § Host operations), so `rdm op call session.list`
+and the rest reach them too. The session they act on is always the store's
+own: the one its writes journal under.
+
 | Command | Purpose |
 | --- | --- |
 | `rdm session id` | Print this session's changeset id. `--format json` adds `rung`, `resolve_micros`, and `lease_bootstrapped`. Text mode prints the bare id for `$(...)` capture. |
@@ -939,6 +944,13 @@ so the id needed for `rdm commit --changeset <id>` is always in reach.
 scoped commit instead. The full disposition, including the alternatives
 rejected, is in `docs/scoping-model-decision.md` § "Which Interaction Layers
 Are Covered".
+
+`rdm serve` resolves its changeset the same way at startup (`RDM_SESSION`,
+else the rung chain), and the host's plan-repo operations it offers at
+`POST /ops/<name>` see only that changeset: `session.id` answers the
+server's id, and `repo.commit` and `repo.discard` land or drop what HTTP
+clients staged and nothing else (`docs/rest-api.md` § Plan-repo
+operations).
 
 ### Reads are not scoped
 

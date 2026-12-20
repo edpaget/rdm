@@ -8,7 +8,7 @@ rdm includes a REST API server for programmatic integrations beyond the CLI.
 rdm serve --port 8400
 ```
 
-The server binds to `127.0.0.1` by default. Use `--host` to change the bind address.
+The server binds to `127.0.0.1` by default. Use `--bind` to change the bind address.
 
 ## Endpoints
 
@@ -26,6 +26,54 @@ Endpoints mirror the CLI commands. All endpoints accept and return JSON by defau
 | `POST` | `/projects/:project/tasks` | Create a new task |
 | `PATCH` | `/projects/:project/tasks/:task` | Update a task |
 | `GET` | `/projects/:project/annotations?target=…` | List what annotates a code location (see [Code-location annotations](#code-location-annotations)) |
+| `POST` | `/ops/:name` | Run one of the host's plan-repo operations (see [Plan-repo operations](#plan-repo-operations-post-opsname)) |
+
+## Plan-repo operations: `POST /ops/:name`
+
+The host's own plan-repo operations — `repo.status`, `repo.commit`,
+`repo.discard`, `repo.conflicts`, `session.id`, `session.journal`,
+`session.list`, the ones `rdm status`, `rdm commit` and the rest run — are
+offered at `POST /ops/<name>`, under the policy below. The route serves only
+these operations: any other name is `404` until the generic operation route
+serves every operation. A build without the `git` feature registers none of
+them, so every `/ops/<name>` is `404` there.
+
+- **Request.** The operation's input as a JSON object
+  (`Content-Type: application/json`). Any other body is `415`, so a
+  cross-site form cannot post one; the server sends no CORS headers, so a
+  cross-origin JSON request fails its preflight.
+- **Response.** `200 application/json`:
+  `{"output": <the operation's output>, "warnings": [{"code", "message"}]}`.
+  This representation is provisional until the generic operation route
+  settles one for every operation.
+- **Errors** are Problem Details: an input the operation's schema refuses is
+  `400` naming each violation; a refusal is `409` (`repo.discard` without
+  `force`, say); a git failure is `500`.
+- **Session.** Every call runs over the server's own changeset — the one its
+  mutations journal to and `x-rdm-changeset` names — so `repo.commit` and
+  `repo.discard` land or drop what HTTP clients staged, and nothing else.
+- **`Host` check.** While the server is bound to loopback (the default), a
+  request whose `Host` header is not `localhost`, `127.0.0.1` or `[::1]` (any
+  port) is `403`, which defeats DNS rebinding. Binding `rdm serve --bind` to
+  a non-loopback address is the operator opting into network exposure, under
+  the server's existing model: no authentication, as for every mutating route.
+- **`x-rdm-staged`** is never set on an `/ops` response: these operations
+  stage nothing.
+
+### Policy
+
+An explicit allowlist, not an operation hint. A refusal is `403`, and its
+detail names the command to run at the server's shell instead.
+
+| Operation | Over HTTP | Why |
+|---|---|---|
+| `repo.status` | allowed; `fetch: true` is `403` | read-only; a fetch is network access from the server process |
+| `repo.commit` | allowed for the server's own changeset; `all` or `changeset` is `403` | landing what HTTP clients staged is what `--autocommit` already does; another session's changeset, or the whole tree, is the operator's call at a shell |
+| `repo.discard` | allowed for the server's own changeset with `force: true`; `all` is `403` | the clients that staged it may drop it; `all` destroys every session's work |
+| `repo.conflicts`, `session.id`, `session.journal`, `session.list` | allowed | read-only |
+| `repo.resolve` | `403` | completes or edits a merge the operator is running in the working tree |
+| `session.adopt`, `session.discard`, `session.gc` | `403` | they re-point or delete changeset state that CLI sessions own |
+| `remote.add`, `remote.remove`, `remote.list`, `remote.fetch`, `remote.push`, `remote.pull` | `403` (current policy, pending task `remote-commands-over-http`) | add followed by push exfiltrates the plan repo, fetch and pull pull foreign content in, every one is network access, and remote URLs can embed tokens. Task `remote-commands-over-http` tracks serving fetch, push, pull and list over HTTP |
 
 ## Review comments
 
@@ -192,6 +240,10 @@ rdm commit --changeset <id>     # land what the server staged
 rdm session list                # find the id if you did not capture a header
 ```
 
+An HTTP client can land them itself: `POST /ops/repo.commit` with
+`{"message": "…"}` commits the server's own changeset, scoped (see
+[Plan-repo operations](#plan-repo-operations-post-opsname)).
+
 ### Committing on every mutation
 
 Pass `--autocommit` to the `rdm-server` binary, or set
@@ -203,10 +255,10 @@ trailing `--changeset` with no argument, or a blank id, falls back to the
 ordinary session-resolution chain rather than naming a changeset `""`.
 
 These two flags are read by the standalone `rdm-server` binary. The `rdm serve`
-CLI subcommand starts the same router on the staging-only default but does not
-currently parse them, and does not pre-resolve a changeset id — so it emits no
-`x-rdm-changeset` header and its `x-rdm-staged` text renders the id as
-`<unresolved>`. Use `rdm session list` to find the changeset in that case.
+CLI subcommand starts the same router on the staging-only default and does not
+parse them, but it does resolve its changeset at startup — `RDM_SESSION` when
+set, else the ordinary session-resolution chain — prints it in the boot
+warning, and advertises it as `x-rdm-changeset`.
 
 ### Concurrent writers
 

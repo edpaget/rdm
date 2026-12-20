@@ -19,11 +19,23 @@ pub fn run(
         resolve_quick_filters(repo_config, &quick_filter).context("invalid quick filter")?;
     let rt = tokio::runtime::Runtime::new().context("failed to create tokio runtime")?;
     rt.block_on(async {
+        // The changeset every HTTP mutation journals to, and the one
+        // `POST /ops/repo.commit` lands: `RDM_SESSION` when set, else the
+        // rung chain, resolved once here and advertised as
+        // `X-Rdm-Changeset`.
+        let explicit = std::env::var("RDM_SESSION")
+            .ok()
+            .filter(|id| !id.trim().is_empty());
         let state = rdm_server::state::AppState {
             plan_root: root.clone(),
             quick_filters,
+            loopback_only: is_loopback(&bind),
             ..Default::default()
-        };
+        }
+        .with_resolved_changeset(explicit);
+        if let Some(notice) = state.boot_notice() {
+            eprintln!("{notice}");
+        }
         let app = rdm_server::router::build_router(state);
         let addr = format!("{bind}:{port}");
         let listener = tokio::net::TcpListener::bind(&addr)
@@ -38,6 +50,18 @@ pub fn run(
         Ok::<(), anyhow::Error>(())
     })?;
     Ok(())
+}
+
+/// Whether `bind` names a loopback address: `localhost`, or an IP address
+/// that is loopback. Anything else is the operator opting into network
+/// exposure.
+fn is_loopback(bind: &str) -> bool {
+    bind.eq_ignore_ascii_case("localhost")
+        || bind
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 async fn shutdown_signal() {
@@ -101,6 +125,28 @@ fn resolve_quick_filters(
         .as_ref()
         .map(|s| s.quick_filters.clone())
         .unwrap_or_default())
+}
+
+#[cfg(test)]
+mod loopback {
+    use super::is_loopback;
+
+    #[test]
+    fn loopback_binds_are_recognised() {
+        for bind in [
+            "127.0.0.1",
+            "127.0.0.2",
+            "::1",
+            "[::1]",
+            "localhost",
+            "LocalHost",
+        ] {
+            assert!(is_loopback(bind), "{bind}");
+        }
+        for bind in ["0.0.0.0", "::", "192.168.1.10", "example.com"] {
+            assert!(!is_loopback(bind), "{bind}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -46,6 +46,12 @@ pulldown-cmark = { workspace = true }
 [features]
 git = ["dep:rdm-store-git", "dep:rdm-git"]
 
+# The host's plan-repo operations are registered only with `git`, so the
+# `/ops` suite runs only then.
+[[test]]
+name = "ops"
+required-features = ["git"]
+
 [dev-dependencies]
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 tower = { workspace = true }

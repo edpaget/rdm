@@ -100,6 +100,14 @@ pub struct AppState {
     /// It is not merely advertised: [`AppState::store`] passes it to the
     /// [`StoreFactory`], so the writes really do journal here.
     pub changeset: Option<String>,
+    /// Whether the server is bound to loopback only.
+    ///
+    /// While it is set, `POST /ops/{name}` refuses (403) a request whose
+    /// `Host` header is not `localhost`, `127.0.0.1` or `[::1]`, on any
+    /// port, which defeats DNS rebinding. Defaults to `true`; `rdm serve`
+    /// clears it when `--bind` names a non-loopback address, the operator
+    /// opting into network exposure.
+    pub loopback_only: bool,
 }
 
 /// What the server does with a mutation's writes once they are on disk.
@@ -238,6 +246,7 @@ impl Default for AppState {
             store_factory: Arc::new(default_store_factory),
             mutation_policy: MutationPolicy::default(),
             changeset: None,
+            loopback_only: true,
         }
     }
 }

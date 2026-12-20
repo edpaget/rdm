@@ -2,6 +2,8 @@
 pub mod annotations;
 /// Health check endpoint.
 pub mod health;
+/// The host's plan-repo operations, `POST /ops/{name}`.
+pub mod ops;
 /// Phase detail endpoint.
 pub mod phases;
 /// Project listing endpoint.
