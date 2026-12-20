@@ -38,6 +38,9 @@ use rdm_host::{
 /// `plan`, `review`, `run`.
 fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = ExtensionHost::builder(rdm_core::vocabulary::base_registry());
+    // The host's own plan-repo operations, over a git plan repo.
+    #[cfg(feature = "git")]
+    let builder = builder.repo_operations();
     #[cfg(feature = "ext-roadmaps")]
     let builder = builder.extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()));
     #[cfg(feature = "ext-tasks")]
@@ -121,12 +124,15 @@ pub(crate) fn doctor_host(global: &GlobalConfig) -> ExtensionHost<'static> {
     with_trusted(builtins(), global, None).build()
 }
 
-/// The names of the extensions this build compiles in — `kernel` and each
-/// built-in its cargo features enable — without building a host: their
+/// The names of the extensions this build compiles in — `kernel`, the
+/// host's own `repo` in a `git` build, and each built-in its cargo features
+/// enable — without building a host: their
 /// operations are the derived CLI's to expose, never generated commands.
 pub(crate) fn builtin_names() -> BTreeSet<&'static str> {
     #[allow(unused_mut)]
     let mut names = BTreeSet::from([rdm_host::KernelExtension::NAME]);
+    #[cfg(feature = "git")]
+    names.insert(rdm_host::RepoExtension::NAME);
     #[cfg(feature = "ext-tasks")]
     names.insert(rdm_ext_tasks::TasksExtension::NAME);
     #[cfg(feature = "ext-projects")]

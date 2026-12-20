@@ -25,15 +25,20 @@ use rdm_host::{CallContext, ExtensionHost};
 /// Run records are among the documents whose links and backlinks the
 /// server shows; the `reviewed` gate, the review submits and search read
 /// plans and reviews through its `plan.*` and `review.*` operations.
+/// With the `git` feature it also serves the host's own plan-repo
+/// operations (`repo.*`, `session.*`, `remote.*`).
 #[must_use]
 pub fn host() -> ExtensionHost<'static> {
-    ExtensionHost::builder(base_registry())
+    let builder = ExtensionHost::builder(base_registry())
         .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
         .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
         .extension(Box::new(rdm_ext_runs::RunsExtension::new()))
         .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
-        .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
-        .build()
+        .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()));
+    // The host's own plan-repo operations, over a git plan repo.
+    #[cfg(feature = "git")]
+    let builder = builder.repo_operations();
+    builder.build()
 }
 
 /// The kinds of document the server reads: those [`host`] registers,

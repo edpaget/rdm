@@ -989,6 +989,13 @@ fn a_command_hint_places_an_operation_at_the_top_or_nowhere() {
     );
     let out = fx.run_json(&["acme-hello", "--name", "x", "--format", "json"]);
     assert_eq!(out, json!({ "name": "x" }));
+    // A flag's short spelling, apart from or joined to its value.
+    for args in [["-n", "v"].as_slice(), &["-nv"], &["--name", "v"]] {
+        let mut args = args.to_vec();
+        args.insert(0, "acme-hello");
+        args.extend(["--format", "json"]);
+        assert_eq!(fx.run_json(&args), json!({ "name": "v" }), "{args:?}");
+    }
     // Not a verb of its group as well.
     assert!(!commands_in(&stdout(&fx, &["acme", "--help"])).contains(&"hello".to_string()));
 

@@ -837,6 +837,9 @@ fn arg(param: &Param, body_input: BodyInput) -> Arg {
     if param.hyphen_values {
         arg = arg.allow_hyphen_values(true);
     }
+    if let Some(short) = param.short {
+        arg = arg.short(short);
+    }
     // A variable that yields to a conflicting argument is read after
     // parsing ([`raw_values`]): clap would count it as given.
     if let Some(var) = param.env.as_ref().filter(|_| !param.env_yields) {

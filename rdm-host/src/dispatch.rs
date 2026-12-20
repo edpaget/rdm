@@ -129,12 +129,29 @@ impl ExtensionHost<'_> {
     /// unavailable for the rest of the host's life —
     /// [`Error::Refused`] when a `pre-write` or `validate` subscriber
     /// refused, or [`Error::Kernel`] when the commit fails.
+    ///
+    /// # Host operations
+    ///
+    /// An operation of the host's own `repo` extension
+    /// ([`ExtensionHostBuilder::repo_operations`](crate::ExtensionHostBuilder::repo_operations))
+    /// is served by the host itself, without a call scope: its input is
+    /// validated, it runs over the plan repo `ports.store` offers
+    /// ([`VersionedStore::plan_repo`]) — failing with [`Error::NoPlanRepo`]
+    /// when it offers none — and its output is validated. It stages nothing,
+    /// so nothing is committed or discarded in the store. `repo.commit`
+    /// then delivers `post-commit` for the commit it landed, as
+    /// [`committed`](Self::committed) does, its failures in
+    /// [`CallOutcome::reports`]. Called from inside another call, it is
+    /// refused with [`Error::TopLevelOnly`] before it runs.
     pub fn call<S: VersionedStore>(
         &mut self,
         ports: Ports<'_, S>,
         op: &str,
         input: Value,
     ) -> Result<CallOutcome> {
+        if self.ops.get(op).is_some_and(|entry| entry.host) {
+            return self.serve_host_operation(ports, op, input);
+        }
         let Ports {
             store,
             workspace,
@@ -224,6 +241,65 @@ impl ExtensionHost<'_> {
             output,
             reports,
             warnings: std::mem::take(&mut scope.state.warnings),
+        })
+    }
+
+    /// Serves host operation `op` (see [`call`](Self::call)).
+    fn serve_host_operation<S: VersionedStore>(
+        &mut self,
+        ports: Ports<'_, S>,
+        op: &str,
+        input: Value,
+    ) -> Result<CallOutcome> {
+        let Ports {
+            store,
+            workspace,
+            context,
+        } = ports;
+        let Some(entry) = self.ops.get(op) else {
+            return Err(Error::UnknownOperation { op: op.to_string() });
+        };
+        let violations = entry.input.validate(&input);
+        if !violations.is_empty() {
+            return Err(Error::InvalidInput {
+                op: op.to_string(),
+                violations,
+            });
+        }
+        let extension = self.manifests[entry.extension].name.clone();
+        let Some(repo) = store.plan_repo() else {
+            return Err(Error::NoPlanRepo { op: op.to_string() });
+        };
+        let served =
+            crate::repo_ops::serve(op, input, repo, context, &self.kinds).map_err(|error| {
+                Error::Extension {
+                    extension,
+                    op: op.to_string(),
+                    error,
+                }
+            })?;
+        let violations = entry.output.validate(&served.output);
+        if !violations.is_empty() {
+            return Err(Error::InvalidOutput {
+                op: op.to_string(),
+                violations,
+            });
+        }
+        let reports = match &served.commit {
+            Some(commit) => self.committed(
+                Ports {
+                    store,
+                    workspace,
+                    context,
+                },
+                commit,
+            ),
+            None => Vec::new(),
+        };
+        Ok(CallOutcome {
+            output: served.output,
+            reports,
+            warnings: served.warnings,
         })
     }
 
@@ -380,9 +456,10 @@ impl ExtensionHost<'_> {
     /// kinds, and returns their failures. A path that is no document is
     /// left out.
     ///
-    /// An adapter calls it after it makes a commit — `rdm commit` does —
-    /// because a commit batches many operations' changesets and happens
-    /// outside any one [`call`](Self::call). The subscribers read through
+    /// `repo.commit` calls it after the commit it lands; an adapter that
+    /// makes a commit itself calls it, because a commit batches many
+    /// operations' changesets and happens outside any one
+    /// [`call`](Self::call). The subscribers read through
     /// `ports.store` and cannot write; nothing is staged, committed or
     /// discarded.
     pub fn committed<S: VersionedStore>(
@@ -566,6 +643,12 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         let Some(entry) = ops.get(op) else {
             return (Err(Error::UnknownOperation { op: op.to_string() }), false);
         };
+        // A host operation runs only at top level, where the dispatcher
+        // serves it; refused here, before anything runs, the call is not
+        // poisoned.
+        if entry.host {
+            return (Err(Error::TopLevelOnly { op: op.to_string() }), false);
+        }
         let violations = entry.input.validate(&input);
         if !violations.is_empty() {
             return (

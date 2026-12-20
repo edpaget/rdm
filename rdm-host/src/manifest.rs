@@ -257,6 +257,12 @@ pub struct FlagHint {
     /// name, `_` read as `-`, when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub long: Option<String>,
+    /// A one-character spelling beside the long one (`m`, read as `-m`,
+    /// `-m v` and `-mv`); none when absent. ASCII alphanumeric, not `h` or
+    /// `V` (help and version), and not shared with another parameter of the
+    /// operation. Since API `0.1.7`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short: Option<char>,
     /// The name of its value in help (`SHA`); the flag upper-cased when
     /// absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -280,6 +286,13 @@ impl FlagHint {
     #[must_use]
     pub fn long(mut self, long: impl Into<String>) -> FlagHint {
         self.long = Some(long.into());
+        self
+    }
+
+    /// The hint with the one-character spelling `short` (`-m`).
+    #[must_use]
+    pub fn short(mut self, short: char) -> FlagHint {
+        self.short = Some(short);
         self
     }
 

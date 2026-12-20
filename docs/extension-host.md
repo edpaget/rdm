@@ -44,7 +44,7 @@ An extension describes itself with a `Manifest`, read once, at registration:
   a kind's part `fragment` and an edge's `part` target, `0.1.6` a kind's
   declared status values and their lifecycle stages, `0.1.7` the adapter
   hints that state a whole command interface — `body_input`, `project`,
-  `flags`, `conflicts`, `requires`, `required_unless`, `adapter_flags` and
+  `flags` (a flag's `short` among them), `conflicts`, `requires`, `required_unless`, `adapter_flags` and
   `command` — and a view hint's `label`; `^0.1` still
   matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, and one that decodes edges against the
@@ -181,9 +181,14 @@ renders it, with whatever it knows about how to satisfy one.
   - `flags`, per property: `long` respells its flag (`{"tags": {"long":
     "tag"}}` is `--tag`), `value_name` names its value in help, a list
     flag's `comma_separated: false` keeps `--tag a,b` one value,
-    `multiple_values` lets one occurrence take several (`--from a b`), and
+    `multiple_values` lets one occurrence take several (`--from a b`),
     `hyphen_values` lets a value start with `-` (`--body "- a list"`) — the
-    body's own flag included;
+    body's own flag included — and `short` gives a flag a one-character
+    spelling as well (`{"message": {"short": "m"}}` is `-m x`, and `-mx`):
+    an ASCII letter or digit, not `h` or `V`, which the command line keeps
+    for help and version, and no two parameters of an operation sharing
+    one, or the operation is no command. A positional or the body takes no
+    short spelling;
   - `conflicts`, pairs that may not be given together, each an input
     property or an adapter flag — or, beside an `editor` or
     `flag-or-editor` body, the `no-edit` switch it adds (as may the names
@@ -476,6 +481,61 @@ the call's operations recorded through `Host::warn`.
 - **Precondition:** nothing is staged in the store when the call begins.
   The CLI stages nothing before running a command.
 
+## Host operations
+
+The plan repo's own version control — the session's changeset, merges,
+remotes and session state — is not a document, and a call is one flush
+into a changeset, so committing that changeset cannot be an ordinary
+extension's operation: it would nest the machinery inside itself. The host
+serves it instead, as **host operations**, which run only as a top-level
+call.
+
+- **The port.** `rdm_kernel::store::repo::PlanRepo` is the plan repo's
+  version control as primitives: the session (`session_paths`, `session`,
+  `continuity_advisory`), the status (`status_report(all)`), merges
+  (`merge_in_progress`, `unmerged`, `abort_merge`, `resolve`), a commit of
+  a `CommitTarget` (`Session`, `Changeset(id)` or `WholeTree`), a discard,
+  and the remotes (`remotes`, `add_remote`, `remove_remote`, `fetch`,
+  `sync_status`, `push`, `pull`). A store offers it through
+  `VersionedStore::plan_repo`, `None` by default: `rdm-store-git`'s
+  `GitStore` offers it; the in-memory and filesystem stores and the store
+  port an extension is handed (`HostStore`) do not, so no extension
+  reaches the repository through its store.
+- **The `repo` built-in.** `ExtensionHostBuilder::repo_operations()`
+  registers the host's own `repo` extension (`rdm_host::RepoExtension`),
+  second after `kernel`, with 17 operations:
+  `repo.{status,commit,discard,conflicts,resolve}`,
+  `session.{id,journal,list,adopt,discard,gc}` and
+  `remote.{add,remove,list,fetch,push,pull}`. As with `kernel`, an
+  extension named `repo` is refused as a duplicate and one declaring one
+  of their names as an operation conflict. `rdm` registers it in a `git`
+  build, and so does rdm-server with its `git` feature. The extension
+  supplies their manifest and describes their output (`view`); it never
+  runs one.
+- **Served at top level.** `ExtensionHost::call` serves a host operation
+  itself, without a call scope: it validates the input, takes the plan
+  repo the store offers — or fails with `host.no-plan-repo` (class
+  `refused`) when the store keeps no version-control state — runs the
+  operation, and validates its output. Every one is `mutates: false`: it
+  stages nothing, so the call commits and discards nothing in the store,
+  and what it changes (a commit, a discard, a remote, a journal) it
+  changes in the repository directly.
+- **Never nested.** An extension's operation or event handler that calls
+  one through `host.call` is refused with `host.top-level-only` (class
+  `refused`) before it runs. Nothing ran, so the caller's call is not
+  poisoned, and an extension that probes for one is not punished for it.
+- **The session is the store's.** Every operation reads the session from
+  the plan repo's own resolution — the one its writes journal under —
+  never from its input or the call context. `repo.commit` and
+  `repo.discard` act on that changeset; only `repo.commit`'s `changeset`
+  names another (orphan recovery), and only `all` the whole tree.
+- **`repo.commit` delivers `post-commit`** for the commit it lands, to the
+  subscribers of the committed documents' kinds, its failures in
+  `CallOutcome::reports`.
+- **Not `local`.** They act on the plan repo's own repository, the one the
+  store is, not on the adapter's machine. Whether a remote caller may run
+  one is an adapter's policy, not the `local` hint.
+
 ## Deadlines and transport faults
 
 Every request the host sends an extension has a deadline, carried by the
@@ -543,7 +603,7 @@ is staged without any.
 | `pre-write` | each document write, before it is staged | yes |
 | `validate` | once per successful mutating top-level operation, over its whole changeset, before the flush | yes |
 | `post-write` | once per top-level operation, after the flush | no |
-| `post-commit` | after a commit lands (`rdm commit`) | no |
+| `post-commit` | after a commit lands (`repo.commit`) | no |
 
 ```json
 { "event": "validate", "kinds": ["task", "phase"], "detail": "refs" }
@@ -602,11 +662,12 @@ only.
   undoes nothing: `CallOutcome::reports` for `post-write`, the return value
   of `ExtensionHost::committed` for `post-commit`. `rdm op call` and
   `rdm commit` print each as `warning: …` on stderr.
-- **`post-commit` fires after the git commit**, not after the flush:
-  `rdm commit` calls `ExtensionHost::committed(ports, &CommitInfo { id,
-  paths })` once its commit lands, in all three modes, and only when a
-  commit was made. rdm-server's commit route does not deliver it yet; it
-  will when the server adopts the host.
+- **`post-commit` fires after the git commit**, not after the flush: the
+  host operation `repo.commit` delivers it once its commit lands, in all
+  three modes and only when a commit was made, wherever it is called
+  (`rdm op call`); an adapter that makes a commit itself calls
+  `ExtensionHost::committed(ports, &CommitInfo { id, paths })` — `rdm
+  commit` still does, until it runs `repo.commit`.
 
 ### How a subscriber fails
 
@@ -656,6 +717,15 @@ without status `reviewed`, or has no actor, then reach the gate through the
 `gate.check` operation, which reads the same context, and stamp its
 decision.
 
+The host operations ([Host operations](#host-operations)) read two entries
+naming remotes, both strings the adapter sets from its configuration
+(through `rdm op call`, as `--context` entries): `repo.status-remote`, the
+remote `repo.status` reports sync against, and `repo.default-remote`, the
+one `remote.fetch`, `remote.push` and `remote.pull` use when their input
+names none. Without the entry,
+`repo.status` reports no sync and fetches nothing, and a remote operation
+given no name is refused (`repo.no-remote`, class `invalid-input`).
+
 An adapter writes `adapter.commands` (`rdm_host::adapter::COMMANDS_CONTEXT`;
 its namespace names its writer, since any operation may ask for it) for a
 command whose `command` hint sets `command_reference`: every operation
@@ -693,7 +763,11 @@ written: `{in: "body", start, end}`, `{in: "part", part, start, end}` or
 
 ## Built-in extensions
 
-A built-in extension is a crate implementing `rdm_host::Extension`, named
+Two built-ins are the host's own, in `rdm-host`: `kernel` ([The kernel's
+operations](#the-kernels-operations)), always registered, and `repo`
+([Host operations](#host-operations)), registered by
+`ExtensionHostBuilder::repo_operations()`. Every other built-in extension
+is a crate implementing `rdm_host::Extension`, named
 `rdm-ext-<name>`, depending on `rdm-host`, `rdm-core` and `rdm-extkit`.
 **Extension crates never depend on each other**: one that wants another's
 behaviour calls its operations through `host.call`, or publishes a thin

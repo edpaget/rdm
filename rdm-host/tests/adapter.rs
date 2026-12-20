@@ -109,6 +109,7 @@ fn a_hinted_spec_is_shaped_as_a_command() {
             default: None,
             value_name_hint: None,
             hyphen_values: false,
+            short: None,
         }
     );
     let body = shape.param("text").unwrap();
@@ -932,6 +933,55 @@ fn requires_and_required_unless_pairs_reach_the_shape() {
     assert!(err.to_string().contains("acme.renumber"), "{err}");
     // A requires pair on a required property is fine: it only adds a need.
     renumber(&["stem"], AdapterHints::default().requires("stem", "to")).unwrap();
+}
+
+#[test]
+fn a_short_spelling_round_trips_and_reaches_a_flag_alone() {
+    let hint = FlagHint::default().short('m');
+    let text = serde_json::to_value(&hint).unwrap();
+    assert_eq!(text, json!({ "short": "m" }));
+    assert_eq!(serde_json::from_value::<FlagHint>(text).unwrap(), hint);
+
+    let shape = comment(
+        AdapterHints::default()
+            .body("body", BodyInput::Flag)
+            .positional(&["mode"])
+            .flag("quote", FlagHint::default().short('q'))
+            .flag("line", FlagHint::default().short('7'))
+            .flag("mode", FlagHint::default().short('m'))
+            .flag("body", FlagHint::default().short('b')),
+    )
+    .unwrap();
+    assert_eq!(shape.param("quote").unwrap().short, Some('q'));
+    assert_eq!(shape.param("line").unwrap().short, Some('7'));
+    assert_eq!(
+        shape.param("mode").unwrap().short,
+        None,
+        "a positional has no short spelling"
+    );
+    assert_eq!(shape.param("body").unwrap().short, None, "nor has the body");
+}
+
+#[test]
+fn an_unusable_or_shared_short_spelling_is_no_command() {
+    let unusable = |short: char, property: &str| ShapeError::UnusableShort {
+        op: "acme.comment".to_string(),
+        property: property.to_string(),
+        short,
+    };
+    for short in ['h', 'V', '-', 'é', ' '] {
+        let err = comment(AdapterHints::default().flag("quote", FlagHint::default().short(short)))
+            .unwrap_err();
+        assert_eq!(err, unusable(short, "quote"));
+        assert!(err.to_string().contains("not `h` or `V`"), "{err}");
+    }
+    let shared = comment(
+        AdapterHints::default()
+            .flag("line", FlagHint::default().short('x'))
+            .flag("quote", FlagHint::default().short('x')),
+    )
+    .unwrap_err();
+    assert_eq!(shared, unusable('x', "quote"));
 }
 
 #[test]

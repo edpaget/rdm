@@ -205,8 +205,10 @@ This is the piece the hypothesis did not have, and the DAG extension (migration 
 - An extension calls another extension's operation only through the host
   (`host/call`). The host refuses a call into an extension that is already on
   the call stack.
-- The kernel's own queries (`doc.list`, `link.to`, `link.from`, `commit`,
-  `status`) are operations too, so the adapters have one thing to render.
+- The kernel's own queries (`doc.list`, `link.to`, `link.from`) are
+  operations too, and so are `commit` and `status`: the host's own `repo`
+  operations (`repo.commit`, `repo.status` and the rest), which the host
+  serves at top level only, so the adapters have one thing to render.
 - An operation's input schema carries **adapter hints** (which properties are
   positional on the CLI, which take their default from an environment
   variable, which is the document body). Hints are advisory; a transport that

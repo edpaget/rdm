@@ -69,6 +69,9 @@ pub mod manifest;
 pub mod protocol;
 /// The operation registry.
 pub mod registry;
+/// The host's own `repo` extension: the plan repo's version control as host
+/// operations.
+pub mod repo_ops;
 /// The JSON Schema subset.
 pub mod schema;
 /// A `Store` over a [`Host`].
@@ -107,6 +110,7 @@ pub use manifest::{
 pub use registry::{
     ExtensionHost, ExtensionHostBuilder, Refusal, RefusalReason, Unmet, UnmetRequirement,
 };
+pub use repo_ops::RepoExtension;
 pub use schema::{Schema, SchemaError, Violation};
 pub use store_port::HostStore;
 pub use view::{Block, Field, NextStep, NoSpell, Spell, TreeItem, View};

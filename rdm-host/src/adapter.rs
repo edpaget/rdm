@@ -41,8 +41,9 @@
 //! - **Spelling.** A `flags` hint respells a property's flag (`long`), names
 //!   its value in help (`value_name`), keeps a list flag's commas in its
 //!   values (`comma_separated: false`), lets one occurrence take several
-//!   values (`multiple_values`) and lets a value start with `-`
-//!   (`hyphen_values`). A schema `default` is the parameter's default value,
+//!   values (`multiple_values`), lets a value start with `-`
+//!   (`hyphen_values`) and gives it a one-character spelling (`short`: an
+//!   ASCII letter or digit, not `h` or `V`, no two parameters sharing one). A schema `default` is the parameter's default value,
 //!   as text.
 //! - **Body input.** The `body_input` hint says where the body comes from
 //!   besides `--body`: `flag` (nowhere), `piped` (piped stdin), `editor`
@@ -260,6 +261,9 @@ pub struct Param {
     pub value_name_hint: Option<String>,
     /// Whether its value may start with `-`, from its `flags` hint.
     pub hyphen_values: bool,
+    /// Its one-character spelling (`m` for `-m`), from its `flags` hint; a
+    /// flag's only, never a positional's or the body's.
+    pub short: Option<char>,
 }
 
 /// Where a parameter's value comes from on a command line.
@@ -411,6 +415,16 @@ pub enum ShapeError {
         /// The property.
         property: String,
     },
+    /// A flag's one-character spelling is not an ASCII letter or digit, is
+    /// `h` or `V` (help and version), or is another parameter's.
+    UnusableShort {
+        /// The operation.
+        op: String,
+        /// The property.
+        property: String,
+        /// The short spelling.
+        short: char,
+    },
     /// The command hint's path has more than two words, or a word that is
     /// not lowercase kebab-case.
     InvalidPath {
@@ -495,6 +509,16 @@ impl fmt::Display for ShapeError {
                 f,
                 "operation `{op}` makes `{property}` required unless another is given, but its \
                  input schema requires `{property}` — drop it from `required`"
+            ),
+            ShapeError::UnusableShort {
+                op,
+                property,
+                short,
+            } => write!(
+                f,
+                "operation `{op}`'s input property `{property}` cannot be `-{short}`: a short \
+                 flag is one ASCII letter or digit, not `h` or `V`, and no other parameter's — \
+                 respell or drop it"
             ),
             ShapeError::InvalidPath { op, path } => write!(
                 f,
@@ -712,8 +736,8 @@ impl CommandShape {
     /// order, the body is also positional, an adapter flag is unusable or
     /// taken, a conflicts, requires, required-unless or requires-one-of hint
     /// names nothing, a required-unless pair makes a required property
-    /// required unless another is given, or the
-    /// command path is malformed.
+    /// required unless another is given, a flag's short spelling is
+    /// unusable or shared, or the command path is malformed.
     pub fn new(spec: &OperationSpec, reserved_flags: &[&str]) -> Result<CommandShape, ShapeError> {
         let op = spec.name.clone();
         let (group, verb) = spec
@@ -812,6 +836,11 @@ impl CommandShape {
                 },
                 value_name_hint: hint.value_name.clone(),
                 hyphen_values: hint.hyphen_values,
+                short: if source == ParamSource::Flag {
+                    hint.short
+                } else {
+                    None
+                },
                 kind,
             }
         };
@@ -886,6 +915,23 @@ impl CommandShape {
                 });
             }
             params.push(param);
+        }
+        let mut shorts: BTreeSet<char> = BTreeSet::new();
+        for param in &params {
+            let Some(short) = param.short else {
+                continue;
+            };
+            if !short.is_ascii_alphanumeric()
+                || short == 'h'
+                || short == 'V'
+                || !shorts.insert(short)
+            {
+                return Err(ShapeError::UnusableShort {
+                    op,
+                    property: param.property.clone(),
+                    short,
+                });
+            }
         }
         let mut taken: BTreeSet<&str> = flags.keys().map(String::as_str).collect();
         taken.extend(reserved_flags.iter().copied());

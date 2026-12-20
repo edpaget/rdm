@@ -150,6 +150,20 @@ pub enum Error {
         /// What happened.
         message: String,
     },
+    /// A host operation was called over a store that keeps no
+    /// version-control state: its [`plan_repo`](rdm_kernel::VersionedStore::plan_repo)
+    /// is `None`. Nothing ran.
+    NoPlanRepo {
+        /// The operation.
+        op: String,
+    },
+    /// A host operation was called from inside another call — by an
+    /// extension's operation or event handler — rather than at top level.
+    /// It is refused before it runs, so the caller's call is not poisoned.
+    TopLevelOnly {
+        /// The operation.
+        op: String,
+    },
     /// The kernel or the store failed.
     Kernel(rdm_kernel::Error),
 }
@@ -177,6 +191,8 @@ impl Error {
             Error::ExtensionUnavailable { .. } => "extension-unavailable",
             Error::DeadlineExceeded { .. } => "deadline-exceeded",
             Error::ExtensionCrashed { .. } => "extension-crashed",
+            Error::NoPlanRepo { .. } => "no-plan-repo",
+            Error::TopLevelOnly { .. } => "top-level-only",
             Error::Kernel(_) => "kernel",
         }
     }
@@ -194,7 +210,9 @@ impl Error {
             | Error::Refused { .. }
             | Error::WriteRefused { .. }
             | Error::WriteInEvent { .. }
-            | Error::ExtensionUnavailable { .. } => ErrorClass::Refused,
+            | Error::ExtensionUnavailable { .. }
+            | Error::NoPlanRepo { .. }
+            | Error::TopLevelOnly { .. } => ErrorClass::Refused,
             Error::NestedCallFailed { source, .. } => source.class,
             Error::Extension { error, .. } => error.class,
             Error::InvalidOutput { .. }
@@ -332,6 +350,16 @@ impl fmt::Display for Error {
                 "extension `{extension}` crashed during `{op}`: {message}; every write was \
                  discarded. It stays unavailable until rdm is restarted — report it to the \
                  extension's maintainer"
+            ),
+            Error::NoPlanRepo { op } => write!(
+                f,
+                "operation `{op}` acts on the plan repo's version control, and this store \
+                 keeps no version-control state — run it over a git plan repo"
+            ),
+            Error::TopLevelOnly { op } => write!(
+                f,
+                "refused the call to `{op}`: it is a host operation, which runs only as a \
+                 top-level call, never from inside an extension's operation or event handler"
             ),
             Error::Kernel(err) => write!(f, "{err}"),
         }

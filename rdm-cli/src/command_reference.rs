@@ -49,10 +49,11 @@ mod tests {
     use super::*;
     use crate::Cli;
 
-    /// The built-in operations with no command: the kernel's queries, and
-    /// the models, gates, reviews, worktrees, roadmaps and tasks
-    /// extensions' operations other extensions call through the host.
-    const OPERATION_ONLY: [&str; 19] = [
+    /// The built-in operations with no command: the kernel's queries, the
+    /// models, gates, reviews, worktrees, roadmaps and tasks extensions'
+    /// operations other extensions call through the host, and the host's
+    /// own plan-repo operations, which the derived commands still serve.
+    const OPERATION_ONLY: [&str; 36] = [
         "doc.list",
         "doc.get",
         "edge.list",
@@ -72,6 +73,23 @@ mod tests {
         "task.records",
         "task.stamp-review",
         "task.fold-into",
+        "repo.status",
+        "repo.commit",
+        "repo.discard",
+        "repo.conflicts",
+        "repo.resolve",
+        "session.id",
+        "session.journal",
+        "session.list",
+        "session.adopt",
+        "session.discard",
+        "session.gc",
+        "remote.add",
+        "remote.remove",
+        "remote.list",
+        "remote.fetch",
+        "remote.push",
+        "remote.pull",
     ];
 
     /// The top-level verbs as `docs/extension-host.md` § "First-party

@@ -652,6 +652,12 @@ fn host_errors() -> Vec<Error> {
             role: RepoRole::Checkout,
             facet: RepoFacet::Worktrees,
         },
+        Error::NoPlanRepo {
+            op: "repo.status".to_string(),
+        },
+        Error::TopLevelOnly {
+            op: "repo.commit".to_string(),
+        },
         Error::Refused {
             op: "a.b".to_string(),
             event: EventName::Validate,

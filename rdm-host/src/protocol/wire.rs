@@ -1082,6 +1082,12 @@ pub enum WireError {
         op: String,
         message: String,
     },
+    NoPlanRepo {
+        op: String,
+    },
+    TopLevelOnly {
+        op: String,
+    },
     Kernel {
         kernel: WireKernelError,
     },
@@ -1303,6 +1309,8 @@ impl From<&Error> for WireError {
                 role: *role,
                 facet: *facet,
             },
+            Error::NoPlanRepo { op } => WireError::NoPlanRepo { op: op.clone() },
+            Error::TopLevelOnly { op } => WireError::TopLevelOnly { op: op.clone() },
             Error::Refused {
                 op,
                 event,
@@ -1382,6 +1390,8 @@ impl From<WireError> for Error {
             WireError::DocumentNotFound { doc } => Error::DocumentNotFound { doc },
             WireError::UnknownLayout { kind, layout } => Error::UnknownLayout { kind, layout },
             WireError::NoRepository { role, facet } => Error::NoRepository { role, facet },
+            WireError::NoPlanRepo { op } => Error::NoPlanRepo { op },
+            WireError::TopLevelOnly { op } => Error::TopLevelOnly { op },
             WireError::Refused {
                 op,
                 event,

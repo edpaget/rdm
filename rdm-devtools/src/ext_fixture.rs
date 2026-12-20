@@ -63,7 +63,7 @@
 //!   `--order` is given, `stem` and `--to` each requiring the other, and
 //!   `stem` conflicting with `--order`;
 //! - `<n>.hello {name?}` returns its input, as the top-level command
-//!   `rdm <n>-hello`; `<n>.hidden {}` returns `{}` and is no command at all;
+//!   `rdm <n>-hello`, `name` spelled `-n` as well as `--name`; `<n>.hidden {}` returns `{}` and is no command at all;
 //! - `<n>.card {id}` returns `{id}` and describes it in the shared rendering
 //!   vocabulary ([`Extension::view`]): a level-2 heading `Card <id>`, an `Id`
 //!   field, a tree (`<id>` noted `card`, its children `front` and `back`,
@@ -852,9 +852,12 @@ impl Extension for ScenarioExtension {
                     )
                 },
                 OperationSpec {
-                    hints: AdapterHints::default().command(
-                        CommandHint::default().path(&[&format!("{}-hello", self.scenario.name)]),
-                    ),
+                    hints: AdapterHints::default()
+                        .flag("name", FlagHint::default().short('n'))
+                        .command(
+                            CommandHint::default()
+                                .path(&[&format!("{}-hello", self.scenario.name)]),
+                        ),
                     ..self.op(
                         "hello",
                         false,

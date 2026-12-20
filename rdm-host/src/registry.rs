@@ -16,6 +16,7 @@ use crate::event::{DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, EventName, Sub
 use crate::extension::{Extension, ExtensionError};
 use crate::kernel_ops::KernelExtension;
 use crate::manifest::{API_VERSION, Manifest, ManifestError, OperationSpec, api_version};
+use crate::repo_ops::RepoExtension;
 use crate::schema::{Schema, SchemaError};
 
 /// An extension the host refused to register, and why.
@@ -253,6 +254,9 @@ pub(crate) struct OpEntry {
     pub(crate) input: Schema,
     /// The compiled output schema.
     pub(crate) output: Schema,
+    /// Whether it is a host operation: one of the host's own `repo`
+    /// extension, which the dispatcher serves itself, top-level only.
+    pub(crate) host: bool,
 }
 
 /// Where a registered extension is.
@@ -296,6 +300,9 @@ pub struct ExtensionHostBuilder<'k> {
     extensions: Vec<(Option<String>, Box<dyn Extension>)>,
     event_deadline: Duration,
     call_deadline: Duration,
+    /// Whether the host's own `repo` extension is registered
+    /// ([`ExtensionHostBuilder::repo_operations`]).
+    repo: bool,
 }
 
 /// A candidate whose manifest was read and checked.
@@ -332,6 +339,7 @@ impl<'k> ExtensionHost<'k> {
             extensions: Vec::new(),
             event_deadline: DEFAULT_EVENT_DEADLINE,
             call_deadline: DEFAULT_CALL_DEADLINE,
+            repo: false,
         }
     }
 
@@ -612,6 +620,35 @@ impl<'k> ExtensionHostBuilder<'k> {
         self
     }
 
+    /// Registers the host's own `repo` extension, second after `kernel`: the
+    /// plan repo's version control as *host operations* —
+    /// `repo.{status,commit,discard,conflicts,resolve}`,
+    /// `session.{id,journal,list,adopt,discard,gc}` and
+    /// `remote.{add,remove,list,fetch,push,pull}` (see
+    /// [`repo_ops`](crate::repo_ops)).
+    ///
+    /// The dispatcher serves them itself, top-level only, over the plan repo
+    /// the call's store offers. As with `kernel`, an extension given under
+    /// the name `repo` is refused as a duplicate, and one declaring one of
+    /// their names as an operation conflict.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::ExtensionHost;
+    /// use rdm_kernel::KindRegistry;
+    ///
+    /// let kinds = KindRegistry::new();
+    /// let host = ExtensionHost::builder(&kinds).repo_operations().build();
+    /// assert_eq!(host.extensions()[1].name, "repo");
+    /// assert!(host.operation("repo.commit").is_some());
+    /// ```
+    #[must_use]
+    pub fn repo_operations(mut self) -> Self {
+        self.repo = true;
+        self
+    }
+
     /// Reads every extension's manifest and registers those that can be,
     /// in dependency order, ties broken by name, after the built-in
     /// `kernel` extension.
@@ -644,6 +681,14 @@ impl<'k> ExtensionHostBuilder<'k> {
         let host_api = api_version();
         let mut given: Vec<(Option<String>, Box<dyn Extension>)> =
             vec![(None, Box::new(KernelExtension::new()))];
+        // The host's own `repo` extension is given second, so it is `#1`
+        // and keeps its name and its operations whatever else is given.
+        let first: &[&str] = if self.repo {
+            given.push((None, Box::new(RepoExtension::new())));
+            &[KernelExtension::NAME, RepoExtension::NAME]
+        } else {
+            &[KernelExtension::NAME]
+        };
         given.extend(self.extensions);
 
         // Read and check every manifest; the first of a name wins, even
@@ -796,8 +841,8 @@ impl<'k> ExtensionHostBuilder<'k> {
             }
         };
 
-        // Dependency order, ties by name, `kernel` first.
-        let order = topological(&candidates);
+        // Dependency order, ties by name, `kernel` (then `repo`) first.
+        let order = topological(&candidates, first);
 
         let mut host = ExtensionHost {
             kinds,
@@ -828,6 +873,7 @@ impl<'k> ExtensionHostBuilder<'k> {
                 continue;
             }
             let index = host.manifests.len();
+            let host_ops = self.repo && candidate.index == 1;
             for (op, (input, output)) in candidate.manifest.operations.iter().zip(candidate.schemas)
             {
                 host.ops.insert(
@@ -837,6 +883,7 @@ impl<'k> ExtensionHostBuilder<'k> {
                         mutates: op.mutates,
                         input,
                         output,
+                        host: host_ops,
                     },
                 );
             }
@@ -1004,14 +1051,16 @@ fn resolve(
 }
 
 /// The candidates' names in dependency order, ties broken by name, with
-/// `kernel` first. Every candidate's requirements are candidates and
-/// acyclic by now.
-fn topological(candidates: &BTreeMap<String, Candidate>) -> Vec<String> {
+/// the host's own `first` (`kernel`, then `repo` when it is given) first.
+/// Every candidate's requirements are candidates and acyclic by now.
+fn topological<'c>(candidates: &'c BTreeMap<String, Candidate>, first: &[&'c str]) -> Vec<String> {
     let mut order = Vec::with_capacity(candidates.len());
     let mut placed: BTreeSet<&str> = BTreeSet::new();
-    if candidates.contains_key(KernelExtension::NAME) {
-        order.push(KernelExtension::NAME.to_string());
-        placed.insert(KernelExtension::NAME);
+    for name in first {
+        if candidates.contains_key(*name) {
+            order.push((*name).to_string());
+            placed.insert(*name);
+        }
     }
     while placed.len() < candidates.len() {
         let next = candidates.iter().find(|(name, candidate)| {

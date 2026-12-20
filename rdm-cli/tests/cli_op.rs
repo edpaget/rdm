@@ -215,6 +215,7 @@ fn op_list_registers_every_first_party_extension() {
             "models",
             "plans",
             "projects",
+            "repo",
             "reviews",
             "roadmaps",
             "runs",

@@ -67,7 +67,7 @@ require `"^0.1.6"`.
 `0.1.7` adds the adapter hints that state a whole command interface to an
 operation's `hints` in the manifest: `body_input` (`flag`, `piped`,
 `editor` or `flag-or-editor`), `project`, `flags` (with a flag's
-`hyphen_values`), `conflicts`, `requires`, `required_unless`,
+`hyphen_values` and its one-character `short`), `conflicts`, `requires`, `required_unless`,
 `requires_one_of`, `adapter_flags` (with the `value` action), `local`
 and `command` (with its `fails_when`,
 `without_plan_repo`, `warnings_on_stderr`, `exits_with` and
@@ -480,7 +480,8 @@ code namespaced by the extension and an actionable message:
         "nested-call-failed", "read-only-operation-wrote", "extension",
         "invalid-doc-ref", "document-not-found", "unknown-layout", "no-repository",
         "refused", "write-refused", "write-in-event", "extension-unavailable",
-        "deadline-exceeded", "extension-crashed", "kernel"
+        "deadline-exceeded", "extension-crashed", "no-plan-repo", "top-level-only",
+        "kernel"
       ]
     },
     "op": { "type": "string" },
@@ -525,7 +526,11 @@ Each `code` carries exactly the fields of its `rdm_host::Error` variant:
 `{extension, event, failure}`), `write-refused {path, doc}`,
 `write-in-event {event}`, `extension-unavailable {extension, op}`,
 `deadline-exceeded {extension, op, deadline_ms, elapsed_ms}`,
-`extension-crashed {extension, op, message}`, `kernel {kernel}`.
+`extension-crashed {extension, op, message}`, `no-plan-repo {op}` (a host
+operation called over a store that keeps no version-control state),
+`top-level-only {op}` (a host operation called through `host/call`: the
+host serves them at top level only, so a child that calls one gets this
+before anything runs), `kernel {kernel}`.
 
 **WireKernelError** — a kernel error, tagged by `error`:
 
