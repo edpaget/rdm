@@ -1,11 +1,41 @@
 //! The search operations' views: what `rdm search`, `rdm tag list` and
 //! `rdm backlog report` print with `--format human` and `--format
-//! markdown`, through the shared rendering framework.
+//! markdown`, through the shared rendering framework, and the snippet
+//! truncation a search hit and its view share.
+
+/// Truncates `s` to at most `max_len` bytes, appending `...` when truncated.
+///
+/// The input is trimmed first. Truncation respects UTF-8 char boundaries: the
+/// cut point is moved back to the nearest boundary at or before `max_len`.
+///
+/// A search hit's snippet and its view's table cell both go through it, so
+/// the two read alike.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_ext_search::display::truncate_snippet;
+///
+/// assert_eq!(truncate_snippet("  short  ", 40), "short");
+/// assert_eq!(truncate_snippet("abcdefghij", 5), "abcde...");
+/// ```
+#[must_use]
+pub fn truncate_snippet(s: &str, max_len: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.len() <= max_len {
+        return trimmed.to_string();
+    }
+    let mut end = max_len;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &trimmed[..end])
+}
 
 /// Each search operation's output in the shared rendering vocabulary
 /// ([`rdm_host::view`]), decoded from the JSON the operation returns.
 pub mod view {
-    use rdm_core::display::truncate_snippet;
+    use super::truncate_snippet;
     use rdm_host::View;
     use serde::Deserialize;
     use serde_json::Value;
@@ -306,5 +336,33 @@ pub mod view {
             assert!(markdown.contains("- ui: a (A)"), "{markdown}");
             assert!(markdown.contains("No archivable roadmaps."), "{markdown}");
         }
+    }
+}
+
+#[cfg(test)]
+mod truncate_tests {
+    use super::*;
+
+    #[test]
+    fn truncate_snippet_short_is_unchanged() {
+        assert_eq!(truncate_snippet("hello", 40), "hello");
+    }
+
+    #[test]
+    fn truncate_snippet_trims_first() {
+        assert_eq!(truncate_snippet("  hi  ", 40), "hi");
+    }
+
+    #[test]
+    fn truncate_snippet_appends_ellipsis() {
+        assert_eq!(truncate_snippet("abcdefghij", 5), "abcde...");
+    }
+
+    #[test]
+    fn truncate_snippet_respects_char_boundary() {
+        // "é" is two bytes; cutting near it must not split the codepoint.
+        let s = "abcdé fghij";
+        let out = truncate_snippet(s, 5);
+        assert!(out.ends_with("..."));
     }
 }

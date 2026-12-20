@@ -16,9 +16,6 @@ pub mod project;
 /// What `phase update`/`task update` read from the invoking environment
 /// before a status write.
 pub mod status_write;
-/// Tag inventory: tags in use across a project's roadmaps and tasks, with
-/// counts.
-pub mod tag;
 /// Request types for the `update` operations (`BodyUpdate` / `TitleUpdate` /
 /// `TagsUpdate` / `PriorityUpdate` / `DifficultyUpdate` / `ModelTierUpdate` /
 /// `ReasonUpdate`).

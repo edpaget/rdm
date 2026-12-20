@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use rdm_core::kind::KindRegistry;
-use rdm_core::ops::tag::*;
+use rdm_ext_search::tag::*;
 use rdm_host::ExtensionHost;
 
 /// The registry of the kinds the tasks, roadmaps, plans and reviews

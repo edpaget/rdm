@@ -14,7 +14,7 @@
 //! - **Every task status is counted**, including terminal (`done`,
 //!   `wont-fix`) and `blocked` ones. This is an inventory of tags in use, not
 //!   an active-work view — a deliberate divergence from the backlog report
-//!   in `rdm-ext-search`, which filters to active tasks.
+//!   ([`crate::backlog`]), which filters to active tasks.
 //! - **Every tag is counted alike.** A tag a workflow treats as reserved by
 //!   convention (`depends-unlanded`, say) is a real tag in use and is not
 //!   special-cased or filtered.
@@ -24,11 +24,11 @@
 
 use serde::Serialize;
 
-use crate::error::{Error, Result};
-use crate::kind::KindRegistry;
-use crate::store::Store;
-use crate::tags;
-use crate::vocabulary::{ROADMAP, TASK};
+use rdm_core::error::{Error, Result};
+use rdm_core::kind::KindRegistry;
+use rdm_core::store::Store;
+use rdm_core::tags;
+use rdm_core::vocabulary::{ROADMAP, TASK};
 
 /// One tag in use, with the number of items carrying it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -55,15 +55,15 @@ pub struct TagCount {
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::Error::ProjectNotFound`] if `project` does not
-/// exist. Propagates [`crate::error::Error::Io`] from the underlying
+/// Returns [`rdm_core::error::Error::ProjectNotFound`] if `project` does not
+/// exist. Propagates [`rdm_core::error::Error::Io`] from the underlying
 /// directory/file reads, and
-/// [`crate::error::Error::FrontmatterMissing`] /
-/// [`crate::error::Error::FrontmatterParse`] from malformed documents rather
+/// [`rdm_core::error::Error::FrontmatterMissing`] /
+/// [`rdm_core::error::Error::FrontmatterParse`] from malformed documents rather
 /// than silently skipping them.
 pub fn tag_list(kinds: &KindRegistry, store: &impl Store, project: &str) -> Result<Vec<TagCount>> {
     // An unknown project fails before any document is read.
-    if !store.exists(&crate::paths::project_md_path(project)) {
+    if !store.exists(&rdm_core::paths::project_md_path(project)) {
         return Err(Error::ProjectNotFound(project.to_string()));
     }
     // Tasks first, as they always were read, so the first malformed

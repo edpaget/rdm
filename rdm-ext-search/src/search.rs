@@ -794,7 +794,7 @@ impl Scorer {
         let snippet = if title_score >= body_score {
             title.to_string()
         } else {
-            rdm_core::display::truncate_snippet(body, 80)
+            crate::display::truncate_snippet(body, 80)
         };
 
         Some(SearchResult {

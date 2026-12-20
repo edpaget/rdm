@@ -4,12 +4,14 @@
 //!
 //! The crate owns fuzzy search and the backlog report built on it: the
 //! search engine and its filters ([`search`]), the read-only backlog
-//! grooming report ([`backlog`]), a search hit's JSON ([`json`]) and each
-//! operation's view ([`display::view`]).
+//! grooming report ([`backlog`]), the tag inventory ([`tag`]), a search
+//! hit's JSON ([`json`]), snippet truncation
+//! ([`display::truncate_snippet`]) and each operation's view
+//! ([`display::view`]).
 //!
 //! [`SearchExtension`] offers them as host operations — `search.query`
 //! (`rdm search`), `backlog.report` (`rdm backlog report`) and `tag.list`
-//! (`rdm tag list`, wrapping `rdm_core::ops::tag::tag_list`) — from which
+//! (`rdm tag list`, wrapping [`tag::tag_list`]) — from which
 //! those commands are generated. Each runs over a
 //! [`HostStore`](rdm_host::HostStore), so every read goes through the host,
 //! and returns the value the command prints with `--format json`; its view
@@ -30,6 +32,7 @@ mod error;
 mod extension;
 pub mod json;
 pub mod search;
+pub mod tag;
 
 pub use error::Error;
 pub use extension::SearchExtension;
