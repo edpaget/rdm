@@ -5,12 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "rdm's built-in links extension: link check, list, resolve, backlinks and the link migration as host operations"
+description = "rdm's built-in links extension: link resolution, backlinks, link check and the link migration, and their host operations"
 
 [dependencies]
 rdm-host = { path = "../rdm-host" }
 rdm-core = { path = "../rdm-core" }
 rdm-extkit = { path = "../rdm-extkit" }
+semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

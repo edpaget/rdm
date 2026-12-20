@@ -370,7 +370,7 @@ fn core_annotations_json(f: &Fixture, reference: &str) -> Vec<Value> {
     let store = FsStore::new(f.plan.path());
     let source = rdm_git::GitSourceRepo::new(f.src.path());
     let target =
-        rdm_core::ops::links::parse_backlink_target(rdm_server::host::kinds(), reference, |item| {
+        rdm_ext_links::ops::parse_backlink_target(rdm_server::host::kinds(), reference, |item| {
             Ok(rdm_core::model::parse_review_target_ref(
                 rdm_server::host::kinds(),
                 &store,
@@ -390,7 +390,7 @@ fn core_annotations_json(f: &Fixture, reference: &str) -> Vec<Value> {
     )
     .unwrap()
     .iter()
-    .map(|a| serde_json::to_value(rdm_core::json::code_annotation_to_json(a)).unwrap())
+    .map(|a| serde_json::to_value(rdm_ext_links::json::code_annotation_to_json(a)).unwrap())
     .collect()
 }
 

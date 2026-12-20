@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 rdm-core = { path = "../rdm-core" }
+rdm-ext-links = { path = "../rdm-ext-links" }
 rdm-ext-plans = { path = "../rdm-ext-plans" }
 rdm-ext-search = { path = "../rdm-ext-search" }
 rdm-ext-gates = { path = "../rdm-ext-gates" }

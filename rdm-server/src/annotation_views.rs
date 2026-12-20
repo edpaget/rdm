@@ -4,17 +4,17 @@
 //! page's Reviews section share.
 //!
 //! Pure shaping: nothing here reads the source repository. The annotations
-//! themselves come from `rdm_core::ops::links::code_annotations` (via
+//! themselves come from `rdm_ext_links::ops::code_annotations` (via
 //! [`crate::source_repo::code_annotations_for_project`]); this module only
 //! loads the annotating documents from the store to label them, and renders
 //! each annotation's pinned location through the same `rdm:` link pipeline
 //! a document body uses ([`crate::link_render::resolve_body_links`]).
 
-use rdm_core::error::Result;
 use rdm_core::kind_links::TargetReason;
 use rdm_core::link::Link;
-use rdm_core::ops::links::{BacklinkRef, CodeAnnotation, ReferringDoc};
 use rdm_core::store::Store;
+use rdm_ext_links::Result;
+use rdm_ext_links::ops::{BacklinkRef, CodeAnnotation, ReferringDoc};
 
 use crate::templates::ReferencedByEntry;
 
@@ -452,7 +452,7 @@ mod tests {
             .with_head(HEAD)
             .with_rev(HEAD, HEAD)
             .with_file(HEAD, "src/lib.rs", "fn one() {}\nfn two() {}\n");
-        let target = rdm_core::ops::links::parse_backlink_target(
+        let target = rdm_ext_links::ops::parse_backlink_target(
             crate::host::kinds(),
             "rdm:src/src/lib.rs",
             |_| unreachable!("a source path is not a document"),

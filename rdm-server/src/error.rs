@@ -49,6 +49,92 @@ pub fn review_error_response(err: rdm_ext_reviews::Error, format: ResponseFormat
     }
 }
 
+/// Returns a links-extension error in the appropriate format: a wrapped core
+/// error as [`error_response`] answers it, a directory or submodule named
+/// as a source path as `422 Unprocessable Content` (it exists, but is not a
+/// lookup target the request could ever name as given), and every other
+/// links refusal through its class as [`extension_error_response`] answers
+/// it.
+pub fn link_error_response(err: rdm_ext_links::Error, format: ResponseFormat) -> Response {
+    match err {
+        rdm_ext_links::Error::Core(err) => error_response(err, format),
+        err @ rdm_ext_links::Error::SourcePathNotAFile { .. } => problem_response(
+            ProblemDetail {
+                problem_type: "about:blank".to_string(),
+                title: "Unprocessable Content".to_string(),
+                status: 422,
+                detail: Some(err.to_string()),
+                instance: None,
+            },
+            format,
+        ),
+        err => extension_error_response(err.into_extension_error(), format),
+    }
+}
+
+/// An error of a server read that goes through more than one of core, the
+/// links extension and the reviews extension: a body's links resolved, a
+/// code location's annotations composed from document links and review
+/// comments.
+#[derive(Debug)]
+pub enum ServeError {
+    /// A core error.
+    Core(rdm_core::error::Error),
+    /// A links-extension error.
+    Links(rdm_ext_links::Error),
+    /// A reviews-extension error.
+    Reviews(rdm_ext_reviews::Error),
+}
+
+impl std::fmt::Display for ServeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ServeError::Core(err) => err.fmt(f),
+            ServeError::Links(err) => err.fmt(f),
+            ServeError::Reviews(err) => err.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ServeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ServeError::Core(err) => std::error::Error::source(err),
+            ServeError::Links(err) => std::error::Error::source(err),
+            ServeError::Reviews(err) => std::error::Error::source(err),
+        }
+    }
+}
+
+impl From<rdm_core::error::Error> for ServeError {
+    fn from(err: rdm_core::error::Error) -> Self {
+        ServeError::Core(err)
+    }
+}
+
+impl From<rdm_ext_links::Error> for ServeError {
+    fn from(err: rdm_ext_links::Error) -> Self {
+        ServeError::Links(err)
+    }
+}
+
+impl From<rdm_ext_reviews::Error> for ServeError {
+    fn from(err: rdm_ext_reviews::Error) -> Self {
+        ServeError::Reviews(err)
+    }
+}
+
+/// Returns a [`ServeError`] in the appropriate format, each variant as
+/// [`error_response`], [`link_error_response`] or [`review_error_response`]
+/// answers it.
+pub fn serve_error_response(err: ServeError, format: ResponseFormat) -> Response {
+    match err {
+        ServeError::Core(err) => error_response(err, format),
+        ServeError::Links(err) => link_error_response(err, format),
+        ServeError::Reviews(err) => review_error_response(err, format),
+    }
+}
+
 /// Returns a tasks-extension error in the appropriate format: a wrapped core
 /// error as [`error_response`] answers it, and a task refusal through its
 /// class as [`extension_error_response`] answers it.
@@ -227,6 +313,51 @@ mod tests {
             response.headers().get("content-type").unwrap(),
             "application/problem+json"
         );
+    }
+
+    /// A reverse lookup from a code location that names a revision or a path
+    /// the source repository does not have answers 404; a directory or
+    /// submodule named as a source path answers 422. Every one carries its
+    /// message as the detail.
+    #[tokio::test]
+    async fn source_lookup_refusals_keep_their_status() {
+        let cases = [
+            (
+                rdm_ext_links::Error::SourceRevisionNotFound {
+                    rev: "deadbeef".to_string(),
+                    location: None,
+                },
+                StatusCode::NOT_FOUND,
+                "Not Found",
+            ),
+            (
+                rdm_ext_links::Error::SourcePathNotFound {
+                    path: "src/nope.rs".to_string(),
+                    rev: "a".repeat(40),
+                },
+                StatusCode::NOT_FOUND,
+                "Not Found",
+            ),
+            (
+                rdm_ext_links::Error::SourcePathNotAFile {
+                    path: "src".to_string(),
+                    rev: "a".repeat(40),
+                    found: rdm_core::source::SourceObjectKind::Tree,
+                },
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Unprocessable Content",
+            ),
+        ];
+        for (err, status, title) in cases {
+            let message = err.to_string();
+            let response = link_error_response(err, ResponseFormat::HalJson);
+            assert_eq!(response.status(), status, "{message}");
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let pd: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(pd["status"], status.as_u16(), "{message}");
+            assert_eq!(pd["title"], title, "{message}");
+            assert_eq!(pd["detail"], message.as_str());
+        }
     }
 
     /// The reviews extension's refusals reach a response through their

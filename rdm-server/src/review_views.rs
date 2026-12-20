@@ -160,7 +160,7 @@ pub fn page_reviews(
     project: &str,
     page: &PageDoc<'_>,
     allow_highlight: bool,
-) -> rdm_ext_reviews::Result<PageReviews> {
+) -> Result<PageReviews, crate::error::ServeError> {
     let all = rdm_ext_reviews::io::list_reviews(store, project)?;
     let mut selected: Vec<(String, Document<Review>)> = all
         .into_iter()
@@ -309,7 +309,7 @@ fn applied_commit_view(
     project: &str,
     commit_refs: &[rdm_ext_reviews::model::ReviewCommitRef],
     comment: &ReviewComment,
-) -> Result<(Option<String>, Option<String>), rdm_core::error::Error> {
+) -> rdm_ext_links::Result<(Option<String>, Option<String>)> {
     let Some(applied) = &comment.applied_commit else {
         return Ok((None, None));
     };

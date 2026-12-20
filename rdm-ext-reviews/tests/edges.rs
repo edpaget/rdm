@@ -11,9 +11,9 @@ use rdm_core::kernel::edge::{EdgeFilter, LINKS_TO, Locator};
 use rdm_core::kind::DocRef;
 use rdm_core::link::Link;
 use rdm_core::model::ReviewTarget;
-use rdm_core::ops::links::{BacklinkRef, BacklinkTarget};
 use rdm_core::source::MemorySourceRepo;
 use rdm_core::store::MemoryStore;
+use rdm_ext_links::ops::{BacklinkRef, BacklinkTarget};
 use rdm_ext_reviews::change::MemoryChangeSource;
 use rdm_ext_reviews::model::{CommitRepo, ReviewCommentStatus, Verdict};
 use rdm_ext_reviews::ops::{
@@ -31,17 +31,11 @@ fn code_annotations(
     source: &MemorySourceRepo,
     project: &str,
     target: &BacklinkTarget,
-) -> rdm_ext_reviews::Result<Vec<rdm_core::ops::links::CodeAnnotation>> {
-    let query = rdm_core::ops::links::annotation_query(source, target)?;
-    let parts = rdm_ext_reviews::comment_annotations(kinds(), store, source, project, &query)?;
-    Ok(rdm_core::ops::links::code_annotations(
-        kinds(),
-        store,
-        source,
-        project,
-        target,
-        parts,
-    )?)
+) -> rdm_ext_links::Result<Vec<rdm_ext_links::ops::CodeAnnotation>> {
+    let query = rdm_ext_links::ops::annotation_query(source, target)?;
+    let parts = rdm_ext_reviews::comment_annotations(kinds(), store, source, project, &query)
+        .expect("the reviews this crate wrote parse");
+    rdm_ext_links::ops::code_annotations(kinds(), store, source, project, target, parts)
 }
 
 /// The registry of the kinds core and the extensions that own them
@@ -133,7 +127,7 @@ fn review_linking_the_task(store: &mut MemoryStore) -> String {
 fn a_link_in_a_comment_body_is_an_edge_at_that_comment() {
     let mut store = setup();
     let id = review_linking_the_task(&mut store);
-    let table = rdm_core::ops::links::project_edges(kinds(), &store, PROJECT).unwrap();
+    let table = rdm_ext_links::ops::project_edges(kinds(), &store, PROJECT).unwrap();
     let edges: Vec<_> = table
         .read(&EdgeFilter::new().source_kind("review").rel(LINKS_TO))
         .into_iter()
@@ -152,7 +146,7 @@ fn a_link_in_a_comment_body_is_an_edge_at_that_comment() {
 fn backlinks_name_the_comment_a_link_sits_in() {
     let mut store = setup();
     let id = review_linking_the_task(&mut store);
-    let entries = rdm_core::ops::links::backlinks(
+    let entries = rdm_ext_links::ops::backlinks(
         kinds(),
         &store,
         PROJECT,
@@ -209,7 +203,7 @@ fn a_source_applied_commit_is_a_reference_of_its_comment() {
         .unwrap();
     }
     let backlinks = |rev: &str| {
-        rdm_core::ops::links::backlinks(
+        rdm_ext_links::ops::backlinks(
             kinds(),
             &store,
             PROJECT,

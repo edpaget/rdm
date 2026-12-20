@@ -461,7 +461,7 @@ pub struct RoadmapsPage {
 
 /// One entry in a detail page's "Referenced by" section: a document
 /// elsewhere in the plan repo that links to the page's own item via an
-/// `rdm:` link, per `rdm_core::ops::links::backlinks`.
+/// `rdm:` link, per `rdm_ext_links::ops::backlinks`.
 #[derive(Debug, Clone)]
 pub struct ReferencedByEntry {
     /// Href of the referencing document's own detail (or review) page.

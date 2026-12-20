@@ -4,7 +4,7 @@
 //! The one path-keyed resource: given a commit (`rdm:src@<sha>`) or a source
 //! path (`rdm:src/<path>[@<rev>][#L<a>[-L<b>]]`), it lists the documents and
 //! review comments that annotate it, exactly as `rdm backlinks <reference>`
-//! does, from one call to `rdm_core::ops::links::code_annotations`. It
+//! does, from one call to `rdm_ext_links::ops::code_annotations`. It
 //! returns annotations only — never file contents: nothing here reads a file
 //! through the source repository.
 
@@ -14,10 +14,10 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
 use rdm_core::link::Link;
-use rdm_core::ops::links::BacklinkTarget;
+use rdm_ext_links::ops::BacklinkTarget;
 
 use crate::content_type::ResponseFormat;
-use crate::error::{error_response, problem_response};
+use crate::error::{link_error_response, problem_response, serve_error_response};
 use crate::extract::hal_response;
 use crate::hal::{HalLink, HalResource};
 use crate::problem::ProblemDetail;
@@ -76,16 +76,16 @@ pub async fn get_annotations(
         ));
     };
     let store = state.store();
-    let target = rdm_core::ops::links::parse_backlink_target(crate::host::kinds(), &raw, |item| {
+    let target = rdm_ext_links::ops::parse_backlink_target(crate::host::kinds(), &raw, |item| {
         Ok(
             rdm_core::model::parse_review_target_ref(crate::host::kinds(), &store, &project, item)?
                 .document()?
                 .doc_ref(),
         )
     })
-    .map_err(|e| error_response(e, format))?;
+    .map_err(|e| link_error_response(e, format))?;
     let outcome = crate::source_repo::code_annotations_for_project(&store, &project, &target)
-        .map_err(|e| crate::error::review_error_response(e, format))?;
+        .map_err(|e| serve_error_response(e, format))?;
     let (annotations, source_note) = match outcome {
         AnnotationsOutcome::Found(annotations) => (Some(annotations), None),
         AnnotationsOutcome::SourceUnavailable(note) => (None, Some(note)),
@@ -109,7 +109,7 @@ pub async fn get_annotations(
             for annotation in annotations.iter().flatten() {
                 if let Some(href) =
                     crate::link_render::code_permalink(&store, &project, &annotation.link)
-                        .map_err(|e| error_response(e, format))?
+                        .map_err(|e| link_error_response(e, format))?
                 {
                     code_links.push(HalLink {
                         href,
@@ -134,7 +134,7 @@ pub async fn get_annotations(
                     annotations
                         .iter()
                         .map(|a| {
-                            serde_json::to_value(rdm_core::json::code_annotation_to_json(a))
+                            serde_json::to_value(rdm_ext_links::json::code_annotation_to_json(a))
                                 .expect("CodeAnnotationJson always serializes")
                         })
                         .collect(),
@@ -145,7 +145,7 @@ pub async fn get_annotations(
         ResponseFormat::Html => {
             let views = match &annotations {
                 Some(a) => crate::annotation_views::annotation_page(&store, &project, a)
-                    .map_err(|e| error_response(e, format))?,
+                    .map_err(|e| link_error_response(e, format))?,
                 None => Vec::new(),
             };
             let page = AnnotationsPage {

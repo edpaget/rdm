@@ -91,19 +91,19 @@ pub fn resolve_review_for_project(
 ///
 /// # Errors
 ///
-/// What [`rdm_core::ops::links::annotation_query`],
+/// What [`rdm_ext_links::ops::annotation_query`],
 /// [`rdm_ext_reviews::comment_annotations`] and
-/// [`rdm_core::ops::links::code_annotations`] return.
+/// [`rdm_ext_links::ops::code_annotations`] return.
 pub fn code_annotations(
     kinds: &rdm_core::kind::KindRegistry,
     store: &impl rdm_core::store::Store,
     source: &impl rdm_core::source::SourceRepo,
     project: &str,
-    target: &rdm_core::ops::links::BacklinkTarget,
-) -> rdm_ext_reviews::Result<Vec<rdm_core::ops::links::CodeAnnotation>> {
-    let query = rdm_core::ops::links::annotation_query(source, target)?;
+    target: &rdm_ext_links::ops::BacklinkTarget,
+) -> Result<Vec<rdm_ext_links::ops::CodeAnnotation>, crate::error::ServeError> {
+    let query = rdm_ext_links::ops::annotation_query(source, target)?;
     let parts = rdm_ext_reviews::comment_annotations(kinds, store, source, project, &query)?;
-    Ok(rdm_core::ops::links::code_annotations(
+    Ok(rdm_ext_links::ops::code_annotations(
         kinds, store, source, project, target, parts,
     )?)
 }
@@ -112,8 +112,8 @@ pub fn code_annotations(
 #[derive(Debug)]
 pub enum AnnotationsOutcome {
     /// The project's source repository was read: every annotation
-    /// [`rdm_core::ops::links::code_annotations`] returned, in its order.
-    Found(Vec<rdm_core::ops::links::CodeAnnotation>),
+    /// [`rdm_ext_links::ops::code_annotations`] returned, in its order.
+    Found(Vec<rdm_ext_links::ops::CodeAnnotation>),
     /// No readable source repository: the note saying why, prefixed like
     /// every other note in this module.
     SourceUnavailable(String),
@@ -138,17 +138,17 @@ pub enum AnnotationsOutcome {
 pub fn code_annotations_for_project(
     store: &impl rdm_core::store::VersionedStore,
     project: &str,
-    target: &rdm_core::ops::links::BacklinkTarget,
-) -> rdm_ext_reviews::Result<AnnotationsOutcome> {
+    target: &rdm_ext_links::ops::BacklinkTarget,
+) -> Result<AnnotationsOutcome, crate::error::ServeError> {
     // Only an EXISTING project with no readable source fails open: an unknown
     // project, or one whose project.md does not parse, is that error — never
     // misreported as "configures no local source repo".
     rdm_core::io::load_project(store, project)?;
-    // A plan item is not a code location: core refuses it before it asks the
+    // A plan item is not a code location: links refuses it before it asks the
     // source anything, so its refusal reaches the caller whether or not a
     // source repository is available — never masked as "could not look". The
     // empty repository handed over here is therefore never consulted.
-    if matches!(target, rdm_core::ops::links::BacklinkTarget::Item(_)) {
+    if matches!(target, rdm_ext_links::ops::BacklinkTarget::Item(_)) {
         return code_annotations(
             crate::host::kinds(),
             store,

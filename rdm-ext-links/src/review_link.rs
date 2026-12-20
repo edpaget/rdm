@@ -5,10 +5,10 @@
 //! reports it (the `review.show` operation's output), never from a review
 //! type, so this crate needs no part of the extension that owns reviews.
 
-use rdm_core::json::ResolvedLinkJson;
+use crate::json::ResolvedLinkJson;
+use crate::ops::{Resolved, resolve_item_link};
 use rdm_core::kind::KindRegistry;
 use rdm_core::link::Link;
-use rdm_core::ops::links::{Resolved, resolve_item_link};
 use rdm_core::store::Store;
 use rdm_core::vocabulary::REVIEW;
 use serde::Serialize;
@@ -80,7 +80,7 @@ pub fn named_review(
     store: &impl Store,
     project: &str,
     link: &Link,
-) -> rdm_core::error::Result<Option<(String, Option<u32>)>> {
+) -> crate::Result<Option<(String, Option<u32>)>> {
     let Some(doc) = link.doc().filter(|doc| doc.kind() == REVIEW) else {
         return Ok(None);
     };
@@ -126,7 +126,7 @@ pub fn describe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::json::resolved_to_json;
+    use crate::json::resolved_to_json;
     use rdm_core::kind::DocRef;
     use rdm_host::NoSpell;
     use serde_json::json;

@@ -217,7 +217,7 @@ impl fmt::Display for ItemRef {
 /// canonical stem through the phase kind's aliases in `kinds`
 /// ([`resolve_phase_stem_in`]).
 ///
-/// Mirrors [`crate::ops::links::backlinks`]'s own normalization policy so
+/// Mirrors `rdm_ext_links::ops::backlinks`'s own normalization policy so
 /// `phase/auth/2` and `phase/auth/phase-2-ship` are one target. An
 /// unresolvable roadmap or phase number folds to the input unchanged — it
 /// simply will not equal a canonical stem. Every other kind is returned as

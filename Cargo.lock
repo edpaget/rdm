@@ -2333,6 +2333,7 @@ dependencies = [
  "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-host",
+ "semver",
  "serde",
  "serde_json",
 ]
@@ -2382,6 +2383,7 @@ version = "0.25.0"
 dependencies = [
  "chrono",
  "rdm-core",
+ "rdm-ext-links",
  "rdm-ext-plans",
  "rdm-ext-roadmaps",
  "rdm-ext-tasks",
@@ -2398,6 +2400,7 @@ version = "0.25.0"
 dependencies = [
  "chrono",
  "rdm-core",
+ "rdm-ext-links",
  "rdm-ext-plans",
  "rdm-ext-reviews",
  "rdm-ext-tasks",
@@ -2414,6 +2417,7 @@ version = "0.25.0"
 dependencies = [
  "chrono",
  "rdm-core",
+ "rdm-ext-links",
  "rdm-ext-roadmaps",
  "rdm-ext-tasks",
  "rdm-extkit",
@@ -2531,6 +2535,7 @@ dependencies = [
  "pulldown-cmark",
  "rdm-core",
  "rdm-ext-gates",
+ "rdm-ext-links",
  "rdm-ext-plans",
  "rdm-ext-reviews",
  "rdm-ext-roadmaps",

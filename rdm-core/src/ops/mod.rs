@@ -11,12 +11,6 @@ pub mod history;
 pub mod id;
 /// Plan repo initialization.
 pub mod init;
-/// Resolution of parsed `rdm:` links (item existence, code-link rev/URL)
-/// and backlink discovery (what references a given target).
-pub mod links;
-/// `rdm migrate links`: respell a plan repo's bare references as `rdm:`
-/// links, surgically, in one changeset.
-pub mod migrate;
 /// Project operations: create, list.
 pub mod project;
 /// What `phase update`/`task update` read from the invoking environment
@@ -30,7 +24,6 @@ pub mod tag;
 /// `ReasonUpdate`).
 pub mod update;
 
-pub use links::{backlinks, build_web_url, resolve_code_link, resolve_item_link, resolve_link};
 pub use update::{
     BodyUpdate, DifficultyUpdate, GateOverrideUpdate, ModelTierUpdate, PriorityUpdate,
     ReasonUpdate, TagsUpdate, TitleUpdate,

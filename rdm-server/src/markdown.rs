@@ -1212,7 +1212,7 @@ mod tests {
             range: 0..0,
             uri: "rdm:test".to_string(),
             item_path: None,
-            resolved: rdm_core::ops::links::Resolved::Broken {
+            resolved: rdm_ext_links::ops::Resolved::Broken {
                 reason: String::new(),
             },
             action,

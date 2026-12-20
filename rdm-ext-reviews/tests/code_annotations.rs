@@ -1,7 +1,7 @@
 //! The reverse lookup from a code location — `rdm backlinks rdm:src…` —
 //! over review comments: the server composes the review comments
 //! [`rdm_ext_reviews::comment_annotations`] finds with the document links
-//! `rdm_core::ops::links::code_annotations` finds, and [`code_annotations`]
+//! `rdm_ext_links::ops::code_annotations` finds, and [`code_annotations`]
 //! here composes them the same way. These
 //! cases moved here, with their names, when review logic left `rdm-core`.
 
@@ -13,11 +13,11 @@ use rdm_core::kind::DocRef;
 use rdm_core::kind_links::{TargetLevel, TargetReason};
 use rdm_core::link::Link;
 use rdm_core::model::{AnchorState, Priority, ReviewTarget};
-use rdm_core::ops::links::{BacklinkRef, BacklinkTarget, CodeAnnotation, ReferringDoc};
 use rdm_core::source::{MemorySourceRepo, SourceObjectKind, SourceRepo};
 use rdm_core::store::MemoryStore;
+use rdm_ext_links::ops::{BacklinkRef, BacklinkTarget, CodeAnnotation, ReferringDoc};
+use rdm_ext_links::{Error, Result};
 use rdm_ext_reviews::model::{Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState};
-use rdm_ext_reviews::{Error, Result};
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 
@@ -56,16 +56,10 @@ fn code_annotations(
     project: &str,
     target: &BacklinkTarget,
 ) -> Result<Vec<CodeAnnotation>> {
-    let query = rdm_core::ops::links::annotation_query(source, target)?;
-    let parts = rdm_ext_reviews::comment_annotations(kinds(), store, source, project, &query)?;
-    Ok(rdm_core::ops::links::code_annotations(
-        kinds(),
-        store,
-        source,
-        project,
-        target,
-        parts,
-    )?)
+    let query = rdm_ext_links::ops::annotation_query(source, target)?;
+    let parts = rdm_ext_reviews::comment_annotations(kinds(), store, source, project, &query)
+        .expect("the fixture reviews parse");
+    rdm_ext_links::ops::code_annotations(kinds(), store, source, project, target, parts)
 }
 
 /// The referring document of builtin kind `kind`, or its part `part`.
@@ -414,7 +408,7 @@ fn commit_query_resolves_its_sha_in_the_source_repository() {
     // A SHA the checkout lacks is an error, not an empty answer.
     let err = code_annotations(&store, &source, "demo", &commit_target("deadbeef")).unwrap_err();
     assert!(
-        matches!(&err, Error::Core(CoreError::SourceRevisionNotFound { rev, .. }) if rev == "deadbeef"),
+        matches!(&err, Error::SourceRevisionNotFound { rev, .. } if rev == "deadbeef"),
         "{err:?}"
     );
 }
@@ -536,24 +530,24 @@ fn empty_versus_missing_versus_unresolvable() {
     );
     let err = query(&source, code_target("src/nope.rs", None, None)).unwrap_err();
     assert!(
-        matches!(&err, Error::Core(CoreError::SourcePathNotFound { path, rev }) if path == "src/nope.rs" && rev == H1),
+        matches!(&err, Error::SourcePathNotFound { path, rev } if path == "src/nope.rs" && rev == H1),
         "{err:?}"
     );
     let err = query(&source, code_target("src", None, None)).unwrap_err();
     assert!(
         matches!(
             &err,
-            Error::Core(CoreError::SourcePathNotAFile {
+            Error::SourcePathNotAFile {
                 found: SourceObjectKind::Tree,
                 ..
-            })
+            }
         ),
         "{err:?}"
     );
     assert!(err.to_string().contains("is a directory"), "{err}");
     let err = query(&source, code_target(LIB, Some("deadbeef"), None)).unwrap_err();
     assert!(
-        matches!(&err, Error::Core(CoreError::SourceRevisionNotFound { rev, .. }) if rev == "deadbeef"),
+        matches!(&err, Error::SourceRevisionNotFound { rev, .. } if rev == "deadbeef"),
         "{err:?}"
     );
     // An unreadable repository propagates, distinct from empty or missing.
@@ -567,7 +561,7 @@ fn empty_versus_missing_versus_unresolvable() {
     let unborn = MemorySourceRepo::new().with_file(H1, "README.md", "readme\n");
     let err = query(&unborn, code_target("README.md", None, None)).unwrap_err();
     assert!(
-        matches!(&err, Error::Core(CoreError::SourceRevisionNotFound { rev, .. }) if rev == "HEAD"),
+        matches!(&err, Error::SourceRevisionNotFound { rev, .. } if rev == "HEAD"),
         "{err:?}"
     );
 }

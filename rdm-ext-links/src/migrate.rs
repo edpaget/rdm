@@ -2,13 +2,13 @@
 //! `rdm:` links.
 //!
 //! The reference fields are the top-level frontmatter keys each registered
-//! kind declares (see [`crate::kind::ReferenceField`]): for rdm's own
+//! kind declares (see [`rdm_core::kind::ReferenceField`]): for rdm's own
 //! kinds, a roadmap's `phases` and `dependencies` (active and archived
 //! roadmaps), a plan's `implements` and `supersedes`, and a review's
 //! `implements`.
 //!
 //! The migration is surgical: each document is respelled by
-//! [`rdm_kernel::migrate::respell`], which changes the bare entries where
+//! [`rdm_core::kernel::migrate::respell`], which changes the bare entries where
 //! they are written and nothing else, leaves an entry no link spells and an
 //! entry already written as an `rdm:` link alone — which is also why a
 //! second run finds nothing to do — and reports a bare entry whose value is
@@ -17,11 +17,11 @@
 
 use semver::Version;
 
-use crate::error::Result;
-use crate::kind::KindRegistry;
-use crate::store::{RelPath, Store};
+use rdm_core::error::Result;
+use rdm_core::kind::KindRegistry;
+use rdm_core::store::{RelPath, Store};
 
-pub use rdm_kernel::migrate::SkipReason;
+pub use rdm_core::kernel::migrate::SkipReason;
 
 /// One document a link migration respells.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +75,7 @@ pub struct LinkMigration {
     pub skipped: Vec<SkippedReference>,
     /// The `min_rdm_version` `rdm.toml` is raised to, when it is raised: an
     /// entry of a field declaring
-    /// [`link_floor`](crate::kind::ReferenceField::link_floor) (a roadmap's)
+    /// [`link_floor`](rdm_core::kind::ReferenceField::link_floor) (a roadmap's)
     /// is respelled and the declared value is lower than the first release
     /// that reads link-spelled roadmaps.
     pub min_rdm_version: Option<Version>,
@@ -102,21 +102,21 @@ impl LinkMigration {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Io`](crate::error::Error::Io) if a document cannot be
-/// read, [`Error::FrontmatterMissing`](crate::error::Error::FrontmatterMissing)
-/// or [`Error::FrontmatterParse`](crate::error::Error::FrontmatterParse) if a
+/// Returns [`Error::Io`](rdm_core::error::Error::Io) if a document cannot be
+/// read, [`Error::FrontmatterMissing`](rdm_core::error::Error::FrontmatterMissing)
+/// or [`Error::FrontmatterParse`](rdm_core::error::Error::FrontmatterParse) if a
 /// roadmap, plan or review does not parse, and — only when a link-floor
 /// field would be respelled —
-/// [`Error::LinksFloorConfigParse`](crate::error::Error::LinksFloorConfigParse)
+/// [`Error::LinksFloorConfigParse`](rdm_core::error::Error::LinksFloorConfigParse)
 /// if `rdm.toml` is not valid TOML or
-/// [`Error::InvalidConfigValue`](crate::error::Error::InvalidConfigValue) if
+/// [`Error::InvalidConfigValue`](rdm_core::error::Error::InvalidConfigValue) if
 /// its `min_rdm_version` is malformed.
 pub fn plan_link_migration(kinds: &KindRegistry, store: &impl Store) -> Result<LinkMigration> {
     let mut documents = Vec::new();
     let mut texts = Vec::new();
     let mut skipped = Vec::new();
     let mut raises_floor = false;
-    for project in crate::ops::project::list_projects(store)? {
+    for project in rdm_core::ops::project::list_projects(store)? {
         let mut found = Vec::new();
         for kind in kinds.kinds().filter(|kind| !kind.references().is_empty()) {
             // Every layout of the kind: an archived roadmap after the
@@ -129,9 +129,10 @@ pub fn plan_link_migration(kinds: &KindRegistry, store: &impl Store) -> Result<L
             let path = document.path;
             let content = store.read(&path)?;
             if let Some(check) = kind.view_check() {
-                check(&path, &content).map_err(rdm_kernel::Error::ViewRefused)?;
+                check(&path, &content).map_err(rdm_core::kernel::Error::ViewRefused)?;
             }
-            let respelling = rdm_kernel::migrate::respell(kinds, &document.at, &path, &content)?;
+            let respelling =
+                rdm_core::kernel::migrate::respell(kinds, &document.at, &path, &content)?;
             let id = document.at.id().to_string();
             skipped.extend(
                 respelling
@@ -161,7 +162,7 @@ pub fn plan_link_migration(kinds: &KindRegistry, store: &impl Store) -> Result<L
         }
     }
     let config = if raises_floor {
-        crate::io::links_floor_raise(store)?
+        rdm_core::io::links_floor_raise(store)?
     } else {
         None
     };
@@ -170,7 +171,7 @@ pub fn plan_link_migration(kinds: &KindRegistry, store: &impl Store) -> Result<L
         skipped,
         min_rdm_version: config
             .as_ref()
-            .map(|_| crate::config::links_min_rdm_version()),
+            .map(|_| rdm_core::config::links_min_rdm_version()),
         texts,
         config,
     })
@@ -188,12 +189,12 @@ pub fn plan_link_migration(kinds: &KindRegistry, store: &impl Store) -> Result<L
 /// # Errors
 ///
 /// Returns every error [`plan_link_migration`] does, before anything is
-/// staged, and [`Error::Io`](crate::error::Error::Io) if staging a write
+/// staged, and [`Error::Io`](rdm_core::error::Error::Io) if staging a write
 /// fails.
 pub fn migrate_links(kinds: &KindRegistry, store: &mut impl Store) -> Result<LinkMigration> {
     let migration = plan_link_migration(kinds, store)?;
     if let Some(config) = &migration.config {
-        store.write(&crate::paths::config_path(), config.clone())?;
+        store.write(&rdm_core::paths::config_path(), config.clone())?;
     }
     for (doc, text) in migration.documents.iter().zip(&migration.texts) {
         store.write(&doc.path, text.clone())?;

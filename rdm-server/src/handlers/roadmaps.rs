@@ -19,8 +19,8 @@ use crate::problem::ProblemDetail;
 
 use crate::content_type::ResponseFormat;
 use crate::error::{
-    error_response, json_rejection_response, problem_detail_into_response, roadmap_error_response,
-    validation_error,
+    error_response, json_rejection_response, link_error_response, problem_detail_into_response,
+    roadmap_error_response, validation_error,
 };
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::state::AppState;
@@ -344,13 +344,13 @@ pub async fn get_roadmap(
             // default branch.
             let body_links =
                 crate::link_render::resolve_body_links(&store, &project, None, &roadmap_doc.body)
-                    .map_err(|e| error_response(e, format))?;
+                    .map_err(|e| link_error_response(e, format))?;
             let (outgoing_hal, outgoing_json) =
                 crate::link_render::outgoing_link_views(&body_links);
             let annotations_hal = crate::link_render::annotations_links(&body_links);
             let (backlink_hal, backlink_json) =
                 crate::link_render::backlink_views(&store, &project, &target)
-                    .map_err(|e| error_response(e, format))?;
+                    .map_err(|e| link_error_response(e, format))?;
 
             let mut phase_embedded = Vec::new();
             for (stem, phase_doc) in &phases {
@@ -399,7 +399,7 @@ pub async fn get_roadmap(
                 state.quick_filter_views_for_path(&detail_path, filters.tag.as_deref());
             let body_links =
                 crate::link_render::resolve_body_links(&store, &project, None, &roadmap_doc.body)
-                    .map_err(|e| error_response(e, format))?;
+                    .map_err(|e| link_error_response(e, format))?;
             let referenced_by = crate::link_render::referenced_by(
                 &store,
                 &project,
@@ -407,7 +407,7 @@ pub async fn get_roadmap(
                     roadmap: roadmap.clone(),
                 },
             )
-            .map_err(|e| error_response(e, format))?;
+            .map_err(|e| link_error_response(e, format))?;
             // Inline highlights index the *current* body; a pinned `?at=`
             // view disables them (quote previews still render). Doc-scoped
             // comments never highlight here — they link through to their
@@ -423,7 +423,7 @@ pub async fn get_roadmap(
                 },
                 filters.at.is_none(),
             )
-            .map_err(|e| crate::error::review_error_response(e, format))?;
+            .map_err(|e| crate::error::serve_error_response(e, format))?;
             let draft_panel = match panel_phases {
                 Some(ref all_phases) => Some(
                     crate::review_views::draft_panel(
@@ -463,7 +463,7 @@ pub async fn get_roadmap(
                         doc.frontmatter.commit.as_deref(),
                         &doc.body,
                     )
-                    .map_err(|e| error_response(e, format))?;
+                    .map_err(|e| link_error_response(e, format))?;
                     Some(if annotated {
                         crate::markdown::render_markdown_annotated_with_links(
                             &doc.body,

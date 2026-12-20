@@ -2853,7 +2853,7 @@ fn migrate_links_lists_documents_in_file_name_order() {
         &roadmap("two-way"),
     );
 
-    let migration = rdm_core::ops::migrate::plan_link_migration(kinds(), &store).unwrap();
+    let migration = rdm_ext_links::migrate::plan_link_migration(kinds(), &store).unwrap();
     let documents: Vec<String> = migration
         .documents
         .iter()
@@ -3833,8 +3833,8 @@ fn split_roadmap_renumbers_a_mixed_roadmap_in_place_and_never_renames_a_phase() 
     // reference is not rewritten and no longer resolves.
     let exists = |id: &str| {
         let target = rdm_core::kind::DocRef::new("phase", id);
-        match rdm_core::ops::links::resolve_item_link(kinds(), &store, "fbm", &target).unwrap() {
-            rdm_core::ops::links::Resolved::Item { exists, .. } => exists,
+        match rdm_ext_links::ops::resolve_item_link(kinds(), &store, "fbm", &target).unwrap() {
+            rdm_ext_links::ops::Resolved::Item { exists, .. } => exists,
             other => panic!("{other:?}"),
         }
     };

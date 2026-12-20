@@ -11,8 +11,8 @@ use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
 
 use crate::content_type::ResponseFormat;
 use crate::error::{
-    error_response, extension_error_response, json_rejection_response, roadmap_error_response,
-    validation_error,
+    error_response, extension_error_response, json_rejection_response, link_error_response,
+    roadmap_error_response, validation_error,
 };
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::state::AppState;
@@ -186,13 +186,13 @@ pub async fn get_phase(
                 doc.frontmatter.commit.as_deref(),
                 &doc.body,
             )
-            .map_err(|e| error_response(e, format))?;
+            .map_err(|e| link_error_response(e, format))?;
             let (outgoing_hal, outgoing_json) =
                 crate::link_render::outgoing_link_views(&body_links);
             let annotations_hal = crate::link_render::annotations_links(&body_links);
             let (backlink_hal, backlink_json) =
                 crate::link_render::backlink_views(&store, &project, &target)
-                    .map_err(|e| error_response(e, format))?;
+                    .map_err(|e| link_error_response(e, format))?;
 
             let self_href = format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}");
             let mut resource = HalResource::new(
@@ -230,7 +230,7 @@ pub async fn get_phase(
                 doc.frontmatter.commit.as_deref(),
                 &doc.body,
             )
-            .map_err(|e| error_response(e, format))?;
+            .map_err(|e| link_error_response(e, format))?;
             let referenced_by = crate::link_render::referenced_by(
                 &store,
                 &project,
@@ -239,7 +239,7 @@ pub async fn get_phase(
                     stem: stem.clone(),
                 },
             )
-            .map_err(|e| error_response(e, format))?;
+            .map_err(|e| link_error_response(e, format))?;
             // Inline highlights index the *current* body; a pinned `?at=`
             // view renders historical bytes, so highlighting is disabled
             // there (quote previews still render).
@@ -252,7 +252,7 @@ pub async fn get_phase(
                 },
                 filters.at.is_none(),
             )
-            .map_err(|e| crate::error::review_error_response(e, format))?;
+            .map_err(|e| crate::error::serve_error_response(e, format))?;
             let draft_panel = if filters.at.is_none() {
                 Some(
                     crate::review_views::draft_panel(

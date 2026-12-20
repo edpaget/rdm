@@ -12,7 +12,7 @@ use rdm_ext_tasks::model::{Task, TaskStatus};
 
 use crate::content_type::ResponseFormat;
 use crate::error::{
-    error_response, extension_error_response, json_rejection_response,
+    error_response, extension_error_response, json_rejection_response, link_error_response,
     problem_detail_into_response, roadmap_error_response, task_error_response, validation_error,
 };
 use crate::extract::{hal_created_response, hal_response, see_other_response};
@@ -227,13 +227,13 @@ pub async fn get_task(
                 doc.frontmatter.commit.as_deref(),
                 &doc.body,
             )
-            .map_err(|e| error_response(e, format))?;
+            .map_err(|e| link_error_response(e, format))?;
             let (outgoing_hal, outgoing_json) =
                 crate::link_render::outgoing_link_views(&body_links);
             let annotations_hal = crate::link_render::annotations_links(&body_links);
             let (backlink_hal, backlink_json) =
                 crate::link_render::backlink_views(&store, &project, &target)
-                    .map_err(|e| error_response(e, format))?;
+                    .map_err(|e| link_error_response(e, format))?;
 
             let self_href = format!("/projects/{project}/tasks/{task_slug}");
             let resource = HalResource::new(
@@ -261,7 +261,7 @@ pub async fn get_task(
                 doc.frontmatter.commit.as_deref(),
                 &doc.body,
             )
-            .map_err(|e| error_response(e, format))?;
+            .map_err(|e| link_error_response(e, format))?;
             let referenced_by = crate::link_render::referenced_by(
                 &store,
                 &project,
@@ -269,7 +269,7 @@ pub async fn get_task(
                     slug: task_slug.clone(),
                 },
             )
-            .map_err(|e| error_response(e, format))?;
+            .map_err(|e| link_error_response(e, format))?;
             // Inline highlights index the *current* body; a pinned `?at=`
             // view disables them (quote previews still render).
             let page_reviews = crate::review_views::page_reviews(
@@ -278,7 +278,7 @@ pub async fn get_task(
                 &crate::review_views::PageDoc::Task { slug: &task_slug },
                 filters.at.is_none(),
             )
-            .map_err(|e| crate::error::review_error_response(e, format))?;
+            .map_err(|e| crate::error::serve_error_response(e, format))?;
             let draft_panel = if filters.at.is_none() {
                 Some(
                     crate::review_views::draft_panel(

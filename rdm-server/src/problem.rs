@@ -73,33 +73,12 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(err.to_string()),
                 instance: None,
             },
-            // A reverse lookup from a code location named a revision or a
-            // path the source repository does not have: not found. A
-            // directory or submodule exists but is not a lookup target the
-            // request could ever name as given: 422.
-            Error::SourceRevisionNotFound { .. } | Error::SourcePathNotFound { .. } => {
-                ProblemDetail {
-                    problem_type: "about:blank".to_string(),
-                    title: "Not Found".to_string(),
-                    status: 404,
-                    detail: Some(err.to_string()),
-                    instance: None,
-                }
-            }
-            Error::SourcePathNotAFile { .. } => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Unprocessable Content".to_string(),
-                status: 422,
-                detail: Some(err.to_string()),
-                instance: None,
-            },
-            // Item and backlink reference errors are caller mistakes; the
-            // core Display text is already actionable. (Comment-doc and
-            // quote-anchor refusals are the reviews extension's errors,
-            // mapped by class in `From<&ExtensionError>`.)
-            Error::InvalidReviewTargetRef(_)
-            | Error::UnregisteredKind(_)
-            | Error::InvalidBacklinkTarget { .. } => ProblemDetail {
+            // An item reference error is a caller mistake; the core Display
+            // text is already actionable. (Comment-doc and quote-anchor
+            // refusals are the reviews extension's errors, and backlink
+            // reference refusals the links extension's, mapped by class in
+            // `From<&ExtensionError>`.)
+            Error::InvalidReviewTargetRef(_) => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Bad Request".to_string(),
                 status: 400,
@@ -442,34 +421,6 @@ mod tests {
         for key in rdm_core::config::PROJECT_SCOPABLE_KEYS {
             assert!(detail.contains(key), "{key} missing from: {detail}");
         }
-    }
-
-    #[test]
-    fn from_source_lookup_errors() {
-        for err in [
-            Error::SourceRevisionNotFound {
-                rev: "deadbeef".to_string(),
-                location: None,
-            },
-            Error::SourcePathNotFound {
-                path: "src/nope.rs".to_string(),
-                rev: "a".repeat(40),
-            },
-        ] {
-            let pd = ProblemDetail::from(&err);
-            assert_eq!(pd.status, 404, "{err}");
-            assert_eq!(pd.title, "Not Found");
-            assert_eq!(pd.detail, Some(err.to_string()));
-        }
-        let err = Error::SourcePathNotAFile {
-            path: "src".to_string(),
-            rev: "a".repeat(40),
-            found: rdm_core::source::SourceObjectKind::Tree,
-        };
-        let pd = ProblemDetail::from(&err);
-        assert_eq!(pd.status, 422);
-        assert_eq!(pd.title, "Unprocessable Content");
-        assert_eq!(pd.detail, Some(err.to_string()));
     }
 
     /// Consolidating a terminal task, now the roadmaps extension's refusal,

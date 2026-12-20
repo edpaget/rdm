@@ -4,8 +4,9 @@
 //! It offers the link commands as host operations — `link.check`,
 //! `link.list`, `link.resolve` (`rdm link …`), `link.backlinks` (`rdm
 //! backlinks`) and `migrate.links` (`rdm migrate links`) — each generated
-//! as that command from its hints, by wrapping `rdm_core`'s link
-//! functions. Each returns what its command prints with `--format json`,
+//! as that command from its hints, over the crate's own link resolution,
+//! backlinks, link check ([`ops`]) and link migration ([`migrate`]). Each
+//! returns what its command prints with `--format json`,
 //! and describes it for a person through [`display::view`]: a finding or
 //! backlink carries its document's label (`document`), which the view
 //! prints. Documents are read and written through a
@@ -31,9 +32,8 @@
 //! and on no other extension crate. The `rdm` binary compiles it in behind
 //! its default `ext-links` cargo feature.
 
-use rdm_core::json;
-use rdm_core::json::MigrateLinksJson;
-use rdm_core::ops::links::BacklinkTarget;
+use crate::json::MigrateLinksJson;
+use crate::ops::BacklinkTarget;
 use rdm_core::source_select::{ConfiguredSource, SourceEnvironment};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, described, object, object_with, project, slug};
@@ -45,7 +45,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub mod display;
+pub mod error;
+pub mod json;
+pub mod migrate;
+pub mod ops;
 pub mod review_link;
+
+pub use error::{Error, Result};
 
 /// The built-in `links` extension.
 #[derive(Debug, Default)]
@@ -256,10 +262,10 @@ fn labelled(mut value: Value, labels: impl IntoIterator<Item = String>) -> Value
 /// is missing at its revision. A commit link that does not resolve is
 /// reported, never broken.
 fn check_output(
-    report: &rdm_core::ops::links::LinkCheckReport,
+    report: &crate::ops::LinkCheckReport,
     on: Option<&str>,
-) -> Result<Value, ExtensionError> {
-    let label = |doc: &rdm_core::ops::links::ReferringDoc| doc.label();
+) -> std::result::Result<Value, ExtensionError> {
+    let label = |doc: &crate::ops::ReferringDoc| doc.label();
     let mut output = KIT.output(json::link_check_report_to_json(report, on))?;
     for (key, labels) in [
         (
@@ -350,7 +356,7 @@ fn review_show(
     store: &mut HostStore<'_>,
     project: &str,
     review_id: &str,
-) -> Result<Option<Value>, ExtensionError> {
+) -> std::result::Result<Option<Value>, ExtensionError> {
     match store.host().call(
         REVIEW_SHOW,
         json!({ "project": project, "review_id": review_id }),
@@ -377,7 +383,7 @@ fn part_annotations(
     store: &mut HostStore<'_>,
     project: &str,
     query: &rdm_core::kind_links::AnnotationQuery,
-) -> Result<Vec<rdm_core::kind_links::PartAnnotation>, ExtensionError> {
+) -> std::result::Result<Vec<rdm_core::kind_links::PartAnnotation>, ExtensionError> {
     let output = match store
         .host()
         .call(ANNOTATIONS, json!({ "project": project, "query": query }))
@@ -414,13 +420,19 @@ fn part_annotations(
 }
 
 impl Extension for LinksExtension {
-    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+    fn manifest(&mut self) -> std::result::Result<Manifest, ExtensionError> {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
-    fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
+    fn call(
+        &mut self,
+        op: &str,
+        raw: Value,
+        host: &mut dyn Host,
+    ) -> std::result::Result<Value, ExtensionError> {
         let mut store = HostStore::new(host);
         let core = |e| KIT.core(e);
+        let links = Error::into_extension_error;
         // The link grammar and every link operation read the host's kind
         // registry; only the `on` input, and a `reference` that names a plan
         // item, are still parsed as a review target, which names its
@@ -438,17 +450,12 @@ impl Extension for LinksExtension {
                 let mut report = match &target {
                     Some(t) => t
                         .document()
+                        .map_err(Error::from)
                         .and_then(|item| {
-                            rdm_core::ops::links::check_document(
-                                kinds,
-                                &store,
-                                &project,
-                                &item.doc_ref(),
-                            )
+                            crate::ops::check_document(kinds, &store, &project, &item.doc_ref())
                         })
-                        .map_err(core)?,
-                    None => rdm_core::ops::links::check_project(kinds, &store, &project)
-                        .map_err(core)?,
+                        .map_err(links)?,
+                    None => crate::ops::check_project(kinds, &store, &project).map_err(links)?,
                 };
                 let source = rdm_core::io::load_project(&store, &project)
                     .ok()
@@ -460,7 +467,7 @@ impl Extension for LinksExtension {
                 let in_checkout = host.repo_attached(RepoRole::Checkout, RepoFacet::Changes);
                 let path = |role| {
                     host.repo_location(role)
-                        .and_then(Result::ok)
+                        .and_then(std::result::Result::ok)
                         .map(|l| l.path)
                 };
                 let checkout_matches_configured = in_checkout
@@ -478,7 +485,7 @@ impl Extension for LinksExtension {
                     }),
                 };
                 let checkout = HostChangeSource::new(host, RepoRole::Checkout);
-                rdm_core::ops::links::verify_links_in_environment(
+                crate::ops::verify_links_in_environment(
                     &mut report,
                     &env,
                     in_checkout.then_some(&checkout as &dyn rdm_core::source::SourceRepo),
@@ -493,29 +500,24 @@ impl Extension for LinksExtension {
                     .map_err(core)?;
                 let (_doc_ref, edges, containing_commit) = target
                     .document()
+                    .map_err(Error::from)
                     .and_then(|item| {
-                        rdm_core::ops::links::document_links(
-                            kinds,
-                            &store,
-                            &project,
-                            &item.doc_ref(),
-                        )
+                        crate::ops::document_links(kinds, &store, &project, &item.doc_ref())
                     })
-                    .map_err(core)?;
+                    .map_err(links)?;
                 let mut out = Vec::with_capacity(edges.len());
                 for edge in &edges {
                     let link = &edge.target;
-                    let resolved = rdm_core::ops::links::resolve_link(
+                    let resolved = crate::ops::resolve_link(
                         kinds,
                         &store,
                         &project,
                         containing_commit.as_deref(),
                         link,
                     )
-                    .map_err(core)?;
+                    .map_err(links)?;
                     let item_path =
-                        rdm_core::ops::links::item_path_for(kinds, &store, &project, link)
-                            .map_err(core)?;
+                        crate::ops::item_path_for(kinds, &store, &project, link).map_err(links)?;
                     out.push(json::outgoing_link_to_json(
                         &link.to_string(),
                         json::resolved_to_json(&resolved, item_path.as_deref()),
@@ -528,14 +530,13 @@ impl Extension for LinksExtension {
                 let link = rdm_core::link::parse_in(kinds, &uri).map_err(|e| {
                     KIT.invalid_input(format!("'{uri}' is not a valid rdm: link: {e}"))
                 })?;
-                let resolved =
-                    rdm_core::ops::links::resolve_link(kinds, &store, &project, None, &link)
-                        .map_err(core)?;
-                let item_path = rdm_core::ops::links::item_path_for(kinds, &store, &project, &link)
-                    .map_err(core)?;
+                let resolved = crate::ops::resolve_link(kinds, &store, &project, None, &link)
+                    .map_err(links)?;
+                let item_path =
+                    crate::ops::item_path_for(kinds, &store, &project, &link).map_err(links)?;
                 let resolved = json::resolved_to_json(&resolved, item_path.as_deref());
                 if let Some((review, part)) =
-                    review_link::named_review(kinds, &store, &project, &link).map_err(core)?
+                    review_link::named_review(kinds, &store, &project, &link).map_err(links)?
                     && let Some(show) = review_show(&mut store, &project, &review)?
                 {
                     return KIT.output(review_link::describe(resolved, &show, part));
@@ -544,20 +545,17 @@ impl Extension for LinksExtension {
             }
             "link.backlinks" => {
                 let BacklinksInput { project, reference } = KIT.input(raw)?;
-                let target =
-                    rdm_core::ops::links::parse_backlink_target(kinds, &reference, |item| {
-                        Ok(
-                            rdm_core::model::parse_review_target_ref(
-                                kinds, &store, &project, item,
-                            )?
+                let target = crate::ops::parse_backlink_target(kinds, &reference, |item| {
+                    Ok(
+                        rdm_core::model::parse_review_target_ref(kinds, &store, &project, item)?
                             .document()?
                             .doc_ref(),
-                        )
-                    })
-                    .map_err(core)?;
+                    )
+                })
+                .map_err(links)?;
                 if matches!(target, BacklinkTarget::Item(_)) {
-                    let entries = rdm_core::ops::links::backlinks(kinds, &store, &project, &target)
-                        .map_err(core)?;
+                    let entries =
+                        crate::ops::backlinks(kinds, &store, &project, &target).map_err(links)?;
                     let output = KIT.output(
                         entries
                             .iter()
@@ -569,17 +567,16 @@ impl Extension for LinksExtension {
                         entries.iter().map(|entry| entry.document.label()),
                     ));
                 }
-                let query = rdm_core::ops::links::annotation_query(
+                let query = crate::ops::annotation_query(
                     &HostChangeSource::new(store.host_ref(), RepoRole::Source),
                     &target,
                 )
-                .map_err(core)?;
+                .map_err(links)?;
                 let parts = part_annotations(kinds, &mut store, &project, &query)?;
                 let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
-                let annotations = rdm_core::ops::links::code_annotations(
-                    kinds, &store, &source, &project, &target, parts,
-                )
-                .map_err(core)?;
+                let annotations =
+                    crate::ops::code_annotations(kinds, &store, &source, &project, &target, parts)
+                        .map_err(links)?;
                 let output = KIT.output(
                     annotations
                         .iter()
@@ -595,12 +592,11 @@ impl Extension for LinksExtension {
             }
             "migrate.links" => {
                 let MigrateInput { dry_run } = KIT.input(raw)?;
-                let planned =
-                    rdm_core::ops::migrate::plan_link_migration(kinds, &store).map_err(core)?;
+                let planned = crate::migrate::plan_link_migration(kinds, &store).map_err(core)?;
                 let migration = if dry_run || planned.is_empty() {
                     planned
                 } else {
-                    rdm_core::ops::migrate::migrate_links(kinds, &mut store).map_err(core)?
+                    crate::migrate::migrate_links(kinds, &mut store).map_err(core)?
                 };
                 KIT.output(MigrateLinksJson::new(&migration, dry_run))
             }
@@ -608,7 +604,7 @@ impl Extension for LinksExtension {
         }
     }
 
-    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+    fn view(&mut self, request: &ViewRequest<'_>) -> std::result::Result<View, ExtensionError> {
         use display::view;
         let output = request.output;
         let built = match request.op {
@@ -682,18 +678,14 @@ mod tests {
     }
 
     /// The document a finding is in: roadmap `r`.
-    fn referring() -> rdm_core::ops::links::ReferringDoc {
-        rdm_core::ops::links::ReferringDoc::new(
-            &kinds(),
-            &rdm_core::kind::DocRef::new("roadmap", "r"),
-            None,
-        )
-        .unwrap()
+    fn referring() -> crate::ops::ReferringDoc {
+        crate::ops::ReferringDoc::new(&kinds(), &rdm_core::kind::DocRef::new("roadmap", "r"), None)
+            .unwrap()
     }
 
     #[test]
     fn a_report_is_broken_by_a_dangling_unparsable_or_missing_link_never_by_a_commit() {
-        use rdm_core::ops::links::{
+        use crate::ops::{
             BacklinkRef, CommitLinkFinding, DanglingLink, LinkCheckReport, MissingAtRevFinding,
         };
         let doc = referring;
@@ -738,7 +730,7 @@ mod tests {
         let diagnostics = LinkCheckReport {
             diagnostics: found
                 .into_iter()
-                .map(|diagnostic| rdm_core::ops::links::CheckDiagnostic {
+                .map(|diagnostic| crate::ops::CheckDiagnostic {
                     document: doc(),
                     diagnostic,
                 })

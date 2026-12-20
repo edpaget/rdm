@@ -1,4 +1,4 @@
-//! The link operations of `rdm_core::ops::links` over the real kinds:
+//! The link operations of `rdm_ext_links::ops` over the real kinds:
 //! resolving, backlinks, code annotations and link check, read through the
 //! registry the extensions that declare the kinds assemble.
 
@@ -7,14 +7,15 @@ mod support;
 use std::ops::Range;
 
 use rdm_core::edge::EdgeTable;
-use rdm_core::error::{Error, Result};
+use rdm_core::error::Error as CoreError;
 use rdm_core::kind::DocRef;
 use rdm_core::kind_links::{AnnotationQuery, PartAnnotation, TargetLevel};
 use rdm_core::link::Link;
 use rdm_core::model::{Project, revs_match};
-use rdm_core::ops::links::*;
 use rdm_core::source::{SourceObjectKind, SourceRepo};
 use rdm_core::store::Store;
+use rdm_ext_links::ops::*;
+use rdm_ext_links::{Error, Result};
 use support::kinds;
 
 use rdm_core::item_ref::ItemRef;
@@ -26,7 +27,7 @@ use rdm_ext_reviews::model::Anchor;
 // were written against.
 
 fn resolve_item_link(store: &impl Store, project: &str, target: &DocRef) -> Result<Resolved> {
-    rdm_core::ops::links::resolve_item_link(kinds(), store, project, target)
+    rdm_ext_links::ops::resolve_item_link(kinds(), store, project, target)
 }
 
 fn resolve_link(
@@ -35,7 +36,7 @@ fn resolve_link(
     containing_commit: Option<&str>,
     link: &Link,
 ) -> Result<Resolved> {
-    rdm_core::ops::links::resolve_link(kinds(), store, project, containing_commit, link)
+    rdm_ext_links::ops::resolve_link(kinds(), store, project, containing_commit, link)
 }
 
 fn item_ref_path(
@@ -43,7 +44,7 @@ fn item_ref_path(
     project: &str,
     target: &DocRef,
 ) -> Result<rdm_core::store::RelPath> {
-    rdm_core::ops::links::item_ref_path(kinds(), store, project, target)
+    rdm_ext_links::ops::item_ref_path(kinds(), store, project, target)
 }
 
 fn backlinks(
@@ -51,7 +52,7 @@ fn backlinks(
     project: &str,
     target: &BacklinkTarget,
 ) -> Result<Vec<BacklinkEntry>> {
-    rdm_core::ops::links::backlinks(kinds(), store, project, target)
+    rdm_ext_links::ops::backlinks(kinds(), store, project, target)
 }
 
 fn code_annotations(
@@ -61,17 +62,17 @@ fn code_annotations(
     target: &BacklinkTarget,
     parts: Vec<PartAnnotation>,
 ) -> Result<Vec<CodeAnnotation>> {
-    rdm_core::ops::links::code_annotations(kinds(), store, source, project, target, parts)
+    rdm_ext_links::ops::code_annotations(kinds(), store, source, project, target, parts)
 }
 
-/// [`rdm_core::ops::links::parse_backlink_target`] with the review-target parser the
+/// [`rdm_ext_links::ops::parse_backlink_target`] with the review-target parser the
 /// adapters pass.
 fn parse_backlink_target(
     store: &impl Store,
     project: &str,
     reference: &str,
 ) -> Result<BacklinkTarget> {
-    rdm_core::ops::links::parse_backlink_target(kinds(), reference, |item| {
+    rdm_ext_links::ops::parse_backlink_target(kinds(), reference, |item| {
         Ok(
             rdm_core::model::parse_review_target_ref(kinds(), store, project, item)?
                 .document()?
@@ -81,11 +82,11 @@ fn parse_backlink_target(
 }
 
 fn check_project(store: &impl Store, project: &str) -> Result<LinkCheckReport> {
-    rdm_core::ops::links::check_project(kinds(), store, project)
+    rdm_ext_links::ops::check_project(kinds(), store, project)
 }
 
 fn check_document(store: &impl Store, project: &str, target: &ItemRef) -> Result<LinkCheckReport> {
-    rdm_core::ops::links::check_document(kinds(), store, project, &target.doc_ref())
+    rdm_ext_links::ops::check_document(kinds(), store, project, &target.doc_ref())
 }
 
 fn load_document_body(
@@ -93,11 +94,11 @@ fn load_document_body(
     project: &str,
     target: &ItemRef,
 ) -> Result<(ReferringDoc, String, Option<String>)> {
-    rdm_core::ops::links::load_document_body(kinds(), store, project, &target.doc_ref())
+    rdm_ext_links::ops::load_document_body(kinds(), store, project, &target.doc_ref())
 }
 
 fn project_edges(store: &impl Store, project: &str) -> Result<EdgeTable> {
-    rdm_core::ops::links::project_edges(kinds(), store, project)
+    rdm_ext_links::ops::project_edges(kinds(), store, project)
 }
 
 /// The referring document of builtin kind `kind`, or its part `part`.
@@ -434,7 +435,7 @@ fn project_edges_cover_every_builtin_reference_source() {
 
     assert!(matches!(
         project_edges(&store, "no-such-project"),
-        Err(Error::ProjectNotFound(name)) if name == "no-such-project"
+        Err(Error::Core(CoreError::ProjectNotFound(name))) if name == "no-such-project"
     ));
 }
 
@@ -495,7 +496,7 @@ fn a_review_with_a_corrupt_target_fails_a_backlinks_read() {
     assert!(
         matches!(
             err,
-            Error::InvalidStoredChangeRevision { field: "head", .. }
+            Error::Core(CoreError::InvalidStoredChangeRevision { field: "head", .. })
         ),
         "{err:?}"
     );
@@ -783,7 +784,10 @@ fn resolve_item_link_numeric_phase_stem_propagates_frontmatter_parse_error() {
         stem: "1".to_string(),
     };
     let err = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap_err();
-    assert!(matches!(err, rdm_core::error::Error::FrontmatterParse(_)));
+    assert!(matches!(
+        err,
+        rdm_ext_links::Error::Core(CoreError::FrontmatterParse(_))
+    ));
 }
 
 #[test]
@@ -828,7 +832,10 @@ fn normalize_item_ref_numeric_phase_stem_propagates_frontmatter_parse_error() {
         stem: "1".to_string(),
     };
     let err = backlinks_to_item(&store, "demo", &item_ref).unwrap_err();
-    assert!(matches!(err, rdm_core::error::Error::FrontmatterParse(_)));
+    assert!(matches!(
+        err,
+        rdm_ext_links::Error::Core(CoreError::FrontmatterParse(_))
+    ));
 }
 
 #[test]
@@ -1208,7 +1215,7 @@ fn resolve_link_code_link_errors_project_not_found() {
     };
     let err = resolve_link(&store, "no-such-project", None, &link).unwrap_err();
     assert!(
-        matches!(err, rdm_core::error::Error::ProjectNotFound(name) if name == "no-such-project")
+        matches!(err, rdm_ext_links::Error::Core(CoreError::ProjectNotFound(name)) if name == "no-such-project")
     );
 }
 
@@ -1851,7 +1858,7 @@ fn backlinks_errors_project_not_found() {
     };
     let err = backlinks_to_item(&store, "no-such-project", &target).unwrap_err();
     assert!(
-        matches!(err, rdm_core::error::Error::ProjectNotFound(name) if name == "no-such-project")
+        matches!(err, rdm_ext_links::Error::Core(CoreError::ProjectNotFound(name)) if name == "no-such-project")
     );
 }
 
@@ -1866,7 +1873,10 @@ fn backlinks_rejects_a_change_target() {
     let reference = format!("change/{}", "a".repeat(40));
     let err = parse_backlink_target(&store, "demo", &reference).unwrap_err();
     assert!(
-        matches!(err, rdm_core::error::Error::ChangeTargetHasNoDocument(_)),
+        matches!(
+            err,
+            rdm_ext_links::Error::Core(CoreError::ChangeTargetHasNoDocument(_))
+        ),
         "expected ChangeTargetHasNoDocument, got {err:?}"
     );
     assert!(
@@ -2124,7 +2134,7 @@ fn a_change_target_has_no_plan_repo_document() {
     };
     assert!(matches!(
         target.document().unwrap_err(),
-        rdm_core::error::Error::ChangeTargetHasNoDocument(_)
+        CoreError::ChangeTargetHasNoDocument(_)
     ));
 }
 
@@ -2138,7 +2148,7 @@ fn a_doc_ref_of_an_unregistered_kind_resolves_broken() {
     ));
     assert!(matches!(
         item_ref_path(&store, "demo", &target).unwrap_err(),
-        rdm_core::error::Error::UnregisteredKind(label) if label == target.label()
+        rdm_ext_links::Error::UnregisteredKind(label) if label == target.label()
     ));
 }
 
@@ -2645,7 +2655,7 @@ fn parse_backlink_target_names_a_document_of_any_kind_but_not_one_part() {
     // A kind nobody registers is still the caller's parser's to refuse.
     assert!(matches!(
         parse_backlink_target(&store, "demo", "widget/w").unwrap_err(),
-        rdm_core::error::Error::InvalidReviewTargetRef(_)
+        rdm_ext_links::Error::Core(CoreError::InvalidReviewTargetRef(_))
     ));
 }
 
@@ -2676,7 +2686,7 @@ fn parse_backlink_target_rejects_unnormalizable_code_links_and_bad_commit_revs()
     for reference in ["rdm:src/../x", "src/a.rs@"] {
         let err = parse_backlink_target(&store, "demo", reference).unwrap_err();
         assert!(
-            matches!(&err, rdm_core::error::Error::InvalidBacklinkTarget { reference: r, .. } if r == reference),
+            matches!(&err, rdm_ext_links::Error::InvalidBacklinkTarget { reference: r, .. } if r == reference),
             "{reference}: {err:?}"
         );
     }
@@ -2685,7 +2695,7 @@ fn parse_backlink_target_rejects_unnormalizable_code_links_and_bad_commit_revs()
 
     let err = parse_backlink_target(&store, "demo", "src@main").unwrap_err();
     assert!(
-        matches!(err, rdm_core::error::Error::InvalidBacklinkTarget { .. }),
+        matches!(err, rdm_ext_links::Error::InvalidBacklinkTarget { .. }),
         "{err:?}"
     );
     // Carries phase 1's rev hint.
@@ -2943,7 +2953,7 @@ fn code_annotations_with_no_parts_and_no_links_checks_the_path() {
     )
     .unwrap_err();
     assert!(
-        matches!(err, rdm_core::error::Error::SourcePathNotFound { .. }),
+        matches!(err, rdm_ext_links::Error::SourcePathNotFound { .. }),
         "{err:?}"
     );
 }
@@ -2978,7 +2988,7 @@ fn annotation_query_resolves_the_targets_revision() {
     )
     .unwrap_err();
     assert!(
-        matches!(err, rdm_core::error::Error::SourceRevisionNotFound { .. }),
+        matches!(err, rdm_ext_links::Error::SourceRevisionNotFound { .. }),
         "{err:?}"
     );
 }
@@ -2988,7 +2998,7 @@ fn item_and_code_targets_are_refused_by_the_other_function() {
     let store = setup();
     let err = backlinks(&store, "demo", &code_target(LIB, None, None)).unwrap_err();
     assert!(
-        matches!(err, rdm_core::error::Error::InvalidBacklinkTarget { .. }),
+        matches!(err, rdm_ext_links::Error::InvalidBacklinkTarget { .. }),
         "{err:?}"
     );
     let item = BacklinkTarget::Item(
@@ -2999,7 +3009,7 @@ fn item_and_code_targets_are_refused_by_the_other_function() {
     );
     let err = code_annotations(&store, &code_source(), "demo", &item, Vec::new()).unwrap_err();
     assert!(
-        matches!(err, rdm_core::error::Error::InvalidBacklinkTarget { .. }),
+        matches!(err, rdm_ext_links::Error::InvalidBacklinkTarget { .. }),
         "{err:?}"
     );
 }
@@ -3206,7 +3216,7 @@ fn check_document_task_not_found_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&err, rdm_core::error::Error::DocumentNotFound(doc) if doc == "task/never-existed"),
+        matches!(&err, rdm_ext_links::Error::Core(CoreError::DocumentNotFound(doc)) if doc == "task/never-existed"),
         "{err:?}"
     );
 }
@@ -3277,7 +3287,7 @@ fn check_project_errors_project_not_found() {
     let store = setup();
     let err = check_project(&store, "no-such-project").unwrap_err();
     assert!(
-        matches!(err, rdm_core::error::Error::ProjectNotFound(name) if name == "no-such-project")
+        matches!(err, rdm_ext_links::Error::Core(CoreError::ProjectNotFound(name)) if name == "no-such-project")
     );
 }
 

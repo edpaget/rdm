@@ -4,8 +4,8 @@
 
 mod support;
 
-use rdm_core::ops::migrate::*;
 use rdm_core::store::{RelPath, Store};
+use rdm_ext_links::migrate::*;
 use support::kinds;
 
 use rdm_core::document::Document;

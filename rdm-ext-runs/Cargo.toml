@@ -23,3 +23,5 @@ rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 # The roadmap and phase kinds its tests read roadmap and phase files
 # through.
 rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }
+# The link resolution its kind tests run over run references.
+rdm-ext-links = { path = "../rdm-ext-links" }

@@ -6,28 +6,28 @@
 //!
 //! [`resolve_body_links`] is the one entry point: it walks a body's `rdm:`
 //! links (via `rdm_core::link::extract_links_in`), resolves each against the
-//! store (via `rdm_core::ops::links::resolve_link`), and classifies the
+//! store (via `rdm_ext_links::ops::resolve_link`), and classifies the
 //! result into a [`BodyLink`] carrying both views. Resolution of a repeated
 //! link to the same item target is memoized per call, since a body may
 //! reference the same target more than once.
 //!
 //! [`referenced_by`] is the inverse: given a target, it loads
-//! `rdm_core::ops::links::backlinks` and shapes each distinct referencing
+//! `rdm_ext_links::ops::backlinks` and shapes each distinct referencing
 //! document into a [`crate::templates::ReferencedByEntry`] for the
 //! "Referenced by" section.
 
 use std::ops::Range;
 
-use rdm_core::error::Result;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::link::Link;
-use rdm_core::ops::links::{ReferringDoc, Resolved};
 use rdm_core::store::Store;
+use rdm_ext_links::Result;
+use rdm_ext_links::ops::{ReferringDoc, Resolved};
 
 use crate::templates::ReferencedByEntry;
 
 /// The rendering treatment for one `rdm:` link occurrence, decoupled from
-/// `rdm_core`'s exact [`Resolved`] shape so [`crate::markdown`] never has to
+/// `rdm_ext_links`' exact [`Resolved`] shape so [`crate::markdown`] never has to
 /// match on it directly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RenderAction {
@@ -74,11 +74,11 @@ pub struct BodyLink {
     /// The plan-repo-relative path to the target document, for an
     /// [`ItemRef`] link that resolved (mirrors `rdm-cli`'s `link
     /// resolve`/`link list` JSON shape, which needs this alongside
-    /// [`Resolved`] — see [`rdm_core::json::resolved_to_json`]'s doc
+    /// [`Resolved`] — see [`rdm_ext_links::json::resolved_to_json`]'s doc
     /// comment for why `Resolved` itself doesn't carry it).
     pub item_path: Option<String>,
     /// The raw resolution outcome, for JSON serialization via
-    /// [`rdm_core::json::resolved_to_json`].
+    /// [`rdm_ext_links::json::resolved_to_json`].
     pub resolved: Resolved,
     /// The rendering treatment for this occurrence.
     pub action: RenderAction,
@@ -89,7 +89,7 @@ pub struct BodyLink {
 /// `containing_commit` is the containing document's stamped `commit` (a
 /// `Phase`/`Task`'s `commit` field) — `None` for a roadmap or review body,
 /// neither of which carries one — used only for a code link's revision
-/// default, per [`rdm_core::ops::links::resolve_code_link`].
+/// default, per [`rdm_ext_links::ops::resolve_code_link`].
 ///
 /// Resolution of a repeated link to the same item target is memoized by the
 /// link's whole URI, so a body linking the same task twice does not load it
@@ -98,7 +98,7 @@ pub struct BodyLink {
 ///
 /// # Errors
 ///
-/// Propagates any error from `rdm_core::ops::links::resolve_link` — see its
+/// Propagates any error from `rdm_ext_links::ops::resolve_link` — see its
 /// documentation (a project-load failure for a code link; a store failure
 /// while normalizing a numeric phase stem for an item link).
 pub fn resolve_body_links(
@@ -122,14 +122,14 @@ pub fn resolve_body_links(
                 if let Some(cached) = item_cache.get(&uri) {
                     cached.clone()
                 } else {
-                    let resolved = rdm_core::ops::links::resolve_link(
+                    let resolved = rdm_ext_links::ops::resolve_link(
                         crate::host::kinds(),
                         store,
                         project,
                         containing_commit,
                         &link,
                     )?;
-                    let item_path = rdm_core::ops::links::item_ref_path(
+                    let item_path = rdm_ext_links::ops::item_ref_path(
                         crate::host::kinds(),
                         store,
                         project,
@@ -144,7 +144,7 @@ pub fn resolve_body_links(
                 }
             }
             Link::Code { .. } => {
-                let resolved = rdm_core::ops::links::resolve_link(
+                let resolved = rdm_ext_links::ops::resolve_link(
                     crate::host::kinds(),
                     store,
                     project,
@@ -155,7 +155,7 @@ pub fn resolve_body_links(
                 (None, resolved, action)
             }
             Link::Commit { .. } => {
-                let resolved = rdm_core::ops::links::resolve_link(
+                let resolved = rdm_ext_links::ops::resolve_link(
                     crate::host::kinds(),
                     store,
                     project,
@@ -389,11 +389,11 @@ pub fn annotations_links(body_links: &[BodyLink]) -> Vec<crate::hal::HalLink> {
 ///
 /// # Errors
 ///
-/// Propagates `rdm_core::ops::links::resolve_link` failures (a project
+/// Propagates `rdm_ext_links::ops::resolve_link` failures (a project
 /// that fails to load).
 pub fn code_permalink(store: &impl Store, project: &str, link: &Link) -> Result<Option<String>> {
     let resolved =
-        rdm_core::ops::links::resolve_link(crate::host::kinds(), store, project, None, link)?;
+        rdm_ext_links::ops::resolve_link(crate::host::kinds(), store, project, None, link)?;
     Ok(match resolved {
         Resolved::Code { web_url, .. } | Resolved::Commit { web_url, .. } => {
             navigable_web_url(web_url.as_deref())
@@ -411,7 +411,7 @@ pub fn code_permalink(store: &impl Store, project: &str, link: &Link) -> Result<
 pub fn annotators_referenced_by(
     store: &impl Store,
     project: &str,
-    annotations: &[rdm_core::ops::links::CodeAnnotation],
+    annotations: &[rdm_ext_links::ops::CodeAnnotation],
 ) -> Vec<ReferencedByEntry> {
     let mut seen: Vec<&ReferringDoc> = Vec::new();
     let mut out = Vec::new();
@@ -432,7 +432,7 @@ pub fn annotators_referenced_by(
 /// link with a `web_url`; a broken link or a no-source code link is omitted
 /// from this array, since there is nothing sensible to navigate to), and
 /// the raw per-occurrence JSON in `rdm-cli`'s `link resolve`/`link list`
-/// vocabulary (via `rdm_core::json::resolved_to_json`), for every
+/// vocabulary (via `rdm_ext_links::json::resolved_to_json`), for every
 /// occurrence including broken ones.
 #[must_use]
 pub fn outgoing_link_views(
@@ -442,9 +442,9 @@ pub fn outgoing_link_views(
     let mut json = Vec::new();
     for link in body_links {
         let resolved_json =
-            rdm_core::json::resolved_to_json(&link.resolved, link.item_path.as_deref());
+            rdm_ext_links::json::resolved_to_json(&link.resolved, link.item_path.as_deref());
         json.push(
-            serde_json::to_value(rdm_core::json::outgoing_link_to_json(
+            serde_json::to_value(rdm_ext_links::json::outgoing_link_to_json(
                 &link.uri,
                 resolved_json,
             ))
@@ -471,28 +471,28 @@ pub fn outgoing_link_views(
 /// Builds the JSON-API views of `target`'s backlinks: a HAL link per
 /// distinct referencing document (reusing [`referenced_by`]'s href/title),
 /// and the raw per-occurrence JSON in `rdm-cli`'s `backlinks` vocabulary
-/// (via `rdm_core::json::backlink_entry_to_json`) — one entry per
+/// (via `rdm_ext_links::json::backlink_entry_to_json`) — one entry per
 /// occurrence, undeduplicated, matching the CLI.
 ///
 /// # Errors
 ///
-/// Propagates `rdm_core::ops::links::backlinks` failures — see its
+/// Propagates `rdm_ext_links::ops::backlinks` failures — see its
 /// documentation.
 pub fn backlink_views(
     store: &impl Store,
     project: &str,
     target: &ItemRef,
 ) -> Result<(Vec<crate::hal::HalLink>, Vec<serde_json::Value>)> {
-    let entries = rdm_core::ops::links::backlinks(
+    let entries = rdm_ext_links::ops::backlinks(
         crate::host::kinds(),
         store,
         project,
-        &rdm_core::ops::links::BacklinkTarget::Item(target.doc_ref()),
+        &rdm_ext_links::ops::BacklinkTarget::Item(target.doc_ref()),
     )?;
     let json = entries
         .iter()
         .map(|e| {
-            serde_json::to_value(rdm_core::json::backlink_entry_to_json(e))
+            serde_json::to_value(rdm_ext_links::json::backlink_entry_to_json(e))
                 .expect("BacklinkEntryJson always serializes")
         })
         .collect();
@@ -517,18 +517,18 @@ pub fn backlink_views(
 ///
 /// # Errors
 ///
-/// Propagates `rdm_core::ops::links::backlinks` failures — see its
+/// Propagates `rdm_ext_links::ops::backlinks` failures — see its
 /// documentation.
 pub fn referenced_by(
     store: &impl Store,
     project: &str,
     target: &ItemRef,
 ) -> Result<Vec<ReferencedByEntry>> {
-    let entries = rdm_core::ops::links::backlinks(
+    let entries = rdm_ext_links::ops::backlinks(
         crate::host::kinds(),
         store,
         project,
-        &rdm_core::ops::links::BacklinkTarget::Item(target.doc_ref()),
+        &rdm_ext_links::ops::BacklinkTarget::Item(target.doc_ref()),
     )?;
     let mut seen: Vec<ReferringDoc> = Vec::new();
     let mut out = Vec::new();
@@ -876,7 +876,7 @@ mod tests {
             );
             // The raw resolution keeps core's value untouched.
             assert!(
-                rdm_core::json::resolved_to_json(&link.resolved, None)
+                rdm_ext_links::json::resolved_to_json(&link.resolved, None)
                     .web_url
                     .is_some()
             );

@@ -220,8 +220,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         E::ConfigNotFound
         | E::ProjectNotFound(_)
         | E::DocumentNotFound(_)
-        | E::SourceRevisionNotFound { .. }
-        | E::SourcePathNotFound { .. }
         | E::BodyAtRevisionMissing { .. }
         | E::RevisionUnknown { .. }
         | E::ProjectSourceRepoMissing(_)
@@ -237,12 +235,9 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::WriteRefused { .. } => ErrorClass::Refused,
         E::InvalidChangeRevisionInput(_)
         | E::InvalidReviewTargetRef(_)
-        | E::InvalidBacklinkTarget { .. }
         | E::ChangeTargetHasNoDocument(_)
-        | E::UnregisteredKind(_)
         | E::ChangePathNotInRevision { .. }
         | E::ChangePathNotLinkable { .. }
-        | E::SourcePathNotAFile { .. }
         | E::ProjectNotSpecified
         | E::InvalidPath(_)
         | E::InvalidConfigValue { .. }

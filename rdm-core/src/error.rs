@@ -36,24 +36,10 @@ pub enum Error {
     /// `phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`,
     /// `plan/<slug>`, or `change/<head-sha>`.
     InvalidReviewTargetRef(String),
-    /// An `rdm backlinks` reference named the source repository
-    /// (`rdm:src…`/`src…`) in a form that is not a backlinks target: a path
-    /// that does not normalize, or an unparseable commit link. Or it named
-    /// one part of a document, not the document.
-    InvalidBacklinkTarget {
-        /// The reference as given.
-        reference: String,
-        /// Why it is not a backlinks target, and what to write instead.
-        reason: String,
-    },
     /// An operation that needs a plan-repo document was handed a
     /// `change/<sha>` target, which names commits in the project's source
     /// repository and has no document in the plan repo.
     ChangeTargetHasNoDocument(String),
-    /// A document reference names a kind the registry it was parsed against
-    /// does not know, so rdm cannot locate it. Only reachable from a
-    /// reference parsed against another registry.
-    UnregisteredKind(String),
     /// A `--path` named a file that does not exist at the revision it was
     /// looked up in (it was added later, or deleted by the change).
     ChangePathNotInRevision {
@@ -70,39 +56,6 @@ pub enum Error {
         path: String,
         /// The first reserved character found in it.
         delimiter: char,
-    },
-    /// A source-side lookup (a reverse lookup from a code location) named a
-    /// revision that does not resolve to a commit in the source repository.
-    ///
-    /// Distinct from `rdm_ext_reviews::Error::ChangeRevisionNotFound`, whose message
-    /// prescribes a `--on change/…` remedy.
-    SourceRevisionNotFound {
-        /// The revision as given (or `HEAD`, for an unborn one).
-        rev: String,
-        /// Where the repository was read from, when the implementation can
-        /// name it (see [`crate::source::SourceRepo::location`]).
-        location: Option<String>,
-    },
-    /// A source-side lookup named a path that does not exist at the
-    /// revision it was checked at.
-    ///
-    /// Distinct from [`Self::ChangePathNotInRevision`], whose message
-    /// prescribes a `--path`/`--quote` remedy.
-    SourcePathNotFound {
-        /// Repo-relative path that was looked up.
-        path: String,
-        /// The revision it was checked at.
-        rev: String,
-    },
-    /// A source-side lookup named a directory or a submodule rather than a
-    /// file.
-    SourcePathNotAFile {
-        /// Repo-relative path that was looked up.
-        path: String,
-        /// The revision it was checked at.
-        rev: String,
-        /// The object kind it actually named.
-        found: crate::source::SourceObjectKind,
     },
     /// A slug already exists.
     DuplicateSlug(String),
@@ -360,17 +313,11 @@ impl std::fmt::Display for Error {
                     "invalid review target '{reference}' — expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<head-sha>"
                 )
             }
-            Error::InvalidBacklinkTarget { reference, reason } => {
-                write!(f, "invalid backlinks target '{reference}': {reason}")
-            }
             Error::ChangeTargetHasNoDocument(label) => {
                 write!(
                     f,
                     "'{label}' names commits in the source repository, not a document in the plan repo — its comment anchors resolve through `rdm review show`, and its code is linked with rdm:src/<path>@<sha>"
                 )
-            }
-            Error::UnregisteredKind(label) => {
-                write!(f, "'{label}' names a kind of document rdm does not know")
             }
             Error::ChangePathNotInRevision { path, rev } => {
                 write!(
@@ -383,30 +330,6 @@ impl std::fmt::Display for Error {
                     f,
                     "source path '{path}' contains '{delimiter}', which the rdm:src/<path>@<rev>#L<n> permalink grammar reserves — the anchor could not be linked back to the file; rename the file, or omit --path/--quote for a whole-change comment"
                 )
-            }
-            Error::SourceRevisionNotFound { rev, location } => match location {
-                Some(location) => write!(
-                    f,
-                    "'{rev}' does not name a commit in the source repository (read from {location}) — fetch it, or name a revision this checkout has"
-                ),
-                None => write!(
-                    f,
-                    "'{rev}' does not name a commit in the source repository — fetch it, or name a revision this checkout has"
-                ),
-            },
-            Error::SourcePathNotFound { path, rev } => {
-                write!(
-                    f,
-                    "'{path}' does not exist at {rev} in the source repository — check the path (it is relative to the source repository root)"
-                )
-            }
-            Error::SourcePathNotAFile { path, rev, found } => {
-                let noun = match found {
-                    crate::source::SourceObjectKind::Tree => "a directory",
-                    crate::source::SourceObjectKind::Gitlink => "a submodule",
-                    crate::source::SourceObjectKind::Blob => "not a file",
-                };
-                write!(f, "'{path}' is {noun} at {rev} — name a file")
             }
             Error::DuplicateSlug(slug) => {
                 write!(f, "'{slug}' already exists — choose a different name")
@@ -858,49 +781,14 @@ mod tests {
     /// `rdm-ext-worktrees`, which gates its own.
     #[test]
     fn operator_facing_gate_and_review_source_messages_render_without_space_runs() {
-        let rendered: Vec<(&str, String)> = vec![
-            (
-                "ChangePathNotLinkable",
-                Error::ChangePathNotLinkable {
-                    path: "src/a@b.rs".to_string(),
-                    delimiter: '@',
-                }
-                .to_string(),
-            ),
-            (
-                "SourceRevisionNotFound (named location)",
-                Error::SourceRevisionNotFound {
-                    rev: "main".to_string(),
-                    location: Some("/srv/source".to_string()),
-                }
-                .to_string(),
-            ),
-            (
-                "SourceRevisionNotFound (no location)",
-                Error::SourceRevisionNotFound {
-                    rev: "main".to_string(),
-                    location: None,
-                }
-                .to_string(),
-            ),
-            (
-                "SourcePathNotFound",
-                Error::SourcePathNotFound {
-                    path: "src/nope.rs".to_string(),
-                    rev: "a".repeat(40),
-                }
-                .to_string(),
-            ),
-            (
-                "SourcePathNotAFile",
-                Error::SourcePathNotAFile {
-                    path: "src".to_string(),
-                    rev: "a".repeat(40),
-                    found: crate::source::SourceObjectKind::Tree,
-                }
-                .to_string(),
-            ),
-        ];
+        let rendered: Vec<(&str, String)> = vec![(
+            "ChangePathNotLinkable",
+            Error::ChangePathNotLinkable {
+                path: "src/a@b.rs".to_string(),
+                delimiter: '@',
+            }
+            .to_string(),
+        )];
 
         for (name, message) in &rendered {
             assert!(

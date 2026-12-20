@@ -6,7 +6,7 @@
 //! source-commit references, as its [`KindHooks`](crate::kind::KindHooks).
 //! The parts anchored on a code location are not a hook: deriving them is
 //! the owning extension's logic (a review comment's anchor, say), so the
-//! caller of [`crate::ops::links::code_annotations`] supplies them as
+//! caller of `rdm_ext_links::ops::code_annotations` supplies them as
 //! [`PartAnnotation`]s, computed by the extension (`rdm_ext_reviews` answers
 //! them, in-process or as the `review.annotations` operation).
 
@@ -217,7 +217,7 @@ mod link_string {
 
 /// A part of a document anchored on a code location, as the part's owner
 /// reports it: the document, the part's number, and its coarsest true
-/// target. [`crate::ops::links::code_annotations`] takes these as data and
+/// target. `rdm_ext_links::ops::code_annotations` takes these as data and
 /// labels each `<document>#<part-name>-<part>`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PartAnnotation {

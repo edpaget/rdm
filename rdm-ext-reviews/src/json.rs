@@ -206,7 +206,7 @@ pub struct ReviewCommentJson {
 /// A review comment's coarsest true target, in JSON — the per-comment link
 /// every review comment carries (see [`crate::comment_target`]).
 ///
-/// Its fields use `rdm backlinks`' vocabulary ([`CodeAnnotationJson`](rdm_core::json::CodeAnnotationJson)), so
+/// Its fields use `rdm backlinks`' vocabulary (`rdm_ext_links::json::CodeAnnotationJson`), so
 /// one reader handles both.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommentTargetJson {

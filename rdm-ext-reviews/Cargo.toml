@@ -26,4 +26,7 @@ rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 # The roadmap and phase kinds its tests read roadmap and phase files
 # through.
 rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }
+# The link annotations its code-location tests compose with review
+# comments, and the backlinks its edge tests read.
+rdm-ext-links = { path = "../rdm-ext-links" }
 tempfile = { workspace = true }

@@ -1,44 +1,45 @@
 //! Resolution of parsed [`Link`]s and backlink discovery.
 //!
-//! [`crate::link::extract_links`] finds `rdm:` links inside a markdown body;
+//! [`rdm_core::link::extract_links`] finds `rdm:` links inside a markdown body;
 //! this module turns each parsed [`Link`] into something a consumer can act
 //! on ([`Resolved`]), and inverts the relationship — given a plan item,
 //! finds every document that references it ([`backlinks`]), and given a
 //! code location, every document and review comment annotating it
 //! ([`code_annotations`]). Both inversions are answered from the
-//! [edge table](crate::edge::EdgeTable) ([`project_edges`] is the whole
+//! [edge table](rdm_core::edge::EdgeTable) ([`project_edges`] is the whole
 //! table); `rdm link check` ([`check_project`]) still walks bodies, since
 //! it reports the links that do not parse.
 //!
 //! Every operation runs over the [`KindRegistry`] it is given and names no
 //! kind: a kind's own pieces arrive through its registration — its parts,
 //! its reference keys, its commit role, its reference fields' backlink
-//! roles, its [hooks](crate::kind::KindHooks) (structural commit
-//! references, its not-found error) (see [`crate::kind`]) — and its code
-//! anchors as data ([`crate::kind_links::PartAnnotation`]).
+//! roles, its [hooks](rdm_core::kind::KindHooks) (structural commit
+//! references, its not-found error) (see [`rdm_core::kind`]) — and its code
+//! anchors as data ([`rdm_core::kind_links::PartAnnotation`]).
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::edge::{Edge, EdgeFilter, EdgeTable, LINKS_TO, Locator};
 use crate::error::{Error, Result};
-use crate::kernel::Doc;
-use crate::kind::{Backlink, DocRef, FieldCommit, Found, Kind, KindRegistry, SRC};
-use crate::kind_links::{AnnotationQuery, PartAnnotation, TargetLevel};
-use crate::link::{Link, LinkParseError};
-use crate::model::{Project, revs_match};
-use crate::source::{
+use rdm_core::edge::{Edge, EdgeFilter, EdgeTable, LINKS_TO, Locator};
+use rdm_core::error::Error as CoreError;
+use rdm_core::kernel::Doc;
+use rdm_core::kind::{Backlink, DocRef, FieldCommit, Found, Kind, KindRegistry, SRC};
+use rdm_core::kind_links::{AnnotationQuery, PartAnnotation, TargetLevel};
+use rdm_core::link::{Link, LinkParseError};
+use rdm_core::model::{Project, revs_match};
+use rdm_core::source::{
     Presence, SourceObjectKind, SourceObjectLookup, SourceRepo, commit_presence, path_presence,
 };
-use crate::store::Store;
+use rdm_core::store::Store;
 use serde::Serialize;
 
 /// The outcome of resolving a [`Link`] against a project's store — what a
 /// consumer (CLI/server) needs to act on it.
 ///
-/// Produced by [`crate::ops::links::resolve_link`] and its narrower
-/// [`crate::ops::links::resolve_item_link`] /
-/// [`crate::ops::links::resolve_code_link`] entry points.
+/// Produced by [`crate::ops::resolve_link`] and its narrower
+/// [`crate::ops::resolve_item_link`] /
+/// [`crate::ops::resolve_code_link`] entry points.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Resolved {
@@ -48,7 +49,7 @@ pub enum Resolved {
         target: DocRef,
         /// Whether the target currently exists in the store. `false` for a
         /// dangling reference (never an error — see
-        /// [`crate::ops::links::resolve_item_link`]'s doc comment).
+        /// [`crate::ops::resolve_item_link`]'s doc comment).
         exists: bool,
     },
     /// A resolved code reference.
@@ -56,7 +57,7 @@ pub enum Resolved {
         /// Path to the file, relative to the source repository root.
         path: String,
         /// The resolved revision, per the precedence documented on
-        /// [`crate::ops::links::resolve_code_link`]. `None` when neither an
+        /// [`crate::ops::resolve_code_link`]. `None` when neither an
         /// explicit `@rev` nor a stamped commit was available (the web URL,
         /// if any, then falls back further to the project's default branch).
         rev: Option<String>,
@@ -88,8 +89,8 @@ pub enum Resolved {
 /// in the project's source repository, or a source path.
 ///
 /// This is the backlinks target's single home. An item is answered by the
-/// store-only [`crate::ops::links::backlinks`]; a commit or a path is a code
-/// location, answered by [`crate::ops::links::code_annotations`], which also
+/// store-only [`crate::ops::backlinks`]; a commit or a path is a code
+/// location, answered by [`crate::ops::code_annotations`], which also
 /// reads the source repository. The enum stays `#[non_exhaustive]` so a
 /// further target kind is not a breaking change for downstream matchers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,7 +111,7 @@ pub enum BacklinkTarget {
     /// the whole file.
     Code {
         /// Repo-relative path, normalized by
-        /// [`crate::paths::normalize_source_path`].
+        /// [`rdm_core::paths::normalize_source_path`].
         path: String,
         /// Revision (SHA, branch or tag) to narrow to, as written.
         rev: Option<String>,
@@ -150,17 +151,17 @@ impl BacklinkTarget {
 }
 
 /// A document that references a [`BacklinkTarget`], found by
-/// [`crate::ops::links::backlinks`] or
-/// [`crate::ops::links::code_annotations`], or the document a `link check`
+/// [`crate::ops::backlinks`] or
+/// [`crate::ops::code_annotations`], or the document a `link check`
 /// finding is in: a document, or one numbered part of it (a review's
 /// comment).
 ///
 /// It is spelled from the kind registry it was built over
 /// ([`ReferringDoc::new`]): in JSON as `kind`, then each of the kind's ID
-/// variables under its [reference key](crate::kind::Roles::ref_keys) (a
+/// variables under its [reference key](rdm_core::kind::Roles::ref_keys) (a
 /// task's `slug`, a phase's `roadmap` and `stem`, a review's `id`), then,
 /// for a kind with parts, the part's number under the
-/// [part name](crate::kind::Parts::name) (`comment`), `null` for the
+/// [part name](rdm_core::kind::Parts::name) (`comment`), `null` for the
 /// document itself. Referring documents order by their kind's registration
 /// order, then their ID values in template order, then their part.
 ///
@@ -168,7 +169,7 @@ impl BacklinkTarget {
 ///
 /// ```
 /// use rdm_core::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts, Roles};
-/// use rdm_core::ops::links::ReferringDoc;
+/// use rdm_ext_links::ops::ReferringDoc;
 ///
 /// let mut kinds = KindRegistry::new();
 /// // A kind with a two-segment ID, and one with numbered parts.
@@ -419,7 +420,7 @@ impl BacklinkEntry {
 }
 
 /// One document or review comment annotating a code location, found by
-/// [`crate::ops::links::code_annotations`].
+/// [`crate::ops::code_annotations`].
 ///
 /// The level, reason and unverified fields reuse
 /// `rdm_ext_reviews::comment_target`'s vocabulary, so a document link and a review
@@ -440,14 +441,14 @@ pub struct CodeAnnotation {
     /// [`TargetLevel::File`] or [`TargetLevel::Commit`] — never
     /// [`TargetLevel::PlanItem`].
     ///
-    /// [`TargetLevel::Range`]: crate::kind_links::TargetLevel::Range
-    /// [`TargetLevel::File`]: crate::kind_links::TargetLevel::File
-    /// [`TargetLevel::Commit`]: crate::kind_links::TargetLevel::Commit
-    /// [`TargetLevel::PlanItem`]: crate::kind_links::TargetLevel::PlanItem
-    pub level: crate::kind_links::TargetLevel,
+    /// [`TargetLevel::Range`]: rdm_core::kind_links::TargetLevel::Range
+    /// [`TargetLevel::File`]: rdm_core::kind_links::TargetLevel::File
+    /// [`TargetLevel::Commit`]: rdm_core::kind_links::TargetLevel::Commit
+    /// [`TargetLevel::PlanItem`]: rdm_core::kind_links::TargetLevel::PlanItem
+    pub level: rdm_core::kind_links::TargetLevel,
     /// Why a review comment's target is coarser than an intact anchor;
     /// `None` for an intact anchor and for every document link.
-    pub reason: Option<crate::kind_links::TargetReason>,
+    pub reason: Option<rdm_core::kind_links::TargetReason>,
     /// `true` when the comment's rung was chosen fail-open because the
     /// source repository could not say whether its path exists at the head.
     pub unverified: bool,
@@ -478,10 +479,10 @@ pub struct CodeAnnotation {
 /// # Errors
 ///
 /// Returns an error only for a genuine store failure while resolving an
-/// aliased ID value — e.g. [`crate::error::Error::Io`] if a directory
+/// aliased ID value — e.g. [`rdm_core::error::Error::Io`] if a directory
 /// cannot be listed, or the error loading a document along the way would
 /// raise when its kind's typed view refuses it — or
-/// [`crate::error::Error::InvalidPath`] when the reference's ID makes no
+/// [`rdm_core::error::Error::InvalidPath`] when the reference's ID makes no
 /// valid path. An alias that matches no document is *not* one of these
 /// errors — it folds into `exists: false` per the contract above.
 pub fn resolve_item_link(
@@ -580,13 +581,13 @@ fn resolve_aliases(
 /// caller that additionally wants the path itself (`rdm-cli`'s `link
 /// resolve`/`link list`, which pass it through to
 /// [`crate::json::resolved_to_json`] since
-/// [`Resolved::Item`](crate::ops::links::Resolved::Item) doesn't carry one — see
+/// [`Resolved::Item`](crate::ops::Resolved::Item) doesn't carry one — see
 /// that type's doc comment).
 ///
 /// An aliased ID value (a phase's bare number) is resolved first (see
 /// [`resolve_item_link`]); the path is then that of the kind's
 /// first-declared layout in `kinds` (see
-/// [`crate::kind::KindRegistry::doc_path`]).
+/// [`rdm_core::kind::KindRegistry::doc_path`]).
 ///
 /// This does not check whether the resulting path exists — see
 /// [`resolve_item_link`] for that. An alias that matches no document is
@@ -599,20 +600,20 @@ fn resolve_aliases(
 /// Propagates a store failure or a refused document met while resolving an
 /// aliased ID value. Returns [`crate::error::Error::UnregisteredKind`] when
 /// `target` names a kind `kinds` does not register, and
-/// [`crate::error::Error::InvalidPath`] when its ID makes no valid path.
+/// [`rdm_core::error::Error::InvalidPath`] when its ID makes no valid path.
 pub fn item_ref_path(
     kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
     target: &DocRef,
-) -> Result<crate::store::RelPath> {
+) -> Result<rdm_core::store::RelPath> {
     if kinds.kind(target.kind()).is_none() {
         return Err(Error::UnregisteredKind(target.label()));
     }
     let (resolved, _) = resolve_aliases(kinds, store, project, target)?;
     kinds
         .doc_path(&resolved, project)
-        .ok_or_else(|| Error::InvalidPath(target.label()))
+        .ok_or_else(|| CoreError::InvalidPath(target.label()).into())
 }
 
 /// Builds a GitHub-style web URL for a source location.
@@ -658,8 +659,8 @@ pub fn build_web_url(
 /// reachable from the item's real landed history.
 ///
 /// `web_url` is built from `project.source` (see
-/// [`crate::model::Source`]) — deliberately distinct from, and never
-/// reading, [`crate::config::Config`]'s unrelated plan-repo-wide
+/// [`rdm_core::model::Source`]) — deliberately distinct from, and never
+/// reading, [`rdm_core::config::Config`]'s unrelated plan-repo-wide
 /// `default_branch` field (that one is the review/land base, one value per
 /// plan repo; this one is per-project, for
 /// `rdm:src/` resolution). When `project.source` is `None`, `web_url` is
@@ -767,11 +768,11 @@ pub fn resolve_commit_link(project: &Project, rev: &str) -> Result<Resolved> {
 /// Errors`. [`Link::Part`] does too, and then reads a document that exists,
 /// so it also returns the error loading that document would raise. For
 /// [`Link::Code`], the project's `source` config must be loaded
-/// first (to build a `web_url`) via [`crate::io::load_project`], which can
-/// return [`crate::error::Error::ProjectNotFound`] if `project` doesn't
-/// exist, [`crate::error::Error::Io`] if the project file cannot be read, or
-/// [`crate::error::Error::FrontmatterMissing`]/
-/// [`crate::error::Error::FrontmatterParse`] if its frontmatter is invalid —
+/// first (to build a `web_url`) via [`rdm_core::io::load_project`], which can
+/// return [`rdm_core::error::Error::ProjectNotFound`] if `project` doesn't
+/// exist, [`rdm_core::error::Error::Io`] if the project file cannot be read, or
+/// [`rdm_core::error::Error::FrontmatterMissing`]/
+/// [`rdm_core::error::Error::FrontmatterParse`] if its frontmatter is invalid —
 /// all propagated unmodified via `?`; otherwise see [`resolve_code_link`],
 /// which does not fail today. [`Link::Commit`] loads the project the same
 /// way (same errors), then delegates to [`resolve_commit_link`], which does
@@ -797,7 +798,7 @@ pub fn resolve_link(
             Ok(resolved)
         }
         Link::Code { path, rev, lines } => {
-            let project_doc = crate::io::load_project(store, project)?;
+            let project_doc = rdm_core::io::load_project(store, project)?;
             resolve_code_link(
                 &project_doc.frontmatter,
                 containing_commit,
@@ -807,14 +808,14 @@ pub fn resolve_link(
             )
         }
         Link::Commit { rev } => {
-            let project_doc = crate::io::load_project(store, project)?;
+            let project_doc = rdm_core::io::load_project(store, project)?;
             resolve_commit_link(&project_doc.frontmatter, rev)
         }
     }
 }
 
 /// Whether the stored document `doc` has a part numbered `part`, read as
-/// its kind declares its [parts](crate::kind::Parts). `false` for a kind
+/// its kind declares its [parts](rdm_core::kind::Parts). `false` for a kind
 /// with none.
 ///
 /// # Errors
@@ -832,7 +833,7 @@ fn part_exists(
     };
     let (doc, _) = resolve_aliases(kinds, store, project, doc)?;
     let (_, read) = read_document(kinds, store, project, &doc)?;
-    Ok(crate::kernel::edge::has_part(parts, &read, part)?)
+    Ok(rdm_core::kernel::edge::has_part(parts, &read, part)?)
 }
 
 /// Scans every document of every kind `kinds` registers in `project` (and
@@ -843,12 +844,12 @@ fn part_exists(
 ///
 /// - [`BacklinkTarget::Item`]: `rdm:` item links in every body and part,
 ///   plus the entries of every reference field whose kind declares it
-///   [listed in backlinks](crate::kind::Backlink) (a plan's or a change
+///   [listed in backlinks](rdm_core::kind::Backlink) (a plan's or a change
 ///   review's `implements`), plus one transitive hop through a waypoint
 ///   field's referrer (a plan) — see [`item_backlinks`].
 /// - [`BacklinkTarget::Commit`]: `rdm:src@<sha>` commit links in every body
 ///   ([`BacklinkRef::Body`]), plus each structural source-commit reference
-///   a kind's [`commit_refs`](crate::kind::KindHooks::commit_refs) hook reports — a
+///   a kind's [`commit_refs`](rdm_core::kind::KindHooks::commit_refs) hook reports — a
 ///   `change/<sha>` review's `head` and `base` and a review comment's
 ///   source-repository `applied_commit` ([`BacklinkRef::Field`]). Revisions
 ///   match case-insensitively when the shorter is a prefix of the longer;
@@ -879,8 +880,8 @@ fn part_exists(
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::Error::ProjectNotFound`] if the project doesn't
-/// exist, [`crate::error::Error::Io`] if a directory cannot be listed or a
+/// Returns [`rdm_core::error::Error::ProjectNotFound`] if the project doesn't
+/// exist, [`rdm_core::error::Error::Io`] if a directory cannot be listed or a
 /// file cannot be read, or the error loading a document would raise when
 /// its kind's typed view refuses it — including while resolving an aliased
 /// ID value found in a link.
@@ -914,11 +915,11 @@ pub fn backlinks(
 }
 
 /// Every edge of project `project`'s documents, over `kinds`: the whole
-/// [`EdgeTable`] for an [`EdgeFilter`](crate::edge::EdgeFilter) to read.
+/// [`EdgeTable`] for an [`EdgeFilter`](rdm_core::edge::EdgeFilter) to read.
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::Error::ProjectNotFound`] if the project doesn't
+/// Returns [`rdm_core::error::Error::ProjectNotFound`] if the project doesn't
 /// exist, or whatever [`EdgeTable::build`] returns — a store failure, or a
 /// document its kind's typed view refuses.
 pub fn project_edges(kinds: &KindRegistry, store: &impl Store, project: &str) -> Result<EdgeTable> {
@@ -926,13 +927,13 @@ pub fn project_edges(kinds: &KindRegistry, store: &impl Store, project: &str) ->
     Ok(EdgeTable::build(kinds, store, project)?)
 }
 
-/// [`crate::error::Error::ProjectNotFound`] unless `project` has a
+/// [`rdm_core::error::Error::ProjectNotFound`] unless `project` has a
 /// `project.md`.
 fn ensure_project(store: &impl Store, project: &str) -> Result<()> {
-    if store.exists(&crate::paths::project_md_path(project)) {
+    if store.exists(&rdm_core::paths::project_md_path(project)) {
         Ok(())
     } else {
-        Err(Error::ProjectNotFound(project.to_string()))
+        Err(CoreError::ProjectNotFound(project.to_string()).into())
     }
 }
 
@@ -973,7 +974,7 @@ fn documents_of(
     for doc in found {
         let text = store.read(&doc.path)?;
         if let Some(check) = kind.view_check() {
-            check(&doc.path, &text).map_err(crate::kernel::Error::ViewRefused)?;
+            check(&doc.path, &text).map_err(rdm_core::kernel::Error::ViewRefused)?;
         }
         out.push((doc, text));
     }
@@ -982,7 +983,7 @@ fn documents_of(
 
 /// Every structural source-commit reference in `project`, each with the
 /// document (or part) carrying it: each kind's
-/// [`commit_refs`](crate::kind::KindHooks::commit_refs) hook over its
+/// [`commit_refs`](rdm_core::kind::KindHooks::commit_refs) hook over its
 /// documents, kinds in registration order, documents in ID order.
 ///
 /// # Errors
@@ -999,7 +1000,7 @@ fn field_commits(
             continue;
         };
         for (found, text) in documents_of(kinds, store, kind, &[("project", project)])? {
-            for commit in hook(&found.path, &text).map_err(crate::kernel::Error::ViewRefused)? {
+            for commit in hook(&found.path, &text).map_err(rdm_core::kernel::Error::ViewRefused)? {
                 if let Some(document) = ReferringDoc::new(kinds, &found.at.doc_ref(), commit.part) {
                     out.push((document, commit));
                 }
@@ -1013,7 +1014,7 @@ fn field_commits(
 /// revision exactly as it was written (a body link) or stored (a field),
 /// which [`code_annotations`] carries into its link.
 ///
-/// Body links come from the [edge table](crate::edge): `src` edges under
+/// Body links come from the [edge table](rdm_core::edge): `src` edges under
 /// [`LINKS_TO`] — a document's body or a part's — whose commit
 /// [`revs_match`]es `rev`. An undeclared frontmatter `rdm:src@…` value is
 /// an edge too, but not a backlink.
@@ -1131,7 +1132,7 @@ fn body_link(kinds: &KindRegistry, edge: &Edge) -> Option<(ReferringDoc, Range<u
 /// Results are sorted like [`backlinks`]: by [`ReferringDoc`], then within one
 /// document body links, then fields, then the anchor.
 ///
-/// [`TargetLevel::Commit`]: crate::kind_links::TargetLevel::Commit
+/// [`TargetLevel::Commit`]: rdm_core::kind_links::TargetLevel::Commit
 ///
 /// # Errors
 ///
@@ -1249,7 +1250,7 @@ fn commit_annotations(
 
 /// Each part annotation as a [`BacklinkRef::Anchor`] code annotation on
 /// its document's part, in the order given. A part of a kind with no
-/// [`Parts`](crate::kind::Parts) declaration has no label, and is skipped.
+/// [`Parts`](rdm_core::kind::Parts) declaration has no label, and is skipped.
 fn part_annotations(kinds: &KindRegistry, parts: Vec<PartAnnotation>) -> Vec<CodeAnnotation> {
     parts
         .into_iter()
@@ -1296,7 +1297,11 @@ fn path_annotations(
         else {
             continue;
         };
-        if crate::paths::normalize_source_path(found).ok().as_deref() != Some(path) {
+        if rdm_core::paths::normalize_source_path(found)
+            .ok()
+            .as_deref()
+            != Some(path)
+        {
             continue;
         }
         let Some((document, range)) = body_link(kinds, edge) else {
@@ -1324,7 +1329,7 @@ fn path_annotations(
                 None => {
                     let resolved = match source.rev_parse(effective) {
                         Ok(resolved) => resolved,
-                        Err(rdm_kernel::Error::InvalidRevisionInput(_)) => None,
+                        Err(rdm_core::kernel::Error::InvalidRevisionInput(_)) => None,
                         Err(e) => return Err(e.into()),
                     };
                     resolved_revs.insert(effective.clone(), resolved.clone());
@@ -1424,12 +1429,12 @@ fn classify_empty_path(source: &impl SourceRepo, path: &str, pinned: Option<Stri
 /// parsed with the link grammar over `kinds`: a commit link (`src@<sha>`,
 /// abbreviated or full) becomes [`BacklinkTarget::Commit`], and a code link
 /// (`src/<path>[@<rev>][#L<a>[-L<b>]]`) becomes [`BacklinkTarget::Code`]
-/// with its path normalized by [`crate::paths::normalize_source_path`].
+/// with its path normalized by [`rdm_core::paths::normalize_source_path`].
 /// Anything else is a document reference, wrapped in
 /// [`BacklinkTarget::Item`]. A document of a kind `kinds` registers that is
 /// not a plan item (a review, a run) is named as a link names it; every
 /// other reference is parsed by `item`, the caller's input parser (rdm's
-/// adapters pass [`crate::model::parse_review_target_ref`], so a phase may
+/// adapters pass [`rdm_core::model::parse_review_target_ref`], so a phase may
 /// be named by number).
 ///
 /// Nothing here asks whether the document exists: one that does not has no
@@ -1457,13 +1462,13 @@ pub fn parse_backlink_target(
             reference: reference.to_string(),
             reason,
         };
-        return match crate::kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
+        return match rdm_core::kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
             Ok(Link::Commit { rev }) => Ok(BacklinkTarget::Commit { rev }),
             Ok(Link::Code { path, rev, lines }) => {
                 if rev.as_deref() == Some("") {
                     return Err(invalid("empty revision after '@'".to_string()));
                 }
-                let path = crate::paths::normalize_source_path(&path)
+                let path = rdm_core::paths::normalize_source_path(&path)
                     .map_err(|e| invalid(e.to_string()))?;
                 Ok(BacklinkTarget::Code { path, rev, lines })
             }
@@ -1477,8 +1482,8 @@ pub fn parse_backlink_target(
     // A document of a kind that is not a plan item can only be named by the
     // link grammar. Plan items, and everything the grammar refuses, stay
     // with the caller's parser, which accepts and words more.
-    match crate::kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
-        Ok(Link::Doc(doc)) if crate::item_ref::ItemRef::from_doc_ref(&doc).is_none() => {
+    match rdm_core::kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
+        Ok(Link::Doc(doc)) if rdm_core::item_ref::ItemRef::from_doc_ref(&doc).is_none() => {
             Ok(BacklinkTarget::Item(doc))
         }
         Ok(Link::Part { .. }) | Err(LinkParseError::InvalidPartFragment { .. }) => {
@@ -1495,7 +1500,7 @@ pub fn parse_backlink_target(
 }
 
 /// [`backlinks`] for a [`BacklinkTarget::Item`], read from the
-/// [edge table](crate::edge). Unsorted — [`backlinks`] sorts.
+/// [edge table](rdm_core::edge). Unsorted — [`backlinks`] sorts.
 ///
 /// Every edge whose target document [resolves](resolve_aliases) to
 /// `target`, a link to one of its parts included, is one entry when it is a
@@ -1607,7 +1612,10 @@ fn item_backlinks(
 /// kind declares the field and lists it in backlinks; `None` for a body
 /// link, an undeclared frontmatter link, a part's frontmatter value and a
 /// [`Backlink::Hidden`] field's entry.
-fn listed_field(kinds: &KindRegistry, edge: &Edge) -> Option<&'static crate::kind::ReferenceField> {
+fn listed_field(
+    kinds: &KindRegistry,
+    edge: &Edge,
+) -> Option<&'static rdm_core::kind::ReferenceField> {
     let Locator::Field { path, part: None } = &edge.locator else {
         return None;
     };
@@ -1618,13 +1626,13 @@ fn listed_field(kinds: &KindRegistry, edge: &Edge) -> Option<&'static crate::kin
 
 /// The source commit stamped on `doc` — the revision a code link in its
 /// body without an `@rev` resolves at — read through its kind's
-/// [`commit`](crate::kind::Roles::commit) role; `None` for a kind with no
+/// [`commit`](rdm_core::kind::Roles::commit) role; `None` for a kind with no
 /// such role, or a document whose field is absent.
 ///
 /// # Errors
 ///
 /// Returns the error loading the document would raise: its kind's
-/// [`missing`](crate::kind_links::missing) error when it does not exist, a
+/// [`missing`](rdm_core::kind_links::missing) error when it does not exist, a
 /// store failure, or what its kind's typed view refuses it with.
 fn stamped_commit(
     kinds: &KindRegistry,
@@ -1642,15 +1650,17 @@ fn stamped_commit(
     Ok(commit_of(kind, &read))
 }
 
-/// The value of `kind`'s [`commit`](crate::kind::Roles::commit) field in
+/// The value of `kind`'s [`commit`](rdm_core::kind::Roles::commit) field in
 /// `doc`, when the kind has the role and the document the field.
 fn commit_of(kind: &Kind, doc: &Doc) -> Option<String> {
     let field = kind.roles().commit?;
     let entry = doc.entry(field)?;
-    crate::kernel::frontmatter::from_frontmatter::<std::collections::BTreeMap<String, Option<String>>>(entry)
-        .ok()?
-        .remove(field)
-        .flatten()
+    rdm_core::kernel::frontmatter::from_frontmatter::<
+        std::collections::BTreeMap<String, Option<String>>,
+    >(entry)
+    .ok()?
+    .remove(field)
+    .flatten()
 }
 
 /// Reads the stored document `doc` of `project`, checked with its kind's
@@ -1659,8 +1669,8 @@ fn commit_of(kind: &Kind, doc: &Doc) -> Option<String> {
 /// # Errors
 ///
 /// Returns [`crate::error::Error::UnregisteredKind`] for a kind `kinds`
-/// does not register, [`crate::error::Error::InvalidPath`] for an ID that
-/// makes no path, the kind's [`missing`](crate::kind_links::missing) error
+/// does not register, [`rdm_core::error::Error::InvalidPath`] for an ID that
+/// makes no path, the kind's [`missing`](rdm_core::kind_links::missing) error
 /// when the document does not exist, a store failure, or what the kind's
 /// typed view refuses it with.
 fn read_document(
@@ -1668,15 +1678,15 @@ fn read_document(
     store: &impl Store,
     project: &str,
     doc: &DocRef,
-) -> Result<(crate::store::RelPath, Doc)> {
+) -> Result<(rdm_core::store::RelPath, Doc)> {
     let kind = kinds
         .kind(doc.kind())
         .ok_or_else(|| Error::UnregisteredKind(doc.label()))?;
     let path = kinds
         .doc_path(doc, project)
-        .ok_or_else(|| Error::InvalidPath(doc.label()))?;
+        .ok_or_else(|| CoreError::InvalidPath(doc.label()))?;
     if !store.exists(&path) {
-        return Err(crate::kind_links::missing(kinds, doc));
+        return Err(rdm_core::kind_links::missing(kinds, doc).into());
     }
     let text = store.read(&path)?;
     let read = parse_checked(kind, &path, &text)?;
@@ -1684,13 +1694,13 @@ fn read_document(
 }
 
 /// `text`, stored at `path`, checked with `kind`'s view check and parsed.
-fn parse_checked(kind: &Kind, path: &crate::store::RelPath, text: &str) -> Result<Doc> {
+fn parse_checked(kind: &Kind, path: &rdm_core::store::RelPath, text: &str) -> Result<Doc> {
     if let Some(check) = kind.view_check() {
-        check(path, text).map_err(crate::kernel::Error::ViewRefused)?;
+        check(path, text).map_err(rdm_core::kernel::Error::ViewRefused)?;
     }
     Doc::parse(text).map_err(|err| match err {
-        crate::kernel::Error::FrontmatterParse(problem) => {
-            Error::FrontmatterParse(problem.in_document(path.as_str()))
+        rdm_core::kernel::Error::FrontmatterParse(problem) => {
+            CoreError::FrontmatterParse(problem.in_document(path.as_str())).into()
         }
         other => other.into(),
     })
@@ -1713,12 +1723,12 @@ fn parse_checked(kind: &Kind, path: &crate::store::RelPath, text: &str) -> Resul
 /// Its only caller is [`check_project`], which resolves every link it finds
 /// and reports the ones that do not parse — diagnostics, which are not
 /// edges — in walk order. Backlinks are read from the
-/// [edge table](crate::edge) instead.
+/// [edge table](rdm_core::edge) instead.
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::Error::ProjectNotFound`] if the project doesn't
-/// exist, [`crate::error::Error::Io`] if a directory cannot be listed or a
+/// Returns [`rdm_core::error::Error::ProjectNotFound`] if the project doesn't
+/// exist, [`rdm_core::error::Error::Io`] if a directory cannot be listed or a
 /// file cannot be read, the error loading a document would raise when its
 /// kind's typed view refuses it, or whatever error `f` itself returns.
 fn walk_project_bodies<F>(
@@ -1772,7 +1782,7 @@ where
             f(document, doc.body(), commit.as_deref())?;
         }
         if let Some(parts) = kind.parts() {
-            for (number, body) in crate::edge::part_bodies(parts, &doc)? {
+            for (number, body) in rdm_core::edge::part_bodies(parts, &doc)? {
                 if let Some(document) = ReferringDoc::new(kinds, &doc_ref, Some(number)) {
                     f(document, &body, commit.as_deref())?;
                 }
@@ -1853,7 +1863,7 @@ pub struct CodeLinkFinding {
 /// document — the commit counterpart of [`CodeLinkFinding`], carried forward
 /// so [`verify_source_links`] can verify the commit exists. Covers both
 /// links written in a body and a change review's structural commit
-/// references (see [`crate::kind::KindHooks::commit_refs`]).
+/// references (see [`rdm_core::kind::KindHooks::commit_refs`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitLinkFinding {
     /// The document the link was found in.
@@ -1878,7 +1888,7 @@ pub struct CheckDiagnostic {
     /// The document the malformed link was found in.
     pub document: ReferringDoc,
     /// The parse diagnostic itself.
-    pub diagnostic: crate::link::LinkDiagnostic,
+    pub diagnostic: rdm_core::link::LinkDiagnostic,
 }
 
 /// A code link whose path does not exist at its pinned revision, found by
@@ -1899,7 +1909,7 @@ pub struct MissingAtRevFinding {
 
 /// The result of checking a project (or one document) for broken `rdm:`
 /// links — the aggregation [`check_project`]/[`check_document`] build by
-/// resolving every link [`crate::link::extract_links`] finds.
+/// resolving every link [`rdm_core::link::extract_links`] finds.
 ///
 /// `missing_at_rev`, `unresolved_commits`, and `path_verification_skipped`
 /// are never populated by
@@ -1956,8 +1966,8 @@ pub struct LinkCheckReport {
 
 /// Fills in `report`'s source verification the way `rdm link check` does:
 /// which repository, if any, to verify the report's code and commit links
-/// against is decided by [`crate::source_select::select_source`] under
-/// [`SourceFallback::CwdOnly`](crate::source_select::SourceFallback::CwdOnly)
+/// against is decided by [`rdm_core::source_select::select_source`] under
+/// [`SourceFallback::CwdOnly`](rdm_core::source_select::SourceFallback::CwdOnly)
 /// over `env`, the caller's classification of where it stands. Link check
 /// verifies only inside a checkout that is provably the project's configured
 /// source (`cwd_checkout`, the repository the caller reads that checkout
@@ -1968,11 +1978,13 @@ pub struct LinkCheckReport {
 /// default branch, else `main`, as [`verify_source_links`] is told.
 pub fn verify_links_in_environment(
     report: &mut LinkCheckReport,
-    env: &crate::source_select::SourceEnvironment<'_>,
+    env: &rdm_core::source_select::SourceEnvironment<'_>,
     cwd_checkout: Option<&dyn SourceRepo>,
-    source: Option<&crate::model::Source>,
+    source: Option<&rdm_core::model::Source>,
 ) {
-    use crate::source_select::{SourceFallback, SourceSelection, SourceUnavailable, select_source};
+    use rdm_core::source_select::{
+        SourceFallback, SourceSelection, SourceUnavailable, select_source,
+    };
 
     match select_source(env, SourceFallback::CwdOnly) {
         // The only cell link check verifies in: the cwd checkout is
@@ -2053,7 +2065,7 @@ pub fn item_path_for(
 ///
 /// ```
 /// use rdm_core::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
-/// use rdm_core::ops::links::{
+/// use rdm_ext_links::ops::{
 ///     CodeLinkFinding, LinkCheckReport, ReferringDoc, verify_source_links,
 /// };
 /// use rdm_core::source::MemorySourceRepo;
@@ -2127,7 +2139,7 @@ fn check_body(
     containing_commit: Option<&str>,
     report: &mut LinkCheckReport,
 ) -> Result<()> {
-    let (links, diagnostics) = crate::kernel::link::extract_links_in(kinds, body);
+    let (links, diagnostics) = rdm_core::kernel::link::extract_links_in(kinds, body);
 
     for diagnostic in diagnostics {
         report.diagnostics.push(CheckDiagnostic {
@@ -2186,11 +2198,11 @@ fn check_body(
 /// # Errors
 ///
 /// Returns the not-found error of `target`'s kind
-/// ([`crate::kind_links::missing`]: [`crate::error::Error::DocumentNotFound`],
+/// ([`rdm_core::kind_links::missing`]: [`rdm_core::error::Error::DocumentNotFound`],
 /// or the one a kind's `missing` hook raises) if the target doesn't exist or
 /// its aliased ID value matches no document,
 /// [`crate::error::Error::UnregisteredKind`] for a kind `kinds` does not
-/// register, [`crate::error::Error::Io`] on a read failure, or the error
+/// register, [`rdm_core::error::Error::Io`] on a read failure, or the error
 /// loading it would raise when its kind's typed view refuses it.
 pub fn load_document_body(
     kinds: &KindRegistry,
@@ -2203,11 +2215,11 @@ pub fn load_document_body(
         .ok_or_else(|| Error::UnregisteredKind(target.label()))?;
     let (resolved, found) = resolve_aliases(kinds, store, project, target)?;
     if !found {
-        return Err(crate::kind_links::missing(kinds, target));
+        return Err(rdm_core::kind_links::missing(kinds, target).into());
     }
     let (_, read) = read_document(kinds, store, project, &resolved)?;
     let document = ReferringDoc::new(kinds, &resolved, None)
-        .ok_or_else(|| Error::InvalidPath(resolved.label()))?;
+        .ok_or_else(|| CoreError::InvalidPath(resolved.label()))?;
     let commit = commit_of(kind, &read);
     Ok((document, read.body().to_string(), commit))
 }
@@ -2229,7 +2241,7 @@ pub fn document_links(
     target: &DocRef,
 ) -> Result<(ReferringDoc, Vec<Edge>, Option<String>)> {
     let (document, body, containing_commit) = load_document_body(kinds, store, project, target)?;
-    let edges = crate::edge::body_edges(kinds, document.doc(), &body);
+    let edges = rdm_core::edge::body_edges(kinds, document.doc(), &body);
     Ok((document, edges, containing_commit))
 }
 
@@ -2240,7 +2252,7 @@ pub fn document_links(
 /// [`walk_project_bodies`]'s order.
 ///
 /// Each structural source-commit reference a kind's
-/// [`commit_refs`](crate::kind::KindHooks::commit_refs) hook reports (a
+/// [`commit_refs`](rdm_core::kind::KindHooks::commit_refs) hook reports (a
 /// `change/<sha>` review's `head` and `base`, and a review comment's
 /// source-repository `applied_commit`) is checked too, after the walk:
 /// each is resolved as an `rdm:src@<sha>` link with no `containing_commit`
@@ -2250,7 +2262,7 @@ pub fn document_links(
 /// # Errors
 ///
 /// Same as [`walk_project_bodies`]/[`resolve_link`]: propagates
-/// [`crate::error::Error::ProjectNotFound`], `Io`, the error a document's
+/// [`rdm_core::error::Error::ProjectNotFound`], `Io`, the error a document's
 /// typed view refuses it with, or (via a `Code` link) `ProjectNotFound`
 /// while loading the project's `source` config.
 pub fn check_project(

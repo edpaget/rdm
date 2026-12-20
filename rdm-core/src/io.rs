@@ -139,7 +139,12 @@ pub fn ensure_links_min_rdm_version(store: &mut impl Store) -> Result<()> {
 /// Returns [`Error::LinksFloorConfigParse`] if `rdm.toml` is not valid
 /// TOML, [`Error::InvalidConfigValue`] if its `min_rdm_version` is
 /// malformed, or [`Error::Io`] if reading it fails.
-pub(crate) fn links_floor_raise(store: &impl Store) -> Result<Option<String>> {
+///
+/// Public because the link migration (`rdm_ext_links::migrate`) stages the
+/// raised text in the same changeset as the documents it respells, and the
+/// roadmaps writer raises it through [`ensure_links_min_rdm_version`]: both
+/// raise the one floor.
+pub fn links_floor_raise(store: &impl Store) -> Result<Option<String>> {
     let path = crate::paths::config_path();
     if !store.exists(&path) {
         return Ok(None);

@@ -23,5 +23,8 @@ rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 rdm-ext-plans = { path = "../rdm-ext-plans" }
 # The integration tests that read the real kinds assemble the registry from
 # every extension that declares one.
+# The link resolution and link migration its integration tests run over
+# roadmap files.
+rdm-ext-links = { path = "../rdm-ext-links" }
 rdm-ext-reviews = { path = "../rdm-ext-reviews" }
 rdm-ext-tasks = { path = "../rdm-ext-tasks" }

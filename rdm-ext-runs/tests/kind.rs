@@ -5,10 +5,10 @@
 use rdm_core::doc::Doc;
 use rdm_core::document::{Document, UnknownKeys};
 use rdm_core::kind::DocRef;
-use rdm_core::ops::links::{BacklinkTarget, backlinks};
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_core::tags;
 use rdm_core::vocabulary::base_registry;
+use rdm_ext_links::ops::{BacklinkTarget, backlinks};
 use rdm_ext_runs::RunsExtension;
 use rdm_ext_runs::kind::RUN;
 use rdm_ext_runs::model::{Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};

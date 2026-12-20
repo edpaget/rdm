@@ -8,11 +8,11 @@ use rdm_core::kind::{
     Parts, ReferenceField, Roles,
 };
 use rdm_core::link::Link;
-use rdm_core::ops::links::{
+use rdm_core::store::{MemoryStore, RelPath, Store};
+use rdm_ext_links::ops::{
     BacklinkRef, BacklinkTarget, ReferringDoc, Resolved, backlinks, check_document, check_project,
     resolve_link,
 };
-use rdm_core::store::{MemoryStore, RelPath, Store};
 
 const NO_ROLES: Roles = Roles {
     title: None,
@@ -258,7 +258,7 @@ fn store_with(files: &[(&str, &str)]) -> MemoryStore {
 }
 
 /// The labels of the documents a report's dangling links are in, in order.
-fn dangling_in(report: &rdm_core::ops::links::LinkCheckReport) -> Vec<String> {
+fn dangling_in(report: &rdm_ext_links::ops::LinkCheckReport) -> Vec<String> {
     report.dangling.iter().map(|d| d.document.label()).collect()
 }
 
@@ -538,7 +538,7 @@ fn check_document_of_a_missing_document_without_a_hook_is_document_not_found() {
     ] {
         let err = check_document(&kinds, &store, "p", &doc).unwrap_err();
         assert!(
-            matches!(&err, Error::DocumentNotFound(label) if *label == doc.label()),
+            matches!(&err, rdm_ext_links::Error::Core(Error::DocumentNotFound(label)) if *label == doc.label()),
             "{doc}: {err:?}"
         );
     }
@@ -554,7 +554,7 @@ fn a_kind_declares_its_not_found_error_and_its_commit_references() {
     // `ticket/nope`).
     let err = check_document(&kinds, &store, "p", &DocRef::new("ticket", "nope")).unwrap_err();
     assert!(
-        matches!(&err, Error::DocumentNotFound(id) if id == "ticket nope"),
+        matches!(&err, rdm_ext_links::Error::Core(Error::DocumentNotFound(id)) if id == "ticket nope"),
         "{err:?}"
     );
 
@@ -622,7 +622,10 @@ fn a_document_its_view_refuses_fails_link_check_and_backlinks() {
     ];
     for (read, err) in refusals {
         let err = err.unwrap_or_else(|| panic!("{read} read past the refused ticket"));
-        assert!(matches!(err, Error::FrontmatterParse(_)), "{read}: {err:?}");
+        assert!(
+            matches!(err, rdm_ext_links::Error::Core(Error::FrontmatterParse(_))),
+            "{read}: {err:?}"
+        );
         assert_eq!(err.to_string(), expected, "{read}");
     }
 }
