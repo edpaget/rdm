@@ -331,7 +331,7 @@ pub struct Project {
 
 impl DeclaredKeys for Project {
     fn declared_keys() -> &'static [&'static str] {
-        crate::frontmatter::struct_fields::<Self>()
+        rdm_kernel::frontmatter::struct_fields::<Self>()
     }
 }
 
@@ -389,8 +389,8 @@ pub mod item_ref_uri {
     /// reference, a malformed item reference, or what the link grammar
     /// refuses in it.
     pub fn parse_ref<E: serde::de::Error>(raw: &str) -> Result<ItemRef, E> {
-        use crate::link::LinkParseError;
         use crate::vocabulary::{PHASE, PLAN, REVIEW, ROADMAP, TASK};
+        use rdm_kernel::link::LinkParseError;
 
         let uri = if raw.starts_with("rdm:") {
             raw.to_string()
@@ -418,7 +418,7 @@ pub mod item_ref_uri {
                 // what the link grammar says of it, over the base registry
                 // (no kind) and naming the kinds the grammar spells.
                 return Err(
-                    match crate::link::parse_in(crate::vocabulary::base_registry(), &uri) {
+                    match rdm_kernel::link::parse_in(crate::vocabulary::base_registry(), &uri) {
                         Ok(_) => refused("source-code"),
                         Err(LinkParseError::UnknownKind { uri, kind, .. }) => {
                             E::custom(LinkParseError::UnknownKind {
@@ -509,7 +509,7 @@ pub mod item_ref_uri {
 /// layer.
 ///
 /// A plan item is held as the typed [`ItemRef`]; [`ReviewTarget::doc_ref`]
-/// gives the generic [`DocRef`](crate::kind::DocRef) for it.
+/// gives the generic [`DocRef`](rdm_kernel::kind::DocRef) for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "TargetRepr", into = "TargetRepr")]
 pub enum ReviewTarget {
@@ -756,7 +756,7 @@ impl ReviewTarget {
     /// The generic reference to the plan item the target names, or `None`
     /// for a change.
     #[must_use]
-    pub fn doc_ref(&self) -> Option<crate::kind::DocRef> {
+    pub fn doc_ref(&self) -> Option<rdm_kernel::kind::DocRef> {
         self.item().map(ItemRef::doc_ref)
     }
 
@@ -812,7 +812,7 @@ impl FromStr for ReviewTarget {
                 base: None,
             });
         }
-        ItemRef::from_doc_ref(&crate::kind::DocRef::new(kind, rest))
+        ItemRef::from_doc_ref(&rdm_kernel::kind::DocRef::new(kind, rest))
             .map(ReviewTarget::Item)
             .ok_or_else(invalid)
     }
@@ -1073,8 +1073,8 @@ impl<'de> Deserialize<'de> for AnchorState {
 /// [`resolve_phase_stem_in`](crate::item_ref::resolve_phase_stem_in)
 /// returns.
 pub fn parse_review_target_ref(
-    kinds: &crate::kind::KindRegistry,
-    store: &impl crate::store::Store,
+    kinds: &rdm_kernel::kind::KindRegistry,
+    store: &impl rdm_kernel::store::Store,
     project: &str,
     reference: &str,
 ) -> crate::error::Result<ReviewTarget> {
@@ -1102,13 +1102,13 @@ mod tests {
             head: "a".repeat(40),
             base: Some("b".repeat(40)),
         };
-        let yaml = crate::frontmatter::to_string(&target).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&target).unwrap();
         assert!(yaml.contains("kind: change"), "{yaml}");
         assert!(
             yaml.contains(&format!("head: {}", "a".repeat(40))),
             "{yaml}"
         );
-        let parsed: ReviewTarget = crate::frontmatter::from_str(&yaml).unwrap();
+        let parsed: ReviewTarget = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
         assert_eq!(parsed, target);
 
         // A base-less target simply omits the key.
@@ -1116,10 +1116,10 @@ mod tests {
             head: "c".repeat(40),
             base: None,
         };
-        let yaml = crate::frontmatter::to_string(&bare).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&bare).unwrap();
         assert!(!yaml.contains("base"), "{yaml}");
         assert_eq!(
-            crate::frontmatter::from_str::<ReviewTarget>(&yaml).unwrap(),
+            rdm_kernel::frontmatter::from_frontmatter::<ReviewTarget>(&yaml).unwrap(),
             bare
         );
     }
@@ -1352,9 +1352,9 @@ mod tests {
 
     #[test]
     fn frontier_tier_yaml_round_trip() {
-        let yaml = crate::frontmatter::to_string(&ModelTier::Frontier).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&ModelTier::Frontier).unwrap();
         assert_eq!(yaml.trim(), "frontier");
-        let parsed: ModelTier = crate::frontmatter::from_str("frontier").unwrap();
+        let parsed: ModelTier = rdm_kernel::frontmatter::from_frontmatter("frontier").unwrap();
         assert_eq!(parsed, ModelTier::Frontier);
     }
 
@@ -1395,9 +1395,9 @@ mod tests {
 
     #[test]
     fn difficulty_model_tier_yaml_round_trip() {
-        let yaml = crate::frontmatter::to_string(&Difficulty::Hard).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&Difficulty::Hard).unwrap();
         assert_eq!(yaml.trim(), "hard");
-        let yaml = crate::frontmatter::to_string(&ModelTier::Large).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&ModelTier::Large).unwrap();
         assert_eq!(yaml.trim(), "large");
     }
 
@@ -1410,9 +1410,9 @@ mod tests {
             (Priority::Critical, "critical"),
         ];
         for (variant, expected_yaml) in variants {
-            let yaml = crate::frontmatter::to_string(&variant).unwrap();
+            let yaml = rdm_kernel::frontmatter::to_string(&variant).unwrap();
             assert_eq!(yaml.trim(), expected_yaml);
-            let parsed: Priority = crate::frontmatter::from_str(&yaml).unwrap();
+            let parsed: Priority = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
             assert_eq!(parsed, variant);
         }
     }
@@ -1423,12 +1423,12 @@ mod tests {
 name: fbm
 title: Fantasy Baseball Manager
 "#;
-        let project: Project = crate::frontmatter::from_str(yaml).unwrap();
+        let project: Project = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(project.name, "fbm");
         assert_eq!(project.title, "Fantasy Baseball Manager");
 
-        let serialized = crate::frontmatter::to_string(&project).unwrap();
-        let parsed: Project = crate::frontmatter::from_str(&serialized).unwrap();
+        let serialized = rdm_kernel::frontmatter::to_string(&project).unwrap();
+        let parsed: Project = rdm_kernel::frontmatter::from_frontmatter(&serialized).unwrap();
         assert_eq!(parsed, project);
     }
 
@@ -1443,7 +1443,7 @@ title: Fantasy Baseball Manager
     #[test]
     fn naive_date_serializes_as_yyyy_mm_dd() {
         let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
-        let yaml = crate::frontmatter::to_string(&date).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&date).unwrap();
         assert_eq!(yaml.trim(), "2026-03-14");
     }
 
@@ -1452,10 +1452,10 @@ title: Fantasy Baseball Manager
         let target = ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: "auth".to_string(),
         });
-        let yaml = crate::frontmatter::to_string(&target).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&target).unwrap();
         assert!(yaml.contains("kind: roadmap"));
         assert!(yaml.contains("roadmap: auth"));
-        let parsed: ReviewTarget = crate::frontmatter::from_str(&yaml).unwrap();
+        let parsed: ReviewTarget = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
         assert_eq!(parsed, target);
     }
 
@@ -1465,11 +1465,11 @@ title: Fantasy Baseball Manager
             roadmap: "auth".to_string(),
             stem: "phase-1-design".to_string(),
         });
-        let yaml = crate::frontmatter::to_string(&target).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&target).unwrap();
         assert!(yaml.contains("kind: phase"));
         assert!(yaml.contains("roadmap: auth"));
         assert!(yaml.contains("stem: phase-1-design"));
-        let parsed: ReviewTarget = crate::frontmatter::from_str(&yaml).unwrap();
+        let parsed: ReviewTarget = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
         assert_eq!(parsed, target);
     }
 
@@ -1478,10 +1478,10 @@ title: Fantasy Baseball Manager
         let target = ReviewTarget::Item(ItemRef::Task {
             slug: "fix-login".to_string(),
         });
-        let yaml = crate::frontmatter::to_string(&target).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&target).unwrap();
         assert!(yaml.contains("kind: task"));
         assert!(yaml.contains("slug: fix-login"));
-        let parsed: ReviewTarget = crate::frontmatter::from_str(&yaml).unwrap();
+        let parsed: ReviewTarget = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
         assert_eq!(parsed, target);
     }
 
@@ -1562,7 +1562,7 @@ title: Fantasy Baseball Manager
                 }),
             },
             body: "Body text.\n".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         let rendered = doc.render().unwrap();
         let parsed = crate::document::Document::<Project>::parse(&rendered).unwrap();
@@ -1578,7 +1578,7 @@ title: Fantasy Baseball Manager
                 source: None,
             },
             body: "Body text.\n".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         let rendered = doc.render().unwrap();
         assert!(

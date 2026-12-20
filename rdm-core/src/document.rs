@@ -2,10 +2,10 @@ use serde::Serialize;
 /// Generic document wrapper combining YAML frontmatter with a markdown body.
 use serde::de::DeserializeOwned;
 
-use crate::doc::Doc;
 use crate::error::{Error, Result};
-use crate::frontmatter;
-use crate::markdown::{self, lines_before};
+use rdm_kernel::doc::Doc;
+use rdm_kernel::frontmatter;
+use rdm_kernel::markdown::{self, lines_before};
 
 pub use rdm_kernel::frontmatter::UnknownKeys;
 
@@ -55,7 +55,7 @@ pub struct Document<T> {
     ///
     /// impl DeclaredKeys for Note {
     ///     fn declared_keys() -> &'static [&'static str] {
-    ///         rdm_core::kernel::frontmatter::struct_fields::<Self>()
+    ///         rdm_kernel::frontmatter::struct_fields::<Self>()
     ///     }
     /// }
     ///
@@ -106,7 +106,7 @@ where
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::doc::Doc;
+    /// use rdm_kernel::doc::Doc;
     /// use rdm_core::document::{DeclaredKeys, Document};
     /// use serde::{Deserialize, Serialize};
     ///
@@ -125,7 +125,7 @@ where
     ///
     /// impl DeclaredKeys for Note {
     ///     fn declared_keys() -> &'static [&'static str] {
-    ///         rdm_core::kernel::frontmatter::struct_fields::<Self>()
+    ///         rdm_kernel::frontmatter::struct_fields::<Self>()
     ///     }
     /// }
     ///
@@ -257,7 +257,7 @@ mod tests {
                 blocked_reason: None,
             },
             body: "Body text.\n".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         let rendered = original.render().unwrap();
         let parsed: Document<Step> = Document::parse(&rendered).unwrap();
@@ -403,7 +403,7 @@ mod tests {
                     close_reason: None,
                 },
                 body: "Body.\n".to_string(),
-                unknown: crate::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             };
             assert_written_then_read(&doc, &format!("ticket title and tag {s:?}"));
         }
@@ -477,7 +477,7 @@ mod tests {
         let doc = Document {
             frontmatter,
             body: body.to_string(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         let first = doc.render().unwrap();
         let read =
@@ -585,7 +585,7 @@ mod tests {
     /// The frontmatter of `content` as the reader reads it.
     fn frontmatter_value(content: &str) -> serde_json::Value {
         let (yaml, _) = markdown::split_frontmatter(content).unwrap();
-        frontmatter::from_str(yaml).unwrap()
+        frontmatter::from_frontmatter(yaml).unwrap()
     }
 
     /// Every value of the AC fixture, one top-level key each, in a form

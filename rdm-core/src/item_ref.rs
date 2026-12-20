@@ -15,9 +15,9 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::kind::{AliasForm, DocRef, KindRegistry};
 use crate::model::{ParseError, ReviewTargetKind};
 use crate::vocabulary::{ACTIVE, PHASE, PLAN, ROADMAP, TASK};
+use rdm_kernel::kind::{AliasForm, DocRef, KindRegistry};
 
 /// A reference to a roadmap, phase, task or implementation plan.
 ///
@@ -121,7 +121,7 @@ impl ItemRef {
     ///
     /// ```
     /// use rdm_core::item_ref::ItemRef;
-    /// use rdm_core::kind::DocRef;
+    /// use rdm_kernel::kind::DocRef;
     ///
     /// let phase = ItemRef::Phase { roadmap: "a".into(), stem: "phase-1-x".into() };
     /// assert_eq!(phase.doc_ref(), DocRef::new("phase", "a/phase-1-x"));
@@ -149,7 +149,7 @@ impl ItemRef {
     ///
     /// ```
     /// use rdm_core::item_ref::ItemRef;
-    /// use rdm_core::kind::DocRef;
+    /// use rdm_kernel::kind::DocRef;
     ///
     /// assert_eq!(
     ///     ItemRef::from_doc_ref(&DocRef::new("task", "fix")),
@@ -229,7 +229,7 @@ impl fmt::Display for ItemRef {
 /// numeric phase stem — see [`resolve_phase_stem_in`].
 pub fn canonical_item_ref(
     kinds: &KindRegistry,
-    store: &impl crate::store::Store,
+    store: &impl rdm_kernel::store::Store,
     project: &str,
     item: &ItemRef,
 ) -> crate::error::Result<ItemRef> {
@@ -265,7 +265,7 @@ pub fn canonical_item_ref(
 /// the phase kind's view check, while a number is resolved.
 pub fn resolve_phase_stem_in(
     kinds: &KindRegistry,
-    store: &impl crate::store::Store,
+    store: &impl rdm_kernel::store::Store,
     project: &str,
     roadmap: &str,
     identifier: &str,
@@ -408,7 +408,7 @@ mod tests {
     fn serializes_as_the_tagged_target_mapping() {
         let yaml: Vec<String> = every_variant()
             .iter()
-            .map(|item| crate::frontmatter::to_string(item).unwrap())
+            .map(|item| rdm_kernel::frontmatter::to_string(item).unwrap())
             .collect();
         assert_eq!(
             yaml,
@@ -421,7 +421,7 @@ mod tests {
         );
         for (item, text) in every_variant().iter().zip(&yaml) {
             assert_eq!(
-                &crate::frontmatter::from_str::<ItemRef>(text).unwrap(),
+                &rdm_kernel::frontmatter::from_frontmatter::<ItemRef>(text).unwrap(),
                 item
             );
         }

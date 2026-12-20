@@ -2,7 +2,7 @@
 
 use crate::config::Config;
 use crate::error::{Error, Result};
-use crate::store::Store;
+use rdm_kernel::store::Store;
 
 /// Initializes a new plan repo with the default config.
 ///

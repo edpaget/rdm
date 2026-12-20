@@ -1,6 +1,6 @@
 use rdm_core::config::Config;
 use rdm_core::error::Error;
-use rdm_core::store::{MemoryStore, Store};
+use rdm_kernel::store::{MemoryStore, Store};
 
 fn make_store() -> MemoryStore {
     MemoryStore::new()
@@ -9,8 +9,8 @@ fn make_store() -> MemoryStore {
 /// A path an old `rdm index` (now removed) used to write, spelled here rather
 /// than built by a `paths::` helper since rdm has no generated-path builders.
 /// Used only to assert that nothing writes it any more.
-fn index_md() -> rdm_core::store::RelPath {
-    rdm_core::store::RelPath::new("INDEX.md").unwrap()
+fn index_md() -> rdm_kernel::store::RelPath {
+    rdm_kernel::store::RelPath::new("INDEX.md").unwrap()
 }
 
 // -- Write + Load round-trip tests --

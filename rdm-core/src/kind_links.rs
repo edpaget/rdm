@@ -3,7 +3,7 @@
 //! carry.
 //!
 //! A kind declares its own not-found error, and its documents' structural
-//! source-commit references, as its [`KindHooks`](crate::kind::KindHooks).
+//! source-commit references, as its [`KindHooks`](rdm_kernel::kind::KindHooks).
 //! The parts anchored on a code location are not a hook: deriving them is
 //! the owning extension's logic (a review comment's anchor, say), so the
 //! caller of `rdm_ext_links::ops::code_annotations` supplies them as
@@ -13,9 +13,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
-use crate::kind::{DocRef, KindRegistry};
-use crate::link::Link;
 use crate::model::AnchorState;
+use rdm_kernel::kind::{DocRef, KindRegistry};
+use rdm_kernel::link::Link;
 
 /// The code location a [`PartAnnotation`] lookup is asked about.
 ///
@@ -197,7 +197,7 @@ mod link_string {
     use serde::{Deserialize, Deserializer, Serializer};
 
     use crate::item_ref::ItemRef;
-    use crate::link::Link;
+    use rdm_kernel::link::Link;
 
     pub(super) fn serialize<S: Serializer>(link: &Link, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(link)
@@ -210,7 +210,7 @@ mod link_string {
         if let Some(item) = ItemRef::from_uri(&text) {
             return Ok(Link::Doc(item.doc_ref()));
         }
-        crate::link::parse_in(crate::vocabulary::base_registry(), &text)
+        rdm_kernel::link::parse_in(crate::vocabulary::base_registry(), &text)
             .map_err(serde::de::Error::custom)
     }
 }
@@ -230,7 +230,7 @@ pub struct PartAnnotation {
 }
 
 /// The error naming missing document `doc`: what its kind in `kinds`
-/// declares as [`KindHooks::missing`](crate::kind::KindHooks::missing), or
+/// declares as [`KindHooks::missing`](rdm_kernel::kind::KindHooks::missing), or
 /// [`Error::DocumentNotFound`] for a kind that declares none or that `kinds`
 /// does not register.
 ///
@@ -238,8 +238,8 @@ pub struct PartAnnotation {
 ///
 /// ```
 /// use rdm_core::error::Error;
-/// use rdm_core::kernel::error::ViewError;
-/// use rdm_core::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::error::ViewError;
+/// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_core::kind_links::missing;
 ///
 /// fn no_widget(doc: &DocRef) -> ViewError {
@@ -266,7 +266,7 @@ pub struct PartAnnotation {
 #[must_use]
 pub fn missing(kinds: &KindRegistry, doc: &DocRef) -> Error {
     match kinds.kind(doc.kind()).and_then(|kind| kind.hooks().missing) {
-        Some(missing) => crate::kernel::Error::ViewRefused(missing(doc)).into(),
+        Some(missing) => rdm_kernel::Error::ViewRefused(missing(doc)).into(),
         None => Error::DocumentNotFound(doc.label()),
     }
 }

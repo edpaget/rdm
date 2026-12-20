@@ -1,21 +1,14 @@
-//! The kernel's YAML frontmatter reader and writer, as rdm-core reaches
-//! it, and its tests over rdm's own document types.
+//! Tests of the kernel's YAML frontmatter reader and writer
+//! (`rdm_kernel::frontmatter`) over rdm's own document types.
 
-pub(crate) use rdm_kernel::frontmatter::*;
-
-/// Reads `text`, the YAML between a document's `---` delimiters, into `T`:
-/// [`from_frontmatter`] under the name tests use.
-#[cfg(test)]
-pub(crate) use rdm_kernel::frontmatter::from_frontmatter as from_str;
-
-#[cfg(test)]
 mod tests {
     use crate::item_ref::ItemRef;
     use serde_json::json;
 
-    use super::*;
     use crate::model::ReviewTarget;
     use crate::test_fixture::{Step, StepStatus, Ticket, TicketStatus};
+    use rdm_kernel::frontmatter::from_frontmatter as from_str;
+    use rdm_kernel::frontmatter::*;
 
     /// Scalars the old writer left bare and the old reader gave back as
     /// strings, though a YAML 1.1 reader takes them for booleans or numbers

@@ -8,7 +8,7 @@
 
 use crate::error::{Error, Result};
 use crate::model::{Difficulty, GateOverride, ModelTier, Priority};
-use crate::tags::{normalize_optional_tags, normalize_tags};
+use rdm_kernel::tags::{normalize_optional_tags, normalize_tags};
 
 /// How an update should treat a document's markdown body.
 #[derive(Debug, Clone, PartialEq, Eq)]

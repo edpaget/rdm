@@ -9,7 +9,7 @@
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::model::Project;
-use crate::store::{DirEntryKind, RelPath, Store};
+use rdm_kernel::store::{DirEntryKind, RelPath, Store};
 
 /// Creates a new project with `roadmaps/` and `tasks/` subdirectories.
 ///
@@ -35,7 +35,7 @@ pub fn create_project(
             source: None,
         },
         body: String::new(),
-        unknown: crate::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     let content = doc.render()?;
     store.write(&md_path, content)?;

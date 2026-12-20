@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 use crate::item_ref::ItemRef;
-use crate::source::ChangeSource;
 use crate::worktree::WorktreeObservation;
+use rdm_kernel::source::ChangeSource;
 
 /// Whether an ancestor (first) is an ancestor of a descendant (second) in
 /// the invoking checkout; `Err` names why git could not say.
@@ -305,16 +305,16 @@ pub fn prepare_status_write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::{SourceEntry, SourceRepo};
+    use rdm_kernel::source::{SourceEntry, SourceRepo};
 
     /// A checkout that answers nothing: the warning only needs one present.
     struct Checkout;
 
     impl SourceRepo for Checkout {
-        fn rev_parse(&self, _rev: &str) -> crate::kernel::Result<Option<String>> {
+        fn rev_parse(&self, _rev: &str) -> rdm_kernel::Result<Option<String>> {
             Ok(None)
         }
-        fn read_at(&self, _rev: &str, _path: &str) -> crate::kernel::Result<SourceEntry> {
+        fn read_at(&self, _rev: &str, _path: &str) -> rdm_kernel::Result<SourceEntry> {
             Ok(SourceEntry::RevMissing)
         }
         fn unified_diff(
@@ -322,16 +322,16 @@ mod tests {
             _base: &str,
             _head: &str,
             _path: &str,
-        ) -> crate::kernel::Result<Option<String>> {
+        ) -> rdm_kernel::Result<Option<String>> {
             Ok(None)
         }
     }
 
     impl ChangeSource for Checkout {
-        fn merge_base(&self, _a: &str, _b: &str) -> crate::kernel::Result<Option<String>> {
+        fn merge_base(&self, _a: &str, _b: &str) -> rdm_kernel::Result<Option<String>> {
             Ok(None)
         }
-        fn current_branch(&self) -> crate::kernel::Result<Option<String>> {
+        fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
             Ok(None)
         }
     }

@@ -184,7 +184,7 @@ pub enum Error {
     /// this as `--title`.
     EmptyTitle,
     /// A tag that trims to nothing was given where a tag is required, such
-    /// as the new name of a [`tags::rename`](crate::tags::rename). Holds the
+    /// as the new name of a [`tags::rename`](rdm_kernel::tags::rename). Holds the
     /// tag as given.
     InvalidTag(String),
     /// An update request set both a value and its `clear_*` flag for the same

@@ -20,8 +20,9 @@ pub mod display;
 pub mod document;
 /// Error types for rdm-core.
 pub mod error;
-/// The kernel's YAML frontmatter reader and writer, which every document
-/// read and write goes through, plus its tests over rdm's own document types.
+/// The kernel's YAML frontmatter reader and writer, tested over rdm's own
+/// document types.
+#[cfg(test)]
 mod frontmatter;
 /// Document I/O primitives for plan repo data.
 pub mod io;

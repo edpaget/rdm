@@ -11,7 +11,7 @@
 
 use std::sync::LazyLock;
 
-use crate::kind::{AliasForm, KindRegistry};
+use rdm_kernel::kind::{AliasForm, KindRegistry};
 
 /// The roadmap kind's name.
 pub const ROADMAP: &str = "roadmap";
@@ -92,7 +92,7 @@ pub fn legacy_phase_remainder(stem: &str) -> Option<&str> {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::AliasForm;
+/// use rdm_kernel::kind::AliasForm;
 /// use rdm_core::vocabulary::phase_stem_alias_form;
 ///
 /// assert!(matches!(phase_stem_alias_form("3"), Some(AliasForm::U32 { .. })));

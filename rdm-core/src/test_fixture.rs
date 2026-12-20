@@ -41,7 +41,7 @@ pub(crate) struct Ticket {
 
 impl DeclaredKeys for Ticket {
     fn declared_keys() -> &'static [&'static str] {
-        crate::frontmatter::struct_fields::<Self>()
+        rdm_kernel::frontmatter::struct_fields::<Self>()
     }
 }
 
@@ -83,6 +83,6 @@ pub(crate) struct Step {
 
 impl DeclaredKeys for Step {
     fn declared_keys() -> &'static [&'static str] {
-        crate::frontmatter::struct_fields::<Self>()
+        rdm_kernel::frontmatter::struct_fields::<Self>()
     }
 }

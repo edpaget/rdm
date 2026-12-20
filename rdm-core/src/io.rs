@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::model::Project;
-use crate::store::{RelPath, Store};
+use rdm_kernel::store::{RelPath, Store};
 
 /// Parses the text of the document stored at `path`, so a frontmatter
 /// failure names the document it came from.
@@ -163,8 +163,8 @@ pub fn links_floor_raise(store: &impl Store) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::MemoryStore;
     use crate::test_fixture::Step;
+    use rdm_kernel::store::MemoryStore;
 
     fn setup_store() -> MemoryStore {
         let mut store = MemoryStore::new();
@@ -183,7 +183,7 @@ mod tests {
                 source: None,
             },
             body: String::new(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         store
             .write(
@@ -244,7 +244,7 @@ mod tests {
         parse_stored(&RelPath::new(STEP_FILE).unwrap(), content)
     }
 
-    fn frontmatter_error(err: Error) -> crate::error::FrontmatterError {
+    fn frontmatter_error(err: Error) -> rdm_kernel::FrontmatterError {
         match err {
             Error::FrontmatterParse(problem) => problem,
             other => panic!("expected Error::FrontmatterParse, got {other:?}"),
@@ -390,7 +390,7 @@ The project.
                 }),
             },
             body: "The project.\n".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 

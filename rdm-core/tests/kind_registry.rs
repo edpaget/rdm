@@ -3,12 +3,12 @@
 
 use std::sync::LazyLock;
 
-use rdm_core::kind::{
+use rdm_core::vocabulary::ACTIVE;
+use rdm_kernel::kind::{
     Alias, AliasForm, DocRef, Found, KindError, KindHooks, KindRegistry, KindSpec, Layout, Roles,
 };
-use rdm_core::link::{self, Link, LinkParseError};
-use rdm_core::store::{MemoryStore, RelPath, Store};
-use rdm_core::vocabulary::ACTIVE;
+use rdm_kernel::link::{self, Link, LinkParseError};
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
 
 /// A kind registered before [`WIDGET`], standing for the kinds a host
 /// already holds.

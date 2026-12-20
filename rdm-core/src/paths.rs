@@ -5,12 +5,12 @@
 //! the store and can be used with any [`Store`] implementation.
 //!
 //! A document's path comes from its kind's layout in the
-//! [kind registry](crate::kind), through the path builders of the extension
+//! [kind registry](rdm_kernel::kind), through the path builders of the extension
 //! that declares the kind. Only the scope paths — `rdm.toml` and a
 //! project's directory and `project.md` — are spelled here, because a
 //! project is the scope documents live in, not a kind.
 
-use crate::store::RelPath;
+use rdm_kernel::store::RelPath;
 
 /// Returns the path to `rdm.toml`.
 pub fn config_path() -> RelPath {
@@ -72,7 +72,7 @@ pub fn is_single_component(name: &str) -> bool {
 ///
 /// It additionally rejects the two characters the
 /// `rdm:src/<path>@<rev>#L<n>` grammar reserves for itself, `@` and `#`.
-/// [`crate::link::parse`] ends the
+/// [`rdm_kernel::link::parse_in`] ends the
 /// path at the *first* of either character, while a change review's
 /// permalink (`rdm_ext_reviews::change::permalink_for`)
 /// interpolates the stored path verbatim, so a path carrying one of them
@@ -85,7 +85,7 @@ pub fn is_single_component(name: &str) -> bool {
 /// # Round-trip invariant
 ///
 /// Every path this function returns re-parses identically through
-/// [`Link::Code`](crate::link::Link::Code) → `to_string()` → [`crate::link::parse`]. The guarantee is
+/// [`Link::Code`](rdm_kernel::link::Link::Code) → `to_string()` → [`rdm_kernel::link::parse_in`]. The guarantee is
 /// forward-looking: an anchor *already stored* with a reserved character
 /// (written before this check existed, or hand-edited into a review file)
 /// is not retracted — the permalink still renders it rather than

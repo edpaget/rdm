@@ -20,9 +20,9 @@
 
 use crate::document::Document;
 use crate::error::{Error, Result};
-use crate::kernel::history::{RevisionText, revisions};
-use crate::kind::{DocRef, KindRegistry};
-use crate::store::{Revision, VersionedStore};
+use rdm_kernel::history::{RevisionText, revisions};
+use rdm_kernel::kind::{DocRef, KindRegistry};
+use rdm_kernel::store::{Revision, VersionedStore};
 
 /// One revision of a document's history.
 #[derive(Debug)]
@@ -96,10 +96,11 @@ impl<T> HistoryEntry<T> {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::document::{DeclaredKeys, Document, UnknownKeys};
-/// use rdm_core::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_core::document::{DeclaredKeys, Document};
+/// use rdm_kernel::frontmatter::UnknownKeys;
+/// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_core::ops::history::history;
-/// use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
+/// use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
 ///
 /// #[derive(serde::Serialize, serde::Deserialize)]
 /// struct Widget {

@@ -2,7 +2,7 @@
 //!
 //! Each sub-module groups the CRUD operations for one entity type.
 //! All functions take `&impl Store` or `&mut impl Store` and are
-//! usable with any [`Store`](crate::store::Store) implementation.
+//! usable with any [`Store`](rdm_kernel::store::Store) implementation.
 
 /// Revision history of a phase or task: every committed revision, parsed.
 pub mod history;
@@ -27,7 +27,7 @@ pub use update::{
 };
 
 use crate::error::Result;
-use crate::store::Store;
+use rdm_kernel::store::Store;
 
 /// Runs a mutating operation as a single transaction: one entity write, one
 /// flush.
