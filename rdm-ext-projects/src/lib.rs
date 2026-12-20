@@ -8,8 +8,9 @@
 //! (`verify.resolve`) and the data model (`describe.show`) — by wrapping
 //! the same functions the matching commands call. Each operation runs them
 //! over a [`HostStore`], so every read and write of the plan repo goes
-//! through the host, and returns the [`json`] value the command prints with
-//! `--format json`. A project's source update ([`project`]) with its
+//! through the host, and returns the [`json`](mod@json) value the command
+//! prints with `--format json`. A project's source update
+//! ([`project`](mod@project)) with its
 //! refusals ([`Error`]) and the `describe` listing ([`describe`]) live in
 //! this crate; creating and listing projects, and the configuration
 //! resolvers, are `rdm_core`'s. The model policy operations belong to the
