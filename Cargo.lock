@@ -2480,6 +2480,7 @@ dependencies = [
  "rdm-core",
  "rdm-extkit",
  "rdm-host",
+ "rdm-kernel",
  "serde",
  "serde_json",
 ]

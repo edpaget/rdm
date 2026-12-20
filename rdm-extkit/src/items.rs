@@ -40,10 +40,10 @@
 use chrono::NaiveDate;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::json::PlanRefJson;
-use rdm_core::kind::{KindRegistry, Lifecycle};
 use rdm_core::model::{Difficulty, ModelTier, Priority, ReviewTarget};
-use rdm_core::store::{DirEntry, RelPath, Revision, Store, VersionedStore};
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, HostStore, Ports};
+use rdm_kernel::kind::{KindRegistry, Lifecycle};
+use rdm_kernel::store::{DirEntry, RelPath, Revision, Store, VersionedStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -167,7 +167,7 @@ impl<S: VersionedStore> Calls for Hosted<'_, '_, S> {
 }
 
 impl<S: Store> Store for Hosted<'_, '_, S> {
-    fn read(&self, path: &RelPath) -> rdm_core::kernel::Result<String> {
+    fn read(&self, path: &RelPath) -> rdm_kernel::Result<String> {
         self.store.read(path)
     }
 
@@ -175,19 +175,19 @@ impl<S: Store> Store for Hosted<'_, '_, S> {
         self.store.exists(path)
     }
 
-    fn list(&self, path: &RelPath) -> rdm_core::kernel::Result<Vec<DirEntry>> {
+    fn list(&self, path: &RelPath) -> rdm_kernel::Result<Vec<DirEntry>> {
         self.store.list(path)
     }
 
-    fn write(&mut self, path: &RelPath, content: String) -> rdm_core::kernel::Result<()> {
+    fn write(&mut self, path: &RelPath, content: String) -> rdm_kernel::Result<()> {
         self.store.write(path, content)
     }
 
-    fn delete(&mut self, path: &RelPath) -> rdm_core::kernel::Result<()> {
+    fn delete(&mut self, path: &RelPath) -> rdm_kernel::Result<()> {
         self.store.delete(path)
     }
 
-    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
+    fn commit(&mut self) -> rdm_kernel::Result<()> {
         self.store.commit()
     }
 
@@ -195,25 +195,25 @@ impl<S: Store> Store for Hosted<'_, '_, S> {
         self.store.discard();
     }
 
-    fn modified(&self, path: &RelPath) -> rdm_core::kernel::Result<Option<std::time::SystemTime>> {
+    fn modified(&self, path: &RelPath) -> rdm_kernel::Result<Option<std::time::SystemTime>> {
         self.store.modified(path)
     }
 }
 
 impl<S: VersionedStore> VersionedStore for Hosted<'_, '_, S> {
-    fn head_sha(&self) -> rdm_core::kernel::Result<String> {
+    fn head_sha(&self) -> rdm_kernel::Result<String> {
         self.store.head_sha()
     }
 
-    fn fetch_body_at(&self, path: &RelPath, sha: &str) -> rdm_core::kernel::Result<String> {
+    fn fetch_body_at(&self, path: &RelPath, sha: &str) -> rdm_kernel::Result<String> {
         self.store.fetch_body_at(path, sha)
     }
 
-    fn revisions_of(&self, path: &RelPath) -> rdm_core::kernel::Result<Vec<Revision>> {
+    fn revisions_of(&self, path: &RelPath) -> rdm_kernel::Result<Vec<Revision>> {
         self.store.revisions_of(path)
     }
 
-    fn resolve_revision(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+    fn resolve_revision(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
         self.store.resolve_revision(rev)
     }
 }
@@ -223,7 +223,7 @@ impl<S: VersionedStore> VersionedStore for Hosted<'_, '_, S> {
 struct Joined<'s, S>(&'s mut S);
 
 impl<S: Store> Store for Joined<'_, S> {
-    fn read(&self, path: &RelPath) -> rdm_core::kernel::Result<String> {
+    fn read(&self, path: &RelPath) -> rdm_kernel::Result<String> {
         self.0.read(path)
     }
 
@@ -231,45 +231,45 @@ impl<S: Store> Store for Joined<'_, S> {
         self.0.exists(path)
     }
 
-    fn list(&self, path: &RelPath) -> rdm_core::kernel::Result<Vec<DirEntry>> {
+    fn list(&self, path: &RelPath) -> rdm_kernel::Result<Vec<DirEntry>> {
         self.0.list(path)
     }
 
-    fn write(&mut self, path: &RelPath, content: String) -> rdm_core::kernel::Result<()> {
+    fn write(&mut self, path: &RelPath, content: String) -> rdm_kernel::Result<()> {
         self.0.write(path, content)
     }
 
-    fn delete(&mut self, path: &RelPath) -> rdm_core::kernel::Result<()> {
+    fn delete(&mut self, path: &RelPath) -> rdm_kernel::Result<()> {
         self.0.delete(path)
     }
 
     /// The caller commits its whole mutation itself.
-    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
+    fn commit(&mut self) -> rdm_kernel::Result<()> {
         Ok(())
     }
 
     /// The caller decides what becomes of its staged writes.
     fn discard(&mut self) {}
 
-    fn modified(&self, path: &RelPath) -> rdm_core::kernel::Result<Option<std::time::SystemTime>> {
+    fn modified(&self, path: &RelPath) -> rdm_kernel::Result<Option<std::time::SystemTime>> {
         self.0.modified(path)
     }
 }
 
 impl<S: VersionedStore> VersionedStore for Joined<'_, S> {
-    fn head_sha(&self) -> rdm_core::kernel::Result<String> {
+    fn head_sha(&self) -> rdm_kernel::Result<String> {
         self.0.head_sha()
     }
 
-    fn fetch_body_at(&self, path: &RelPath, sha: &str) -> rdm_core::kernel::Result<String> {
+    fn fetch_body_at(&self, path: &RelPath, sha: &str) -> rdm_kernel::Result<String> {
         self.0.fetch_body_at(path, sha)
     }
 
-    fn revisions_of(&self, path: &RelPath) -> rdm_core::kernel::Result<Vec<Revision>> {
+    fn revisions_of(&self, path: &RelPath) -> rdm_kernel::Result<Vec<Revision>> {
         self.0.revisions_of(path)
     }
 
-    fn resolve_revision(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+    fn resolve_revision(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
         self.0.resolve_revision(rev)
     }
 }
@@ -289,7 +289,7 @@ pub fn is_stem_alias(identifier: &str) -> bool {
 pub fn is_phase_number(identifier: &str) -> bool {
     matches!(
         rdm_core::vocabulary::phase_stem_alias_form(identifier),
-        Some(rdm_core::kind::AliasForm::U32 { .. })
+        Some(rdm_kernel::kind::AliasForm::U32 { .. })
     )
 }
 

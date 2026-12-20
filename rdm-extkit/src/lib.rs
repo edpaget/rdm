@@ -285,12 +285,12 @@ pub mod status {
     use rdm_core::ops::status_write::{
         PreparedStatusWrite, StatusWriteEnv, StatusWriteError, StatusWriteRequest, WorktreeStatus,
     };
-    use rdm_core::store::Store;
     use rdm_core::worktree::WorktreeObservation;
     use rdm_host::{
         CallContext, ErrorClass, ExtensionError, Host, HostChangeSource, HostStore, RepoFacet,
         RepoRole,
     };
+    use rdm_kernel::store::Store;
     use serde_json::Value;
 
     use crate::Kit;
@@ -799,7 +799,7 @@ pub mod status {
             StatusWriteEnv {
                 checkout: host
                     .repo_attached(RepoRole::Checkout, RepoFacet::Changes)
-                    .then_some(&self.checkout as &dyn rdm_core::source::ChangeSource),
+                    .then_some(&self.checkout as &dyn rdm_kernel::source::ChangeSource),
                 is_ancestor: Box::new(move |a: &str, d: &str| is_ancestor(host, a, d)),
             }
         }
@@ -814,7 +814,7 @@ pub mod replay {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
-    use rdm_core::source::{SourceEntry, SourceRepo};
+    use rdm_kernel::source::{SourceEntry, SourceRepo};
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     enum Read {
@@ -855,12 +855,12 @@ pub mod replay {
         }
     }
 
-    fn kernel(message: &str) -> rdm_core::kernel::Error {
-        rdm_core::kernel::Error::Git(message.to_string())
+    fn kernel(message: &str) -> rdm_kernel::Error {
+        rdm_kernel::Error::Git(message.to_string())
     }
 
     impl<S: SourceRepo> SourceRepo for Recording<'_, S> {
-        fn rev_parse(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+        fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
             let answer = self.inner.rev_parse(rev);
             let kept = answer
                 .as_ref()
@@ -872,7 +872,7 @@ pub mod replay {
             answer
         }
 
-        fn read_at(&self, rev: &str, path: &str) -> rdm_core::kernel::Result<SourceEntry> {
+        fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<SourceEntry> {
             let answer = self.inner.read_at(rev, path);
             let kept = answer
                 .as_ref()
@@ -890,7 +890,7 @@ pub mod replay {
             base: &str,
             head: &str,
             path: &str,
-        ) -> rdm_core::kernel::Result<Option<String>> {
+        ) -> rdm_kernel::Result<Option<String>> {
             let answer = self.inner.unified_diff(base, head, path);
             let kept = answer
                 .as_ref()
@@ -915,7 +915,7 @@ pub mod replay {
     }
 
     impl Replay {
-        fn answer(&self, read: &Read) -> rdm_core::kernel::Result<Answer> {
+        fn answer(&self, read: &Read) -> rdm_kernel::Result<Answer> {
             self.log
                 .get(read)
                 .cloned()
@@ -924,14 +924,14 @@ pub mod replay {
     }
 
     impl SourceRepo for Replay {
-        fn rev_parse(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+        fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
             match self.answer(&Read::RevParse(rev.to_string()))? {
                 Answer::Rev(answer) => answer.map_err(|e| kernel(&e)),
                 _ => Err(kernel("mismatched recorded read")),
             }
         }
 
-        fn read_at(&self, rev: &str, path: &str) -> rdm_core::kernel::Result<SourceEntry> {
+        fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<SourceEntry> {
             match self.answer(&Read::Blob(rev.to_string(), path.to_string()))? {
                 Answer::Entry(answer) => answer.map_err(|e| kernel(&e)),
                 _ => Err(kernel("mismatched recorded read")),
@@ -943,7 +943,7 @@ pub mod replay {
             base: &str,
             head: &str,
             path: &str,
-        ) -> rdm_core::kernel::Result<Option<String>> {
+        ) -> rdm_kernel::Result<Option<String>> {
             match self.answer(&Read::Diff(
                 base.to_string(),
                 head.to_string(),
@@ -1137,7 +1137,7 @@ mod tests {
 
     #[test]
     fn a_replay_answers_what_was_recorded_and_nothing_else() {
-        use rdm_core::source::{MemorySourceRepo, SourceEntry, SourceRepo};
+        use rdm_kernel::source::{MemorySourceRepo, SourceEntry, SourceRepo};
 
         let sha = "a".repeat(40);
         let source = MemorySourceRepo::new().with_file(&sha, "src/lib.rs", "fn main() {}\n");

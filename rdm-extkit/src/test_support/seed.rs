@@ -7,8 +7,8 @@
 
 use rdm_core::error::{Error, Result};
 use rdm_core::model::{Difficulty, ModelTier, Priority};
-use rdm_core::store::{DirEntryKind, RelPath, Store};
 use rdm_core::vocabulary::{ACTIVE, PHASE};
+use rdm_kernel::store::{DirEntryKind, RelPath, Store};
 
 use super::DocEdit;
 
@@ -77,7 +77,7 @@ pub fn seed_task(store: &mut impl Store, req: SeedTask<'_>) -> Result<RelPath> {
         status: "open",
         priority: req.priority,
         created: chrono::Local::now().date_naive(),
-        tags: rdm_core::tags::normalize_optional_tags(req.tags),
+        tags: rdm_kernel::tags::normalize_optional_tags(req.tags),
         close_reason: req.close_reason,
     };
     let path = RelPath::new(&format!("projects/{}/tasks/{}.md", req.project, req.slug))?;
@@ -87,9 +87,9 @@ pub fn seed_task(store: &mut impl Store, req: SeedTask<'_>) -> Result<RelPath> {
 
 /// `frontmatter` and `body` (`None` is empty) as the text of a document.
 fn rendered(frontmatter: &impl serde::Serialize, body: Option<&str>) -> Result<String> {
-    let entries = rdm_core::kernel::frontmatter::serialized_entries(frontmatter)
+    let entries = rdm_kernel::frontmatter::serialized_entries(frontmatter)
         .map_err(Error::FrontmatterParse)?;
-    Ok(rdm_core::doc::Doc::from_parts(entries, body.unwrap_or_default().to_string()).render()?)
+    Ok(rdm_kernel::doc::Doc::from_parts(entries, body.unwrap_or_default().to_string()).render()?)
 }
 
 /// Moves task `slug` of `project`, at the path `kinds` places it, to
@@ -102,14 +102,14 @@ fn rendered(frontmatter: &impl serde::Serialize, body: Option<&str>) -> Result<S
 /// [`rdm_core::error::Error::DocumentNotFound`] if the task does not exist,
 /// or the read's, the parse's or the write's error.
 pub fn set_task_status(
-    store: &mut impl rdm_core::store::Store,
-    kinds: &rdm_core::kind::KindRegistry,
+    store: &mut impl rdm_kernel::store::Store,
+    kinds: &rdm_kernel::kind::KindRegistry,
     project: &str,
     slug: &str,
     status: &str,
 ) -> rdm_core::error::Result<()> {
     let terminal =
-        super::task_stage(kinds, status).is_some_and(rdm_core::kind::Lifecycle::is_terminal);
+        super::task_stage(kinds, status).is_some_and(rdm_kernel::kind::Lifecycle::is_terminal);
     let completed = terminal.then(today);
     let missing = || Error::DocumentNotFound(format!("task/{slug}"));
     let path = super::task_path(kinds, project, slug).ok_or_else(missing)?;
@@ -188,7 +188,7 @@ pub fn seed_roadmap(store: &mut impl Store, req: SeedRoadmap<'_>) -> Result<RelP
         title: req.title,
         phases: Vec::new(),
         priority: req.priority,
-        tags: rdm_core::tags::normalize_optional_tags(req.tags),
+        tags: rdm_kernel::tags::normalize_optional_tags(req.tags),
     };
     let path = RelPath::new(&format!(
         "{}/roadmap.md",
@@ -329,7 +329,7 @@ fn seed_phase_as(
         phase: number,
         title: req.title,
         status: "not-started",
-        tags: rdm_core::tags::normalize_optional_tags(req.tags),
+        tags: rdm_kernel::tags::normalize_optional_tags(req.tags),
         difficulty: req.difficulty,
         model: req.model,
     };
@@ -343,14 +343,14 @@ fn seed_phase_as(
     let mut one = serde_json::Map::new();
     one.insert("phases".to_string(), serde_json::json!(phases));
     let mut replacement =
-        rdm_core::kernel::frontmatter::serialized_entries(&one).map_err(Error::FrontmatterParse)?;
+        rdm_kernel::frontmatter::serialized_entries(&one).map_err(Error::FrontmatterParse)?;
     let (mut entries, body) = roadmap.into_parts();
     let at = entries
         .iter()
         .position(|entry| entry.key() == "phases")
         .expect("a roadmap read with its phases has a phases entry");
     entries[at] = replacement.remove(0);
-    let content = rdm_core::doc::Doc::from_parts(entries, body).render()?;
+    let content = rdm_kernel::doc::Doc::from_parts(entries, body).render()?;
     rdm_core::io::ensure_links_min_rdm_version(store)?;
     store.write(&roadmap_path, content)?;
     Ok(path)
@@ -361,7 +361,7 @@ fn seed_phase_as(
 /// there.
 fn existing_phase(
     store: &impl Store,
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     project: &str,
     roadmap: &str,
     stem: &str,
@@ -387,7 +387,7 @@ fn existing_phase(
 /// the parse's or the write's error.
 pub fn edit_phase(
     store: &mut impl Store,
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     project: &str,
     roadmap: &str,
     stem: &str,
@@ -408,7 +408,7 @@ pub fn edit_phase(
 /// As [`edit_phase`].
 pub fn set_phase_status(
     store: &mut impl Store,
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     project: &str,
     roadmap: &str,
     stem: &str,
@@ -417,7 +417,7 @@ pub fn set_phase_status(
     let terminal = kinds
         .kind(PHASE)
         .and_then(|kind| kind.stage_of(status))
-        .is_some_and(rdm_core::kind::Lifecycle::is_terminal);
+        .is_some_and(rdm_kernel::kind::Lifecycle::is_terminal);
     let mut edits: Vec<DocEdit<'_>> = vec![("status", Some(serde_json::json!(status)))];
     if terminal {
         edits.push(("completed", Some(today())));

@@ -10,14 +10,14 @@
 use std::sync::{Arc, Mutex};
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::kind::Lifecycle;
 use rdm_core::model::Priority;
-use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_extkit::items::{Calls, Hosted, PlanItems, TaskRecord, TopLevel, is_absent};
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task, unreadable_error};
 use rdm_host::{
     CallContext, Extension, ExtensionError, ExtensionHost, Host, HostStore, Manifest, OperationSpec,
 };
+use rdm_kernel::kind::Lifecycle;
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
 use serde_json::{Value, json};
 
 fn host(items: Items) -> (ExtensionHost<'static>, Arc<Mutex<Vec<String>>>) {
