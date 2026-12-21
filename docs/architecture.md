@@ -9,7 +9,7 @@ rdm (workspace)
 ├── rdm-kernel/       # library: the document kernel — documents, kinds, links, edges, tags, source port, store/session/lock machinery
 ├── rdm-host/         # library: the extension host — extension API, operation registry and dispatcher, built-in transport, kernel query operations (over rdm-kernel)
 ├── rdm-extkit/       # library: glue the built-in extensions share — input/output, core-error mapping, schema fragments, the status-write environment (not an extension)
-├── rdm-ext-tasks/    # library: the built-in `tasks` extension — task commands as host operations (over rdm-host, rdm-core and rdm-extkit)
+├── rdm-ext-tasks/    # library: the built-in `tasks` extension — task commands as host operations (over rdm-host, rdm-core, rdm-kernel and rdm-extkit)
 ├── rdm-ext-projects/ # library: the built-in `projects` extension — project, config, model, verify and describe operations
 ├── rdm-ext-search/   # library: the built-in `search` extension — search, backlog report and tag list operations
 ├── rdm-ext-plans/    # library: the built-in `plans` extension — plan operations
@@ -18,9 +18,9 @@ rdm (workspace)
 ├── rdm-ext-roadmaps/ # library: the built-in `roadmaps` extension — roadmap, phase, list, next and tree operations
 ├── rdm-ext-reviews/  # library: the built-in `reviews` extension — review operations
 ├── rdm-ext-agent-config/ # library: the built-in `agent-config` extension — the guide, skills, workflows, agents and plugin tree `rdm agent-config` emits (no operations)
-├── rdm-core/         # library: data model, domain rules, parsing, validation, display (over rdm-kernel)
-├── rdm-cli/          # binary: CLI porcelain over rdm-core (clap); compiles built-in extensions in by cargo feature (`ext-tasks`, `ext-projects`, `ext-search`, `ext-plans`, `ext-runs`, `ext-links`, `ext-roadmaps`, `ext-reviews`, `ext-agent-config`, all default)
-├── rdm-server/       # binary: REST API over rdm-core (axum)
+├── rdm-core/         # library: the shared layer below the extensions — vocabulary and base registry, shared field types and reference grammar, `Document<T>`, config and root resolution, the shared error enum, the mutation seam (over rdm-kernel, re-exporting none of it)
+├── rdm-cli/          # binary: CLI porcelain over rdm-host, rdm-core and rdm-kernel (clap); compiles built-in extensions in by cargo feature (`ext-tasks`, `ext-projects`, `ext-search`, `ext-plans`, `ext-runs`, `ext-links`, `ext-roadmaps`, `ext-reviews`, `ext-agent-config`, `ext-models`, `ext-gates`, `ext-worktrees`, all default)
+├── rdm-server/       # binary: REST API over rdm-host, rdm-core and rdm-kernel (axum)
 ├── rdm-store-fs/     # library: filesystem Store implementation (atomic writes)
 ├── rdm-store-git/    # library: git-backed Store implementation (wraps rdm-store-fs)
 ├── rdm-git/          # library: git primitives, GitSourceRepo, GitWorktreeRepo
@@ -30,7 +30,9 @@ rdm (workspace)
 
 ## Core Is the Source of Truth
 
-Each domain rule lives in the extension crate (`rdm-ext-*`) that owns it, with that feature's business logic, its kinds' typed models and their parsing; `rdm-core` holds only the shared layer that more than one extension must agree on, over the mechanism in `rdm-kernel`. The core crate performs no filesystem or network I/O — all storage is abstracted behind the `Store` trait, and I/O implementations live in separate crates (`rdm-store-fs`, `rdm-store-git`).
+Each domain rule lives in the extension crate (`rdm-ext-*`) that owns it, with that feature's business logic, its kinds' typed models and their parsing. `rdm-core` holds only the shared layer that more than one extension must agree on, over the mechanism in `rdm-kernel`: the vocabulary and base registry, the field types and reference grammar kinds share, `Document<T>` and the typed parse, the plan repo's configuration and root resolution, the shared error enum, and the mutation seam with the few operations more than one owner calls. [`extension-architecture.md` § What the shared crates hold, and why](extension-architecture.md#what-the-shared-crates-hold-and-why) lists it module by module, with why each is shared. It declares no kind and re-exports nothing from `rdm-kernel`.
+
+Core does no network I/O, and reads and writes plan documents only through the `Store` trait; the implementations live in separate crates (`rdm-store-fs`, `rdm-store-git`). Its one direct filesystem and environment access is locating the plan repo and resolving configuration (`root` and `config`: `rdm.toml`, the global config, `XDG_*`, `HOME` and the `RDM_*` overrides), [principles](principles.md) §1 carve-out (a).
 
 New interfaces — whether an editor integration or a WASM module — import and call `rdm-core`. They do not duplicate logic.
 
@@ -40,37 +42,37 @@ New interfaces — whether an editor integration or a WASM module — import and
 
 **In the kernel:** the generic document (`doc::Doc`) and the frontmatter reader and writer (`frontmatter`); the kind registry (`kind`), which says where each kind of document lives, how it is identified, its aliases, reference fields and parts; the `rdm:` link grammar over a registry (`link::parse_in`, `extract_links_in`); the edge table (`edge`); tags over documents of any kind (`tags`); the read-only source-repository port (`SourceRepo`), its history extension (`ChangeSource`), its linked-worktree extension (`WorktreeRepo`, `LinkedWorktree`) and its in-memory double (`source`); the `Store`/`VersionedStore` traits, `MemoryStore` and the staging overlay (`store`); the session identity and changeset journal (`session`); and the advisory lock (`lock`).
 
-**Not in the kernel:** every kind rdm ships and every rule about it. Each kind, its declaration and its typed model belong to the extension that owns it, which declares them to the host it is registered on (`rdm_host::Extension::kinds`): `task` to `rdm-ext-tasks`, `plan` to `rdm-ext-plans`, `roadmap` and `phase` to `rdm-ext-roadmaps`, `review` to `rdm-ext-reviews` and `run` to `rdm-ext-runs`. The kind registry's base (`rdm_core::vocabulary::base_registry()`, which declares no kind), the reference grammar and the field types kinds share, change reviews and their in-memory `ChangeSource` double `MemoryChangeSource`, the worktree observation vocabulary (`rdm_core::worktree::{WorktreeCheck, WorktreeObservation}`, the data the worktrees and gates extensions exchange), display and config all stay in `rdm-core`, as does resolving whether the `reviewed` gate is enabled; agent-config has moved out, to the `rdm-ext-agent-config` crate, search and the backlog report to `rdm-ext-search`, model policy, with the `[models]` config table it reads, to `rdm-ext-models` (core keeps that table only as an opaque value, so rewriting a config file keeps it), the `reviewed` transition gate to `rdm-ext-gates`, and the worktree and review-source policy (the probe over the `WorktreeRepo` port, the review-source pin, the worktree side of a status write, `rdm worktree` and `verify run`) to `rdm-ext-worktrees`.
+**Not in the kernel:** every kind rdm ships and every rule about it. Each kind, its declaration and its typed model belong to the extension that owns it, which declares them to the host it is registered on (`rdm_host::Extension::kinds`): `task` to `rdm-ext-tasks`, `plan` to `rdm-ext-plans`, `roadmap` and `phase` to `rdm-ext-roadmaps`, `review` to `rdm-ext-reviews` and `run` to `rdm-ext-runs`. The kind registry's base (`rdm_core::vocabulary::base_registry()`, which declares no kind), the reference grammar and the field types kinds share, the worktree observation vocabulary (`rdm_core::worktree::{WorktreeCheck, WorktreeObservation}`, the data the worktrees and gates extensions exchange), display and config all stay in `rdm-core`, as does resolving whether the `reviewed` gate is enabled; agent-config has moved out, to the `rdm-ext-agent-config` crate, change reviews and their in-memory `ChangeSource` double `MemoryChangeSource` to `rdm-ext-reviews`, search and the backlog report to `rdm-ext-search`, model policy, with the `[models]` config table it reads, to `rdm-ext-models` (core keeps that table only as an opaque value, so rewriting a config file keeps it), the `reviewed` transition gate to `rdm-ext-gates`, and the worktree and review-source policy (the probe over the `WorktreeRepo` port, the review-source pin, the worktree side of a status write, `rdm worktree` and `verify run`) to `rdm-ext-worktrees`.
 
 ```
 rdm-kernel            (no rdm dependency)
 rdm-host          -> rdm-kernel
 rdm-core          -> rdm-kernel
-rdm-extkit        -> rdm-host, rdm-core
-rdm-ext-*         -> rdm-host, rdm-core, rdm-extkit (rdm-ext-runs also rdm-transcript)
+rdm-extkit        -> rdm-host, rdm-core, rdm-kernel
+rdm-ext-*         -> rdm-host, rdm-core, rdm-kernel, rdm-extkit (rdm-ext-agent-config not rdm-kernel; rdm-ext-runs also rdm-transcript; rdm-ext-worktrees also rdm-git)
 rdm-store-fs      -> rdm-kernel
 rdm-git           -> rdm-kernel
 rdm-store-git     -> rdm-kernel, rdm-git, rdm-store-fs
 rdm-transcript    (no rdm dependency)
-rdm-cli           -> rdm-core, rdm-host, rdm-extkit, each rdm-ext-* (feature `ext-*`) and the backends
-rdm-server        -> rdm-core, rdm-host, rdm-extkit, rdm-ext-{search,gates,reviews,roadmaps,runs,tasks} and the backends
-rdm-devtools      -> rdm-core, rdm-ext-runs, rdm-ext-models, rdm-transcript and the backends
+rdm-cli           -> rdm-core, rdm-host, rdm-kernel, each rdm-ext-* (feature `ext-*`), rdm-server (feature `server`) and the backends
+rdm-server        -> rdm-core, rdm-host, rdm-kernel, rdm-extkit, rdm-ext-{gates,links,plans,reviews,roadmaps,runs,search,tasks} and the backends
+rdm-devtools      -> rdm-core, rdm-host, rdm-kernel, rdm-ext-{models,plans,reviews,roadmaps,runs,tasks}, rdm-transcript and the backends
 ```
 
-**The extension host.** `rdm-host` sits beside `rdm-core`, over the kernel alone, so it cannot see a domain kind: an extension is written against the same API whether it is compiled in or, later, a separate program. It holds the extension API (`Manifest`, `OperationSpec`, the `Extension` and `Host` traits), the operation registry and dispatcher (`ExtensionHost`), and the built-in `kernel` extension. A first-party extension is an `rdm-ext-*` crate over `rdm-host`, `rdm-core` and the shared `rdm-extkit` (not an extension), never over another extension crate, compiled into `rdm` behind a cargo feature; every first-party command family is one. The repositories an operation reads beyond the plan repo reach it as workspace ports the adapter attaches. See [`extension-host.md`](extension-host.md).
+**The extension host.** `rdm-host` sits beside `rdm-core`, over the kernel alone, so it cannot see a domain kind: an extension is written against the same API whether it is compiled in or, later, a separate program. It holds the extension API (`Manifest`, `OperationSpec`, the `Extension` and `Host` traits), the operation registry and dispatcher (`ExtensionHost`), and the built-in `kernel` extension. A first-party extension is an `rdm-ext-*` crate over `rdm-host`, `rdm-core`, `rdm-kernel` and the shared `rdm-extkit` (not an extension), never over another extension crate, compiled into `rdm` behind a cargo feature; every first-party command family is one. The repositories an operation reads beyond the plan repo reach it as workspace ports the adapter attaches. See [`extension-host.md`](extension-host.md).
 
-`rdm-core` re-exports each kernel module at its old path (`rdm_core::store`, `rdm_core::kind`, `rdm_core::link`, …) and the crate itself as `rdm_core::kernel`, so the adapters depend on `rdm-core` alone. The backends implement the kernel's traits and so depend on `rdm-kernel` directly. `rdm-store-fs` depends on the kernel only: it names a document in an error message through the kind registry its caller attaches (`FsStore::with_kinds`, `KindRegistry::label_path`). `rdm-store-git` depends on the kernel, `rdm-git` and `rdm-store-fs` only: it names documents in errors through the registry its caller attaches (`GitStore::with_kinds`), returns merge conflicts as raw paths that the host's `repo.conflicts` operation classifies and words, and leaves the `--format json` documents to the CLI. `rdm-git` depends on the kernel only: it implements the kernel's source ports (`GitSourceRepo` for `SourceRepo` and `ChangeSource`, `GitWorktreeRepo` for `WorktreeRepo`) and keeps its own worktree naming, while which plan items exist, which are done and how a review source is chosen live in the worktrees extension (`rdm-ext-worktrees`) over those ports. So all three adapters — `rdm-store-fs`, `rdm-store-git` and `rdm-git` — depend on the kernel and each other only, and every git process still runs in `rdm-git`.
+`rdm-core` re-exports no kernel module. Every crate that names a kernel item (`rdm-extkit`, the CLI, the server, the devtools and every extension) depends on `rdm-kernel` and imports it from there; `rdm-ext-agent-config` names kernel items only in its tests, so it takes `rdm-kernel` as a dev-dependency. The backends implement the kernel's traits and so depend on `rdm-kernel` directly. `rdm-store-fs` depends on the kernel only: it names a document in an error message through the kind registry its caller attaches (`FsStore::with_kinds`, `KindRegistry::label_path`). `rdm-store-git` depends on the kernel, `rdm-git` and `rdm-store-fs` only: it names documents in errors through the registry its caller attaches (`GitStore::with_kinds`), returns merge conflicts as raw paths that the host's `repo.conflicts` operation classifies and words, and leaves the `--format json` documents to the CLI. `rdm-git` depends on the kernel only: it implements the kernel's source ports (`GitSourceRepo` for `SourceRepo` and `ChangeSource`, `GitWorktreeRepo` for `WorktreeRepo`) and keeps its own worktree naming, while which plan items exist, which are done and how a review source is chosen live in the worktrees extension (`rdm-ext-worktrees`) over those ports. So all three adapters — `rdm-store-fs`, `rdm-store-git` and `rdm-git` — depend on the kernel and each other only, and every git process still runs in `rdm-git`.
 
 **Errors.** `rdm_kernel::Error` is a closed enum of what the kernel and its trait implementations raise. `rdm_core::Error` converts each kernel variant into a like-named variant with the same message, so `?` carries a kernel error into core unchanged and the server's exhaustive mapping over `rdm_core::Error` covers it. A kind's view check returns a `ViewError` wrapping its own error; the kernel raises it as `Error::ViewRefused`, and the conversion downcasts it back into the `rdm_core::Error` the check raised.
 
 ## The Store Trait
 
-All persistence goes through the `Store` trait. Core never touches `std::fs` or any concrete I/O type.
+All persistence goes through the `Store` trait: core reads and writes plan documents only through it (its one direct filesystem access is the configuration carve-out [above](#core-is-the-source-of-truth)).
 
 - **`PlanRepo<S: Store>`** is generic over any `Store` implementation.
 - **`FsStore`** (in `rdm-store-fs`) provides filesystem storage with atomic writes via temp-file + rename.
 - **`GitStore`** (in `rdm-store-git`) wraps `FsStore` and adds git commits after each mutation.
-- **`MemoryStore`** (in `rdm-kernel`, re-exported as `rdm_core::store::MemoryStore`) is a first-class in-memory implementation used by all core tests — not a mock.
+- **`MemoryStore`** (in `rdm-kernel`) is a first-class in-memory implementation used by all core tests — not a mock.
 
 Staging semantics are built in: `Store::write()` and `Store::delete()` stage changes; `Store::commit()` flushes them atomically. Reads see staged changes before commit (read-your-own-writes).
 
