@@ -6,16 +6,16 @@ mod support;
 
 use std::ops::Range;
 
-use rdm_core::edge::EdgeTable;
 use rdm_core::error::Error as CoreError;
-use rdm_core::kind::DocRef;
 use rdm_core::kind_links::{AnnotationQuery, PartAnnotation, TargetLevel};
-use rdm_core::link::Link;
 use rdm_core::model::{Project, revs_match};
-use rdm_core::source::{SourceObjectKind, SourceRepo};
-use rdm_core::store::Store;
 use rdm_ext_links::ops::*;
 use rdm_ext_links::{Error, Result};
+use rdm_kernel::edge::EdgeTable;
+use rdm_kernel::kind::DocRef;
+use rdm_kernel::link::Link;
+use rdm_kernel::source::{SourceObjectKind, SourceRepo};
+use rdm_kernel::store::Store;
 use support::kinds;
 
 use rdm_core::item_ref::ItemRef;
@@ -43,7 +43,7 @@ fn item_ref_path(
     store: &impl Store,
     project: &str,
     target: &DocRef,
-) -> Result<rdm_core::store::RelPath> {
+) -> Result<rdm_kernel::store::RelPath> {
     rdm_ext_links::ops::item_ref_path(kinds(), store, project, target)
 }
 
@@ -109,12 +109,12 @@ fn builtin_referring(kind: &str, id: impl Into<String>, part: Option<u32>) -> Re
 use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::model::{Priority, Source};
-use rdm_core::source::MemorySourceRepo;
-use rdm_core::store::MemoryStore;
 use rdm_ext_reviews::model::{
     CommentDoc, CommentDocKind, Review, ReviewComment, ReviewCommentStatus, ReviewState,
 };
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
+use rdm_kernel::source::MemorySourceRepo;
+use rdm_kernel::store::MemoryStore;
 
 /// [`backlinks`] over an item target — what every pre-commit-target
 /// test called directly.
@@ -202,7 +202,7 @@ Summary.
 
 /// `path` of `store` rewritten by `edit`.
 fn edit_file(store: &mut MemoryStore, path: &str, edit: impl FnOnce(String) -> String) {
-    let path = rdm_core::store::RelPath::new(path).unwrap();
+    let path = rdm_kernel::store::RelPath::new(path).unwrap();
     let text = store.read(&path).unwrap();
     store.write(&path, edit(text)).unwrap();
 }
@@ -210,16 +210,16 @@ fn edit_file(store: &mut MemoryStore, path: &str, edit: impl FnOnce(String) -> S
 /// The byte range of `link` within the body of the document at `path`.
 fn body_range(store: &MemoryStore, path: &str, link: &str) -> Range<usize> {
     let text = store
-        .read(&rdm_core::store::RelPath::new(path).unwrap())
+        .read(&rdm_kernel::store::RelPath::new(path).unwrap())
         .unwrap();
-    let (_, body) = rdm_core::markdown::split_frontmatter(&text).unwrap();
+    let (_, body) = rdm_kernel::markdown::split_frontmatter(&text).unwrap();
     let start = body.find(link).unwrap();
     start..start + link.len()
 }
 
-fn field_path(segments: &[&str]) -> rdm_core::edge::FieldPath {
-    use rdm_core::edge::PathSegment;
-    rdm_core::edge::FieldPath::new(
+fn field_path(segments: &[&str]) -> rdm_kernel::edge::FieldPath {
+    use rdm_kernel::edge::PathSegment;
+    rdm_kernel::edge::FieldPath::new(
         segments
             .iter()
             .map(|s| match s.parse::<usize>() {
@@ -289,7 +289,7 @@ fn store_with_every_reference() -> (MemoryStore, String) {
     );
     store
         .write(
-            &rdm_core::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
+            &rdm_kernel::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
             EDGE_CHANGE_REVIEW.to_string(),
         )
         .unwrap();
@@ -316,8 +316,8 @@ fn store_with_every_reference() -> (MemoryStore, String) {
 
 #[test]
 fn project_edges_cover_every_builtin_reference_source() {
-    use rdm_core::edge::{Edge, LINKS_TO, Locator, REFERS_TO};
     use rdm_core::vocabulary::IMPLEMENTS;
+    use rdm_kernel::edge::{Edge, LINKS_TO, Locator, REFERS_TO};
     let (store, review) = store_with_every_reference();
     let to_task = || Link::Doc(doc("task", "fix-it"));
     let see = "[x](rdm:task/fix-it)";
@@ -342,7 +342,7 @@ fn project_edges_cover_every_builtin_reference_source() {
     let change_path = format!("projects/p/reviews/{change}.md");
     let comment_link = {
         let text = store
-            .read(&rdm_core::store::RelPath::new(&change_path).unwrap())
+            .read(&rdm_kernel::store::RelPath::new(&change_path).unwrap())
             .unwrap();
         assert!(text.contains("See [it](rdm:task/fix-it)."));
         let body = "See [it](rdm:task/fix-it).";
@@ -441,7 +441,7 @@ fn project_edges_cover_every_builtin_reference_source() {
 
 #[test]
 fn an_undeclared_link_on_a_builtin_task_is_an_edge() {
-    use rdm_core::edge::{Edge, EdgeFilter, Locator, REFERS_TO};
+    use rdm_kernel::edge::{Edge, EdgeFilter, Locator, REFERS_TO};
     let (mut store, _) = support::store_with_every_kind();
     edit_file(&mut store, "projects/p/tasks/fix-it.md", |t| {
         t.replacen(
@@ -488,7 +488,7 @@ fn a_review_with_a_corrupt_target_fails_a_backlinks_read() {
     let (mut store, _) = support::store_with_every_kind();
     store
         .write(
-            &rdm_core::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
+            &rdm_kernel::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
             EDGE_CHANGE_REVIEW.replacen("head: aaaa", "head: zzzz", 1),
         )
         .unwrap();
@@ -504,11 +504,11 @@ fn a_review_with_a_corrupt_target_fails_a_backlinks_read() {
 
 #[test]
 fn review_comment_edges_carry_the_comment_number() {
-    use rdm_core::edge::EdgeFilter;
+    use rdm_kernel::edge::EdgeFilter;
     let (mut store, _) = support::store_with_every_kind();
     store
         .write(
-            &rdm_core::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
+            &rdm_kernel::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
             EDGE_CHANGE_REVIEW.to_string(),
         )
         .unwrap();
@@ -542,20 +542,20 @@ fn review_comment_edges_carry_the_comment_number() {
         .clone();
     assert_eq!(
         document.locator,
-        rdm_core::edge::Locator::Field {
+        rdm_kernel::edge::Locator::Field {
             path: field_path(&["comments", "1", "document"]),
             part: Some(2),
         }
     );
     let in_body = table
-        .read(&from_change.rel(rdm_core::edge::LINKS_TO))
+        .read(&from_change.rel(rdm_kernel::edge::LINKS_TO))
         .into_iter()
         .find(|edge| edge.source.id() == "2026-07-01-1430-c0de")
         .unwrap()
         .clone();
     assert_eq!(
         in_body.locator,
-        rdm_core::edge::Locator::Part {
+        rdm_kernel::edge::Locator::Part {
             number: 2,
             byte_range: 4..25,
         }
@@ -1437,7 +1437,7 @@ fn write_review_fixture(store: &mut MemoryStore, project: &str, id: &str, target
             follows: None,
         },
         body: "Whole-document summary, no link here.".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_reviews::io::write_review(store, project, id, &doc).unwrap();
 }
@@ -1619,7 +1619,7 @@ fn backlinks_scopes_a_comment_doc_pointer_without_error() {
             follows: None,
         },
         body: String::new(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_reviews::io::write_review(&mut store, "demo", "2026-07-01-0800-cccc", &doc).unwrap();
 
@@ -1685,7 +1685,7 @@ fn backlinks_finds_reference_in_review_summary_body() {
             follows: None,
         },
         body: "Summary references [the fix](rdm:task/fix-login) directly.".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_reviews::io::write_review(&mut store, "demo", "2026-07-01-0900-dddd", &doc).unwrap();
 
@@ -1865,7 +1865,7 @@ fn backlinks_errors_project_not_found() {
 #[test]
 fn backlinks_rejects_a_change_target() {
     // A change/<sha> target names source-repository commits, not a
-    // plan-repo document — `rdm_core::link::parse` already refuses to
+    // plan-repo document — `rdm_kernel::link::parse` already refuses to
     // build a linkable `Link::Doc` for one (`NotLinkable`), and the
     // sibling `link check`/`link list` commands reject it the same
     // actionable way. `backlinks` refuses it at the reference.
@@ -1937,7 +1937,7 @@ fn write_change_review(store: &mut MemoryStore, id: &str, implements: Option<Ite
             comments: Vec::new(),
         },
         body: "Summary.".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_reviews::io::write_review(store, "demo", id, &doc).unwrap();
 }
@@ -2310,7 +2310,7 @@ fn write_review_with(
             comments,
         },
         body: "Summary.".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_reviews::io::write_review(store, "demo", id, &doc).unwrap();
 }
@@ -3340,7 +3340,7 @@ fn load_document_body_resolves_numeric_phase_stem() {
 fn a_legacy_phase_reference_folds_to_the_bare_stem() {
     use rdm_core::model::{ReviewTarget, parse_review_target_ref};
     use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_bare_phase, seed_roadmap};
-    let mut store = rdm_core::store::MemoryStore::new();
+    let mut store = rdm_kernel::store::MemoryStore::new();
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();
     seed_roadmap(

@@ -1,37 +1,37 @@
 //! Resolution of parsed [`Link`]s and backlink discovery.
 //!
-//! [`rdm_core::link::extract_links`] finds `rdm:` links inside a markdown body;
+//! [`rdm_kernel::link::extract_links`] finds `rdm:` links inside a markdown body;
 //! this module turns each parsed [`Link`] into something a consumer can act
 //! on ([`Resolved`]), and inverts the relationship — given a plan item,
 //! finds every document that references it ([`backlinks`]), and given a
 //! code location, every document and review comment annotating it
 //! ([`code_annotations`]). Both inversions are answered from the
-//! [edge table](rdm_core::edge::EdgeTable) ([`project_edges`] is the whole
+//! [edge table](rdm_kernel::edge::EdgeTable) ([`project_edges`] is the whole
 //! table); `rdm link check` ([`check_project`]) still walks bodies, since
 //! it reports the links that do not parse.
 //!
 //! Every operation runs over the [`KindRegistry`] it is given and names no
 //! kind: a kind's own pieces arrive through its registration — its parts,
 //! its reference keys, its commit role, its reference fields' backlink
-//! roles, its [hooks](rdm_core::kind::KindHooks) (structural commit
-//! references, its not-found error) (see [`rdm_core::kind`]) — and its code
+//! roles, its [hooks](rdm_kernel::kind::KindHooks) (structural commit
+//! references, its not-found error) (see [`rdm_kernel::kind`]) — and its code
 //! anchors as data ([`rdm_core::kind_links::PartAnnotation`]).
 
 use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::error::{Error, Result};
-use rdm_core::edge::{Edge, EdgeFilter, EdgeTable, LINKS_TO, Locator};
 use rdm_core::error::Error as CoreError;
-use rdm_core::kernel::Doc;
-use rdm_core::kind::{Backlink, DocRef, FieldCommit, Found, Kind, KindRegistry, SRC};
 use rdm_core::kind_links::{AnnotationQuery, PartAnnotation, TargetLevel};
-use rdm_core::link::{Link, LinkParseError};
 use rdm_core::model::{Project, revs_match};
-use rdm_core::source::{
+use rdm_kernel::Doc;
+use rdm_kernel::edge::{Edge, EdgeFilter, EdgeTable, LINKS_TO, Locator};
+use rdm_kernel::kind::{Backlink, DocRef, FieldCommit, Found, Kind, KindRegistry, SRC};
+use rdm_kernel::link::{Link, LinkParseError};
+use rdm_kernel::source::{
     Presence, SourceObjectKind, SourceObjectLookup, SourceRepo, commit_presence, path_presence,
 };
-use rdm_core::store::Store;
+use rdm_kernel::store::Store;
 use serde::Serialize;
 
 /// The outcome of resolving a [`Link`] against a project's store — what a
@@ -158,17 +158,17 @@ impl BacklinkTarget {
 ///
 /// It is spelled from the kind registry it was built over
 /// ([`ReferringDoc::new`]): in JSON as `kind`, then each of the kind's ID
-/// variables under its [reference key](rdm_core::kind::Roles::ref_keys) (a
+/// variables under its [reference key](rdm_kernel::kind::Roles::ref_keys) (a
 /// task's `slug`, a phase's `roadmap` and `stem`, a review's `id`), then,
 /// for a kind with parts, the part's number under the
-/// [part name](rdm_core::kind::Parts::name) (`comment`), `null` for the
+/// [part name](rdm_kernel::kind::Parts::name) (`comment`), `null` for the
 /// document itself. Referring documents order by their kind's registration
 /// order, then their ID values in template order, then their part.
 ///
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts, Roles};
+/// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts, Roles};
 /// use rdm_ext_links::ops::ReferringDoc;
 ///
 /// let mut kinds = KindRegistry::new();
@@ -587,7 +587,7 @@ fn resolve_aliases(
 /// An aliased ID value (a phase's bare number) is resolved first (see
 /// [`resolve_item_link`]); the path is then that of the kind's
 /// first-declared layout in `kinds` (see
-/// [`rdm_core::kind::KindRegistry::doc_path`]).
+/// [`rdm_kernel::kind::KindRegistry::doc_path`]).
 ///
 /// This does not check whether the resulting path exists — see
 /// [`resolve_item_link`] for that. An alias that matches no document is
@@ -606,7 +606,7 @@ pub fn item_ref_path(
     store: &impl Store,
     project: &str,
     target: &DocRef,
-) -> Result<rdm_core::store::RelPath> {
+) -> Result<rdm_kernel::store::RelPath> {
     if kinds.kind(target.kind()).is_none() {
         return Err(Error::UnregisteredKind(target.label()));
     }
@@ -815,7 +815,7 @@ pub fn resolve_link(
 }
 
 /// Whether the stored document `doc` has a part numbered `part`, read as
-/// its kind declares its [parts](rdm_core::kind::Parts). `false` for a kind
+/// its kind declares its [parts](rdm_kernel::kind::Parts). `false` for a kind
 /// with none.
 ///
 /// # Errors
@@ -833,7 +833,7 @@ fn part_exists(
     };
     let (doc, _) = resolve_aliases(kinds, store, project, doc)?;
     let (_, read) = read_document(kinds, store, project, &doc)?;
-    Ok(rdm_core::kernel::edge::has_part(parts, &read, part)?)
+    Ok(rdm_kernel::edge::has_part(parts, &read, part)?)
 }
 
 /// Scans every document of every kind `kinds` registers in `project` (and
@@ -844,12 +844,12 @@ fn part_exists(
 ///
 /// - [`BacklinkTarget::Item`]: `rdm:` item links in every body and part,
 ///   plus the entries of every reference field whose kind declares it
-///   [listed in backlinks](rdm_core::kind::Backlink) (a plan's or a change
+///   [listed in backlinks](rdm_kernel::kind::Backlink) (a plan's or a change
 ///   review's `implements`), plus one transitive hop through a waypoint
 ///   field's referrer (a plan) — see [`item_backlinks`].
 /// - [`BacklinkTarget::Commit`]: `rdm:src@<sha>` commit links in every body
 ///   ([`BacklinkRef::Body`]), plus each structural source-commit reference
-///   a kind's [`commit_refs`](rdm_core::kind::KindHooks::commit_refs) hook reports — a
+///   a kind's [`commit_refs`](rdm_kernel::kind::KindHooks::commit_refs) hook reports — a
 ///   `change/<sha>` review's `head` and `base` and a review comment's
 ///   source-repository `applied_commit` ([`BacklinkRef::Field`]). Revisions
 ///   match case-insensitively when the shorter is a prefix of the longer;
@@ -915,7 +915,7 @@ pub fn backlinks(
 }
 
 /// Every edge of project `project`'s documents, over `kinds`: the whole
-/// [`EdgeTable`] for an [`EdgeFilter`](rdm_core::edge::EdgeFilter) to read.
+/// [`EdgeTable`] for an [`EdgeFilter`](rdm_kernel::edge::EdgeFilter) to read.
 ///
 /// # Errors
 ///
@@ -974,7 +974,7 @@ fn documents_of(
     for doc in found {
         let text = store.read(&doc.path)?;
         if let Some(check) = kind.view_check() {
-            check(&doc.path, &text).map_err(rdm_core::kernel::Error::ViewRefused)?;
+            check(&doc.path, &text).map_err(rdm_kernel::Error::ViewRefused)?;
         }
         out.push((doc, text));
     }
@@ -983,7 +983,7 @@ fn documents_of(
 
 /// Every structural source-commit reference in `project`, each with the
 /// document (or part) carrying it: each kind's
-/// [`commit_refs`](rdm_core::kind::KindHooks::commit_refs) hook over its
+/// [`commit_refs`](rdm_kernel::kind::KindHooks::commit_refs) hook over its
 /// documents, kinds in registration order, documents in ID order.
 ///
 /// # Errors
@@ -1000,7 +1000,7 @@ fn field_commits(
             continue;
         };
         for (found, text) in documents_of(kinds, store, kind, &[("project", project)])? {
-            for commit in hook(&found.path, &text).map_err(rdm_core::kernel::Error::ViewRefused)? {
+            for commit in hook(&found.path, &text).map_err(rdm_kernel::Error::ViewRefused)? {
                 if let Some(document) = ReferringDoc::new(kinds, &found.at.doc_ref(), commit.part) {
                     out.push((document, commit));
                 }
@@ -1014,7 +1014,7 @@ fn field_commits(
 /// revision exactly as it was written (a body link) or stored (a field),
 /// which [`code_annotations`] carries into its link.
 ///
-/// Body links come from the [edge table](rdm_core::edge): `src` edges under
+/// Body links come from the [edge table](rdm_kernel::edge): `src` edges under
 /// [`LINKS_TO`] — a document's body or a part's — whose commit
 /// [`revs_match`]es `rev`. An undeclared frontmatter `rdm:src@…` value is
 /// an edge too, but not a backlink.
@@ -1250,7 +1250,7 @@ fn commit_annotations(
 
 /// Each part annotation as a [`BacklinkRef::Anchor`] code annotation on
 /// its document's part, in the order given. A part of a kind with no
-/// [`Parts`](rdm_core::kind::Parts) declaration has no label, and is skipped.
+/// [`Parts`](rdm_kernel::kind::Parts) declaration has no label, and is skipped.
 fn part_annotations(kinds: &KindRegistry, parts: Vec<PartAnnotation>) -> Vec<CodeAnnotation> {
     parts
         .into_iter()
@@ -1329,7 +1329,7 @@ fn path_annotations(
                 None => {
                     let resolved = match source.rev_parse(effective) {
                         Ok(resolved) => resolved,
-                        Err(rdm_core::kernel::Error::InvalidRevisionInput(_)) => None,
+                        Err(rdm_kernel::Error::InvalidRevisionInput(_)) => None,
                         Err(e) => return Err(e.into()),
                     };
                     resolved_revs.insert(effective.clone(), resolved.clone());
@@ -1462,7 +1462,7 @@ pub fn parse_backlink_target(
             reference: reference.to_string(),
             reason,
         };
-        return match rdm_core::kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
+        return match rdm_kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
             Ok(Link::Commit { rev }) => Ok(BacklinkTarget::Commit { rev }),
             Ok(Link::Code { path, rev, lines }) => {
                 if rev.as_deref() == Some("") {
@@ -1482,7 +1482,7 @@ pub fn parse_backlink_target(
     // A document of a kind that is not a plan item can only be named by the
     // link grammar. Plan items, and everything the grammar refuses, stay
     // with the caller's parser, which accepts and words more.
-    match rdm_core::kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
+    match rdm_kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
         Ok(Link::Doc(doc)) if rdm_core::item_ref::ItemRef::from_doc_ref(&doc).is_none() => {
             Ok(BacklinkTarget::Item(doc))
         }
@@ -1500,7 +1500,7 @@ pub fn parse_backlink_target(
 }
 
 /// [`backlinks`] for a [`BacklinkTarget::Item`], read from the
-/// [edge table](rdm_core::edge). Unsorted — [`backlinks`] sorts.
+/// [edge table](rdm_kernel::edge). Unsorted — [`backlinks`] sorts.
 ///
 /// Every edge whose target document [resolves](resolve_aliases) to
 /// `target`, a link to one of its parts included, is one entry when it is a
@@ -1615,7 +1615,7 @@ fn item_backlinks(
 fn listed_field(
     kinds: &KindRegistry,
     edge: &Edge,
-) -> Option<&'static rdm_core::kind::ReferenceField> {
+) -> Option<&'static rdm_kernel::kind::ReferenceField> {
     let Locator::Field { path, part: None } = &edge.locator else {
         return None;
     };
@@ -1626,7 +1626,7 @@ fn listed_field(
 
 /// The source commit stamped on `doc` — the revision a code link in its
 /// body without an `@rev` resolves at — read through its kind's
-/// [`commit`](rdm_core::kind::Roles::commit) role; `None` for a kind with no
+/// [`commit`](rdm_kernel::kind::Roles::commit) role; `None` for a kind with no
 /// such role, or a document whose field is absent.
 ///
 /// # Errors
@@ -1650,14 +1650,14 @@ fn stamped_commit(
     Ok(commit_of(kind, &read))
 }
 
-/// The value of `kind`'s [`commit`](rdm_core::kind::Roles::commit) field in
+/// The value of `kind`'s [`commit`](rdm_kernel::kind::Roles::commit) field in
 /// `doc`, when the kind has the role and the document the field.
 fn commit_of(kind: &Kind, doc: &Doc) -> Option<String> {
     let field = kind.roles().commit?;
     let entry = doc.entry(field)?;
-    rdm_core::kernel::frontmatter::from_frontmatter::<
-        std::collections::BTreeMap<String, Option<String>>,
-    >(entry)
+    rdm_kernel::frontmatter::from_frontmatter::<std::collections::BTreeMap<String, Option<String>>>(
+        entry,
+    )
     .ok()?
     .remove(field)
     .flatten()
@@ -1678,7 +1678,7 @@ fn read_document(
     store: &impl Store,
     project: &str,
     doc: &DocRef,
-) -> Result<(rdm_core::store::RelPath, Doc)> {
+) -> Result<(rdm_kernel::store::RelPath, Doc)> {
     let kind = kinds
         .kind(doc.kind())
         .ok_or_else(|| Error::UnregisteredKind(doc.label()))?;
@@ -1694,12 +1694,12 @@ fn read_document(
 }
 
 /// `text`, stored at `path`, checked with `kind`'s view check and parsed.
-fn parse_checked(kind: &Kind, path: &rdm_core::store::RelPath, text: &str) -> Result<Doc> {
+fn parse_checked(kind: &Kind, path: &rdm_kernel::store::RelPath, text: &str) -> Result<Doc> {
     if let Some(check) = kind.view_check() {
-        check(path, text).map_err(rdm_core::kernel::Error::ViewRefused)?;
+        check(path, text).map_err(rdm_kernel::Error::ViewRefused)?;
     }
     Doc::parse(text).map_err(|err| match err {
-        rdm_core::kernel::Error::FrontmatterParse(problem) => {
+        rdm_kernel::Error::FrontmatterParse(problem) => {
             CoreError::FrontmatterParse(problem.in_document(path.as_str())).into()
         }
         other => other.into(),
@@ -1723,7 +1723,7 @@ fn parse_checked(kind: &Kind, path: &rdm_core::store::RelPath, text: &str) -> Re
 /// Its only caller is [`check_project`], which resolves every link it finds
 /// and reports the ones that do not parse — diagnostics, which are not
 /// edges — in walk order. Backlinks are read from the
-/// [edge table](rdm_core::edge) instead.
+/// [edge table](rdm_kernel::edge) instead.
 ///
 /// # Errors
 ///
@@ -1782,7 +1782,7 @@ where
             f(document, doc.body(), commit.as_deref())?;
         }
         if let Some(parts) = kind.parts() {
-            for (number, body) in rdm_core::edge::part_bodies(parts, &doc)? {
+            for (number, body) in rdm_kernel::edge::part_bodies(parts, &doc)? {
                 if let Some(document) = ReferringDoc::new(kinds, &doc_ref, Some(number)) {
                     f(document, &body, commit.as_deref())?;
                 }
@@ -1863,7 +1863,7 @@ pub struct CodeLinkFinding {
 /// document — the commit counterpart of [`CodeLinkFinding`], carried forward
 /// so [`verify_source_links`] can verify the commit exists. Covers both
 /// links written in a body and a change review's structural commit
-/// references (see [`rdm_core::kind::KindHooks::commit_refs`]).
+/// references (see [`rdm_kernel::kind::KindHooks::commit_refs`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitLinkFinding {
     /// The document the link was found in.
@@ -1888,7 +1888,7 @@ pub struct CheckDiagnostic {
     /// The document the malformed link was found in.
     pub document: ReferringDoc,
     /// The parse diagnostic itself.
-    pub diagnostic: rdm_core::link::LinkDiagnostic,
+    pub diagnostic: rdm_kernel::link::LinkDiagnostic,
 }
 
 /// A code link whose path does not exist at its pinned revision, found by
@@ -1909,7 +1909,7 @@ pub struct MissingAtRevFinding {
 
 /// The result of checking a project (or one document) for broken `rdm:`
 /// links — the aggregation [`check_project`]/[`check_document`] build by
-/// resolving every link [`rdm_core::link::extract_links`] finds.
+/// resolving every link [`rdm_kernel::link::extract_links`] finds.
 ///
 /// `missing_at_rev`, `unresolved_commits`, and `path_verification_skipped`
 /// are never populated by
@@ -2064,11 +2064,11 @@ pub fn item_path_for(
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_ext_links::ops::{
 ///     CodeLinkFinding, LinkCheckReport, ReferringDoc, verify_source_links,
 /// };
-/// use rdm_core::source::MemorySourceRepo;
+/// use rdm_kernel::source::MemorySourceRepo;
 ///
 /// let mut kinds = KindRegistry::new();
 /// kinds.register(KindSpec {
@@ -2139,7 +2139,7 @@ fn check_body(
     containing_commit: Option<&str>,
     report: &mut LinkCheckReport,
 ) -> Result<()> {
-    let (links, diagnostics) = rdm_core::kernel::link::extract_links_in(kinds, body);
+    let (links, diagnostics) = rdm_kernel::link::extract_links_in(kinds, body);
 
     for diagnostic in diagnostics {
         report.diagnostics.push(CheckDiagnostic {
@@ -2241,7 +2241,7 @@ pub fn document_links(
     target: &DocRef,
 ) -> Result<(ReferringDoc, Vec<Edge>, Option<String>)> {
     let (document, body, containing_commit) = load_document_body(kinds, store, project, target)?;
-    let edges = rdm_core::edge::body_edges(kinds, document.doc(), &body);
+    let edges = rdm_kernel::edge::body_edges(kinds, document.doc(), &body);
     Ok((document, edges, containing_commit))
 }
 
@@ -2252,7 +2252,7 @@ pub fn document_links(
 /// [`walk_project_bodies`]'s order.
 ///
 /// Each structural source-commit reference a kind's
-/// [`commit_refs`](rdm_core::kind::KindHooks::commit_refs) hook reports (a
+/// [`commit_refs`](rdm_kernel::kind::KindHooks::commit_refs) hook reports (a
 /// `change/<sha>` review's `head` and `base`, and a review comment's
 /// source-repository `applied_commit`) is checked too, after the walk:
 /// each is resolved as an `rdm:src@<sha>` link with no `containing_commit`

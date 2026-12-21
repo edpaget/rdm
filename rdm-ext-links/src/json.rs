@@ -270,7 +270,7 @@ pub fn code_annotation_to_json(annotation: &crate::ops::CodeAnnotation) -> CodeA
         via,
     } = backlink_ref_json_parts(&annotation.reference);
     let (path, rev, lines) = match &annotation.link {
-        rdm_core::link::Link::Code { path, rev, lines } => (
+        rdm_kernel::link::Link::Code { path, rev, lines } => (
             Some(path.clone()),
             rev.clone(),
             lines.map(|(start, end)| LineRangeJson {
@@ -278,8 +278,8 @@ pub fn code_annotation_to_json(annotation: &crate::ops::CodeAnnotation) -> CodeA
                 end: end.unwrap_or(start),
             }),
         ),
-        rdm_core::link::Link::Commit { rev } => (None, Some(rev.clone()), None),
-        rdm_core::link::Link::Doc(_) | rdm_core::link::Link::Part { .. } => (None, None, None),
+        rdm_kernel::link::Link::Commit { rev } => (None, Some(rev.clone()), None),
+        rdm_kernel::link::Link::Doc(_) | rdm_kernel::link::Link::Part { .. } => (None, None, None),
     };
     let (reason, reason_note) = target_reason_json(annotation.reason.as_ref());
     CodeAnnotationJson {
@@ -589,9 +589,9 @@ mod tests {
     /// A registry of made-up kinds: `ticket`, referred to by `slug`, and
     /// `note`, whose `comments` are parts. Nothing here names a kind rdm
     /// itself stores.
-    fn fixture_kinds() -> &'static rdm_core::kind::KindRegistry {
-        use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Parts, Roles};
+    fn fixture_kinds() -> &'static rdm_kernel::kind::KindRegistry {
         use rdm_core::vocabulary::ACTIVE;
+        use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Parts, Roles};
 
         static KINDS: std::sync::LazyLock<KindRegistry> = std::sync::LazyLock::new(|| {
             let mut kinds = rdm_core::vocabulary::base_registry().clone();
@@ -650,7 +650,7 @@ mod tests {
     fn referring(kind: &str, id: impl Into<String>, part: Option<u32>) -> ReferringDoc {
         ReferringDoc::new(
             fixture_kinds(),
-            &rdm_core::kind::DocRef::new(kind, id),
+            &rdm_kernel::kind::DocRef::new(kind, id),
             part,
         )
         .unwrap()
@@ -659,7 +659,7 @@ mod tests {
     #[test]
     fn link_check_report_to_json_maps_diagnostics_distinctly_from_dangling() {
         use crate::ops::{CheckDiagnostic, LinkCheckReport};
-        use rdm_core::link::LinkParseError;
+        use rdm_kernel::link::LinkParseError;
 
         let report = LinkCheckReport {
             links_checked: 0,
@@ -667,7 +667,7 @@ mod tests {
             code_links: Vec::new(),
             diagnostics: vec![CheckDiagnostic {
                 document: referring("ticket", "malformed".to_string(), None),
-                diagnostic: rdm_core::link::LinkDiagnostic {
+                diagnostic: rdm_kernel::link::LinkDiagnostic {
                     range: 5..20,
                     uri: "rdm:foo/bar".to_string(),
                     error: LinkParseError::UnknownKind {
@@ -791,7 +791,7 @@ mod tests {
         crate::ops::CodeAnnotation {
             document: referring("note", "r1".to_string(), Some(2)),
             reference: crate::ops::BacklinkRef::Anchor,
-            link: rdm_core::link::Link::Code {
+            link: rdm_kernel::link::Link::Code {
                 path: "src/lib.rs".to_string(),
                 rev: Some("a".repeat(40)),
                 lines,
@@ -865,7 +865,7 @@ mod tests {
                 "'src' is a directory, not a file".to_string(),
             )),
         );
-        ineligible.link = rdm_core::link::Link::Commit { rev: head.clone() };
+        ineligible.link = rdm_kernel::link::Link::Commit { rev: head.clone() };
         let ineligible = serde_json::to_value(code_annotation_to_json(&ineligible)).unwrap();
         assert_eq!(ineligible["level"], "commit");
         assert_eq!(ineligible["reason"], "ineligible");
@@ -882,7 +882,7 @@ mod tests {
         let body = crate::ops::CodeAnnotation {
             document: referring("ticket", "t".to_string(), None),
             reference: crate::ops::BacklinkRef::Body { byte_range: 4..30 },
-            link: rdm_core::link::Link::Code {
+            link: rdm_kernel::link::Link::Code {
                 path: "src/lib.rs".to_string(),
                 rev: None,
                 lines: Some((1, None)),

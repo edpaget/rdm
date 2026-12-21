@@ -28,7 +28,7 @@
 //! selected as it); otherwise it records why verification was skipped, as
 //! the command does.
 //!
-//! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
+//! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core` and the shared `rdm-extkit`,
 //! and on no other extension crate. The `rdm` binary compiles it in behind
 //! its default `ext-links` cargo feature.
 
@@ -379,7 +379,7 @@ const ANNOTATIONS: &str = "review.annotations";
 /// Each part's `document` label is read back with the host's kinds, so this
 /// crate never names the kind that owns the parts.
 fn part_annotations(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &mut HostStore<'_>,
     project: &str,
     query: &rdm_core::kind_links::AnnotationQuery,
@@ -400,8 +400,8 @@ fn part_annotations(
         .iter()
         .map(|part| {
             let document = part["document"].as_str().ok_or_else(malformed)?;
-            let Ok(rdm_core::link::Link::Doc(document)) =
-                rdm_core::link::parse_in(kinds, &format!("rdm:{document}"))
+            let Ok(rdm_kernel::link::Link::Doc(document)) =
+                rdm_kernel::link::parse_in(kinds, &format!("rdm:{document}"))
             else {
                 return Err(malformed());
             };
@@ -488,7 +488,7 @@ impl Extension for LinksExtension {
                 crate::ops::verify_links_in_environment(
                     &mut report,
                     &env,
-                    in_checkout.then_some(&checkout as &dyn rdm_core::source::SourceRepo),
+                    in_checkout.then_some(&checkout as &dyn rdm_kernel::source::SourceRepo),
                     source.as_ref(),
                 );
                 let on_label = target.as_ref().map(rdm_core::model::ReviewTarget::label);
@@ -527,7 +527,7 @@ impl Extension for LinksExtension {
             }
             "link.resolve" => {
                 let ResolveInput { project, uri } = KIT.input(raw)?;
-                let link = rdm_core::link::parse_in(kinds, &uri).map_err(|e| {
+                let link = rdm_kernel::link::parse_in(kinds, &uri).map_err(|e| {
                     KIT.invalid_input(format!("'{uri}' is not a valid rdm: link: {e}"))
                 })?;
                 let resolved = crate::ops::resolve_link(kinds, &store, &project, None, &link)
@@ -670,7 +670,7 @@ mod tests {
     }
 
     /// The kinds the roadmaps extension declares.
-    fn kinds() -> rdm_core::kind::KindRegistry {
+    fn kinds() -> rdm_kernel::kind::KindRegistry {
         rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
             .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
             .build()
@@ -679,8 +679,12 @@ mod tests {
 
     /// The document a finding is in: roadmap `r`.
     fn referring() -> crate::ops::ReferringDoc {
-        crate::ops::ReferringDoc::new(&kinds(), &rdm_core::kind::DocRef::new("roadmap", "r"), None)
-            .unwrap()
+        crate::ops::ReferringDoc::new(
+            &kinds(),
+            &rdm_kernel::kind::DocRef::new("roadmap", "r"),
+            None,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -726,7 +730,7 @@ mod tests {
             ..LinkCheckReport::default()
         };
         assert_eq!(check_output(&missing, None).unwrap()["broken"], true);
-        let (_, found) = rdm_core::link::extract_links_in(&kinds(), "See [bad](rdm:nope/x).");
+        let (_, found) = rdm_kernel::link::extract_links_in(&kinds(), "See [bad](rdm:nope/x).");
         let diagnostics = LinkCheckReport {
             diagnostics: found
                 .into_iter()

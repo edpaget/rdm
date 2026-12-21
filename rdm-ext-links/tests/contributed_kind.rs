@@ -4,20 +4,20 @@
 //! malformed task gets, apart from the path it names.
 
 use rdm_core::document::DeclaredKeys;
-use rdm_core::kernel::error::ViewError;
-use rdm_core::kind::{KindHooks, KindSpec, Layout, Roles};
-use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_links::LinksExtension;
 use rdm_ext_tasks::model::TaskStatus;
 use rdm_extkit::Kit;
 use rdm_host::{CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest, Ports};
+use rdm_kernel::error::ViewError;
+use rdm_kernel::kind::{KindHooks, KindSpec, Layout, Roles};
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))

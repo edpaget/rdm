@@ -4,12 +4,11 @@
 mod support;
 
 use rdm_core::error::Error;
-use rdm_core::kind::DocRef;
 use rdm_core::ops::history::*;
+use rdm_kernel::kind::DocRef;
 use support::kinds;
 
 use rdm_core::model::{Difficulty, Priority};
-use rdm_core::store::{MemoryStore, Store, VersionedStore};
 use rdm_core::vocabulary::{ARCHIVE, PHASE, ROADMAP, TASK};
 use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
 use rdm_ext_tasks::model::{Task, TaskStatus};
@@ -17,6 +16,7 @@ use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap,
 };
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
+use rdm_kernel::store::{MemoryStore, Store, VersionedStore};
 
 fn setup() -> MemoryStore {
     let mut store = MemoryStore::new();
@@ -163,7 +163,7 @@ fn archived_phase_history_joins_live_and_archive_paths() {
         DocRef::new(PHASE, "auth/phase-1-core"),
         DocRef::new(ROADMAP, "auth"),
     ] {
-        rdm_core::kernel::relocate::relocate(kinds(), &mut store, "acme", &doc, ARCHIVE).unwrap();
+        rdm_kernel::relocate::relocate(kinds(), &mut store, "acme", &doc, ARCHIVE).unwrap();
     }
     store.commit().unwrap();
 

@@ -2334,6 +2334,7 @@ dependencies = [
  "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-host",
+ "rdm-kernel",
  "semver",
  "serde",
  "serde_json",

@@ -1,18 +1,19 @@
 //! Link checking, backlinks and resolution over a registry holding only
 //! made-up kinds: nothing here names a kind rdm itself stores.
 
-use rdm_core::error::{Error, FrontmatterError};
-use rdm_core::kernel::ViewError;
-use rdm_core::kind::{
-    Alias, AliasForm, Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout,
-    Parts, ReferenceField, Roles,
-};
-use rdm_core::link::Link;
-use rdm_core::store::{MemoryStore, RelPath, Store};
+use rdm_core::error::Error;
 use rdm_ext_links::ops::{
     BacklinkRef, BacklinkTarget, ReferringDoc, Resolved, backlinks, check_document, check_project,
     resolve_link,
 };
+use rdm_kernel::FrontmatterError;
+use rdm_kernel::ViewError;
+use rdm_kernel::kind::{
+    Alias, AliasForm, Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout,
+    Parts, ReferenceField, Roles,
+};
+use rdm_kernel::link::Link;
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
 
 const NO_ROLES: Roles = Roles {
     title: None,

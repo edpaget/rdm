@@ -2,13 +2,13 @@
 //! `rdm:` links.
 //!
 //! The reference fields are the top-level frontmatter keys each registered
-//! kind declares (see [`rdm_core::kind::ReferenceField`]): for rdm's own
+//! kind declares (see [`rdm_kernel::kind::ReferenceField`]): for rdm's own
 //! kinds, a roadmap's `phases` and `dependencies` (active and archived
 //! roadmaps), a plan's `implements` and `supersedes`, and a review's
 //! `implements`.
 //!
 //! The migration is surgical: each document is respelled by
-//! [`rdm_core::kernel::migrate::respell`], which changes the bare entries where
+//! [`rdm_kernel::migrate::respell`], which changes the bare entries where
 //! they are written and nothing else, leaves an entry no link spells and an
 //! entry already written as an `rdm:` link alone — which is also why a
 //! second run finds nothing to do — and reports a bare entry whose value is
@@ -18,10 +18,10 @@
 use semver::Version;
 
 use rdm_core::error::Result;
-use rdm_core::kind::KindRegistry;
-use rdm_core::store::{RelPath, Store};
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::store::{RelPath, Store};
 
-pub use rdm_core::kernel::migrate::SkipReason;
+pub use rdm_kernel::migrate::SkipReason;
 
 /// One document a link migration respells.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +75,7 @@ pub struct LinkMigration {
     pub skipped: Vec<SkippedReference>,
     /// The `min_rdm_version` `rdm.toml` is raised to, when it is raised: an
     /// entry of a field declaring
-    /// [`link_floor`](rdm_core::kind::ReferenceField::link_floor) (a roadmap's)
+    /// [`link_floor`](rdm_kernel::kind::ReferenceField::link_floor) (a roadmap's)
     /// is respelled and the declared value is lower than the first release
     /// that reads link-spelled roadmaps.
     pub min_rdm_version: Option<Version>,
@@ -129,10 +129,9 @@ pub fn plan_link_migration(kinds: &KindRegistry, store: &impl Store) -> Result<L
             let path = document.path;
             let content = store.read(&path)?;
             if let Some(check) = kind.view_check() {
-                check(&path, &content).map_err(rdm_core::kernel::Error::ViewRefused)?;
+                check(&path, &content).map_err(rdm_kernel::Error::ViewRefused)?;
             }
-            let respelling =
-                rdm_core::kernel::migrate::respell(kinds, &document.at, &path, &content)?;
+            let respelling = rdm_kernel::migrate::respell(kinds, &document.at, &path, &content)?;
             let id = document.at.id().to_string();
             skipped.extend(
                 respelling

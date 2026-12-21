@@ -5,8 +5,8 @@ mod support;
 
 use std::ops::Range;
 
-use rdm_core::kind::{DocRef, KindRegistry};
-use rdm_core::link::*;
+use rdm_kernel::kind::{DocRef, KindRegistry};
+use rdm_kernel::link::*;
 use support::kinds;
 
 fn parse(uri: &str) -> Result<Link, LinkParseError> {

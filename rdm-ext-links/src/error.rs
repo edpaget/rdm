@@ -43,7 +43,7 @@ pub enum Error {
         /// The revision as given (or `HEAD`, for an unborn one).
         rev: String,
         /// Where the repository was read from, when the implementation can
-        /// name it (see [`rdm_core::source::SourceRepo::location`]).
+        /// name it (see [`rdm_kernel::source::SourceRepo::location`]).
         location: Option<String>,
     },
     /// A source-side lookup named a path that does not exist at the
@@ -66,7 +66,7 @@ pub enum Error {
         /// The revision it was checked at.
         rev: String,
         /// The object kind it actually named.
-        found: rdm_core::source::SourceObjectKind,
+        found: rdm_kernel::source::SourceObjectKind,
     },
 }
 
@@ -101,9 +101,9 @@ impl fmt::Display for Error {
             }
             Error::SourcePathNotAFile { path, rev, found } => {
                 let noun = match found {
-                    rdm_core::source::SourceObjectKind::Tree => "a directory",
-                    rdm_core::source::SourceObjectKind::Gitlink => "a submodule",
-                    rdm_core::source::SourceObjectKind::Blob => "not a file",
+                    rdm_kernel::source::SourceObjectKind::Tree => "a directory",
+                    rdm_kernel::source::SourceObjectKind::Gitlink => "a submodule",
+                    rdm_kernel::source::SourceObjectKind::Blob => "not a file",
                 };
                 write!(f, "'{path}' is {noun} at {rev} — name a file")
             }
@@ -128,8 +128,8 @@ impl From<rdm_core::error::Error> for Error {
     }
 }
 
-impl From<rdm_core::kernel::Error> for Error {
-    fn from(err: rdm_core::kernel::Error) -> Self {
+impl From<rdm_kernel::Error> for Error {
+    fn from(err: rdm_kernel::Error) -> Self {
         Error::Core(err.into())
     }
 }
@@ -269,7 +269,7 @@ mod tests {
                 Error::SourcePathNotAFile {
                     path: "src".to_string(),
                     rev: "main".to_string(),
-                    found: rdm_core::source::SourceObjectKind::Tree,
+                    found: rdm_kernel::source::SourceObjectKind::Tree,
                 },
                 "links.source-path-not-a-file",
                 ErrorClass::InvalidInput,
@@ -279,7 +279,7 @@ mod tests {
                 Error::SourcePathNotAFile {
                     path: "vendor/lib".to_string(),
                     rev: "main".to_string(),
-                    found: rdm_core::source::SourceObjectKind::Gitlink,
+                    found: rdm_kernel::source::SourceObjectKind::Gitlink,
                 },
                 "links.source-path-not-a-file",
                 ErrorClass::InvalidInput,
@@ -332,7 +332,7 @@ mod tests {
                 Error::SourcePathNotAFile {
                     path: "src".to_string(),
                     rev: "a".repeat(40),
-                    found: rdm_core::source::SourceObjectKind::Tree,
+                    found: rdm_kernel::source::SourceObjectKind::Tree,
                 }
                 .to_string(),
             ),

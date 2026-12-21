@@ -7,17 +7,18 @@
 use std::sync::LazyLock;
 
 use chrono::{TimeZone, Utc};
-use rdm_core::document::{Document, UnknownKeys};
+use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::kind::{DocRef, KindRegistry};
 use rdm_core::model::ReviewTarget;
-use rdm_core::store::MemoryStore;
 use rdm_core::vocabulary::{ARCHIVE, PHASE, ROADMAP};
 use rdm_ext_reviews::model::Verdict;
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, SeedTask, edit_phase, seed_phase, seed_roadmap, seed_task,
 };
 use rdm_host::ExtensionHost;
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::kind::{DocRef, KindRegistry};
+use rdm_kernel::store::MemoryStore;
 
 /// The registry of the kinds the tasks, roadmaps, plans and reviews
 /// extensions declare, over the host builder's base: the registry `rdm`
@@ -183,7 +184,7 @@ pub fn store_with_every_kind() -> (MemoryStore, Ids) {
         DocRef::new(PHASE, "old/phase-1-first"),
         DocRef::new(ROADMAP, "old"),
     ] {
-        rdm_core::kernel::relocate::relocate(kinds(), &mut store, "p", &doc, ARCHIVE).unwrap();
+        rdm_kernel::relocate::relocate(kinds(), &mut store, "p", &doc, ARCHIVE).unwrap();
     }
     (store, Ids { review: review_id })
 }

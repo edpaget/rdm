@@ -7,10 +7,10 @@
 
 use crate::json::ResolvedLinkJson;
 use crate::ops::{Resolved, resolve_item_link};
-use rdm_core::kind::KindRegistry;
-use rdm_core::link::Link;
-use rdm_core::store::Store;
 use rdm_core::vocabulary::REVIEW;
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::link::Link;
+use rdm_kernel::store::Store;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -53,7 +53,7 @@ pub struct ReviewLinkCommentJson {
 ///
 /// ```
 /// use rdm_core::vocabulary::base_registry;
-/// use rdm_core::store::{MemoryStore, RelPath, Store};
+/// use rdm_kernel::store::{MemoryStore, RelPath, Store};
 /// use rdm_ext_links::review_link::named_review;
 ///
 /// // The reviews extension declares the review kind, and the roadmaps
@@ -67,7 +67,7 @@ pub struct ReviewLinkCommentJson {
 /// let path = RelPath::new("projects/demo/reviews/r1.md").unwrap();
 /// store.write(&path, "---\nid: r1\n---\n".to_string()).unwrap();
 /// let named = |uri: &str| {
-///     let link = rdm_core::link::parse_in(&kinds, uri).unwrap();
+///     let link = rdm_kernel::link::parse_in(&kinds, uri).unwrap();
 ///     named_review(&kinds, &store, "demo", &link).unwrap()
 /// };
 /// assert_eq!(named("rdm:review/r1"), Some(("r1".to_string(), None)));
@@ -127,8 +127,8 @@ pub fn describe(
 mod tests {
     use super::*;
     use crate::json::resolved_to_json;
-    use rdm_core::kind::DocRef;
     use rdm_host::NoSpell;
+    use rdm_kernel::kind::DocRef;
     use serde_json::json;
 
     /// `link` as `rdm link resolve` prints it: its view, as text.

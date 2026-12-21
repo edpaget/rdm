@@ -4,16 +4,16 @@
 
 mod support;
 
-use rdm_core::store::{RelPath, Store};
 use rdm_ext_links::migrate::*;
+use rdm_kernel::store::{RelPath, Store};
 use support::kinds;
 
 use rdm_core::document::Document;
 use rdm_core::error::Error;
-use rdm_core::store::{MemoryStore, VersionedStore};
 use rdm_ext_plans::model::Plan;
 use rdm_ext_reviews::model::Review;
 use rdm_ext_roadmaps::model::Roadmap;
+use rdm_kernel::store::{MemoryStore, VersionedStore};
 
 const ROADMAP: &str = "projects/p/roadmaps/alpha/roadmap.md";
 const ARCHIVED: &str = "projects/p/archive/roadmaps/old/roadmap.md";
@@ -688,9 +688,9 @@ fn every_respelled_entry_reads_back_as_the_link_of_its_value() {
             assert_eq!(after.frontmatter, before.frontmatter, "{written:?}");
             assert_eq!(migration.skipped, Vec::new(), "{original:?}");
 
-            let edges = rdm_core::edge::document_edges(
+            let edges = rdm_kernel::edge::document_edges(
                 kinds(),
-                &rdm_core::kind::DocRef::new("roadmap", "alpha"),
+                &rdm_kernel::kind::DocRef::new("roadmap", "alpha"),
                 &written,
             )
             .unwrap();

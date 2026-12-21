@@ -9,8 +9,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use rdm_core::source::MemorySourceRepo;
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_links::LinksExtension;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{object, object_with, string};
@@ -18,12 +16,14 @@ use rdm_host::{
     CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host, Manifest,
     OperationSpec, Ports, RepoPorts, Workspace,
 };
+use rdm_kernel::source::MemorySourceRepo;
+use rdm_kernel::store::{MemoryStore, Store};
 use serde_json::{Value, json};
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
@@ -139,7 +139,7 @@ fn seed() -> MemoryStore {
                     gate_override: None,
                 },
                 body: "See [lib](rdm:src/src/lib.rs).".to_string(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             },
         )
         .unwrap();
@@ -189,12 +189,12 @@ fn try_backlinks(stub: Option<AnnotationsStub>) -> Result<Value, rdm_host::Error
     .map(|outcome| outcome.output)
 }
 
-/// A [`rdm_core::source::ChangeSource`] over a [`MemorySourceRepo`] with no
+/// A [`rdm_kernel::source::ChangeSource`] over a [`MemorySourceRepo`] with no
 /// merge bases and no branch: all `link.backlinks` reads is the repository.
 struct ChangeSourceOver(MemorySourceRepo);
 
-impl rdm_core::source::SourceRepo for ChangeSourceOver {
-    fn rev_parse(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+impl rdm_kernel::source::SourceRepo for ChangeSourceOver {
+    fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
         self.0.rev_parse(rev)
     }
 
@@ -202,7 +202,7 @@ impl rdm_core::source::SourceRepo for ChangeSourceOver {
         &self,
         rev: &str,
         path: &str,
-    ) -> rdm_core::kernel::Result<rdm_core::source::SourceEntry> {
+    ) -> rdm_kernel::Result<rdm_kernel::source::SourceEntry> {
         self.0.read_at(rev, path)
     }
 
@@ -211,17 +211,17 @@ impl rdm_core::source::SourceRepo for ChangeSourceOver {
         base: &str,
         head: &str,
         path: &str,
-    ) -> rdm_core::kernel::Result<Option<String>> {
+    ) -> rdm_kernel::Result<Option<String>> {
         self.0.unified_diff(base, head, path)
     }
 }
 
-impl rdm_core::source::ChangeSource for ChangeSourceOver {
-    fn merge_base(&self, _a: &str, _b: &str) -> rdm_core::kernel::Result<Option<String>> {
+impl rdm_kernel::source::ChangeSource for ChangeSourceOver {
+    fn merge_base(&self, _a: &str, _b: &str) -> rdm_kernel::Result<Option<String>> {
         Ok(None)
     }
 
-    fn current_branch(&self) -> rdm_core::kernel::Result<Option<String>> {
+    fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
         Ok(None)
     }
 }
