@@ -596,7 +596,9 @@ independently revertible. The operator has committed to the whole sequence
    which depends on no other rdm crate. `rdm-core` re-exports each module at
    its old `rdm_core::` path (`link` and `frontmatter` as thin shims that add
    the builtin-registry `parse`/`extract_links` and the tests over rdm's own
-   types), so no adapter changed. Kernel errors are a closed enum that
+   types), so no adapter changed; those re-exports were later retired, and
+   every crate that names a kernel item now imports it from `rdm_kernel`.
+   Kernel errors are a closed enum that
    `rdm_core::Error` converts 1:1; a view check returns a `ViewError`
    carrying its own error, which converts back into the `rdm_core::Error`
    it raised. The fs and git store backends and `rdm-git` implement the
@@ -698,8 +700,8 @@ independently revertible. The operator has committed to the whole sequence
    `rdm-ext-runs` declares the first such kind: its registry entry
    (`kind::RUN_KIND`) and its typed view (`model::{Run, RunUnit, RunRound,
    RunDriver, RunStatus, RunTarget}`) live there, and a build without
-   `ext-runs` has no `run` kind at all. Core keeps the run's `rdm describe`
-   entry (`describe::run_entity`), which is help text. Every other kind
+   `ext-runs` has no `run` kind at all. Its `rdm describe` entry, which is
+   help text, lives there too (`rdm_ext_runs::kind::run_entity`). Every other kind
    followed (phases 7 to 10): core declares no kind, and each of its
    functions reads the registry its caller assembled.
    *Agent-config has moved* (phase 2): the emitter, every template it
@@ -1112,10 +1114,11 @@ each is shared:
   any host exists and in every build (`rdm-ext-projects` is an optional
   feature), and listing projects, which search, `roadmap.overview` and the
   server span.
-- `link`, `describe`, `frontmatter` (private), `kernel` and the
-  `pub use rdm_kernel::{…}` modules: kernel re-exports. Phase 9 removes
-  them.
+- `frontmatter`: test-only (`#[cfg(test)]`), the kernel reader's tests
+  over the shared types.
 - `test_fixture`: test-only (`#[cfg(test)]`).
+
+`rdm-core` re-exports no kernel module or item.
 
 Each is shared because extension crates never depend on one another
 (outside dev-dependencies), so whatever two of them must agree on lives

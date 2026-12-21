@@ -649,7 +649,7 @@ a *deterministic* interleave of two real processes. See
 [`lost-update-evaluation.md`](lost-update-evaluation.md) § "Harness design".
 
 **Readiness.** All four barriers share one implementation,
-`rdm_core::session::harness_barrier`. Before it starts polling for `<file>`, a
+`rdm_kernel::session::harness_barrier`. Before it starts polling for `<file>`, a
 parked process creates the empty sibling `<file>.parked`; a harness waits for
 that file instead of inferring "parked" from a process still being alive after
 a sleep. The append and compaction barriers create it with the journal lock

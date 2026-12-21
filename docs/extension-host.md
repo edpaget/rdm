@@ -780,7 +780,8 @@ operations](#the-kernels-operations)), always registered, and `repo`
 ([Host operations](#host-operations)), registered by
 `ExtensionHostBuilder::repo_operations()`. Every other built-in extension
 is a crate implementing `rdm_host::Extension`, named
-`rdm-ext-<name>`, depending on `rdm-host`, `rdm-core` and `rdm-extkit`.
+`rdm-ext-<name>`, depending on `rdm-host`, `rdm-core`, `rdm-kernel` and
+`rdm-extkit`.
 **Extension crates never depend on each other**: one that wants another's
 behaviour calls its operations through `host.call`, or publishes a thin
 client over it, so the built-in path grows no coupling the executable path

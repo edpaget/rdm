@@ -544,7 +544,7 @@ comments:
     status: open
     anchor:
       anchor_type: file-quote
-      path: rdm-core/src/link.rs
+      path: rdm-kernel/src/link.rs
       quote: "fn parse(uri: &str)"
       occurrence: 1
       start_line: 142

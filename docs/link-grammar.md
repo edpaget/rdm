@@ -3,10 +3,9 @@
 Document bodies (roadmaps, phases, tasks, plans, review summaries and
 comments) can carry `rdm:` links, written as ordinary Markdown links:
 `[the auth roadmap](rdm:roadmap/auth)`. The grammar is implemented once, by
-`rdm_core::link::parse_in` over a kind registry (`rdm_core::link::parse` is
-the same parser over rdm's builtin registry), and every surface (`rdm link
-check` / `list` / `resolve`, `rdm backlinks`, rdm-server's renderer) goes
-through it.
+`rdm_kernel::link::parse_in` over the kind registry the host assembled,
+and every surface (`rdm link check` / `list` / `resolve`, `rdm backlinks`,
+rdm-server's renderer) goes through it.
 
 ## Forms
 
@@ -19,7 +18,7 @@ through it.
 | `rdm:review/<id>` | a review | `rdm:review/2026-01-01-1200-ab12` |
 | `rdm:review/<id>#c<n>` | one comment of a review | `rdm:review/2026-01-01-1200-ab12#c3` |
 | `rdm:run/<id>` | an autopilot or dispatch run record | `rdm:run/2026-01-01-1200-cd34` |
-| `rdm:src/<path>[@<rev>][#L<start>[-L<end>]]` | a file (optionally at a revision, optionally a line range) in the project's source repo | `rdm:src/rdm-core/src/link.rs@a1b2c3d#L42-L58` |
+| `rdm:src/<path>[@<rev>][#L<start>[-L<end>]]` | a file (optionally at a revision, optionally a line range) in the project's source repo | `rdm:src/rdm-kernel/src/link.rs@a1b2c3d#L42-L58` |
 | `rdm:src@<sha>` | a whole commit in the project's source repo | `rdm:src@a1b2c3d` |
 
 The document forms are not a fixed list: every kind registered in the kind
@@ -364,7 +363,7 @@ inside the existing `src` namespace, `rdm:src@<sha>`, and a sibling
 namespace, `rdm:commit/<sha>`. The `src` rung was chosen:
 
 1. **No new reserved slug.** Every link namespace is also a reserved roadmap
-   slug (`RESERVED_ROADMAP_SLUGS` in `rdm-core/src/link.rs`: `task`, `plan`,
+   slug (`RESERVED_ROADMAP_SLUGS` in `rdm-core/src/vocabulary.rs`: `task`, `plan`,
    `src`, `change`). A `commit` namespace would need `commit` reserved too,
    retroactively invalidating any existing roadmap named `commit` along with
    its `rdm:roadmap/commit` links. The `src`

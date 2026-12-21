@@ -84,7 +84,9 @@ rejected value and — for the existence check — the repository it was checked
 against.
 
 `change` is deliberately **not** a link kind. `rdm:change/<sha>` is rejected by
-`rdm_core::link::parse` with a message pointing at `rdm:src@<sha>` (the commit)
+`rdm_kernel::link::parse_in`, over the registry the host assembled (its base,
+`rdm_core::vocabulary::base_registry()`, reserves `change`), with a message
+pointing at `rdm:src@<sha>` (the commit)
 and `rdm:src/<path>@<sha>` (code at it; see [`link-grammar.md`](link-grammar.md)) —
 there is no plan-repo document at the other end of a change reference, so
 linking one would be a dangling link by construction. This is the single
@@ -746,7 +748,7 @@ see [`autonomous-loop.md`](autonomous-loop.md).
 
 ## The never-write-the-source-repo invariant
 
-Every source-repo read routes through `rdm_core::source::SourceRepo`, a port
+Every source-repo read routes through `rdm_kernel::source::SourceRepo`, a port
 with **reads only**: `rev_parse` (resolve a revision — `HEAD` included),
 `read_at` (what a path holds at a revision: a file with its bytes, a
 directory, a submodule, or which miss occurred), `unified_diff`, and
