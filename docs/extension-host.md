@@ -1021,6 +1021,7 @@ operations read git only through the host's workspace ports:
 | `rdm-ext-gates` | `ext-gates` | `gate.check` (`validate` on `phase`, `task`) |
 | `rdm-ext-web` | `ext-web` | `web.*`, one for each HTTP route of the project pages; no command (see below) |
 | `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `verify.run` |
+| `rdm-ext-guidance` | `ext-guidance` | `guidance.list`, `guidance.show` |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
@@ -1147,8 +1148,8 @@ rows, run on two copies of one seeded repo).
   `rdm list`, `rdm next`, `rdm tree`, `rdm promote`, `rdm describe`,
   `rdm run …`, `rdm cost`, `rdm cost report`, `rdm model …`, `rdm
   project …`, `rdm config …`, `rdm worktree …`, `rdm verify …`, `rdm
-  status`, `rdm commit`, `rdm discard`, `rdm conflicts`, `rdm resolve`,
-  `rdm session …` and `rdm remote …` are generated from their operations
+  guidance …`, `rdm status`, `rdm commit`, `rdm discard`, `rdm conflicts`,
+  `rdm resolve`, `rdm session …` and `rdm remote …` are generated from their operations
   (the last seven from the host's own [host
   operations](#host-operations)) (see
   [The generated CLI](#the-generated-cli)): their adapter hints state the
@@ -1215,7 +1216,7 @@ rows, run on two copies of one seeded repo).
   so `rdm list --all` runs with none resolvable; `describe.show` hints no
   project and runs without a plan repo.
 
-### In scope (98)
+### In scope (100)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -1298,6 +1299,8 @@ rows, run on two copies of one seeded repo).
 | worktree current | local read | `worktree.current` | worktrees |
 | worktree remove | local: removes a checkout and its branch | `worktree.remove` | worktrees |
 | worktree prune | local: removes done items' checkouts | `worktree.prune` | worktrees |
+| guidance list | JSON read; source | `guidance.list` | guidance |
+| guidance show | JSON read; source | `guidance.show` | guidance |
 | describe | JSON read | `describe.show` | projects |
 | agent-config | local: writes the guide, skills, plugin tree or agents into a consumer's repo; needs no plan repo | `agent-config.emit` | agent-config |
 | status | JSON read (bare) | `repo.status` | rdm-host |

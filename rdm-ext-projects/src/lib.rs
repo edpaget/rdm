@@ -133,8 +133,8 @@ const VERIFY_ABOUT: &str = "Resolve and run the project's configured verificatio
 /// from `RDM_PROJECT` or `default_project`.
 const CONFIG_PROJECT: &str = "Resolve the key for this project, reporting a `[projects.<name>]` \
      override when one is set. Only the project-scopable keys (dispatch.verify, gates.reviewed, \
-     default_branch, max_refutations) are accepted. Never taken from RDM_PROJECT or \
-     default_project.";
+     default_branch, max_refutations, guidance.documents) are accepted. Never taken from \
+     RDM_PROJECT or default_project.";
 
 /// `rdm <group> <verb>`, with `group_about` as its group's help line.
 fn command(group: &str, verb: &str, group_about: &str) -> CommandHint {
@@ -270,8 +270,8 @@ fn operations() -> Vec<OperationSpec> {
                     "project": described(
                         project(),
                         "List only the project-scopable keys (dispatch.verify, gates.reviewed, \
-                         default_branch, max_refutations), each resolved for this project. \
-                         Never taken from RDM_PROJECT or default_project"
+                         default_branch, max_refutations, guidance.documents), each resolved \
+                         for this project. Never taken from RDM_PROJECT or default_project"
                     )
                 }),
             ),
@@ -307,8 +307,8 @@ fn operations() -> Vec<OperationSpec> {
                         "Write a per-project override to `[projects.<name>]` in the repo \
                          config instead of the plan-repo-wide value. Only the project-scopable \
                          keys (dispatch.verify, gates.reviewed, default_branch, \
-                         max_refutations) are accepted. Never taken from RDM_PROJECT or \
-                         default_project"
+                         max_refutations, guidance.documents) are accepted. Never taken from \
+                         RDM_PROJECT or default_project"
                     ),
                     "global": described(
                         boolean(),

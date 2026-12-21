@@ -17,20 +17,30 @@
 //!   out;
 //! - [`Error`]: what can be refused.
 //!
+//! [`GuidanceExtension`] offers the selection as the host operations
+//! `guidance.list` and `guidance.show`, from which `rdm guidance list` and
+//! `rdm guidance show` are generated: their JSON is [`json`]'s and their text
+//! [`display`]'s.
+//!
 //! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core` and the shared
-//! `rdm-extkit`, and on no other extension crate.
+//! `rdm-extkit`, and on no other extension crate. The `rdm` binary compiles it
+//! in behind its default `ext-guidance` cargo feature.
 
 pub mod citations;
+pub mod display;
 pub mod document;
 mod error;
+mod extension;
+pub mod json;
 pub mod scope;
 pub mod select;
 pub mod tree;
 
 pub use error::{Error, Result, RevisionRole};
+pub use extension::GuidanceExtension;
 
 /// The helpers that namespace this extension's errors and warnings.
-pub(crate) const KIT: rdm_extkit::Kit = rdm_extkit::Kit::new("guidance");
+pub(crate) const KIT: rdm_extkit::Kit = rdm_extkit::Kit::new(GuidanceExtension::NAME);
 
 /// The markdown options every body is parsed with: GitHub's, as the
 /// kernel's `rdm:` link walk parses them.

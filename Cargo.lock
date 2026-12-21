@@ -2233,6 +2233,7 @@ dependencies = [
  "rdm-devtools",
  "rdm-ext-agent-config",
  "rdm-ext-gates",
+ "rdm-ext-guidance",
  "rdm-ext-links",
  "rdm-ext-models",
  "rdm-ext-plans",

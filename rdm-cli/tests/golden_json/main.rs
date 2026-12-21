@@ -2,8 +2,8 @@
 //! `tests/golden/*.json` files and reproduced here from a fresh, sandboxed
 //! fixture on every run.
 //!
-//! [`capture`] builds the fixture and runs the 32-command inventory;
-//! [`redact`] applies the seven redaction rules and compares byte for byte.
+//! [`capture`] builds the fixture and runs the 33-command inventory;
+//! [`redact`] applies the eight redaction rules and compares byte for byte.
 //! A changed shape is re-blessed deliberately with the ignored [`bless`]
 //! case (see [`redact::BLESS`] and `tests/golden/README.md`); it is the only
 //! test that writes into the checkout. Ported from a retired golden-JSON
@@ -117,6 +117,21 @@ fn digest_fields_are_redacted_not_frozen() {
             !bare.is_match(text),
             "{name}.json holds a bare 64-hex value that should have been redacted"
         );
+    }
+}
+
+#[test]
+fn guidance_goldens_name_the_code_repo_head() {
+    let cap = capture().unwrap_or_else(|f| panic!("{f}"));
+    let code = cap.fixture.code().unwrap_or_else(|f| panic!("{f}"));
+    let head = cap
+        .fixture
+        .sandbox
+        .git(code, &["rev-parse", "HEAD"])
+        .unwrap_or_else(|f| panic!("{f}"));
+    for name in ["guidance-list", "guidance-show"] {
+        let raw: Value = serde_json::from_str(&cap.raw[name]).expect("JSON");
+        assert_eq!(raw["revision"], head.trim(), "{name}");
     }
 }
 

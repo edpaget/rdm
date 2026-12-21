@@ -1139,6 +1139,33 @@ fn gates_reviewed_round_trips_and_is_repo_only() {
 }
 
 #[test]
+fn guidance_documents_round_trips_per_project_and_is_repo_only() {
+    let (config_dir, _root_dir) = setup_repo();
+    let set = |args: &[&str]| {
+        scoped(&config_dir)
+            .args(["config", "set", "guidance.documents"])
+            .args(args)
+            .assert()
+    };
+    let get = |args: &[&str]| {
+        let out = scoped(&config_dir)
+            .args(["config", "get", "guidance.documents", "--raw"])
+            .args(args)
+            .assert()
+            .success();
+        String::from_utf8(out.get_output().stdout.clone()).unwrap()
+    };
+    set(&["rules/*.md"]).success();
+    set(&["a/", "--project", "a"]).success();
+    assert_eq!(get(&[]), "rules/*.md\n");
+    assert_eq!(get(&["--project", "a"]), "a/\n");
+    assert_eq!(get(&["--project", "b"]), "rules/*.md\n");
+    set(&["rules/*.md", "--global"])
+        .failure()
+        .stderr(predicate::str::contains("repo config"));
+}
+
+#[test]
 fn gates_reviewed_is_unset_by_default() {
     // The gate ships OFF. An unset key is what keeps every existing plan repo
     // — and rdm's own harnesses — behaving exactly as before.
@@ -1425,7 +1452,8 @@ fn config_list_project_lists_exactly_the_scopable_keys() {
             "dispatch.verify",
             "gates.reviewed",
             "default_branch",
-            "max_refutations"
+            "max_refutations",
+            "guidance.documents"
         ],
         "{out}"
     );
@@ -1468,6 +1496,7 @@ fn config_set_non_scopable_key_with_project_is_refused() {
         "gates.reviewed",
         "default_branch",
         "max_refutations",
+        "guidance.documents",
     ] {
         assert!(stderr.contains(key), "{key} missing from: {stderr}");
     }
@@ -1491,6 +1520,7 @@ fn config_get_non_scopable_key_with_project_is_refused() {
         "gates.reviewed",
         "default_branch",
         "max_refutations",
+        "guidance.documents",
     ] {
         assert!(stderr.contains(key), "{key} missing from: {stderr}");
     }
@@ -1633,6 +1663,7 @@ fn config_set_project_writes_every_scopable_key_to_the_project_table() {
         ("max_refutations", "3"),
         ("gates.reviewed", "true"),
         ("default_branch", "trunk"),
+        ("guidance.documents", "rules/*.md"),
     ] {
         scoped(&config_dir)
             .args(["config", "set", key, value, "--project", "a"])
@@ -1646,6 +1677,8 @@ fn config_set_project_writes_every_scopable_key_to_the_project_table() {
     assert_eq!(a.max_refutations, Some(3));
     assert_eq!(a.gates.as_ref().and_then(|g| g.reviewed), Some(true));
     assert_eq!(a.default_branch.as_deref(), Some("trunk"));
+    assert_eq!(a.value("guidance.documents").as_deref(), Some("rules/*.md"));
+    assert_eq!(config.guidance, None);
     assert_eq!(config.max_refutations, None);
     assert!(config.gates.as_ref().and_then(|g| g.reviewed).is_none());
     assert_eq!(config.default_branch, None);
@@ -1662,6 +1695,8 @@ fn config_set_invalid_values_are_refused_and_leave_rdm_toml_unchanged() {
         ("gates.reviewed", "maybe", Some("a")),
         ("dispatch.verify", "  ", None),
         ("dispatch.verify", "", None),
+        ("guidance.documents", "/rules/*.md", None),
+        ("guidance.documents", "", Some("a")),
     ] {
         let mut cmd = scoped(&config_dir);
         cmd.args(["config", "set", key, value]);

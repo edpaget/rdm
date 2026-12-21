@@ -9,7 +9,7 @@ byte for byte on every `cargo nextest run`, so a change to rdm's JSON shape turn
 at the source instead of a silent contract break for anything consuming this
 CLI's `--format json` output (an editor plugin, a script, a REST client).
 
-## The 32 captured commands
+## The 33 captured commands
 
 Each command below is captured with `--format json` (or the bare form,
 noted) against a hermetic fixture plan repo built by
@@ -54,6 +54,8 @@ invocation of each.
 | `plan-show.json` | `rdm plan show fixture-plan --format json --project <proj>` |
 | `plan-list.json` | `rdm plan list --format json --project <proj>` |
 | `verify-resolve.json` | `rdm verify resolve --format json --project <proj>` |
+| `guidance-list.json` | `rdm guidance list --format json --project <proj>` (captured after the `create` commands, once the code repo holds two guidance documents and is the project's source) |
+| `guidance-show.json` | `rdm guidance show --format json --project <proj>` (the same selection, with each document's `body`) |
 | `status.json` | `rdm status --format json` (repo-wide, no `--project`; captured last, against a landed tree: an uncaptured `rdm commit` first lands everything seeded above, then one `task update fixture-task-open --status in-progress` is staged, so the report names only that path; `merge` and `sync` are `null`) |
 | `commit.json` | `rdm commit -m "golden: capture commit" --format json` (repo-wide; lands that staged update under the fixture's fixed `RDM_SESSION`, so `changeset` is stable; `commit` is redacted to `<SHA>`) |
 | `discard.json` | `rdm discard --force --format json` (repo-wide; discards one staged `task update fixture-task-active --status done`, listing it in `restored`) |
@@ -72,7 +74,7 @@ follow-up task instead of captured as a fake-JSON golden:
 ## Redaction
 
 `Redactor` (in `rdm-cli/tests/golden_json/redact.rs`) applies exactly these
-seven rules, as regular expressions over the raw text so every other byte is preserved, to every captured file, so two captures — on the same machine or
+eight rules, as regular expressions over the raw text so every other byte is preserved, to every captured file, so two captures — on the same machine or
 different ones, on the same day or months apart — are byte-identical:
 
 1. **Absolute temp paths** — the fixture's temp root, in both its raw
@@ -106,10 +108,14 @@ different ones, on the same day or months apart — are byte-identical:
    which moves with every release) → `<VERSION>`, and `binary` (the path of
    the executable under test, which depends on the build directory) →
    `<BINARY>`. Only the values are dropped; the keys stay in the golden.
+8. **A guidance selection's `revision`** — the source commit read, exactly 40
+   hex digits → `<REVISION>`. An abbreviated SHA is not redacted, so it would
+   show as drift; `golden_json::guidance_goldens_name_the_code_repo_head`
+   checks the value itself.
 
-These seven rules cover the volatile fields of the seeded fixture (temp paths,
-dates, commit SHAs) plus four categories found load-bearing: review IDs,
-review RFC3339 datetimes, digests taken *over* already-redacted volatile
+These eight rules cover the volatile fields of the seeded fixture (temp paths,
+dates, commit SHAs, the source revision) plus four categories found
+load-bearing: review IDs, review RFC3339 datetimes, digests taken *over* already-redacted volatile
 content, and the running binary's version and path. If `rdm-cli/tests/golden_json/redact.rs`'s module comment and this
 README ever appear to disagree, trust the code — it is authoritative.
 

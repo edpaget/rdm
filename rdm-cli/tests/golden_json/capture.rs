@@ -1,4 +1,4 @@
-//! Builds the golden fixture and runs the 32-command `--format json`
+//! Builds the golden fixture and runs the 33-command `--format json`
 //! inventory against it.
 //!
 //! The fixture is [`SeededPlan`] plus a code repo, then, in this order: one
@@ -13,7 +13,9 @@
 //! `worktree remove` removes it from the code repo.
 //!
 //! The three `create` goldens come after every read, so no other golden sees
-//! what they create. `status`, `commit` and `discard` come last of all: an
+//! what they create. The two `guidance` goldens follow, over a code repo that
+//! gains two guidance documents and becomes the project's source only then.
+//! `status`, `commit` and `discard` come last of all: an
 //! uncaptured `rdm commit` first lands everything seeded so far (including the
 //! review, whose file path is volatile), and each captured command then acts
 //! on one deterministic mutation, so its output names only stable paths.
@@ -22,15 +24,15 @@
 //! is not captured: `model resolve` (see `tests/golden/README.md`).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use crate::seeded_plan::{PROJECT, SeededPlan};
-use crate::workflow_support::Failure;
+use crate::workflow_support::{Failure, infra};
 
 /// Every captured golden, by file stem, in capture order.
-pub const NAMES: [&str; 31] = [
+pub const NAMES: [&str; 33] = [
     "plan-create",
     "info",
     "roadmap-list",
@@ -59,6 +61,8 @@ pub const NAMES: [&str; 31] = [
     "roadmap-create",
     "phase-create",
     "task-create",
+    "guidance-list",
+    "guidance-show",
     "status",
     "commit",
     "discard",
@@ -71,6 +75,36 @@ pub struct Capture {
     pub fixture: SeededPlan,
     /// Raw stdout by golden name.
     pub raw: BTreeMap<String, String>,
+}
+
+/// Commits two guidance documents to `code` — one naming every key, one only
+/// the required ones — and makes it the project's source.
+fn seed_guidance(fixture: &SeededPlan, code: &Path) -> Result<(), Failure> {
+    let dir = code.join("docs/guidance");
+    std::fs::create_dir_all(&dir).map_err(infra)?;
+    for (name, text) in [
+        (
+            "layout.md",
+            "---\ntitle: Layout\nkind: premise\nstages: [plan, review]\n---\n\n\
+             ### LAYOUT-1 — One crate per feature\n\nEach feature is its own crate.\n",
+        ),
+        (
+            "testing.md",
+            "---\ntitle: Testing\nkind: practice\nstages: [implement, review]\n\
+             scope: [\"src/**\", tests/]\nreviewers: [tests]\n---\n\n\
+             ### TDD-1 — Write the failing test first\n\nThen make it pass.\n\n\
+             ### TDD-2 — Test behaviour\n\nNot the implementation.\n",
+        ),
+    ] {
+        std::fs::write(dir.join(name), text).map_err(infra)?;
+    }
+    fixture.sandbox.git(code, &["add", "docs"])?;
+    fixture
+        .sandbox
+        .git(code, &["commit", "--quiet", "-m", "docs: guidance"])?;
+    let source = code.to_string_lossy().into_owned();
+    fixture.ok(&["project", "update", PROJECT, "--source-repo", &source])?;
+    Ok(())
 }
 
 /// Builds a fresh fixture and captures every golden command, raw.
@@ -393,6 +427,14 @@ pub fn capture() -> Result<Capture, Failure> {
     ];
     for (name, args) in &creates {
         raw.insert((*name).to_owned(), fixture.ok(args)?);
+    }
+
+    seed_guidance(&fixture, &code)?;
+    for verb in ["list", "show"] {
+        raw.insert(
+            format!("guidance-{verb}"),
+            fixture.ok(&["guidance", verb, "--format", "json", "--project", p])?,
+        );
     }
 
     // Land everything seeded so far, uncaptured, so the working-tree goldens

@@ -21,6 +21,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "max_refutations",
     "dispatch.verify",
     "gates.reviewed",
+    "guidance.documents",
     "min_rdm_version",
 ];
 
@@ -32,6 +33,7 @@ pub const REPO_ONLY_KEYS: &[&str] = &[
     "server.quick_filters",
     "dispatch.verify",
     "gates.reviewed",
+    "guidance.documents",
     "min_rdm_version",
 ];
 
@@ -46,6 +48,7 @@ pub const PROJECT_SCOPABLE_KEYS: &[&str] = &[
     "gates.reviewed",
     "default_branch",
     "max_refutations",
+    "guidance.documents",
 ];
 
 /// Where a configuration value was resolved from.
@@ -152,6 +155,21 @@ pub struct GatesConfig {
     pub reviewed: Option<bool>,
 }
 
+/// Configuration of a project's guidance documents (`[guidance]` table).
+///
+/// Repo-only: where a project keeps its rules is a property of the project,
+/// never of a user, so this table has no counterpart on [`GlobalConfig`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct GuidanceConfig {
+    /// The glob matching the project's guidance documents, from the root of
+    /// its source repository; [`DEFAULT_GUIDANCE_DOCUMENTS`] when unset.
+    ///
+    /// Read it through [`resolve_guidance_documents`]. See
+    /// `docs/guidance.md`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documents: Option<String>,
+}
+
 /// Per-project overrides of the project-scopable keys (`[projects.<name>]`).
 ///
 /// Has the same TOML shape as the matching [`Config`] fields, so
@@ -176,6 +194,9 @@ pub struct ProjectOverrides {
     /// Per-project override of [`Config::max_refutations`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_refutations: Option<u64>,
+    /// Per-project override of [`Config::guidance`] (`[projects.<name>.guidance]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<GuidanceConfig>,
 }
 
 impl ProjectOverrides {
@@ -193,6 +214,7 @@ impl ProjectOverrides {
                 dispatch: &self.dispatch,
                 gates: &self.gates,
                 max_refutations: self.max_refutations,
+                guidance: &self.guidance,
             },
         )
     }
@@ -204,6 +226,7 @@ struct ScopableFields<'a> {
     dispatch: &'a Option<DispatchConfig>,
     gates: &'a Option<GatesConfig>,
     max_refutations: Option<u64>,
+    guidance: &'a Option<GuidanceConfig>,
 }
 
 /// Reads one project-scopable key out of the fields [`Config`] and
@@ -220,6 +243,7 @@ fn scopable_field(key: &str, fields: ScopableFields<'_>) -> Option<String> {
             .and_then(|g| g.reviewed)
             .map(|b| b.to_string()),
         "max_refutations" => fields.max_refutations.map(|n| n.to_string()),
+        "guidance.documents" => fields.guidance.as_ref().and_then(|g| g.documents.clone()),
         _ => None,
     }
 }
@@ -596,6 +620,14 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gates: Option<GatesConfig>,
 
+    /// Where the project's guidance documents are (`[guidance]` table).
+    ///
+    /// Repo-only — deliberately absent from [`GlobalConfig`], and carried
+    /// through [`Config::with_global_defaults`] unchanged with no global
+    /// fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<GuidanceConfig>,
+
     /// Per-project overrides of the project-scopable keys, keyed by project
     /// name (`[projects.<name>]` tables).
     ///
@@ -702,6 +734,7 @@ impl Config {
             // Repo-only: no global fallback exists to fall back TO.
             dispatch: self.dispatch.clone(),
             gates: self.gates.clone(),
+            guidance: self.guidance.clone(),
             // The global config has no project layer.
             projects: self.projects.clone(),
             // Repo-only: a format floor describes the repo, not the machine.
@@ -725,6 +758,7 @@ impl Config {
                 dispatch: &self.dispatch,
                 gates: &self.gates,
                 max_refutations: self.max_refutations,
+                guidance: &self.guidance,
             },
         )
     }
@@ -753,11 +787,11 @@ impl Config {
 /// 4. `global`, only for keys not in [`REPO_ONLY_KEYS`].
 /// 5. `None` — typed defaults belong to the consumer.
 ///
-/// `dispatch.verify` is trimmed at every layer (environment, project, repo),
-/// and a blank value at any layer counts as unset, so resolution falls
-/// through to the next layer; blank everywhere resolves to `None`. A blank
-/// `RDM_MAX_REFUTATIONS` is likewise unset. A `max_refutations` of `0` is a
-/// value, not unset.
+/// `dispatch.verify` and `guidance.documents` are trimmed at every layer
+/// (environment, project, repo), and a blank value at any layer counts as
+/// unset, so resolution falls through to the next layer; blank everywhere
+/// resolves to `None`. A blank `RDM_MAX_REFUTATIONS` is likewise unset. A
+/// `max_refutations` of `0` is a value, not unset.
 ///
 /// `repo` must be the repo config as read from `rdm.toml`, not one already
 /// merged with the global config, or step 4's repo-only rule is bypassed.
@@ -793,10 +827,11 @@ pub fn resolve_scoped_value(
     let generic_env = format!("RDM_{}", key.to_uppercase().replace('.', "_"));
     // Every layer's value passes through `present`: a blank `dispatch.verify`
     // at any layer is unset, so it falls through to the next layer instead of
-    // letting a verification gate pass without running anything. A blank
+    // letting a verification gate pass without running anything, and a blank
+    // `guidance.documents` likewise, since it could match nothing. A blank
     // `max_refutations` (only the env layer can be blank) is unset too.
     let present = |v: String| match key {
-        "dispatch.verify" => {
+        "dispatch.verify" | "guidance.documents" => {
             let t = v.trim();
             (!t.is_empty()).then(|| t.to_string())
         }
@@ -1086,6 +1121,98 @@ pub fn resolve_default_branch(
             }
         }),
     )
+}
+
+/// Where a project's guidance documents are when `guidance.documents` is
+/// unset.
+pub const DEFAULT_GUIDANCE_DOCUMENTS: &str = "docs/guidance/*.md";
+
+/// Checks a `guidance.documents` value, returning it trimmed.
+///
+/// The value is a glob from the source repository's root. This refuses one
+/// that could match no path there; whether it is a well-formed glob is
+/// found when it is used, since core has no glob engine.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::check_guidance_documents;
+///
+/// assert_eq!(check_guidance_documents(" rules/**/*.md ").unwrap(), "rules/**/*.md");
+/// assert!(check_guidance_documents("/rules/*.md").is_err());
+/// ```
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidConfigValue`] for a value that is blank, starts
+/// with `/` or `!`, or has an empty, `.` or `..` segment (one trailing `/`,
+/// meaning everything beneath, is allowed).
+pub fn check_guidance_documents(value: &str) -> Result<String> {
+    let glob = value.trim();
+    let named = glob.strip_suffix('/').unwrap_or(glob);
+    let matchless = glob.starts_with('!') || named.split('/').any(|s| matches!(s, "" | "." | ".."));
+    if matchless {
+        return Err(Error::InvalidConfigValue {
+            key: "guidance.documents".to_string(),
+            value: value.to_string(),
+            valid: "a glob relative to the source repository's root, such as \
+                    docs/guidance/*.md, with no leading `/` or `!` and no empty, `.` or `..` \
+                    segment"
+                .to_string(),
+        });
+    }
+    Ok(glob.to_string())
+}
+
+/// Resolves the glob matching `project`'s guidance documents, with its
+/// source.
+///
+/// A projection of [`resolve_scoped_value`] for `guidance.documents`, so the
+/// precedence is that function's: `RDM_GUIDANCE_DOCUMENTS` →
+/// `[projects.<project>.guidance] documents` → the plan-repo-wide
+/// `[guidance] documents` → [`DEFAULT_GUIDANCE_DOCUMENTS`] (reported as
+/// [`ConfigSource::Default`]). A blank value at any layer is unset, and the
+/// key is repo-only, so `global` never supplies one.
+///
+/// `repo` must be the repo config as read from `rdm.toml`, not one already
+/// merged with `global`. `env` is injected so the rule stays a pure function;
+/// pass `|k| std::env::var(k).ok()` for the process environment.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::{resolve_guidance_documents, Config, ConfigSource, GlobalConfig};
+///
+/// let repo = Config::from_toml("[projects.a.guidance]\ndocuments = \"rules/*.md\"\n").unwrap();
+/// let global = GlobalConfig::default();
+///
+/// let a = resolve_guidance_documents(Some("a"), &repo, &global, |_| None).unwrap();
+/// assert_eq!((a.value.as_str(), a.source), ("rules/*.md", ConfigSource::Project));
+///
+/// let b = resolve_guidance_documents(Some("b"), &repo, &global, |_| None).unwrap();
+/// assert_eq!((b.value.as_str(), b.source), ("docs/guidance/*.md", ConfigSource::Default));
+/// ```
+///
+/// # Errors
+///
+/// The error of [`check_guidance_documents`], from whichever layer the value
+/// came.
+pub fn resolve_guidance_documents(
+    project: Option<&str>,
+    repo: &Config,
+    global: &GlobalConfig,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<ResolvedValue<String>> {
+    match resolve_scoped_value("guidance.documents", project, repo, global, env)? {
+        Some(ResolvedValue { value, source }) => Ok(ResolvedValue {
+            value: check_guidance_documents(&value)?,
+            source,
+        }),
+        None => Ok(ResolvedValue {
+            value: DEFAULT_GUIDANCE_DOCUMENTS.to_string(),
+            source: ConfigSource::Default,
+        }),
+    }
 }
 
 /// Resolves a boolean project-scopable key, mapping "unset everywhere" to
@@ -1499,9 +1626,8 @@ pub fn repo_value(config: &Config, key: &str) -> Option<String> {
         "default_project" => config.default_project.clone(),
         "default_format" => config.default_format.clone(),
         "remote.default" => config.remote.as_ref().and_then(|r| r.default.clone()),
-        "default_branch" | "dispatch.verify" | "gates.reviewed" | "max_refutations" => {
-            config.scopable_value(key)
-        }
+        "default_branch" | "dispatch.verify" | "gates.reviewed" | "max_refutations"
+        | "guidance.documents" => config.scopable_value(key),
         // NOTE: a malformed RDM_SERVER_QUICK_FILTERS env value is echoed
         // back raw with "(source: environment variable)" by the generic
         // resolution chain in [`resolve_key`] — a pre-existing quirk of how
@@ -1712,6 +1838,13 @@ fn set_repo_field(config: &mut Config, key: &str, value: &str) -> Result<()> {
         "gates.reviewed" => {
             config.gates.get_or_insert_with(Default::default).reviewed = Some(parse_bool(value)?);
         }
+        "guidance.documents" => {
+            let documents = check_guidance_documents(value)?;
+            config
+                .guidance
+                .get_or_insert_with(Default::default)
+                .documents = Some(documents);
+        }
         "root" => {
             return Err(Error::ConfigKeyGlobalOnly {
                 key: key.to_string(),
@@ -1745,6 +1878,13 @@ fn set_project_field(overrides: &mut ProjectOverrides, key: &str, value: &str) -
         }
         "max_refutations" => {
             overrides.max_refutations = Some(parse_max_refutations(key, value)?);
+        }
+        "guidance.documents" => {
+            let documents = check_guidance_documents(value)?;
+            overrides
+                .guidance
+                .get_or_insert_with(Default::default)
+                .documents = Some(documents);
         }
         _ => {
             return Err(Error::KeyNotProjectScopable {
@@ -3026,6 +3166,9 @@ verify = "repo-verify"
 [gates]
 reviewed = false
 
+[guidance]
+documents = "repo/*.md"
+
 [projects.a]
 default_branch = "a-branch"
 plan_review = true
@@ -3036,6 +3179,9 @@ verify = "a-verify"
 
 [projects.a.gates]
 reviewed = true
+
+[projects.a.guidance]
+documents = "a/*.md"
 "#,
         )
         .unwrap()
@@ -3057,14 +3203,15 @@ reviewed = true
     }
 
     #[test]
-    fn project_scopable_keys_are_the_four_known_keys() {
+    fn project_scopable_keys_are_the_known_scopable_keys() {
         assert_eq!(
             PROJECT_SCOPABLE_KEYS,
             &[
                 "dispatch.verify",
                 "gates.reviewed",
                 "default_branch",
-                "max_refutations"
+                "max_refutations",
+                "guidance.documents"
             ]
         );
         for key in PROJECT_SCOPABLE_KEYS {
@@ -3123,6 +3270,10 @@ reviewed = true
             config.scopable_value("max_refutations").as_deref(),
             Some("5")
         );
+        assert_eq!(
+            config.scopable_value("guidance.documents").as_deref(),
+            Some("repo/*.md")
+        );
         assert_eq!(config.scopable_value("remote.default"), None);
         assert_eq!(config.scopable_value("plan_review"), None);
         let a = &config.projects["a"];
@@ -3131,6 +3282,7 @@ reviewed = true
         assert_eq!(a.value("plan_review"), None);
         assert_eq!(a.value("default_branch").as_deref(), Some("a-branch"));
         assert_eq!(a.value("max_refutations").as_deref(), Some("0"));
+        assert_eq!(a.value("guidance.documents").as_deref(), Some("a/*.md"));
         assert_eq!(ProjectOverrides::default().value("default_branch"), None);
     }
 
@@ -3143,12 +3295,14 @@ reviewed = true
             ("RDM_GATES_REVIEWED", "false"),
             ("RDM_DEFAULT_BRANCH", "env-branch"),
             ("RDM_MAX_REFUTATIONS", "7"),
+            ("RDM_GUIDANCE_DOCUMENTS", "env/*.md"),
         ]);
         for (key, want) in [
             ("dispatch.verify", "env-verify"),
             ("gates.reviewed", "false"),
             ("default_branch", "env-branch"),
             ("max_refutations", "7"),
+            ("guidance.documents", "env/*.md"),
         ] {
             assert_eq!(
                 resolve_scoped_value(key, Some("a"), &config, &global, &env).unwrap(),
@@ -3214,6 +3368,7 @@ reviewed = true
             ("gates.reviewed", "true"),
             ("default_branch", "a-branch"),
             ("max_refutations", "0"),
+            ("guidance.documents", "a/*.md"),
         ] {
             assert_eq!(
                 resolve_scoped_value(key, Some("a"), &config, &global, no_env).unwrap(),
@@ -3233,6 +3388,7 @@ reviewed = true
                 ("gates.reviewed", "false"),
                 ("default_branch", "repo-branch"),
                 ("max_refutations", "5"),
+                ("guidance.documents", "repo/*.md"),
             ] {
                 assert_eq!(
                     resolve_scoped_value(key, project, &config, &global, no_env).unwrap(),
@@ -3255,7 +3411,7 @@ reviewed = true
             resolve_scoped_value("max_refutations", Some("a"), &config, &global, no_env).unwrap(),
             resolved("8", ConfigSource::Global)
         );
-        for key in ["dispatch.verify", "gates.reviewed"] {
+        for key in ["dispatch.verify", "gates.reviewed", "guidance.documents"] {
             assert_eq!(
                 resolve_scoped_value(key, Some("a"), &config, &global, no_env).unwrap(),
                 None,
@@ -3434,6 +3590,105 @@ reviewed = true
             .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn guidance_documents_round_trip_and_survive_the_global_merge() {
+        let toml = "[guidance]\ndocuments = \"rules/*.md\"\n";
+        let config = Config::from_toml(toml).unwrap();
+        assert_eq!(
+            config.guidance,
+            Some(GuidanceConfig {
+                documents: Some("rules/*.md".to_string())
+            })
+        );
+        let back = Config::from_toml(&config.to_toml().unwrap()).unwrap();
+        assert_eq!(back, config);
+        let merged = config.with_global_defaults(&GlobalConfig::default());
+        assert_eq!(merged.guidance, config.guidance);
+        assert!(!Config::default().to_toml().unwrap().contains("guidance"));
+        assert!(REPO_ONLY_KEYS.contains(&"guidance.documents"));
+    }
+
+    #[test]
+    fn guidance_documents_set_repo_wide_and_per_project() {
+        let mut config = Config::default();
+        set_key(&mut config, "guidance.documents", " rules/*.md ", None).unwrap();
+        set_key(&mut config, "guidance.documents", "a/", Some("a")).unwrap();
+        assert_eq!(
+            repo_value(&config, "guidance.documents").as_deref(),
+            Some("rules/*.md")
+        );
+        assert_eq!(
+            config.projects["a"].value("guidance.documents").as_deref(),
+            Some("a/")
+        );
+    }
+
+    #[test]
+    fn guidance_documents_that_match_nothing_are_refused() {
+        for bad in [
+            "",
+            "  ",
+            "/",
+            "/docs/*.md",
+            "!docs/*.md",
+            "docs//*.md",
+            "docs/*.md//",
+            "./docs/*.md",
+            "docs/../*.md",
+        ] {
+            let err = check_guidance_documents(bad).unwrap_err();
+            assert!(
+                matches!(&err, Error::InvalidConfigValue { key, value, .. }
+                    if key == "guidance.documents" && value == bad),
+                "{bad:?}: {err:?}"
+            );
+            for project in [None, Some("a")] {
+                let mut config = Config::default();
+                assert!(set_key(&mut config, "guidance.documents", bad, project).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_guidance_documents_precedence_and_default() {
+        let config = layered_config();
+        let global = GlobalConfig::default();
+        let resolve = |project, config: &Config, env: &dyn Fn(&str) -> Option<String>| {
+            let resolved = resolve_guidance_documents(project, config, &global, env).unwrap();
+            (resolved.value, resolved.source)
+        };
+        let env = env_of(&[("RDM_GUIDANCE_DOCUMENTS", "env/*.md")]);
+        assert_eq!(
+            resolve(Some("a"), &config, &env),
+            ("env/*.md".to_string(), ConfigSource::Env)
+        );
+        assert_eq!(
+            resolve(Some("a"), &config, &no_env),
+            ("a/*.md".to_string(), ConfigSource::Project)
+        );
+        assert_eq!(
+            resolve(Some("b"), &config, &no_env),
+            ("repo/*.md".to_string(), ConfigSource::Repo)
+        );
+        let default = (
+            DEFAULT_GUIDANCE_DOCUMENTS.to_string(),
+            ConfigSource::Default,
+        );
+        assert_eq!(resolve(None, &Config::default(), &no_env), default);
+
+        // Blank is unset, at every layer.
+        let blank = Config::from_toml(
+            "[guidance]\ndocuments = \"\"\n[projects.a.guidance]\ndocuments = \"  \"\n",
+        )
+        .unwrap();
+        let blank_env = env_of(&[("RDM_GUIDANCE_DOCUMENTS", " ")]);
+        assert_eq!(resolve(Some("a"), &blank, &blank_env), default);
+
+        // A value written into the file by hand is checked too.
+        let absolute = Config::from_toml("[guidance]\ndocuments = \"/x\"\n").unwrap();
+        assert!(resolve_guidance_documents(None, &absolute, &global, no_env).is_err());
     }
 
     #[test]

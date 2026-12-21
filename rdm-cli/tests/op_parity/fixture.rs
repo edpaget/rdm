@@ -11,7 +11,8 @@
 //!
 //! What it holds, in project [`PROJECT`]:
 //!
-//! - the configured local source: [`code`], a git repo on `main`;
+//! - the configured local source: [`code`], a git repo on `main`, with one
+//!   guidance document;
 //! - `sample-roadmap` (phases done, in-progress, not-started) and
 //!   `second-roadmap` (phases of the remaining statuses, with difficulty,
 //!   model tier, tags and bodies), which depends on `sample-roadmap`, and
@@ -757,7 +758,14 @@ fn code_commit(fixture: &SeededPlan, code: &Path) -> Result<String, Failure> {
         "pub fn answer() -> u32 {\n    42\n}\n",
     )
     .map_err(infra)?;
-    fixture.sandbox.git(code, &["add", "src/lib.rs"])?;
+    std::fs::create_dir_all(code.join("docs/guidance")).map_err(infra)?;
+    std::fs::write(
+        code.join("docs/guidance/testing.md"),
+        "---\ntitle: Testing\nkind: practice\nstages: [review]\nscope: [src/]\n\
+         reviewers: [tests]\n---\n\n### TDD-1 — Test first\n\nWrite the test first.\n",
+    )
+    .map_err(infra)?;
+    fixture.sandbox.git(code, &["add", "src/lib.rs", "docs"])?;
     fixture
         .sandbox
         .git(code, &["commit", "--quiet", "-m", "feat: the answer"])?;

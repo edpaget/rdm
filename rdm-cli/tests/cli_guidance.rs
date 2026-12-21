@@ -1,0 +1,690 @@
+//! `rdm guidance list` and `rdm guidance show` over a real plan repo and a
+//! real git source repo: which documents each filter selects, which revision
+//! they are read at, the fallback, and what is refused.
+
+use std::path::{Path, PathBuf};
+
+use assert_cmd::Command;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+#[path = "git_test_support.rs"]
+mod git_test_support;
+use git_test_support::git;
+
+/// A plan repo with project `demo`, whose source is a git repo beside it on
+/// branch `main`.
+struct Repos {
+    plan: TempDir,
+    /// Holds the source repo one level down, so a worktree beside it stays
+    /// inside this directory.
+    sources: TempDir,
+    source: PathBuf,
+    config: TempDir,
+}
+
+impl Repos {
+    fn new() -> Repos {
+        let sources = TempDir::new().unwrap();
+        let source = sources.path().join("repo");
+        std::fs::create_dir_all(&source).unwrap();
+        git(&source, &["init", "-b", "main"]);
+        let repos = Repos {
+            plan: TempDir::new().unwrap(),
+            sources,
+            source,
+            config: TempDir::new().unwrap(),
+        };
+        repos.commit(&[("README.md", "# project\n")]);
+        repos.ok(&["init"]);
+        repos.ok(&["project", "create", "demo"]);
+        repos.ok(&[
+            "project",
+            "update",
+            "demo",
+            "--source-repo",
+            repos.source.to_str().unwrap(),
+        ]);
+        repos
+    }
+
+    /// Commits `files`, path then content, to the source repo's checked-out
+    /// branch; returns the commit's SHA.
+    fn commit(&self, files: &[(&str, &str)]) -> String {
+        for (path, content) in files {
+            let path = self.source.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        self.commit_all()
+    }
+
+    /// Commits whatever the source repo's checkout holds.
+    fn commit_all(&self) -> String {
+        git(&self.source, &["add", "--all"]);
+        git(&self.source, &["commit", "-m", "change"]);
+        self.head()
+    }
+
+    fn head(&self) -> String {
+        let out = git(&self.source, &["rev-parse", "HEAD"]);
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    /// `rdm <args>` run in `cwd`: its exit code, stdout and stderr.
+    fn run_in(&self, cwd: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+        let mut cmd = Command::cargo_bin("rdm").unwrap();
+        let out = cmd
+            .env_remove("RDM_ROOT")
+            .env_remove("RDM_PROJECT")
+            .env_remove("RDM_FORMAT")
+            .env_remove("RDM_DEFAULT_BRANCH")
+            .env_remove("RDM_GUIDANCE_DOCUMENTS")
+            .env("RDM_SESSION", "cli-guidance-test")
+            .env("XDG_CONFIG_HOME", self.config.path())
+            .env("XDG_STATE_HOME", self.config.path())
+            .current_dir(cwd)
+            .arg("--root")
+            .arg(self.plan.path())
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    }
+
+    /// `rdm <args>`, run outside both repos.
+    fn run(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        self.run_in(self.config.path(), args)
+    }
+
+    /// `rdm <args>`, asserting success: its stdout.
+    fn ok(&self, args: &[&str]) -> String {
+        let (code, stdout, stderr) = self.run(args);
+        assert_eq!(code, Some(0), "rdm {args:?}: {stderr}");
+        stdout
+    }
+
+    /// `rdm guidance <args> --project demo --format json`.
+    fn guidance(&self, args: &[&str]) -> Value {
+        json_of(&self.ok(&guidance_args(args, "json")))
+    }
+
+    /// `rdm guidance <args> --project demo`, asserting it exits 1; its
+    /// stderr.
+    fn refused(&self, args: &[&str]) -> String {
+        let (code, stdout, stderr) = self.run(&guidance_args(args, "human"));
+        assert_eq!(code, Some(1), "rdm guidance {args:?}: {stdout}{stderr}");
+        stderr
+    }
+
+    /// Asserts `list` and `show` both exit 1 and name each of `needles` on
+    /// stderr.
+    fn both_refuse(&self, needles: &[&str]) {
+        for verb in ["list", "show"] {
+            let stderr = self.refused(&[verb]);
+            for needle in needles {
+                assert!(stderr.contains(needle), "{verb}: {needle}: {stderr}");
+            }
+        }
+    }
+}
+
+fn guidance_args<'a>(args: &[&'a str], format: &'a str) -> Vec<&'a str> {
+    let mut all = vec!["guidance"];
+    all.extend(args);
+    all.extend(["--project", "demo", "--format", format]);
+    all
+}
+
+fn json_of(stdout: &str) -> Value {
+    serde_json::from_str(stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"))
+}
+
+/// The paths of a selection's documents.
+fn paths(selection: &Value) -> Vec<&str> {
+    selection["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|document| document["path"].as_str().unwrap())
+        .collect()
+}
+
+/// A practice document of `extra` frontmatter lines, with `body`.
+fn doc(extra: &str, body: &str) -> String {
+    format!("---\ntitle: Rules\nkind: practice\n{extra}---\n\n{body}")
+}
+
+/// A practice document for every stage that applies to `scope`.
+fn scoped(scope: &str) -> String {
+    doc(
+        &format!("stages: [plan, implement, review]\nscope: ['{scope}']\n"),
+        "Rules.\n",
+    )
+}
+
+/// A practice document for every stage that applies everywhere.
+fn unscoped() -> String {
+    doc("stages: [plan, implement, review]\n", "Rules.\n")
+}
+
+#[test]
+fn list_prints_exactly_the_documents_matching_stage_reviewer_and_path() {
+    let repos = Repos::new();
+    let of = |stage: &str, reviewer: &str, scope: &str| {
+        doc(
+            &format!("stages: [{stage}]\nreviewers: [{reviewer}]\nscope: ['{scope}']\n"),
+            "",
+        )
+    };
+    repos.commit(&[
+        ("docs/guidance/match.md", &of("review", "tests", "src/**")),
+        ("docs/guidance/stage.md", &of("plan", "tests", "src/**")),
+        (
+            "docs/guidance/reviewer.md",
+            &of("review", "security", "src/**"),
+        ),
+        ("docs/guidance/scope.md", &of("review", "tests", "docs/**")),
+    ]);
+    let query = [
+        "list",
+        "--stage",
+        "review",
+        "--reviewer",
+        "tests",
+        "--path",
+        "src/lib.rs",
+    ];
+    assert_eq!(paths(&repos.guidance(&query)), ["docs/guidance/match.md"]);
+    let text = repos.ok(&guidance_args(&query, "human"));
+    assert!(text.contains("docs/guidance/match.md"), "{text}");
+    for other in ["stage.md", "reviewer.md", "scope.md"] {
+        assert!(!text.contains(other), "{text}");
+    }
+    assert_eq!(
+        repos.guidance(&["list"])["documents"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[test]
+fn show_selects_by_the_paths_a_range_changes() {
+    let repos = Repos::new();
+    let base = repos.commit(&[
+        ("docs/guidance/api.md", &scoped("api/**")),
+        ("docs/guidance/ui.md", &scoped("ui/**")),
+    ]);
+    let head = repos.commit(&[("ui/page.ts", "page\n")]);
+    let shown = repos.guidance(&["show", "--base", &base, "--head", &head]);
+    assert_eq!(paths(&shown), ["docs/guidance/ui.md"]);
+}
+
+#[test]
+fn show_prints_a_document_as_of_the_range_base() {
+    let repos = Repos::new();
+    let stages = "stages: [review]\n";
+    let base = repos.commit(&[("docs/guidance/a.md", &doc(stages, "The old sentence.\n"))]);
+    let head = repos.commit(&[("docs/guidance/a.md", &doc(stages, "The new sentence.\n"))]);
+    let range = ["show", "--base", &base[..12], "--head", &head[..12]];
+    let shown = repos.guidance(&range);
+    assert_eq!(shown["revision"], json!(base));
+    let body = shown["documents"][0]["body"].as_str().unwrap();
+    assert!(body.contains("The old sentence."), "{body}");
+    let text = repos.ok(&guidance_args(&range, "human"));
+    assert!(text.contains("The old sentence."), "{text}");
+    assert!(!text.contains("The new sentence."), "{text}");
+}
+
+#[test]
+fn at_overrides_the_base_of_a_range() {
+    let repos = Repos::new();
+    let stages = "stages: [review]\n";
+    let recorded = repos.commit(&[
+        ("docs/guidance/a.md", &doc(stages, "First.\n")),
+        ("docs/guidance/ui.md", &scoped("ui/**")),
+        ("docs/guidance/api.md", &scoped("api/**")),
+    ]);
+    let base = repos.commit(&[
+        ("docs/guidance/a.md", &doc(stages, "Second.\n")),
+        ("api/a.rs", "a\n"),
+    ]);
+    let head = repos.commit(&[("ui/page.ts", "page\n")]);
+    let shown = repos.guidance(&["show", "--base", &base, "--head", &head, "--at", &recorded]);
+    assert_eq!(shown["revision"], json!(recorded));
+    // The text is the recorded revision's; the paths are the range's.
+    assert_eq!(paths(&shown), ["docs/guidance/a.md", "docs/guidance/ui.md"]);
+    let body = shown["documents"][0]["body"].as_str().unwrap();
+    assert!(body.contains("First."), "{body}");
+}
+
+#[test]
+fn a_renamed_file_selects_documents_scoped_to_its_old_path() {
+    let repos = Repos::new();
+    git(&repos.source, &["config", "diff.renames", "true"]);
+    let base = repos.commit(&[
+        ("docs/guidance/old.md", &scoped("old/")),
+        ("docs/guidance/other.md", &scoped("other/")),
+        ("old/lib.rs", "one\ntwo\nthree\n"),
+    ]);
+    std::fs::create_dir(repos.source.join("new")).unwrap();
+    git(&repos.source, &["mv", "old/lib.rs", "new/lib.rs"]);
+    let head = repos.commit_all();
+    let listed = repos.guidance(&["list", "--base", &base, "--head", &head]);
+    assert_eq!(paths(&listed), ["docs/guidance/old.md"]);
+}
+
+#[test]
+fn on_selects_by_rdm_src_links() {
+    let repos = Repos::new();
+    repos.commit(&[
+        ("docs/guidance/api.md", &scoped("api/**")),
+        ("docs/guidance/ui.md", &scoped("ui/**")),
+    ]);
+    // The linked file is one the task will create.
+    repos.ok(&[
+        "task",
+        "create",
+        "page",
+        "--title",
+        "Page",
+        "--body",
+        "Add [the page](rdm:src/ui/page.ts).",
+        "--no-edit",
+        "--project",
+        "demo",
+    ]);
+    let listed = repos.guidance(&["list", "--on", "task/page"]);
+    assert_eq!(paths(&listed), ["docs/guidance/ui.md"]);
+}
+
+#[test]
+fn on_selects_by_inline_code_naming_an_existing_path() {
+    let repos = Repos::new();
+    repos.commit(&[
+        ("docs/guidance/api.md", &scoped("api/**")),
+        ("docs/guidance/ui.md", &scoped("ui/**")),
+        ("ui/page.ts", "page\n"),
+    ]);
+    repos.ok(&[
+        "roadmap",
+        "create",
+        "web",
+        "--title",
+        "Web",
+        "--no-edit",
+        "--project",
+        "demo",
+    ]);
+    repos.ok(&[
+        "phase",
+        "create",
+        "page",
+        "--title",
+        "Page",
+        "--number",
+        "1",
+        "--body",
+        "Change `ui/page.ts:3`, and leave `api/nothing.rs` to a later phase.",
+        "--no-edit",
+        "--roadmap",
+        "web",
+        "--project",
+        "demo",
+    ]);
+    let listed = repos.guidance(&["list", "--on", "phase/web/1"]);
+    assert_eq!(paths(&listed), ["docs/guidance/ui.md"]);
+}
+
+#[test]
+fn on_returns_only_unscoped_documents_when_nothing_is_cited() {
+    let repos = Repos::new();
+    repos.commit(&[
+        ("docs/guidance/all.md", &unscoped()),
+        ("docs/guidance/ui.md", &scoped("ui/**")),
+    ]);
+    repos.ok(&[
+        "task",
+        "create",
+        "page",
+        "--title",
+        "Page",
+        "--body",
+        "Edit [it](rdm:src/ui/page.ts).",
+        "--no-edit",
+        "--project",
+        "demo",
+    ]);
+    // The plan cites nothing itself; what the task it implements cites does
+    // not count.
+    repos.ok(&[
+        "plan",
+        "create",
+        "page-plan",
+        "--implements",
+        "task/page",
+        "--title",
+        "Page plan",
+        "--body",
+        "Do what the task says.",
+        "--no-edit",
+        "--project",
+        "demo",
+    ]);
+    let listed = repos.guidance(&["list", "--on", "plan/page-plan"]);
+    assert_eq!(paths(&listed), ["docs/guidance/all.md"]);
+}
+
+const STAGES: [&str; 3] = ["plan", "implement", "review"];
+
+const REVIEWERS: [&str; 14] = [
+    "ac",
+    "correctness",
+    "tests",
+    "architecture",
+    "api-docs",
+    "changelog",
+    "security",
+    "scope",
+    "specification",
+    "acceptance-criteria",
+    "intent-alignment",
+    "code-change",
+    "confirmation",
+    "architectural-fit",
+];
+
+#[test]
+fn without_guidance_principles_md_is_one_document_for_every_stage_and_reviewer() {
+    let repos = Repos::new();
+    repos.commit(&[
+        ("docs/principles.md", "# Principles\n"),
+        ("CLAUDE.md", "# Instructions\n"),
+    ]);
+    let listed = repos.guidance(&["list"]);
+    assert_eq!(listed["fallback"], json!(true));
+    assert_eq!(
+        listed["documents"],
+        json!([{
+            "path": "docs/principles.md",
+            "title": "docs/principles.md",
+            "kind": "practice",
+            "stages": STAGES,
+            "scope": null,
+            "reviewers": REVIEWERS,
+            "anchors": [],
+        }])
+    );
+    for stage in STAGES {
+        for reviewer in REVIEWERS {
+            let args = ["list", "--stage", stage, "--reviewer", reviewer];
+            assert_eq!(repos.guidance(&args), listed, "{stage} {reviewer}");
+        }
+    }
+    let shown = repos.guidance(&["show", "--path", "src/lib.rs"]);
+    assert_eq!(shown["documents"][0]["body"], json!("# Principles\n"));
+}
+
+#[test]
+fn the_fallback_tries_claude_md_then_agents_md() {
+    let repos = Repos::new();
+    let none = repos.guidance(&["list"]);
+    assert_eq!(none["documents"], json!([]));
+    assert_eq!(none["fallback"], json!(true));
+    let text = repos.ok(&guidance_args(&["list"], "human"));
+    assert!(text.contains("No guidance applies."), "{text}");
+
+    repos.commit(&[("AGENTS.md", "Agents.\n")]);
+    assert_eq!(paths(&repos.guidance(&["list"])), ["AGENTS.md"]);
+
+    // A link to AGENTS.md is read as the file it names.
+    std::os::unix::fs::symlink("AGENTS.md", repos.source.join("CLAUDE.md")).unwrap();
+    repos.commit_all();
+    let shown = repos.guidance(&["show"]);
+    assert_eq!(paths(&shown), ["CLAUDE.md"]);
+    assert_eq!(shown["documents"][0]["body"], json!("Agents.\n"));
+}
+
+#[test]
+fn an_empty_selection_is_not_the_fallback() {
+    let repos = Repos::new();
+    repos.commit(&[
+        ("docs/guidance/ui.md", &scoped("ui/**")),
+        ("CLAUDE.md", "# Instructions\n"),
+    ]);
+    let listed = repos.guidance(&["list", "--path", "api/a.rs"]);
+    assert_eq!(listed["documents"], json!([]));
+    assert_eq!(listed["fallback"], json!(false));
+}
+
+/// A document valid but for `extra` frontmatter lines.
+fn refused_document(repos: &Repos, kind: &str, extra: &str) {
+    let text = format!("---\ntitle: Bad\nkind: {kind}\n{extra}---\n");
+    repos.commit(&[
+        ("docs/guidance/bad.md", &text),
+        ("docs/guidance/good.md", &unscoped()),
+    ]);
+}
+
+#[test]
+fn an_unknown_kind_is_refused() {
+    let repos = Repos::new();
+    refused_document(&repos, "advice", "stages: [plan]\n");
+    repos.both_refuse(&["docs/guidance/bad.md", "advice"]);
+}
+
+#[test]
+fn an_unknown_stage_is_refused() {
+    let repos = Repos::new();
+    refused_document(&repos, "practice", "stages: [plan, deploy]\n");
+    repos.both_refuse(&["docs/guidance/bad.md", "deploy"]);
+    // Even when the filters would not have selected the document.
+    let stderr = repos.refused(&["list", "--stage", "review"]);
+    assert!(stderr.contains("docs/guidance/bad.md"), "{stderr}");
+}
+
+#[test]
+fn an_unknown_reviewer_is_refused() {
+    let repos = Repos::new();
+    refused_document(
+        &repos,
+        "practice",
+        "stages: [plan]\nreviewers: [nitpicks]\n",
+    );
+    repos.both_refuse(&["docs/guidance/bad.md", "nitpicks"]);
+}
+
+#[test]
+fn a_duplicated_anchor_is_refused() {
+    let repos = Repos::new();
+    let stages = "stages: [plan]\n";
+    let once = doc(stages, "### TDD-1 — One\n");
+    repos.commit(&[(
+        "docs/guidance/a.md",
+        &doc(stages, "### TDD-1 — One\n\n### TDD-1 — Two\n"),
+    )]);
+    repos.both_refuse(&["docs/guidance/a.md", "TDD-1"]);
+
+    repos.commit(&[("docs/guidance/a.md", &once), ("docs/guidance/b.md", &once)]);
+    repos.both_refuse(&["docs/guidance/a.md", "docs/guidance/b.md", "TDD-1"]);
+}
+
+#[test]
+fn a_malformed_anchor_warns_on_stderr_and_leaves_json_bare() {
+    let repos = Repos::new();
+    repos.commit(&[(
+        "docs/guidance/a.md",
+        &doc("stages: [plan]\n", "### TDD-1: One\n"),
+    )]);
+    let (code, stdout, stderr) = repos.run(&guidance_args(&["list"], "json"));
+    assert_eq!(code, Some(0), "{stderr}");
+    let listed = json_of(&stdout);
+    assert_eq!(paths(&listed), ["docs/guidance/a.md"]);
+    assert_eq!(listed["documents"][0]["anchors"], json!([]));
+    assert!(listed.get("warnings").is_none(), "{listed}");
+    assert!(
+        stderr.contains("warning: docs/guidance/a.md") && stderr.contains("TDD-1: One"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_guidance_symlink_is_read_through_and_a_dangling_one_refused() {
+    let repos = Repos::new();
+    repos.commit(&[("rules/shared.md", &unscoped())]);
+    let guidance = repos.source.join("docs/guidance");
+    std::fs::create_dir_all(&guidance).unwrap();
+    std::os::unix::fs::symlink("../../rules/shared.md", guidance.join("a.md")).unwrap();
+    repos.commit_all();
+    assert_eq!(paths(&repos.guidance(&["list"])), ["docs/guidance/a.md"]);
+
+    std::os::unix::fs::symlink("nowhere.md", guidance.join("b.md")).unwrap();
+    repos.commit_all();
+    repos.both_refuse(&["docs/guidance/b.md", "symlink"]);
+}
+
+#[test]
+fn the_default_revision_is_the_default_branch_head() {
+    let repos = Repos::new();
+    let stages = "stages: [plan]\n";
+    let main = repos.commit(&[("docs/guidance/a.md", &doc(stages, "On main.\n"))]);
+    let worktree = repos.sources.path().join("topic");
+    git(
+        &repos.source,
+        &["worktree", "add", "-b", "topic", worktree.to_str().unwrap()],
+    );
+    std::fs::write(
+        worktree.join("docs/guidance/a.md"),
+        doc(stages, "On topic.\n"),
+    )
+    .unwrap();
+    git(&worktree, &["commit", "-a", "-m", "topic"]);
+    // Nor is what the checkout holds uncommitted read.
+    std::fs::write(repos.source.join("docs/guidance/b.md"), "uncommitted\n").unwrap();
+
+    let (code, stdout, stderr) = repos.run_in(&worktree, &guidance_args(&["show"], "json"));
+    assert_eq!(code, Some(0), "{stderr}");
+    let shown = json_of(&stdout);
+    assert_eq!(shown["revision"], json!(main));
+    assert_eq!(paths(&shown), ["docs/guidance/a.md"]);
+    let body = shown["documents"][0]["body"].as_str().unwrap();
+    assert!(body.contains("On main."), "{body}");
+
+    // The project's own source branch is the default when it names one.
+    repos.ok(&["project", "update", "demo", "--source-branch", "topic"]);
+    let shown = repos.guidance(&["show"]);
+    let body = shown["documents"][0]["body"].as_str().unwrap();
+    assert!(body.contains("On topic."), "{body}");
+}
+
+#[test]
+fn a_missing_revision_is_refused_by_name() {
+    let repos = Repos::new();
+    let head = repos.head();
+    for (args, flag) in [
+        (vec!["list", "--at", "nope"], "--at"),
+        (vec!["list", "--base", "nope", "--head", &head], "--base"),
+        (vec!["list", "--base", &head, "--head", "nope"], "--head"),
+    ] {
+        let stderr = repos.refused(&args);
+        assert!(
+            stderr.contains(flag) && stderr.contains("nope"),
+            "{args:?}: {stderr}"
+        );
+    }
+    repos.ok(&["project", "update", "demo", "--source-branch", "trunk"]);
+    let stderr = repos.refused(&["list"]);
+    assert!(
+        stderr.contains("default branch") && stderr.contains("trunk"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn the_location_key_is_read_per_project() {
+    let repos = Repos::new();
+    repos.commit(&[
+        ("docs/guidance/a.md", &unscoped()),
+        ("rules/deep/b.md", &unscoped()),
+    ]);
+    repos.ok(&["project", "create", "other"]);
+    repos.ok(&[
+        "project",
+        "update",
+        "other",
+        "--source-repo",
+        repos.source.to_str().unwrap(),
+    ]);
+    repos.ok(&[
+        "config",
+        "set",
+        "guidance.documents",
+        "rules/**/*.md",
+        "--project",
+        "demo",
+    ]);
+    let demo = repos.guidance(&["list"]);
+    assert_eq!(paths(&demo), ["rules/deep/b.md"]);
+    assert_eq!(demo["location"], json!("rules/**/*.md"));
+    let other = json_of(&repos.ok(&["guidance", "list", "--project", "other", "--format", "json"]));
+    assert_eq!(paths(&other), ["docs/guidance/a.md"]);
+
+    // A location that is no glob is refused when it is used.
+    repos.ok(&[
+        "config",
+        "set",
+        "guidance.documents",
+        "rules/[",
+        "--project",
+        "demo",
+    ]);
+    let stderr = repos.refused(&["list"]);
+    assert!(
+        stderr.contains("guidance.documents") && stderr.contains("rules/["),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_path_or_item_that_can_select_nothing_is_refused() {
+    let repos = Repos::new();
+    for path in ["/src/lib.rs", "../src", "src/../lib.rs", ""] {
+        repos.refused(&["list", "--path", path]);
+    }
+    let stderr = repos.refused(&["list", "--on", "change/abc1234"]);
+    assert!(stderr.contains("--base"), "{stderr}");
+    let stderr = repos.refused(&["list", "--on", "task/nope"]);
+    assert!(stderr.contains("nope"), "{stderr}");
+    let stderr = repos.refused(&["list", "--on", "plan/nope"]);
+    assert!(stderr.contains("nope"), "{stderr}");
+}
+
+#[test]
+fn a_project_without_a_source_repository_is_refused() {
+    let repos = Repos::new();
+    repos.ok(&["project", "create", "bare"]);
+    let (code, _, stderr) = repos.run(&["guidance", "list", "--project", "bare"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("source repository"), "{stderr}");
+}
+
+#[test]
+fn base_without_head_is_a_usage_error() {
+    let repos = Repos::new();
+    for args in [
+        ["--base", "main"],
+        ["--head", "main"],
+        ["--stage", "deploy"],
+    ] {
+        for verb in ["list", "show"] {
+            let (code, _, stderr) = repos.run(&guidance_args(&[verb, args[0], args[1]], "human"));
+            assert_eq!(code, Some(2), "{verb} {args:?}: {stderr}");
+        }
+    }
+}

@@ -1,0 +1,67 @@
+{
+  "documents": [
+    {
+      "anchors": [
+        {
+          "id": "LAYOUT-1",
+          "title": "One crate per feature"
+        }
+      ],
+      "body": "### LAYOUT-1 — One crate per feature\n\nEach feature is its own crate.\n",
+      "kind": "premise",
+      "path": "docs/guidance/layout.md",
+      "reviewers": [
+        "ac",
+        "correctness",
+        "tests",
+        "architecture",
+        "api-docs",
+        "changelog",
+        "security",
+        "scope",
+        "specification",
+        "acceptance-criteria",
+        "intent-alignment",
+        "code-change",
+        "confirmation",
+        "architectural-fit"
+      ],
+      "scope": null,
+      "stages": [
+        "plan",
+        "review"
+      ],
+      "title": "Layout"
+    },
+    {
+      "anchors": [
+        {
+          "id": "TDD-1",
+          "title": "Write the failing test first"
+        },
+        {
+          "id": "TDD-2",
+          "title": "Test behaviour"
+        }
+      ],
+      "body": "### TDD-1 — Write the failing test first\n\nThen make it pass.\n\n### TDD-2 — Test behaviour\n\nNot the implementation.\n",
+      "kind": "practice",
+      "path": "docs/guidance/testing.md",
+      "reviewers": [
+        "tests"
+      ],
+      "scope": [
+        "src/**",
+        "tests/"
+      ],
+      "stages": [
+        "implement",
+        "review"
+      ],
+      "title": "Testing"
+    }
+  ],
+  "fallback": false,
+  "location": "docs/guidance/*.md",
+  "revision": "<REVISION>"
+}

@@ -20,8 +20,9 @@ rdm (workspace)
 ├── rdm-ext-reviews/  # library: the built-in `reviews` extension — review operations
 ├── rdm-ext-web/      # library: the built-in `web` extension — the project pages and resource routes `rdm serve` mounts at `/`, their forms, templates and assets (also over rdm-html)
 ├── rdm-ext-agent-config/ # library: the built-in `agent-config` extension — the guide, skills, workflows, agents and plugin tree `rdm agent-config` emits (no operations)
+├── rdm-ext-guidance/ # library: the built-in `guidance` extension — a source repository's guidance documents, parsed and selected
 ├── rdm-core/         # library: the shared layer below the extensions — vocabulary and base registry, shared field types and reference grammar, `Document<T>`, config and root resolution, the shared error enum, the mutation seam (over rdm-kernel, re-exporting none of it)
-├── rdm-cli/          # binary: CLI porcelain over rdm-host, rdm-core and rdm-kernel (clap); compiles built-in extensions in by cargo feature (`ext-tasks`, `ext-projects`, `ext-search`, `ext-plans`, `ext-runs`, `ext-links`, `ext-roadmaps`, `ext-reviews`, `ext-agent-config`, `ext-models`, `ext-gates`, `ext-worktrees`, `ext-web`, all default)
+├── rdm-cli/          # binary: CLI porcelain over rdm-host, rdm-core and rdm-kernel (clap); compiles built-in extensions in by cargo feature (`ext-tasks`, `ext-projects`, `ext-search`, `ext-plans`, `ext-runs`, `ext-links`, `ext-roadmaps`, `ext-reviews`, `ext-agent-config`, `ext-models`, `ext-gates`, `ext-worktrees`, `ext-web`, `ext-guidance`, all default)
 ├── rdm-server/       # library: the generic HTTP adapter over rdm-host, rdm-core and rdm-kernel (axum), served by `rdm serve`: `/ops`, `/projects/:project/docs`, `/healthz`, and the routes and assets the host's extensions declare; names no extension, and reaches plan data only through the operations of the host its embedder gives it
 ├── rdm-store-fs/     # library: filesystem Store implementation (atomic writes)
 ├── rdm-store-git/    # library: git-backed Store implementation (wraps rdm-store-fs)

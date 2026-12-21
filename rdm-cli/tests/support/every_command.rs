@@ -146,6 +146,7 @@ pub fn refusal_table(other_dir: &Path) -> Vec<(&'static str, Vec<String>)> {
         ("remote", p(&["remote", "list"])),
         ("hook", p(&["hook", "uninstall"])),
         ("worktree", p(&["worktree", "list"])),
+        ("guidance", p(&["guidance", "list", "--project", "p"])),
         ("verify", p(&["verify", "resolve", "--project", "p"])),
         ("session", p(&["session", "id"])),
         ("review", p(&["review", "list", "--project", "p"])),

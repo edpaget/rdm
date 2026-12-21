@@ -37,9 +37,9 @@ use rdm_kernel::kind::KindRegistry;
 /// `plans` under `ext-plans`, `reviews` under `ext-reviews`, `runs` under
 /// `ext-runs`, `links` under `ext-links`, `agent-config` under
 /// `ext-agent-config`, `gates` under `ext-gates`, `worktrees` under
-/// `ext-worktrees` and `web` under `ext-web`. The kind registry lists the kinds in the order the
-/// extensions declaring them are registered: `roadmap`, `phase`, `task`,
-/// `plan`, `review`, `run`.
+/// `ext-worktrees`, `web` under `ext-web` and `guidance` under `ext-guidance`.
+/// The kind registry lists the kinds in the order the extensions declaring
+/// them are registered: `roadmap`, `phase`, `task`, `plan`, `review`, `run`.
 fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = builtins_but_web();
     #[cfg(feature = "ext-web")]
@@ -77,6 +77,8 @@ fn builtins_but_web() -> ExtensionHostBuilder<'static> {
     let builder = builder.extension(Box::new(rdm_ext_gates::GatesExtension::new()));
     #[cfg(feature = "ext-worktrees")]
     let builder = builder.extension(Box::new(rdm_ext_worktrees::WorktreesExtension::new()));
+    #[cfg(feature = "ext-guidance")]
+    let builder = builder.extension(Box::new(rdm_ext_guidance::GuidanceExtension));
     builder
 }
 
@@ -219,6 +221,8 @@ pub(crate) fn builtin_names() -> BTreeSet<&'static str> {
     names.insert(rdm_ext_worktrees::WorktreesExtension::NAME);
     #[cfg(feature = "ext-web")]
     names.insert(rdm_ext_web::WebExtension::NAME);
+    #[cfg(feature = "ext-guidance")]
+    names.insert(rdm_ext_guidance::GuidanceExtension::NAME);
     names
 }
 
