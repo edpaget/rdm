@@ -2,7 +2,6 @@
 //! stamp `rdm review restamp` records: the source HEAD and, when given,
 //! its branch.
 
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_roadmaps::RoadmapsExtension;
 use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_extkit::items::{PlanItems, TopLevel};
@@ -10,13 +9,14 @@ use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
 };
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::store::{MemoryStore, Store};
 
 const PROJECT: &str = "demo";
 
 /// The registry the roadmaps extension's host assembles: what the seeds
 /// edit a phase through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| host().into_kinds());
     &KINDS
 }

@@ -9,7 +9,7 @@ use crate::model::{Phase, Roadmap};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
-use rdm_core::store::Store;
+use rdm_kernel::store::Store;
 
 /// A node in the plan hierarchy tree.
 #[derive(Debug, Clone, Serialize)]

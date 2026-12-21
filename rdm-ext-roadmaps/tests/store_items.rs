@@ -4,9 +4,8 @@
 //! roadmaps extension itself writes and answers, byte for byte, on
 //! canonical files.
 
-use rdm_core::document::{Document, UnknownKeys};
+use rdm_core::document::Document;
 use rdm_core::model::{Difficulty, GateOverride, ModelTier, Priority};
-use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_roadmaps::RoadmapsExtension;
 use rdm_ext_roadmaps::model::{Phase, PhaseStatus, Roadmap};
 use rdm_extkit::items::{Calls, TopLevel};
@@ -15,6 +14,8 @@ use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, seed_bare_phase, seed_phase, seed_roadmap, set_phase_status,
 };
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "demo";
@@ -22,8 +23,8 @@ const ROADMAP: &str = "rm";
 const STEM: &str = "phase-1-core";
 
 /// The registry of the kinds core and the roadmaps extension declare.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| host().into_kinds());
     &KINDS
 }

@@ -20,7 +20,7 @@ pub use roadmap::CreateRoadmap;
 /// tests, mirroring `rdm_core::document`'s own.
 #[cfg(test)]
 pub(crate) mod unknown_keys_support {
-    use rdm_core::store::{RelPath, Store};
+    use rdm_kernel::store::{RelPath, Store};
 
     /// Top-level keys no frontmatter type declares, as another tool might
     /// write them.

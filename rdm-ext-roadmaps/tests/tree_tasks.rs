@@ -2,16 +2,16 @@
 //! tasks here exist only in the `test-support` stand-in, never in the
 //! store. A host that offers no task operations shows a tree with no tasks.
 
-use rdm_core::store::MemoryStore;
 use rdm_ext_roadmaps::RoadmapsExtension;
 use rdm_extkit::test_support::{Items, ItemsStub, Task};
 use rdm_host::{CallContext, ExtensionHost, Ports};
+use rdm_kernel::store::MemoryStore;
 use serde_json::{Value, json};
 
 /// The registry of the kinds core and the tasks and plans extensions
 /// declare: what these tests read task and plan files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))

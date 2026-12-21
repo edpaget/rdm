@@ -8,13 +8,13 @@ use std::collections::BTreeMap;
 
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
-use rdm_core::store::{DirEntryKind, MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_roadmaps::Error;
 use rdm_ext_roadmaps::model::Phase;
 use rdm_ext_roadmaps::ops::reorder::{Renumber, SplitPhase, renumber_phases, split_phase};
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, seed_bare_phase, seed_phase, seed_roadmap,
 };
+use rdm_kernel::store::{DirEntryKind, MemoryStore, RelPath, Store, VersionedStore};
 
 const PROJECT: &str = "fbm";
 const ROADMAP: &str = "r";
@@ -334,8 +334,8 @@ fn renumbering_a_missing_roadmap_is_roadmap_not_found() {
 
 /// The registry of the kinds core and the roadmaps extension declare: what
 /// these tests read roadmap and phase files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| host().into_kinds());
     &KINDS
 }

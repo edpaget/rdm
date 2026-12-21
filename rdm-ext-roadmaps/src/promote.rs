@@ -10,13 +10,14 @@
 //! view.
 
 use crate::model::{Phase, PhaseStatus, Roadmap};
-use rdm_core::doc::Doc;
-use rdm_core::document::{DeclaredKeys, Document, UnknownKeys};
+use rdm_core::document::{DeclaredKeys, Document};
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::kind::KindRegistry;
-use rdm_core::store::{RelPath, Store};
 use rdm_extkit::items::{Calls, PlanItems, TaskRecord};
+use rdm_kernel::doc::Doc;
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::store::{RelPath, Store};
 
 use crate::error::{Error, Result};
 
@@ -41,7 +42,7 @@ fn task_path(kinds: &KindRegistry, project: &str, slug: &str) -> Result<RelPath>
 }
 
 /// Every frontmatter key the host's task kind declares, through its
-/// [`declared_keys`](rdm_core::kind::KindHooks::declared_keys) hook: what
+/// [`declared_keys`](rdm_kernel::kind::KindHooks::declared_keys) hook: what
 /// tells the task's own keys from the unknown ones promote carries onto the
 /// phase. [`Error::TaskKeysUndeclared`] when the host does not know the
 /// kind, or its task kind declares no keys.

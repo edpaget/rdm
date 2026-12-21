@@ -8,8 +8,8 @@ use std::str::FromStr;
 use chrono::NaiveDate;
 use rdm_core::document::DeclaredKeys;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::kind::{Lifecycle, StatusValue};
 use rdm_core::model::{Difficulty, GateOverride, ModelTier, ParseError, Priority, StatusNote};
+use rdm_kernel::kind::{Lifecycle, StatusValue};
 use serde::{Deserialize, Serialize};
 
 /// The phase kind's status values, each on the shared [`Lifecycle`]: the
@@ -212,7 +212,7 @@ pub struct Phase {
 
 impl DeclaredKeys for Phase {
     fn declared_keys() -> &'static [&'static str] {
-        rdm_core::kernel::frontmatter::struct_fields::<Self>()
+        rdm_kernel::frontmatter::struct_fields::<Self>()
     }
 }
 
@@ -362,7 +362,7 @@ impl From<Roadmap> for RoadmapRepr {
 
 impl DeclaredKeys for Roadmap {
     fn declared_keys() -> &'static [&'static str] {
-        rdm_core::kernel::frontmatter::struct_fields::<Self>()
+        rdm_kernel::frontmatter::struct_fields::<Self>()
     }
 }
 
@@ -437,10 +437,9 @@ mod tests {
             (PhaseStatus::WontFix, "wont-fix"),
         ];
         for (variant, expected_yaml) in variants {
-            let yaml = rdm_core::kernel::frontmatter::to_string(&variant).unwrap();
+            let yaml = rdm_kernel::frontmatter::to_string(&variant).unwrap();
             assert_eq!(yaml.trim(), expected_yaml);
-            let parsed: PhaseStatus =
-                rdm_core::kernel::frontmatter::from_frontmatter(&yaml).unwrap();
+            let parsed: PhaseStatus = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
             assert_eq!(parsed, variant);
         }
     }
@@ -454,7 +453,7 @@ status: done
 completed: 2026-03-13
 commit: abc123def456
 "#;
-        let phase: Phase = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let phase: Phase = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(phase.phase, 1);
         assert_eq!(phase.title, "Core valuation layer");
         assert_eq!(phase.status, PhaseStatus::Done);
@@ -472,7 +471,7 @@ phase: 2
 title: Keeper service threading
 status: not-started
 "#;
-        let phase: Phase = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let phase: Phase = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(phase.phase, 2);
         assert_eq!(phase.status, PhaseStatus::NotStarted);
         assert_eq!(phase.completed, None);
@@ -486,7 +485,7 @@ phase: 2
 title: Keeper service threading
 status: not-started
 "#;
-        let phase: Phase = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let phase: Phase = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(phase.difficulty, None);
         assert_eq!(phase.model, None);
     }
@@ -508,7 +507,7 @@ status: not-started
             blocked_reason: None,
             gate_override: None,
         };
-        let yaml = rdm_core::kernel::frontmatter::to_string(&phase).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&phase).unwrap();
         assert!(!yaml.contains("difficulty"));
         assert!(!yaml.contains("model"));
         assert!(!yaml.contains("blocked_reason"));
@@ -531,10 +530,10 @@ status: not-started
             blocked_reason: None,
             gate_override: None,
         };
-        let yaml = rdm_core::kernel::frontmatter::to_string(&phase).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&phase).unwrap();
         assert!(yaml.contains("difficulty: hard"));
         assert!(yaml.contains("model: large"));
-        let parsed: Phase = rdm_core::kernel::frontmatter::from_frontmatter(&yaml).unwrap();
+        let parsed: Phase = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
         assert_eq!(parsed.difficulty, Some(Difficulty::Hard));
         assert_eq!(parsed.model, Some(ModelTier::Large));
     }
@@ -556,9 +555,9 @@ status: not-started
             blocked_reason: Some("ambiguous acceptance criterion".to_string()),
             gate_override: None,
         };
-        let yaml = rdm_core::kernel::frontmatter::to_string(&phase).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&phase).unwrap();
         assert!(yaml.contains("blocked_reason: ambiguous acceptance criterion"));
-        let parsed: Phase = rdm_core::kernel::frontmatter::from_frontmatter(&yaml).unwrap();
+        let parsed: Phase = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
         assert_eq!(
             parsed.blocked_reason.as_deref(),
             Some("ambiguous acceptance criterion")
@@ -572,7 +571,7 @@ phase: 2
 title: Keeper service threading
 status: not-started
 "#;
-        let phase: Phase = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let phase: Phase = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(phase.started_head, None);
     }
 
@@ -593,9 +592,9 @@ status: not-started
             blocked_reason: None,
             gate_override: None,
         };
-        let yaml = rdm_core::kernel::frontmatter::to_string(&phase).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&phase).unwrap();
         assert!(yaml.contains("started_head: deadbeefcafe"));
-        let parsed: Phase = rdm_core::kernel::frontmatter::from_frontmatter(&yaml).unwrap();
+        let parsed: Phase = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
         assert_eq!(parsed.started_head.as_deref(), Some("deadbeefcafe"));
     }
 
@@ -607,7 +606,7 @@ title: Core valuation layer
 status: not-started
 tags: [infra, search]
 "#;
-        let phase: Phase = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let phase: Phase = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(
             phase.tags,
             Some(vec!["infra".to_string(), "search".to_string()])
@@ -621,7 +620,7 @@ phase: 2
 title: Keeper service threading
 status: not-started
 "#;
-        let phase: Phase = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let phase: Phase = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(phase.tags, None);
     }
 
@@ -635,7 +634,7 @@ phases:
   - phase-1-only
 tags: [api, cli]
 "#;
-        let roadmap: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let roadmap: Roadmap = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(
             roadmap.tags,
             Some(vec!["api".to_string(), "cli".to_string()])
@@ -651,7 +650,7 @@ title: Solo Roadmap
 phases:
   - phase-1-only
 "#;
-        let roadmap: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let roadmap: Roadmap = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(roadmap.tags, None);
     }
 
@@ -667,7 +666,7 @@ phases:
 dependencies:
   - keeper-surplus-value
 "#;
-        let roadmap: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let roadmap: Roadmap = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(roadmap.project, "fbm");
         assert_eq!(roadmap.roadmap, "two-way-players");
         assert_eq!(roadmap.phases.len(), 2);
@@ -686,7 +685,7 @@ title: Solo Roadmap
 phases:
   - phase-1-only
 "#;
-        let roadmap: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let roadmap: Roadmap = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(roadmap.dependencies, None);
     }
 
@@ -700,7 +699,7 @@ phases:
   - phase-1-patch
 priority: high
 "#;
-        let roadmap: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let roadmap: Roadmap = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(roadmap.priority, Some(Priority::High));
     }
 
@@ -713,7 +712,7 @@ title: Solo Roadmap
 phases:
   - phase-1-only
 "#;
-        let roadmap: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        let roadmap: Roadmap = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
         assert_eq!(roadmap.priority, None);
     }
 
@@ -728,7 +727,7 @@ phases:
             priority: Some(Priority::Critical),
             tags: None,
         };
-        let yaml = rdm_core::kernel::frontmatter::to_string(&roadmap).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&roadmap).unwrap();
         assert!(yaml.contains("priority: critical"));
     }
 
@@ -743,7 +742,7 @@ phases:
             priority: None,
             tags: None,
         };
-        let yaml = rdm_core::kernel::frontmatter::to_string(&roadmap).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&roadmap).unwrap();
         assert!(!yaml.contains("priority"));
     }
 
@@ -767,7 +766,7 @@ phases:
             priority: None,
             tags: None,
         };
-        let yaml = rdm_core::kernel::frontmatter::to_string(&roadmap).unwrap();
+        let yaml = rdm_kernel::frontmatter::to_string(&roadmap).unwrap();
         assert_eq!(
             yaml,
             roadmap_yaml(
@@ -804,7 +803,7 @@ phases:
             ),
         ] {
             let yaml = roadmap_yaml(&phases, &deps);
-            let roadmap: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(&yaml).unwrap();
+            let roadmap: Roadmap = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
             assert_eq!(roadmap.phases, expected_phases, "{yaml}");
             assert_eq!(roadmap.dependencies, expected_deps, "{yaml}");
         }
@@ -820,22 +819,19 @@ phases:
         ];
         let deps = ["rdm:phase/beta/phase-1-a", "rdm:x", "rdm:roadmap/a/b"];
         let yaml = roadmap_yaml(&phases, &deps);
-        let roadmap: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(&yaml).unwrap();
+        let roadmap: Roadmap = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
         assert_eq!(roadmap.phases, strings(&phases));
         assert_eq!(roadmap.dependencies, Some(strings(&deps)));
-        assert_eq!(
-            rdm_core::kernel::frontmatter::to_string(&roadmap).unwrap(),
-            yaml
-        );
+        assert_eq!(rdm_kernel::frontmatter::to_string(&roadmap).unwrap(), yaml);
     }
 
     #[test]
     fn a_bare_roadmap_reads_the_same_after_it_is_written_as_links() {
         let yaml = roadmap_yaml(&["phase-1-a", "phase-2-b"], &["beta"]);
-        let bare: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(&yaml).unwrap();
-        let written = rdm_core::kernel::frontmatter::to_string(&bare).unwrap();
+        let bare: Roadmap = rdm_kernel::frontmatter::from_frontmatter(&yaml).unwrap();
+        let written = rdm_kernel::frontmatter::to_string(&bare).unwrap();
         assert_ne!(written, yaml);
-        let again: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(&written).unwrap();
+        let again: Roadmap = rdm_kernel::frontmatter::from_frontmatter(&written).unwrap();
         assert_eq!(again, bare);
     }
 
@@ -850,8 +846,8 @@ phases:
             priority: None,
             tags: None,
         };
-        let written = rdm_core::kernel::frontmatter::to_string(&roadmap).unwrap();
-        let again: Roadmap = rdm_core::kernel::frontmatter::from_frontmatter(&written).unwrap();
+        let written = rdm_kernel::frontmatter::to_string(&roadmap).unwrap();
+        let again: Roadmap = rdm_kernel::frontmatter::from_frontmatter(&written).unwrap();
         assert_eq!(again, roadmap);
     }
 

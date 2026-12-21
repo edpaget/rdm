@@ -5,7 +5,6 @@
 //! error; lenient, it is kept with no phases.
 
 use rdm_core::model::Priority;
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_roadmaps::RoadmapsExtension;
 use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_extkit::items::{PlanItems, TopLevel};
@@ -13,11 +12,12 @@ use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap, set_phase_status,
 };
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::store::{MemoryStore, Store};
 
 /// The registry of the kinds core and the tasks and plans extensions
 /// declare: the base [`host`] registers the roadmaps extension over.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
@@ -31,8 +31,8 @@ fn kinds() -> &'static rdm_core::kind::KindRegistry {
 const PROJECT: &str = "demo";
 
 /// The registry [`host`] assembles: what the seeds edit a phase through.
-fn registered() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn registered() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| host().into_kinds());
     &KINDS
 }
@@ -168,7 +168,7 @@ fn every_roadmap_is_listed_with_its_computed_status_and_its_phases_in_order() {
     let late = &mixed.phases.as_ref().unwrap()[1];
     assert_eq!(late.number, 10);
     assert_eq!(late.status, PhaseStatus::Blocked.to_string());
-    assert_eq!(late.lifecycle, rdm_core::kind::Lifecycle::Blocked);
+    assert_eq!(late.lifecycle, rdm_kernel::kind::Lifecycle::Blocked);
     assert_eq!(late.blocked_reason.as_deref(), Some("waiting"));
     assert_eq!(late.body, "Do it.\n");
 }

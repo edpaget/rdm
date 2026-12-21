@@ -11,7 +11,7 @@ use rdm_core::ops::update::{
     BodyUpdate, DifficultyUpdate, GateOverrideUpdate, ModelTierUpdate, ReasonUpdate, TagsUpdate,
     TitleUpdate,
 };
-use rdm_core::store::Store;
+use rdm_kernel::store::Store;
 
 /// Returns `true` for the "active work" group: `in-progress`,
 /// `needs-review`, or `reviewed`.
@@ -55,14 +55,14 @@ pub fn phase_stem(slug: &str) -> String {
 /// stored under a legacy `phase-<n>-<slug>` stem, which `slug` would then
 /// shadow; or a store error listing the roadmap's phases.
 pub fn validate_new_phase_slug(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &impl Store,
     project: &str,
     roadmap: &str,
     slug: &str,
 ) -> Result<()> {
-    use rdm_core::kind::AliasForm;
     use rdm_core::vocabulary::{ACTIVE, PHASE, legacy_phase_remainder, phase_stem_alias_form};
+    use rdm_kernel::kind::AliasForm;
     let stem = phase_stem(slug);
     let at = kinds
         .path(
@@ -170,7 +170,7 @@ pub struct CreatePhase<'a> {
     /// Markdown body below the frontmatter. `None` yields an empty body.
     pub body: Option<&'a str>,
     /// Optional tags for categorization. Normalized with
-    /// [`rdm_core::tags::normalize_tags`] (trimmed, empties dropped, de-duplicated);
+    /// [`rdm_kernel::tags::normalize_tags`] (trimmed, empties dropped, de-duplicated);
     /// a list that normalizes to empty is stored as no tags.
     pub tags: Option<Vec<String>>,
     /// Difficulty estimate to apply on creation.
@@ -214,7 +214,7 @@ pub struct CreatePhase<'a> {
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
 /// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn create_phase(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &mut impl Store,
     req: CreatePhase<'_>,
 ) -> Result<Document<Phase>> {
@@ -229,7 +229,7 @@ pub fn create_phase(
         difficulty,
         model,
     } = req;
-    let tags = rdm_core::tags::normalize_optional_tags(tags);
+    let tags = rdm_kernel::tags::normalize_optional_tags(tags);
     let roadmap_file = crate::kind::roadmap_path(project, roadmap);
     if !store.exists(&roadmap_file) {
         return Err(Error::RoadmapNotFound(roadmap.to_string()));
@@ -277,7 +277,7 @@ pub fn create_phase(
             gate_override: None,
         },
         body: body.unwrap_or_default().to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     apply_phase_estimate(&mut doc, difficulty, model);
     crate::io::write_phase(store, project, roadmap, &stem, &doc)?;
@@ -753,7 +753,7 @@ fn update_phase_with_estimate_inner(
 ///
 /// Returns [`CoreError::FrontmatterParse`] if serializing the phase fails.
 pub fn phase_estimate_snapshot(doc: &Document<Phase>) -> Result<String> {
-    Ok(rdm_core::store::content_digest(&doc.render()?))
+    Ok(rdm_kernel::store::content_digest(&doc.render()?))
 }
 
 /// Applies an estimate only to the exact, still-unestimated phase snapshot.
@@ -1113,7 +1113,7 @@ pub fn phase_plans(
 /// As [`resolve_phase_stem`], [`crate::io::load_phase`] /
 /// [`crate::io::load_phase_at`], [`list_phases`], [`phase_plans`] and
 /// [`phase_detail_json`].
-pub fn phase_view<S: rdm_core::store::VersionedStore + rdm_extkit::items::Calls>(
+pub fn phase_view<S: rdm_kernel::store::VersionedStore + rdm_extkit::items::Calls>(
     store: &mut S,
     project: &str,
     roadmap: &str,
@@ -1167,7 +1167,7 @@ mod tests {
 
     use super::*;
     use crate::ops::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
-    use rdm_core::store::MemoryStore;
+    use rdm_kernel::store::MemoryStore;
 
     #[test]
     fn update_phase_keeps_unknown_frontmatter() {

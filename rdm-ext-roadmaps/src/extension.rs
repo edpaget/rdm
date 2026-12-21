@@ -1515,7 +1515,7 @@ impl Extension for RoadmapsExtension {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
-    fn kinds(&self) -> Vec<rdm_core::kind::KindSpec> {
+    fn kinds(&self) -> Vec<rdm_kernel::kind::KindSpec> {
         vec![crate::kind::ROADMAP_KIND, crate::kind::PHASE_KIND]
     }
 
@@ -1968,7 +1968,7 @@ impl Extension for RoadmapsExtension {
                 let TreeInput { project, active } = KIT.input(raw)?;
                 // A missing project is this extension's to report, before
                 // any task is read.
-                if !rdm_core::store::Store::exists(
+                if !rdm_kernel::store::Store::exists(
                     &store,
                     &rdm_core::paths::project_md_path(&project),
                 ) {
@@ -2081,8 +2081,8 @@ mod tests {
 
     #[test]
     fn roadmap_deps_lists_each_roadmap_with_dependencies_in_listing_order() {
-        use rdm_core::store::MemoryStore;
         use rdm_extkit::test_support::seed::{SeedRoadmap, seed_roadmap};
+        use rdm_kernel::store::MemoryStore;
 
         let mut store = MemoryStore::new();
         rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();

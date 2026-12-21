@@ -128,13 +128,13 @@ pub enum Error {
     /// tell the task's own keys from the unknown ones it carries onto the
     /// phase, and the host's registry has none: it does not know the task
     /// kind, or its task kind declares no
-    /// [`declared_keys`](rdm_core::kind::KindHooks::declared_keys) hook.
+    /// [`declared_keys`](rdm_kernel::kind::KindHooks::declared_keys) hook.
     TaskKeysUndeclared,
     /// The kernel refused to relocate a document between layouts. A store
     /// failure is reported as [`Error::Core`] instead; archive and unarchive
     /// check that what they move exists first, so any other refusal is
     /// internal.
-    Relocate(rdm_core::kernel::relocate::RelocateError),
+    Relocate(rdm_kernel::relocate::RelocateError),
 }
 
 /// A `Result` whose error is the roadmaps extension's [`Error`].
@@ -261,8 +261,8 @@ impl From<rdm_core::error::Error> for Error {
     }
 }
 
-impl From<rdm_core::kernel::Error> for Error {
-    fn from(err: rdm_core::kernel::Error) -> Self {
+impl From<rdm_kernel::Error> for Error {
+    fn from(err: rdm_kernel::Error) -> Self {
         Error::Core(err.into())
     }
 }
@@ -273,10 +273,10 @@ impl From<std::io::Error> for Error {
     }
 }
 
-impl From<rdm_core::kernel::relocate::RelocateError> for Error {
-    fn from(err: rdm_core::kernel::relocate::RelocateError) -> Self {
+impl From<rdm_kernel::relocate::RelocateError> for Error {
+    fn from(err: rdm_kernel::relocate::RelocateError) -> Self {
         match err {
-            rdm_core::kernel::relocate::RelocateError::Store(err) => Error::Core(err.into()),
+            rdm_kernel::relocate::RelocateError::Store(err) => Error::Core(err.into()),
             other => Error::Relocate(other),
         }
     }
@@ -437,8 +437,8 @@ mod tests {
 
     #[test]
     fn a_relocate_store_failure_is_a_core_error() {
-        let err = Error::from(rdm_core::kernel::relocate::RelocateError::Store(
-            rdm_core::kernel::Error::Io(std::io::Error::other("disk")),
+        let err = Error::from(rdm_kernel::relocate::RelocateError::Store(
+            rdm_kernel::Error::Io(std::io::Error::other("disk")),
         ));
         assert!(matches!(err, Error::Core(_)), "{err:?}");
     }

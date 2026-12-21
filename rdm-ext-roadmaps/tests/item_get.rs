@@ -4,10 +4,10 @@
 //! them. A missing item is the extension's own `not-found`; an item whose
 //! own file does not parse is that parse error.
 
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_roadmaps::RoadmapsExtension;
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, Ports};
+use rdm_kernel::store::{MemoryStore, Store};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "demo";

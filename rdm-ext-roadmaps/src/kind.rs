@@ -13,15 +13,15 @@
 
 use std::sync::LazyLock;
 
-use rdm_core::describe::{EntityInfo, FieldInfo};
 use rdm_core::document::DeclaredKeys;
-use rdm_core::kernel::error::ViewError;
-use rdm_core::kind::{
+use rdm_core::model::StatusNote;
+use rdm_core::vocabulary::{ACTIVE, ARCHIVE, PHASE, PHASE_LEGACY, PHASE_NUMBER, ROADMAP};
+use rdm_kernel::describe::{EntityInfo, FieldInfo};
+use rdm_kernel::error::ViewError;
+use rdm_kernel::kind::{
     Alias, Backlink, KindHooks, KindRegistry, KindSpec, Layout, ReferenceField, Roles,
 };
-use rdm_core::model::StatusNote;
-use rdm_core::store::RelPath;
-use rdm_core::vocabulary::{ACTIVE, ARCHIVE, PHASE, PHASE_LEGACY, PHASE_NUMBER, ROADMAP};
+use rdm_kernel::store::RelPath;
 
 use crate::model::{PHASE_STATUSES, Phase, PhaseStatus, Roadmap};
 

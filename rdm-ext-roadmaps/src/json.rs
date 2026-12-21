@@ -392,7 +392,7 @@ mod tests {
                 gate_override: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
@@ -408,7 +408,7 @@ mod tests {
                 tags: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 

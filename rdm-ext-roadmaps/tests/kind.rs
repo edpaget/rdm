@@ -8,15 +8,10 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::LazyLock;
 
 use chrono::NaiveDate;
-use rdm_core::describe::{EntityInfo, FieldInfo};
-use rdm_core::doc::Doc;
-use rdm_core::document::{DeclaredKeys, Document, UnknownKeys};
+use rdm_core::document::{DeclaredKeys, Document};
 use rdm_core::item_ref::ItemRef;
-use rdm_core::kind::{AliasForm, DocRef, KindRegistry};
 use rdm_core::model::{Difficulty, GateOverride, ModelTier, Priority, ReviewTarget};
 use rdm_core::ops::update::TagsUpdate;
-use rdm_core::store::{DirEntryKind, MemoryStore, RelPath, Store};
-use rdm_core::tags;
 use rdm_core::vocabulary::base_registry;
 use rdm_core::vocabulary::{ACTIVE, ARCHIVE, PHASE, ROADMAP, phase_stem_alias_form};
 use rdm_ext_roadmaps::RoadmapsExtension;
@@ -26,6 +21,12 @@ use rdm_ext_roadmaps::kind::{
 };
 use rdm_ext_roadmaps::model::{Phase, PhaseStatus, Roadmap};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost, Ports};
+use rdm_kernel::describe::{EntityInfo, FieldInfo};
+use rdm_kernel::doc::Doc;
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::kind::{AliasForm, DocRef, KindRegistry};
+use rdm_kernel::store::{DirEntryKind, MemoryStore, RelPath, Store};
+use rdm_kernel::tags;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -957,7 +958,7 @@ fn store_with_every_layout() -> MemoryStore {
         DocRef::new(PHASE, "old/phase-1-first"),
         DocRef::new(ROADMAP, "old"),
     ] {
-        rdm_core::kernel::relocate::relocate(kinds(), &mut store, "p", &doc, ARCHIVE).unwrap();
+        rdm_kernel::relocate::relocate(kinds(), &mut store, "p", &doc, ARCHIVE).unwrap();
     }
     store
 }

@@ -6,20 +6,21 @@
 //! writing the consolidated one through `task.fold-into`.
 
 use chrono::NaiveDate;
-use rdm_core::document::{Document, UnknownKeys};
+use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::Priority;
-use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_roadmaps::Error;
 use rdm_ext_roadmaps::promote::{consolidate_task, promote_task};
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::test_support::StoreItems;
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
@@ -287,8 +288,8 @@ fn promote_task_refuses_an_unknown_alias_to_a_key_the_phase_declares_and_writes_
 }
 
 /// `kinds` with its `task` kind declaring no frontmatter keys.
-fn without_task_keys(kinds: &rdm_core::kind::KindRegistry) -> rdm_core::kind::KindRegistry {
-    let mut out = rdm_core::kind::KindRegistry::new();
+fn without_task_keys(kinds: &rdm_kernel::kind::KindRegistry) -> rdm_kernel::kind::KindRegistry {
+    let mut out = rdm_kernel::kind::KindRegistry::new();
     for kind in kinds.kinds() {
         let mut spec = *kind.spec();
         if spec.name == rdm_core::vocabulary::TASK {

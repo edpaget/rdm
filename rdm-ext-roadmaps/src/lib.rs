@@ -56,9 +56,9 @@
 //! the kind-generic status write `rdm_core::ops::status_write`, and
 //! `rdm_core::json::PlanRefJson`. Archive
 //! and unarchive move documents with the kernel's relocate primitive
-//! (`rdm_core::kernel::relocate`).
+//! (`rdm_kernel::relocate`).
 //!
-//! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
+//! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core` and the shared `rdm-extkit`,
 //! and on no other extension crate. The `rdm` binary compiles it in behind
 //! its default `ext-roadmaps` cargo feature.
 
@@ -79,8 +79,8 @@ pub use extension::RoadmapsExtension;
 /// The registry of the kinds core and the roadmaps extension declare: what
 /// the unit tests read roadmap and phase files through.
 #[cfg(test)]
-pub(crate) fn test_kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+pub(crate) fn test_kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(crate::RoadmapsExtension::new()))

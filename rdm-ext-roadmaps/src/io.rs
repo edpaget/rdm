@@ -5,8 +5,8 @@
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::io::{ensure_links_min_rdm_version, parse_stored, parse_stored_at};
-use rdm_core::kind::AliasForm;
-use rdm_core::store::{RelPath, Store, VersionedStore};
+use rdm_kernel::kind::AliasForm;
+use rdm_kernel::store::{RelPath, Store, VersionedStore};
 
 use crate::model::{Phase, Roadmap};
 use crate::{Error, Result};
@@ -30,7 +30,7 @@ pub fn load_roadmap(store: &impl Store, project: &str, roadmap: &str) -> Result<
 
 /// Whether phase `phase_stem` of active roadmap `roadmap` exists: its file
 /// is there and the phase kind holds that path
-/// ([`KindRegistry::holds`](rdm_core::kind::KindRegistry::holds)). The stem
+/// ([`KindRegistry::holds`](rdm_kernel::kind::KindRegistry::holds)). The stem
 /// `roadmap` therefore never names a phase: its path is the roadmap's own
 /// `roadmap.md`, which the roadmap kind holds.
 #[must_use]
@@ -437,7 +437,7 @@ mod tests {
     use super::*;
     use crate::model::PhaseStatus;
     use rdm_core::model::Project;
-    use rdm_core::store::MemoryStore;
+    use rdm_kernel::store::MemoryStore;
 
     fn strings<'a>(items: impl IntoIterator<Item = &'a str>) -> Vec<String> {
         items.into_iter().map(ToString::to_string).collect()
@@ -460,7 +460,7 @@ mod tests {
                 source: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         store
             .write(
@@ -538,7 +538,7 @@ Details.
                 tags: None,
             },
             body: "Roadmap body.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_roadmap(&mut store, "test", "alpha", &doc).unwrap();
         let loaded = load_roadmap(&store, "test", "alpha").unwrap();
@@ -558,7 +558,7 @@ Details.
                 tags: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
@@ -703,7 +703,7 @@ Details.
                 gate_override: None,
             },
             body: "Phase body.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_phase(&mut store, "test", "alpha", "phase-1-one", &doc).unwrap();
         let loaded = load_phase(&store, "test", "alpha", "phase-1-one").unwrap();
@@ -735,7 +735,7 @@ Details.
                 tags: None,
             },
             body: "Archived roadmap body.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         let path = crate::kind::archived_roadmap_path("test", "alpha");
         store.write(&path, doc.render().unwrap()).unwrap();
@@ -774,7 +774,7 @@ Details.
                 gate_override: None,
             },
             body: "Archived phase body.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         let path = crate::kind::archived_phase_path("test", "alpha", "phase-1-one");
         store.write(&path, doc.render().unwrap()).unwrap();
@@ -809,7 +809,7 @@ Details.
                 tags: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         let bound = [("project", "test"), ("roadmap", slug)];
         let path = registry().path(ROADMAP, layout, &bound).unwrap();
@@ -832,7 +832,7 @@ Details.
                     gate_override: None,
                 },
                 body: String::new(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             };
             let path = registry()
                 .path(PHASE, layout, &[bound[0], bound[1], ("stem", stem)])
@@ -1112,7 +1112,7 @@ Details.
                 tags: None,
             },
             body: body.to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_roadmap(store, "test", "alpha", &doc).unwrap();
     }
@@ -1135,7 +1135,7 @@ Details.
                 gate_override: None,
             },
             body: body.to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_phase(store, "test", "alpha", "phase-1-one", &doc).unwrap();
     }
@@ -1231,7 +1231,7 @@ Details.
                 tags: Some(strings(["yes", "on", "nan", "true", "0X1F", ""])),
             },
             body: "The roadmap.\n".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
@@ -1259,7 +1259,7 @@ Details.
                 }),
             },
             body: "## Context\n\nDetails.\n".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 

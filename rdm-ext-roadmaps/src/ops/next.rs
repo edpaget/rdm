@@ -14,7 +14,7 @@ use crate::error::{Error, Result};
 use crate::model::PhaseStatus;
 use crate::ops::roadmap::{RoadmapStatus, computed_status};
 use rdm_core::model::{Difficulty, ModelTier};
-use rdm_core::store::Store;
+use rdm_kernel::store::Store;
 
 /// A phase selected as the next actionable item in a roadmap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

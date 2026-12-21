@@ -3,15 +3,15 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
-use rdm_core::store::{MemoryStore, Store, VersionedStore};
 use rdm_ext_roadmaps::Error;
 use rdm_ext_roadmaps::model::*;
 use rdm_ext_tasks::model::{Task, TaskStatus};
+use rdm_kernel::store::{MemoryStore, Store, VersionedStore};
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
@@ -27,13 +27,13 @@ fn kinds() -> &'static rdm_core::kind::KindRegistry {
 /// A path an old `rdm index` (now removed) used to write, spelled here rather
 /// than built by a `paths::` helper since rdm has no generated-path builders.
 /// Used only to assert that nothing writes it any more.
-fn index_md() -> rdm_core::store::RelPath {
-    rdm_core::store::RelPath::new("INDEX.md").unwrap()
+fn index_md() -> rdm_kernel::store::RelPath {
+    rdm_kernel::store::RelPath::new("INDEX.md").unwrap()
 }
 
 /// A project's index path, spelled here for the same reason as [`index_md`].
-fn project_index_md(project: &str) -> rdm_core::store::RelPath {
-    rdm_core::store::RelPath::new(&format!("projects/{project}/INDEX.md")).unwrap()
+fn project_index_md(project: &str) -> rdm_kernel::store::RelPath {
+    rdm_kernel::store::RelPath::new(&format!("projects/{project}/INDEX.md")).unwrap()
 }
 
 // -- Roadmap tests --
@@ -675,7 +675,7 @@ fn a_new_phase_slug_that_is_reserved_legacy_shaped_shadowing_or_taken_is_refused
     )
     .unwrap();
     create_in_two_way(&mut store, "bar", None).unwrap();
-    let dir = rdm_core::store::RelPath::new("projects/fbm").unwrap();
+    let dir = rdm_kernel::store::RelPath::new("projects/fbm").unwrap();
     let before = files_beneath(&store, &dir);
 
     let reserved = create_in_two_way(&mut store, "roadmap", None);
@@ -719,7 +719,7 @@ fn a_new_phase_slug_that_is_not_one_path_segment_is_refused() {
     // Each would name a file other than `<slug>.md` directly in the
     // roadmap's directory: nested beneath it, out of it, or not a path.
     let mut store = setup_with_roadmap();
-    let dir = rdm_core::store::RelPath::new("projects/fbm").unwrap();
+    let dir = rdm_kernel::store::RelPath::new("projects/fbm").unwrap();
     let before = files_beneath(&store, &dir);
     for slug in ["a/b", "/a", "a/", "../a", "a\\b"] {
         let refused = create_in_two_way(&mut store, slug, None);
@@ -744,7 +744,7 @@ fn a_number_is_never_a_new_phase_slug() {
     // file would be unreachable by its own stem, which reads as a number.
     let mut store = setup_with_roadmap();
     create_in_two_way(&mut store, "first", Some(1)).unwrap();
-    let dir = rdm_core::store::RelPath::new("projects/fbm").unwrap();
+    let dir = rdm_kernel::store::RelPath::new("projects/fbm").unwrap();
     let before = files_beneath(&store, &dir);
     for slug in ["7", "1"] {
         let refused = create_in_two_way(&mut store, slug, None);
@@ -2374,7 +2374,7 @@ fn phase_text(number: u32, status: &str) -> String {
 fn put(store: &mut MemoryStore, path: &str, content: &str) {
     store
         .write(
-            &rdm_core::store::RelPath::new(path).unwrap(),
+            &rdm_kernel::store::RelPath::new(path).unwrap(),
             content.to_string(),
         )
         .unwrap();
@@ -2512,7 +2512,7 @@ fn write_plan(store: &mut MemoryStore, project: &str, slug: &str, title: &str, t
                 updated: day,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -2544,7 +2544,7 @@ fn seed_task(store: &mut MemoryStore, project: &str, slug: &str, title: &str, st
                 gate_override: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -2707,8 +2707,8 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
 fn the_registry_labels_every_path_rdm_writes() {
     use chrono::{TimeZone, Utc};
     use rdm_core::ops::project;
-    use rdm_core::store::{DirEntryKind, RelPath};
     use rdm_ext_roadmaps::ops::{phase, roadmap};
+    use rdm_kernel::store::{DirEntryKind, RelPath};
 
     let mut store = MemoryStore::new();
     project::create_project(&mut store, "p", "P").unwrap();
@@ -2760,7 +2760,7 @@ fn the_registry_labels_every_path_rdm_writes() {
             comments: Vec::new(),
         },
         body: String::new(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_reviews::io::write_review(&mut store, "p", &review_id, &review).unwrap();
     roadmap::archive_roadmap(kinds(), &mut store, "p", "old", true).unwrap();
@@ -3704,16 +3704,16 @@ fn split_roadmap_with_dependency() {
 /// text.
 fn files_beneath(
     store: &MemoryStore,
-    dir: &rdm_core::store::RelPath,
+    dir: &rdm_kernel::store::RelPath,
 ) -> std::collections::BTreeMap<String, String> {
     let mut files = std::collections::BTreeMap::new();
     for entry in store.list(dir).unwrap() {
         let path = dir.join(&entry.name).unwrap();
         match entry.kind {
-            rdm_core::store::DirEntryKind::File => {
+            rdm_kernel::store::DirEntryKind::File => {
                 files.insert(path.as_str().to_string(), store.read(&path).unwrap());
             }
-            rdm_core::store::DirEntryKind::Dir => files.extend(files_beneath(store, &path)),
+            rdm_kernel::store::DirEntryKind::Dir => files.extend(files_beneath(store, &path)),
         }
     }
     files
@@ -3755,7 +3755,7 @@ fn split_roadmap_renumbers_a_mixed_roadmap_in_place_and_never_renames_a_phase() 
             seed_phase(&mut store, req).unwrap();
         }
     }
-    let projects = rdm_core::store::RelPath::new("projects/fbm").unwrap();
+    let projects = rdm_kernel::store::RelPath::new("projects/fbm").unwrap();
     let before = files_beneath(&store, &projects);
 
     rdm_ext_roadmaps::ops::roadmap::split_roadmap(
@@ -3832,7 +3832,7 @@ fn split_roadmap_renumbers_a_mixed_roadmap_in_place_and_never_renames_a_phase() 
     // An extracted phase is named under its new roadmap; the old
     // reference is not rewritten and no longer resolves.
     let exists = |id: &str| {
-        let target = rdm_core::kind::DocRef::new("phase", id);
+        let target = rdm_kernel::kind::DocRef::new("phase", id);
         match rdm_ext_links::ops::resolve_item_link(kinds(), &store, "fbm", &target).unwrap() {
             rdm_ext_links::ops::Resolved::Item { exists, .. } => exists,
             other => panic!("{other:?}"),
@@ -4073,31 +4073,31 @@ struct Flushes {
 }
 
 impl Store for Flushes {
-    fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<String> {
+    fn read(&self, path: &rdm_kernel::store::RelPath) -> rdm_kernel::Result<String> {
         self.inner.read(path)
     }
-    fn exists(&self, path: &rdm_core::store::RelPath) -> bool {
+    fn exists(&self, path: &rdm_kernel::store::RelPath) -> bool {
         self.inner.exists(path)
     }
     fn list(
         &self,
-        path: &rdm_core::store::RelPath,
-    ) -> rdm_core::kernel::Result<Vec<rdm_core::store::DirEntry>> {
+        path: &rdm_kernel::store::RelPath,
+    ) -> rdm_kernel::Result<Vec<rdm_kernel::store::DirEntry>> {
         self.inner.list(path)
     }
     fn write(
         &mut self,
-        path: &rdm_core::store::RelPath,
+        path: &rdm_kernel::store::RelPath,
         content: String,
-    ) -> rdm_core::kernel::Result<()> {
+    ) -> rdm_kernel::Result<()> {
         self.staged.insert(path.as_str().to_string());
         self.inner.write(path, content)
     }
-    fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<()> {
+    fn delete(&mut self, path: &rdm_kernel::store::RelPath) -> rdm_kernel::Result<()> {
         self.staged.insert(path.as_str().to_string());
         self.inner.delete(path)
     }
-    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
+    fn commit(&mut self) -> rdm_kernel::Result<()> {
         self.commits += 1;
         self.landed.push(std::mem::take(&mut self.staged));
         self.inner.commit()
@@ -4157,7 +4157,7 @@ fn archivable() -> Flushes {
         )
         .unwrap();
     }
-    let notes = rdm_core::store::RelPath::new("projects/fbm/roadmaps/alpha/notes.txt").unwrap();
+    let notes = rdm_kernel::store::RelPath::new("projects/fbm/roadmaps/alpha/notes.txt").unwrap();
     store.write(&notes, "Notes.\n".to_string()).unwrap();
     store.commit().unwrap();
     store.commits = 0;
@@ -4168,7 +4168,7 @@ fn archivable() -> Flushes {
 /// Every file under `dir`, with its text.
 fn files_under(store: &impl Store, dir: &str) -> Vec<(String, String)> {
     let mut files = Vec::new();
-    let dir = rdm_core::store::RelPath::new(dir).unwrap();
+    let dir = rdm_kernel::store::RelPath::new(dir).unwrap();
     for entry in store.list(&dir).unwrap() {
         let path = dir.join(&entry.name).unwrap();
         files.push((entry.name.clone(), store.read(&path).unwrap()));
@@ -5372,35 +5372,35 @@ impl CountingStore {
 }
 
 impl Store for CountingStore {
-    fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<String> {
+    fn read(&self, path: &rdm_kernel::store::RelPath) -> rdm_kernel::Result<String> {
         self.inner.read(path)
     }
 
-    fn exists(&self, path: &rdm_core::store::RelPath) -> bool {
+    fn exists(&self, path: &rdm_kernel::store::RelPath) -> bool {
         self.inner.exists(path)
     }
 
     fn list(
         &self,
-        path: &rdm_core::store::RelPath,
-    ) -> rdm_core::kernel::Result<Vec<rdm_core::store::DirEntry>> {
+        path: &rdm_kernel::store::RelPath,
+    ) -> rdm_kernel::Result<Vec<rdm_kernel::store::DirEntry>> {
         self.inner.list(path)
     }
 
     fn write(
         &mut self,
-        path: &rdm_core::store::RelPath,
+        path: &rdm_kernel::store::RelPath,
         content: String,
-    ) -> rdm_core::kernel::Result<()> {
+    ) -> rdm_kernel::Result<()> {
         self.writes.push(path.as_str().to_string());
         self.inner.write(path, content)
     }
 
-    fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<()> {
+    fn delete(&mut self, path: &rdm_kernel::store::RelPath) -> rdm_kernel::Result<()> {
         self.inner.delete(path)
     }
 
-    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
+    fn commit(&mut self) -> rdm_kernel::Result<()> {
         self.inner.commit()
     }
 
@@ -5962,7 +5962,7 @@ fn write_and_load_roadmap() {
             tags: None,
         },
         body: "Summary here.\n".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_roadmaps::io::write_roadmap(&mut store, "fbm", "two-way-players", &doc).unwrap();
     let loaded = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "two-way-players").unwrap();
@@ -5990,7 +5990,7 @@ fn write_and_load_phase() {
             gate_override: None,
         },
         body: "## Steps\n\n1. Do things.\n".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_roadmaps::io::write_phase(
         &mut store,

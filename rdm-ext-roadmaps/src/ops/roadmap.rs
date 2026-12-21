@@ -9,8 +9,8 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::{ParseError, Priority};
 use rdm_core::ops::update::{BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate};
-use rdm_core::store::{DirEntryKind, RelPath, Store};
 use rdm_core::vocabulary::{ACTIVE, ARCHIVE, PHASE, ROADMAP, is_reserved_roadmap_slug};
+use rdm_kernel::store::{DirEntryKind, RelPath, Store};
 
 /// Sort order for roadmap listings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +155,7 @@ pub struct CreateRoadmap<'a> {
     /// Optional priority level.
     pub priority: Option<Priority>,
     /// Optional tags for categorization. Normalized with
-    /// [`rdm_core::tags::normalize_tags`] (trimmed, empties dropped, de-duplicated);
+    /// [`rdm_kernel::tags::normalize_tags`] (trimmed, empties dropped, de-duplicated);
     /// a list that normalizes to empty is stored as no tags.
     pub tags: Option<Vec<String>>,
 }
@@ -187,7 +187,7 @@ pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<
         priority,
         tags,
     } = req;
-    let tags = rdm_core::tags::normalize_optional_tags(tags);
+    let tags = rdm_kernel::tags::normalize_optional_tags(tags);
     if !store.exists(&rdm_core::paths::project_md_path(project)) {
         return Err(CoreError::ProjectNotFound(project.to_string()).into());
     }
@@ -210,7 +210,7 @@ pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<
             tags,
         },
         body: body.unwrap_or_default().to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     crate::io::write_roadmap(store, project, slug, &doc)?;
     Ok(doc)
@@ -278,12 +278,12 @@ pub struct RoadmapFilter {
 
 /// Returns whether `roadmap` satisfies every populated criterion in `filter`.
 ///
-/// Tags are matched as a logical AND via [`rdm_core::tags::matches_all_tags`] —
+/// Tags are matched as a logical AND via [`rdm_kernel::tags::matches_all_tags`] —
 /// every tag in `filter.tags` must be present on the roadmap, and an empty
 /// list imposes no constraint.
 #[must_use]
 pub fn roadmap_matches(roadmap: &Roadmap, filter: &RoadmapFilter) -> bool {
-    rdm_core::tags::matches_all_tags(roadmap.tags.as_deref(), &filter.tags)
+    rdm_kernel::tags::matches_all_tags(roadmap.tags.as_deref(), &filter.tags)
 }
 
 /// Filters `roadmaps` to those satisfying `filter`, preserving order.
@@ -519,7 +519,7 @@ pub fn delete_roadmap(store: &mut impl Store, project: &str, slug: &str) -> Resu
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
 /// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn archive_roadmap(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &mut impl Store,
     project: &str,
     slug: &str,
@@ -566,7 +566,7 @@ pub fn archive_roadmap(
 /// [`CoreError::DuplicateSlug`] if an active roadmap with the same slug exists,
 /// or [`CoreError::Io`] on file I/O failures.
 pub fn unarchive_roadmap(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &mut impl Store,
     project: &str,
     slug: &str,
@@ -587,11 +587,11 @@ pub fn unarchive_roadmap(
 /// Moves roadmap `slug` from layout `from` to layout `to`, staged in the
 /// store's open changeset: each of its phases, then the roadmap itself,
 /// through the kernel's relocate primitive
-/// ([`rdm_core::kernel::relocate::relocate`]), then whatever else its
+/// ([`rdm_kernel::relocate::relocate`]), then whatever else its
 /// directory holds (a file no kind declares, say) with a path-level move.
 /// Nothing is committed; the whole move lands with the caller's one flush.
 fn move_roadmap(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &mut impl Store,
     project: &str,
     slug: &str,
@@ -605,13 +605,13 @@ fn move_roadmap(
         Some(from),
         &[("project", project), ("roadmap", slug)],
     )?;
-    let roadmap = rdm_core::kind::DocRef::new(ROADMAP, slug);
+    let roadmap = rdm_kernel::kind::DocRef::new(ROADMAP, slug);
     for doc in phases
         .iter()
         .map(|found| found.at.doc_ref())
         .chain(std::iter::once(roadmap))
     {
-        rdm_core::kernel::relocate::relocate(registry, store, project, &doc, to)?;
+        rdm_kernel::relocate::relocate(registry, store, project, &doc, to)?;
     }
     let dir = |layout: &str| {
         registry
@@ -728,7 +728,7 @@ pub fn split_roadmap(
             tags: None,
         },
         body: String::new(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     crate::io::write_roadmap(store, project, target_slug, &target_doc)?;
 
@@ -913,7 +913,7 @@ pub fn roadmaps_with_phases(
 /// As [`crate::io::load_roadmap`]/[`crate::io::load_roadmap_at`] and
 /// [`crate::io::list_phases`].
 pub fn roadmap_view(
-    store: &impl rdm_core::store::VersionedStore,
+    store: &impl rdm_kernel::store::VersionedStore,
     project: &str,
     slug: &str,
     at: Option<&str>,
@@ -968,7 +968,7 @@ mod tests {
                 tags: tags.map(|t| t.iter().map(|s| (*s).to_string()).collect()),
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
@@ -976,8 +976,8 @@ mod tests {
         docs.iter().map(|d| d.frontmatter.roadmap.clone()).collect()
     }
 
-    fn setup_store() -> rdm_core::store::MemoryStore {
-        let mut store = rdm_core::store::MemoryStore::new();
+    fn setup_store() -> rdm_kernel::store::MemoryStore {
+        let mut store = rdm_kernel::store::MemoryStore::new();
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "acme", "Acme Corp").unwrap();
         store

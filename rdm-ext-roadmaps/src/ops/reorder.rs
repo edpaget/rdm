@@ -12,7 +12,7 @@ use crate::model::{Phase, PhaseStatus};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::ops::update::BodyUpdate;
-use rdm_core::store::Store;
+use rdm_kernel::store::Store;
 
 use crate::error::{Error, Result};
 
@@ -227,7 +227,7 @@ impl Default for SplitPhase<'_> {
 /// [`BodyUpdate::Clear`]); or a store or frontmatter error reading or
 /// writing a phase or the roadmap.
 pub fn split_phase(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &mut impl Store,
     req: SplitPhase<'_>,
 ) -> Result<Document<Phase>> {
@@ -289,7 +289,7 @@ pub fn split_phase(
             gate_override: None,
         },
         body: body.unwrap_or_default().to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     crate::io::write_phase(store, project, roadmap, &stem, &doc)?;
     if source_after.body != source_doc.body {
@@ -306,7 +306,7 @@ pub fn split_phase(
 mod tests {
     use super::*;
     use crate::ops::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
-    use rdm_core::store::MemoryStore;
+    use rdm_kernel::store::MemoryStore;
 
     #[test]
     fn renumber_keeps_unknown_frontmatter_on_the_phases_and_roadmap_it_rewrites() {
