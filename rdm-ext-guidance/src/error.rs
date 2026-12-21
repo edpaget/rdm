@@ -1,0 +1,257 @@
+//! The guidance extension's errors: its refusals, plus every `rdm_core`
+//! error it passes on.
+//!
+//! [`Error::Core`] is transparent: it prints as the core error prints and
+//! hands on the core error's own source.
+
+use std::fmt;
+
+use rdm_host::{ErrorClass, ExtensionError};
+
+use crate::KIT;
+use crate::document::Problem;
+
+/// Which revision a selection asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevisionRole {
+    /// The one documents are read from (`--at`).
+    At,
+    /// A range's base (`--base`).
+    Base,
+    /// A range's head (`--head`).
+    Head,
+    /// The project's default branch.
+    DefaultBranch,
+}
+
+/// Errors the guidance operations return.
+#[derive(Debug)]
+pub enum Error {
+    /// An `rdm_core` error: a config value that does not validate, a source
+    /// repository that cannot be read.
+    Core(rdm_core::error::Error),
+    /// No source repository to read guidance from.
+    NoSourceRepo {
+        /// Why there is none.
+        reason: String,
+    },
+    /// A revision the source repository does not hold.
+    RevisionMissing {
+        /// The revision as given.
+        rev: String,
+        /// Which revision it was.
+        role: RevisionRole,
+        /// The repository looked in.
+        location: String,
+    },
+    /// Files at the guidance location that are not valid guidance
+    /// documents.
+    InvalidDocuments(Vec<Problem>),
+    /// A configured guidance location that is not a usable glob.
+    InvalidLocation {
+        /// The configured value.
+        pattern: String,
+        /// Why it was refused, worded to follow the pattern.
+        reason: String,
+    },
+    /// A queried path that is not a path of the source repository.
+    InvalidPath {
+        /// The path as given.
+        path: String,
+        /// Why it was refused, worded to follow the path.
+        reason: String,
+    },
+    /// An item reference whose body cites no source paths.
+    InvalidItem {
+        /// The reference as given.
+        reference: String,
+    },
+}
+
+/// A `Result` whose error is the guidance extension's [`Error`].
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Core(err) => fmt::Display::fmt(err, f),
+            Error::NoSourceRepo { reason } => write!(
+                f,
+                "guidance is read from the project's source repository, and there is none to \
+                 read: {reason}"
+            ),
+            Error::RevisionMissing {
+                rev,
+                role,
+                location,
+            } => {
+                let (what, next) = match role {
+                    RevisionRole::At => ("the `--at` revision", "fetch it, or name another"),
+                    RevisionRole::Base => ("the `--base` revision", "fetch it, or name another"),
+                    RevisionRole::Head => ("the `--head` revision", "fetch it, or name another"),
+                    RevisionRole::DefaultBranch => (
+                        "the project's default branch",
+                        "pass `--at <rev>`, or set the project's source branch with `rdm project \
+                         update <project> --source-branch <branch>`",
+                    ),
+                };
+                write!(f, "{what} `{rev}` is not in {location} — {next}")
+            }
+            Error::InvalidDocuments(problems) => {
+                f.write_str("the project's guidance is invalid:")?;
+                for problem in problems {
+                    write!(f, "\n  {problem}")?;
+                }
+                Ok(())
+            }
+            Error::InvalidLocation { pattern, reason } => {
+                write!(f, "`guidance.documents` is `{pattern}`, which {reason}")
+            }
+            Error::InvalidPath { path, reason } => write!(
+                f,
+                "`{path}` {reason} — write a path from the source repository's root"
+            ),
+            Error::InvalidItem { reference } => write!(
+                f,
+                "`{reference}` is a change, which cites no source paths — pass its range as \
+                 `--base <rev> --head <rev>`"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            // Transparent: the core error's own source, not the core error,
+            // so a chain does not print its message twice.
+            Error::Core(err) => std::error::Error::source(err),
+            _ => None,
+        }
+    }
+}
+
+impl From<rdm_core::error::Error> for Error {
+    fn from(err: rdm_core::error::Error) -> Self {
+        Error::Core(err)
+    }
+}
+
+impl From<rdm_kernel::Error> for Error {
+    fn from(err: rdm_kernel::Error) -> Self {
+        Error::Core(err.into())
+    }
+}
+
+/// The error as the extension reports it from an operation.
+impl From<Error> for ExtensionError {
+    fn from(err: Error) -> ExtensionError {
+        let (code, class) = match err {
+            Error::Core(err) => return KIT.core(err),
+            Error::NoSourceRepo { .. } => ("no-source-repo", ErrorClass::Refused),
+            Error::RevisionMissing { .. } => ("revision-missing", ErrorClass::NotFound),
+            Error::InvalidDocuments(_) => ("invalid-document", ErrorClass::InvalidInput),
+            Error::InvalidLocation { .. } => ("invalid-location", ErrorClass::InvalidInput),
+            Error::InvalidPath { .. } => ("invalid-path", ErrorClass::InvalidInput),
+            Error::InvalidItem { .. } => ("invalid-item", ErrorClass::InvalidInput),
+        };
+        ExtensionError::new(format!("{}.{code}", KIT.ns()), err.to_string(), class)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_refusal_has_its_code_and_class_and_names_its_cause() {
+        let missing = |role| Error::RevisionMissing {
+            rev: "v9".to_string(),
+            role,
+            location: "/src/demo".to_string(),
+        };
+        for (err, code, class, needles) in [
+            (
+                Error::NoSourceRepo {
+                    reason: "nothing configured".to_string(),
+                },
+                "guidance.no-source-repo",
+                ErrorClass::Refused,
+                &["nothing configured"][..],
+            ),
+            (
+                missing(RevisionRole::Base),
+                "guidance.revision-missing",
+                ErrorClass::NotFound,
+                &["`--base`", "`v9`", "/src/demo"],
+            ),
+            (
+                missing(RevisionRole::DefaultBranch),
+                "guidance.revision-missing",
+                ErrorClass::NotFound,
+                &["default branch", "`v9`", "/src/demo", "--at"],
+            ),
+            (
+                Error::InvalidDocuments(vec![
+                    Problem::new("a.md", "one"),
+                    Problem::new("b.md", "two"),
+                ]),
+                "guidance.invalid-document",
+                ErrorClass::InvalidInput,
+                &["a.md: one", "b.md: two"],
+            ),
+            (
+                Error::InvalidLocation {
+                    pattern: "docs[".to_string(),
+                    reason: "is not a valid glob".to_string(),
+                },
+                "guidance.invalid-location",
+                ErrorClass::InvalidInput,
+                &["guidance.documents", "`docs[`"],
+            ),
+            (
+                Error::InvalidPath {
+                    path: "/x".to_string(),
+                    reason: "is absolute".to_string(),
+                },
+                "guidance.invalid-path",
+                ErrorClass::InvalidInput,
+                &["`/x`", "is absolute"],
+            ),
+            (
+                Error::InvalidItem {
+                    reference: "change/abc".to_string(),
+                },
+                "guidance.invalid-item",
+                ErrorClass::InvalidInput,
+                &["`change/abc`", "--base"],
+            ),
+        ] {
+            let reported = ExtensionError::from(err);
+            assert_eq!(reported.code, code);
+            assert_eq!(reported.class, class);
+            for needle in needles {
+                assert!(
+                    reported.message.contains(needle),
+                    "{needle}: {}",
+                    reported.message
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_core_error_keeps_its_message_and_class() {
+        let core = || rdm_core::error::Error::InvalidConfigValue {
+            key: "guidance.documents".to_string(),
+            value: "/x".to_string(),
+            valid: "a glob".to_string(),
+        };
+        let reported = ExtensionError::from(Error::from(core()));
+        assert_eq!(reported.code, "guidance.invalid-config-value");
+        assert_eq!(reported.class, ErrorClass::InvalidInput);
+        assert_eq!(Error::from(core()).to_string(), core().to_string());
+        let kernel = Error::from(rdm_kernel::Error::Git("broken".to_string()));
+        assert!(kernel.to_string().contains("broken"));
+    }
+}
