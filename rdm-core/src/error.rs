@@ -1,4 +1,4 @@
-pub use rdm_kernel::error::FrontmatterError;
+use rdm_kernel::FrontmatterError;
 
 /// Errors that can occur in rdm-core operations.
 #[derive(Debug)]

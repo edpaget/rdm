@@ -7,7 +7,7 @@ use rdm_kernel::doc::Doc;
 use rdm_kernel::frontmatter;
 use rdm_kernel::markdown::{self, lines_before};
 
-pub use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::frontmatter::UnknownKeys;
 
 /// A frontmatter type that names the top-level keys it reads.
 ///
