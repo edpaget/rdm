@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rdm_core::config::QuickFilter;
-use rdm_core::session::SessionId;
-use rdm_core::store::VersionedStore;
+use rdm_kernel::session::SessionId;
+use rdm_kernel::store::VersionedStore;
 use rdm_store_fs::FsStore;
 
 use crate::templates::{QuickFilterView, quick_filter_views};
@@ -434,7 +434,7 @@ impl AppState {
                 let id = self
                     .changeset
                     .as_deref()
-                    .and_then(rdm_core::session::SessionId::new);
+                    .and_then(rdm_kernel::session::SessionId::new);
                 match store.commit_changeset_id(id.as_ref(), None, &[]) {
                     // A changeset that landed nothing is the "fails
                     // loudly" half of the acceptance criterion: the write

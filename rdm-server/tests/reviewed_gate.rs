@@ -36,7 +36,7 @@ fn store_at(dir: &Path) -> FsStore {
 }
 
 fn flush(store: &mut FsStore) {
-    rdm_core::store::Store::commit(store).unwrap();
+    rdm_kernel::store::Store::commit(store).unwrap();
 }
 
 /// A plan repo with one project, one roadmap + phase, and one task — each
@@ -143,7 +143,7 @@ fn add_approved_plan(dir: &Path, slug: &str, item: &ItemRef) {
                 updated: today,
             },
             body: "Plan body.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -179,7 +179,7 @@ fn add_approving_change_review(dir: &Path, id: &str, plan_slug: &str) {
                 comments: Vec::new(),
             },
             body: "Looks right.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -596,7 +596,7 @@ fn add_chain_review(
                 comments: Vec::new(),
             },
             body: "Reviewed.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();

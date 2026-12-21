@@ -342,7 +342,7 @@ mod tests {
                 rdm_ext_links::Error::SourcePathNotAFile {
                     path: "src".to_string(),
                     rev: "a".repeat(40),
-                    found: rdm_core::source::SourceObjectKind::Tree,
+                    found: rdm_kernel::source::SourceObjectKind::Tree,
                 },
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Unprocessable Content",

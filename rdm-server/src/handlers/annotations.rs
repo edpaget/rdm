@@ -13,8 +13,8 @@ use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
-use rdm_core::link::Link;
 use rdm_ext_links::ops::BacklinkTarget;
+use rdm_kernel::link::Link;
 
 use crate::content_type::ResponseFormat;
 use crate::error::{link_error_response, problem_response, serve_error_response};

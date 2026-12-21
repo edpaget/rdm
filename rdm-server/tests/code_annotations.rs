@@ -203,7 +203,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 updated: today,
             },
             body: "Plan body.\n".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -250,11 +250,11 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 comments: vec![c1, c2, c3, c4],
             },
             body: "Four findings.\n".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
-    rdm_core::store::Store::commit(&mut store).unwrap();
+    rdm_kernel::store::Store::commit(&mut store).unwrap();
     dir
 }
 
@@ -866,7 +866,7 @@ async fn annotations_for_binary_and_submodule_paths_as_before() {
     let mut store = FsStore::new(plan.path());
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
-    rdm_core::store::Store::commit(&mut store).unwrap();
+    rdm_kernel::store::Store::commit(&mut store).unwrap();
     set_project_source(plan.path(), Some(&src.path().to_string_lossy()));
     let (addr, client) = spawn(plan.path()).await;
 

@@ -447,7 +447,7 @@ pub async fn add_comment(
     let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::add_comment_with_anchor(
             &mut crate::host::hosted(s, &mut host),
-            None::<&rdm_core::source::MemorySourceRepo>,
+            None::<&rdm_kernel::source::MemorySourceRepo>,
             comment,
             AnchorRequest {
                 lines,
@@ -787,7 +787,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
@@ -1519,7 +1519,7 @@ mod tests {
         let mut task = rdm_ext_tasks::io::load_task(&store, "demo", "fix-login").unwrap();
         task.body = "one\ntwo\nthree\nfour\n".to_string();
         rdm_ext_tasks::io::write_task(&mut store, "demo", "fix-login", &task).unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
     }
 
     #[tokio::test]

@@ -61,7 +61,7 @@ pub fn item_detail_href(project: &str, item: &ItemRef) -> String {
 /// Detail-page path for a linked document: its item's page, or the project
 /// page for a kind with no detail route (a review or a run).
 #[must_use]
-pub fn doc_detail_href(project: &str, doc: &rdm_core::kind::DocRef) -> String {
+pub fn doc_detail_href(project: &str, doc: &rdm_kernel::kind::DocRef) -> String {
     match ItemRef::from_doc_ref(doc) {
         Some(item) => item_detail_href(project, &item),
         None => format!("/projects/{project}"),
@@ -156,7 +156,7 @@ impl PageReviews {
 /// `crate::link_render::resolve_body_links` failures for any comment,
 /// reply, or summary body.
 pub fn page_reviews(
-    store: &impl rdm_core::store::VersionedStore,
+    store: &impl rdm_kernel::store::VersionedStore,
     project: &str,
     page: &PageDoc<'_>,
     allow_highlight: bool,
@@ -305,7 +305,7 @@ pub fn page_reviews(
 /// plan repo (there is no link form for one), and a legacy value that is not
 /// commit-shaped (e.g. `HEAD`), which was never a link.
 fn applied_commit_view(
-    store: &impl rdm_core::store::Store,
+    store: &impl rdm_kernel::store::Store,
     project: &str,
     commit_refs: &[rdm_ext_reviews::model::ReviewCommitRef],
     comment: &ReviewComment,
@@ -347,7 +347,7 @@ fn applied_commit_view(
 /// Propagates `rdm_ext_reviews::io::list_reviews` failures (project not
 /// found, unreadable reviews directory, malformed review file).
 pub fn draft_panel(
-    store: &impl rdm_core::store::Store,
+    store: &impl rdm_kernel::store::Store,
     project: &str,
     target: &ReviewTarget,
     phases: &[(String, Document<Phase>)],
@@ -461,7 +461,7 @@ fn draft_doc_label(phases: &[(String, Document<Phase>)], doc: Option<&CommentDoc
 /// `None` when the review records no plan, when the plan is gone, or when the
 /// plan implements something other than a phase or a task.
 pub(crate) fn implemented_item(
-    store: &impl rdm_core::store::Store,
+    store: &impl rdm_kernel::store::Store,
     project: &str,
     review: &Review,
 ) -> Option<ReviewTarget> {
@@ -483,7 +483,7 @@ pub(crate) fn implemented_item(
 /// review at all, and its resolution states would be unobservable outside the
 /// JSON API.
 fn review_applies(
-    store: &impl rdm_core::store::VersionedStore,
+    store: &impl rdm_kernel::store::VersionedStore,
     project: &str,
     page: &PageDoc<'_>,
     review: &Review,
@@ -659,7 +659,7 @@ mod tests {
         let mut store = rdm_store_fs::FsStore::new(dir.path());
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         (dir, store)
     }
 

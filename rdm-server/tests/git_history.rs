@@ -24,8 +24,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rdm_core::model::Priority;
-use rdm_core::session::SessionId;
-use rdm_core::store::{Store, VersionedStore};
+use rdm_kernel::session::SessionId;
+use rdm_kernel::store::{Store, VersionedStore};
 use rdm_store_git::GitStore;
 use reqwest::Client;
 use tempfile::TempDir;

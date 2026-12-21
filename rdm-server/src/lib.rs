@@ -45,8 +45,8 @@ pub mod templates;
 /// The registry of the kinds core and the extensions that own them
 /// declare: what the unit tests read plan-repo files through.
 #[cfg(test)]
-pub(crate) fn test_kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+pub(crate) fn test_kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))

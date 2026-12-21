@@ -13,11 +13,11 @@
 
 use std::sync::LazyLock;
 
-use rdm_core::kind::KindRegistry;
-use rdm_core::store::VersionedStore;
 use rdm_core::vocabulary::base_registry;
 use rdm_extkit::items::Hosted;
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::store::VersionedStore;
 
 /// The one host every handler reads and writes plan items through, over
 /// the base registry: the tasks, roadmaps, runs, plans and reviews

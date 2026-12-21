@@ -11,10 +11,10 @@
 //! a document body uses ([`crate::link_render::resolve_body_links`]).
 
 use rdm_core::kind_links::TargetReason;
-use rdm_core::link::Link;
-use rdm_core::store::Store;
 use rdm_ext_links::Result;
 use rdm_ext_links::ops::{BacklinkRef, CodeAnnotation, ReferringDoc};
+use rdm_kernel::link::Link;
+use rdm_kernel::store::Store;
 
 use crate::templates::ReferencedByEntry;
 
@@ -255,12 +255,12 @@ mod tests {
     use super::*;
     use rdm_core::item_ref::ItemRef;
     use rdm_core::model::{AnchorState, ReviewTarget};
-    use rdm_core::source::MemorySourceRepo;
     use rdm_ext_plans::model::{Plan, PlanStatus};
     use rdm_ext_reviews::model::{
         Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
     };
     use rdm_extkit::test_support::seed::{SeedTask, seed_task};
+    use rdm_kernel::source::MemorySourceRepo;
     use rdm_store_fs::FsStore;
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -359,11 +359,11 @@ mod tests {
                 }),
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
-        rdm_core::store::Store::write(
+        rdm_kernel::store::Store::write(
             &mut store,
-            &rdm_core::store::RelPath::new("projects/demo/project.md").unwrap(),
+            &rdm_kernel::store::RelPath::new("projects/demo/project.md").unwrap(),
             project.render().unwrap(),
         )
         .unwrap();
@@ -398,7 +398,7 @@ mod tests {
                     updated: today,
                 },
                 body: String::new(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             },
         )
         .unwrap();
@@ -442,11 +442,11 @@ mod tests {
                     ],
                 },
                 body: String::new(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let source = MemorySourceRepo::new()
             .with_head(HEAD)

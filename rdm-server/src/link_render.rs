@@ -5,7 +5,7 @@
 //! established `link resolve`/`link list` vocabulary).
 //!
 //! [`resolve_body_links`] is the one entry point: it walks a body's `rdm:`
-//! links (via `rdm_core::link::extract_links_in`), resolves each against the
+//! links (via `rdm_kernel::link::extract_links_in`), resolves each against the
 //! store (via `rdm_ext_links::ops::resolve_link`), and classifies the
 //! result into a [`BodyLink`] carrying both views. Resolution of a repeated
 //! link to the same item target is memoized per call, since a body may
@@ -19,10 +19,10 @@
 use std::ops::Range;
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::link::Link;
-use rdm_core::store::Store;
 use rdm_ext_links::Result;
 use rdm_ext_links::ops::{ReferringDoc, Resolved};
+use rdm_kernel::link::Link;
+use rdm_kernel::store::Store;
 
 use crate::templates::ReferencedByEntry;
 
@@ -107,7 +107,7 @@ pub fn resolve_body_links(
     containing_commit: Option<&str>,
     body: &str,
 ) -> Result<Vec<BodyLink>> {
-    let (links, diagnostics) = rdm_core::link::extract_links_in(crate::host::kinds(), body);
+    let (links, diagnostics) = rdm_kernel::link::extract_links_in(crate::host::kinds(), body);
 
     let mut item_cache: std::collections::HashMap<
         String,
@@ -666,7 +666,7 @@ mod tests {
         let mut store = FsStore::new(dir.path());
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         (dir, store)
     }
 
@@ -682,7 +682,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(store).unwrap();
+        rdm_kernel::store::Store::commit(store).unwrap();
     }
 
     fn seed_roadmap_with_phase(store: &mut FsStore, roadmap: &str, stem_title: &str, body: &str) {
@@ -709,7 +709,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(store).unwrap();
+        rdm_kernel::store::Store::commit(store).unwrap();
     }
 
     /// Seeds a plan implementing `task/<implements_task>` with `body`. Plans
@@ -732,7 +732,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(store).unwrap();
+        rdm_kernel::store::Store::commit(store).unwrap();
     }
 
     #[test]
@@ -912,13 +912,13 @@ mod tests {
                 }),
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         let content = doc.render().unwrap();
         let path =
-            rdm_core::store::RelPath::new(&format!("projects/{project}/project.md")).unwrap();
-        rdm_core::store::Store::write(store, &path, content).unwrap();
-        rdm_core::store::Store::commit(store).unwrap();
+            rdm_kernel::store::RelPath::new(&format!("projects/{project}/project.md")).unwrap();
+        rdm_kernel::store::Store::write(store, &path, content).unwrap();
+        rdm_kernel::store::Store::commit(store).unwrap();
     }
 
     /// `code_permalink` — the source of the annotations resource's HAL
@@ -1057,7 +1057,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let found = RenderAction::ItemLink {
             href: "/projects/demo".to_string(),
@@ -1144,7 +1144,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         // The review targets `reviewed-task`, so its comment must show up
         // as a "Referenced by" entry on `fix-bug`'s page, pointing at a

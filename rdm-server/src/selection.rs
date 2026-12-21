@@ -425,8 +425,8 @@ mod tests {
     #[test]
     fn web_path_anchors_current_body_where_cli_pinned_path_rejects() {
         use rdm_core::model::ReviewTarget;
-        use rdm_core::store::{MemoryStore, Store, VersionedStore};
         use rdm_ext_reviews::model::{Review, ReviewState};
+        use rdm_kernel::store::{MemoryStore, Store, VersionedStore};
 
         fn seed_task(store: &mut MemoryStore, body: &str) {
             rdm_extkit::test_support::seed::seed_task(

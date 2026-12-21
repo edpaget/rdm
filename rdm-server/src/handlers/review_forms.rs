@@ -155,7 +155,7 @@ fn json_error(message: &str) -> Response {
 ///
 /// Propagates review/phase listing failures from core.
 fn render_panel_fragment(
-    store: &impl rdm_core::store::Store,
+    store: &impl rdm_kernel::store::Store,
     project: &str,
     target: &ReviewTarget,
     author: Option<&str>,
@@ -180,7 +180,7 @@ fn render_panel_fragment(
 /// draft panel (plus an optional `outcome` marker for the anchor route:
 /// `"anchored"` or `"fallback"`).
 fn json_panel_response(
-    store: &impl rdm_core::store::Store,
+    store: &impl rdm_kernel::store::Store,
     project: &str,
     target: &ReviewTarget,
     headers: &HeaderMap,
@@ -212,7 +212,7 @@ fn json_panel_response(
 /// the `Err` response.
 #[allow(clippy::result_large_err)]
 fn review_target_href(
-    store: &impl rdm_core::store::Store,
+    store: &impl rdm_kernel::store::Store,
     project: &str,
     review_id: &str,
 ) -> Result<String, Response> {
@@ -861,7 +861,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
@@ -1375,12 +1375,12 @@ mod tests {
         // Delete the phase out from under the comment.
         {
             let mut store = state.store();
-            rdm_core::store::Store::delete(
+            rdm_kernel::store::Store::delete(
                 &mut store,
                 &rdm_ext_roadmaps::kind::phase_path("demo", "alpha", "phase-1-one"),
             )
             .unwrap();
-            rdm_core::store::Store::commit(&mut store).unwrap();
+            rdm_kernel::store::Store::commit(&mut store).unwrap();
         }
 
         // The edit form renders a synthetic selected option for the stale
@@ -1584,7 +1584,7 @@ mod tests {
                 rdm_core::ops::BodyUpdate::Set("Existing notes.".to_string()),
             )
             .unwrap();
-            rdm_core::store::Store::commit(&mut store).unwrap();
+            rdm_kernel::store::Store::commit(&mut store).unwrap();
         }
         let response = send(
             &state,
@@ -1649,7 +1649,7 @@ mod tests {
                 },
             )
             .unwrap();
-            rdm_core::store::Store::commit(&mut store).unwrap();
+            rdm_kernel::store::Store::commit(&mut store).unwrap();
         }
         let id = start_draft(&state, "plan/p1", "ed").await;
         let response = send(
@@ -1676,13 +1676,13 @@ mod tests {
         let (dir, state) = setup();
         {
             let mut store = state.store();
-            rdm_core::store::Store::write(
+            rdm_kernel::store::Store::write(
                 &mut store,
                 &rdm_ext_plans::kind::plan_path("demo", "p1"),
                 "---\nplan: [unclosed\n---\n".to_string(),
             )
             .unwrap();
-            rdm_core::store::Store::commit(&mut store).unwrap();
+            rdm_kernel::store::Store::commit(&mut store).unwrap();
         }
         let id = start_draft(&state, "plan/p1", "ed").await;
         let plan_before = std::fs::read(plan_file(&dir, "p1")).unwrap();

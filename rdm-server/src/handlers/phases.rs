@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::hal::{HalLink, HalResource};
 use rdm_core::ops::{BodyUpdate, TagsUpdate};
-use rdm_core::store::Store;
 use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
+use rdm_kernel::store::Store;
 
 use crate::content_type::ResponseFormat;
 use crate::error::{
@@ -79,7 +79,7 @@ pub async fn list_phases(
                 return false;
             }
             if let Some(ref tag) = filters.tag
-                && !rdm_core::tags::matches_all_tags(
+                && !rdm_kernel::tags::matches_all_tags(
                     doc.frontmatter.tags.as_deref(),
                     std::slice::from_ref(tag),
                 )
@@ -544,7 +544,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
@@ -1109,7 +1109,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
@@ -1467,7 +1467,7 @@ mod tests {
             )
             .unwrap();
         }
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         id
     }
 
@@ -1671,7 +1671,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let html = get_html(&state, "/projects/demo/roadmaps/alpha/phases/2").await;
         assert!(
@@ -1864,7 +1864,7 @@ mod tests {
             rdm_ext_reviews::ops::ReviewTransition::Dismissed,
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         let html = get_html(&state, "/projects/demo/roadmaps/alpha/phases/2").await;
         assert!(!html.contains("form/dismiss"), "got: {html}");
     }
@@ -1896,7 +1896,7 @@ mod tests {
             Some(&|_: &str| "See [the task](rdm:task/fix-bug) for details.".to_string()),
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let html = get_html(&state, "/projects/demo/roadmaps/alpha/phases/2").await;
         assert!(
@@ -1945,7 +1945,7 @@ mod tests {
             Some(&|_: &str| "See [phase one](rdm:phase/alpha/phase-1-first).".to_string()),
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let response = build_router(state.clone())
             .oneshot(

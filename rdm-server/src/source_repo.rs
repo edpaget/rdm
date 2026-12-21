@@ -47,12 +47,12 @@ const NO_RESOLUTION_NOTE: &str = "this server does not resolve change-review anc
 /// Never panics.
 #[must_use]
 pub fn resolve_review_for_project(
-    store: &impl rdm_core::store::VersionedStore,
+    store: &impl rdm_kernel::store::VersionedStore,
     project: &str,
     review: &Review,
 ) -> ReviewResolution {
-    use rdm_core::source::MemorySourceRepo;
     use rdm_ext_reviews::ops::resolve_review;
+    use rdm_kernel::source::MemorySourceRepo;
 
     // `MemorySourceRepo` only names the type of `None`; it is never built.
     let no_source = None::<&MemorySourceRepo>;
@@ -95,9 +95,9 @@ pub fn resolve_review_for_project(
 /// [`rdm_ext_reviews::comment_annotations`] and
 /// [`rdm_ext_links::ops::code_annotations`] return.
 pub fn code_annotations(
-    kinds: &rdm_core::kind::KindRegistry,
-    store: &impl rdm_core::store::Store,
-    source: &impl rdm_core::source::SourceRepo,
+    kinds: &rdm_kernel::kind::KindRegistry,
+    store: &impl rdm_kernel::store::Store,
+    source: &impl rdm_kernel::source::SourceRepo,
     project: &str,
     target: &rdm_ext_links::ops::BacklinkTarget,
 ) -> Result<Vec<rdm_ext_links::ops::CodeAnnotation>, crate::error::ServeError> {
@@ -136,7 +136,7 @@ pub enum AnnotationsOutcome {
 /// found (an item target, an unknown revision, a missing path or one that is
 /// not a file, or a failing repository).
 pub fn code_annotations_for_project(
-    store: &impl rdm_core::store::VersionedStore,
+    store: &impl rdm_kernel::store::VersionedStore,
     project: &str,
     target: &rdm_ext_links::ops::BacklinkTarget,
 ) -> Result<AnnotationsOutcome, crate::error::ServeError> {
@@ -152,7 +152,7 @@ pub fn code_annotations_for_project(
         return code_annotations(
             crate::host::kinds(),
             store,
-            &rdm_core::source::MemorySourceRepo::new(),
+            &rdm_kernel::source::MemorySourceRepo::new(),
             project,
             target,
         )
@@ -185,7 +185,7 @@ pub fn code_annotations_for_project(
 /// here can fail a request.
 #[cfg(feature = "git")]
 pub fn source_for(
-    store: &impl rdm_core::store::VersionedStore,
+    store: &impl rdm_kernel::store::VersionedStore,
     project: &str,
 ) -> Result<rdm_git::GitSourceRepo, String> {
     use rdm_core::source_select::{
@@ -281,7 +281,7 @@ fn describe(cause: &rdm_core::source_select::SourceUnavailable) -> &'static str 
 /// [`source_for`] itself reports when no source repo could be found at all.
 #[cfg(feature = "git")]
 pub fn resolve_applied_commit(
-    store: &impl rdm_core::store::VersionedStore,
+    store: &impl rdm_kernel::store::VersionedStore,
     project: &str,
     plan_root: &std::path::Path,
     target: &rdm_core::model::ReviewTarget,
@@ -368,7 +368,7 @@ fn applied_commit_refusal(
 /// Always returns an error: this build has no git support.
 #[cfg(not(feature = "git"))]
 pub fn resolve_applied_commit(
-    _store: &impl rdm_core::store::VersionedStore,
+    _store: &impl rdm_kernel::store::VersionedStore,
     _project: &str,
     _plan_root: &std::path::Path,
     _target: &rdm_core::model::ReviewTarget,

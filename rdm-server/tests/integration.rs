@@ -85,7 +85,7 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
         },
     )
     .unwrap();
-    rdm_core::store::Store::commit(&mut store).unwrap();
+    rdm_kernel::store::Store::commit(&mut store).unwrap();
 
     let state = rdm_server::state::AppState {
         plan_root: dir.path().to_path_buf(),
@@ -355,7 +355,7 @@ async fn tasks_default_filter_shows_active_only() {
             .unwrap();
         }
     }
-    rdm_core::store::Store::commit(&mut store).unwrap();
+    rdm_kernel::store::Store::commit(&mut store).unwrap();
 
     let state = rdm_server::state::AppState {
         plan_root: dir.path().to_path_buf(),
@@ -1187,7 +1187,7 @@ async fn spawn_tag_server() -> (TempDir, SocketAddr, Client) {
         )
         .unwrap();
     }
-    rdm_core::store::Store::commit(&mut store).unwrap();
+    rdm_kernel::store::Store::commit(&mut store).unwrap();
     for slug in ["t1", "t2", "t3", "t4"] {
         let path = dir.path().join(format!("projects/demo/tasks/{slug}.md"));
         let text = std::fs::read_to_string(&path).unwrap();

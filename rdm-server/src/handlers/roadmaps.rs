@@ -51,7 +51,7 @@ fn format_system_time(t: SystemTime) -> String {
 
 /// Compute the most recent modification date across the roadmap and phase files.
 fn last_changed_date(
-    store: &impl rdm_core::store::Store,
+    store: &impl rdm_kernel::store::Store,
     project: &str,
     roadmap: &str,
     phases: &[(String, Document<Phase>)],
@@ -157,7 +157,7 @@ pub async fn list_roadmaps(
     for roadmap_doc in &roadmaps {
         let slug = &roadmap_doc.frontmatter.roadmap;
         if let Some(ref tag) = filters.tag
-            && !rdm_core::tags::matches_all_tags(
+            && !rdm_kernel::tags::matches_all_tags(
                 roadmap_doc.frontmatter.tags.as_deref(),
                 std::slice::from_ref(tag),
             )
@@ -320,7 +320,7 @@ pub async fn get_roadmap(
 
     if let Some(ref tag) = filters.tag {
         phases.retain(|(_, doc)| {
-            rdm_core::tags::matches_all_tags(
+            rdm_kernel::tags::matches_all_tags(
                 doc.frontmatter.tags.as_deref(),
                 std::slice::from_ref(tag),
             )
@@ -729,7 +729,7 @@ mod tests {
             "done",
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
@@ -773,7 +773,7 @@ mod tests {
             "done",
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         (dir, state)
     }
 
@@ -1206,7 +1206,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
@@ -1411,7 +1411,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
             plan_root: dir.path().to_path_buf(),
             quick_filters: vec![rdm_core::config::QuickFilter {
@@ -1842,7 +1842,7 @@ mod tests {
             Some(Verdict::Comment),
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         id
     }
 
@@ -1868,7 +1868,7 @@ mod tests {
         let mut roadmap_doc = rdm_ext_roadmaps::io::load_roadmap(&store, "demo", "alpha").unwrap();
         roadmap_doc.body = "Intro paragraph. The roadmap span here. Outro.\n".to_string();
         rdm_ext_roadmaps::io::write_roadmap(&mut store, "demo", "alpha", &roadmap_doc).unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         (dir, state)
     }
 
@@ -1988,7 +1988,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let response = build_router(state.clone())
             .oneshot(
@@ -2038,7 +2038,7 @@ mod tests {
             )
             .unwrap();
         }
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         (dir, state)
     }
 
@@ -2061,7 +2061,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
     }
 
     async fn get_html_with_cookie(state: &AppState, uri: &str, cookie: &str) -> String {
@@ -2328,7 +2328,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let html = get_html(&state, "/projects/demo/roadmaps/alpha").await;
         assert!(
@@ -2372,7 +2372,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let response = build_router(state.clone())
             .oneshot(

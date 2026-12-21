@@ -120,7 +120,7 @@ pub async fn list_tasks(
                 return false;
             }
             if let Some(ref tag) = filters.tag
-                && !rdm_core::tags::matches_all_tags(
+                && !rdm_kernel::tags::matches_all_tags(
                     doc.frontmatter.tags.as_deref(),
                     std::slice::from_ref(tag),
                 )
@@ -590,7 +590,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
@@ -1358,7 +1358,7 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
@@ -1497,7 +1497,7 @@ mod tests {
             )
             .unwrap();
         }
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
         id
     }
 
@@ -1571,7 +1571,7 @@ mod tests {
             let mut task = rdm_ext_tasks::io::load_task(&store, "demo", "bug-fix").unwrap();
             task.body = "Bug details.\nStep two.\nStep three.\n".to_string();
             rdm_ext_tasks::io::write_task(&mut store, "demo", "bug-fix", &task).unwrap();
-            rdm_core::store::Store::commit(&mut store).unwrap();
+            rdm_kernel::store::Store::commit(&mut store).unwrap();
         }
         let review = post_json_ok(
             &state,
@@ -1650,7 +1650,7 @@ mod tests {
             Some(Verdict::Comment),
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let html = get_html(&state, "/projects/demo/tasks/bug-fix").await;
         assert!(
@@ -1717,7 +1717,7 @@ mod tests {
             Some(Verdict::Comment),
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let html = get_html(&state, "/projects/demo/tasks/bug-fix").await;
         // Askama escapes with numeric character references.
@@ -1860,7 +1860,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let html = get_html(&state, "/projects/demo/tasks/bug-fix").await;
         assert!(html.contains("Referenced by"), "got: {html}");
@@ -1925,7 +1925,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::store::Store::commit(&mut store).unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let response = build_router(state.clone())
             .oneshot(

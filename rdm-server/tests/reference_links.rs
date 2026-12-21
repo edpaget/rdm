@@ -3,8 +3,8 @@
 //! them) or as bare stems and slugs (as older rdm wrote them), and a body
 //! renders every `rdm:` link form as it always has.
 
-use rdm_core::store::Store;
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
+use rdm_kernel::store::Store;
 use rdm_store_fs::FsStore;
 use reqwest::Client;
 use serde_json::Value;
@@ -159,11 +159,11 @@ fn seed_corpus(body: &str) -> TempDir {
         .unwrap();
     }
     // "old" has no phases yet, so archiving it moves only its roadmap file.
-    rdm_core::kernel::relocate::relocate(
+    rdm_kernel::relocate::relocate(
         rdm_server::host::kinds(),
         &mut store,
         "demo",
-        &rdm_core::kind::DocRef::new(rdm_core::vocabulary::ROADMAP, "old"),
+        &rdm_kernel::kind::DocRef::new(rdm_core::vocabulary::ROADMAP, "old"),
         rdm_core::vocabulary::ARCHIVE,
     )
     .unwrap();

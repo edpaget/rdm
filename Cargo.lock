@@ -2557,6 +2557,7 @@ dependencies = [
  "rdm-extkit",
  "rdm-git",
  "rdm-host",
+ "rdm-kernel",
  "rdm-store-fs",
  "rdm-store-git",
  "reqwest",

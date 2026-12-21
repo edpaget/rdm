@@ -22,8 +22,8 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use rdm_core::session::SessionId;
-use rdm_core::store::{Store, VersionedStore};
+use rdm_kernel::session::SessionId;
+use rdm_kernel::store::{Store, VersionedStore};
 use rdm_server::router::{CHANGESET_HEADER, STAGED_HEADER};
 use rdm_server::state::{AppState, MutationPolicy};
 use rdm_store_git::GitStore;
