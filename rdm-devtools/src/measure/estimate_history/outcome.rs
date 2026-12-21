@@ -163,9 +163,9 @@ fn count<I: Iterator>(it: I) -> u32 {
 mod tests {
     use super::*;
     use rdm_core::ops;
-    use rdm_core::store::{MemoryStore, Store};
     use rdm_ext_tasks::model::TaskStatus;
     use rdm_extkit::test_support::seed::{SeedRoadmap, seed_roadmap};
+    use rdm_kernel::store::{MemoryStore, Store};
 
     /// Writes open task `slug` of project `p` (low priority, body `b`),
     /// created today, straight through the task kind's typed view: the task
@@ -188,7 +188,7 @@ mod tests {
                 gate_override: None,
             },
             body: "b".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         rdm_ext_tasks::io::write_task(s, "p", slug, &doc).unwrap();
     }

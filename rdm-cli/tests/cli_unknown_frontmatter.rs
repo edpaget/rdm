@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use assert_cmd::Command;
-use rdm_core::store::RelPath;
+use rdm_kernel::store::RelPath;
 use serde_json::Value;
 use tempfile::TempDir;
 

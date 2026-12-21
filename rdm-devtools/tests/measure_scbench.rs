@@ -1729,7 +1729,7 @@ struct PlanRepo {
 
 impl PlanRepo {
     fn new(home: &Path, dir: &Path) -> Self {
-        use rdm_core::store::Store;
+        use rdm_kernel::store::Store;
         std::fs::create_dir_all(dir).expect("mkdir plan repo");
         git(home, dir, &["init", "-q", "-b", "main"]);
         let mut store = rdm_store_fs::FsStore::new(dir);
@@ -1775,8 +1775,8 @@ impl PlanRepo {
 
     /// Moves phase `n` to `status`, recording `reason` when given.
     fn set(&mut self, n: u32, status: rdm_ext_roadmaps::model::PhaseStatus, reason: Option<&str>) {
-        use rdm_core::store::Store;
         use rdm_extkit::test_support::seed::{edit_phase, set_phase_status};
+        use rdm_kernel::store::Store;
         let stem = format!("phase-{n}-checkpoint-{n}");
         let kinds = rdm_devtools::kinds();
         set_phase_status(
@@ -4272,7 +4272,7 @@ config = { max_refutations = 0, dispatch = { verify = "pytest -x" } }
     let tars = b.root.join("tars");
     let mut mv = PlanRepo::new(&home, &b.root.join("fixture/mvvault"));
     {
-        use rdm_core::store::Store;
+        use rdm_kernel::store::Store;
         let mut config = rdm_core::io::load_config(&mv.store).expect("rdm.toml");
         config.max_refutations = Some(0);
         config.dispatch = Some(rdm_core::config::DispatchConfig {

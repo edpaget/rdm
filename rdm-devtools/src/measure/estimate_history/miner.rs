@@ -18,12 +18,12 @@ use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::ops;
-use rdm_core::store::VersionedStore;
 use rdm_ext_plans::model::Plan;
 use rdm_ext_reviews::model::Review;
 use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
 use rdm_ext_runs::model::Run;
 use rdm_ext_tasks::model::{Task, TaskStatus};
+use rdm_kernel::store::VersionedStore;
 use rdm_transcript::transcript::TranscriptSource;
 use serde::{Deserialize, Serialize};
 
@@ -455,10 +455,10 @@ mod tests {
     use chrono::TimeZone;
     use rdm_core::model::Difficulty;
     use rdm_core::ops::BodyUpdate;
-    use rdm_core::store::{MemoryStore, Store};
     use rdm_extkit::test_support::seed::{
         SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap, set_phase_status,
     };
+    use rdm_kernel::store::{MemoryStore, Store};
     use serde_json::json;
 
     /// Writes open task `slug` of project `p` (low priority, body `b`),
@@ -482,7 +482,7 @@ mod tests {
                 gate_override: None,
             },
             body: "b".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         rdm_ext_tasks::io::write_task(s, "p", slug, &doc).unwrap();
     }

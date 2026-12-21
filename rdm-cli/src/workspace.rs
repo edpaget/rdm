@@ -38,7 +38,7 @@ pub(crate) struct WorkspaceOwner {
     checkout_worktrees: Option<rdm_git::worktree::GitWorktreeRepo>,
     checkout_location: Option<Result<RepoLocation, String>>,
     checkout_distinct_error: Option<String>,
-    checkout_item: Option<Result<rdm_core::kind::DocRef, String>>,
+    checkout_item: Option<Result<rdm_kernel::kind::DocRef, String>>,
     plan: Option<RepoLocation>,
 }
 
@@ -120,12 +120,12 @@ impl WorkspaceOwner {
                 changes: self
                     .source
                     .as_ref()
-                    .map(|r| r as &dyn rdm_core::source::ChangeSource),
+                    .map(|r| r as &dyn rdm_kernel::source::ChangeSource),
                 #[cfg(feature = "git")]
                 worktrees: self
                     .source_worktrees
                     .as_ref()
-                    .map(|r| r as &dyn rdm_core::source::WorktreeRepo),
+                    .map(|r| r as &dyn rdm_kernel::source::WorktreeRepo),
                 location: self.source_location.as_ref(),
                 distinct_error: self.source_distinct_error.as_deref(),
                 ..RepoPorts::default()
@@ -135,12 +135,12 @@ impl WorkspaceOwner {
                 changes: self
                     .checkout
                     .as_ref()
-                    .map(|r| r as &dyn rdm_core::source::ChangeSource),
+                    .map(|r| r as &dyn rdm_kernel::source::ChangeSource),
                 #[cfg(feature = "git")]
                 worktrees: self
                     .checkout_worktrees
                     .as_ref()
-                    .map(|r| r as &dyn rdm_core::source::WorktreeRepo),
+                    .map(|r| r as &dyn rdm_kernel::source::WorktreeRepo),
                 location: self.checkout_location.as_ref(),
                 distinct_error: self.checkout_distinct_error.as_deref(),
                 item: self.checkout_item.as_ref(),

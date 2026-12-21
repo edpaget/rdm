@@ -904,8 +904,8 @@ mod tests {
     /// file-format layouts and no view check: what these tests label a
     /// stale write through. A store sits below every extension, so its
     /// tests name none of the extensions that declare kinds.
-    fn kinds() -> &'static rdm_core::kind::KindRegistry {
-        use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+    fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+        use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
         fn spec(name: &'static str, id: &'static str, layouts: &'static [Layout]) -> KindSpec {
             KindSpec {
                 name,
@@ -3845,7 +3845,7 @@ with its new content identity: {after:?}"
     /// `edit` applied to its title and body; every other entry keeps its
     /// text.
     fn edit_task(
-        store: &mut impl rdm_core::store::Store,
+        store: &mut impl rdm_kernel::store::Store,
         slug: &str,
         edit: impl FnOnce(&mut TaskText),
     ) -> rdm_core::error::Result<()> {

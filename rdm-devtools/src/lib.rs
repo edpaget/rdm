@@ -30,8 +30,8 @@ pub mod workflow;
 /// The kinds of plan document the measurement tools read: the host
 /// builder's base with the kinds the tasks, roadmaps, plans and reviews
 /// extensions declare, assembled once as `rdm` assembles its own.
-pub fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+pub fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))

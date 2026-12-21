@@ -292,7 +292,7 @@ fn run_round_refuses_an_unknown_step_as_invalid_input() {
         .extension(Box::new(rdm_ext_models::ModelsExtension::new()))
         .build();
     let run_path = format!("projects/test/runs/{OPEN_ID}.md");
-    let mut store = rdm_core::store::MemoryStore::with_contents(vec![(run_path.as_str(), OPEN)]);
+    let mut store = rdm_kernel::store::MemoryStore::with_contents(vec![(run_path.as_str(), OPEN)]);
     let context = rdm_host::CallContext::new(None);
 
     let err = host
@@ -304,9 +304,9 @@ fn run_round_refuses_an_unknown_step_as_invalid_input() {
         .unwrap_err();
 
     assert_eq!(err.class(), rdm_host::ErrorClass::InvalidInput, "{err}");
-    let run = rdm_core::store::RelPath::new(&run_path).expect("run path");
+    let run = rdm_kernel::store::RelPath::new(&run_path).expect("run path");
     assert_eq!(
-        rdm_core::store::Store::read(&store, &run).expect("run file"),
+        rdm_kernel::store::Store::read(&store, &run).expect("run file"),
         OPEN
     );
 }

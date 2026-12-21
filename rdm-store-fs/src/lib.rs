@@ -608,8 +608,8 @@ mod tests {
     /// file-format layouts and no view check: what these tests label a
     /// stale write through. A store sits below every extension, so its
     /// tests name none of the extensions that declare kinds.
-    fn kinds() -> &'static rdm_core::kind::KindRegistry {
-        use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+    fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+        use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
         fn spec(name: &'static str, id: &'static str, layouts: &'static [Layout]) -> KindSpec {
             KindSpec {
                 name,

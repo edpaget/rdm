@@ -19,11 +19,11 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use rdm_core::config::GlobalConfig;
-use rdm_core::kind::KindRegistry;
 use rdm_host::{
     ExecutableExtension, ExtensionHost, ExtensionHostBuilder, ManifestCache, RefusalReason, Unmet,
     UnmetRequirement,
 };
+use rdm_kernel::kind::KindRegistry;
 
 /// A builder over `rdm_core::vocabulary::base_registry()` with every built-in
 /// extension this build compiled in: the `kernel` extension always, then,

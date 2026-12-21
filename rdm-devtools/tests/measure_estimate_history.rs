@@ -11,7 +11,6 @@ use measure_support::{fails, fixture, ok, run, run_with};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Priority, ReviewTarget};
 use rdm_core::ops::{self, BodyUpdate};
-use rdm_core::store::Store;
 use rdm_devtools::measure::estimate_history::corpus::{
     CorpusItem, ERAS, Outcome, load_corpus, to_jsonl,
 };
@@ -25,6 +24,7 @@ use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_ext_runs::model::{RunDriver, RunTarget};
 use rdm_ext_runs::ops::CreateRun;
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
+use rdm_kernel::store::Store;
 use rdm_store_git::GitStore;
 use serde_json::Value;
 

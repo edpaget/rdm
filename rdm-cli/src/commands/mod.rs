@@ -232,8 +232,8 @@ mod resolve_body_tests {
 #[cfg(all(test, any(feature = "ext-tasks", feature = "ext-runs")))]
 mod make_store_tests {
     use super::*;
-    use rdm_core::kernel::error::Error;
-    use rdm_core::store::{RelPath, Store};
+    use rdm_kernel::error::Error;
+    use rdm_kernel::store::{RelPath, Store};
 
     /// The store `make_store` opens (git-backed by default, `FsStore` under
     /// `--no-default-features`) names a stale task by kind and slug, not by
