@@ -117,13 +117,33 @@ fn title_of(kinds: &KindRegistry, doc: &Value) -> String {
 }
 
 /// What the page shows for an entry (`{key, text, value}`, as `doc.get`
-/// gives it): its decoded value when it is a single scalar, else the entry
-/// as written.
+/// gives it): its decoded value when it is a single scalar, else its
+/// source after the `key:` that opens it, with the block's common
+/// indentation removed.
 fn entry_shown(entry: &Value) -> String {
-    entry["value"]
-        .as_str()
-        .or_else(|| entry["text"].as_str())
-        .unwrap_or_default()
+    if let Some(value) = entry["value"].as_str() {
+        return value.to_string();
+    }
+    let key = entry["key"].as_str().unwrap_or_default();
+    let text = entry["text"].as_str().unwrap_or_default();
+    let Some(rest) = text
+        .strip_prefix(key)
+        .and_then(|rest| rest.strip_prefix(':'))
+    else {
+        return text.trim().to_string();
+    };
+    let (head, tail) = rest.split_once('\n').unwrap_or((rest, ""));
+    let indent = tail
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.len() - line.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    std::iter::once(head.trim())
+        .chain(tail.lines().map(|line| line.get(indent..).unwrap_or("")))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
         .to_string()
 }
 

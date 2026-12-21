@@ -367,3 +367,32 @@ async fn the_generic_page_shows_decoded_frontmatter_values() {
     let list = s.html("/projects/demo/docs/task").await;
     assert!(list.contains(">Folded title</a>"), "{list}");
 }
+
+#[tokio::test]
+async fn the_generic_page_shows_a_non_scalar_entry_without_its_key() {
+    let s = seeded().await;
+    let t1 = s
+        .json("/projects/demo/docs/task/t1", "application/json")
+        .await;
+    let path = s._dir.path().join(t1["path"].as_str().unwrap());
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("tags:"), "{text}");
+    for (slug, tags) in [("flow", "tags: [ui]\n"), ("block", "tags:\n  - a\n  - b\n")] {
+        std::fs::write(
+            path.with_file_name(format!("{slug}.md")),
+            text.replace("title: Task One\n", &format!("title: Task One\n{tags}")),
+        )
+        .unwrap();
+    }
+
+    let flow = s.html("/projects/demo/docs/task/flow").await;
+    assert!(
+        flow.contains("<th scope=\"row\">tags</th><td>[ui]</td>"),
+        "{flow}"
+    );
+    let block = s.html("/projects/demo/docs/task/block").await;
+    assert!(
+        block.contains("<th scope=\"row\">tags</th><td>- a\n- b</td>"),
+        "{block}"
+    );
+}

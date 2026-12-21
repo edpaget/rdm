@@ -797,8 +797,8 @@ pub struct DocLinkView {
 pub struct DocEntryView {
     /// The key.
     pub key: String,
-    /// The value, decoded, when it is a single scalar; else the entry as
-    /// written.
+    /// The value, decoded, when it is a single scalar; else its source
+    /// after the key.
     pub text: String,
 }
 
