@@ -10,14 +10,11 @@
 //! used to make is returned as ready-to-run Bash for the orchestrator to run. Because the
 //! Claude Code Workflow runtime cannot `import`/`require` (see
 //! docs/workflow-schemas.md § "Import spike"), the marked block below is copied
-//! BYTE-IDENTICAL into `.claude/workflows/rdm-wf-plan-review.js`. Unlike the
-//! review-refute-fix block — which is stamped by `scripts/gen-workflow-review.sh`
-//! — this block is NOT run through the generator (it is unique to the one
-//! plan-review consumer); instead `scripts/verify-workflow-review.sh` § 5b-drift
-//! gates the two copies for byte-equality. (The pattern was established by the
-//! `dispatch-outcome` block and its own harness, both deleted by
-//! `agent-orchestrated-dispatch` phase 7; the byte-equality gate above is the
-//! surviving instance.)
+//! BYTE-IDENTICAL into `.claude/workflows/rdm-wf-plan-review.js` by
+//! `scripts/gen-workflow-review.sh`, which stamps it alongside the
+//! review-refute-fix block (it is unique to the one plan-review consumer). The
+//! generator's `--check`, run under `cargo nextest run` by
+//! `rdm-cli/tests/workflow_review/generators.rs`, fails on drift.
 //!
 //! Every side effect the driver reaches is injected through `deps` (agent /
 //! parallel / log / runPlanReview), so this block names NO ambient runtime global
@@ -56,7 +53,7 @@ import {
 // This block is the single source of truth in
 // .claude/workflows/lib/plan-review.mjs and is copied BYTE-IDENTICAL into
 // .claude/workflows/rdm-wf-plan-review.js (the Workflow runtime cannot load modules at
-// run time). scripts/verify-workflow-review.sh gates the two copies for drift.
+// run time) by scripts/gen-workflow-review.sh, whose --check fails on drift.
 // No Date.now / Math.random — pure array/string ops plus injected async deps.
 //
 // `buildReviewPipeline`,
@@ -966,7 +963,7 @@ function buildReviewUnits(parsed) {
         // wrong stem — so a roadmap sweep's phases each verify their own
         // checkout independently. The bare roadmap-body unit above gets none:
         // `rdm review source` requires a phase or task item and rejects a
-        // roadmap (`resolve_review_source` in rdm-core/src/worktree.rs).
+        // roadmap (`resolve_review_source` in rdm-ext-worktrees/src/source.rs).
         sourceCommand: parsed.sourcePin ? planSourceCommand(phaseTarget, parsed.sourcePin, RDM, PROJ) : null,
       })
     }

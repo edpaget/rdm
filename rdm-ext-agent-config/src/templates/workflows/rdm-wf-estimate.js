@@ -18,31 +18,29 @@
 // Its pure estimate core lives once in `.claude/workflows/lib/estimate.mjs` and
 // is copied BYTE-IDENTICAL into the marked block below (the Workflow runtime
 // cannot load helper modules at run time — see docs/workflow-schemas.md §
-// "Import spike"); `scripts/gen-workflow-estimate.sh` stamps it and
-// `scripts/verify-workflow-estimate.sh` gates the two copies for drift.
+// "Import spike"); `scripts/gen-workflow-estimate.sh` stamps it, and its
+// `--check` fails the build on drift.
 
 export const meta = {
   name: 'rdm-wf-estimate',
   description:
     "Rate an rdm roadmap's unestimated phases: list -> filter -> parallel-rate -> write back the difficulty only (tier derives in core, nothing is written to the body), skipping already-estimated phases",
   // Must list exactly the distinct `phase:` values the real deps' agent() calls
-  // emit — verify-workflow-estimate.sh asserts declared == emitted.
+  // emit.
   phases: [{ title: 'Estimate' }],
 }
 
 // The block below is copied BYTE-IDENTICAL from
 // .claude/workflows/lib/estimate.mjs — do NOT edit it here. Edit the lib and run
-// scripts/gen-workflow-estimate.sh; scripts/verify-workflow-estimate.sh fails
-// the build on drift.
+// scripts/gen-workflow-estimate.sh; its --check fails the build on drift.
 // >>> estimate-core:begin <<<
 // Pure, deterministic estimate orchestration.
 //
 // This block is the single source of truth in
 // .claude/workflows/lib/estimate.mjs and is copied BYTE-IDENTICAL into
-// .claude/workflows/rdm-wf-estimate.js by scripts/gen-workflow-estimate.sh (the
-// Workflow runtime cannot load modules at run time).
-// scripts/verify-workflow-estimate.sh gates the copies for drift. No Date.now /
-// Math.random — pure array/string ops only. The block names NO ambient runtime
+// .claude/workflows/rdm-wf-estimate.js (the Workflow runtime cannot load
+// modules at run time) by scripts/gen-workflow-estimate.sh, whose --check fails
+// on drift. No Date.now / Math.random — pure array/string ops only. The block names NO ambient runtime
 // global (agent/parallel/workflow/log): every side effect is reached through the
 // injected `deps` object, so the module imports cleanly in Node. It NEVER
 // reimplements the difficulty->tier mapping — rdm-core owns that
@@ -67,8 +65,7 @@ export const meta = {
 // Allow-list, in one line: `rdm model resolve` / `rdm commit` / `rdm status` /
 // `rdm discard` reject a project flag and must carry NONE; every other
 // subcommand this workflow emits (phase list/show/update) is project-scoped and
-// takes it. Asserted AS DATA by scripts/verify-workflow-estimate.sh § 9b, not
-// by grepping every line.
+// takes it.
 
 // projectFlag(cfg) — the ` --project <name>` suffix for a PROJECT-SCOPED
 // command, or '' when no project was configured.
@@ -81,8 +78,8 @@ function projectFlag(cfg) {
 // repo-local build path to pass. The stale-global-build hazard the earlier
 // fail-closed stance guarded is real but DOGFOOD-SCOPED to this repo, where
 // `RDM_BIN` in `.mise.toml` is the compensating control the calling skill
-// resolves (no harness gates it: verify-workflow-dispatch.sh § 9c-dogfood was
-// retired with the dispatch engine in agent-orchestrated-dispatch phase 7, and
+// resolves (no harness gates it: the shell harness that did was retired with
+// the dispatch engine in agent-orchestrated-dispatch phase 7, and
 // CLAUDE.md's development-build rule states it now). A present-but-wrong-
 // TYPE value still throws rather than silently degrading to PATH. No existence
 // preflight — a plain fallback only. See docs/workflow-schemas.md § "Environment
@@ -347,7 +344,7 @@ function buildEstimateSummaryText(summary) {
 }
 // >>> estimate-core:end <<<
 
-// --- Schemas (estimate-specific; see scripts/verify-workflow-estimate.sh) -----
+// --- Schemas (estimate-specific) ------------------------------------------------
 
 // ESTIMATE — one rater agent's difficulty rating + justification for a phase.
 const ESTIMATE_SCHEMA = {

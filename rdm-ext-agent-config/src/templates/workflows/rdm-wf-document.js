@@ -28,9 +28,9 @@
 //
 // This script embeds ONE copied block, because the Workflow runtime cannot load
 // helper modules at run time (docs/workflow-schemas.md § "Import spike"): the
-// document-core block, copied BYTE-IDENTICAL from lib/document.mjs;
-// scripts/verify-workflow-document.sh gates it for drift. Unlike dispatch-phase
-// and plan-review, this workflow does NOT consume the canonical review block —
+// document-core block, copied BYTE-IDENTICAL from lib/document.mjs by
+// scripts/gen-workflow-document.sh, whose --check fails on drift. Unlike
+// plan-review, this workflow does NOT consume the canonical review block —
 // it has no plan/code review gate of its own, so it embeds no review-refute-fix
 // copy.
 
@@ -43,14 +43,14 @@ export const meta = {
 
 // The block below is copied BYTE-IDENTICAL from
 // .claude/workflows/lib/document.mjs — do NOT edit it here. Edit the lib and
-// scripts/verify-workflow-document.sh fails the build on drift.
+// run scripts/gen-workflow-document.sh; its --check fails the build on drift.
 // >>> document-core:begin <<<
 // Pure, deterministic decision logic for the document workflow.
 //
 // This block is the single source of truth in
 // .claude/workflows/lib/document.mjs and is copied BYTE-IDENTICAL into
 // .claude/workflows/rdm-wf-document.js (the Workflow runtime cannot load modules at run
-// time). scripts/verify-workflow-document.sh gates the two copies for drift.
+// time) by scripts/gen-workflow-document.sh, whose --check fails on drift.
 // No Date.now / Math.random — pure array/string ops only.
 
 // --- Environment args: `rdmBin` and `project` -------------------------------
@@ -186,7 +186,7 @@ function buildGitRangeCommands(sha) {
 }
 // >>> document-core:end <<<
 
-// --- Schemas (document-specific; see scripts/verify-workflow-document.sh) -----
+// --- Schemas (document-specific) ------------------------------------------------
 
 // ROADMAP_META — the shape the CALLER supplies for the roadmap's phase list.
 // It is no longer an agent schema — nothing fetches it — but the shape guard

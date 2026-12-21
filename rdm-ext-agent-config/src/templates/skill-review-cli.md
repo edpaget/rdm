@@ -372,7 +372,8 @@ missing or unrecognized is refuted like a gating one.
 
 `concern` is deliberately **not** passed through, even though it does not gate
 at the default tier. Measured over the whole recorded refuter corpus (989
-refuters; `scripts/measure-refuter-severity.mjs`, recorded in
+refuters; measured by the refuter-severity instrument, now
+`rdm-measure refuter-severity`, recorded in
 `docs/token-baseline.json` § `nonGatingRefutationSkip`):
 
 | severity | graded | refuted | rate |

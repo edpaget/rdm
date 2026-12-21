@@ -209,7 +209,7 @@ Bodies can carry `rdm:` links — write them as ordinary Markdown links, e.g. `[
 
 And one pinned code-link form, for pointing at a specific file (and optionally a revision and line range) in the project's source repository:
 
-- `rdm:src/<path>[@<rev>][#Lstart[-Lend]]` — e.g. `rdm:src/rdm-core/src/link.rs@a1b2c3d#L42-L58`
+- `rdm:src/<path>[@<rev>][#Lstart[-Lend]]` — e.g. `rdm:src/rdm-kernel/src/link.rs@a1b2c3d#L42-L58`
 
 And a commit form, for pointing at a whole commit in the source repository:
 

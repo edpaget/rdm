@@ -8,7 +8,7 @@
 // own; the stamped block below is copied VERBATIM from the lib by
 // scripts/gen-workflow-review.sh (the Workflow runtime cannot import a module —
 // see docs/workflow-schemas.md § "Import spike"). Edit the lib, not the copy;
-// scripts/verify-workflow-review.sh fails the build on drift.
+// the generator's --check fails the build on drift.
 //
 // It dispatches FINDER, CONSOLIDATOR AND REFUTER AGENTS AND NOTHING ELSE (the
 // consolidator runs once, plus one retry, on a unit with 2+ candidates). Every
@@ -59,8 +59,9 @@
 // The DRIVER below (parsePlanArgs + runPlanReviewDriver) is the single source of
 // truth in .claude/workflows/lib/plan-review.mjs and is copied BYTE-IDENTICAL
 // into the plan-review-driver block here — the runtime cannot import a module.
-// The verify harness imports that lib and executes the driver against a fake
-// agent/parallel; scripts/verify-workflow-review.sh gates the two for byte-drift.
+// rdm-cli/tests/workflow_review/plan_driver.rs imports that lib and executes the
+// driver against a recording agent; scripts/gen-workflow-review.sh stamps the
+// block, and its --check fails the build on drift.
 
 export const meta = {
   name: 'rdm-wf-plan-review',
@@ -71,7 +72,7 @@ export const meta = {
 
 // The block below is GENERATED from .claude/workflows/lib/review.mjs by
 // scripts/gen-workflow-review.sh — do NOT edit it here. Edit the lib and re-run the
-// generator; scripts/verify-workflow-review.sh fails the build on drift.
+// generator; its --check fails the build on drift.
 // >>> review-refute-fix:begin (generated into workflow consumers by scripts/gen-workflow-review.sh — edit the lib, not the copy) <<<
 // >>> review-spec:begin (the `//|` lines below are rendered into the shipped review skills by scripts/gen-skill-review.sh) <<<
 //|code| ### Reviewers — the CALLER selects the fleet
@@ -936,7 +937,8 @@ function findPrompt(mode, dim, context) {
 //|
 //| `concern` is deliberately **not** passed through, even though it does not gate
 //| at the default tier. Measured over the whole recorded refuter corpus (989
-//| refuters; `scripts/measure-refuter-severity.mjs`, recorded in
+//| refuters; measured by the refuter-severity instrument, now
+//| `rdm-measure refuter-severity`, recorded in
 //| `docs/token-baseline.json` § `nonGatingRefutationSkip`):
 //|
 //| | severity | graded | refuted | rate |
@@ -2201,7 +2203,7 @@ function summarizeFindings(findings) {
 //   2. NO `agentType` literal appears anywhere below. The agent type running the
 //      step is a per-consumer parameter: the local-only plan-review workflow
 //      passes `rdm-mechanical`, the DISTRIBUTED review workflow passes nothing
-//      (see CLAUDE.md § `.claude/agents/`, gated by verify-workflow-review.sh §2c).
+//      (see CLAUDE.md § `.claude/agents/`).
 
 // PERSIST_VERDICT — outcome → the `rdm review submit --verdict` value. `rework`
 // and `escalated` BOTH map to request-changes: rdm has no third "needs a human
@@ -2227,7 +2229,7 @@ function persistVerdictFor(outcome) {
 // `--implements`)? Pure and total; false for anything that is not a string.
 //
 // The real binary refuses all three against a plan-repo document target
-// (rdm-cli/src/commands/review.rs: "--path only applies to a change review",
+// (rdm-ext-reviews/src/error.rs: "--path only applies to a change review",
 // "--base only applies to a change review", Error::ReviewImplementsNotApplicable),
 // so a ladder that carries them at a `phase/`/`task/`/`roadmap/`/`plan/` target
 // cannot run at all. The writer uses this to make that combination
@@ -2910,12 +2912,11 @@ function persistDegradedSummary(result, target, opts) {
 
 // persistReviewCommands(result, target, cfg, opts) — the ORDERED shell commands that
 // record this review. Returned as DATA (not only embedded in a prompt) so the
-// verify harness can execute EXACTLY what the prompt tells the agent to run.
+// persist tests can execute EXACTLY what the prompt tells the agent to run.
 //
 // LINE SHAPE IS PART OF THE CONTRACT. Every line that invokes rdm is indented by
-// two spaces — the convention every prompt in this lane uses for a command line,
-// and the shape scripts/verify-workflow-review-outcome.sh § 6b scans to check the
-// project-flag allow-list. Shell plumbing (heredoc bodies, their terminators,
+// two spaces — the convention every prompt in this lane uses for a command line.
+// Shell plumbing (heredoc bodies, their terminators,
 // variable assignments) stays flush-left: a heredoc terminator must start its
 // line, and a flush-left line is correctly not read as a command invocation.
 function shellQuote(value) { return "'" + String(value).replace(/'/g, "'\"'\"'") + "'"; }
@@ -2994,8 +2995,7 @@ function persistReviewCommands(result, target, cfg, opts) {
   const degradationClause = persistDegradationClause(result, target, o);
   const summary = persistReviewSummary(result) + (degradationClause ? '\n\n' + degradationClause : '');
   // Default-off: with no `opts` the emitted bytes are byte-identical to what
-  // every pre-existing caller already gets (pinned by
-  // scripts/verify-workflow-review.sh § 15).
+  // every pre-existing caller already gets.
   // CHANGE-ONLY FLAGS ARE UNREPRESENTABLE ON A DOCUMENT TARGET. `--path`,
   // `--base` and `--implements` are each refused outright by the real binary
   // against a roadmap/phase/task/plan review, so a command ladder carrying them
@@ -3104,13 +3104,11 @@ function persistReviewCommands(result, target, cfg, opts) {
   // line into an arbitrary-file overwrite running as the agent's user. `mktemp`
   // creates the file itself with O_EXCL and mode 600, so there is no window and
   // no name to guess; `|| exit 1` means a failure to create it stops the ladder
-  // instead of letting `review start` write to an unset path. (The pre-fix form
-  // is deliberately not spelled out here: scripts/verify-workflow-review.sh
-  // § 15h greps the emitted bytes for it.)
+  // instead of letting `review start` write to an unset path.
   //
-  // The variable NAME and this line's POSITION are load-bearing:
-  // scripts/verify-workflow-review.sh slices the runnable script out of the
-  // agent prompt with `prompt.indexOf('RDM_PERSIST_START_JSON=')`. The mktemp
+  // This line's exact text is load-bearing: `mutant_scratch_path_predictable`
+  // in rdm-cli/tests/workflow_review/persist.rs plants the pre-fix form by
+  // replacing it, and requires the ladder's symlink check to fail. The mktemp
   // template stays quoted for a TMPDIR containing a space.
   cmds.push('RDM_PERSIST_START_JSON=$(mktemp "${TMPDIR:-/tmp}/rdm-persist-start.XXXXXX") || exit 1');
   cmds.push(
@@ -4174,11 +4172,11 @@ function buildReviewPipeline(mode, deps) {
 // builders, and the dependency-injected orchestration) is the single source of
 // truth in .claude/workflows/lib/plan-review.mjs and is copied BYTE-IDENTICAL
 // into the block below. The Workflow runtime cannot import a module at run time
-// (docs/workflow-schemas.md § "Import spike"), so — exactly like dispatch-phase's
-// dispatch-outcome block — the logic lives in a Node-importable lib the verify
-// harness drives with a fake agent/parallel, while this consumer carries a
-// verbatim copy. scripts/verify-workflow-review.sh gates the two for byte-drift.
-// Edit the lib, then re-copy; do NOT edit the block here.
+// (docs/workflow-schemas.md § "Import spike"), so the logic lives in a
+// Node-importable lib the Rust tests drive with a recording agent, while this
+// consumer carries a verbatim copy that scripts/gen-workflow-review.sh stamps;
+// its --check fails the build on drift. Edit the lib, then re-run the
+// generator; do NOT edit the block here.
 // >>> plan-review-driver:begin <<<
 // Pure + dependency-injected driver logic for the standalone plan-review
 // workflow.
@@ -4186,7 +4184,7 @@ function buildReviewPipeline(mode, deps) {
 // This block is the single source of truth in
 // .claude/workflows/lib/plan-review.mjs and is copied BYTE-IDENTICAL into
 // .claude/workflows/rdm-wf-plan-review.js (the Workflow runtime cannot load modules at
-// run time). scripts/verify-workflow-review.sh gates the two copies for drift.
+// run time) by scripts/gen-workflow-review.sh, whose --check fails on drift.
 // No Date.now / Math.random — pure array/string ops plus injected async deps.
 //
 // `buildReviewPipeline`,
@@ -5096,7 +5094,7 @@ function buildReviewUnits(parsed) {
         // wrong stem — so a roadmap sweep's phases each verify their own
         // checkout independently. The bare roadmap-body unit above gets none:
         // `rdm review source` requires a phase or task item and rejects a
-        // roadmap (`resolve_review_source` in rdm-core/src/worktree.rs).
+        // roadmap (`resolve_review_source` in rdm-ext-worktrees/src/source.rs).
         sourceCommand: parsed.sourcePin ? planSourceCommand(phaseTarget, parsed.sourcePin, RDM, PROJ) : null,
       })
     }

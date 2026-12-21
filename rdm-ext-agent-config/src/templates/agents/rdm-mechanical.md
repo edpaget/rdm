@@ -17,7 +17,7 @@ You run one command and transcribe its output. Nothing else.
 
 **This definition is live.** The mechanical `agent()` call sites of the four local-only
 workflows (`rdm-wf-document.js`, `rdm-wf-backlog.js`, `rdm-wf-estimate.js`, `rdm-wf-plan-review.js`) resolve against it —
-19 records in all, asserted bidirectionally by `scripts/verify-workflow-review.sh` §2c. It is
+19 records in all. It is
 **not** used by the one distributed workflow, and not by any judgment agent.
 
 This file *does* resolve through the CLI's session-agent path: `claude --agent rdm-mechanical
@@ -47,8 +47,7 @@ Two deliberate choices:
 
 - **No `model:` key.** Every mechanical `agent()` call site already passes
   `model: models.mechanical` / `_mechanicalModel`, and a per-call `model` overrides the
-  definition. `scripts/verify-workflow-review.sh` §5b-mechanical asserts those pins, so a
-  definition-level model would fight a gated invariant for no gain.
+  definition, so a definition-level model would fight those pins for no gain.
 - **`tools: Bash, StructuredOutput` is now a VERIFIED working set** — though still not a proven
   *minimum*. The mechanical call sites all return through `agent(prompt, { schema })`
   (`STAMP_ACK_SCHEMA`, `DIFF_SIGNALS_SCHEMA`, `ACK_SCHEMA`, `ESTIMATE_SCHEMA`), and the 2026-07-28
@@ -57,7 +56,7 @@ Two deliberate choices:
   dispatch. Do not narrow the list further without re-proving the schema-return path — every
   threaded site depends on it.
 
-**This file is distributed.** `generate_agents()` in `rdm-core/src/agent_config.rs` emits it into
+**This file is distributed.** `generate_agents()` in `rdm-ext-agent-config/src/emit.rs` emits it into
 every `rdm agent-config claude --skills` tree (the plugin tree omits it). No shipped workflow
 references it: an unresolvable `agentType` *raises* in the Workflow runtime rather than degrading
 silently, so a caller that names it must run where it is installed.

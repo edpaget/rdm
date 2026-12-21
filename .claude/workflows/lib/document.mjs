@@ -6,18 +6,17 @@
 //! per-phase gather step runs `git log`/`git diff --stat` or falls back to
 //! phase-body-only. Because the Claude Code Workflow runtime cannot
 //! `import`/`require` (see docs/workflow-schemas.md § "Import spike"), the marked
-//! block below is copied BYTE-IDENTICAL into `.claude/workflows/rdm-wf-document.js`.
-//! Unlike the review-refute-fix block — which is stamped by
-//! `scripts/gen-workflow-review.sh` — this block is NOT run through a generator
-//! (it is unique to the one `document` consumer, mirroring the `dispatch-outcome`
-//! block's precedent in the since-deleted `lib/dispatch-phase.mjs`); instead
-//! `scripts/verify-workflow-document.sh` gates the two copies for byte-equality.
+//! block below is copied BYTE-IDENTICAL into `.claude/workflows/rdm-wf-document.js`
+//! by `scripts/gen-workflow-document.sh` (it is unique to the one `document`
+//! consumer). The generator's `--check`, run under `cargo nextest run` by
+//! `rdm-cli/tests/workflow_passes/document.rs`, fails on drift.
 //!
 //! Everything the block needs is self-contained (no imports, pure array/string
 //! ops, no `Date.now` / `Math.random`). The `export { … }` at the bottom lives
 //! OUTSIDE the markers so it is never copied into the workflow script (whose only
-//! permitted export is `meta`). The verify harness imports this module and unit-
-//! tests the pure logic with fabricated args/phase arrays — zero LLM calls.
+//! permitted export is `meta`). `rdm-cli/tests/workflow_passes/document.rs`
+//! imports this module and unit-tests the pure logic with fabricated args/phase
+//! arrays — zero LLM calls.
 
 // >>> document-core:begin <<<
 // Pure, deterministic decision logic for the document workflow.
@@ -25,7 +24,7 @@
 // This block is the single source of truth in
 // .claude/workflows/lib/document.mjs and is copied BYTE-IDENTICAL into
 // .claude/workflows/rdm-wf-document.js (the Workflow runtime cannot load modules at run
-// time). scripts/verify-workflow-document.sh gates the two copies for drift.
+// time) by scripts/gen-workflow-document.sh, whose --check fails on drift.
 // No Date.now / Math.random — pure array/string ops only.
 
 // --- Environment args: `rdmBin` and `project` -------------------------------

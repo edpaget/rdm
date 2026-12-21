@@ -12,8 +12,9 @@
 //!
 //! Because the Claude Code Workflow runtime cannot `import`/`require` (see
 //! docs/workflow-schemas.md § "Import spike"), the marked block below is copied
-//! BYTE-IDENTICAL into `.claude/workflows/rdm-wf-backlog.js`;
-//! `scripts/verify-workflow-backlog.sh` gates the two copies for byte-equality.
+//! BYTE-IDENTICAL into `.claude/workflows/rdm-wf-backlog.js` by
+//! `scripts/gen-workflow-backlog.sh`; its `--check`, run under `cargo nextest run`
+//! by `rdm-cli/tests/workflow_passes/backlog.rs`, fails on drift.
 //!
 //! Everything the block needs is self-contained (no imports, pure array/string
 //! ops, no Date.now / Math.random) and it names NO ambient Workflow global
@@ -21,8 +22,9 @@
 //! injected `deps` object, so importing this module in Node — where those globals
 //! do not exist — never throws. The `export { … }` at the bottom lives OUTSIDE the
 //! markers so it is never copied into the workflow script (whose only permitted
-//! export is `meta`). The verify harness imports this module and unit-tests the
-//! pure logic, then drives the pipeline with fakes — zero LLM calls — and,
+//! export is `meta`). `rdm-cli/tests/workflow_passes/backlog.rs` imports this
+//! module and unit-tests the pure logic, then drives the pipeline with fakes —
+//! zero LLM calls — and,
 //! separately, against a real seeded plan repo to prove zero mutations.
 //!
 //! ## Non-mutation guarantee
@@ -42,8 +44,8 @@
 //
 // This block is the single source of truth in .claude/workflows/lib/backlog.mjs
 // and is copied BYTE-IDENTICAL into .claude/workflows/rdm-wf-backlog.js (the Workflow
-// runtime cannot load modules at run time). scripts/verify-workflow-backlog.sh
-// gates the two copies for drift. No Date.now / Math.random — pure array/string
+// runtime cannot load modules at run time) by scripts/gen-workflow-backlog.sh,
+// whose --check fails on drift. No Date.now / Math.random — pure array/string
 // ops only. The block names NO ambient runtime global (agent/parallel/log):
 // every side effect is reached through the injected `deps` object, so the
 // module imports cleanly in Node.

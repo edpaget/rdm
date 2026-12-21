@@ -12,12 +12,15 @@
 //!     `rdm-wf-dispatch-phase.js`, was retired by `agent-orchestrated-dispatch`
 //!     phase 7; the prose `rdm-dispatch-phase` skill reaches this pipeline through
 //!     the two surviving engines instead.)
-//!   * the interactive skill lane — `rdm-core/src/templates/skill-review-*.md`
-//!     — receives the literate `//|` prose rendered to markdown by
-//!     `scripts/gen-skill-review.sh`.
+//!   * the interactive skill lane —
+//!     `rdm-ext-agent-config/src/templates/skill-review-cli.md` and
+//!     `skill-plan-review-cli.md` — receives the literate `//|` prose rendered
+//!     to markdown by `scripts/gen-skill-review.sh`.
 //!
 //! Edit HERE — never in a consumer — then re-run BOTH generators.
-//! `scripts/verify-workflow-review.sh` fails on drift in either direction.
+//! `gen-workflow-review.sh --check` and `gen-skill-review.sh --check`, run under
+//! `cargo nextest run` by `rdm-cli/tests/workflow_review/generators.rs`, fail on
+//! drift.
 //!
 //! ## Two marker systems
 //!
@@ -28,9 +31,7 @@
 //!
 //! 1. The **stamped block** (`review-refute-fix` markers). Copied verbatim into
 //!    every workflow-script consumer. Self-contained: no imports, no ambient
-//!    globals named at module scope, no `Date.now` / `Math.random`. It must
-//!    NEVER contain a land-time completion directive literal — the dispatch
-//!    harness greps the stamped region for exactly that.
+//!    globals named at module scope, no `Date.now` / `Math.random`.
 //! 2. The **skill-renderable spec**: a `review-spec` region NESTED inside the
 //!    stamped block, and a `review-gate-spec` region OUTSIDE and AFTER it.
 //!    `gen-skill-review.sh` emits only the `//| ` literate comment lines from
@@ -57,7 +58,7 @@
 //! ## Target axis: shipped vs local
 //!
 //! `gen-skill-review.sh --target shipped|local` (default `shipped`) selects the
-//! consumer set: `shipped` renders `rdm-core/src/templates/skill-{review,
+//! consumer set: `shipped` renders `rdm-ext-agent-config/src/templates/skill-{review,
 //! plan-review}-cli.md`; `local` renders this repo's own dogfood copies,
 //! `.claude/skills/{rdm-review,rdm-plan-review}/SKILL.md`. Both targets render
 //! the SAME prose for a given mode — the target only decides the `{rdm_bin}`
@@ -946,7 +947,8 @@ function findPrompt(mode, dim, context) {
 //|
 //| `concern` is deliberately **not** passed through, even though it does not gate
 //| at the default tier. Measured over the whole recorded refuter corpus (989
-//| refuters; `scripts/measure-refuter-severity.mjs`, recorded in
+//| refuters; measured by the refuter-severity instrument, now
+//| `rdm-measure refuter-severity`, recorded in
 //| `docs/token-baseline.json` § `nonGatingRefutationSkip`):
 //|
 //| | severity | graded | refuted | rate |
@@ -2211,7 +2213,7 @@ function summarizeFindings(findings) {
 //   2. NO `agentType` literal appears anywhere below. The agent type running the
 //      step is a per-consumer parameter: the local-only plan-review workflow
 //      passes `rdm-mechanical`, the DISTRIBUTED review workflow passes nothing
-//      (see CLAUDE.md § `.claude/agents/`, gated by verify-workflow-review.sh §2c).
+//      (see CLAUDE.md § `.claude/agents/`).
 
 // PERSIST_VERDICT — outcome → the `rdm review submit --verdict` value. `rework`
 // and `escalated` BOTH map to request-changes: rdm has no third "needs a human
@@ -2237,7 +2239,7 @@ function persistVerdictFor(outcome) {
 // `--implements`)? Pure and total; false for anything that is not a string.
 //
 // The real binary refuses all three against a plan-repo document target
-// (rdm-cli/src/commands/review.rs: "--path only applies to a change review",
+// (rdm-ext-reviews/src/error.rs: "--path only applies to a change review",
 // "--base only applies to a change review", Error::ReviewImplementsNotApplicable),
 // so a ladder that carries them at a `phase/`/`task/`/`roadmap/`/`plan/` target
 // cannot run at all. The writer uses this to make that combination
@@ -2920,12 +2922,11 @@ function persistDegradedSummary(result, target, opts) {
 
 // persistReviewCommands(result, target, cfg, opts) — the ORDERED shell commands that
 // record this review. Returned as DATA (not only embedded in a prompt) so the
-// verify harness can execute EXACTLY what the prompt tells the agent to run.
+// persist tests can execute EXACTLY what the prompt tells the agent to run.
 //
 // LINE SHAPE IS PART OF THE CONTRACT. Every line that invokes rdm is indented by
-// two spaces — the convention every prompt in this lane uses for a command line,
-// and the shape scripts/verify-workflow-review-outcome.sh § 6b scans to check the
-// project-flag allow-list. Shell plumbing (heredoc bodies, their terminators,
+// two spaces — the convention every prompt in this lane uses for a command line.
+// Shell plumbing (heredoc bodies, their terminators,
 // variable assignments) stays flush-left: a heredoc terminator must start its
 // line, and a flush-left line is correctly not read as a command invocation.
 function shellQuote(value) { return "'" + String(value).replace(/'/g, "'\"'\"'") + "'"; }
@@ -3004,8 +3005,7 @@ function persistReviewCommands(result, target, cfg, opts) {
   const degradationClause = persistDegradationClause(result, target, o);
   const summary = persistReviewSummary(result) + (degradationClause ? '\n\n' + degradationClause : '');
   // Default-off: with no `opts` the emitted bytes are byte-identical to what
-  // every pre-existing caller already gets (pinned by
-  // scripts/verify-workflow-review.sh § 15).
+  // every pre-existing caller already gets.
   // CHANGE-ONLY FLAGS ARE UNREPRESENTABLE ON A DOCUMENT TARGET. `--path`,
   // `--base` and `--implements` are each refused outright by the real binary
   // against a roadmap/phase/task/plan review, so a command ladder carrying them
@@ -3114,13 +3114,11 @@ function persistReviewCommands(result, target, cfg, opts) {
   // line into an arbitrary-file overwrite running as the agent's user. `mktemp`
   // creates the file itself with O_EXCL and mode 600, so there is no window and
   // no name to guess; `|| exit 1` means a failure to create it stops the ladder
-  // instead of letting `review start` write to an unset path. (The pre-fix form
-  // is deliberately not spelled out here: scripts/verify-workflow-review.sh
-  // § 15h greps the emitted bytes for it.)
+  // instead of letting `review start` write to an unset path.
   //
-  // The variable NAME and this line's POSITION are load-bearing:
-  // scripts/verify-workflow-review.sh slices the runnable script out of the
-  // agent prompt with `prompt.indexOf('RDM_PERSIST_START_JSON=')`. The mktemp
+  // This line's exact text is load-bearing: `mutant_scratch_path_predictable`
+  // in rdm-cli/tests/workflow_review/persist.rs plants the pre-fix form by
+  // replacing it, and requires the ladder's symlink check to fail. The mktemp
   // template stays quoted for a TMPDIR containing a space.
   cmds.push('RDM_PERSIST_START_JSON=$(mktemp "${TMPDIR:-/tmp}/rdm-persist-start.XXXXXX") || exit 1');
   cmds.push(
@@ -4179,9 +4177,9 @@ function buildReviewPipeline(mode, deps) {
 // >>> review-refute-fix:end <<<
 
 // >>> review-gate-spec:begin (skill-only prose — NEVER stamped into a workflow script) <<<
-// This region sits OUTSIDE the stamped block on purpose: it is the only place
-// the land-time completion trailer may be named, because the dispatch harness
-// forbids that literal anywhere inside a stamped region.
+// This region sits OUTSIDE the stamped block on purpose: it is skill-only
+// prose — the Act step, the verdict-to-status mapping and the gate's status
+// write — that no workflow script runs.
 //|
 //| ### Act — verified findings by size, un-refuted ones by disposition
 //|

@@ -1100,7 +1100,7 @@ This skill follows the shared escalation protocol (`docs/escalation-protocol.md`
 
 By **dogfooding**, and improved iteratively from what a real drive surfaces — not by a harness that
 greps this file. A test asserting that particular strings are present in static prose is not
-evidence that the procedure behaves, so `scripts/verify-skill-dispatch.sh` is deliberately **not**
+evidence that the procedure behaves, so a grep harness for this skill is deliberately **not**
 written (operator, 2026-09-20), and there is no live-smoke-run gate. What does gate this lane is the
 real-binary machinery it stands on: the `rdm-cli` nextest binary `distribution` over the emitted
 templates and the checked-in plugin tree, the `workflow_review` nextest binary

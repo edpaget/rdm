@@ -16,7 +16,7 @@ export const meta = {
 
 // The block below is GENERATED from .claude/workflows/lib/review.mjs by
 // scripts/gen-workflow-review.sh — do NOT edit it here. Edit the lib and re-run the
-// generator; scripts/verify-workflow-review.sh fails the build on drift.
+// generator; its --check fails the build on drift.
 // >>> review-refute-fix:begin (generated into workflow consumers by scripts/gen-workflow-review.sh — edit the lib, not the copy) <<<
 // >>> review-spec:begin (the `//|` lines below are rendered into the shipped review skills by scripts/gen-skill-review.sh) <<<
 //|code| ### Reviewers — the CALLER selects the fleet
@@ -881,7 +881,8 @@ function findPrompt(mode, dim, context) {
 //|
 //| `concern` is deliberately **not** passed through, even though it does not gate
 //| at the default tier. Measured over the whole recorded refuter corpus (989
-//| refuters; `scripts/measure-refuter-severity.mjs`, recorded in
+//| refuters; measured by the refuter-severity instrument, now
+//| `rdm-measure refuter-severity`, recorded in
 //| `docs/token-baseline.json` § `nonGatingRefutationSkip`):
 //|
 //| | severity | graded | refuted | rate |
@@ -2146,7 +2147,7 @@ function summarizeFindings(findings) {
 //   2. NO `agentType` literal appears anywhere below. The agent type running the
 //      step is a per-consumer parameter: the local-only plan-review workflow
 //      passes `rdm-mechanical`, the DISTRIBUTED review workflow passes nothing
-//      (see CLAUDE.md § `.claude/agents/`, gated by verify-workflow-review.sh §2c).
+//      (see CLAUDE.md § `.claude/agents/`).
 
 // PERSIST_VERDICT — outcome → the `rdm review submit --verdict` value. `rework`
 // and `escalated` BOTH map to request-changes: rdm has no third "needs a human
@@ -2172,7 +2173,7 @@ function persistVerdictFor(outcome) {
 // `--implements`)? Pure and total; false for anything that is not a string.
 //
 // The real binary refuses all three against a plan-repo document target
-// (rdm-cli/src/commands/review.rs: "--path only applies to a change review",
+// (rdm-ext-reviews/src/error.rs: "--path only applies to a change review",
 // "--base only applies to a change review", Error::ReviewImplementsNotApplicable),
 // so a ladder that carries them at a `phase/`/`task/`/`roadmap/`/`plan/` target
 // cannot run at all. The writer uses this to make that combination
@@ -2855,12 +2856,11 @@ function persistDegradedSummary(result, target, opts) {
 
 // persistReviewCommands(result, target, cfg, opts) — the ORDERED shell commands that
 // record this review. Returned as DATA (not only embedded in a prompt) so the
-// verify harness can execute EXACTLY what the prompt tells the agent to run.
+// persist tests can execute EXACTLY what the prompt tells the agent to run.
 //
 // LINE SHAPE IS PART OF THE CONTRACT. Every line that invokes rdm is indented by
-// two spaces — the convention every prompt in this lane uses for a command line,
-// and the shape scripts/verify-workflow-review-outcome.sh § 6b scans to check the
-// project-flag allow-list. Shell plumbing (heredoc bodies, their terminators,
+// two spaces — the convention every prompt in this lane uses for a command line.
+// Shell plumbing (heredoc bodies, their terminators,
 // variable assignments) stays flush-left: a heredoc terminator must start its
 // line, and a flush-left line is correctly not read as a command invocation.
 function shellQuote(value) { return "'" + String(value).replace(/'/g, "'\"'\"'") + "'"; }
@@ -2939,8 +2939,7 @@ function persistReviewCommands(result, target, cfg, opts) {
   const degradationClause = persistDegradationClause(result, target, o);
   const summary = persistReviewSummary(result) + (degradationClause ? '\n\n' + degradationClause : '');
   // Default-off: with no `opts` the emitted bytes are byte-identical to what
-  // every pre-existing caller already gets (pinned by
-  // scripts/verify-workflow-review.sh § 15).
+  // every pre-existing caller already gets.
   // CHANGE-ONLY FLAGS ARE UNREPRESENTABLE ON A DOCUMENT TARGET. `--path`,
   // `--base` and `--implements` are each refused outright by the real binary
   // against a roadmap/phase/task/plan review, so a command ladder carrying them
@@ -3049,13 +3048,11 @@ function persistReviewCommands(result, target, cfg, opts) {
   // line into an arbitrary-file overwrite running as the agent's user. `mktemp`
   // creates the file itself with O_EXCL and mode 600, so there is no window and
   // no name to guess; `|| exit 1` means a failure to create it stops the ladder
-  // instead of letting `review start` write to an unset path. (The pre-fix form
-  // is deliberately not spelled out here: scripts/verify-workflow-review.sh
-  // § 15h greps the emitted bytes for it.)
+  // instead of letting `review start` write to an unset path.
   //
-  // The variable NAME and this line's POSITION are load-bearing:
-  // scripts/verify-workflow-review.sh slices the runnable script out of the
-  // agent prompt with `prompt.indexOf('RDM_PERSIST_START_JSON=')`. The mktemp
+  // This line's exact text is load-bearing: `mutant_scratch_path_predictable`
+  // in rdm-cli/tests/workflow_review/persist.rs plants the pre-fix form by
+  // replacing it, and requires the ladder's symlink check to fail. The mktemp
   // template stays quoted for a TMPDIR containing a space.
   cmds.push('RDM_PERSIST_START_JSON=$(mktemp "${TMPDIR:-/tmp}/rdm-persist-start.XXXXXX") || exit 1');
   cmds.push(
@@ -4129,8 +4126,7 @@ function buildReviewPipeline(mode, deps) {
 // Allow-list, in one line: `rdm model resolve` / `rdm commit` / `rdm status` /
 // `rdm discard` reject a project flag and must carry NONE; every other
 // subcommand this driver emits (worktree add, phase update, task update) is
-// project-scoped and takes it. Asserted AS DATA by
-// scripts/verify-workflow-review-outcome.sh, not by grepping every line.
+// project-scoped and takes it.
 //
 // SCOPE — the same contract, applied where it has a referent. `resolveRdmBin`
 // is called on the STANDALONE code-review path only. The legacy survivors-only
@@ -4150,8 +4146,8 @@ function projectFlag(cfg) {
 // repo-local build path to pass. The stale-global-build hazard the earlier
 // fail-closed stance guarded is real but DOGFOOD-SCOPED to this repo, where
 // `RDM_BIN` in `.mise.toml` is the compensating control the calling skill
-// resolves (no harness gates it: verify-workflow-dispatch.sh § 9c-dogfood was
-// retired with the dispatch engine in agent-orchestrated-dispatch phase 7, and
+// resolves (no harness gates it: the shell harness that did was retired with
+// the dispatch engine in agent-orchestrated-dispatch phase 7, and
 // CLAUDE.md's development-build rule states it now). A present-but-wrong-
 // TYPE value still throws rather than silently degrading to PATH. No existence
 // preflight — a plain fallback only. See docs/workflow-schemas.md § "Environment

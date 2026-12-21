@@ -16,8 +16,9 @@
 //! Because the Claude Code Workflow runtime cannot `import`/`require` (proven by
 //! the P1 import spike — see docs/workflow-schemas.md § "Import spike"), the
 //! marked `estimate-core` block below is copied BYTE-IDENTICAL into every
-//! consumer by `scripts/gen-workflow-estimate.sh`; its `--check` mode fails the
-//! build on drift, and `scripts/verify-workflow-estimate.sh` gates it.
+//! consumer by `scripts/gen-workflow-estimate.sh`; its `--check` mode, run under
+//! `cargo nextest run` by `rdm-cli/tests/workflow_passes/estimate.rs`, fails the
+//! build on drift.
 //!
 //! **Tier resolution stays in `rdm-core`.** This block never reimplements the
 //! difficulty→tier mapping (`Difficulty::model_tier`, rdm-core/src/model.rs is
@@ -38,10 +39,9 @@
 //
 // This block is the single source of truth in
 // .claude/workflows/lib/estimate.mjs and is copied BYTE-IDENTICAL into
-// .claude/workflows/rdm-wf-estimate.js by scripts/gen-workflow-estimate.sh (the
-// Workflow runtime cannot load modules at run time).
-// scripts/verify-workflow-estimate.sh gates the copies for drift. No Date.now /
-// Math.random — pure array/string ops only. The block names NO ambient runtime
+// .claude/workflows/rdm-wf-estimate.js (the Workflow runtime cannot load
+// modules at run time) by scripts/gen-workflow-estimate.sh, whose --check fails
+// on drift. No Date.now / Math.random — pure array/string ops only. The block names NO ambient runtime
 // global (agent/parallel/workflow/log): every side effect is reached through the
 // injected `deps` object, so the module imports cleanly in Node. It NEVER
 // reimplements the difficulty->tier mapping — rdm-core owns that
@@ -66,8 +66,7 @@
 // Allow-list, in one line: `rdm model resolve` / `rdm commit` / `rdm status` /
 // `rdm discard` reject a project flag and must carry NONE; every other
 // subcommand this workflow emits (phase list/show/update) is project-scoped and
-// takes it. Asserted AS DATA by scripts/verify-workflow-estimate.sh § 9b, not
-// by grepping every line.
+// takes it.
 
 // projectFlag(cfg) — the ` --project <name>` suffix for a PROJECT-SCOPED
 // command, or '' when no project was configured.
@@ -80,8 +79,8 @@ function projectFlag(cfg) {
 // repo-local build path to pass. The stale-global-build hazard the earlier
 // fail-closed stance guarded is real but DOGFOOD-SCOPED to this repo, where
 // `RDM_BIN` in `.mise.toml` is the compensating control the calling skill
-// resolves (no harness gates it: verify-workflow-dispatch.sh § 9c-dogfood was
-// retired with the dispatch engine in agent-orchestrated-dispatch phase 7, and
+// resolves (no harness gates it: the shell harness that did was retired with
+// the dispatch engine in agent-orchestrated-dispatch phase 7, and
 // CLAUDE.md's development-build rule states it now). A present-but-wrong-
 // TYPE value still throws rather than silently degrading to PATH. No existence
 // preflight — a plain fallback only. See docs/workflow-schemas.md § "Environment

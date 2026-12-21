@@ -16,27 +16,29 @@
 // Its pure control core lives once in `.claude/workflows/lib/backlog.mjs` and is
 // copied BYTE-IDENTICAL into the marked block below (the Workflow runtime cannot
 // load helper modules at run time — see docs/workflow-schemas.md § "Import
-// spike"); `scripts/verify-workflow-backlog.sh` gates the two copies for drift.
+// spike") by `scripts/gen-workflow-backlog.sh`, whose `--check` fails the build
+// on drift.
 
 export const meta = {
   name: 'rdm-wf-backlog',
   description:
     "Run a batched backlog grooming pass over rdm's stale/duplicate/tag-cluster/archivable signals and emit a reviewable, propose-only plan of exact rdm commands — no mutations",
   // Must list exactly the distinct `phase:` values the real deps' agent() calls
-  // emit — verify-workflow-backlog.sh asserts declared == emitted.
+  // emit; the engine case in rdm-cli/tests/workflow_passes/backlog.rs checks
+  // every analyzer runs in the `Analyze` phase.
   phases: [{ title: 'Analyze' }],
 }
 
 // The block below is copied BYTE-IDENTICAL from
 // .claude/workflows/lib/backlog.mjs — do NOT edit it here. Edit the lib and
-// scripts/verify-workflow-backlog.sh fails the build on drift.
+// run scripts/gen-workflow-backlog.sh; its --check fails the build on drift.
 // >>> backlog-groom:begin <<<
 // Pure, deterministic control logic for the backlog-grooming pass.
 //
 // This block is the single source of truth in .claude/workflows/lib/backlog.mjs
 // and is copied BYTE-IDENTICAL into .claude/workflows/rdm-wf-backlog.js (the Workflow
-// runtime cannot load modules at run time). scripts/verify-workflow-backlog.sh
-// gates the two copies for drift. No Date.now / Math.random — pure array/string
+// runtime cannot load modules at run time) by scripts/gen-workflow-backlog.sh,
+// whose --check fails on drift. No Date.now / Math.random — pure array/string
 // ops only. The block names NO ambient runtime global (agent/parallel/log):
 // every side effect is reached through the injected `deps` object, so the
 // module imports cleanly in Node.
