@@ -637,7 +637,7 @@ pub fn pinned_source_report(
     base: &str,
     head: &str,
     no_code: bool,
-) -> Result<rdm_core::ReviewSource, String> {
+) -> Result<rdm_ext_worktrees::source::ReviewSource, String> {
     let text = |args: &[&str]| -> Result<String, String> {
         git_output(checkout, args).map(|o| String::from_utf8_lossy(&o).into_owned())
     };
@@ -663,7 +663,7 @@ pub fn pinned_source_report(
     let common = text(&["rev-parse", "--git-common-dir"])?;
     let common = checkout.join(common.trim());
     let repository = std::fs::canonicalize(&common).unwrap_or(common);
-    Ok(rdm_core::ReviewSource {
+    Ok(rdm_ext_worktrees::source::ReviewSource {
         item: item_ref.to_owned(),
         repository: repository.to_string_lossy().into_owned(),
         path: checkout.to_string_lossy().into_owned(),

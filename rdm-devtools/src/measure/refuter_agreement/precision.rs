@@ -59,6 +59,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
 use serde_json::Value;
 
@@ -289,10 +290,10 @@ fn repo_relative<'a>(path: &'a str, roots: &[&str]) -> &'a str {
 /// plan-repo document.
 fn show_args(doc: &ReviewTarget) -> Option<Vec<&str>> {
     match doc {
-        ReviewTarget::Plan { slug } => Some(vec!["plan", "show", slug]),
-        ReviewTarget::Roadmap { roadmap } => Some(vec!["roadmap", "show", roadmap]),
-        ReviewTarget::Task { slug } => Some(vec!["task", "show", slug]),
-        ReviewTarget::Phase { roadmap, stem } => {
+        ReviewTarget::Item(ItemRef::Plan { slug }) => Some(vec!["plan", "show", slug]),
+        ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => Some(vec!["roadmap", "show", roadmap]),
+        ReviewTarget::Item(ItemRef::Task { slug }) => Some(vec!["task", "show", slug]),
+        ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
             Some(vec!["phase", "show", stem, "--roadmap", roadmap])
         }
         ReviewTarget::Change { .. } => None,
@@ -1164,29 +1165,29 @@ mod tests {
     fn parse_document_ref_accepts_the_four_document_kinds_only() {
         assert_eq!(
             parse_document_ref("plan/p-1\n  VERIFY THE PINNED CHECKOUT"),
-            Some(ReviewTarget::Plan {
+            Some(ReviewTarget::Item(ItemRef::Plan {
                 slug: "p-1".to_owned()
-            })
+            }))
         );
         assert_eq!(
             parse_document_ref("roadmap/r"),
-            Some(ReviewTarget::Roadmap {
+            Some(ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "r".to_owned()
-            })
+            }))
         );
         assert_eq!(
             parse_document_ref("task/t extra"),
-            Some(ReviewTarget::Task {
+            Some(ReviewTarget::Item(ItemRef::Task {
                 slug: "t".to_owned()
-            })
+            }))
         );
         let phase = parse_document_ref("phase/r/phase-1-x");
         assert_eq!(
             phase,
-            Some(ReviewTarget::Phase {
+            Some(ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "r".to_owned(),
                 stem: "phase-1-x".to_owned()
-            })
+            }))
         );
         assert_eq!(
             phase.map(|p| p.label()).as_deref(),

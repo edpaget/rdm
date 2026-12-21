@@ -655,14 +655,17 @@ mod tests {
     /// A plan repo at `dir` holding roadmap [`ROADMAP`] with each `(n,
     /// status)` as `phase-<n>-checkpoint-<n>`.
     fn plan_repo(dir: &Path, phases: &[(u32, PhaseStatus)]) {
-        use rdm_core::store::Store;
+        use rdm_extkit::test_support::seed::{
+            SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
+        };
+        use rdm_kernel::store::Store;
         std::fs::create_dir_all(dir).expect("mkdir");
         let mut store = rdm_store_fs::FsStore::new(dir);
         rdm_core::ops::init::init(&mut store).expect("init");
         rdm_core::ops::project::create_project(&mut store, "bench", "bench").expect("project");
-        rdm_core::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            SeedRoadmap {
                 project: "bench",
                 slug: ROADMAP,
                 title: "Solution",
@@ -672,9 +675,9 @@ mod tests {
         .expect("roadmap");
         for &(n, status) in phases {
             let slug = format!("checkpoint-{n}");
-            rdm_core::ops::phase::create_phase(
+            seed_phase(
                 &mut store,
-                rdm_core::ops::phase::CreatePhase {
+                SeedPhase {
                     project: "bench",
                     roadmap: ROADMAP,
                     slug: &slug,
@@ -684,20 +687,13 @@ mod tests {
                 },
             )
             .expect("phase");
-            use rdm_core::ops::update::{BodyUpdate, TagsUpdate, TitleUpdate};
-            rdm_core::ops::phase::update_phase(
+            set_phase_status(
                 &mut store,
+                crate::kinds(),
                 "bench",
                 ROADMAP,
                 &format!("phase-{n}-checkpoint-{n}"),
-                Some(status),
-                TagsUpdate::Keep,
-                BodyUpdate::Keep,
-                None,
-                None,
-                None,
-                None,
-                TitleUpdate::Keep,
+                &status.to_string(),
             )
             .expect("update");
         }

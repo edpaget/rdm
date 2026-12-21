@@ -2281,6 +2281,7 @@ dependencies = [
  "rdm-ext-roadmaps",
  "rdm-ext-runs",
  "rdm-ext-tasks",
+ "rdm-ext-worktrees",
  "rdm-extkit",
  "rdm-host",
  "rdm-kernel",

@@ -38,6 +38,7 @@ rdm-ext-reviews = { path = "../rdm-ext-reviews" }
 rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }
 rdm-ext-runs = { path = "../rdm-ext-runs" }
 rdm-ext-tasks = { path = "../rdm-ext-tasks" }
+rdm-ext-worktrees = { path = "../rdm-ext-worktrees" }
 rdm-host = { path = "../rdm-host" }
 rdm-kernel = { path = "../rdm-kernel" }
 rdm-store-fs = { path = "../rdm-store-fs" }
