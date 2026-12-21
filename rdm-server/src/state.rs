@@ -38,38 +38,6 @@ pub type StoreFactory = Arc<
         + Sync,
 >;
 
-/// Whether this plan repo enforces the core `reviewed` transition gate for
-/// `project`.
-///
-/// A one-line delegation to [`rdm_core::config::reviewed_gate_enabled_at`],
-/// which owns the rule: `RDM_REVIEWED_GATE` → `RDM_GATES_REVIEWED` →
-/// `[projects.<project>] gates.reviewed` → the plan-repo-wide `gates.reviewed`
-/// → `false`. Core is the source of truth here deliberately — the CLI
-/// resolves the same flag through the same rule
-/// ([`rdm_core::config::resolve_reviewed_gate`]), so the two surfaces cannot
-/// drift apart about when the gate is enforcing.
-///
-/// It is read on each mutation rather than cached at boot, so an operator
-/// toggling the gate does not have to restart a long-lived server.
-///
-/// The server passes no worktree probe, so the gate's cleanliness precondition
-/// is a documented skip here: an HTTP request carries no project checkout to
-/// inspect.
-///
-/// # Errors
-///
-/// Returns [`rdm_core::error::Error::InvalidConfigValue`] if
-/// `RDM_REVIEWED_GATE` or `RDM_GATES_REVIEWED` is set to anything other than
-/// `"true"` or `"false"`. A
-/// missing or malformed `rdm.toml` is not an error — it resolves to `false`,
-/// because an unreadable config must never be the thing that enables a gate.
-pub fn reviewed_gate_enabled(
-    plan_root: &std::path::Path,
-    project: &str,
-) -> rdm_core::error::Result<bool> {
-    rdm_core::config::reviewed_gate_enabled_at(plan_root, project)
-}
-
 /// Shared application state for the rdm server.
 #[derive(Clone)]
 pub struct AppState {

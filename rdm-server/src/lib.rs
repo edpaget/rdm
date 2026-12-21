@@ -36,8 +36,6 @@ pub mod problem;
 pub mod review_views;
 /// Axum router construction.
 pub mod router;
-/// Selection→anchor derivation for the web select-to-anchor flow.
-pub mod selection;
 /// Source-repository discovery for change-review anchor resolution.
 pub mod source_repo;
 /// Shared application state.
@@ -68,6 +66,16 @@ pub(crate) fn test_host() -> host::ServerHost {
         })
     });
     HOST.clone()
+}
+
+/// `store` joined to `host`: how a unit test seeds through an extension
+/// crate's function that reads other plan items over the host.
+#[cfg(test)]
+pub(crate) fn test_hosted<'a, S: rdm_kernel::store::VersionedStore>(
+    store: &'a mut S,
+    host: &'a mut rdm_host::ExtensionHost<'static>,
+) -> rdm_extkit::items::Hosted<'a, 'static, S> {
+    rdm_extkit::items::Hosted::new(store, host, rdm_host::CallContext::new(None))
 }
 
 /// The registry of the kinds [`test_host`] registers: what the unit tests

@@ -94,15 +94,6 @@ impl std::fmt::Debug for ServerHost {
     }
 }
 
-/// `store` joined to `host`: the store a handler writes, through which the
-/// function it calls reads plan items over `host`.
-pub fn hosted<'a, S: VersionedStore>(
-    store: &'a mut S,
-    host: &'a mut ExtensionHost<'static>,
-) -> rdm_extkit::items::Hosted<'a, 'static, S> {
-    rdm_extkit::items::Hosted::new(store, host, CallContext::new(None))
-}
-
 /// The detail of the 404 for an operation the host does not register:
 /// what `/ops` and every route whose primary read is unregistered answer.
 #[must_use]

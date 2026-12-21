@@ -1590,7 +1590,7 @@ mod tests {
         {
             let mut store = state.store();
             rdm_ext_plans::ops::create_plan(
-                &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
+                &mut crate::test_hosted(&mut store, &mut crate::test_host().host()),
                 rdm_ext_plans::ops::CreatePlan {
                     project: "demo",
                     slug: "p1",

@@ -40,3 +40,12 @@ pub fn host_with(
         builder.build()
     })
 }
+
+/// `store` joined to `host`: how a suite seeds through an extension crate's
+/// function that reads other plan items over the host.
+pub fn hosted<'a, S: rdm_kernel::store::VersionedStore>(
+    store: &'a mut S,
+    host: &'a mut ExtensionHost<'static>,
+) -> rdm_extkit::items::Hosted<'a, 'static, S> {
+    rdm_extkit::items::Hosted::new(store, host, rdm_host::CallContext::new(None))
+}

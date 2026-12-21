@@ -14,15 +14,6 @@ dist = false
 [dependencies]
 rdm-core = { path = "../rdm-core" }
 rdm-kernel = { path = "../rdm-kernel" }
-rdm-ext-links = { path = "../rdm-ext-links" }
-rdm-ext-plans = { path = "../rdm-ext-plans" }
-rdm-ext-search = { path = "../rdm-ext-search" }
-rdm-ext-gates = { path = "../rdm-ext-gates" }
-rdm-ext-reviews = { path = "../rdm-ext-reviews" }
-rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }
-rdm-ext-runs = { path = "../rdm-ext-runs" }
-rdm-ext-tasks = { path = "../rdm-ext-tasks" }
-rdm-extkit = { path = "../rdm-extkit" }
 rdm-host = { path = "../rdm-host" }
 rdm-store-fs = { path = "../rdm-store-fs" }
 rdm-store-git = { path = "../rdm-store-git", optional = true }
@@ -69,7 +60,17 @@ name = "route_operations"
 required-features = ["git"]
 
 [dev-dependencies]
+# The built-in extensions the tests serve requests with: the server itself
+# reaches plan data only through the host it is given.
+rdm-ext-gates = { path = "../rdm-ext-gates" }
+rdm-ext-links = { path = "../rdm-ext-links" }
+rdm-ext-plans = { path = "../rdm-ext-plans" }
 rdm-ext-projects = { path = "../rdm-ext-projects" }
+rdm-ext-reviews = { path = "../rdm-ext-reviews" }
+rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }
+rdm-ext-runs = { path = "../rdm-ext-runs" }
+rdm-ext-search = { path = "../rdm-ext-search" }
+rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 tower = { workspace = true }
 tempfile = { workspace = true }

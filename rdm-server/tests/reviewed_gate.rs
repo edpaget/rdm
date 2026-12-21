@@ -438,39 +438,6 @@ async fn an_enforcing_gate_does_not_block_other_transitions() {
 }
 
 // ---------------------------------------------------------------------------
-// The config reader itself
-// ---------------------------------------------------------------------------
-
-#[test]
-fn reviewed_gate_enabled_reads_the_repo_only_key() {
-    let dir = TempDir::new().unwrap();
-    // No rdm.toml at all: opt-in means off, and never an error.
-    assert!(!rdm_server::state::reviewed_gate_enabled(dir.path(), PROJECT).unwrap());
-
-    std::fs::write(dir.path().join("rdm.toml"), "[gates]\nreviewed = true\n").unwrap();
-    assert!(rdm_server::state::reviewed_gate_enabled(dir.path(), PROJECT).unwrap());
-
-    std::fs::write(dir.path().join("rdm.toml"), "[gates]\nreviewed = false\n").unwrap();
-    assert!(!rdm_server::state::reviewed_gate_enabled(dir.path(), PROJECT).unwrap());
-
-    // A neighbouring key must not be mistaken for it, and a malformed config
-    // must never be the thing that turns a gate on.
-    std::fs::write(dir.path().join("rdm.toml"), "plan_review = true\n").unwrap();
-    assert!(!rdm_server::state::reviewed_gate_enabled(dir.path(), PROJECT).unwrap());
-    std::fs::write(dir.path().join("rdm.toml"), "not = = toml [[[").unwrap();
-    assert!(!rdm_server::state::reviewed_gate_enabled(dir.path(), PROJECT).unwrap());
-
-    // A `[projects.<p>]` override is read for that project only.
-    std::fs::write(
-        dir.path().join("rdm.toml"),
-        "[gates]\nreviewed = false\n\n[projects.a.gates]\nreviewed = true\n",
-    )
-    .unwrap();
-    assert!(rdm_server::state::reviewed_gate_enabled(dir.path(), "a").unwrap());
-    assert!(!rdm_server::state::reviewed_gate_enabled(dir.path(), "b").unwrap());
-}
-
-// ---------------------------------------------------------------------------
 // The gate resolves per project: `[projects.<p>] gates.reviewed`
 // ---------------------------------------------------------------------------
 

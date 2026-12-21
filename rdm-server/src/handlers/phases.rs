@@ -1349,7 +1349,7 @@ mod tests {
     ) -> String {
         let mut store = state.store();
         let doc = rdm_ext_reviews::ops::create_review(
-            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
+            &mut crate::test_hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "reviewer",
@@ -1364,7 +1364,7 @@ mod tests {
         let id = doc.frontmatter.id.clone();
         for (anchor, doc_scope, body) in comments {
             rdm_ext_reviews::ops::add_comment(
-                &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
+                &mut crate::test_hosted(&mut store, &mut crate::test_host().host()),
                 rdm_ext_reviews::ops::AddComment {
                     project: "demo",
                     review_id: &id,
@@ -1378,7 +1378,7 @@ mod tests {
         }
         if submit {
             rdm_ext_reviews::ops::submit_review(
-                &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
+                &mut crate::test_hosted(&mut store, &mut crate::test_host().host()),
                 "demo",
                 &id,
                 Some(Verdict::RequestChanges),
@@ -1574,7 +1574,7 @@ mod tests {
         let mut store = state.store();
         let mut host = crate::test_host().host();
         rdm_ext_reviews::ops::update_comment(
-            &mut crate::host::hosted(&mut store, &mut host),
+            &mut crate::test_hosted(&mut store, &mut host),
             rdm_ext_reviews::ops::UpdateComment {
                 project: "demo",
                 review_id: &id,
