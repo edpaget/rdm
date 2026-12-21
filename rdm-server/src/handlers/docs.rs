@@ -96,8 +96,8 @@ async fn call(state: &AppState, op: &str, input: Value) -> Result<Value, Respons
         .map_err(|err| problem_detail_into_response(ProblemDetail::from(&err)))
 }
 
-/// The title of document `doc` (as `doc.get` gives it) of kind `kind`: its
-/// kind's title field, else its id.
+/// The title of document `doc` (as `doc.get` gives it): the decoded value
+/// of its kind's title field, else its id.
 fn title_of(kinds: &KindRegistry, doc: &Value) -> String {
     let id = doc["id"].as_str().unwrap_or_default();
     let field = doc["kind"]
@@ -109,38 +109,22 @@ fn title_of(kinds: &KindRegistry, doc: &Value) -> String {
             doc["entries"]
                 .as_array()?
                 .iter()
-                .find(|entry| entry["key"] == field)
-                .map(entry_value)
-                .map(|value| unquote(&value))
+                .find(|entry| entry["key"] == field)?["value"]
+                .as_str()
+                .map(str::to_string)
         })
         .unwrap_or_else(|| id.to_string())
 }
 
-/// The value an entry (`{key, text}`, as `doc.get` gives it) holds: its
-/// text — the entry as written, `key: value` — after the key.
-fn entry_value(entry: &Value) -> String {
-    let key = entry["key"].as_str().unwrap_or_default();
-    let text = entry["text"].as_str().unwrap_or_default();
-    text.strip_prefix(key)
-        .and_then(|rest| rest.strip_prefix(':'))
-        .unwrap_or(text)
-        .trim()
+/// What the page shows for an entry (`{key, text, value}`, as `doc.get`
+/// gives it): its decoded value when it is a single scalar, else the entry
+/// as written.
+fn entry_shown(entry: &Value) -> String {
+    entry["value"]
+        .as_str()
+        .or_else(|| entry["text"].as_str())
+        .unwrap_or_default()
         .to_string()
-}
-
-/// `text` without the quotes a YAML scalar written in matching single or
-/// double quotes carries.
-fn unquote(text: &str) -> String {
-    let text = text.trim();
-    for quote in ['"', '\''] {
-        if let Some(inner) = text
-            .strip_prefix(quote)
-            .and_then(|rest| rest.strip_suffix(quote))
-        {
-            return inner.to_string();
-        }
-    }
-    text.to_string()
 }
 
 /// `GET /projects/{project}/docs` — the registered kinds.
@@ -375,7 +359,7 @@ pub async fn get_doc(
                     .iter()
                     .map(|entry| DocEntryView {
                         key: entry["key"].as_str().unwrap_or_default().to_string(),
-                        text: entry_value(entry),
+                        text: entry_shown(entry),
                     })
                     .collect()
             })

@@ -49,10 +49,11 @@ fn doc_schema() -> Value {
                 "type": "array",
                 "items": {
                     "type": "object",
-                    "required": ["key", "text"],
+                    "required": ["key", "text", "value"],
                     "properties": {
                         "key": { "type": "string" },
-                        "text": { "type": "string" }
+                        "text": { "type": "string" },
+                        "value": { "type": ["string", "null"] }
                     }
                 }
             },
@@ -255,14 +256,20 @@ fn output(value: impl serde::Serialize) -> Result<Value, ExtensionError> {
     })
 }
 
-/// A document as `doc.list` and `doc.get` return it.
+/// A document as `doc.list` and `doc.get` return it. Each entry carries
+/// its source `text` and its `value`: the field's value when it is a
+/// single YAML scalar, decoded by [`rdm_kernel::query::scalar`] — aliases
+/// followed, quoting and block styles removed — else null.
 fn doc_json(doc: &DocRef, path: &str, content: &Doc) -> Result<Value, ExtensionError> {
     let tags = rdm_kernel::tags::read(content)?.unwrap_or_default();
-    let entries: Vec<Value> = content
+    let entries = content
         .entries()
         .iter()
-        .map(|entry| json!({ "key": entry.key(), "text": entry.text() }))
-        .collect();
+        .map(|entry| {
+            let value = rdm_kernel::query::scalar(content, entry.key())?;
+            Ok(json!({ "key": entry.key(), "text": entry.text(), "value": value }))
+        })
+        .collect::<Result<Vec<Value>, ExtensionError>>()?;
     Ok(json!({
         "kind": doc.kind(),
         "id": doc.id(),

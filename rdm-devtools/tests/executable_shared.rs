@@ -12,12 +12,13 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use rdm_devtools::ext_fixture::Scenario;
 use rdm_host::{ExecutableExtension, ExtensionHost, ManifestCache, Ports, SharedExecutable};
 use rdm_kernel::KindRegistry;
 use serde_json::{Value, json};
 
 use support::ext::{
-    CountingStore, context, fixture_copy, kinds, log_lines, scenario, starts, store,
+    CountingStore, context, fixture_copy, kinds, log_lines, scenario, starts, store, write_scenario,
 };
 
 /// The kinds every host here is built over, for the life of the test
@@ -140,4 +141,84 @@ fn a_later_host_is_built_without_starting_or_waiting_on_the_child() {
     assert!(!waiting.is_finished(), "the wait call is still in flight");
     assert_eq!(starts(&log).len(), 1, "{:?}", log_lines(&log));
     waiting.join().unwrap().unwrap();
+}
+
+/// The version `host` registered the fixture `fx` at.
+fn fx_version(host: &ExtensionHost<'_>) -> String {
+    host.extensions()
+        .iter()
+        .find(|manifest| manifest.name == "fx")
+        .map(|manifest| manifest.version.to_string())
+        .expect("fx is registered")
+}
+
+#[test]
+fn a_failed_first_manifest_read_is_retried_by_a_later_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = shared(dir.path());
+    let exe = dir.path().join("fx");
+    let log = dir.path().join("log");
+    write_scenario(
+        &exe,
+        &Scenario {
+            fail_start: true,
+            ..scenario("fx", &log)
+        },
+    );
+    let first = host(&shared);
+    assert!(!first.refusals().is_empty(), "the first read failed");
+    drop(first);
+
+    write_scenario(&exe, &scenario("fx", &log));
+    let later = host(&shared);
+    assert!(later.refusals().is_empty(), "{:?}", later.refusals());
+    drop(later);
+    let echoed = call(&shared, "fx.echo", json!({ "text": "back" })).unwrap();
+    assert_eq!(echoed["text"], "back");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_executable_replaced_while_serving_is_read_again_by_a_later_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = shared(dir.path());
+    let exe = dir.path().join("fx");
+    let log = dir.path().join("log");
+    call(&shared, "fx.echo", json!({ "text": "one" })).unwrap();
+    let pid = shared.pid().expect("the child is running");
+    write_scenario(
+        &exe,
+        &Scenario {
+            version: Some("2.0.0".to_string()),
+            ..scenario("fx", &log)
+        },
+    );
+    rustix::process::kill_process(
+        rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap(),
+        rustix::process::Signal::KILL,
+    )
+    .unwrap();
+
+    // The first call after the kill may meet the dead child; a later one
+    // starts the replaced executable and finds its manifest changed.
+    let mut changed = false;
+    for _ in 0..3 {
+        match call(&shared, "fx.echo", json!({ "text": "again" })) {
+            Err(rdm_host::Error::ExtensionCrashed { message, .. })
+                if message.contains("manifest changed") =>
+            {
+                changed = true;
+                break;
+            }
+            Err(_) => {}
+            Ok(output) => panic!("answered under the old manifest: {output}"),
+        }
+    }
+    assert!(changed, "no call reported the changed manifest");
+
+    let later = host(&shared);
+    assert_eq!(fx_version(&later), "2.0.0");
+    drop(later);
+    let echoed = call(&shared, "fx.echo", json!({ "text": "new" })).unwrap();
+    assert_eq!(echoed["text"], "new");
 }

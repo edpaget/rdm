@@ -85,7 +85,8 @@ pub struct ExecutableExtension {
     cache: Option<ManifestCache>,
     startup_deadline: Duration,
     /// The manifest the host registered it under, from the cache or from
-    /// the child.
+    /// the child; cleared when a child started later describes itself
+    /// differently, until the manifest is read again.
     registered: Option<Manifest>,
     /// The running child, once started.
     child: Option<Connection>,
@@ -194,11 +195,13 @@ impl ExecutableExtension {
                 if let Some(cache) = &self.cache {
                     cache.forget(&self.path);
                 }
+                self.registered = None;
                 return Err(Fault::Crashed {
                     message: format!(
-                        "its manifest changed since it was cached — the executable at {} was \
-                         replaced without its size or modification time changing; the cache \
-                         entry is dropped, so the next command reads it again",
+                        "its manifest changed since it was registered — the executable at {} \
+                         was replaced since its manifest was read or cached; the cache entry \
+                         is dropped, so the next host to register it reads it again (the next \
+                         command, or under `rdm serve` the next request)",
                         self.path.display()
                     ),
                 });

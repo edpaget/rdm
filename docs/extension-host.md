@@ -763,13 +763,14 @@ read-only, written only against `Host`:
 
 | Operation | Input | Output |
 |---|---|---|
-| `doc.list` | `{project, kinds?, tags?, where?: [{field, equals}]}` | `[{kind, id, path, tags, entries: [{key, text}], body}]` |
+| `doc.list` | `{project, kinds?, tags?, where?: [{field, equals}]}` | `[{kind, id, path, tags, entries: [{key, text, value}], body}]` |
 | `doc.get` | `{project, kind, id, at?}` | that document object, or `null` |
 | `edge.list` | `{project, source_kind?, target_kind?, rel?, field?, from?, to?}` | `[{source, target, rel, locator}]` |
 | `doc.tags` | `{project, kinds?}` | `[{tag, count, kinds: {kind: n}}]` |
 
-Entries stay source text. `where` compares a top-level field's value when it
-is a single YAML scalar, quoting removed. `from`/`to` and `source` are
+Each entry keeps its source `text`; its `value` is the field's value when it
+is a single YAML scalar — aliases followed, quoting and block styles
+decoded — else null. `where` compares that value. `from`/`to` and `source` are
 `<kind>/<id>`; `target` is the `rdm:` link. `locator` says where the link is
 written: `{in: "body", start, end}`, `{in: "part", part, start, end}` or
 `{in: "field", path, part?}`.
@@ -1259,10 +1260,17 @@ request's host speaks to the same child:
   turn. Calls to different executables, and calls to built-ins, never wait
   on it. Operator decision, 2026-12-21: a lock per process, not multiplexed
   calls, which the protocol does not offer.
-- **Lazy start, shared manifest.** The manifest is read once, from the
-  cache when it holds one, and every later host's registration reuses it,
-  so building a host per request starts nothing; with a cached manifest the
-  child starts on the first call delivered to it.
+- **Lazy start, shared manifest.** The first successful read of the
+  manifest, from the cache when it holds one, is kept, and every later
+  host's registration reuses it, so building a host per request starts
+  nothing; with a cached manifest the child starts on the first call
+  delivered to it. A read that fails (the executable missing, slow past the
+  startup deadline, crashing in `initialize`) is not kept: that request's
+  host refuses the extension, and the next request's host reads again.
+- **A replaced executable.** When a child started after a fault describes
+  itself differently from the kept manifest, that call fails as a crash and
+  the kept manifest is dropped, so the next request's host registers the
+  executable's new manifest — no server restart needed.
 - **Restart after a fault.** A fault (a missed deadline, a crash, a broken
   protocol) is recorded per host, as for any extension: that host's later
   calls report it. The wrapped `ExecutableExtension` reaps the dead child,

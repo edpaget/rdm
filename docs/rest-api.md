@@ -127,15 +127,16 @@ through the kernel's `doc.list`, `doc.get` and `edge.list` operations:
 Each answers in three representations:
 
 - **`application/json`**: the operation's output as it is — for one document
-  `{kind, id, path, tags, entries: [{key, text}], body}`, for a list an array
-  of those.
+  `{kind, id, path, tags, entries: [{key, text, value}], body}`, for a list an
+  array of those.
 - **`application/hal+json`**: that, with `_links`: `self`, `project` (the kind
   index), `collection` (the kind's list), `rdm:link` (one per link the
   document holds: a document's generic page, or a code location's or commit's
   annotations page) and `rdm:backlink` (one per document linking it). A list
   embeds each document under `_embedded.docs`, each with its `self` link.
-- **`text/html`**: a generic page — the title (the kind's title field, else
-  the id), a frontmatter table, the rendered body and a "Referenced by" list.
+- **`text/html`**: a generic page — the title (the kind's title field's
+  `value`, else the id), a frontmatter table (each entry's `value`, else its
+  source text), the rendered body and a "Referenced by" list.
   Every `rdm:` document link in the body links its target's generic page.
 
 An unregistered kind, or a document that does not exist (now, or at the

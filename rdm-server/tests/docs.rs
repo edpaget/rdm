@@ -335,3 +335,35 @@ async fn the_generic_page_links_documents_to_their_docs_urls() {
         "{html}"
     );
 }
+
+#[tokio::test]
+async fn the_generic_page_shows_decoded_frontmatter_values() {
+    let s = seeded().await;
+    let t1 = s
+        .json("/projects/demo/docs/task/t1", "application/json")
+        .await;
+    let path = s._dir.path().join(t1["path"].as_str().unwrap());
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("title: Task One\n"), "{text}");
+    for (slug, title) in [
+        ("folded", "title: >-\n  Folded\n  title\n"),
+        ("quoted", "title: \"a \\\"b\\\"\"\n"),
+    ] {
+        std::fs::write(
+            path.with_file_name(format!("{slug}.md")),
+            text.replace("title: Task One\n", title),
+        )
+        .unwrap();
+    }
+
+    let folded = s.html("/projects/demo/docs/task/folded").await;
+    assert!(folded.contains("<h1>Folded title</h1>"), "{folded}");
+    assert!(
+        folded.contains("<th scope=\"row\">title</th><td>Folded title</td>"),
+        "{folded}"
+    );
+    let quoted = s.html("/projects/demo/docs/task/quoted").await;
+    assert!(quoted.contains("<h1>a &#34;b&#34;</h1>"), "{quoted}");
+    let list = s.html("/projects/demo/docs/task").await;
+    assert!(list.contains(">Folded title</a>"), "{list}");
+}

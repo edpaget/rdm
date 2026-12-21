@@ -170,7 +170,11 @@ fn doc_list_filters_by_tag_and_field() {
     assert_eq!(all[0]["tags"], json!(["ui"]));
     assert_eq!(
         all[0]["entries"][1],
-        json!({ "key": "status", "text": "status: open" })
+        json!({ "key": "status", "text": "status: open", "value": "open" })
+    );
+    assert_eq!(
+        all[0]["entries"][2],
+        json!({ "key": "tags", "text": "tags: [ui]", "value": null })
     );
     assert_eq!(all[0]["body"], "See [B](rdm:widget/b).\n");
 
@@ -193,6 +197,45 @@ fn doc_list_filters_by_tag_and_field() {
         .unwrap()
         .output;
     assert_eq!(ids(&done), ["b"]);
+}
+
+#[test]
+fn doc_get_decodes_each_scalar_entry_value() {
+    let kinds = support::kinds();
+    let mut host = ExtensionHost::builder(&kinds).build();
+    let mut store = MemoryStore::new();
+    store
+        .write(
+            &RelPath::new("projects/p/widgets/d.md").unwrap(),
+            "---\ntitle: >-\n  Folded\n  title\nstatus: \"a \\\"b\\\"\"\nname: &n Named\nalias: *n\n---\n"
+                .to_string(),
+        )
+        .unwrap();
+    store.commit().unwrap();
+
+    let doc = host
+        .call(
+            ports(&mut store),
+            "doc.get",
+            json!({ "project": "p", "kind": "widget", "id": "d" }),
+        )
+        .unwrap()
+        .output;
+    let values: Vec<(&str, &Value)> = doc["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| (entry["key"].as_str().unwrap(), &entry["value"]))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("title", &json!("Folded title")),
+            ("status", &json!("a \"b\"")),
+            ("name", &json!("Named")),
+            ("alias", &json!("Named")),
+        ]
+    );
 }
 
 #[test]

@@ -5,7 +5,7 @@
 //! registers a fresh [`handle`](SharedExecutable::handle) on every host it
 //! builds. Every handle speaks to the one child.
 
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
@@ -21,9 +21,13 @@ use crate::view::View;
 /// as the extension alone would be, and kept for the life of the last
 /// handle and clone.
 ///
-/// - **Manifest.** The first handle's host reads the manifest — from the
-///   cache, or by starting the child — and it is kept: a later host is
-///   built without starting the child or waiting on it.
+/// - **Manifest.** The first host to read the manifest — from the cache,
+///   or by starting the child — keeps it: a later host is built without
+///   starting the child or waiting on it. A read that fails is not kept, so
+///   the next host tries again. A child started again after a fault whose
+///   manifest differs from the kept one — the executable was replaced —
+///   fails that call and drops the kept manifest, so the next host reads
+///   the new one.
 /// - **One call at a time.** A lock per process serialises the calls,
 ///   events, renders and views sent to it. A request that involves no
 ///   handle never takes the lock. Two requests that call two shared
@@ -61,8 +65,10 @@ pub struct SharedExecutable {
 
 /// What every handle shares.
 struct Inner {
-    /// The manifest, read once.
-    manifest: OnceLock<Result<Manifest, ExtensionError>>,
+    /// The manifest, once a host has read it; empty until a read
+    /// succeeds, and again once the child it describes is replaced. When
+    /// both are taken, `process` is taken first.
+    manifest: Mutex<Option<Manifest>>,
     /// The extension, and with it the child process.
     process: Mutex<ExecutableExtension>,
 }
@@ -73,7 +79,7 @@ impl SharedExecutable {
     pub fn new(extension: ExecutableExtension) -> SharedExecutable {
         SharedExecutable {
             inner: Arc::new(Inner {
-                manifest: OnceLock::new(),
+                manifest: Mutex::new(None),
                 process: Mutex::new(extension),
             }),
         }
@@ -102,9 +108,13 @@ impl Inner {
     /// taken anyway: the extension clears its child on any fault, so its
     /// state is sound.
     fn lock(&self) -> MutexGuard<'_, ExecutableExtension> {
-        self.process
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.process.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The kept manifest, locked; poisoning is ignored as for
+    /// [`lock`](Inner::lock).
+    fn manifest(&self) -> MutexGuard<'_, Option<Manifest>> {
+        self.manifest.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -118,21 +128,35 @@ struct Handle {
 impl Handle {
     /// Runs `ask` on the locked extension, then keeps the fault it ended
     /// in, taken under the same lock, so no other host's request can take
-    /// it.
+    /// it. When the extension no longer holds a registered manifest — the
+    /// child it started describes itself differently — the kept manifest
+    /// is dropped too, so the next host reads it again.
     fn with<T>(&mut self, ask: impl FnOnce(&mut ExecutableExtension) -> T) -> T {
         let mut extension = self.inner.lock();
         let answer = ask(&mut extension);
         self.fault = extension.take_fault();
+        if extension.registered.is_none() {
+            *self.inner.manifest() = None;
+        }
         answer
     }
 }
 
 impl Extension for Handle {
+    /// The kept manifest; else the extension's, read under the process
+    /// lock and kept when the read succeeds.
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        self.inner
-            .manifest
-            .get_or_init(|| self.inner.lock().manifest())
-            .clone()
+        if let Some(manifest) = self.inner.manifest().clone() {
+            return Ok(manifest);
+        }
+        let mut extension = self.inner.lock();
+        // Another host may have read it while this one waited for the lock.
+        if let Some(manifest) = self.inner.manifest().clone() {
+            return Ok(manifest);
+        }
+        let manifest = extension.manifest()?;
+        *self.inner.manifest() = Some(manifest.clone());
+        Ok(manifest)
     }
 
     fn call(
