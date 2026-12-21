@@ -135,7 +135,7 @@ The review pipeline is a deterministic **Claude Code Workflow-tool** script unde
 
 `.claude/agents/` is the custom-agent registry `agent()`'s `opts.agentType` resolves against. It
 holds one definition, `rdm-mechanical.md`; no workflow references it (a workflow contains only
-judgment agents), but `rdm-core/src/agent_config.rs`'s `generate_agents()` still ships it into
+judgment agents), but `rdm-ext-agent-config/src/emit.rs`'s `generate_agents()` still ships it into
 every `rdm agent-config claude --skills`-produced downstream tree, so a downstream caller can.
 Evidence, measurements and disposition live in `docs/workflow-schemas.md` § "agentType / effort
 options spike" — that section is canonical; do not restate its tables here.
