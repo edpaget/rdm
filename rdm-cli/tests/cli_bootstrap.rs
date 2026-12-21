@@ -946,10 +946,11 @@ fn bootstrap_print_root_overrides_format_table() {
 #[test]
 fn bootstrap_doctor_ignores_print_root_and_format_flags() {
     let xdg = TempDir::new().unwrap();
-    let output = Command::cargo_bin("rdm")
-        .unwrap()
+    let output = rdm()
         .env("XDG_CONFIG_HOME", xdg.path())
+        .env("XDG_DATA_HOME", xdg.path())
         .env("HOME", xdg.path())
+        .env_remove("RDM_PROJECT")
         .env_remove("RDM_PLAN_REPO")
         .env_remove("RDM_PLAN_REPO_TOKEN")
         .arg("bootstrap")
