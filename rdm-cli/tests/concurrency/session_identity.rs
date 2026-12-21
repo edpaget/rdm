@@ -3,8 +3,7 @@
 //! rung 3 precedence, stale-lease rejection, invisibility of session state to
 //! `rdm status` and a whole-tree commit, a harness id beating an inherited
 //! ancestor lease (§ J), and the per-call wrapper topology (§ K). Ported from
-//! the retired
-//! `scripts/verify-session-identity.sh`; the case map is
+//! a retired shell harness; the case map is
 //! `docs/test-migration-inventory.md` § 9.
 
 use std::collections::{BTreeMap, BTreeSet};

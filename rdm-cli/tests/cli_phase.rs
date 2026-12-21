@@ -2523,7 +2523,7 @@ fn start_commit_resolution_failures_are_hard_errors_and_write_nothing() {
 /// plan repo with no `gates.reviewed` key (the gate ships off), `--status
 /// reviewed` lands and reads back, and `--status blocked --reason …` records
 /// a `blocked_reason` that `phase show --format json` returns. Ported from
-/// the retired `scripts/verify-skill-autopilot.sh` § 2.
+/// § 2 of a retired shell harness for the autopilot skill.
 #[test]
 fn reviewed_and_blocked_reason_read_back_as_json() {
     let dir = TempDir::new().unwrap();

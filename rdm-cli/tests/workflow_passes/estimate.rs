@@ -7,8 +7,8 @@
 //! returned list/writeback command is executed against the real binary; the
 //! claims are about the plan state read back afterwards (the difficulty, the
 //! tier rdm-core derives from it, an untouched body, and no commit). Ported
-//! from `scripts/verify-workflow-estimate.sh` and
-//! `scripts/lib/estimate-writeback.test.mjs`.
+//! from a retired shell harness and a retired Node test of the estimate
+//! writeback.
 
 use std::cell::RefCell;
 use std::rc::Rc;

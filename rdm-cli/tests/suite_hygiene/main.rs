@@ -16,8 +16,8 @@
 //! profile: `cargo nextest run --profile suite-hygiene` (CI runs it as a
 //! required step). A nested run uses the default profile, so it can never
 //! recurse into this binary. Under plain `cargo test` it still runs
-//! correctly, just slowly. Ported from the retired
-//! `scripts/verify-{worktree-temp-hygiene,git-config-isolation}.sh`; see
+//! correctly, just slowly. Ported from two retired shell harnesses (worktree
+//! temp hygiene and git-config isolation); see
 //! `docs/test-migration-inventory.md` § 10.
 
 #[macro_use]

@@ -7,8 +7,8 @@
 //!
 //! Rust owns every fixture, command sequence, assertion and teardown; the
 //! only script executed is the shipped `SessionStart.sh` template. Ported
-//! from the retired `scripts/verify-{plugin-loop,claude-code-web-loop,`
-//! `backlog-groom-loop,review-revision-loop,worktree-review-loop}.sh`; see
+//! from five retired shell harnesses (the plugin, Claude Code web,
+//! backlog-groom, review-revision and worktree-review loops); see
 //! `docs/test-migration-inventory.md` § 8.
 
 #[macro_use]

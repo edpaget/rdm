@@ -5,9 +5,9 @@
 //! driver for the engine cases. Real `roadmap show` / `phase show` JSON from
 //! a seeded plan repo, and real commits in a source repo, drive the
 //! decisions; the read commands, git range commands and the write script the
-//! pass returns are executed. Ported from `scripts/verify-workflow-document.sh`
-//! and the document half of `scripts/lib/workflow-env-args.test.mjs`; the two
-//! engine cases are new (the shell never ran the driver).
+//! pass returns are executed. Ported from a retired shell harness and the
+//! document half of a retired Node test of the workflows' env-args parsing;
+//! the two engine cases are new (the shell never ran the driver).
 
 use serde_json::{Value, json};
 

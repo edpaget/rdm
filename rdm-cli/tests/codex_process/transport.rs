@@ -1,8 +1,8 @@
 //! `scripts/lib/codex-process.mjs` — the Codex subprocess transport the
 //! runtime imports — against [`FAKE_CODEX`](crate::support::FAKE_CODEX):
 //! strict schemas, safe argv, stream validation, private redacted evidence,
-//! timeouts, cancellation and `boundedParallel`. Ported from
-//! `scripts/lib/codex-spike-process.test.mjs`.
+//! timeouts, cancellation and `boundedParallel`. Ported from a retired Node
+//! test of the Codex spike's process transport.
 //!
 //! Every `runCodex` call gets an explicit `bin`, an explicit `env`
 //! (`PATH=/usr/bin:/bin` plus the fake's two locations) and an explicit

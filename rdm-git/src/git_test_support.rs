@@ -139,12 +139,8 @@ fn run(dir: &Path, args: &[&str], global_override: Option<&Path>) -> Output {
 ///
 /// `#[cfg(test)]` here is restating what is already true of this whole file
 /// (it is only ever reached via a `#[cfg(test)] mod` declaration or a
-/// `#[path]` include from an integration test) so that
-/// `rdm-core/tests/no_raw_fs_write_audit.rs` — which scans file text and
-/// cannot see gating applied to the external `mod` statement in `lib.rs` —
-/// recognizes this raw `fs::write` as test-only without a separate allowlist
-/// entry, the same way it already does for a `#[cfg(test)] mod tests { .. }`
-/// block.
+/// `#[path]` include from an integration test), so the raw `fs::write` below
+/// reads as test-only from this function alone.
 #[cfg(test)]
 pub fn write_global_config(dir: &Path, contents: &str) -> PathBuf {
     let path = dir.join("hostile.gitconfig");

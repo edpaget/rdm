@@ -1,8 +1,8 @@
 //! `rdm-measure refuter-agreement` and `rdm-measure mine-refuter-corpus`: the
 //! on-demand refuter model-tiering (and refuter-shape) instrument.
 //!
-//! Replaces `scripts/run-refuter-agreement.mjs`, `scripts/lib/refuter-agreement.mjs`
-//! and `scripts/mine-refuter-corpus.mjs`. It dispatches the checked-in finding
+//! Replaces the retired JavaScript refuter-agreement runner, its library and
+//! the refuter-corpus miner script. It dispatches the checked-in finding
 //! corpus through the REAL `refutePrompt` on two or more model tiers, with
 //! replicates, and reports FALSE-NEGATIVE and FALSE-POSITIVE rates separately
 //! alongside token volume and tool calls.

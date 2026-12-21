@@ -1,5 +1,5 @@
 //! The opt-in live Codex coexistence smoke flow behind
-//! `rdm-smoke codex-coexistence` (replaces `scripts/verify-codex-coexistence.mjs`).
+//! `rdm-smoke codex-coexistence` (replaces a retired JavaScript smoke script).
 //!
 //! It proves that a repository's rdm skills, a user-scope copy and an
 //! installed-plugin copy of the same skill coexist in Codex without any of the

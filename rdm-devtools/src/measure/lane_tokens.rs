@@ -3,7 +3,8 @@
 //! with the sidecar-vs-deduped `totalTokens` discrepancy always reported and
 //! never reconciled, plus a per-agent-class first-request floor.
 //!
-//! Replaces `scripts/measure-lane-tokens.mjs`; the JSON schema is unchanged.
+//! Replaces a retired JavaScript lane-token script; the JSON schema is
+//! unchanged.
 
 use std::path::Path;
 

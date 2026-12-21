@@ -2,7 +2,7 @@
 //! through the real `rdm` binary against a temp plan repo plus a temp source
 //! repo with a real `rdm worktree add` worktree.
 //!
-//! The core-level branch coverage lives in `rdm-core/tests/gate.rs`; this file
+//! The gate's branch coverage lives in `rdm-ext-gates/tests/gate.rs`; this file
 //! proves the CLI actually reaches it — the flag resolution, the worktree
 //! probe wiring, the override's argv surface, and the read-back in
 //! `phase show`.
@@ -1250,7 +1250,7 @@ fn started_head_scopes_the_second_phase_review_and_satisfies_the_gate() {
     // Default path: `review start --on change/HEAD` with no explicit
     // `--base` does NOT pick up the item's `started_head` — it resolves
     // through `resolve_change_target`'s plain merge-base-with-default-branch
-    // path (rdm-core/src/change.rs), same as any other change review.
+    // path (rdm-ext-reviews/src/change.rs), same as any other change review.
     // Documented here rather than changed: teaching `review start` to default
     // to `started_head` is out of this phase's scope. `rdm review source`
     // (and therefore `phase update --status reviewed --source ...`) is the

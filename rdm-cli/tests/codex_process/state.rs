@@ -1,7 +1,7 @@
 //! `createRun` from `scripts/lib/codex-runtime-state.mjs`: explicit identity,
 //! an owned session, durable private evidence, and direct bounded `rdm`
-//! commands against [`FAKE_RDM`](crate::support::FAKE_RDM). Ported from
-//! `scripts/lib/codex-runtime-state.test.mjs`.
+//! commands against [`FAKE_RDM`](crate::support::FAKE_RDM). Ported from a
+//! retired Node test of the runtime state module.
 //!
 //! Each test builds two git repos (`source`, `plan`) under its own root. The
 //! fake finds its recording directory through `CODEX_FIXTURE_DIR`, which the

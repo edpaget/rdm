@@ -9,8 +9,8 @@
 //!
 //! Rust owns every fixture, spawn, barrier release, wait, assertion and
 //! teardown ([`support`]); `sh` appears only as the modelled process topology.
-//! Ported from the retired `scripts/verify-{session-identity,scoped-commit,`
-//! `lost-update,journal-truncation-race}.sh`; see
+//! Ported from four retired shell harnesses (session identity, scoped commit,
+//! lost update and the journal truncation race); see
 //! `docs/test-migration-inventory.md` § 9.
 
 #[macro_use]

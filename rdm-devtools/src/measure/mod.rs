@@ -6,10 +6,10 @@
 //!
 //! | Subcommand | Replaces | Module |
 //! |---|---|---|
-//! | `lane-tokens` | `scripts/measure-lane-tokens.mjs` + `scripts/lib/token-report.mjs` | [`lane_tokens`], [`sidecar`] |
-//! | `refuter-severity` | `scripts/measure-refuter-severity.mjs` | [`refuter_severity`] |
-//! | `mine-refuter-corpus` | `scripts/mine-refuter-corpus.mjs` | [`refuter_agreement::miner`] |
-//! | `refuter-agreement` | `scripts/run-refuter-agreement.mjs` + `scripts/lib/refuter-agreement.mjs` | [`refuter_agreement`] |
+//! | `lane-tokens` | the lane-token script and its token-report library | [`lane_tokens`], [`sidecar`] |
+//! | `refuter-severity` | the refuter-severity script | [`refuter_severity`] |
+//! | `mine-refuter-corpus` | the refuter-corpus miner script | [`refuter_agreement::miner`] |
+//! | `refuter-agreement` | the refuter-agreement runner script and its library | [`refuter_agreement`] |
 //! | `mine-estimate-corpus` | — (new) | [`estimate_history::miner`] |
 //! | `estimate-eval prompts` / `rate` / `score` | — (new) | [`estimate_history`] |
 //! | `scbench run` | — (new) | [`scbench`] |

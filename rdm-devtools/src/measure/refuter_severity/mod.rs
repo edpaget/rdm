@@ -2,7 +2,7 @@
 //! could never have changed an outcome, the review fan-out distributions, and
 //! where in a ranked candidate list the outcome-determining finding sits.
 //!
-//! Replaces `scripts/measure-refuter-severity.mjs`; the three report sections
+//! Replaces a retired JavaScript refuter-severity script; the three report sections
 //! (`nonGatingRefutationSkip`, `refuterFanout`, `determiningFindingRank`) keep
 //! their schemas.
 //!

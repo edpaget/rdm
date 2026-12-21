@@ -5,8 +5,8 @@
 //! a compaction is parked, and an append during a parked `session discard`.
 //! Each scenario function returns what it observed, so the fixed test here
 //! and its negative control in [`crate::mutants`] drive identical steps and
-//! differ only in what they assert. Ported from the retired
-//! `scripts/verify-journal-truncation-race.sh`; the case map is
+//! differ only in what they assert. Ported from a retired shell harness; the
+//! case map is
 //! `docs/test-migration-inventory.md` § 9.
 
 use std::collections::BTreeMap;

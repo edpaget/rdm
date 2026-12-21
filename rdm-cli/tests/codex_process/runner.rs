@@ -2,8 +2,8 @@
 //! and the documented CLI `scripts/rdm-codex.mjs` — over a plan repo seeded
 //! with the binary under test, with
 //! [`FAKE_RUNNER_CODEX`](crate::support::FAKE_RUNNER_CODEX) first on the
-//! runtime's `PATH`. Ported from `scripts/lib/codex-runtime-review-process.test.mjs`
-//! (code and plan review) and `scripts/lib/codex-runtime-queue.test.mjs` (the
+//! runtime's `PATH`. Ported from two retired Node tests: the runtime's
+//! review-process test (code and plan review) and its queue test (the
 //! estimate queue).
 //!
 //! Each scenario is split into an observation (`observe_*`: run the runtime

@@ -1,8 +1,8 @@
 //! Claude Code Workflow session sidecars: locate them, parse them, join each
 //! agent with its transcript's deduped usage, and aggregate by token class.
 //!
-//! This is the read side every measurement instrument shares (it replaces
-//! `scripts/lib/token-report.mjs`). The on-disk facts it relies on:
+//! This is the read side every measurement instrument shares (it replaces a
+//! retired JavaScript token-report library). The on-disk facts it relies on:
 //!
 //! - A `workflows/wf_*.json` sidecar's `runId` equals its filename stem, and
 //!   its transcripts live at `subagents/workflows/<runId>/agent-<agentId>.jsonl`

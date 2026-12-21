@@ -1,5 +1,5 @@
 //! A deterministic, seeded plan repo for the CLI-contract tests: the Rust
-//! port of the retired `scripts/lib/rdm-plan-fixture.sh`, used by the
+//! port of a retired shell fixture builder, used by the
 //! `golden_json` and `cli_loops` binaries.
 //!
 //! [`SeededPlan::new`] builds `<TempDir>/plan` through `CARGO_BIN_EXE_rdm

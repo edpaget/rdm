@@ -5,8 +5,8 @@
 //! `.claude/workflows/rdm-wf-backlog.js` driver for the engine cases. The
 //! report command the pass hands back is executed against the real binary;
 //! the engine case proves the plan repo is byte-identical afterwards. Ported
-//! from `scripts/verify-workflow-backlog.sh` and the backlog half of
-//! `scripts/lib/workflow-env-args.test.mjs`.
+//! from a retired shell harness and the backlog half of a retired Node test
+//! of the workflows' env-args parsing.
 
 use std::cell::RefCell;
 use std::rc::Rc;
