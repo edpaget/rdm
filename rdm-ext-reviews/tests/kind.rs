@@ -10,15 +10,10 @@ use std::str::FromStr;
 use std::sync::LazyLock;
 
 use chrono::{TimeZone, Utc};
-use rdm_core::describe::{EntityInfo, FieldInfo, ValueFlagInfo};
-use rdm_core::doc::Doc;
-use rdm_core::document::{DeclaredKeys, Document, UnknownKeys};
+use rdm_core::document::{DeclaredKeys, Document};
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::kind::{KindRegistry, Parts};
 use rdm_core::model::{AnchorState, ReviewTarget};
-use rdm_core::store::{DirEntryKind, MemoryStore, RelPath, Store};
-use rdm_core::tags;
 use rdm_core::vocabulary::base_registry;
 use rdm_core::vocabulary::{ACTIVE, IMPLEMENTS, REVIEW};
 use rdm_ext_reviews::ReviewsExtension;
@@ -28,6 +23,12 @@ use rdm_ext_reviews::model::{
     ReviewState, Verdict,
 };
 use rdm_host::ExtensionHost;
+use rdm_kernel::describe::{EntityInfo, FieldInfo, ValueFlagInfo};
+use rdm_kernel::doc::Doc;
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::kind::{KindRegistry, Parts};
+use rdm_kernel::store::{DirEntryKind, MemoryStore, RelPath, Store};
+use rdm_kernel::tags;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 

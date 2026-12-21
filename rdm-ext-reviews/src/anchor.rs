@@ -76,9 +76,9 @@ use crate::model::{Anchor, CommentDoc, CommentDocKind, Review, ReviewComment};
 use rdm_core::display::body_lines;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::kind::KindRegistry;
 use rdm_core::model::{ParseError, ReviewTarget};
-use rdm_core::store::VersionedStore;
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::store::VersionedStore;
 
 /// The byte span of lines `start..=end` (1-based) of `body`: from the start
 /// of line `start` to the end of line `end`, interior terminators kept and
@@ -665,7 +665,7 @@ pub enum Resolution {
         /// it existed at the review's `created_commit` (what
         /// `rdm_ext_roadmaps::io::load_roadmap_at` / `rdm_ext_roadmaps::io::load_phase_at`
         /// return while the document still exists — for any kind, the body
-        /// of the document [`rdm_core::store::VersionedStore::fetch_body_at`]
+        /// of the document [`rdm_kernel::store::VersionedStore::fetch_body_at`]
         /// returns, regardless). Not valid against the current body.
         range: Range<usize>,
         /// `true` when the current body no longer resolves the same anchor
@@ -779,7 +779,7 @@ fn doc_selector_for<'a>(
 
 impl DocSelector<'_> {
     /// The selected document's generic reference.
-    fn doc_ref(self) -> rdm_core::kind::DocRef {
+    fn doc_ref(self) -> rdm_kernel::kind::DocRef {
         match self {
             DocSelector::Roadmap { roadmap } => ItemRef::Roadmap {
                 roadmap: roadmap.to_string(),
@@ -809,7 +809,7 @@ fn doc_path(
     kinds: &KindRegistry,
     project: &str,
     selector: DocSelector<'_>,
-) -> rdm_core::error::Result<rdm_core::store::RelPath> {
+) -> rdm_core::error::Result<rdm_kernel::store::RelPath> {
     let doc = selector.doc_ref();
     kinds
         .doc_path(&doc, project)
@@ -831,7 +831,7 @@ fn load_body_at(
     sha: &str,
 ) -> rdm_core::error::Result<String> {
     let content = store.fetch_body_at(&doc_path(kinds, project, selector)?, sha)?;
-    let (_, body) = rdm_core::markdown::split_frontmatter(&content)?;
+    let (_, body) = rdm_kernel::markdown::split_frontmatter(&content)?;
     Ok(body.to_string())
 }
 
@@ -851,7 +851,7 @@ fn load_body_current(
         return Err(rdm_core::kind_links::missing(kinds, &selector.doc_ref()));
     }
     let content = store.read(&path)?;
-    Ok(rdm_core::doc::Doc::parse(&content)
+    Ok(rdm_kernel::doc::Doc::parse(&content)
         .map_err(|err| match rdm_core::error::Error::from(err) {
             rdm_core::error::Error::FrontmatterParse(problem) => {
                 rdm_core::error::Error::FrontmatterParse(problem.in_document(path.as_str()))
@@ -1168,13 +1168,13 @@ mod tests {
     use crate::model::{ReviewCommentStatus, ReviewState};
     use rdm_core::document::Document;
     use rdm_core::model::Priority;
-    use rdm_core::store::{MemoryStore, Store};
     use rdm_ext_plans::io::write_plan;
     use rdm_ext_plans::model::{Plan, PlanStatus};
     use rdm_ext_roadmaps::io::{write_phase, write_roadmap};
     use rdm_ext_roadmaps::model::{Phase, PhaseStatus, Roadmap};
     use rdm_ext_tasks::io::write_task;
     use rdm_ext_tasks::model::{Task, TaskStatus};
+    use rdm_kernel::store::{MemoryStore, Store};
 
     fn tq(quote: &str, prefix: &str, suffix: &str) -> Anchor {
         Anchor::TextQuote {
@@ -1357,7 +1357,7 @@ mod tests {
                 tags: None,
             },
             body: body.to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_roadmap(store, "test", "alpha", &doc).unwrap();
     }
@@ -1380,7 +1380,7 @@ mod tests {
                 gate_override: None,
             },
             body: body.to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_phase(store, "test", "alpha", "phase-1-one", &doc).unwrap();
     }
@@ -1403,7 +1403,7 @@ mod tests {
                 gate_override: None,
             },
             body: body.to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_task(store, "test", "fix", &doc).unwrap();
     }
@@ -1423,7 +1423,7 @@ mod tests {
                 updated: chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
             },
             body: body.to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         write_plan(store, "test", "impl-fix", &doc).unwrap();
     }
@@ -1666,7 +1666,7 @@ mod tests {
                 let content = store
                     .fetch_body_at(&rdm_ext_tasks::kind::task_path("test", "fix"), &sha)
                     .unwrap();
-                let (_, body) = rdm_core::markdown::split_frontmatter(&content).unwrap();
+                let (_, body) = rdm_kernel::markdown::split_frontmatter(&content).unwrap();
                 assert_eq!(&body[range], "quoted span");
             }
             other => panic!("expected Original, got {other:?}"),

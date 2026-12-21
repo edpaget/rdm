@@ -680,7 +680,7 @@ pub struct Review {
 
 impl DeclaredKeys for Review {
     fn declared_keys() -> &'static [&'static str] {
-        rdm_core::kernel::frontmatter::struct_fields::<Self>()
+        rdm_kernel::frontmatter::struct_fields::<Self>()
     }
 }
 
@@ -808,10 +808,10 @@ pub struct ReviewCommitRef {
 
 impl ReviewCommitRef {
     /// The `rdm:src@<rev>` commit link this reference derives —
-    /// [`Link::Commit`](rdm_core::link::Link::Commit) over [`Self::rev`].
+    /// [`Link::Commit`](rdm_kernel::link::Link::Commit) over [`Self::rev`].
     #[must_use]
-    pub fn link(&self) -> rdm_core::link::Link {
-        rdm_core::link::Link::Commit {
+    pub fn link(&self) -> rdm_kernel::link::Link {
+        rdm_kernel::link::Link::Commit {
             rev: self.rev.clone(),
         }
     }
@@ -841,8 +841,8 @@ impl Review {
     ///   commit link. A record with no stored repository reads as the one its
     ///   target kind implies: source on a change review, plan on every other.
     /// - A value becomes a reference only if `rdm:src@<value>` parses as a
-    ///   commit link ([`rdm_core::link::parse`]), so the grammar lives only in
-    ///   [`rdm_core::link`]. `head` and `base` always pass (they are validated as
+    ///   commit link ([`rdm_kernel::link::parse`]), so the grammar lives only in
+    ///   [`rdm_kernel::link`]. `head` and `base` always pass (they are validated as
     ///   full SHAs at load). A legacy `applied_commit` that is not commit-shaped
     ///   (e.g. `HEAD`, written before the value was validated) is skipped
     ///   silently — it was never written as a link. An abbreviated hex value is
@@ -894,11 +894,11 @@ impl Review {
         candidates
             .filter(|(_, _, rev)| {
                 matches!(
-                    rdm_core::link::parse_in(
+                    rdm_kernel::link::parse_in(
                         rdm_core::vocabulary::base_registry(),
                         &format!("rdm:src@{rev}")
                     ),
-                    Ok(rdm_core::link::Link::Commit { .. })
+                    Ok(rdm_kernel::link::Link::Commit { .. })
                 )
             })
             .map(|(comment, field, rev)| ReviewCommitRef {
@@ -913,7 +913,7 @@ impl Review {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::kernel::frontmatter::{from_frontmatter as from_str, to_string};
+    use rdm_kernel::frontmatter::{from_frontmatter as from_str, to_string};
 
     #[test]
     fn file_quote_anchor_round_trips_through_yaml() {

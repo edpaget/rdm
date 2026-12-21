@@ -5,7 +5,7 @@
 //! target ([`ReviewTarget::Change`]). Everything here is pure with respect
 //! to git: it consumes a [`SourceRepo`] port and unified-diff *text*, so
 //! every rule below is unit-testable against
-//! [`MemorySourceRepo`](rdm_core::source::MemorySourceRepo) with no process
+//! [`MemorySourceRepo`](rdm_kernel::source::MemorySourceRepo) with no process
 //! spawned and no temp repository on disk.
 //!
 //! # The anchoring model
@@ -78,9 +78,9 @@ use crate::anchor::{QuoteSelector, Resolution, ResolvedComment, select_occurrenc
 use crate::error::{Error, Result};
 use crate::model::{Anchor, Review, ReviewComment};
 use rdm_core::error::Error as CoreError;
-use rdm_core::link::Link;
 use rdm_core::model::ReviewTarget;
-use rdm_core::source::{SourceEntry, SourceObjectKind, SourceObjectLookup, SourceRepo};
+use rdm_kernel::link::Link;
+use rdm_kernel::source::{SourceEntry, SourceObjectKind, SourceObjectLookup, SourceRepo};
 
 /// A contiguous run of head-side lines a change touches, 1-based and
 /// inclusive on both ends.
@@ -290,10 +290,10 @@ pub fn derive_file_quote(
 /// a review's default `base` from its merge base and records the branch it
 /// reports, and [`resolve_follow_up_target`] proves a follow-up review's
 /// ancestry with it. Every other reader takes a plain [`SourceRepo`].
-pub use rdm_core::source::ChangeSource;
+pub use rdm_kernel::source::ChangeSource;
 
 /// An in-memory [`ChangeSource`] for tests: a
-/// [`MemorySourceRepo`](rdm_core::source::MemorySourceRepo) plus the merge bases
+/// [`MemorySourceRepo`](rdm_kernel::source::MemorySourceRepo) plus the merge bases
 /// and the checked-out branch a change review asks for.
 ///
 /// Every [`SourceRepo`] read is the wrapped repository's; only
@@ -305,7 +305,7 @@ pub use rdm_core::source::ChangeSource;
 ///
 /// ```
 /// use rdm_ext_reviews::change::{ChangeSource, MemoryChangeSource};
-/// use rdm_core::source::{MemorySourceRepo, SourceRepo};
+/// use rdm_kernel::source::{MemorySourceRepo, SourceRepo};
 ///
 /// let head = "a".repeat(40);
 /// let base = "b".repeat(40);
@@ -320,7 +320,7 @@ pub use rdm_core::source::ChangeSource;
 #[derive(Debug, Default, Clone)]
 pub struct MemoryChangeSource {
     /// The repository every [`SourceRepo`] read goes to.
-    source: rdm_core::source::MemorySourceRepo,
+    source: rdm_kernel::source::MemorySourceRepo,
     /// `(a, b)` → merge base, in both orders as seeded.
     merge_bases: std::collections::HashMap<(String, String), String>,
     /// What [`ChangeSource::current_branch`] returns.
@@ -330,7 +330,7 @@ pub struct MemoryChangeSource {
 impl MemoryChangeSource {
     /// Wraps `source`, with no merge base and no branch seeded.
     #[must_use]
-    pub fn new(source: rdm_core::source::MemorySourceRepo) -> Self {
+    pub fn new(source: rdm_kernel::source::MemorySourceRepo) -> Self {
         MemoryChangeSource {
             source,
             merge_bases: std::collections::HashMap::new(),
@@ -357,11 +357,11 @@ impl MemoryChangeSource {
 }
 
 impl SourceRepo for MemoryChangeSource {
-    fn rev_parse(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+    fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
         self.source.rev_parse(rev)
     }
 
-    fn read_at(&self, rev: &str, path: &str) -> rdm_core::kernel::Result<SourceEntry> {
+    fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<SourceEntry> {
         self.source.read_at(rev, path)
     }
 
@@ -370,7 +370,7 @@ impl SourceRepo for MemoryChangeSource {
         base: &str,
         head: &str,
         path: &str,
-    ) -> rdm_core::kernel::Result<Option<String>> {
+    ) -> rdm_kernel::Result<Option<String>> {
         self.source.unified_diff(base, head, path)
     }
 
@@ -380,14 +380,14 @@ impl SourceRepo for MemoryChangeSource {
 }
 
 impl ChangeSource for MemoryChangeSource {
-    fn merge_base(&self, a: &str, b: &str) -> rdm_core::kernel::Result<Option<String>> {
+    fn merge_base(&self, a: &str, b: &str) -> rdm_kernel::Result<Option<String>> {
         Ok(self
             .merge_bases
             .get(&(a.to_string(), b.to_string()))
             .cloned())
     }
 
-    fn current_branch(&self) -> rdm_core::kernel::Result<Option<String>> {
+    fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
         Ok(self.branch.clone())
     }
 }
@@ -398,7 +398,7 @@ impl ChangeSource for MemoryChangeSource {
 /// of [`resolve_change_comment`]'s resolution half, and it lives here for
 /// the same reason: every rule below is a domain rule, and every one of
 /// them is unit-testable against
-/// [`MemorySourceRepo`](rdm_core::source::MemorySourceRepo) with no process
+/// [`MemorySourceRepo`](rdm_kernel::source::MemorySourceRepo) with no process
 /// spawned. The caller supplies only what is genuinely environmental — which
 /// checkout to read (`source`) and which branch the project calls its
 /// default (`default_branch`).
@@ -455,7 +455,7 @@ impl ChangeSource for MemoryChangeSource {
 /// ```
 /// use rdm_ext_reviews::change::{MemoryChangeSource, resolve_change_target};
 /// use rdm_core::model::ReviewTarget;
-/// use rdm_core::source::MemorySourceRepo;
+/// use rdm_kernel::source::MemorySourceRepo;
 ///
 /// let head = "a".repeat(40);
 /// let base = "b".repeat(40);
@@ -553,7 +553,7 @@ pub fn resolve_change_target(
 /// ```
 /// use rdm_ext_reviews::change::{MemoryChangeSource, resolve_follow_up_target};
 /// use rdm_core::model::ReviewTarget;
-/// use rdm_core::source::MemorySourceRepo;
+/// use rdm_kernel::source::MemorySourceRepo;
 ///
 /// let reviewed = "a".repeat(40);
 /// let head = "b".repeat(40);
@@ -933,7 +933,7 @@ pub struct DriftTip {
 ///
 /// ```
 /// use rdm_ext_reviews::change::{TipOrigin, resolve_drift_tip};
-/// use rdm_core::source::MemorySourceRepo;
+/// use rdm_kernel::source::MemorySourceRepo;
 ///
 /// let source = MemorySourceRepo::new()
 ///     .with_rev("feature/x", "a".repeat(40).as_str())
@@ -947,7 +947,7 @@ pub struct DriftTip {
 ///
 /// ```
 /// use rdm_ext_reviews::change::{TipOrigin, resolve_drift_tip};
-/// use rdm_core::source::MemorySourceRepo;
+/// use rdm_kernel::source::MemorySourceRepo;
 ///
 /// let source = MemorySourceRepo::new().with_head(&"b".repeat(40));
 /// let tip = resolve_drift_tip(&source, Some("gone")).unwrap();
@@ -1156,7 +1156,7 @@ pub fn change_anchor_ineligibility(
 pub(crate) fn ineligibility_note(
     path: &str,
     head: &str,
-    lookup: &rdm_core::kernel::Result<SourceObjectLookup>,
+    lookup: &rdm_kernel::Result<SourceObjectLookup>,
 ) -> Option<String> {
     match lookup {
         Ok(SourceObjectLookup::Kind(SourceObjectKind::Blob)) | Err(_) => None,
@@ -1237,7 +1237,7 @@ pub(crate) fn ineligibility_note(
 /// use rdm_ext_reviews::change::resolve_change_review;
 /// use rdm_core::model::ReviewTarget;
 /// use rdm_ext_reviews::model::{Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState};
-/// use rdm_core::source::MemorySourceRepo;
+/// use rdm_kernel::source::MemorySourceRepo;
 ///
 /// let head = "a".repeat(40);
 /// let review = Review {
@@ -1426,7 +1426,7 @@ mod tests {
     use crate::model::{ReviewCommentStatus, ReviewState};
     use chrono::Utc;
     use rdm_core::item_ref::ItemRef;
-    use rdm_core::source::{MemorySourceRepo, SourceObjectKind};
+    use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 
     /// AC1: the drift-tip ladder lives in core and covers every branch
     /// state — present, gone, never stamped, unborn HEAD, and a genuine
@@ -2141,7 +2141,7 @@ mod tests {
     fn permalinks_round_trip_through_link_parse() {
         let link = permalink_for("abc123", &anchor()).unwrap();
         assert_eq!(
-            rdm_core::link::parse_in(crate::test_kinds(), &link.to_string()).unwrap(),
+            rdm_kernel::link::parse_in(crate::test_kinds(), &link.to_string()).unwrap(),
             link
         );
     }
@@ -2172,7 +2172,7 @@ mod tests {
                 };
                 let link = permalink_for(head, &anchor).unwrap();
                 let parsed =
-                    rdm_core::link::parse_in(crate::test_kinds(), &link.to_string()).unwrap();
+                    rdm_kernel::link::parse_in(crate::test_kinds(), &link.to_string()).unwrap();
                 let Link::Code {
                     path: got_path,
                     rev: got_rev,
@@ -3317,22 +3317,13 @@ mod tests {
 
     struct NoSourceAccess;
     impl SourceRepo for NoSourceAccess {
-        fn rev_parse(&self, _: &str) -> rdm_core::kernel::Result<Option<String>> {
+        fn rev_parse(&self, _: &str) -> rdm_kernel::Result<Option<String>> {
             panic!("unexpected rev_parse")
         }
-        fn read_at(
-            &self,
-            _: &str,
-            _: &str,
-        ) -> rdm_core::kernel::Result<rdm_core::source::SourceEntry> {
+        fn read_at(&self, _: &str, _: &str) -> rdm_kernel::Result<rdm_kernel::source::SourceEntry> {
             panic!("unexpected read_at")
         }
-        fn unified_diff(
-            &self,
-            _: &str,
-            _: &str,
-            _: &str,
-        ) -> rdm_core::kernel::Result<Option<String>> {
+        fn unified_diff(&self, _: &str, _: &str, _: &str) -> rdm_kernel::Result<Option<String>> {
             panic!("unexpected diff")
         }
     }

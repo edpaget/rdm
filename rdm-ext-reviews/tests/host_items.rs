@@ -7,7 +7,6 @@
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
-use rdm_core::store::MemoryStore;
 use rdm_ext_reviews::model::{CommentDoc, CommentDocKind};
 use rdm_ext_reviews::ops::{
     AddComment, CreateReview, DocUpdate, UpdateComment, add_comment, create_review,
@@ -19,11 +18,12 @@ use rdm_ext_reviews::pending::{
 use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::store::MemoryStore;
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
@@ -430,7 +430,7 @@ fn the_implemented_plan_is_inferred_from_a_plan_only_the_host_knows() {
         }
     );
     assert!(
-        !rdm_core::store::Store::exists(
+        !rdm_kernel::store::Store::exists(
             &store,
             &rdm_ext_plans::kind::plan_path(PROJECT, "hosted-plan")
         ),
@@ -468,7 +468,7 @@ fn write_draft_plan_review(store: &mut MemoryStore, id: &str, slug: &str) {
                 comments: Vec::new(),
             },
             body: "Looks right.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -497,7 +497,7 @@ fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
         [r#"plan.apply-verdict {"project":"demo","slug":"hosted-plan","verdict":"approve"}"#]
     );
     assert!(
-        !rdm_core::store::Store::exists(
+        !rdm_kernel::store::Store::exists(
             &store,
             &rdm_ext_plans::kind::plan_path(PROJECT, "hosted-plan")
         ),
@@ -536,12 +536,12 @@ fn a_plan_review_submits_in_a_host_without_plan_operations() {
                     updated: day,
                 },
                 body: String::new(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             },
         )
         .unwrap();
         let plan_path = rdm_ext_plans::kind::plan_path(PROJECT, "the-plan");
-        let plan_before = rdm_core::store::Store::read(&store, &plan_path).unwrap();
+        let plan_before = rdm_kernel::store::Store::read(&store, &plan_path).unwrap();
         let id = "2026-09-13-1000-plan";
         write_draft_plan_review(&mut store, id, "the-plan");
         let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
@@ -550,7 +550,7 @@ fn a_plan_review_submits_in_a_host_without_plan_operations() {
         assert_eq!(doc.frontmatter.state, ReviewState::Submitted, "{verdict}");
         assert_eq!(doc.frontmatter.verdict, Some(verdict));
         assert_eq!(
-            rdm_core::store::Store::read(&store, &plan_path).unwrap(),
+            rdm_kernel::store::Store::read(&store, &plan_path).unwrap(),
             plan_before,
             "{verdict}: the plan is left as it is"
         );

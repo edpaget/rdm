@@ -727,7 +727,7 @@ fn applied_commit_in(
     sha: &str,
 ) -> Result<(String, crate::model::CommitRepo), ExtensionError> {
     use crate::ops::AppliedCommitCandidate;
-    use rdm_core::store::VersionedStore;
+    use rdm_kernel::store::VersionedStore;
 
     let host = store.host_ref();
     let plan_resolve =
@@ -833,7 +833,7 @@ impl Extension for ReviewsExtension {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
-    fn kinds(&self) -> Vec<rdm_core::kind::KindSpec> {
+    fn kinds(&self) -> Vec<rdm_kernel::kind::KindSpec> {
         vec![crate::kind::REVIEW_KIND]
     }
 

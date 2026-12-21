@@ -7,7 +7,6 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
-use rdm_core::store::{MemoryStore, Store, VersionedStore};
 use rdm_ext_reviews::Error;
 use rdm_ext_reviews::model::*;
 use rdm_ext_reviews::ops::{
@@ -18,11 +17,12 @@ use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap, set_phase_status,
 };
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
+use rdm_kernel::store::{MemoryStore, Store, VersionedStore};
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
@@ -1774,7 +1774,7 @@ fn write_plan(store: &mut MemoryStore, slug: &str) {
                 updated: day,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .expect("write the plan");

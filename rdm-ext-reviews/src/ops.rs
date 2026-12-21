@@ -18,10 +18,10 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{AnchorState, ParseError, ReviewTarget, ReviewTargetKind};
-use rdm_core::source::SourceRepo;
-use rdm_core::store::{Store, VersionedStore};
 use rdm_core::vocabulary::{ACTIVE, REVIEW};
 use rdm_extkit::items::{Calls, PlanItems, is_absent, is_unoffered};
+use rdm_kernel::source::SourceRepo;
+use rdm_kernel::store::{Store, VersionedStore};
 
 /// The branch a `change/` review's merge base is computed against.
 ///
@@ -402,7 +402,7 @@ pub fn create_review<S: VersionedStore + Calls>(
 
     let created_commit = match store.head_sha() {
         Ok(sha) => Some(sha),
-        Err(rdm_core::kernel::Error::HistoryUnavailable) => None,
+        Err(rdm_kernel::Error::HistoryUnavailable) => None,
         Err(e) => return Err(e.into()),
     };
     let now = Utc::now();
@@ -424,7 +424,7 @@ pub fn create_review<S: VersionedStore + Calls>(
             comments: Vec::new(),
         },
         body: body.unwrap_or_default().to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     crate::io::write_review(store, project, &id, &doc)?;
     Ok(doc)
@@ -1565,7 +1565,7 @@ pub fn count_open_reviews_in(reviews: &[(String, Document<Review>)]) -> OpenRevi
 /// location, so it annotates nothing.
 fn review_annotations(
     review: &Review,
-    source: &dyn rdm_core::source::SourceRepo,
+    source: &dyn rdm_kernel::source::SourceRepo,
     query: &rdm_core::kind_links::AnnotationQuery,
 ) -> Vec<(u32, rdm_core::kind_links::CommentTarget)> {
     use rdm_core::kind_links::{AnnotationQuery, TargetLevel};
@@ -1607,7 +1607,7 @@ fn review_annotations(
                 let target = crate::comment_target::comment_target(&source, review, comment);
                 let on_path = matches!(
                     &target.link,
-                    rdm_core::link::Link::Code { path: p, .. } if p == path
+                    rdm_kernel::link::Link::Code { path: p, .. } if p == path
                 );
                 if matches!(target.level, TargetLevel::Range | TargetLevel::File) && on_path {
                     out.push((comment.id, target));
@@ -1631,9 +1631,9 @@ fn review_annotations(
 /// What loading a review raises when its stored text does not parse, or
 /// the store's read errors.
 pub fn comment_annotations(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &impl Store,
-    source: &dyn rdm_core::source::SourceRepo,
+    source: &dyn rdm_kernel::source::SourceRepo,
     project: &str,
     query: &rdm_core::kind_links::AnnotationQuery,
 ) -> Result<Vec<rdm_core::kind_links::PartAnnotation>> {
@@ -1712,8 +1712,8 @@ pub struct ReviewResolution {
 /// use rdm_core::model::{AnchorState, ReviewTarget};
 /// use rdm_ext_reviews::model::{Review, ReviewComment, ReviewCommentStatus, ReviewState};
 /// use rdm_ext_reviews::ops::resolve_review;
-/// use rdm_core::source::MemorySourceRepo;
-/// use rdm_core::store::MemoryStore;
+/// use rdm_kernel::source::MemorySourceRepo;
+/// use rdm_kernel::store::MemoryStore;
 ///
 /// let head = "a".repeat(40);
 /// let comment = ReviewComment {
@@ -1752,7 +1752,7 @@ pub struct ReviewResolution {
 /// ```
 #[must_use]
 pub fn resolve_review(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &impl VersionedStore,
     project: &str,
     review: &Review,
@@ -1799,7 +1799,7 @@ pub fn resolve_review(
 /// reported as the read's `source_note`. A review of any other target reads
 /// no source, whatever `source` is.
 pub fn read_review<S: SourceRepo>(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &impl VersionedStore,
     project: &str,
     review: &Review,
@@ -1826,7 +1826,7 @@ pub fn read_review<S: SourceRepo>(
 ///
 /// As [`get_review`].
 pub fn review_view<S: SourceRepo>(
-    kinds: &rdm_core::kind::KindRegistry,
+    kinds: &rdm_kernel::kind::KindRegistry,
     store: &impl VersionedStore,
     project: &str,
     review_id: &str,
@@ -1892,11 +1892,8 @@ enum AppliedCommitMiss {
 #[must_use]
 pub fn is_commit_shaped(rev: &str) -> bool {
     matches!(
-        rdm_core::kernel::link::parse_in(
-            &rdm_core::kernel::KindRegistry::new(),
-            &format!("rdm:src@{rev}")
-        ),
-        Ok(rdm_core::link::Link::Commit { .. })
+        rdm_kernel::link::parse_in(&rdm_kernel::KindRegistry::new(), &format!("rdm:src@{rev}")),
+        Ok(rdm_kernel::link::Link::Commit { .. })
     )
 }
 
@@ -2293,10 +2290,11 @@ pub fn parse_implements_reference(raw: &str) -> Result<ItemRef> {
 /// from the real plans extension.
 #[cfg(test)]
 pub(crate) mod test_plan {
-    use rdm_core::document::{Document, UnknownKeys};
+    use rdm_core::document::Document;
     use rdm_core::item_ref::ItemRef;
-    use rdm_core::store::Store;
     use rdm_ext_plans::model::{Plan, PlanStatus};
+    use rdm_kernel::frontmatter::UnknownKeys;
+    use rdm_kernel::store::Store;
 
     /// A host over the base registry and the plans extension, whose
     /// `plan.list` and `plan.apply-verdict` answer for the plans a test
@@ -2347,9 +2345,9 @@ mod start_target_tests {
     use crate::change::MemoryChangeSource;
     use rdm_core::document::Document;
     use rdm_core::model::Project;
-    use rdm_core::source::MemorySourceRepo;
-    use rdm_core::store::MemoryStore;
     use rdm_ext_plans::model::PlanStatus;
+    use rdm_kernel::source::MemorySourceRepo;
+    use rdm_kernel::store::MemoryStore;
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
     const BASE: &str = "2222222222222222222222222222222222222222";
@@ -2409,7 +2407,7 @@ mod start_target_tests {
                 source: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         store
             .write(
@@ -2586,8 +2584,8 @@ mod tests {
     use rdm_core::model::parse_review_target_ref;
     use rdm_core::model::{Project, ReviewTarget};
     use rdm_core::ops::id::MAX_ID_ATTEMPTS;
-    use rdm_core::store::MemoryStore;
     use rdm_ext_plans::model::PlanStatus;
+    use rdm_kernel::store::MemoryStore;
 
     fn setup_store() -> MemoryStore {
         let mut store = MemoryStore::new();
@@ -2598,7 +2596,7 @@ mod tests {
                 source: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         store
             .write(
@@ -2628,7 +2626,7 @@ mod tests {
                 follows: None,
             },
             body: "Review summary.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
@@ -2644,7 +2642,7 @@ mod tests {
                 }),
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         store
             .write(
@@ -3131,7 +3129,7 @@ mod tests {
                         "ed",
                     ),
                     body: String::new(),
-                    unknown: rdm_core::document::UnknownKeys::default(),
+                    unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
                 },
             ),
             (
@@ -3144,7 +3142,7 @@ mod tests {
                         "ed",
                     ),
                     body: String::new(),
-                    unknown: rdm_core::document::UnknownKeys::default(),
+                    unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
                 },
             ),
             (
@@ -3157,7 +3155,7 @@ mod tests {
                         "bot",
                     ),
                     body: String::new(),
-                    unknown: rdm_core::document::UnknownKeys::default(),
+                    unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
                 },
             ),
         ];
@@ -4212,29 +4210,25 @@ mod tests {
 
     struct NoPlanAccess;
     impl Store for NoPlanAccess {
-        fn read(&self, _: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<String> {
+        fn read(&self, _: &rdm_kernel::store::RelPath) -> rdm_kernel::Result<String> {
             panic!("unexpected read")
         }
-        fn exists(&self, _: &rdm_core::store::RelPath) -> bool {
+        fn exists(&self, _: &rdm_kernel::store::RelPath) -> bool {
             panic!("unexpected exists")
         }
         fn list(
             &self,
-            _: &rdm_core::store::RelPath,
-        ) -> rdm_core::kernel::Result<Vec<rdm_core::store::DirEntry>> {
+            _: &rdm_kernel::store::RelPath,
+        ) -> rdm_kernel::Result<Vec<rdm_kernel::store::DirEntry>> {
             panic!("unexpected list")
         }
-        fn write(
-            &mut self,
-            _: &rdm_core::store::RelPath,
-            _: String,
-        ) -> rdm_core::kernel::Result<()> {
+        fn write(&mut self, _: &rdm_kernel::store::RelPath, _: String) -> rdm_kernel::Result<()> {
             panic!("unexpected write")
         }
-        fn delete(&mut self, _: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<()> {
+        fn delete(&mut self, _: &rdm_kernel::store::RelPath) -> rdm_kernel::Result<()> {
             panic!("unexpected delete")
         }
-        fn commit(&mut self) -> rdm_core::kernel::Result<()> {
+        fn commit(&mut self) -> rdm_kernel::Result<()> {
             panic!("unexpected commit")
         }
         fn discard(&mut self) {
@@ -4242,20 +4236,20 @@ mod tests {
         }
     }
     impl VersionedStore for NoPlanAccess {
-        fn head_sha(&self) -> rdm_core::kernel::Result<String> {
+        fn head_sha(&self) -> rdm_kernel::Result<String> {
             panic!("unexpected plan Git inspection")
         }
         fn fetch_body_at(
             &self,
-            _: &rdm_core::store::RelPath,
+            _: &rdm_kernel::store::RelPath,
             _: &str,
-        ) -> rdm_core::kernel::Result<String> {
+        ) -> rdm_kernel::Result<String> {
             panic!("unexpected history")
         }
         fn revisions_of(
             &self,
-            _: &rdm_core::store::RelPath,
-        ) -> rdm_core::kernel::Result<Vec<rdm_core::store::Revision>> {
+            _: &rdm_kernel::store::RelPath,
+        ) -> rdm_kernel::Result<Vec<rdm_kernel::store::Revision>> {
             panic!("unexpected history")
         }
     }
@@ -4338,7 +4332,7 @@ mod tests {
         );
         assert_eq!(
             refs[2].link(),
-            rdm_core::link::Link::Commit {
+            rdm_kernel::link::Link::Commit {
                 rev: applied.clone()
             }
         );
@@ -4442,8 +4436,8 @@ mod tests {
     }
 
     /// A two-line file at `HEAD` whose second line the change touched.
-    fn anchor_source() -> rdm_core::source::MemorySourceRepo {
-        rdm_core::source::MemorySourceRepo::new()
+    fn anchor_source() -> rdm_kernel::source::MemorySourceRepo {
+        rdm_kernel::source::MemorySourceRepo::new()
             .with_rev(HEAD, HEAD)
             .with_file(HEAD, "src/lib.rs", "fn untouched() {}\nfn touched() {}\n")
             .with_diff(
@@ -4462,7 +4456,7 @@ mod tests {
     /// Keys no frontmatter type declares, as another tool might write them,
     /// added to and read back from a stored document.
     mod unknown_keys_support {
-        use rdm_core::store::{RelPath, Store};
+        use rdm_kernel::store::{RelPath, Store};
 
         /// Top-level keys no frontmatter type declares.
         pub(super) const BLOCK: &str =
@@ -4824,7 +4818,7 @@ mod tests {
         let mut store = store_with_change_review_and_items("r1");
         let added = add_comment_with_anchor(
             &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
-            None::<&rdm_core::source::MemorySourceRepo>,
+            None::<&rdm_kernel::source::MemorySourceRepo>,
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4973,7 +4967,7 @@ mod tests {
                 Error::ChangePathNotAFile {
                     path: "p".to_string(),
                     rev: HEAD.to_string(),
-                    found: rdm_core::source::SourceObjectKind::Tree,
+                    found: rdm_kernel::source::SourceObjectKind::Tree,
                 },
                 AnchorState::PathNotAFile,
             ),
@@ -5025,7 +5019,7 @@ mod tests {
 
     fn fall_back(
         store: &mut MemoryStore,
-        source: &rdm_core::source::MemorySourceRepo,
+        source: &rdm_kernel::source::MemorySourceRepo,
         quote: Option<&str>,
         path: Option<&str>,
         mode: OnAnchorFailure,
@@ -5162,7 +5156,7 @@ mod tests {
     #[test]
     fn add_comment_with_anchor_needs_a_source_for_a_change_anchor() {
         let mut store = store_with_change_review("r1");
-        let err = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
+        let err = add_comment_with_anchor::<rdm_kernel::source::MemorySourceRepo>(
             &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             None,
             AddComment {
@@ -5188,7 +5182,7 @@ mod tests {
         let mut store = setup_store_with_items();
         let doc = sample_review("r1");
         crate::io::write_review(&mut store, "test", "r1", &doc).unwrap();
-        let added = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
+        let added = add_comment_with_anchor::<rdm_kernel::source::MemorySourceRepo>(
             &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             None,
             AddComment {
@@ -5218,7 +5212,7 @@ mod tests {
         task.body = "dup\none\ntwo\ndup\n".to_string();
         rdm_ext_tasks::io::write_task(&mut store, "test", "fix-login", &task).unwrap();
         crate::io::write_review(&mut store, "test", "r1", &sample_review("r1")).unwrap();
-        let added = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
+        let added = add_comment_with_anchor::<rdm_kernel::source::MemorySourceRepo>(
             &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             None,
             AddComment {
@@ -5263,7 +5257,7 @@ mod tests {
         quote: Option<&str>,
         mode: OnAnchorFailure,
     ) -> Result<AddedComment> {
-        add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
+        add_comment_with_anchor::<rdm_kernel::source::MemorySourceRepo>(
             &mut rdm_extkit::test_support::StoreItems::new(store, crate::test_kinds()),
             None,
             AddComment {
@@ -5644,9 +5638,9 @@ mod resolve_review_tests {
     use crate::anchor::{Resolution, ResolvedComment};
     use crate::comment_target::comment_target;
     use rdm_core::kind_links::{CommentTarget, TargetLevel, TargetReason};
-    use rdm_core::link::Link;
-    use rdm_core::source::MemorySourceRepo;
-    use rdm_core::store::MemoryStore;
+    use rdm_kernel::link::Link;
+    use rdm_kernel::source::MemorySourceRepo;
+    use rdm_kernel::store::MemoryStore;
 
     const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 

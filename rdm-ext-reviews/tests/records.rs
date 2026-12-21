@@ -6,16 +6,16 @@ use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
-use rdm_core::store::MemoryStore;
 use rdm_ext_reviews::ReviewsExtension;
 use rdm_ext_reviews::model::{Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict};
 use rdm_extkit::items::{PlanItems, ReviewRecord, TopLevel};
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::store::MemoryStore;
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
@@ -99,7 +99,7 @@ fn store() -> MemoryStore {
             &Document {
                 frontmatter: doc,
                 body: body.to_string(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+                unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
             },
         )
         .unwrap();

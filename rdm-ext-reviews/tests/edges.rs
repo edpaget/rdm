@@ -7,12 +7,7 @@
 //! annotates code as that comment. Each is labelled
 //! `review/<id>#comment-<n>`.
 
-use rdm_core::kernel::edge::{EdgeFilter, LINKS_TO, Locator};
-use rdm_core::kind::DocRef;
-use rdm_core::link::Link;
 use rdm_core::model::ReviewTarget;
-use rdm_core::source::MemorySourceRepo;
-use rdm_core::store::MemoryStore;
 use rdm_ext_links::ops::{BacklinkRef, BacklinkTarget};
 use rdm_ext_reviews::change::MemoryChangeSource;
 use rdm_ext_reviews::model::{CommitRepo, ReviewCommentStatus, Verdict};
@@ -21,6 +16,11 @@ use rdm_ext_reviews::ops::{
     add_comment_with_anchor, create_review, submit_review, update_comment,
 };
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
+use rdm_kernel::edge::{EdgeFilter, LINKS_TO, Locator};
+use rdm_kernel::kind::DocRef;
+use rdm_kernel::link::Link;
+use rdm_kernel::source::MemorySourceRepo;
+use rdm_kernel::store::MemoryStore;
 
 /// Every document link and review comment annotating `target`: the
 /// annotation query, then the review comments
@@ -40,8 +40,8 @@ fn code_annotations(
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))

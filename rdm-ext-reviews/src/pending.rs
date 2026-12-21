@@ -3,9 +3,9 @@
 use serde::Serialize;
 
 use crate::error::Result;
-use rdm_core::kind::Lifecycle;
-use rdm_core::store::Store;
 use rdm_extkit::items::{Calls, PlanItems};
+use rdm_kernel::kind::Lifecycle;
+use rdm_kernel::store::Store;
 
 /// The kind of plan item awaiting review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

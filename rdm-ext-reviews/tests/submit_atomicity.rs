@@ -12,7 +12,6 @@ use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
-use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_plans::PlansExtension;
 use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_reviews::ReviewsExtension;
@@ -22,6 +21,7 @@ use rdm_host::{
     CallContext, Event, EventDetail, EventName, Extension, ExtensionError, ExtensionHost, Host,
     Manifest, Ports, Reason, Subscription, Verdict as EventVerdict,
 };
+use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "demo";
@@ -110,7 +110,7 @@ fn seeded() -> MemoryStore {
                 updated: day,
             },
             body: "## Approach\n".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -136,7 +136,7 @@ fn seeded() -> MemoryStore {
                 comments: Vec::new(),
             },
             body: "Looks right.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         },
     )
     .unwrap();

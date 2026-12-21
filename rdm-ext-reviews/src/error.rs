@@ -247,7 +247,7 @@ pub enum Error {
         /// The revision it was looked up at.
         rev: String,
         /// The object kind it actually named.
-        found: rdm_core::source::SourceObjectKind,
+        found: rdm_kernel::source::SourceObjectKind,
     },
     /// The revision a `change/<rev>` review names does not resolve in the
     /// project's source repository.
@@ -267,7 +267,7 @@ pub enum Error {
         /// The reviewed head, as a full SHA.
         head: String,
         /// Where the repository was read from, when the implementation can
-        /// name it (see [`rdm_core::source::SourceRepo::location`]).
+        /// name it (see [`rdm_kernel::source::SourceRepo::location`]).
         location: Option<String>,
     },
     /// A `change/` review's derived reviewed range is empty: the merge base of
@@ -628,9 +628,9 @@ impl fmt::Display for Error {
             },
             Error::ChangePathNotAFile { path, rev, found } => {
                 let noun = match found {
-                    rdm_core::source::SourceObjectKind::Tree => "a directory",
-                    rdm_core::source::SourceObjectKind::Gitlink => "a submodule",
-                    rdm_core::source::SourceObjectKind::Blob => "not a file",
+                    rdm_kernel::source::SourceObjectKind::Tree => "a directory",
+                    rdm_kernel::source::SourceObjectKind::Gitlink => "a submodule",
+                    rdm_kernel::source::SourceObjectKind::Blob => "not a file",
                 };
                 write!(
                     f,
@@ -756,8 +756,8 @@ impl From<rdm_core::error::Error> for Error {
     }
 }
 
-impl From<rdm_core::kernel::Error> for Error {
-    fn from(err: rdm_core::kernel::Error) -> Self {
+impl From<rdm_kernel::Error> for Error {
+    fn from(err: rdm_kernel::Error) -> Self {
         Error::Core(err.into())
     }
 }
@@ -1075,7 +1075,7 @@ mod tests {
                 Error::ChangePathNotAFile {
                     path: "x".to_string(),
                     rev: "x".to_string(),
-                    found: rdm_core::source::SourceObjectKind::Tree,
+                    found: rdm_kernel::source::SourceObjectKind::Tree,
                 },
                 ErrorClass::InvalidInput,
             ),

@@ -4,7 +4,7 @@
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::io::parse_stored;
-use rdm_core::store::Store;
+use rdm_kernel::store::Store;
 
 use crate::model::Review;
 use crate::{Error, Result};
@@ -99,7 +99,7 @@ mod tests {
     use super::*;
     use rdm_core::item_ref::ItemRef;
     use rdm_core::model::Project;
-    use rdm_core::store::{MemoryStore, RelPath};
+    use rdm_kernel::store::{MemoryStore, RelPath};
 
     fn setup_store() -> MemoryStore {
         let mut store = MemoryStore::new();
@@ -110,7 +110,7 @@ mod tests {
                 source: None,
             },
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         };
         store
             .write(
@@ -162,7 +162,7 @@ mod tests {
                 follows: None,
             },
             body: "Review summary.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
@@ -405,7 +405,7 @@ Draft in progress.
                 ],
             },
             body: "Overall summary.\n".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
@@ -431,7 +431,7 @@ Draft in progress.
                 comments: vec![],
             },
             body: "Draft in progress.\n".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 

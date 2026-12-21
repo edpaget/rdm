@@ -9,22 +9,22 @@ use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::kind::DocRef;
 use rdm_core::kind_links::{TargetLevel, TargetReason};
-use rdm_core::link::Link;
 use rdm_core::model::{AnchorState, Priority, ReviewTarget};
-use rdm_core::source::{MemorySourceRepo, SourceObjectKind, SourceRepo};
-use rdm_core::store::MemoryStore;
 use rdm_ext_links::ops::{BacklinkRef, BacklinkTarget, CodeAnnotation, ReferringDoc};
 use rdm_ext_links::{Error, Result};
 use rdm_ext_reviews::model::{Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState};
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
+use rdm_kernel::kind::DocRef;
+use rdm_kernel::link::Link;
+use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind, SourceRepo};
+use rdm_kernel::store::MemoryStore;
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
@@ -103,7 +103,7 @@ fn write_review_with(
             comments,
         },
         body: "Summary.".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_reviews::io::write_review(store, "demo", id, &doc).unwrap();
 }
@@ -648,11 +648,9 @@ fn task_doc(slug: &str) -> ReferringDoc {
 struct RejectsOptionShaped(MemorySourceRepo);
 
 impl SourceRepo for RejectsOptionShaped {
-    fn rev_parse(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+    fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
         if rev.starts_with('-') {
-            return Err(rdm_core::kernel::Error::InvalidRevisionInput(
-                rev.to_string(),
-            ));
+            return Err(rdm_kernel::Error::InvalidRevisionInput(rev.to_string()));
         }
         self.0.rev_parse(rev)
     }
@@ -660,11 +658,9 @@ impl SourceRepo for RejectsOptionShaped {
         &self,
         rev: &str,
         path: &str,
-    ) -> rdm_core::kernel::Result<rdm_core::source::SourceEntry> {
+    ) -> rdm_kernel::Result<rdm_kernel::source::SourceEntry> {
         if rev.starts_with('-') {
-            return Err(rdm_core::kernel::Error::InvalidRevisionInput(
-                rev.to_string(),
-            ));
+            return Err(rdm_kernel::Error::InvalidRevisionInput(rev.to_string()));
         }
         self.0.read_at(rev, path)
     }
@@ -673,7 +669,7 @@ impl SourceRepo for RejectsOptionShaped {
         base: &str,
         head: &str,
         path: &str,
-    ) -> rdm_core::kernel::Result<Option<String>> {
+    ) -> rdm_kernel::Result<Option<String>> {
         self.0.unified_diff(base, head, path)
     }
 }

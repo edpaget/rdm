@@ -3,23 +3,24 @@
 //! is what the reviews extension itself answers.
 
 use chrono::{TimeZone, Utc};
-use rdm_core::document::{Document, UnknownKeys};
+use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_reviews::ReviewsExtension;
 use rdm_ext_reviews::model::{Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict};
 use rdm_extkit::items::{Calls, TopLevel};
 use rdm_extkit::test_support::StoreItems;
 use rdm_host::{CallContext, ExtensionHost};
+use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::store::{MemoryStore, Store};
 use serde_json::json;
 
 const PROJECT: &str = "demo";
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what the stand-in reads review files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| host().into_kinds());
     &KINDS
 }

@@ -24,7 +24,7 @@ use rdm_core::model::{AnchorState, ReviewTarget};
 pub enum ResolvedBodyJson {
     /// The target's body as it existed at the review's `created_commit` —
     /// re-read it with `--at <created_commit>` (or
-    /// [`VersionedStore::fetch_body_at`](rdm_core::store::VersionedStore::fetch_body_at)).
+    /// [`VersionedStore::fetch_body_at`](rdm_kernel::store::VersionedStore::fetch_body_at)).
     Original,
     /// The target's current body.
     Current,
@@ -181,7 +181,7 @@ pub struct ReviewCommentJson {
     pub resolution: ResolutionJson,
     /// For a `change/<sha>` review's anchored comment: the head-pinned
     /// `rdm:src/<path>@<head>#L<start>[-L<end>]` permalink, exactly as
-    /// [`rdm_core::link::parse_in`] accepts it. Absent on every other comment, and
+    /// [`rdm_kernel::link::parse_in`] accepts it. Absent on every other comment, and
     /// on a comment whose anchor is not (or no longer) eligible to anchor at
     /// all (see [`Self::unresolved_reason`]). For every comment's link,
     /// including whole-document and degraded ones, see [`Self::target`].
@@ -238,7 +238,7 @@ pub struct CommentTargetJson {
 /// ```
 /// use rdm_core::kind_links::{CommentTarget, TargetLevel, TargetReason};
 /// use rdm_ext_reviews::json::comment_target_to_json;
-/// use rdm_core::link::Link;
+/// use rdm_kernel::link::Link;
 /// use rdm_core::model::AnchorState;
 ///
 /// let target = CommentTarget {
@@ -328,7 +328,7 @@ pub struct ReviewJson {
     /// `ref` string.
     pub target: ReviewTargetJson,
     /// For a `change/<sha>` review: the target's `head` as an
-    /// `rdm:src@<sha>` commit link, exactly as [`rdm_core::link::parse_in`]
+    /// `rdm:src@<sha>` commit link, exactly as [`rdm_kernel::link::parse_in`]
     /// accepts it. Derived on read from the stored SHA (see
     /// [`Review::commit_refs`](crate::model::Review::commit_refs)); absent on every other
     /// review kind.
@@ -529,7 +529,7 @@ pub fn review_to_json(
     let fm = &doc.frontmatter;
     // Only computed when a comment lacks a supplied target.
     let fallback_targets = if targets.len() < fm.comments.len() {
-        crate::comment_target::comment_targets(None::<&rdm_core::source::MemorySourceRepo>, fm)
+        crate::comment_target::comment_targets(None::<&rdm_kernel::source::MemorySourceRepo>, fm)
     } else {
         Vec::new()
     };
@@ -735,7 +735,7 @@ mod tests {
                 follows: None,
             },
             body: "Overall summary.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
     }
 
@@ -1141,7 +1141,7 @@ mod tests {
         let head = "a".repeat(40);
         let targets = vec![
             CommentTarget {
-                link: rdm_core::link::Link::Commit { rev: head.clone() },
+                link: rdm_kernel::link::Link::Commit { rev: head.clone() },
                 level: TargetLevel::Commit,
                 reason: Some(TargetReason::Stored(
                     rdm_core::model::AnchorState::WholeDocument,
@@ -1149,7 +1149,7 @@ mod tests {
                 unverified: false,
             },
             CommentTarget {
-                link: rdm_core::link::Link::Code {
+                link: rdm_kernel::link::Link::Code {
                     path: "src/lib.rs".to_string(),
                     rev: Some(head.clone()),
                     lines: Some((2, None)),
@@ -1191,7 +1191,7 @@ mod tests {
         use rdm_core::kind_links::{CommentTarget, TargetLevel, TargetReason};
         let doc = make_review_doc();
         let targets = vec![CommentTarget {
-            link: rdm_core::link::Link::Commit {
+            link: rdm_kernel::link::Link::Commit {
                 rev: "a".repeat(40),
             },
             level: TargetLevel::Commit,
@@ -1210,7 +1210,7 @@ mod tests {
     fn review_json_gives_every_comment_a_target_even_with_no_targets_supplied() {
         let doc = change_review_doc();
         let expected: Vec<CommentTargetJson> = crate::comment_target::comment_targets(
-            None::<&rdm_core::source::MemorySourceRepo>,
+            None::<&rdm_kernel::source::MemorySourceRepo>,
             &doc.frontmatter,
         )
         .iter()

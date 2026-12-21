@@ -7,18 +7,18 @@ use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::kind_links::{AnnotationQuery, PartAnnotation};
 use rdm_core::model::{AnchorState, ReviewTarget};
-use rdm_core::source::MemorySourceRepo;
-use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_reviews::ReviewsExtension;
 use rdm_ext_reviews::change::MemoryChangeSource;
 use rdm_ext_reviews::model::{Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState};
 use rdm_host::{CallContext, ExtensionHost, Ports, RepoPorts, Workspace};
+use rdm_kernel::source::MemorySourceRepo;
+use rdm_kernel::store::{MemoryStore, Store};
 use serde_json::{Value, json};
 
 /// The registry of the kinds the other owning extensions declare: what
 /// [`through_the_host`] registers [`ReviewsExtension`] over.
-fn others() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn others() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
@@ -32,8 +32,8 @@ fn others() -> &'static rdm_core::kind::KindRegistry {
 
 /// [`others`] with the review kind: what these tests read plan-repo files
 /// through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             ExtensionHost::builder(others())
                 .extension(Box::new(ReviewsExtension::new()))
@@ -104,7 +104,7 @@ fn seed() -> MemoryStore {
             ],
         },
         body: String::new(),
-        unknown: rdm_core::document::UnknownKeys::default(),
+        unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
     };
     rdm_ext_reviews::io::write_review(&mut store, PROJECT, REVIEW, &review).unwrap();
     store.commit().unwrap();

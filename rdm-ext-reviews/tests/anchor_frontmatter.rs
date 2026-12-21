@@ -2,8 +2,8 @@
 //! frontmatter reader and writer: a bare word stays a string, and an
 //! anchor this build does not recognise keeps every key and value.
 
-use rdm_core::kernel::frontmatter::{from_frontmatter as from_str, to_string};
 use rdm_ext_reviews::model::Anchor;
+use rdm_kernel::frontmatter::{from_frontmatter as from_str, to_string};
 use serde_json::json;
 
 /// Scalars the old writer left bare and the old reader gave back as

@@ -5,15 +5,15 @@
 
 use std::sync::LazyLock;
 
-use rdm_core::describe::{EntityInfo, FieldInfo};
 use rdm_core::document::DeclaredKeys;
-use rdm_core::kernel::error::ViewError;
-use rdm_core::kind::{
+use rdm_core::model::StatusNote;
+use rdm_core::vocabulary::{ACTIVE, IMPLEMENTS, REVIEW};
+use rdm_kernel::describe::{EntityInfo, FieldInfo};
+use rdm_kernel::error::ViewError;
+use rdm_kernel::kind::{
     Backlink, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles,
 };
-use rdm_core::model::StatusNote;
-use rdm_core::store::RelPath;
-use rdm_core::vocabulary::{ACTIVE, IMPLEMENTS, REVIEW};
+use rdm_kernel::store::RelPath;
 
 use crate::model::{Review, ReviewCommentStatus};
 

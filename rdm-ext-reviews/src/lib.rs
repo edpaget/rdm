@@ -11,7 +11,7 @@
 //! human output ([`display`]).
 //!
 //! The crate also owns the `review` kind: its declaration ([`kind`]: the
-//! [`KindSpec`](rdm_core::kind::KindSpec), its view check, its
+//! [`KindSpec`](rdm_kernel::kind::KindSpec), its view check, its
 //! commit-reference hook, its `rdm describe` entry and its path), its typed
 //! view as data ([`model`]: [`Review`](model::Review) and its comments,
 //! anchors, states and verdicts) and the reading and writing of review
@@ -37,7 +37,7 @@
 //!   reverse lookup, which the server composes with the links extension's
 //!   document links.
 //!
-//! The crate depends on `rdm-host`, `rdm-core` and the shared
+//! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core` and the shared
 //! `rdm-extkit`, and on no other extension crate. The `rdm` binary
 //! compiles it in behind its default `ext-reviews` cargo feature.
 
@@ -61,8 +61,8 @@ pub use ops::comment_annotations;
 /// The registry of the kinds core and the extensions that own them
 /// declare: what the unit tests read plan-repo files through.
 #[cfg(test)]
-pub(crate) fn test_kinds() -> &'static rdm_core::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+pub(crate) fn test_kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
