@@ -313,6 +313,91 @@ async fn task_patch_to_reviewed_walks_the_gate_ladder() {
 }
 
 // ---------------------------------------------------------------------------
+// An override reaches the gates extension as the call's `gate.override`
+// ---------------------------------------------------------------------------
+
+/// `PATCH path` of `body`, with `X-Rdm-Actor: actor` when given.
+async fn patch(
+    client: &Client,
+    addr: SocketAddr,
+    path: &str,
+    body: serde_json::Value,
+    actor: Option<&str>,
+) -> (u16, serde_json::Value) {
+    let mut request = client
+        .patch(format!("http://{addr}{path}"))
+        .header("accept", "application/hal+json")
+        .json(&body);
+    if let Some(actor) = actor {
+        request = request.header("x-rdm-actor", actor);
+    }
+    let resp = request.send().await.unwrap();
+    let code = resp.status().as_u16();
+    (code, resp.json().await.unwrap())
+}
+
+/// `GET path` as HAL+JSON.
+async fn get(client: &Client, addr: SocketAddr, path: &str) -> serde_json::Value {
+    client
+        .get(format!("http://{addr}{path}"))
+        .header("accept", "application/hal+json")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_override_moves_a_phase_and_a_task_to_reviewed() {
+    // An enforcing gate, and no plan: without the override both refuse.
+    let dir = seed_plan_repo(Some(true));
+    let (addr, client) = spawn(dir.path()).await;
+    let body = serde_json::json!({ "status": "reviewed", "override_gate": "hotfix" });
+    for path in [phase_path(), task_path()] {
+        let (code, patched) = patch(&client, addr, &path, body.clone(), Some("ed")).await;
+        assert_eq!(code, 200, "{path}: {patched}");
+        let shown = get(&client, addr, &path).await;
+        assert_eq!(shown["status"], "reviewed", "{path}: {shown}");
+        assert_eq!(
+            shown["gate_override"]["reason"], "hotfix",
+            "{path}: {shown}"
+        );
+        assert_eq!(shown["gate_override"]["actor"], "ed", "{path}: {shown}");
+    }
+}
+
+#[tokio::test]
+async fn an_override_without_an_actor_is_refused() {
+    let dir = seed_plan_repo(Some(true));
+    let (addr, client) = spawn(dir.path()).await;
+    let body = serde_json::json!({ "status": "reviewed", "override_gate": "hotfix" });
+    for path in [phase_path(), task_path()] {
+        let (code, refused) = patch(&client, addr, &path, body.clone(), None).await;
+        assert_eq!(code, 400, "{path}: {refused}");
+        assert!(detail(&refused).contains("actor"), "{path}: {refused}");
+        let shown = get(&client, addr, &path).await;
+        assert_eq!(shown["status"], "needs-review", "{path}: {shown}");
+        assert!(shown.get("gate_override").is_none(), "{path}: {shown}");
+    }
+}
+
+#[tokio::test]
+async fn an_override_of_a_disabled_gate_is_refused() {
+    let dir = seed_plan_repo(Some(false));
+    let (addr, client) = spawn(dir.path()).await;
+    let body = serde_json::json!({ "status": "reviewed", "override_gate": "hotfix" });
+    for path in [phase_path(), task_path()] {
+        let (code, refused) = patch(&client, addr, &path, body.clone(), Some("ed")).await;
+        assert_eq!(code, 409, "{path}: {refused}");
+        assert!(detail(&refused).contains("gate"), "{path}: {refused}");
+        let shown = get(&client, addr, &path).await;
+        assert_eq!(shown["status"], "needs-review", "{path}: {shown}");
+    }
+}
+
+// ---------------------------------------------------------------------------
 // …and only there: the gate is opt-in, and it guards only `reviewed`
 // ---------------------------------------------------------------------------
 

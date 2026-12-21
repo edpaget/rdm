@@ -209,7 +209,8 @@ pub fn kebab(name: &str) -> String {
 }
 
 /// The status class of a core error, from one table: a missing thing is
-/// `not-found`; a duplicate, stale or state conflict is `conflict`; a
+/// `not-found` (a revision a store without history cannot read among
+/// them); a duplicate, stale or state conflict is `conflict`; a
 /// refused write or a repo this rdm cannot serve is `refused`; a parse or
 /// validation failure of what the caller passed is `invalid-input`;
 /// anything else `internal`.
@@ -222,6 +223,7 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::DocumentNotFound(_)
         | E::BodyAtRevisionMissing { .. }
         | E::RevisionUnknown { .. }
+        | E::HistoryUnavailable
         | E::ExtensionNotTrusted { .. } => ErrorClass::NotFound,
         E::AlreadyInitialized
         | E::DuplicateSlug(_)
@@ -1089,6 +1091,10 @@ mod tests {
     fn class_of_maps_one_variant_per_class() {
         assert_eq!(
             class_of(&CoreError::ProjectNotFound("x".to_string())),
+            ErrorClass::NotFound
+        );
+        assert_eq!(
+            class_of(&CoreError::HistoryUnavailable),
             ErrorClass::NotFound
         );
         assert_eq!(

@@ -293,6 +293,27 @@ impl Session {
 }
 
 impl AppState {
+    /// [`AppState::session`] for a route answering in `format`: what `f`
+    /// returns, or its error (or a panicked thread's) as the route's error
+    /// response ([`crate::error::extension_error_response`]).
+    ///
+    /// # Errors
+    ///
+    /// The error response.
+    pub async fn run<T: Send + 'static>(
+        &self,
+        format: crate::content_type::ResponseFormat,
+        request: RequestCall,
+        f: impl FnOnce(&mut Session) -> Result<T, ExtensionError> + Send + 'static,
+    ) -> Result<T, axum::response::Response> {
+        self.session(request, f)
+            .await
+            .and_then(|result| result)
+            .map_err(|err| crate::error::extension_error_response(err, format))
+    }
+}
+
+impl AppState {
     /// Runs `f` over a [`Session`] for `request` on a blocking thread, so a
     /// request that waits on an executable extension never holds up a
     /// worker another request needs; then, when an operation that mutates

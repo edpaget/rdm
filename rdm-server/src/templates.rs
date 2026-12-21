@@ -2,7 +2,6 @@
 
 use askama::Template;
 use rdm_core::config::QuickFilter;
-use rdm_ext_roadmaps::model::PhaseStatus;
 
 /// A rendered quick-filter chip, paired with the URL it should navigate to.
 pub struct QuickFilterView {
@@ -50,30 +49,18 @@ pub fn quick_filter_views(
         .collect()
 }
 
-/// Helper to map phase status to CSS badge class.
-pub fn phase_status_class(status: &rdm_ext_roadmaps::model::PhaseStatus) -> &'static str {
-    match status {
-        rdm_ext_roadmaps::model::PhaseStatus::NotStarted => "not-started",
-        rdm_ext_roadmaps::model::PhaseStatus::InProgress => "in-progress",
-        rdm_ext_roadmaps::model::PhaseStatus::NeedsReview => "needs-review",
-        rdm_ext_roadmaps::model::PhaseStatus::Reviewed => "reviewed",
-        rdm_ext_roadmaps::model::PhaseStatus::Done => "done",
-        rdm_ext_roadmaps::model::PhaseStatus::Blocked => "blocked",
-        rdm_ext_roadmaps::model::PhaseStatus::WontFix => "wont-fix",
-    }
+/// The CSS badge class of phase status `status`: the status itself, which
+/// the stylesheet names a class for.
+#[must_use]
+pub fn phase_status_class(status: &str) -> String {
+    status.to_string()
 }
 
-/// Helper to map task status to CSS badge class.
-pub fn task_status_class(status: &rdm_ext_tasks::model::TaskStatus) -> &'static str {
-    match status {
-        rdm_ext_tasks::model::TaskStatus::Open => "open",
-        rdm_ext_tasks::model::TaskStatus::InProgress => "in-progress",
-        rdm_ext_tasks::model::TaskStatus::NeedsReview => "needs-review",
-        rdm_ext_tasks::model::TaskStatus::Reviewed => "reviewed",
-        rdm_ext_tasks::model::TaskStatus::Done => "done",
-        rdm_ext_tasks::model::TaskStatus::Blocked => "blocked",
-        rdm_ext_tasks::model::TaskStatus::WontFix => "wont-fix",
-    }
+/// The CSS badge class of task status `status`: the status itself, which
+/// the stylesheet names a class for.
+#[must_use]
+pub fn task_status_class(status: &str) -> String {
+    status.to_string()
 }
 
 /// One `<option>` in a status `<select>`: `value` is the canonical
@@ -81,65 +68,56 @@ pub fn task_status_class(status: &rdm_ext_tasks::model::TaskStatus) -> &'static 
 /// `selected` is true when it matches the current status.
 pub struct StatusOption {
     /// Canonical kebab-case status string used as the `<option value="…">`.
-    pub value: &'static str,
+    pub value: String,
     /// Human-readable text rendered as the `<option>`'s content.
-    pub label: &'static str,
+    pub label: String,
     /// `true` when this option matches the current status.
     pub selected: bool,
 }
 
-/// Build the option list for a phase status `<select>`, in lifecycle order.
-///
-/// Returns all phase statuses (`not-started`, `in-progress`, `needs-review`,
-/// `reviewed`, `done`, `blocked`, `wont-fix`), marking the entry matching
-/// `current` as selected.
-/// Values are the canonical kebab-case strings parsed by `PhaseStatus::from_str`;
-/// labels are sentence-case for display.
-pub fn phase_status_options(current: &rdm_ext_roadmaps::model::PhaseStatus) -> Vec<StatusOption> {
-    use rdm_ext_roadmaps::model::PhaseStatus;
-    [
-        ("not-started", "Not started", PhaseStatus::NotStarted),
-        ("in-progress", "In progress", PhaseStatus::InProgress),
-        ("needs-review", "Needs review", PhaseStatus::NeedsReview),
-        ("reviewed", "Reviewed", PhaseStatus::Reviewed),
-        ("done", "Done", PhaseStatus::Done),
-        ("blocked", "Blocked", PhaseStatus::Blocked),
-        ("wont-fix", "Won't fix", PhaseStatus::WontFix),
-    ]
-    .into_iter()
-    .map(|(value, label, variant)| StatusOption {
-        value,
-        label,
-        selected: *current == variant,
-    })
-    .collect()
+/// The statuses an update operation accepts: the `status` property's
+/// `enum` in `spec`'s input schema, in its order; none when there is no
+/// spec or it lists none.
+#[must_use]
+pub fn status_vocabulary(spec: Option<&rdm_host::OperationSpec>) -> Vec<String> {
+    spec.and_then(|spec| spec.input["properties"]["status"]["enum"].as_array())
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-/// Build the option list for a task status `<select>`, in lifecycle order.
-///
-/// Returns all task statuses (`open`, `in-progress`, `needs-review`,
-/// `reviewed`, `done`, `blocked`, `wont-fix`), marking the entry matching
-/// `current` as selected.
-/// Values are the canonical kebab-case strings parsed by `TaskStatus::from_str`;
-/// labels are sentence-case for display.
-pub fn task_status_options(current: &rdm_ext_tasks::model::TaskStatus) -> Vec<StatusOption> {
-    use rdm_ext_tasks::model::TaskStatus;
-    [
-        ("open", "Open", TaskStatus::Open),
-        ("in-progress", "In progress", TaskStatus::InProgress),
-        ("needs-review", "Needs review", TaskStatus::NeedsReview),
-        ("reviewed", "Reviewed", TaskStatus::Reviewed),
-        ("done", "Done", TaskStatus::Done),
-        ("blocked", "Blocked", TaskStatus::Blocked),
-        ("wont-fix", "Won't fix", TaskStatus::WontFix),
-    ]
-    .into_iter()
-    .map(|(value, label, variant)| StatusOption {
-        value,
-        label,
-        selected: *current == variant,
-    })
-    .collect()
+/// The sentence-case label of status `value`: `in-progress` is
+/// "In progress", `wont-fix` "Won't fix".
+#[must_use]
+pub fn status_label(value: &str) -> String {
+    if value == "wont-fix" {
+        return "Won't fix".to_string();
+    }
+    let words = value.replace('-', " ");
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// The option list for a status `<select>`: one per value of `vocabulary`
+/// (the update operation's, from [`status_vocabulary`]), in its order, the
+/// one matching `current` selected.
+#[must_use]
+pub fn status_options(vocabulary: &[String], current: &str) -> Vec<StatusOption> {
+    vocabulary
+        .iter()
+        .map(|value| StatusOption {
+            value: value.clone(),
+            label: status_label(value),
+            selected: value == current,
+        })
+        .collect()
 }
 
 /// Helper to map a review lifecycle state to its display label.
@@ -405,17 +383,6 @@ pub struct IndexPage {
     pub projects: Vec<ProjectView>,
 }
 
-/// Compute an overall roadmap status from its phase statuses.
-///
-/// Returns `(display_text, css_class)`:
-/// - All phases terminal (`done` or `wont-fix`) → `("done", "done")`
-/// - Any phase in-progress, or any terminal phase mixed with non-terminal phases → `("in-progress", "in-progress")`
-/// - Otherwise (all not-started, all blocked, or no phases) → `("not-started", "not-started")`
-pub fn computed_roadmap_status(phases: &[PhaseStatus]) -> (&'static str, &'static str) {
-    let status = rdm_ext_roadmaps::ops::roadmap::computed_status(phases);
-    (status.as_str(), status.as_str())
-}
-
 /// A roadmap summary for the roadmaps list page.
 pub struct RoadmapSummaryView {
     /// Roadmap slug.
@@ -430,8 +397,6 @@ pub struct RoadmapSummaryView {
     pub status: String,
     /// CSS class for the status badge.
     pub status_class: String,
-    /// Last modification date, if available.
-    pub last_changed: Option<String>,
     /// Display priority, if set.
     pub priority: Option<String>,
     /// CSS class for the priority badge, if set.
@@ -505,8 +470,6 @@ pub struct RoadmapDetailPage {
     pub status: String,
     /// CSS class for the status badge.
     pub status_class: String,
-    /// Last modification date, if available.
-    pub last_changed: Option<String>,
     /// Display priority, if set.
     pub priority: Option<String>,
     /// CSS class for the priority badge, if set.
@@ -885,48 +848,36 @@ mod tests {
         assert_eq!(views[1].href, "/projects/p/tasks?tag=ui");
     }
 
-    #[test]
-    fn phase_status_options_marks_current_selected() {
-        let opts = phase_status_options(&rdm_ext_roadmaps::model::PhaseStatus::InProgress);
-        let selected: Vec<&str> = opts
-            .iter()
-            .filter(|o| o.selected)
-            .map(|o| o.value)
-            .collect();
-        assert_eq!(selected, vec!["in-progress"]);
+    /// A vocabulary as an update operation's spec lists it.
+    fn vocabulary(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
     }
 
     #[test]
-    fn phase_status_options_includes_wont_fix() {
-        let opts = phase_status_options(&rdm_ext_roadmaps::model::PhaseStatus::NotStarted);
-        let values: Vec<&str> = opts.iter().map(|o| o.value).collect();
+    fn status_options_follow_the_vocabulary_and_mark_the_current_one() {
+        let values = vocabulary(&["not-started", "in-progress", "wont-fix"]);
+        let opts = status_options(&values, "in-progress");
+        let listed: Vec<(&str, &str, bool)> = opts
+            .iter()
+            .map(|o| (o.value.as_str(), o.label.as_str(), o.selected))
+            .collect();
         assert_eq!(
-            values,
+            listed,
             vec![
-                "not-started",
-                "in-progress",
-                "needs-review",
-                "reviewed",
-                "done",
-                "blocked",
-                "wont-fix"
+                ("not-started", "Not started", false),
+                ("in-progress", "In progress", true),
+                ("wont-fix", "Won't fix", false),
             ]
         );
     }
 
     #[test]
-    fn task_status_options_marks_current_selected() {
-        let opts = task_status_options(&rdm_ext_tasks::model::TaskStatus::Done);
-        let selected: Vec<&str> = opts
-            .iter()
-            .filter(|o| o.selected)
-            .map(|o| o.value)
-            .collect();
-        assert_eq!(selected, vec!["done"]);
-        let values: Vec<&str> = opts.iter().map(|o| o.value).collect();
+    fn the_status_vocabulary_is_the_update_operations_status_enum() {
+        let host = crate::test_host().host();
+        let (_, spec) = host.operation("task.update").unwrap();
         assert_eq!(
-            values,
-            vec![
+            status_vocabulary(Some(spec)),
+            vocabulary(&[
                 "open",
                 "in-progress",
                 "needs-review",
@@ -934,8 +885,9 @@ mod tests {
                 "done",
                 "blocked",
                 "wont-fix"
-            ]
+            ])
         );
+        assert!(status_vocabulary(None).is_empty());
     }
 
     #[test]
@@ -946,38 +898,6 @@ mod tests {
         }];
         let views = quick_filter_views(&filters, "/x", Some("other"));
         assert!(!views[0].is_active);
-    }
-
-    #[test]
-    fn computed_roadmap_status_lone_needs_review_is_in_progress() {
-        assert_eq!(
-            computed_roadmap_status(&[PhaseStatus::NeedsReview]),
-            ("in-progress", "in-progress")
-        );
-    }
-
-    #[test]
-    fn computed_roadmap_status_lone_reviewed_is_in_progress() {
-        assert_eq!(
-            computed_roadmap_status(&[PhaseStatus::Reviewed]),
-            ("in-progress", "in-progress")
-        );
-    }
-
-    #[test]
-    fn computed_roadmap_status_not_started_and_needs_review_is_in_progress() {
-        assert_eq!(
-            computed_roadmap_status(&[PhaseStatus::NotStarted, PhaseStatus::NeedsReview]),
-            ("in-progress", "in-progress")
-        );
-    }
-
-    #[test]
-    fn computed_roadmap_status_not_started_and_reviewed_is_in_progress() {
-        assert_eq!(
-            computed_roadmap_status(&[PhaseStatus::NotStarted, PhaseStatus::Reviewed]),
-            ("in-progress", "in-progress")
-        );
     }
 
     // -- Revision badge a11y tests --
@@ -995,7 +915,7 @@ mod tests {
             tags: None,
             body_html: String::new(),
             body_md: String::new(),
-            status_options: task_status_options(&rdm_ext_tasks::model::TaskStatus::Open),
+            status_options: status_options(&vocabulary(&["open", "done"]), "open"),
             revision,
             reviews: Vec::new(),
             referenced_by: Vec::new(),
@@ -1043,7 +963,6 @@ mod tests {
             title: "Alpha Roadmap".to_string(),
             status: "in-progress".to_string(),
             status_class: "in-progress".to_string(),
-            last_changed: None,
             priority: None,
             priority_class: None,
             dependencies: None,
@@ -1074,7 +993,6 @@ mod tests {
             title: "Alpha Roadmap".to_string(),
             status: "in-progress".to_string(),
             status_class: "in-progress".to_string(),
-            last_changed: None,
             priority: None,
             priority_class: None,
             dependencies: None,
@@ -1141,7 +1059,7 @@ mod tests {
             tags: None,
             prev_href: None,
             next_href: None,
-            status_options: phase_status_options(&rdm_ext_roadmaps::model::PhaseStatus::InProgress),
+            status_options: status_options(&vocabulary(&["in-progress", "done"]), "in-progress"),
             revision,
             reviews: Vec::new(),
             referenced_by: Vec::new(),

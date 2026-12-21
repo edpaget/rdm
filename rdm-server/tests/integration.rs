@@ -647,7 +647,7 @@ async fn malformed_json_returns_422() {
 }
 
 #[tokio::test]
-async fn invalid_status_value_returns_422() {
+async fn invalid_status_value_returns_400() {
     let (_dir, addr, client) = spawn_server().await;
     let resp = client
         .patch(url(addr, "/projects/demo/tasks/bug-1"))
@@ -656,7 +656,7 @@ async fn invalid_status_value_returns_422() {
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), 422);
+    assert_eq!(resp.status(), 400);
 }
 
 #[tokio::test]
@@ -848,7 +848,7 @@ async fn roadmap_detail_includes_priority() {
 // ── Roadmap priority error case tests ─────────────────────────────────────────
 
 #[tokio::test]
-async fn create_roadmap_invalid_priority_returns_422() {
+async fn create_roadmap_invalid_priority_returns_400() {
     let (_dir, addr, client) = spawn_server().await;
     let resp = client
         .post(url(addr, "/projects/demo/roadmaps"))
@@ -857,11 +857,11 @@ async fn create_roadmap_invalid_priority_returns_422() {
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), 422);
+    assert_eq!(resp.status(), 400);
 }
 
 #[tokio::test]
-async fn update_roadmap_invalid_priority_returns_422() {
+async fn update_roadmap_invalid_priority_returns_400() {
     let (_dir, addr, client) = spawn_server().await;
     let resp = client
         .patch(url(addr, "/projects/demo/roadmaps/api"))
@@ -870,11 +870,11 @@ async fn update_roadmap_invalid_priority_returns_422() {
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), 422);
+    assert_eq!(resp.status(), 400);
 }
 
 #[tokio::test]
-async fn update_roadmap_conflicting_priority_fields_returns_422() {
+async fn update_roadmap_conflicting_priority_fields_returns_400() {
     let (_dir, addr, client) = spawn_server().await;
     let resp = client
         .patch(url(addr, "/projects/demo/roadmaps/api"))
@@ -883,7 +883,7 @@ async fn update_roadmap_conflicting_priority_fields_returns_422() {
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), 422);
+    assert_eq!(resp.status(), 400);
 }
 
 #[tokio::test]
@@ -1236,7 +1236,8 @@ async fn tag_filtered_resources_are_as_before() {
         json!({
             "_links": {"project": {"href": "/projects/demo"},
                        "self": {"href": format!("/projects/demo/tasks/{slug}")}},
-            "created": "2026-01-01", "priority": "medium", "project": "demo",
+            "created": "2026-01-01", "priority": "medium", "ref": format!("task/{slug}"),
+            "review_ref": format!("task/{slug}"), "slug": slug,
             "status": "open", "tags": tags, "title": slug,
         })
     };
@@ -1261,23 +1262,14 @@ async fn tag_filtered_resources_are_as_before() {
     );
     assert_eq!(get("/projects/demo/tasks?tag=nope").await, tasks(vec![]));
 
-    // A roadmap's `last_changed` moves with the clock; the rest is pinned.
-    let roadmaps = |path: &'static str| {
-        let get = &get;
-        async move {
-            let mut value = get(path).await;
-            for roadmap in value["_embedded"]["roadmaps"].as_array_mut().unwrap() {
-                assert!(roadmap["last_changed"].is_string(), "{roadmap}");
-                roadmap["last_changed"] = json!("<date>");
-            }
-            value
-        }
-    };
+    let roadmaps = |path: &'static str| get(path);
     let roadmap = |slug: &str, tags: &[&str], total: u32| {
         json!({
             "_links": {"project": {"href": "/projects/demo"},
                        "self": {"href": format!("/projects/demo/roadmaps/{slug}")}},
-            "done_phases": 0, "last_changed": "<date>", "slug": slug,
+            "done_phases": 0, "slug": slug, "ref": slug,
+            "review_ref": format!("roadmap/{slug}"),
+            "progress": if total == 0 { "no phases".to_string() } else { format!("0/{total} done") },
             "status": "not-started", "tags": tags, "title": slug, "total_phases": total,
         })
     };
@@ -1301,7 +1293,9 @@ async fn tag_filtered_resources_are_as_before() {
         json!({
             "_links": {"roadmap": {"href": "/projects/demo/roadmaps/r1"},
                        "self": {"href": format!("/projects/demo/roadmaps/r1/phases/{stem}")}},
-            "body": "", "phase": number, "status": "not-started", "stem": stem,
+            "body": "", "kind": "phase", "phase": number, "project": "demo",
+            "ref": format!("r1/{stem}"), "review_ref": format!("phase/r1/{stem}"),
+            "roadmap": "r1", "status": "not-started", "stem": stem,
             "tags": tags, "title": title,
         })
     };

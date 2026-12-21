@@ -58,6 +58,16 @@ required-features = ["git"]
 name = "docs"
 required-features = ["git"]
 
+# Seeds and commits through the host's plan-repo operations.
+[[test]]
+name = "host_writes"
+required-features = ["git"]
+
+# Seeds and commits through the host's plan-repo operations.
+[[test]]
+name = "route_operations"
+required-features = ["git"]
+
 [dev-dependencies]
 rdm-ext-projects = { path = "../rdm-ext-projects" }
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }

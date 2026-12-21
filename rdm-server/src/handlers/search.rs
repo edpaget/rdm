@@ -6,11 +6,12 @@ use serde::{Deserialize, Serialize};
 use crate::hal::{HalLink, HalResource};
 use crate::problem::ProblemDetail;
 use rdm_core::vocabulary::{PHASE, REVIEW, ROADMAP, TASK};
-use rdm_ext_search::search::{ItemStatus, SearchFilter, parse_kinds, search};
+use serde_json::{Value, json};
 
 use crate::content_type::ResponseFormat;
-use crate::error::{error_response, extension_error_response, problem_detail_into_response};
+use crate::error::problem_detail_into_response;
 use crate::extract::hal_response;
+use crate::host::RequestCall;
 use crate::state::AppState;
 use crate::templates::{SearchResultRow, SearchResultsPage};
 
@@ -39,22 +40,11 @@ struct SearchResultsCollection {
     total: usize,
 }
 
-/// HAL data for a single search result item.
-#[derive(Serialize)]
-struct SearchResultItem {
-    kind: String,
-    identifier: String,
-    title: String,
-    snippet: String,
-    score: u32,
-}
-
 /// Builds the detail page href for a search result of the kind registered
 /// as `kind`.
 ///
 /// A kind without its own page here falls back to
-/// `/projects/{project}/{kind}/{identifier}`; the [registry the server
-/// searches](crate::host::kinds) never yields one.
+/// `/projects/{project}/{kind}/{identifier}`.
 fn result_href(project: &str, kind: &str, identifier: &str) -> String {
     match kind {
         ROADMAP => format!("/projects/{project}/roadmaps/{identifier}"),
@@ -74,7 +64,13 @@ fn result_href(project: &str, kind: &str, identifier: &str) -> String {
     }
 }
 
-/// `GET /projects/:project/search` — search across all items in a project.
+/// The string at `key` of `value`, or empty.
+fn text(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_string()
+}
+
+/// `GET /projects/:project/search` — search across all items in a project,
+/// through `search.query`.
 pub async fn search_items(
     format: ResponseFormat,
     State(state): State<AppState>,
@@ -94,107 +90,67 @@ pub async fn search_items(
         }
     };
 
-    let kinds = match &params.kind {
-        Some(k) => match parse_kinds(k) {
-            Ok(kinds) => kinds,
-            Err(_) => {
-                return Err(problem_detail_into_response(ProblemDetail {
-                    problem_type: "about:blank".to_string(),
-                    title: "Bad Request".to_string(),
-                    status: 400,
-                    detail: Some(format!(
-                        "invalid type filter: '{k}' (expected roadmap, phase, task, or review, or a comma-separated list of them)"
-                    )),
-                    instance: None,
-                }));
-            }
-        },
-        None => Vec::new(),
-    };
-
-    let status_filter = match &params.status {
-        Some(s) => match ItemStatus::parse_for_kinds(s, &kinds, state.kinds()) {
-            Ok(status) => Some(status),
-            Err(e) => {
-                return Err(problem_detail_into_response(ProblemDetail {
-                    problem_type: "about:blank".to_string(),
-                    title: "Bad Request".to_string(),
-                    status: 400,
-                    detail: Some(format!("invalid status filter: '{s}': {e}")),
-                    instance: None,
-                }));
-            }
-        },
-        None => None,
-    };
-
-    let limit = params.limit.unwrap_or(20);
-
-    let mut store = state.store();
-    let filter = SearchFilter {
-        kinds,
-        project: Some(project.clone()),
-        status: status_filter,
-        // TODO(expand-tag-support phase 3): accept ?tag=foo&tag=bar query params.
-        tags: None,
-        min_score_ratio: params.min_score_ratio,
-    };
-
-    // The search reads reviews through the host's `review.records`; the
-    // registry stays `kinds()`.
-    let mut host = state.host();
-    let results = search(
-        &mut crate::host::hosted(&mut store, &mut host),
-        state.kinds(),
-        &query,
-        &filter,
-    )
-    .map_err(|e| match e {
-        rdm_ext_search::Error::Core(e) => error_response(e, format),
-        rdm_ext_search::Error::Host(e) => extension_error_response(e, format),
-    })?;
-    let truncated: Vec<_> = results.into_iter().take(limit).collect();
+    let mut input = json!({
+        "query": query,
+        "project": project,
+        "limit": params.limit.unwrap_or(20),
+    });
+    if let Some(kinds) = &params.kind {
+        input["type"] = json!(
+            kinds
+                .split(',')
+                .map(str::trim)
+                .filter(|kind| !kind.is_empty())
+                .collect::<Vec<_>>()
+        );
+    }
+    if let Some(status) = &params.status {
+        input["status"] = json!(status);
+    }
+    if let Some(ratio) = params.min_score_ratio {
+        input["min_score_ratio"] = json!(ratio);
+    }
+    let results: Vec<Value> = state
+        .run(format, RequestCall::new(&project, None), move |session| {
+            session.read("search.query", input)
+        })
+        .await?;
 
     match format {
         ResponseFormat::HalJson => {
-            let embedded: Vec<_> = truncated
-                .iter()
-                .map(|r| {
-                    let href = result_href(&project, &r.kind, &r.identifier);
-                    let item = SearchResultItem {
-                        kind: r.kind.clone(),
-                        identifier: r.identifier.clone(),
-                        title: r.title.clone(),
-                        snippet: r.snippet.clone(),
-                        score: r.score,
-                    };
-                    let resource = HalResource::new(item, &href);
-                    serde_json::to_value(&resource).unwrap()
+            let total = results.len();
+            let embedded: Vec<_> = results
+                .into_iter()
+                .map(|result| {
+                    let href = result_href(
+                        &project,
+                        &text(&result, "kind"),
+                        &text(&result, "identifier"),
+                    );
+                    serde_json::to_value(HalResource::new(result, &href)).unwrap()
                 })
                 .collect();
 
             let self_href = format!("/projects/{project}/search?q={query}");
-            let resource = HalResource::new(
-                SearchResultsCollection {
-                    query,
-                    total: truncated.len(),
-                },
-                self_href,
-            )
-            .with_link("project", HalLink::new(format!("/projects/{project}")))
-            .with_embedded("results", embedded);
+            let resource = HalResource::new(SearchResultsCollection { query, total }, self_href)
+                .with_link("project", HalLink::new(format!("/projects/{project}")))
+                .with_embedded("results", embedded);
 
             Ok(hal_response(resource))
         }
         ResponseFormat::Html => {
-            let rows: Vec<SearchResultRow> = truncated
+            let rows: Vec<SearchResultRow> = results
                 .iter()
-                .map(|r| SearchResultRow {
-                    kind: r.kind.clone(),
-                    title: r.title.clone(),
-                    identifier: r.identifier.clone(),
-                    snippet: r.snippet.clone(),
-                    href: result_href(&project, &r.kind, &r.identifier),
+                .map(|result| {
+                    let kind = text(result, "kind");
+                    let identifier = text(result, "identifier");
+                    SearchResultRow {
+                        href: result_href(&project, &kind, &identifier),
+                        kind,
+                        title: text(result, "title"),
+                        identifier,
+                        snippet: text(result, "snippet"),
+                    }
                 })
                 .collect();
             let page = SearchResultsPage {

@@ -2,33 +2,20 @@ use askama::Template;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
+use rdm_host::{ErrorClass, ExtensionError};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::hal::{HalLink, HalResource};
-use rdm_core::ops::{BodyUpdate, TagsUpdate};
-use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
-use rdm_kernel::store::Store;
 
 use crate::content_type::ResponseFormat;
-use crate::error::{
-    error_response, extension_error_response, json_rejection_response, link_error_response,
-    roadmap_error_response, validation_error,
-};
+use crate::error::{json_rejection_response, link_error_response};
 use crate::extract::{hal_created_response, hal_response, see_other_response};
+use crate::handlers::tasks::gated_call;
+use crate::host::{RequestCall, request_actor};
 use crate::state::AppState;
-use crate::templates::{PhaseDetailPage, phase_status_class, phase_status_options};
+use crate::templates::{PhaseDetailPage, phase_status_class, status_options, status_vocabulary};
 use rdm_core::item_ref::ItemRef;
-
-/// Detail data for a single phase.
-#[derive(Serialize)]
-struct PhaseDetail {
-    #[serde(flatten)]
-    phase: Phase,
-    stem: String,
-    body: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    revision: Option<String>,
-}
 
 /// Empty data for the phases collection wrapper.
 #[derive(Serialize)]
@@ -43,74 +30,96 @@ pub struct PhaseFilters {
     pub status: Option<String>,
 }
 
+/// The string at `key` of `value`, or empty.
+fn text(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_string()
+}
+
+/// Whether `value`'s `tags` carry `tag`, as a tag filter matches.
+pub(crate) fn carries_tag(value: &Value, tag: &str) -> bool {
+    let tags: Option<Vec<String>> = value["tags"].as_array().map(|tags| {
+        tags.iter()
+            .filter_map(|tag| tag.as_str().map(str::to_string))
+            .collect()
+    });
+    rdm_kernel::tags::matches_all_tags(tags.as_deref(), &[tag.to_string()])
+}
+
 /// `GET /projects/:project/roadmaps/:roadmap/phases` — list phases for a
-/// roadmap with optional tag/status filtering.
+/// roadmap with optional tag/status filtering, through `phase.list` and
+/// `phase.get` for each phase kept. `status` must be one `phase.update`
+/// accepts.
 pub async fn list_phases(
     format: ResponseFormat,
     State(state): State<AppState>,
     Path((project, roadmap)): Path<(String, String)>,
     Query(filters): Query<PhaseFilters>,
 ) -> Result<Response, Response> {
-    let status_filter: Option<PhaseStatus> = match &filters.status {
-        Some(s) => Some(
-            s.parse::<PhaseStatus>()
-                .map_err(|e| validation_error(e.to_string()))?,
-        ),
-        None => None,
-    };
-
-    let store = state.store();
-    // Verify the roadmap exists so we 404 cleanly instead of returning [].
-    if !store.exists(&rdm_ext_roadmaps::kind::roadmap_path(&project, &roadmap)) {
-        return Err(roadmap_error_response(
-            rdm_ext_roadmaps::Error::RoadmapNotFound(roadmap.clone()),
-            format,
-        ));
-    }
-    let phases = rdm_ext_roadmaps::io::list_phases(&store, &project, &roadmap)
-        .map_err(|e| roadmap_error_response(e, format))?;
-
-    let filtered: Vec<_> = phases
-        .into_iter()
-        .filter(|(_, doc)| {
-            if let Some(ref sf) = status_filter
-                && doc.frontmatter.status != *sf
-            {
-                return false;
+    let list_project = project.clone();
+    let list_roadmap = roadmap.clone();
+    let status = filters.status.clone();
+    let tag = filters.tag.clone();
+    let phases = state
+        .run(format, RequestCall::new(&project, None), move |session| {
+            if let Some(status) = &status {
+                let vocabulary = status_vocabulary(session.spec("phase.update"));
+                if !vocabulary.contains(status) {
+                    return Err(ExtensionError::new(
+                        "server.invalid-status-filter",
+                        format!(
+                            "invalid status filter: '{status}' (expected one of: {})",
+                            vocabulary.join(", ")
+                        ),
+                        ErrorClass::InvalidInput,
+                    ));
+                }
             }
-            if let Some(ref tag) = filters.tag
-                && !rdm_kernel::tags::matches_all_tags(
-                    doc.frontmatter.tags.as_deref(),
-                    std::slice::from_ref(tag),
-                )
-            {
-                return false;
+            let listed: Vec<Value> = session.read(
+                "phase.list",
+                json!({ "project": list_project, "roadmap": list_roadmap }),
+            )?;
+            let mut phases = Vec::new();
+            for summary in listed {
+                if status.as_ref().is_some_and(|s| summary["status"] != *s)
+                    || tag.as_ref().is_some_and(|t| !carries_tag(&summary, t))
+                {
+                    continue;
+                }
+                phases.push(
+                    session
+                        .call(
+                            "phase.get",
+                            json!({
+                                "project": list_project,
+                                "roadmap": list_roadmap,
+                                "stem": summary["stem"],
+                            }),
+                        )?
+                        .output,
+                );
             }
-            true
+            Ok(phases)
         })
-        .collect();
-
-    let self_href = format!("/projects/{project}/roadmaps/{roadmap}/phases");
-    let mut embedded = Vec::new();
-    for (stem, doc) in &filtered {
-        let phase_resource = HalResource::new(
-            PhaseDetail {
-                phase: doc.frontmatter.clone(),
-                stem: stem.clone(),
-                body: doc.body.clone(),
-                revision: None,
-            },
-            format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}"),
-        )
-        .with_link(
-            "roadmap",
-            HalLink::new(format!("/projects/{project}/roadmaps/{roadmap}")),
-        );
-        embedded.push(serde_json::to_value(&phase_resource).unwrap());
-    }
+        .await?;
 
     match format {
         ResponseFormat::HalJson => {
+            let self_href = format!("/projects/{project}/roadmaps/{roadmap}/phases");
+            let embedded = phases
+                .into_iter()
+                .map(|phase| {
+                    let stem = text(&phase, "stem");
+                    let resource = HalResource::new(
+                        phase,
+                        format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}"),
+                    )
+                    .with_link(
+                        "roadmap",
+                        HalLink::new(format!("/projects/{project}/roadmaps/{roadmap}")),
+                    );
+                    serde_json::to_value(&resource).unwrap()
+                })
+                .collect();
             let resource = HalResource::new(PhasesCollection {}, self_href)
                 .with_link(
                     "roadmap",
@@ -142,7 +151,7 @@ pub struct PhaseDetailFilters {
 }
 
 /// `GET /projects/:project/roadmaps/:roadmap/phases/:phase` — phase detail
-/// with sibling links.
+/// with sibling links, through `phase.show`.
 pub async fn get_phase(
     format: ResponseFormat,
     headers: axum::http::HeaderMap,
@@ -150,30 +159,30 @@ pub async fn get_phase(
     Path((project, roadmap, phase_id)): Path<(String, String, String)>,
     Query(filters): Query<PhaseDetailFilters>,
 ) -> Result<Response, Response> {
-    let store = state.store();
-    let stem = rdm_ext_roadmaps::io::resolve_phase_stem(&store, &project, &roadmap, &phase_id)
-        .map_err(|e| roadmap_error_response(e, format))?;
-    let doc = match filters.at.as_deref() {
-        Some(sha) => rdm_ext_roadmaps::io::load_phase_at(&store, &project, &roadmap, &stem, sha)
-            .map_err(|e| roadmap_error_response(e, format))?,
-        None => rdm_ext_roadmaps::io::load_phase(&store, &project, &roadmap, &stem)
-            .map_err(|e| roadmap_error_response(e, format))?,
+    let mut input = json!({ "project": project, "roadmap": roadmap, "stem": phase_id });
+    if let Some(at) = &filters.at {
+        input["at"] = json!(at);
+    }
+    let (phase, vocabulary) = state
+        .run(format, RequestCall::new(&project, None), move |session| {
+            let phase = session.call("phase.show", input)?.output;
+            Ok((phase, status_vocabulary(session.spec("phase.update"))))
+        })
+        .await?;
+    let stem = text(&phase, "stem");
+    let body = text(&phase, "body");
+    let commit = phase["commit"].as_str().map(str::to_string);
+    let sibling = |key: &str| {
+        phase[key]
+            .as_str()
+            .map(|sibling| format!("/projects/{project}/roadmaps/{roadmap}/phases/{sibling}"))
     };
+    let prev_href = sibling("prev_phase");
+    let next_href = sibling("next_phase");
 
-    // Load all phases to compute sibling links.
-    let all_phases = rdm_ext_roadmaps::io::list_phases(&store, &project, &roadmap)
-        .map_err(|e| roadmap_error_response(e, format))?;
-
-    let idx = all_phases.iter().position(|(s, _)| *s == stem);
-    let prev_href = idx.filter(|&i| i > 0).map(|i| {
-        let prev_stem = &all_phases[i - 1].0;
-        format!("/projects/{project}/roadmaps/{roadmap}/phases/{prev_stem}")
-    });
-    let next_href = idx.filter(|&i| i + 1 < all_phases.len()).map(|i| {
-        let next_stem = &all_phases[i + 1].0;
-        format!("/projects/{project}/roadmaps/{roadmap}/phases/{next_stem}")
-    });
-
+    // The body's links, backlinks, reviews and draft panel still read the
+    // store here.
+    let store = state.store();
     match format {
         ResponseFormat::HalJson => {
             let target = ItemRef::Phase {
@@ -184,8 +193,8 @@ pub async fn get_phase(
                 state.kinds(),
                 &store,
                 &project,
-                doc.frontmatter.commit.as_deref(),
-                &doc.body,
+                commit.as_deref(),
+                &body,
             )
             .map_err(|e| link_error_response(e, format))?;
             let (outgoing_hal, outgoing_json) =
@@ -196,24 +205,16 @@ pub async fn get_phase(
                     .map_err(|e| link_error_response(e, format))?;
 
             let self_href = format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}");
-            let mut resource = HalResource::new(
-                PhaseDetail {
-                    phase: doc.frontmatter,
-                    stem: stem.clone(),
-                    body: doc.body,
-                    revision: filters.at.clone(),
-                },
-                self_href,
-            )
-            .with_link(
-                "roadmap",
-                HalLink::new(format!("/projects/{project}/roadmaps/{roadmap}")),
-            )
-            .with_links("rdm:link", outgoing_hal)
-            .with_links("rdm:backlink", backlink_hal)
-            .with_links("rdm:annotations", annotations_hal)
-            .with_embedded("links", outgoing_json)
-            .with_embedded("backlinks", backlink_json);
+            let mut resource = HalResource::new(phase, self_href)
+                .with_link(
+                    "roadmap",
+                    HalLink::new(format!("/projects/{project}/roadmaps/{roadmap}")),
+                )
+                .with_links("rdm:link", outgoing_hal)
+                .with_links("rdm:backlink", backlink_hal)
+                .with_links("rdm:annotations", annotations_hal)
+                .with_embedded("links", outgoing_json)
+                .with_embedded("backlinks", backlink_json);
 
             if let Some(ref prev) = prev_href {
                 resource = resource.with_link("prev", HalLink::new(prev.clone()));
@@ -229,8 +230,8 @@ pub async fn get_phase(
                 state.kinds(),
                 &store,
                 &project,
-                doc.frontmatter.commit.as_deref(),
-                &doc.body,
+                commit.as_deref(),
+                &body,
             )
             .map_err(|e| link_error_response(e, format))?;
             let referenced_by = crate::link_render::referenced_by(
@@ -277,20 +278,28 @@ pub async fn get_phase(
             // Exclusive render modes: selection annotations while the
             // viewer's draft is open, inline review highlights otherwise.
             let annotated = draft_panel.as_ref().is_some_and(|p| p.draft.is_some());
-            let body_html = page_reviews.render_body(&doc.body, annotated, &body_links);
+            let body_html = page_reviews.render_body(&body, annotated, &body_links);
+            let status = text(&phase, "status");
             let page = PhaseDetailPage {
                 project,
                 roadmap,
                 stem,
-                phase_number: doc.frontmatter.phase,
-                title: doc.frontmatter.title,
-                status: doc.frontmatter.status.to_string(),
-                status_class: phase_status_class(&doc.frontmatter.status).to_string(),
-                status_options: phase_status_options(&doc.frontmatter.status),
-                completed: doc.frontmatter.completed.map(|d| d.to_string()),
+                phase_number: phase["phase"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .unwrap_or_default(),
+                title: text(&phase, "title"),
+                status_class: phase_status_class(&status),
+                status_options: status_options(&vocabulary, &status),
+                status,
+                completed: phase["completed"].as_str().map(str::to_string),
                 body_html,
-                body_md: doc.body,
-                tags: doc.frontmatter.tags,
+                body_md: body,
+                tags: phase["tags"].as_array().map(|tags| {
+                    tags.iter()
+                        .filter_map(|tag| tag.as_str().map(str::to_string))
+                        .collect()
+                }),
                 prev_href,
                 next_href,
                 revision: filters.at,
@@ -320,51 +329,46 @@ pub struct CreatePhaseRequest {
     tags: Option<Vec<String>>,
 }
 
-/// `POST /projects/:project/roadmaps/:roadmap/phases` — create a new phase.
+/// `POST /projects/:project/roadmaps/:roadmap/phases` — create a new
+/// phase, through `phase.create`.
 pub async fn create_phase(
     format: ResponseFormat,
+    headers: axum::http::HeaderMap,
     State(state): State<AppState>,
     Path((project, roadmap)): Path<(String, String)>,
     payload: Result<axum::Json<CreatePhaseRequest>, JsonRejection>,
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
-    let mut store = state.store();
-    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_roadmaps::ops::phase::create_phase(
-            state.kinds(),
-            s,
-            rdm_ext_roadmaps::ops::phase::CreatePhase {
-                project: &project,
-                roadmap: &roadmap,
-                slug: &req.slug,
-                title: &req.title,
-                number: req.number,
-                body: req.body.as_deref(),
-                tags: req.tags.clone(),
-                ..Default::default()
-            },
+    let mut input = json!({
+        "project": project,
+        "roadmap": roadmap,
+        "slug": req.slug,
+        "title": req.title,
+    });
+    if let Some(number) = req.number {
+        input["number"] = json!(number);
+    }
+    if let Some(body) = req.body {
+        input["body"] = json!(body);
+    }
+    if let Some(tags) = req.tags {
+        input["tags"] = json!(tags);
+    }
+    let phase = state
+        .run(
+            format,
+            RequestCall::new(&project, request_actor(&headers)),
+            move |session| Ok(session.call("phase.create", input)?.output),
         )
-    })
-    .map_err(|e| roadmap_error_response(e, format))?;
-    // One shared post-mutate helper for all 22 handler mutation
-    // sites — the policy lives in `AppState`, and no handler ever
-    // touches a commit primitive itself.
-    state.post_mutate();
+        .await?;
 
-    let stem = rdm_ext_roadmaps::ops::phase::phase_stem(&req.slug);
-    let location = format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}");
+    let location = format!(
+        "/projects/{project}/roadmaps/{roadmap}/phases/{}",
+        text(&phase, "stem")
+    );
     match format {
         ResponseFormat::HalJson => {
-            let resource = HalResource::new(
-                PhaseDetail {
-                    phase: doc.frontmatter,
-                    stem: stem.clone(),
-                    body: doc.body,
-                    revision: None,
-                },
-                &location,
-            )
-            .with_link(
+            let resource = HalResource::new(phase, &location).with_link(
                 "roadmap",
                 HalLink::new(format!("/projects/{project}/roadmaps/{roadmap}")),
             );
@@ -382,99 +386,60 @@ pub struct UpdatePhaseRequest {
     clear_body: Option<bool>,
     tags: Option<Vec<String>>,
     clear_tags: Option<bool>,
+    /// Why the `reviewed` gate is overridden: the call's `gate.override`
+    /// entry.
+    override_gate: Option<String>,
 }
 
-/// `PATCH /projects/:project/roadmaps/:roadmap/phases/:phase` — update a phase.
+/// `PATCH /projects/:project/roadmaps/:roadmap/phases/:phase` — update a
+/// phase, through `phase.update`.
 pub async fn update_phase(
     format: ResponseFormat,
+    headers: axum::http::HeaderMap,
     State(state): State<AppState>,
     Path((project, roadmap, phase_id)): Path<(String, String, String)>,
     payload: Result<axum::Json<UpdatePhaseRequest>, JsonRejection>,
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
-    let status: Option<PhaseStatus> = req
-        .status
-        .map(
-            #[allow(clippy::result_large_err)]
-            |s| {
-                s.parse::<PhaseStatus>()
-                    .map_err(|e| validation_error(e.to_string()))
-            },
-        )
-        .transpose()?;
+    let mut input = json!({ "project": project, "roadmap": roadmap, "stem": phase_id });
+    if let Some(status) = req.status {
+        input["status"] = json!(status);
+    }
+    if let Some(body) = req.body {
+        input["body"] = json!(body);
+    }
+    if req.clear_body == Some(true) {
+        input["clear_body"] = json!(true);
+    }
+    match (req.tags, req.clear_tags == Some(true)) {
+        (Some(tags), false) => input["tags"] = json!(tags),
+        (None, true) => input["tags"] = json!([]),
+        (Some(_), true) => {
+            return Err(crate::error::extension_error_response(
+                ExtensionError::new(
+                    "server.conflicting-update",
+                    "cannot set both 'tags' and 'clear_tags'",
+                    ErrorClass::InvalidInput,
+                ),
+                format,
+            ));
+        }
+        (None, false) => {}
+    }
+    let request = gated_call(&project, &headers, req.override_gate);
+    let phase = state
+        .run(format, request, move |session| {
+            Ok(session.call("phase.update", input)?.output["phase"].take())
+        })
+        .await?;
 
-    let tags = TagsUpdate::from_args(req.tags, req.clear_tags.unwrap_or(false))
-        .map_err(|e| error_response(e, format))?;
-    let body = BodyUpdate::from_args(req.body, req.clear_body.unwrap_or(false))
-        .map_err(|e| error_response(e, format))?;
-
-    let mut store = state.store();
-    let stem = rdm_ext_roadmaps::io::resolve_phase_stem(&store, &project, &roadmap, &phase_id)
-        .map_err(|e| roadmap_error_response(e, format))?;
-    // The server accepts a caller-supplied status, so it can reach `reviewed`
-    // and must go through the gated entry. No worktree probe: an HTTP request
-    // carries no project checkout, so the gate's cleanliness precondition is a
-    // documented skip here — (a) and (b) still apply.
-    let gate = if crate::state::reviewed_gate_enabled(&state.plan_root, &project)
-        .map_err(|e| error_response(e, format))?
-    {
-        rdm_ext_gates::ReviewedGate::enforcing(None)
-    } else {
-        rdm_ext_gates::ReviewedGate::disabled()
-    };
-    let item = ItemRef::Phase {
-        roadmap: roadmap.clone(),
-        stem: stem.clone(),
-    };
-    // The gate reads plans and reviews through `plan.list` and
-    // `review.records`.
-    let gate_override = rdm_ext_gates::decide(
-        &mut crate::host::hosted(&mut store, &mut state.host()),
-        &project,
-        &item,
-        status == Some(PhaseStatus::Reviewed),
-        &gate,
-    )
-    .map_err(|e| match e {
-        rdm_ext_gates::Error::Core(e) => error_response(e, format),
-        e => extension_error_response(e.into_extension_error(), format),
-    })?;
-    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_roadmaps::ops::phase::update_phase_with_gate_override(
-            s,
-            &project,
-            &roadmap,
-            &stem,
-            status,
-            tags,
-            body,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
-            gate_override,
-        )
-    })
-    .map_err(|e| roadmap_error_response(e, format))?;
-    // One shared post-mutate helper for all 22 handler mutation
-    // sites — the policy lives in `AppState`, and no handler ever
-    // touches a commit primitive itself.
-    state.post_mutate();
-
-    let self_href = format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}");
+    let self_href = format!(
+        "/projects/{project}/roadmaps/{roadmap}/phases/{}",
+        text(&phase, "stem")
+    );
     match format {
         ResponseFormat::HalJson => {
-            let resource = HalResource::new(
-                PhaseDetail {
-                    phase: doc.frontmatter,
-                    stem: stem.clone(),
-                    body: doc.body,
-                    revision: None,
-                },
-                &self_href,
-            )
-            .with_link(
+            let resource = HalResource::new(phase, &self_href).with_link(
                 "roadmap",
                 HalLink::new(format!("/projects/{project}/roadmaps/{roadmap}")),
             );
@@ -1028,7 +993,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_phase_invalid_status_returns_422() {
+    async fn update_phase_invalid_status_returns_400() {
         let (_dir, state) = setup();
         let app = build_router(state);
         let response = app
@@ -1038,11 +1003,11 @@ mod tests {
             ))
             .await
             .unwrap();
-        assert_eq!(response.status(), 422);
+        assert_eq!(response.status(), 400);
         let body = to_bytes(response.into_body(), 65536).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let detail = json["detail"].as_str().unwrap();
-        assert!(detail.contains("invalid phase status"));
+        assert!(detail.contains("expected one of"), "{detail}");
         assert!(detail.contains("bogus"));
         assert!(detail.contains("needs-review"));
         assert!(detail.contains("reviewed"));
@@ -1168,7 +1133,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_phases_invalid_status_returns_422() {
+    async fn list_phases_invalid_status_returns_400() {
         let (_dir, state) = setup();
         let app = build_router(state);
         let response = app
@@ -1180,11 +1145,11 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), 422);
+        assert_eq!(response.status(), 400);
         let body = to_bytes(response.into_body(), 65536).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let detail = json["detail"].as_str().unwrap();
-        assert!(detail.contains("invalid phase status"));
+        assert!(detail.contains("expected one of"), "{detail}");
         assert!(detail.contains("bogus"));
         assert!(detail.contains("needs-review"));
         assert!(detail.contains("reviewed"));
@@ -1402,7 +1367,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_phase_conflicting_tag_fields_returns_422() {
+    async fn update_phase_conflicting_tag_fields_returns_400() {
         let (_dir, state) = setup_with_phase_tags();
         let app = build_router(state);
         let response = app
@@ -1412,7 +1377,7 @@ mod tests {
             ))
             .await
             .unwrap();
-        assert_eq!(response.status(), 422);
+        assert_eq!(response.status(), 400);
     }
 
     // -- reviews section --

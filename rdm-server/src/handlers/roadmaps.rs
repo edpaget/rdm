@@ -1,32 +1,22 @@
-use std::time::SystemTime;
-
 use askama::Template;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
+use rdm_host::{ErrorClass, ExtensionError};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::hal::{HalLink, HalResource};
-use rdm_core::document::Document;
-use rdm_core::model::Priority;
-use rdm_core::ops::{BodyUpdate, PriorityUpdate, TagsUpdate};
-use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
-use rdm_ext_roadmaps::ops::roadmap::RoadmapSort;
-
-use axum::extract::Query;
-
-use crate::problem::ProblemDetail;
 
 use crate::content_type::ResponseFormat;
-use crate::error::{
-    error_response, json_rejection_response, link_error_response, problem_detail_into_response,
-    roadmap_error_response, validation_error,
-};
+use crate::error::{json_rejection_response, link_error_response};
 use crate::extract::{hal_created_response, hal_response, see_other_response};
+use crate::handlers::phases::carries_tag;
+use crate::handlers::tasks::open_counts;
+use crate::host::{RequestCall, request_actor};
 use crate::state::AppState;
 use crate::templates::{
-    PhaseRow, RoadmapDetailPage, RoadmapSummaryView, RoadmapsPage, computed_roadmap_status,
-    phase_status_class, priority_class,
+    PhaseRow, RoadmapDetailPage, RoadmapSummaryView, RoadmapsPage, phase_status_class,
 };
 use rdm_core::item_ref::ItemRef;
 
@@ -43,220 +33,115 @@ pub struct RoadmapFilters {
     pub tag: Option<String>,
 }
 
-/// Format a `SystemTime` as a `YYYY-MM-DD` date string.
-fn format_system_time(t: SystemTime) -> String {
-    let dt: chrono::DateTime<chrono::Utc> = t.into();
-    dt.format("%Y-%m-%d").to_string()
-}
-
-/// Compute the most recent modification date across the roadmap and phase files.
-fn last_changed_date(
-    store: &impl rdm_kernel::store::Store,
-    project: &str,
-    roadmap: &str,
-    phases: &[(String, Document<Phase>)],
-) -> Option<String> {
-    rdm_ext_roadmaps::ops::roadmap::last_modified(store, project, roadmap, phases)
-        .map(format_system_time)
-}
-
-/// Summary data for a roadmap in a collection.
-#[derive(Serialize)]
-struct RoadmapSummary {
-    slug: String,
-    title: String,
-    total_phases: usize,
-    done_phases: usize,
-    status: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    last_changed: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    priority: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tags: Option<Vec<String>>,
-}
-
 /// Empty data for the roadmaps collection wrapper.
 #[derive(Serialize)]
 struct RoadmapsCollection {}
 
-/// Detail data for a single roadmap.
-#[derive(Serialize)]
-struct RoadmapDetail {
-    slug: String,
-    title: String,
-    status: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    last_changed: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    dependencies: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    priority: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tags: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    revision: Option<String>,
+/// The string at `key` of `value`, or empty.
+fn text(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_string()
 }
 
-/// `GET /projects/:project/roadmaps` — list roadmaps with progress summaries.
+/// The string at `key` of `value`, when it is one.
+fn optional_text(value: &Value, key: &str) -> Option<String> {
+    value[key].as_str().map(str::to_string)
+}
+
+/// The string list at `key` of `value`, when it has one.
+fn strings(value: &Value, key: &str) -> Option<Vec<String>> {
+    value[key].as_array().map(|items| {
+        items
+            .iter()
+            .filter_map(|item| item.as_str().map(str::to_string))
+            .collect()
+    })
+}
+
+/// The count at `key` of `value`, or zero.
+fn count(value: &Value, key: &str) -> usize {
+    value[key]
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .unwrap_or(0)
+}
+
+/// `GET /projects/:project/roadmaps` — list roadmaps with progress
+/// summaries, through `roadmap.list`; the HTML page adds `review.counts`.
 pub async fn list_roadmaps(
     format: ResponseFormat,
     State(state): State<AppState>,
     Path(project): Path<String>,
     Query(filters): Query<RoadmapFilters>,
 ) -> Result<Response, Response> {
-    let store = state.store();
-
-    let priority_filter = match &filters.priority {
-        Some(p) => Some(p.parse::<Priority>().map_err(|_| {
-            problem_detail_into_response(ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some(format!(
-                    "invalid priority filter: '{p}' (expected low, medium, high, or critical)"
-                )),
-                instance: None,
-            })
-        })?),
-        None => None,
-    };
-    let sort = match &filters.sort {
-        Some(s) => Some(s.parse::<RoadmapSort>().map_err(|_| {
-            problem_detail_into_response(ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some(format!(
-                    "invalid sort: '{s}' (expected alphabetical or priority)"
-                )),
-                instance: None,
-            })
-        })?),
-        None => None,
-    };
-
-    let roadmaps =
-        rdm_ext_roadmaps::ops::roadmap::list_roadmaps(&store, &project, sort, priority_filter)
-            .map_err(|e| roadmap_error_response(e, format))?;
-
-    struct Summary {
-        slug: String,
-        title: String,
-        total_phases: usize,
-        done_phases: usize,
-        status: String,
-        status_class: String,
-        last_changed: Option<String>,
-        priority: Option<String>,
-        priority_class: Option<String>,
-        tags: Option<Vec<String>>,
+    let mut input = json!({ "project": project });
+    if let Some(sort) = &filters.sort {
+        input["sort"] = json!(sort);
     }
-
-    let mut summaries = Vec::new();
-    for roadmap_doc in &roadmaps {
-        let slug = &roadmap_doc.frontmatter.roadmap;
-        if let Some(ref tag) = filters.tag
-            && !rdm_kernel::tags::matches_all_tags(
-                roadmap_doc.frontmatter.tags.as_deref(),
-                std::slice::from_ref(tag),
-            )
-        {
-            continue;
-        }
-
-        let phases = rdm_ext_roadmaps::io::list_phases(&store, &project, slug)
-            .map_err(|e| roadmap_error_response(e, format))?;
-        let done_count = phases
-            .iter()
-            .filter(|(_, doc)| doc.frontmatter.status.is_terminal())
-            .count();
-
-        let phase_statuses: Vec<PhaseStatus> = phases
-            .iter()
-            .map(|(_, doc)| doc.frontmatter.status)
-            .collect();
-        let (status_text, status_cls) = computed_roadmap_status(&phase_statuses);
-
-        let last_changed = last_changed_date(&store, &project, slug, &phases);
-        let priority = roadmap_doc.frontmatter.priority.map(|p| p.to_string());
-        let pri_class = roadmap_doc
-            .frontmatter
-            .priority
-            .map(|p| priority_class(&p).to_string());
-
-        summaries.push(Summary {
-            slug: slug.clone(),
-            title: roadmap_doc.frontmatter.title.clone(),
-            total_phases: phases.len(),
-            done_phases: done_count,
-            status: status_text.to_string(),
-            status_class: status_cls.to_string(),
-            last_changed,
-            priority,
-            priority_class: pri_class,
-            tags: roadmap_doc.frontmatter.tags.clone(),
-        });
+    if let Some(priority) = &filters.priority {
+        input["priority"] = json!(priority);
     }
+    if let Some(tag) = &filters.tag {
+        input["tag"] = json!([tag]);
+    }
+    let html = format == ResponseFormat::Html;
+    let counts_project = project.clone();
+    let (mut roadmaps, counts) = state
+        .run(format, RequestCall::new(&project, None), move |session| {
+            let roadmaps: Vec<Value> = session.read("roadmap.list", input)?;
+            let counts = if html {
+                session.optional("review.counts", json!({ "project": counts_project }))?
+            } else {
+                None
+            };
+            Ok((roadmaps, counts))
+        })
+        .await?;
 
     let show_completed = filters.show_completed.unwrap_or(false);
     if !show_completed {
-        summaries.retain(|s| s.status != "done");
+        roadmaps.retain(|roadmap| roadmap["status"] != "done");
     }
 
     match format {
         ResponseFormat::HalJson => {
-            let mut embedded = Vec::new();
-            for s in &summaries {
-                let summary = HalResource::new(
-                    RoadmapSummary {
-                        slug: s.slug.clone(),
-                        title: s.title.clone(),
-                        total_phases: s.total_phases,
-                        done_phases: s.done_phases,
-                        status: s.status.clone(),
-                        last_changed: s.last_changed.clone(),
-                        priority: s.priority.clone(),
-                        tags: s.tags.clone(),
-                    },
-                    format!("/projects/{project}/roadmaps/{}", s.slug),
-                )
-                .with_link("project", HalLink::new(format!("/projects/{project}")));
-                embedded.push(serde_json::to_value(&summary).unwrap());
-            }
-
+            let embedded = roadmaps
+                .into_iter()
+                .map(|roadmap| {
+                    let slug = text(&roadmap, "slug");
+                    let resource =
+                        HalResource::new(roadmap, format!("/projects/{project}/roadmaps/{slug}"))
+                            .with_link("project", HalLink::new(format!("/projects/{project}")));
+                    serde_json::to_value(&resource).unwrap()
+                })
+                .collect();
             let self_href = format!("/projects/{project}/roadmaps");
             let resource = HalResource::new(RoadmapsCollection {}, self_href)
                 .with_link("project", HalLink::new(format!("/projects/{project}")))
                 .with_embedded("roadmaps", embedded);
-
             Ok(hal_response(resource))
         }
         ResponseFormat::Html => {
             // Phase-targeted reviews roll up into their parent roadmap so
             // the roadmap row reports a single combined count.
-            let review_counts = rdm_ext_reviews::ops::count_open_reviews(&store, &project)
-                .map_err(|e| crate::error::review_error_response(e, format))?;
-            let views: Vec<RoadmapSummaryView> = summaries
-                .into_iter()
-                .map(|s| {
-                    let counts = review_counts
-                        .roadmaps
-                        .get(&s.slug)
-                        .copied()
-                        .unwrap_or_default();
+            let views: Vec<RoadmapSummaryView> = roadmaps
+                .iter()
+                .map(|roadmap| {
+                    let slug = text(roadmap, "slug");
+                    let (open_reviews, open_comments) =
+                        open_counts(counts.as_ref(), "roadmaps", &slug);
+                    let status = text(roadmap, "status");
+                    let priority = optional_text(roadmap, "priority");
                     RoadmapSummaryView {
-                        slug: s.slug,
-                        title: s.title,
-                        total_phases: s.total_phases,
-                        done_phases: s.done_phases,
-                        status: s.status,
-                        status_class: s.status_class,
-                        last_changed: s.last_changed,
-                        priority: s.priority,
-                        priority_class: s.priority_class,
-                        open_reviews: counts.open_reviews,
-                        open_comments: counts.open_comments,
+                        title: text(roadmap, "title"),
+                        total_phases: count(roadmap, "total_phases"),
+                        done_phases: count(roadmap, "done_phases"),
+                        status_class: status.clone(),
+                        status,
+                        priority_class: priority.clone(),
+                        priority,
+                        open_reviews,
+                        open_comments,
+                        slug,
                     }
                 })
                 .collect();
@@ -291,7 +176,9 @@ pub struct RoadmapDetailFilters {
     pub draft_error: Option<String>,
 }
 
-/// `GET /projects/:project/roadmaps/:roadmap` — roadmap detail with embedded phases.
+/// `GET /projects/:project/roadmaps/:roadmap` — roadmap detail with
+/// embedded phases, through `roadmap.show`; the HTML page reads each
+/// shown phase's body with `phase.get`.
 pub async fn get_roadmap(
     format: ResponseFormat,
     headers: axum::http::HeaderMap,
@@ -299,43 +186,48 @@ pub async fn get_roadmap(
     Path((project, roadmap)): Path<(String, String)>,
     Query(filters): Query<RoadmapDetailFilters>,
 ) -> Result<Response, Response> {
-    let store = state.store();
-    let roadmap_doc = match filters.at.as_deref() {
-        Some(sha) => rdm_ext_roadmaps::io::load_roadmap_at(&store, &project, &roadmap, sha)
-            .map_err(|e| roadmap_error_response(e, format))?,
-        None => rdm_ext_roadmaps::io::load_roadmap(&store, &project, &roadmap)
-            .map_err(|e| roadmap_error_response(e, format))?,
-    };
-
-    let mut phases = rdm_ext_roadmaps::io::list_phases(&store, &project, &roadmap)
-        .map_err(|e| roadmap_error_response(e, format))?;
-
-    // The draft panel's `doc` dropdowns list the *unfiltered* phases —
-    // capture them before the `?tag=` filter narrows the table below.
-    let panel_phases = if format == ResponseFormat::Html && filters.at.is_none() {
-        Some(phases.clone())
-    } else {
-        None
-    };
-
-    if let Some(ref tag) = filters.tag {
-        phases.retain(|(_, doc)| {
-            rdm_kernel::tags::matches_all_tags(
-                doc.frontmatter.tags.as_deref(),
-                std::slice::from_ref(tag),
-            )
-        });
+    let mut input = json!({ "project": project, "slug": roadmap });
+    if let Some(at) = &filters.at {
+        input["at"] = json!(at);
     }
-
-    let phase_statuses: Vec<PhaseStatus> = phases
-        .iter()
-        .map(|(_, doc)| doc.frontmatter.status)
-        .collect();
-    let (status_text, status_cls) = computed_roadmap_status(&phase_statuses);
-    let last_changed = last_changed_date(&store, &project, &roadmap, &phases);
+    let read_bodies = format == ResponseFormat::Html && filters.at.is_none();
+    let tag = filters.tag.clone();
+    let read_project = project.clone();
+    let read_roadmap = roadmap.clone();
+    let (mut detail, phases) = state
+        .run(format, RequestCall::new(&project, None), move |session| {
+            let detail = session.call("roadmap.show", input)?.output;
+            let mut phases = Vec::new();
+            for summary in detail["phases"].as_array().cloned().unwrap_or_default() {
+                if tag.as_ref().is_some_and(|tag| !carries_tag(&summary, tag)) {
+                    continue;
+                }
+                let phase = if read_bodies {
+                    session
+                        .call(
+                            "phase.get",
+                            json!({
+                                "project": read_project,
+                                "roadmap": read_roadmap,
+                                "stem": summary["stem"],
+                            }),
+                        )?
+                        .output
+                } else {
+                    summary
+                };
+                phases.push(phase);
+            }
+            Ok((detail, phases))
+        })
+        .await?;
+    let body = text(&detail, "body");
+    let status = text(&detail, "status");
 
     match format {
         ResponseFormat::HalJson => {
+            // The body's links and backlinks still read the store here.
+            let store = state.store();
             let target = ItemRef::Roadmap {
                 roadmap: roadmap.clone(),
             };
@@ -347,7 +239,7 @@ pub async fn get_roadmap(
                 &store,
                 &project,
                 None,
-                &roadmap_doc.body,
+                &body,
             )
             .map_err(|e| link_error_response(e, format))?;
             let (outgoing_hal, outgoing_json) =
@@ -357,49 +249,49 @@ pub async fn get_roadmap(
                 crate::link_render::backlink_views(state.kinds(), &store, &project, &target)
                     .map_err(|e| link_error_response(e, format))?;
 
-            let mut phase_embedded = Vec::new();
-            for (stem, phase_doc) in &phases {
-                let phase_resource = HalResource::new(
-                    &phase_doc.frontmatter,
-                    format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}"),
-                );
-                phase_embedded.push(serde_json::to_value(&phase_resource).unwrap());
+            let phase_embedded = phases
+                .into_iter()
+                .map(|phase| {
+                    let stem = text(&phase, "stem");
+                    serde_json::to_value(HalResource::new(
+                        phase,
+                        format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}"),
+                    ))
+                    .unwrap()
+                })
+                .collect();
+            // The phases are embedded, each with its own link.
+            if let Some(fields) = detail.as_object_mut() {
+                fields.remove("phases");
             }
-
             let self_href = format!("/projects/{project}/roadmaps/{roadmap}");
-            let resource = HalResource::new(
-                RoadmapDetail {
-                    slug: roadmap_doc.frontmatter.roadmap,
-                    title: roadmap_doc.frontmatter.title,
-                    status: status_text.to_string(),
-                    last_changed: last_changed.clone(),
-                    dependencies: roadmap_doc.frontmatter.dependencies,
-                    priority: roadmap_doc.frontmatter.priority.map(|p| p.to_string()),
-                    tags: roadmap_doc.frontmatter.tags,
-                    revision: filters.at.clone(),
-                },
-                self_href,
-            )
-            .with_link("project", HalLink::new(format!("/projects/{project}")))
-            .with_links("rdm:link", outgoing_hal)
-            .with_links("rdm:backlink", backlink_hal)
-            .with_links("rdm:annotations", annotations_hal)
-            .with_embedded("phases", phase_embedded)
-            .with_embedded("links", outgoing_json)
-            .with_embedded("backlinks", backlink_json);
+            let resource = HalResource::new(detail, self_href)
+                .with_link("project", HalLink::new(format!("/projects/{project}")))
+                .with_links("rdm:link", outgoing_hal)
+                .with_links("rdm:backlink", backlink_hal)
+                .with_links("rdm:annotations", annotations_hal)
+                .with_embedded("phases", phase_embedded)
+                .with_embedded("links", outgoing_json)
+                .with_embedded("backlinks", backlink_json);
 
             Ok(hal_response(resource))
         }
         ResponseFormat::Html => {
-            let priority = roadmap_doc.frontmatter.priority.map(|p| p.to_string());
-            let pri_class = roadmap_doc
-                .frontmatter
-                .priority
-                .map(|p| priority_class(&p).to_string());
-            let detail_path = format!(
-                "/projects/{project}/roadmaps/{}",
-                roadmap_doc.frontmatter.roadmap
-            );
+            // The body's links, backlinks, reviews and draft panel still
+            // read the store here, the reviews' phases included.
+            let store = state.store();
+            let all_phases = rdm_ext_roadmaps::io::list_phases(&store, &project, &roadmap)
+                .map_err(|e| {
+                    crate::error::extension_error_response(e.into_extension_error(), format)
+                })?;
+            let shown: Vec<String> = phases.iter().map(|phase| text(phase, "stem")).collect();
+            let shown_phases: Vec<_> = all_phases
+                .iter()
+                .filter(|(stem, _)| shown.contains(stem))
+                .cloned()
+                .collect();
+            let priority = optional_text(&detail, "priority");
+            let detail_path = format!("/projects/{project}/roadmaps/{roadmap}");
             let quick_filters =
                 state.quick_filter_views_for_path(&detail_path, filters.tag.as_deref());
             let body_links = crate::link_render::resolve_body_links(
@@ -407,7 +299,7 @@ pub async fn get_roadmap(
                 &store,
                 &project,
                 None,
-                &roadmap_doc.body,
+                &body,
             )
             .map_err(|e| link_error_response(e, format))?;
             let referenced_by = crate::link_render::referenced_by(
@@ -422,43 +314,45 @@ pub async fn get_roadmap(
             // Inline highlights index the *current* body; a pinned `?at=`
             // view disables them (quote previews still render). Doc-scoped
             // comments never highlight here — they link through to their
-            // phase instead. Note: `phases` may be tag-filtered; a comment
-            // scoped to a filtered-out phase degrades to a stem-only link
-            // label.
+            // phase instead. Note: the phases may be tag-filtered; a
+            // comment scoped to a filtered-out phase degrades to a
+            // stem-only link label.
             let page_reviews = crate::review_views::page_reviews(
                 state.kinds(),
                 &store,
                 &project,
                 &crate::review_views::PageDoc::Roadmap {
                     roadmap: &roadmap,
-                    phases: &phases,
+                    phases: &shown_phases,
                 },
                 filters.at.is_none(),
             )
             .map_err(|e| crate::error::serve_error_response(e, format))?;
-            let draft_panel = match panel_phases {
-                Some(ref all_phases) => Some(
+            // The draft panel's `doc` dropdowns list the *unfiltered*
+            // phases.
+            let draft_panel = if filters.at.is_none() {
+                Some(
                     crate::review_views::draft_panel(
                         &store,
                         &project,
                         &rdm_core::model::ReviewTarget::Item(ItemRef::Roadmap {
                             roadmap: roadmap.clone(),
                         }),
-                        all_phases,
+                        &all_phases,
                         crate::handlers::review_forms::read_author_cookie(&headers).as_deref(),
                     )
                     .map_err(|e| crate::error::review_error_response(e, format))?,
-                ),
-                None => None,
+                )
+            } else {
+                None
             };
             // Exclusive render modes: selection annotations while the
             // viewer's draft is open, inline review highlights otherwise.
             let annotated = draft_panel.as_ref().is_some_and(|p| p.draft.is_some());
-            let body_html = page_reviews.render_body(&roadmap_doc.body, annotated, &body_links);
-            // Each phase body renders into its collapsed disclosure. This
-            // is one markdown render per phase per request (bodies were
-            // already loaded for the table); collapsed-by-default keeps
-            // the browser cost off the initial view. Phase-6 inline
+            let body_html = page_reviews.render_body(&body, annotated, &body_links);
+            // Each phase body renders into its collapsed disclosure, one
+            // markdown render per phase per request; collapsed-by-default
+            // keeps the browser cost off the initial view. Inline
             // highlights deliberately do NOT extend into these bodies —
             // doc-scoped comments keep linking through to the phase page —
             // so annotations are the only instrumentation here. Each phase
@@ -466,50 +360,53 @@ pub async fn get_roadmap(
             // commit — a shared context would mis-resolve rev-less code
             // links inside phase bodies.
             let mut phase_rows: Vec<PhaseRow> = Vec::with_capacity(phases.len());
-            for (stem, doc) in &phases {
-                let status_cls = phase_status_class(&doc.frontmatter.status).to_string();
-                let body_html = if filters.at.is_none() && !doc.body.is_empty() {
+            for phase in &phases {
+                let phase_body = text(phase, "body");
+                let body_html = if filters.at.is_none() && !phase_body.is_empty() {
                     let phase_links = crate::link_render::resolve_body_links(
                         state.kinds(),
                         &store,
                         &project,
-                        doc.frontmatter.commit.as_deref(),
-                        &doc.body,
+                        phase["commit"].as_str(),
+                        &phase_body,
                     )
                     .map_err(|e| link_error_response(e, format))?;
                     Some(if annotated {
                         crate::markdown::render_markdown_annotated_with_links(
-                            &doc.body,
+                            &phase_body,
                             &phase_links,
                         )
                     } else {
-                        crate::markdown::render_markdown_with_links(&doc.body, &phase_links)
+                        crate::markdown::render_markdown_with_links(&phase_body, &phase_links)
                     })
                 } else {
                     None
                 };
+                let phase_status = text(phase, "status");
+                let number = phase["phase"].as_u64().or_else(|| phase["number"].as_u64());
                 phase_rows.push(PhaseRow {
-                    phase: doc.frontmatter.phase,
-                    stem: stem.clone(),
-                    title: doc.frontmatter.title.clone(),
-                    status: doc.frontmatter.status.to_string(),
-                    status_class: status_cls,
+                    phase: number
+                        .and_then(|n| u32::try_from(n).ok())
+                        .unwrap_or_default(),
+                    stem: text(phase, "stem"),
+                    title: text(phase, "title"),
+                    status_class: phase_status_class(&phase_status),
+                    status: phase_status,
                     body_html,
                 });
             }
             let page = RoadmapDetailPage {
                 project,
-                slug: roadmap_doc.frontmatter.roadmap,
-                title: roadmap_doc.frontmatter.title,
-                status: status_text.to_string(),
-                status_class: status_cls.to_string(),
-                last_changed,
+                slug: text(&detail, "slug"),
+                title: text(&detail, "title"),
+                status_class: status.clone(),
+                status,
+                priority_class: priority.clone(),
                 priority,
-                priority_class: pri_class,
-                dependencies: roadmap_doc.frontmatter.dependencies,
-                tags: roadmap_doc.frontmatter.tags,
+                dependencies: strings(&detail, "dependencies"),
+                tags: strings(&detail, "tags"),
                 body_html,
-                body_md: roadmap_doc.body,
+                body_md: body,
                 phases: phase_rows,
                 quick_filters,
                 active_tag: filters.tag,
@@ -540,62 +437,39 @@ pub struct CreateRoadmapRequest {
     tags: Option<Vec<String>>,
 }
 
-/// Parse a priority string into a `Priority`, returning a 422 on invalid values.
-#[allow(clippy::result_large_err)]
-fn parse_priority(s: &str) -> Result<Priority, Response> {
-    s.parse::<Priority>().map_err(|_| {
-        validation_error(format!(
-            "invalid priority: '{s}' (expected low, medium, high, or critical)"
-        ))
-    })
-}
-
-/// `POST /projects/:project/roadmaps` — create a new roadmap.
+/// `POST /projects/:project/roadmaps` — create a new roadmap, through
+/// `roadmap.create`.
 pub async fn create_roadmap(
     format: ResponseFormat,
+    headers: axum::http::HeaderMap,
     State(state): State<AppState>,
     Path(project): Path<String>,
     payload: Result<axum::Json<CreateRoadmapRequest>, JsonRejection>,
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
-    let priority = req.priority.as_deref().map(parse_priority).transpose()?;
-    let mut store = state.store();
-    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_roadmaps::ops::roadmap::create_roadmap(
-            s,
-            rdm_ext_roadmaps::ops::roadmap::CreateRoadmap {
-                project: &project,
-                slug: &req.slug,
-                title: &req.title,
-                body: req.body.as_deref(),
-                priority,
-                tags: req.tags.clone(),
-            },
+    let mut input = json!({ "project": project, "slug": req.slug, "title": req.title });
+    if let Some(body) = req.body {
+        input["body"] = json!(body);
+    }
+    if let Some(priority) = req.priority {
+        input["priority"] = json!(priority);
+    }
+    if let Some(tags) = req.tags {
+        input["tags"] = json!(tags);
+    }
+    let roadmap = state
+        .run(
+            format,
+            RequestCall::new(&project, request_actor(&headers)),
+            move |session| Ok(session.call("roadmap.create", input)?.output),
         )
-    })
-    .map_err(|e| roadmap_error_response(e, format))?;
-    // One shared post-mutate helper for all 22 handler mutation
-    // sites — the policy lives in `AppState`, and no handler ever
-    // touches a commit primitive itself.
-    state.post_mutate();
+        .await?;
 
-    let location = format!("/projects/{project}/roadmaps/{}", doc.frontmatter.roadmap);
+    let location = format!("/projects/{project}/roadmaps/{}", text(&roadmap, "slug"));
     match format {
         ResponseFormat::HalJson => {
-            let resource = HalResource::new(
-                RoadmapDetail {
-                    slug: doc.frontmatter.roadmap.clone(),
-                    title: doc.frontmatter.title.clone(),
-                    status: "not-started".to_string(),
-                    last_changed: None,
-                    dependencies: doc.frontmatter.dependencies,
-                    priority: doc.frontmatter.priority.map(|p| p.to_string()),
-                    tags: doc.frontmatter.tags,
-                    revision: None,
-                },
-                &location,
-            )
-            .with_link("project", HalLink::new(format!("/projects/{project}")));
+            let resource = HalResource::new(roadmap, &location)
+                .with_link("project", HalLink::new(format!("/projects/{project}")));
             Ok(hal_created_response(resource, &location))
         }
         ResponseFormat::Html => Ok(see_other_response(&location)),
@@ -613,67 +487,57 @@ pub struct UpdateRoadmapRequest {
     clear_tags: Option<bool>,
 }
 
-/// `PATCH /projects/:project/roadmaps/:roadmap` — update a roadmap.
+/// `PATCH /projects/:project/roadmaps/:roadmap` — update a roadmap,
+/// through `roadmap.update`.
 pub async fn update_roadmap(
     format: ResponseFormat,
+    headers: axum::http::HeaderMap,
     State(state): State<AppState>,
     Path((project, roadmap)): Path<(String, String)>,
     payload: Result<axum::Json<UpdateRoadmapRequest>, JsonRejection>,
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
-
-    let body = BodyUpdate::from_args(req.body, req.clear_body.unwrap_or(false))
-        .map_err(|e| error_response(e, format))?;
-    let priority = PriorityUpdate::from_args(
-        req.priority.as_deref().map(parse_priority).transpose()?,
-        req.clear_priority.unwrap_or(false),
-    )
-    .map_err(|e| error_response(e, format))?;
-    let tags = TagsUpdate::from_args(req.tags, req.clear_tags.unwrap_or(false))
-        .map_err(|e| error_response(e, format))?;
-
-    let mut store = state.store();
-    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_roadmaps::ops::roadmap::update_roadmap(
-            s,
-            &project,
-            &roadmap,
-            body,
-            priority,
-            tags,
-            rdm_core::ops::TitleUpdate::Keep,
+    let mut input = json!({ "project": project, "slug": roadmap });
+    if let Some(priority) = req.priority {
+        input["priority"] = json!(priority);
+    }
+    if req.clear_priority == Some(true) {
+        input["clear_priority"] = json!(true);
+    }
+    if let Some(body) = req.body {
+        input["body"] = json!(body);
+    }
+    if req.clear_body == Some(true) {
+        input["clear_body"] = json!(true);
+    }
+    match (req.tags, req.clear_tags == Some(true)) {
+        (Some(tags), false) => input["tags"] = json!(tags),
+        (None, true) => input["tags"] = json!([]),
+        (Some(_), true) => {
+            return Err(crate::error::extension_error_response(
+                ExtensionError::new(
+                    "server.conflicting-update",
+                    "cannot set both 'tags' and 'clear_tags'",
+                    ErrorClass::InvalidInput,
+                ),
+                format,
+            ));
+        }
+        (None, false) => {}
+    }
+    let updated = state
+        .run(
+            format,
+            RequestCall::new(&project, request_actor(&headers)),
+            move |session| Ok(session.call("roadmap.update", input)?.output),
         )
-    })
-    .map_err(|e| roadmap_error_response(e, format))?;
-    // One shared post-mutate helper for all 22 handler mutation
-    // sites — the policy lives in `AppState`, and no handler ever
-    // touches a commit primitive itself.
-    state.post_mutate();
-
-    let phases = rdm_ext_roadmaps::io::list_phases(&store, &project, &roadmap)
-        .map_err(|e| roadmap_error_response(e, format))?;
-    let phase_statuses: Vec<PhaseStatus> =
-        phases.iter().map(|(_, d)| d.frontmatter.status).collect();
-    let (status_text, _) = computed_roadmap_status(&phase_statuses);
-    let last_changed = last_changed_date(&store, &project, &roadmap, &phases);
+        .await?;
 
     let self_href = format!("/projects/{project}/roadmaps/{roadmap}");
     match format {
         ResponseFormat::HalJson => {
-            let resource = HalResource::new(
-                RoadmapDetail {
-                    slug: doc.frontmatter.roadmap,
-                    title: doc.frontmatter.title,
-                    status: status_text.to_string(),
-                    last_changed,
-                    dependencies: doc.frontmatter.dependencies,
-                    priority: doc.frontmatter.priority.map(|p| p.to_string()),
-                    tags: doc.frontmatter.tags,
-                    revision: None,
-                },
-                &self_href,
-            )
-            .with_link("project", HalLink::new(format!("/projects/{project}")));
+            let resource = HalResource::new(updated, &self_href)
+                .with_link("project", HalLink::new(format!("/projects/{project}")));
             Ok(hal_response(resource))
         }
         ResponseFormat::Html => Ok(see_other_response(&self_href)),
@@ -688,8 +552,6 @@ mod tests {
     use rdm_extkit::test_support::seed::{SeedTask, seed_task};
     use tempfile::TempDir;
     use tower::ServiceExt;
-
-    use rdm_ext_roadmaps::model::PhaseStatus;
 
     use crate::router::build_router;
     use crate::state::AppState;
@@ -919,7 +781,7 @@ mod tests {
         assert_eq!(json["_links"]["project"]["href"], "/projects/demo");
         let phases = json["_embedded"]["phases"].as_array().unwrap();
         assert_eq!(phases.len(), 2);
-        assert_eq!(phases[0]["phase"], 1);
+        assert_eq!(phases[0]["number"], 1);
     }
 
     #[tokio::test]
@@ -1076,63 +938,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn computed_status_all_done() {
-        use crate::templates::computed_roadmap_status;
-        let statuses = vec![PhaseStatus::Done, PhaseStatus::Done];
-        assert_eq!(computed_roadmap_status(&statuses), ("done", "done"));
-    }
-
-    #[test]
-    fn computed_status_some_in_progress() {
-        use crate::templates::computed_roadmap_status;
-        let statuses = vec![PhaseStatus::Done, PhaseStatus::InProgress];
-        assert_eq!(
-            computed_roadmap_status(&statuses),
-            ("in-progress", "in-progress")
-        );
-    }
-
-    #[test]
-    fn computed_status_none_started() {
-        use crate::templates::computed_roadmap_status;
-        let statuses = vec![PhaseStatus::NotStarted, PhaseStatus::NotStarted];
-        assert_eq!(
-            computed_roadmap_status(&statuses),
-            ("not-started", "not-started")
-        );
-    }
-
-    #[test]
-    fn computed_status_empty_phases() {
-        use crate::templates::computed_roadmap_status;
-        assert_eq!(computed_roadmap_status(&[]), ("not-started", "not-started"));
-    }
-
-    #[test]
-    fn computed_status_done_and_wont_fix_is_done() {
-        use crate::templates::computed_roadmap_status;
-        let statuses = vec![PhaseStatus::Done, PhaseStatus::WontFix];
-        assert_eq!(computed_roadmap_status(&statuses), ("done", "done"));
-    }
-
-    #[test]
-    fn computed_status_in_progress_and_wont_fix_is_in_progress() {
-        use crate::templates::computed_roadmap_status;
-        let statuses = vec![PhaseStatus::InProgress, PhaseStatus::WontFix];
-        assert_eq!(
-            computed_roadmap_status(&statuses),
-            ("in-progress", "in-progress")
-        );
-    }
-
-    #[test]
-    fn computed_status_only_wont_fix_is_done() {
-        use crate::templates::computed_roadmap_status;
-        let statuses = vec![PhaseStatus::WontFix];
-        assert_eq!(computed_roadmap_status(&statuses), ("done", "done"));
-    }
-
     #[tokio::test]
     async fn list_roadmaps_hal_json_includes_status() {
         let (_dir, state) = setup();
@@ -1150,7 +955,6 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         let roadmaps = json["_embedded"]["roadmaps"].as_array().unwrap();
         assert_eq!(roadmaps[0]["status"], "in-progress");
-        assert!(roadmaps[0]["last_changed"].is_string());
     }
 
     #[tokio::test]
@@ -1169,11 +973,10 @@ mod tests {
         let body = to_bytes(response.into_body(), 65536).await.unwrap();
         let html = String::from_utf8(body.to_vec()).unwrap();
         assert!(html.contains("badge-in-progress"));
-        assert!(html.contains("Last Changed"));
     }
 
     #[tokio::test]
-    async fn get_roadmap_hal_json_includes_status_and_last_changed() {
+    async fn get_roadmap_hal_json_includes_status() {
         let (_dir, state) = setup();
         let app = build_router(state);
         let response = app
@@ -1188,7 +991,6 @@ mod tests {
         let body = to_bytes(response.into_body(), 65536).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["status"], "in-progress");
-        assert!(json["last_changed"].is_string());
     }
 
     /// Create a setup with a roadmap that has priority set.
@@ -1343,7 +1145,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_roadmap_html_includes_status_badge_and_last_changed() {
+    async fn get_roadmap_html_includes_status_badge() {
         let (_dir, state) = setup();
         let app = build_router(state);
         let response = app
@@ -1358,7 +1160,6 @@ mod tests {
         let body = to_bytes(response.into_body(), 65536).await.unwrap();
         let html = String::from_utf8(body.to_vec()).unwrap();
         assert!(html.contains("badge-in-progress"));
-        assert!(html.contains("<dt>Last changed</dt>"));
     }
 
     /// Setup with two roadmaps: `tagged` (tags: foo, bar) and `untagged-rm`.
@@ -1633,7 +1434,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_roadmap_conflicting_tag_fields_returns_422() {
+    async fn update_roadmap_conflicting_tag_fields_returns_400() {
         let (_dir, state) = setup_with_tags();
         let app = build_router(state);
         let response = app
@@ -1648,7 +1449,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), 422);
+        assert_eq!(response.status(), 400);
     }
 
     #[tokio::test]
