@@ -1303,6 +1303,39 @@ mod tests {
         assert_eq!(tasks[0]["title"], "Open Task");
     }
 
+    /// `status` alone decides what is listed: `show_completed` is only the
+    /// default for a request without one.
+    #[tokio::test]
+    async fn list_tasks_filters_by_a_completed_status() {
+        let (_dir, state) = setup_with_completed();
+        for (query, expected) in [
+            ("status=done", vec!["done-task"]),
+            ("status=all", vec!["done-task", "open-task", "wontfix-task"]),
+            ("status=done&show_completed=false", vec!["done-task"]),
+        ] {
+            let response = build_router(state.clone())
+                .oneshot(
+                    Request::get(format!("/projects/demo/tasks?{query}"))
+                        .header("accept", "application/hal+json")
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200, "{query}");
+            let body = to_bytes(response.into_body(), 65536).await.unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let mut slugs: Vec<&str> = json["_embedded"]["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|task| task["slug"].as_str().unwrap())
+                .collect();
+            slugs.sort_unstable();
+            assert_eq!(slugs, expected, "{query}");
+        }
+    }
+
     #[tokio::test]
     async fn list_tasks_shows_completed_when_requested_hal() {
         let (_dir, state) = setup_with_completed();

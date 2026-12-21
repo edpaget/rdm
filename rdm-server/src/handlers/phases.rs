@@ -1058,6 +1058,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_phases_filters_by_status_alone_and_with_a_tag() {
+        let (_dir, state) = setup_with_phase_tags();
+        let send =
+            |request: Request<axum::body::Body>| build_router(state.clone()).oneshot(request);
+        for stem in ["phase-1-tagged", "phase-2-untagged"] {
+            let response = send(
+                Request::patch(format!("/projects/demo/roadmaps/alpha/phases/{stem}"))
+                    .header("accept", "application/hal+json")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(r#"{"status":"in-progress"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), 200, "{stem}");
+        }
+        let response = send(
+            Request::post("/projects/demo/roadmaps/alpha/phases")
+                .header("accept", "application/hal+json")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"slug":"later","title":"Later","tags":["bug"]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), 201);
+
+        // `later` stays `not-started` and shares one tag with the first.
+        for (query, expected) in [
+            (
+                "status=in-progress",
+                vec!["phase-1-tagged", "phase-2-untagged"],
+            ),
+            ("status=not-started", vec!["later"]),
+            ("status=done", vec![]),
+            ("tag=bug", vec!["phase-1-tagged", "later"]),
+            ("status=in-progress&tag=bug", vec!["phase-1-tagged"]),
+            ("status=not-started&tag=bug", vec!["later"]),
+            ("status=not-started&tag=ui", vec![]),
+        ] {
+            let response = send(
+                Request::get(format!("/projects/demo/roadmaps/alpha/phases?{query}"))
+                    .header("accept", "application/hal+json")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), 200, "{query}");
+            let body = to_bytes(response.into_body(), 65536).await.unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let stems: Vec<&str> = json["_embedded"]["phases"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|phase| phase["stem"].as_str().unwrap())
+                .collect();
+            assert_eq!(stems, expected, "{query}");
+        }
+    }
+
+    #[tokio::test]
     async fn list_phases_no_filter_returns_all() {
         let (_dir, state) = setup_with_phase_tags();
         let app = build_router(state);

@@ -436,7 +436,18 @@ pub enum PageSections {
 
 /// Reads the sections of `page`'s detail response in `format`: the HAL
 /// link sections of its `body` ([`hal_sections`]), or the HTML page's
-/// ([`detail_sections`], `texts` beyond the body following it).
+/// ([`detail_sections`]). `commit` is the one a code link in `body`
+/// defaults to.
+///
+/// `body` is the only page text resolved, so the HTML sections'
+/// [`DetailSections::links`] has one entry; a page with more texts calls
+/// [`detail_sections`] itself.
+///
+/// Only the HTML sections use the last two arguments. `current` is whether
+/// `body` is the document as it is now rather than at a pinned `?at=`
+/// revision: only then are inline highlights collected and the draft panel
+/// read. `author` is the viewer, whose own open draft that panel shows;
+/// with none, it offers to start a review.
 ///
 /// # Errors
 ///
