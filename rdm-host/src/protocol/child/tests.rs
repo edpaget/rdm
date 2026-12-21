@@ -37,6 +37,8 @@ impl Extension for Probe {
                 op("probe.fail"),
             ],
             subscriptions: Vec::new(),
+            routes: Vec::new(),
+            assets: Vec::new(),
         })
     }
 

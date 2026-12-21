@@ -55,6 +55,8 @@ impl ScriptedExtension {
                 requires: BTreeMap::new(),
                 operations: Vec::new(),
                 subscriptions: Vec::new(),
+                routes: Vec::new(),
+                assets: Vec::new(),
             },
             kinds: Vec::new(),
             handlers: BTreeMap::new(),
@@ -68,6 +70,18 @@ impl ScriptedExtension {
     /// Declares the kind `spec`, after any declared before it.
     pub fn kind(mut self, spec: KindSpec) -> Self {
         self.kinds.push(spec);
+        self
+    }
+
+    /// Declares `route`, served by one of its operations.
+    pub fn route(mut self, route: rdm_host::RouteSpec) -> Self {
+        self.manifest.routes.push(route);
+        self
+    }
+
+    /// Declares `asset`.
+    pub fn asset(mut self, asset: rdm_host::AssetSpec) -> Self {
+        self.manifest.assets.push(asset);
         self
     }
 

@@ -13,7 +13,10 @@ use sha2::{Digest, Sha256};
 use crate::manifest::Manifest;
 
 /// The cache entry format this host reads and writes.
-const FORMAT: u32 = 1;
+///
+/// 2 is the first written by a host that reads a manifest's routes and
+/// assets: an entry of format 1 may have lost them.
+const FORMAT: u32 = 2;
 
 /// Manifests cached on disk, one file per executable:
 /// `<dir>/<sha256 of the canonical path>.json`.
@@ -201,6 +204,8 @@ mod tests {
             requires: BTreeMap::new(),
             operations: Vec::new(),
             subscriptions: Vec::new(),
+            routes: Vec::new(),
+            assets: Vec::new(),
         }
     }
 
@@ -292,8 +297,13 @@ mod tests {
         cached(&cache, &exe, "a");
         let file = cache.file(&fs::canonicalize(&exe).unwrap());
         let text = fs::read_to_string(&file).unwrap();
-        fs::write(&file, text.replace("\"format\": 1", "\"format\": 2")).unwrap();
-        assert_eq!(cache.lookup(&exe), None);
+        // An entry an older rdm wrote may lack what it did not know of.
+        for format in ["1", "3"] {
+            let other = text.replace("\"format\": 2", &format!("\"format\": {format}"));
+            assert_ne!(other, text);
+            fs::write(&file, other).unwrap();
+            assert_eq!(cache.lookup(&exe), None, "format {format}");
+        }
         fs::write(&file, "{ not json").unwrap();
         assert_eq!(cache.lookup(&exe), None);
     }

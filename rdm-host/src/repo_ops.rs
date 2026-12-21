@@ -1782,6 +1782,8 @@ impl Extension for RepoExtension {
             requires: BTreeMap::new(),
             operations: operations(),
             subscriptions: Vec::new(),
+            routes: Vec::new(),
+            assets: Vec::new(),
         })
     }
 

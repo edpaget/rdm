@@ -60,6 +60,8 @@ pub mod executable;
 pub mod extension;
 /// The [`Host`] trait.
 pub mod host_api;
+/// HTTP contributions: the routes and assets a manifest declares.
+pub mod http;
 /// The built-in `kernel` extension.
 pub mod kernel_ops;
 /// Manifests, operation specs and adapter hints.
@@ -102,6 +104,7 @@ pub use extension::{
     ErrorClass, Extension, ExtensionError, Fault, RenderRequest, ViewRequest, Warning,
 };
 pub use host_api::{EdgeQuery, Host};
+pub use http::{AssetSpec, PageOf, RouteMethod, RoutePattern, RouteSpec};
 pub use kernel_ops::KernelExtension;
 pub use manifest::{
     API_VERSION, AdapterAction, AdapterFlag, AdapterHints, BodyInput, CommandHint, FlagHint,

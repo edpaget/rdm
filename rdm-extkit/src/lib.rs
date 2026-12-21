@@ -187,6 +187,8 @@ impl Kit {
             requires: BTreeMap::new(),
             operations,
             subscriptions,
+            routes: Vec::new(),
+            assets: Vec::new(),
         })
     }
 }

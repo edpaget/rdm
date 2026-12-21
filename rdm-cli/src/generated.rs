@@ -1124,6 +1124,8 @@ mod tests {
                 requires: BTreeMap::new(),
                 operations: self.1.clone(),
                 subscriptions: Vec::new(),
+                routes: Vec::new(),
+                assets: Vec::new(),
             })
         }
 

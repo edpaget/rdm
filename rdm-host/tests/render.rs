@@ -115,6 +115,8 @@ impl Extension for Unrendering {
                 view: false,
             }],
             subscriptions: Vec::new(),
+            routes: Vec::new(),
+            assets: Vec::new(),
         })
     }
 

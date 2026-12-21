@@ -1092,6 +1092,8 @@ impl Extension for ScenarioExtension {
             .chain(echoes)
             .collect(),
             subscriptions: self.scenario.subscriptions.clone(),
+            routes: Vec::new(),
+            assets: Vec::new(),
         })
     }
 

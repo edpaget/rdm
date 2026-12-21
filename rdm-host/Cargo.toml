@@ -9,6 +9,7 @@ description = "rdm's extension host: the extension API, the operation registry a
 
 [dependencies]
 base64 = { workspace = true }
+percent-encoding = { workspace = true }
 rdm-kernel = { path = "../rdm-kernel" }
 serde = { workspace = true }
 serde_json = { workspace = true }

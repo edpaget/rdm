@@ -2513,6 +2513,7 @@ name = "rdm-host"
 version = "0.25.0"
 dependencies = [
  "base64 0.22.1",
+ "percent-encoding",
  "rdm-kernel",
  "rdm-store-fs",
  "semver",

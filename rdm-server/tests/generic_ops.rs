@@ -168,6 +168,8 @@ impl Extension for Gatekeeper {
                 kinds: vec!["task".to_string()],
                 detail: EventDetail::Full,
             }],
+            routes: Vec::new(),
+            assets: Vec::new(),
         })
     }
 

@@ -366,6 +366,8 @@ impl Extension for Viewing {
             requires: BTreeMap::new(),
             operations: vec![op("acme.card", true), op("acme.plain", false)],
             subscriptions: Vec::new(),
+            routes: Vec::new(),
+            assets: Vec::new(),
         })
     }
 

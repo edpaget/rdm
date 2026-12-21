@@ -472,6 +472,8 @@ impl Extension for Helper {
                 op("helper.write-then-fail", true),
             ],
             subscriptions: Vec::new(),
+            routes: Vec::new(),
+            assets: Vec::new(),
         })
     }
 

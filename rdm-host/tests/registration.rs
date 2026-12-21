@@ -319,6 +319,8 @@ fn every_interface_hint_must_name_what_it_hints() {
             view: false,
         }],
         subscriptions: Vec::new(),
+        routes: Vec::new(),
+        assets: Vec::new(),
     };
     let invalid = |property: &str| {
         Err(ManifestError::InvalidHint {
@@ -471,6 +473,8 @@ fn an_editor_bodys_no_edit_may_be_named_in_a_relation() {
             view: false,
         }],
         subscriptions: Vec::new(),
+        routes: Vec::new(),
+        assets: Vec::new(),
     };
     for body in [BodyInput::Editor, BodyInput::FlagOrEditor] {
         for hints in [

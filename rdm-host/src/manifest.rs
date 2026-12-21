@@ -12,11 +12,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::event::{EventName, Subscription};
+use crate::http::{AssetSpec, RouteSpec};
 use crate::schema::{Schema, SchemaError};
 
 /// The version of the host API this host implements, versioned separately
 /// from rdm releases. An extension's [`Manifest::api`] must match it.
-pub const API_VERSION: &str = "0.1.7";
+pub const API_VERSION: &str = "0.1.8";
 
 /// The host API version as a [`Version`].
 ///
@@ -50,6 +51,15 @@ pub struct Manifest {
     /// [`Extension::event`](crate::extension::Extension::event).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subscriptions: Vec<Subscription>,
+    /// The HTTP routes it serves, each with one of its operations, below
+    /// the mount its embedder gives it ([`http`](crate::http)). An extension
+    /// that declares any, or an asset, should require host API `^0.1.8`,
+    /// the first that knows them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<RouteSpec>,
+    /// The static files it serves, below the same mount.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assets: Vec<AssetSpec>,
 }
 
 /// One named, schema-described unit of behaviour.
@@ -698,6 +708,20 @@ pub enum ManifestError {
         /// The repeated event.
         event: EventName,
     },
+    /// A route cannot be declared as it is.
+    InvalidRoute {
+        /// The route, `<method> <path>`.
+        route: String,
+        /// Why.
+        why: String,
+    },
+    /// An asset cannot be declared as it is.
+    InvalidAsset {
+        /// Its path.
+        path: String,
+        /// Why.
+        why: String,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -739,6 +763,8 @@ impl fmt::Display for ManifestError {
                 "it subscribes to `{event}` more than once — merge the subscriptions' kinds \
                  into one"
             ),
+            ManifestError::InvalidRoute { route, why } => write!(f, "route `{route}`: {why}"),
+            ManifestError::InvalidAsset { path, why } => write!(f, "asset `{path}`: {why}"),
         }
     }
 }
@@ -798,8 +824,11 @@ impl Manifest {
     /// one of its adapter flags, or `no-edit` beside an editor body, and a
     /// numbered or value adapter flag's or the command's `fails_when` or
     /// `exits_with` is a top-level property of its output schema, and no
-    /// command sets both of those), and every subscription names a kind
-    /// and an event no other subscription names.
+    /// command sets both of those), every subscription names a kind
+    /// and an event no other subscription names, and every route and asset
+    /// is one it may declare: a well-formed path, a route's operation its
+    /// own, not local and, for `GET`, not mutating, an asset's content
+    /// given once, and no two for the same method and paths.
     ///
     /// Schemas are not compiled here; see [`OperationSpec::compile`].
     ///
@@ -920,7 +949,7 @@ impl Manifest {
                 });
             }
         }
-        Ok(())
+        crate::http::check(self)
     }
 }
 
