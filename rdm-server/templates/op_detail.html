@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block title %}{{ name }} - rdm{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/">Home</a></li>
+<li><a href="/ops">Operations</a></li>
+<li><span aria-current="page">{{ name }}</span></li>
+{% endblock %}
+
+{% block content %}
+<h1><code>{{ name }}</code></h1>
+<p>{{ summary }}</p>
+<dl>
+  <dt>Extension</dt><dd>{{ extension }}</dd>
+  <dt>Access</dt><dd>{{ access }}</dd>
+  <dt>Local</dt><dd>{% if local %}yes: run it at the server's shell{% else %}no{% endif %}</dd>
+</dl>
+<h2>Input</h2>
+<pre><code>{{ input }}</code></pre>
+<h2>Output</h2>
+<pre><code>{{ output }}</code></pre>
+<p><a href="/ops">All operations</a></p>
+{% endblock %}

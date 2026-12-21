@@ -119,6 +119,15 @@ pub(crate) enum Command {
         /// `RDM_SERVER_QUICK_FILTERS` env var.
         #[arg(long = "quick-filter")]
         quick_filter: Vec<String>,
+        /// Commit this server's changeset after every mutation, instead of
+        /// only staging it. Also `RDM_SERVER_AUTOCOMMIT=1` (or `true`).
+        #[arg(long)]
+        autocommit: bool,
+        /// The changeset every mutation this server makes is attributed to,
+        /// and the one `X-Rdm-Changeset` names. Defaults to `RDM_SESSION`,
+        /// else the changeset the plan repo resolves.
+        #[arg(long, value_name = "ID")]
+        changeset: Option<String>,
     },
     /// Show what rdm resolved for the current environment: plan repo root,
     /// project, default branch, default output format, and the running

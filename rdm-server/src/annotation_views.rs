@@ -116,6 +116,7 @@ pub struct AnnotationView {
 /// Propagates [`crate::link_render::resolve_body_links`] failures (a
 /// project that fails to load).
 pub fn annotation_page(
+    kinds: &'static rdm_kernel::kind::KindRegistry,
     store: &impl Store,
     project: &str,
     annotations: &[CodeAnnotation],
@@ -124,7 +125,7 @@ pub fn annotation_page(
         .iter()
         .map(|annotation| {
             Ok(AnnotationView {
-                permalink_html: permalink_html(store, project, &annotation.link)?,
+                permalink_html: permalink_html(kinds, store, project, &annotation.link)?,
                 annotator: crate::link_render::doc_ref_view(store, project, &annotation.document),
                 provenance: provenance(&annotation.document, &annotation.reference),
                 level: annotation.level.as_str(),
@@ -144,8 +145,19 @@ pub fn annotation_page(
 /// # Errors
 ///
 /// Propagates [`crate::link_render::resolve_body_links`] failures.
-pub fn permalink_html(store: &impl Store, project: &str, link: &Link) -> Result<String> {
-    let inline = inline_link_html(store, project, &escape_markdown(&short_display(link)), link)?;
+pub fn permalink_html(
+    kinds: &'static rdm_kernel::kind::KindRegistry,
+    store: &impl Store,
+    project: &str,
+    link: &Link,
+) -> Result<String> {
+    let inline = inline_link_html(
+        kinds,
+        store,
+        project,
+        &escape_markdown(&short_display(link)),
+        link,
+    )?;
     let mut title = String::new();
     for c in link.to_string().chars() {
         match c {
@@ -169,13 +181,14 @@ pub fn permalink_html(store: &impl Store, project: &str, link: &Link) -> Result<
 ///
 /// Propagates [`crate::link_render::resolve_body_links`] failures.
 pub fn inline_link_html(
+    kinds: &'static rdm_kernel::kind::KindRegistry,
     store: &impl Store,
     project: &str,
     text_markdown: &str,
     link: &Link,
 ) -> Result<String> {
     let markdown = format!("[{text_markdown}](<{link}>)");
-    let links = crate::link_render::resolve_body_links(store, project, None, &markdown)?;
+    let links = crate::link_render::resolve_body_links(kinds, store, project, None, &markdown)?;
     let html = crate::markdown::render_markdown_with_links(&markdown, &links);
     Ok(html
         .trim_end()
@@ -453,13 +466,13 @@ mod tests {
             .with_rev(HEAD, HEAD)
             .with_file(HEAD, "src/lib.rs", "fn one() {}\nfn two() {}\n");
         let target = rdm_ext_links::ops::parse_backlink_target(
-            crate::host::kinds(),
+            crate::test_kinds(),
             "rdm:src/src/lib.rs",
             |_| unreachable!("a source path is not a document"),
         )
         .unwrap();
         let annotations = crate::source_repo::code_annotations(
-            crate::host::kinds(),
+            crate::test_kinds(),
             &store,
             &source,
             "demo",
@@ -468,7 +481,7 @@ mod tests {
         .unwrap();
         assert_eq!(annotations.len(), 3, "{annotations:?}");
 
-        let views = annotation_page(&store, "demo", &annotations).unwrap();
+        let views = annotation_page(crate::test_kinds(), &store, "demo", &annotations).unwrap();
         let blob = format!("https://github.com/acme/demo/blob/{HEAD}/src/lib.rs");
         for (annotation, view) in annotations.iter().zip(&views) {
             let expected_href = match &annotation.link {

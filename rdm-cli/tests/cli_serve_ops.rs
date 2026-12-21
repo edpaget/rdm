@@ -1,0 +1,265 @@
+//! `rdm serve` serves every operation of the CLI's host over `/ops`: one
+//! of every compiled built-in, every `local` one refused naming a command,
+//! a trusted executable's — one process, shared, restarted after a kill,
+//! never holding up a built-in — and `--autocommit` / `--changeset`.
+//!
+//! Every test runs a real `rdm serve` with its own `HOME` and XDG config,
+//! cache and data directories ([`Fixture`]), and speaks raw HTTP/1.1 to it.
+
+#[path = "support/ext_fixture.rs"]
+mod ext_fixture;
+#[path = "support/serve.rs"]
+mod serve;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use rdm_devtools::ext_fixture::Scenario;
+use serde_json::{Value, json};
+
+use ext_fixture::{Fixture, log_of, path_str, starts};
+use serve::Served;
+
+/// One non-local read of each built-in extension, and its input, over the
+/// fixture's project `p`.
+fn reads() -> BTreeMap<&'static str, (&'static str, Value)> {
+    let task = json!({ "kind": "task", "slug": "t" });
+    BTreeMap::from([
+        ("kernel", ("doc.list", json!({ "project": "p" }))),
+        ("repo", ("session.id", json!({}))),
+        (
+            "gates",
+            ("gate.check", json!({ "project": "p", "item": task })),
+        ),
+        ("links", ("link.check", json!({ "project": "p" }))),
+        ("models", ("model.show", json!({}))),
+        ("plans", ("plan.list", json!({ "project": "p" }))),
+        ("projects", ("project.list", json!({}))),
+        ("reviews", ("review.list", json!({ "project": "p" }))),
+        ("roadmaps", ("roadmap.list", json!({ "project": "p" }))),
+        ("runs", ("run.list", json!({ "project": "p" }))),
+        ("search", ("tag.list", json!({ "project": "p" }))),
+        ("tasks", ("task.list", json!({ "project": "p" }))),
+        (
+            "worktrees",
+            ("worktree.status", json!({ "project": "p", "item": task })),
+        ),
+    ])
+}
+
+/// The operations `GET /ops` lists.
+fn operations(served: &Served) -> Vec<Value> {
+    let resp = served.get("/ops", "application/json");
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    resp.json()["operations"].as_array().unwrap().clone()
+}
+
+/// Whether `op`, as `GET /ops` lists it, is `local`.
+fn is_local(op: &Value) -> bool {
+    op["hints"]["local"] == Value::Bool(true)
+}
+
+#[test]
+fn every_builtin_extension_answers_over_ops() {
+    let fx = Fixture::new();
+    let served = Served::start(&fx, &[]);
+    let reads = reads();
+
+    let mut by_extension: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for op in operations(&served) {
+        by_extension
+            .entry(op["extension"].as_str().unwrap().to_string())
+            .or_default()
+            .push(op);
+    }
+    for (extension, ops) in &by_extension {
+        assert!(
+            reads.contains_key(extension.as_str()) || ops.iter().all(is_local),
+            "`{extension}` has a non-local operation but no read in the table"
+        );
+    }
+
+    for (extension, (op, input)) in &reads {
+        let resp = served.post(&format!("/ops/{op}"), input);
+        assert_eq!(resp.status, 200, "{extension} {op}: {}", resp.body);
+        assert!(
+            resp.json().get("output").is_some(),
+            "{extension} {op}: {}",
+            resp.body
+        );
+    }
+}
+
+#[test]
+fn every_local_operation_is_forbidden_naming_a_command() {
+    let fx = Fixture::new();
+    let served = Served::start(&fx, &[]);
+    let local: Vec<String> = operations(&served)
+        .iter()
+        .filter(|op| is_local(op))
+        .map(|op| op["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!local.is_empty(), "the built-ins declare local operations");
+    for name in &local {
+        let resp = served.post(&format!("/ops/{name}"), &json!({}));
+        assert_eq!(resp.status, 403, "{name}: {}", resp.body);
+        let detail = resp.json()["detail"].as_str().unwrap().to_string();
+        assert!(detail.contains("`rdm "), "{name}: {detail}");
+    }
+}
+
+/// Installs the fixture `fx` and trusts it in the global config.
+fn trusted_fixture(fx: &Fixture) -> PathBuf {
+    let exe = fx.install("rdm-ext-fx", Scenario::new("fx"));
+    fx.write_global(&format!(
+        "[extensions.trusted.fx]\npath = {:?}\n",
+        path_str(&exe)
+    ));
+    exe
+}
+
+/// The pid the fixture at `exe` last logged starting with.
+fn last_pid(exe: &Path) -> String {
+    std::fs::read_to_string(log_of(exe))
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("start "))
+        .next_back()
+        .expect("the fixture started")
+        .to_string()
+}
+
+/// How many `fx.wait` calls the fixture at `exe` has begun.
+fn waits_begun(exe: &Path) -> usize {
+    std::fs::read_to_string(log_of(exe))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| *line == "call wait")
+        .count()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_trusted_executable_is_served_shared_and_restarted() {
+    let fx = Fixture::new();
+    let exe = trusted_fixture(&fx);
+    let served = Served::start(&fx, &[]);
+
+    let resp = served.post("/ops/fx.echo", &json!({ "text": "hello" }));
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    assert_eq!(resp.json()["output"]["text"], "hello");
+    let running = starts(&exe);
+
+    std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..2)
+            .map(|_| scope.spawn(|| served.post("/ops/fx.wait", &json!({ "ms": 300 }))))
+            .collect();
+        for call in calls {
+            let resp = call.join().unwrap();
+            assert_eq!(resp.status, 200, "{}", resp.body);
+        }
+    });
+    assert_eq!(
+        starts(&exe),
+        running,
+        "both calls were served by one process"
+    );
+
+    let killed = std::process::Command::new("kill")
+        .args(["-9", &last_pid(&exe)])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+
+    // The first call after the kill may meet the dead child and report the
+    // crash; a later one starts a new child.
+    let answered = (0..3).any(|_| {
+        served
+            .post("/ops/fx.echo", &json!({ "text": "again" }))
+            .status
+            == 200
+    });
+    assert!(
+        answered,
+        "no call answered after the kill: {}",
+        served.stderr()
+    );
+    assert_eq!(starts(&exe), running + 1, "one new process");
+}
+
+#[test]
+fn a_builtin_request_does_not_wait_on_an_executable() {
+    let fx = Fixture::new();
+    let exe = trusted_fixture(&fx);
+    let served = Served::start(&fx, &[]);
+    let ms = 3000;
+
+    std::thread::scope(|scope| {
+        let sent = Instant::now();
+        let waiting = scope.spawn(|| served.post("/ops/fx.wait", &json!({ "ms": ms })));
+        while waits_begun(&exe) == 0 {
+            assert!(
+                sent.elapsed() < Duration::from_secs(30),
+                "the wait call never began: {}",
+                served.stderr()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let resp = served.post("/ops/task.list", &json!({ "project": "p" }));
+        assert_eq!(resp.status, 200, "{}", resp.body);
+        assert!(
+            !waiting.is_finished(),
+            "the built-in answered only after the executable's call"
+        );
+
+        let resp = waiting.join().unwrap();
+        assert_eq!(resp.status, 200, "{}", resp.body);
+        assert!(
+            sent.elapsed() >= Duration::from_millis(ms),
+            "the wait call returned early"
+        );
+    });
+}
+
+#[test]
+fn serve_autocommit_commits_into_the_named_changeset() {
+    let fx = Fixture::new();
+    let served = Served::start(&fx, &["--autocommit", "--changeset", "cs-x"]);
+
+    let resp = served.post(
+        "/ops/task.create",
+        &json!({ "project": "p", "slug": "auto", "title": "Auto" }),
+    );
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    assert_eq!(resp.header("x-rdm-changeset"), Some("cs-x"));
+    assert_eq!(resp.header("x-rdm-staged"), None);
+    drop(served);
+
+    let status = fx.run_json(&["status", "--format", "json"]);
+    assert!(
+        !status.to_string().contains("tasks/auto.md"),
+        "nothing is pending for the task: {status}"
+    );
+    let log = std::process::Command::new("git")
+        .args(["log", "--name-only", "--format=%H"])
+        .current_dir(fx.root.path())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .output()
+        .unwrap();
+    assert!(log.status.success());
+    let paths: BTreeSet<String> = String::from_utf8(log.stdout)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert!(
+        paths.contains("projects/p/tasks/auto.md"),
+        "a commit holds the task: {paths:?}"
+    );
+}

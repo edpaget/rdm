@@ -2,14 +2,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rdm_core::config::QuickFilter;
+use rdm_host::ExtensionHost;
+use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::session::SessionId;
 use rdm_kernel::store::VersionedStore;
 use rdm_store_fs::FsStore;
 
+use crate::host::ServerHost;
 use crate::templates::{QuickFilterView, quick_filter_views};
 
 /// Constructs a fresh [`VersionedStore`] instance rooted at the given path,
-/// attributing its writes to the given changeset.
+/// attributing its writes to the given changeset and reading documents
+/// through the given kinds (the server host's, [`AppState::kinds`]).
 ///
 /// Called once per request/lookup by [`AppState::store`]; defaults to
 /// [`default_store_factory`], which prefers a real git-backed
@@ -24,8 +28,15 @@ use crate::templates::{QuickFilterView, quick_filter_views};
 /// id its writes are *journaled to* the same id. Passing it down rather than
 /// exporting `RDM_SESSION` is deliberate: mutating process-global
 /// environment state is `unsafe` on a running server and racy besides.
-pub type StoreFactory =
-    Arc<dyn Fn(&Path, Option<&SessionId>) -> Box<dyn VersionedStore + Send + Sync> + Send + Sync>;
+pub type StoreFactory = Arc<
+    dyn Fn(
+            &Path,
+            Option<&SessionId>,
+            &'static KindRegistry,
+        ) -> Box<dyn VersionedStore + Send + Sync>
+        + Send
+        + Sync,
+>;
 
 /// Whether this plan repo enforces the core `reviewed` transition gate for
 /// `project`.
@@ -102,12 +113,18 @@ pub struct AppState {
     pub changeset: Option<String>,
     /// Whether the server is bound to loopback only.
     ///
-    /// While it is set, `POST /ops/{name}` refuses (403) a request whose
-    /// `Host` header is not `localhost`, `127.0.0.1` or `[::1]`, on any
-    /// port, which defeats DNS rebinding. Defaults to `true`; `rdm serve`
+    /// While it is set, the request-forgery layer refuses (403) a request
+    /// with an unsafe method whose `Host` header is not `localhost`,
+    /// `127.0.0.1` or `[::1]`, on any port, which defeats DNS rebinding. Defaults to `true`; `rdm serve`
     /// clears it when `--bind` names a non-loopback address, the operator
     /// opting into network exposure.
     pub loopback_only: bool,
+    /// The host every request is served by, and the kinds it registers.
+    ///
+    /// Given by the embedder — `rdm serve` hands over the CLI's host, every
+    /// compiled built-in then the trusted executables. Defaults to
+    /// [`ServerHost::kernel_only`].
+    pub host: ServerHost,
 }
 
 /// What the server does with a mutation's writes once they are on disk.
@@ -142,10 +159,11 @@ pub enum MutationPolicy {
     Autocommit,
 }
 
-/// The operator's startup decision, resolved from argv and the environment.
+/// The operator's startup decision, resolved from `rdm serve`'s flags and
+/// the environment.
 ///
-/// Split out of `main` so the precedence rules are testable without
-/// spawning a process: `main` is then a two-line extractor
+/// Split out of the command so the precedence rules are testable without
+/// spawning a process: the command is then a two-line extractor
 /// (`ServerOptions::resolve` → `AppState`), and every edge case below is
 /// covered by unit tests rather than by hoping.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -158,34 +176,40 @@ pub struct ServerOptions {
 }
 
 impl ServerOptions {
-    /// Resolves the startup options from a full argv and an env lookup.
+    /// Resolves the startup options from the `--autocommit` and
+    /// `--changeset` flags and an env lookup.
     ///
     /// Precedence, highest first:
     ///
-    /// - autocommit: `--autocommit` anywhere in argv, else
-    ///   `RDM_SERVER_AUTOCOMMIT` set to `1` or `true`. Any other value (or
-    ///   an unset variable) keeps the [`MutationPolicy::StagingOnly`]
-    ///   default — this is an opt-in, so an unparseable value never
-    ///   silently opts in.
+    /// - autocommit: the `--autocommit` flag, else `RDM_SERVER_AUTOCOMMIT`
+    ///   set to `1` or `true`. Any other value (or an unset variable) keeps
+    ///   the [`MutationPolicy::StagingOnly`] default — this is an opt-in,
+    ///   so an unparseable value never silently opts in.
     /// - changeset: `--changeset <id>`, else `RDM_SESSION`.
     ///
-    /// A trailing `--changeset` with no following argument, and a blank id
-    /// from either source, both resolve to `None` — fall back to the rung
-    /// chain rather than name a changeset `""`, which no `rdm commit
+    /// A blank id from either source resolves to `None` — fall back to the
+    /// rung chain rather than name a changeset `""`, which no `rdm commit
     /// --changeset` could ever address.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_server::state::{MutationPolicy, ServerOptions};
+    ///
+    /// let options = ServerOptions::resolve(false, None, |key| {
+    ///     (key == "RDM_SESSION").then(|| "cs-1".to_string())
+    /// });
+    /// assert_eq!(options.mutation_policy, MutationPolicy::StagingOnly);
+    /// assert_eq!(options.changeset.as_deref(), Some("cs-1"));
+    /// ```
     #[must_use]
-    pub fn resolve<S, F>(args: &[S], env: F) -> Self
+    pub fn resolve<F>(autocommit: bool, changeset: Option<String>, env: F) -> Self
     where
-        S: AsRef<str>,
         F: Fn(&str) -> Option<String>,
     {
-        let autocommit = args.iter().any(|a| a.as_ref() == "--autocommit")
-            || matches!(env("RDM_SERVER_AUTOCOMMIT").as_deref(), Some("1" | "true"));
-        let changeset = args
-            .iter()
-            .position(|a| a.as_ref() == "--changeset")
-            .and_then(|i| args.get(i + 1))
-            .map(|s| s.as_ref().to_string())
+        let autocommit =
+            autocommit || matches!(env("RDM_SERVER_AUTOCOMMIT").as_deref(), Some("1" | "true"));
+        let changeset = changeset
             .or_else(|| env("RDM_SESSION"))
             .filter(|s| !s.trim().is_empty());
         Self {
@@ -213,12 +237,11 @@ impl ServerOptions {
 fn default_store_factory(
     root: &Path,
     changeset: Option<&SessionId>,
+    kinds: &'static KindRegistry,
 ) -> Box<dyn VersionedStore + Send + Sync> {
     #[cfg(feature = "git")]
     {
-        if let Ok(store) =
-            rdm_store_git::GitStore::new(root).map(|s| s.with_kinds(crate::host::kinds()))
-        {
+        if let Ok(store) = rdm_store_git::GitStore::new(root).map(|s| s.with_kinds(kinds)) {
             return match changeset {
                 Some(id) => Box::new(store.with_session_id(id.clone())),
                 None => Box::new(store),
@@ -226,7 +249,7 @@ fn default_store_factory(
         }
     }
     let _ = changeset;
-    Box::new(FsStore::new(root).with_kinds(crate::host::kinds()))
+    Box::new(FsStore::new(root).with_kinds(kinds))
 }
 
 impl std::fmt::Debug for AppState {
@@ -247,6 +270,7 @@ impl Default for AppState {
             mutation_policy: MutationPolicy::default(),
             changeset: None,
             loopback_only: true,
+            host: ServerHost::kernel_only(),
         }
     }
 }
@@ -261,7 +285,26 @@ impl AppState {
     /// (e.g. forcing a specific backend) rather than as the only way to
     /// get real history.
     pub fn store(&self) -> Box<dyn VersionedStore + Send + Sync> {
-        (self.store_factory)(&self.plan_root, self.session_id().as_ref())
+        (self.store_factory)(&self.plan_root, self.session_id().as_ref(), self.kinds())
+    }
+
+    /// A fresh host for one request: [`ServerHost::host`].
+    #[must_use]
+    pub fn host(&self) -> ExtensionHost<'static> {
+        self.host.host()
+    }
+
+    /// The kinds of document the server reads: [`ServerHost::kinds`].
+    #[must_use]
+    pub fn kinds(&self) -> &'static KindRegistry {
+        self.host.kinds()
+    }
+
+    /// Serves every request with `host`.
+    #[must_use]
+    pub fn with_host(mut self, host: ServerHost) -> Self {
+        self.host = host;
+        self
     }
 
     /// This server's advertised changeset id, parsed.
@@ -300,7 +343,7 @@ impl AppState {
     #[cfg(feature = "git")]
     fn resolve_changeset(&self) -> Option<String> {
         let store = rdm_store_git::GitStore::new(&self.plan_root)
-            .map(|s| s.with_kinds(crate::host::kinds()))
+            .map(|s| s.with_kinds(self.kinds()))
             .ok()?;
         store.session().map(|s| s.id.to_string())
     }
@@ -422,9 +465,7 @@ impl AppState {
     /// Commits this session's changeset and reports what happened.
     #[cfg(feature = "git")]
     fn autocommit_notices(&self) -> Vec<String> {
-        match rdm_store_git::GitStore::new(&self.plan_root)
-            .map(|s| s.with_kinds(crate::host::kinds()))
-        {
+        match rdm_store_git::GitStore::new(&self.plan_root).map(|s| s.with_kinds(self.kinds())) {
             Ok(store) => {
                 // Commit the changeset this server resolved at startup and
                 // advertises on every response — not whatever the ambient
@@ -512,19 +553,22 @@ impl AppState {
 mod tests {
     use super::*;
 
-    /// Resolves options from a literal argv and a fixed environment map.
-    fn resolve(args: &[&str], env: &[(&str, &str)]) -> ServerOptions {
+    /// Resolves options from the `--autocommit` flag, a `--changeset`
+    /// value and a fixed environment map.
+    fn resolve(autocommit: bool, changeset: Option<&str>, env: &[(&str, &str)]) -> ServerOptions {
         let env: Vec<(String, String)> = env
             .iter()
             .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
             .collect();
-        ServerOptions::resolve(args, |key| {
+        ServerOptions::resolve(autocommit, changeset.map(str::to_string), |key| {
             env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
         })
     }
 
     fn state_with(policy: MutationPolicy, changeset: Option<&str>) -> AppState {
         AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             mutation_policy: policy,
             changeset: changeset.map(str::to_string),
             ..Default::default()
@@ -533,7 +577,7 @@ mod tests {
 
     #[test]
     fn default_policy_is_staging_only() {
-        let opts = resolve(&["rdm-server"], &[]);
+        let opts = resolve(false, None, &[]);
         assert_eq!(opts.mutation_policy, MutationPolicy::StagingOnly);
         assert_eq!(opts.changeset, None);
     }
@@ -541,7 +585,7 @@ mod tests {
     #[test]
     fn autocommit_flag_opts_in() {
         assert_eq!(
-            resolve(&["rdm-server", "--autocommit"], &[]).mutation_policy,
+            resolve(true, None, &[]).mutation_policy,
             MutationPolicy::Autocommit
         );
     }
@@ -550,7 +594,7 @@ mod tests {
     fn autocommit_env_opts_in_only_for_1_or_true() {
         for value in ["1", "true"] {
             assert_eq!(
-                resolve(&["rdm-server"], &[("RDM_SERVER_AUTOCOMMIT", value)]).mutation_policy,
+                resolve(false, None, &[("RDM_SERVER_AUTOCOMMIT", value)]).mutation_policy,
                 MutationPolicy::Autocommit,
                 "{value} should opt in"
             );
@@ -558,7 +602,7 @@ mod tests {
         // An unparseable value must never silently opt in to committing.
         for value in ["0", "false", "yes", "", "TRUE"] {
             assert_eq!(
-                resolve(&["rdm-server"], &[("RDM_SERVER_AUTOCOMMIT", value)]).mutation_policy,
+                resolve(false, None, &[("RDM_SERVER_AUTOCOMMIT", value)]).mutation_policy,
                 MutationPolicy::StagingOnly,
                 "{value} must not opt in"
             );
@@ -567,41 +611,32 @@ mod tests {
 
     #[test]
     fn changeset_flag_beats_env() {
-        let opts = resolve(
-            &["rdm-server", "--changeset", "from-flag"],
-            &[("RDM_SESSION", "from-env")],
-        );
+        let opts = resolve(false, Some("from-flag"), &[("RDM_SESSION", "from-env")]);
         assert_eq!(opts.changeset.as_deref(), Some("from-flag"));
     }
 
     #[test]
     fn changeset_falls_back_to_rdm_session() {
-        let opts = resolve(&["rdm-server"], &[("RDM_SESSION", "from-env")]);
+        let opts = resolve(false, None, &[("RDM_SESSION", "from-env")]);
         assert_eq!(opts.changeset.as_deref(), Some("from-env"));
     }
 
     #[test]
-    fn trailing_changeset_flag_with_no_value_resolves_to_none() {
-        // Must not panic, and must not name a changeset "" — fall back to the
-        // rung chain instead.
-        let opts = resolve(&["rdm-server", "--changeset"], &[]);
-        assert_eq!(opts.changeset, None);
+    fn the_autocommit_flag_wins_over_an_env_that_does_not_opt_in() {
+        assert_eq!(
+            resolve(true, None, &[("RDM_SERVER_AUTOCOMMIT", "0")]).mutation_policy,
+            MutationPolicy::Autocommit
+        );
     }
 
     #[test]
     fn blank_changeset_from_either_source_resolves_to_none() {
+        assert_eq!(resolve(false, None, &[("RDM_SESSION", "")]).changeset, None);
         assert_eq!(
-            resolve(&["rdm-server"], &[("RDM_SESSION", "")]).changeset,
+            resolve(false, None, &[("RDM_SESSION", "   ")]).changeset,
             None
         );
-        assert_eq!(
-            resolve(&["rdm-server"], &[("RDM_SESSION", "   ")]).changeset,
-            None
-        );
-        assert_eq!(
-            resolve(&["rdm-server", "--changeset", "  "], &[]).changeset,
-            None
-        );
+        assert_eq!(resolve(false, Some("  "), &[]).changeset, None);
     }
 
     #[test]

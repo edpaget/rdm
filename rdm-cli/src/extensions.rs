@@ -19,6 +19,8 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use rdm_core::config::GlobalConfig;
+#[cfg(feature = "server")]
+use rdm_host::SharedExecutable;
 use rdm_host::{
     ExecutableExtension, ExtensionHost, ExtensionHostBuilder, ManifestCache, RefusalReason, Unmet,
     UnmetRequirement,
@@ -116,6 +118,33 @@ pub(crate) fn host(global: &GlobalConfig) -> ExtensionHost<'static> {
 /// trusted executable.
 pub(crate) fn builtin_host() -> ExtensionHost<'static> {
     builtins().build()
+}
+
+/// The host `rdm serve` hands the server: [`host`]'s extensions — the
+/// built-ins, then the trusted executables, in that order — with each
+/// trusted executable wrapped once in a [`SharedExecutable`], so every
+/// request's host speaks to one child process per executable, started
+/// lazily and restarted after a fault.
+#[cfg(feature = "server")]
+pub(crate) fn server_host(global: &GlobalConfig) -> rdm_server::host::ServerHost {
+    let cache = rdm_core::root::extension_cache_dir().map(ManifestCache::new);
+    let shared: Vec<(String, SharedExecutable)> = global
+        .trusted_extensions()
+        .map(|(name, path)| {
+            let mut extension = ExecutableExtension::new(path);
+            if let Some(cache) = &cache {
+                extension = extension.with_cache(cache.clone());
+            }
+            (name.to_string(), SharedExecutable::new(extension))
+        })
+        .collect();
+    rdm_server::host::ServerHost::new(move || {
+        let mut builder = builtins();
+        for (name, extension) in &shared {
+            builder = builder.named_extension(name.clone(), extension.handle());
+        }
+        builder.build()
+    })
 }
 
 /// [`host`] without a manifest cache, so registering it starts every

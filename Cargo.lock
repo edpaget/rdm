@@ -2537,7 +2537,6 @@ dependencies = [
 name = "rdm-server"
 version = "0.25.0"
 dependencies = [
- "anyhow",
  "askama",
  "axum",
  "chrono",

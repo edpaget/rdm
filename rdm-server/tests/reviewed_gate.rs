@@ -10,6 +10,8 @@
 //! Everything is seeded through `rdm-core` against a temp plan repo, exactly
 //! as `tests/integration.rs` does, and driven through a real TCP server.
 
+mod support;
+
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -81,7 +83,7 @@ fn seed_plan_repo(gate: Option<bool>) -> TempDir {
     .unwrap();
     rdm_extkit::test_support::seed::set_phase_status(
         &mut store,
-        rdm_server::host::kinds(),
+        support::host().kinds(),
         PROJECT,
         ROADMAP,
         STEM,
@@ -90,7 +92,7 @@ fn seed_plan_repo(gate: Option<bool>) -> TempDir {
     .unwrap();
     set_task_status(
         &mut store,
-        rdm_server::host::kinds(),
+        support::host().kinds(),
         PROJECT,
         TASK,
         "needs-review",
@@ -188,6 +190,7 @@ fn add_approving_change_review(dir: &Path, id: &str, plan_slug: &str) {
 
 async fn spawn(dir: &Path) -> (SocketAddr, Client) {
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()
@@ -419,7 +422,7 @@ fn seed_two_project_repo() -> TempDir {
         .unwrap();
         rdm_extkit::test_support::seed::set_phase_status(
             &mut store,
-            rdm_server::host::kinds(),
+            support::host().kinds(),
             project,
             ROADMAP,
             STEM,
@@ -439,7 +442,7 @@ fn seed_two_project_repo() -> TempDir {
         .unwrap();
         set_task_status(
             &mut store,
-            rdm_server::host::kinds(),
+            support::host().kinds(),
             project,
             TASK,
             "needs-review",

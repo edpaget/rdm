@@ -1,8 +1,29 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use rdm_server::state::ServerOptions;
 
-/// Starts the rdm REST API server.
+/// What `rdm serve` was asked for on its command line.
+pub struct ServeOptions {
+    /// The port to listen on.
+    pub port: u16,
+    /// The address to bind to.
+    pub bind: String,
+    /// The `--quick-filter` chips.
+    pub quick_filter: Vec<String>,
+    /// `--autocommit`.
+    pub autocommit: bool,
+    /// `--changeset <ID>`.
+    pub changeset: Option<String>,
+}
+
+/// Starts the rdm REST API server over the CLI's host — every compiled
+/// built-in, then the trusted executables `global` names
+/// ([`crate::extensions::server_host`]).
+///
+/// The repo's `[extensions.required]` was checked against that host when
+/// the repo was opened, so a repo requiring an absent extension never
+/// starts a server.
 ///
 /// # Errors
 ///
@@ -11,28 +32,38 @@ use anyhow::{Context, Result};
 pub fn run(
     root: PathBuf,
     repo_config: &rdm_core::config::Config,
-    port: u16,
-    bind: String,
-    quick_filter: Vec<String>,
+    global: &rdm_core::config::GlobalConfig,
+    options: ServeOptions,
 ) -> Result<()> {
+    let ServeOptions {
+        port,
+        bind,
+        quick_filter,
+        autocommit,
+        changeset,
+    } = options;
     let quick_filters =
         resolve_quick_filters(repo_config, &quick_filter).context("invalid quick filter")?;
+    // The operator decision, wired: staging-only by default, autocommit as
+    // an explicit opt-in. The precedence rules live in
+    // `ServerOptions::resolve`. See `docs/scoping-model-decision.md`.
+    let options = ServerOptions::resolve(autocommit, changeset, |key| std::env::var(key).ok());
+    let host = crate::extensions::server_host(global);
     let rt = tokio::runtime::Runtime::new().context("failed to create tokio runtime")?;
     rt.block_on(async {
         // The changeset every HTTP mutation journals to, and the one
-        // `POST /ops/repo.commit` lands: `RDM_SESSION` when set, else the
-        // rung chain, resolved once here and advertised as
+        // `POST /ops/repo.commit` lands: `--changeset`, else `RDM_SESSION`,
+        // else the rung chain, resolved once here and advertised as
         // `X-Rdm-Changeset`.
-        let explicit = std::env::var("RDM_SESSION")
-            .ok()
-            .filter(|id| !id.trim().is_empty());
         let state = rdm_server::state::AppState {
             plan_root: root.clone(),
             quick_filters,
             loopback_only: is_loopback(&bind),
+            mutation_policy: options.mutation_policy,
+            host,
             ..Default::default()
         }
-        .with_resolved_changeset(explicit);
+        .with_resolved_changeset(options.changeset);
         if let Some(notice) = state.boot_notice() {
             eprintln!("{notice}");
         }

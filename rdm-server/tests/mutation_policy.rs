@@ -17,6 +17,8 @@
 
 #![cfg(feature = "git")]
 
+mod support;
+
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -45,6 +47,7 @@ async fn spawn(policy: MutationPolicy, changeset: &str) -> (TempDir, SocketAddr,
     store.commit_whole_tree("seed").unwrap();
 
     let state = AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         quick_filters: Vec::new(),
         mutation_policy: policy,
@@ -53,13 +56,17 @@ async fn spawn(policy: MutationPolicy, changeset: &str) -> (TempDir, SocketAddr,
     // The real default factory shape: the store is pinned to the changeset
     // the server advertises, so the writes journal where the response says
     // they did.
-    .with_store_factory(Arc::new(|root: &Path, changeset: Option<&SessionId>| {
-        let store = GitStore::new(root).expect("temp dir must be a git repo");
-        Box::new(match changeset {
-            Some(id) => store.with_session_id(id.clone()),
-            None => store,
-        }) as Box<dyn VersionedStore + Send + Sync>
-    }))
+    .with_store_factory(Arc::new(
+        |root: &Path,
+         changeset: Option<&SessionId>,
+         _kinds: &'static rdm_kernel::kind::KindRegistry| {
+            let store = GitStore::new(root).expect("temp dir must be a git repo");
+            Box::new(match changeset {
+                Some(id) => store.with_session_id(id.clone()),
+                None => store,
+            }) as Box<dyn VersionedStore + Send + Sync>
+        },
+    ))
     .with_resolved_changeset(Some(changeset.to_string()));
 
     let app = rdm_server::router::build_router(state);
@@ -419,6 +426,7 @@ fn journal_task(root: &Path, changeset: &str, slug: &str) {
 /// An autocommit `AppState` over `root`, pinned to `changeset`.
 fn autocommit_state(root: &Path, changeset: &str) -> AppState {
     AppState {
+        host: support::host(),
         plan_root: root.to_path_buf(),
         quick_filters: Vec::new(),
         mutation_policy: MutationPolicy::Autocommit,
@@ -533,6 +541,7 @@ async fn staging_only_notices_are_exactly_the_per_mutation_staged_warning() {
     // that silenced it would only show up in the header assertion above.
     let dir = seed_repo();
     let state = AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         quick_filters: Vec::new(),
         mutation_policy: MutationPolicy::StagingOnly,

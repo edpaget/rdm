@@ -163,7 +163,20 @@ fn run() -> Result<()> {
             port,
             bind,
             quick_filter,
-        } => commands::serve::run(root, &repo_config, port, bind, quick_filter)?,
+            autocommit,
+            changeset,
+        } => commands::serve::run(
+            root,
+            &repo_config,
+            &global_config,
+            commands::serve::ServeOptions {
+                port,
+                bind,
+                quick_filter,
+                autocommit,
+                changeset,
+            },
+        )?,
 
         #[cfg(feature = "git")]
         Command::Hook { command } => {

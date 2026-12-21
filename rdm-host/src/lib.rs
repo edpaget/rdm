@@ -97,7 +97,7 @@ pub use event::{
     Change, ChangeAction, CommitInfo, DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, Delta, Event,
     EventDetail, EventFailure, EventName, Reason, SubscriberFailure, Subscription, Verdict,
 };
-pub use executable::{ExecutableExtension, ManifestCache};
+pub use executable::{ExecutableExtension, ManifestCache, SharedExecutable};
 pub use extension::{
     ErrorClass, Extension, ExtensionError, Fault, RenderRequest, ViewRequest, Warning,
 };

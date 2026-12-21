@@ -222,6 +222,7 @@ pub async fn get_task(
                 slug: task_slug.clone(),
             };
             let body_links = crate::link_render::resolve_body_links(
+                state.kinds(),
                 &store,
                 &project,
                 doc.frontmatter.commit.as_deref(),
@@ -232,7 +233,7 @@ pub async fn get_task(
                 crate::link_render::outgoing_link_views(&body_links);
             let annotations_hal = crate::link_render::annotations_links(&body_links);
             let (backlink_hal, backlink_json) =
-                crate::link_render::backlink_views(&store, &project, &target)
+                crate::link_render::backlink_views(state.kinds(), &store, &project, &target)
                     .map_err(|e| link_error_response(e, format))?;
 
             let self_href = format!("/projects/{project}/tasks/{task_slug}");
@@ -256,6 +257,7 @@ pub async fn get_task(
         }
         ResponseFormat::Html => {
             let body_links = crate::link_render::resolve_body_links(
+                state.kinds(),
                 &store,
                 &project,
                 doc.frontmatter.commit.as_deref(),
@@ -263,6 +265,7 @@ pub async fn get_task(
             )
             .map_err(|e| link_error_response(e, format))?;
             let referenced_by = crate::link_render::referenced_by(
+                state.kinds(),
                 &store,
                 &project,
                 &ItemRef::Task {
@@ -273,6 +276,7 @@ pub async fn get_task(
             // Inline highlights index the *current* body; a pinned `?at=`
             // view disables them (quote previews still render).
             let page_reviews = crate::review_views::page_reviews(
+                state.kinds(),
                 &store,
                 &project,
                 &crate::review_views::PageDoc::Task { slug: &task_slug },
@@ -448,7 +452,7 @@ pub async fn update_task(
     // The gate reads plans and reviews through `plan.list` and
     // `review.records`.
     let gate_override = rdm_ext_gates::decide(
-        &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+        &mut crate::host::hosted(&mut store, &mut state.host()),
         &project,
         &item,
         status == Some(TaskStatus::Reviewed),
@@ -516,7 +520,7 @@ pub async fn promote_task(
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
     let mut store = state.store();
     // The task is read and deleted through the host's task operations.
-    let mut host = crate::host::host();
+    let mut host = state.host();
     let roadmap_doc = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_roadmaps::promote::promote_task(
             &mut crate::host::hosted(s, &mut host),
@@ -592,6 +596,8 @@ mod tests {
         .unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()
@@ -1360,6 +1366,8 @@ mod tests {
         .unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()
@@ -1461,7 +1469,7 @@ mod tests {
     fn author_review(state: &AppState, anchor: Option<Anchor>, submit: bool) -> String {
         let mut store = state.store();
         let doc = rdm_ext_reviews::ops::create_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "reviewer",
@@ -1477,7 +1485,7 @@ mod tests {
         .unwrap();
         let id = doc.frontmatter.id.clone();
         rdm_ext_reviews::ops::add_comment(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &id,
@@ -1490,7 +1498,7 @@ mod tests {
         .unwrap();
         if submit {
             rdm_ext_reviews::ops::submit_review(
-                &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+                &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
                 "demo",
                 &id,
                 Some(Verdict::Approve),
@@ -1616,7 +1624,7 @@ mod tests {
         let (_dir, state) = setup();
         let mut store = state.store();
         let doc = rdm_ext_reviews::ops::create_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "reviewer",
@@ -1632,7 +1640,7 @@ mod tests {
         .unwrap();
         let id = doc.frontmatter.id.clone();
         rdm_ext_reviews::ops::add_comment(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &id,
@@ -1644,7 +1652,7 @@ mod tests {
         )
         .unwrap();
         rdm_ext_reviews::ops::submit_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             "demo",
             &id,
             Some(Verdict::Comment),
@@ -1677,7 +1685,7 @@ mod tests {
         let (_dir, state) = setup();
         let mut store = state.store();
         let doc = rdm_ext_reviews::ops::create_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "<script>alert(1)</script>",
@@ -1695,7 +1703,7 @@ mod tests {
         // The quote does not occur in the task body, so it renders through
         // the unresolved stored-quote preview path.
         rdm_ext_reviews::ops::add_comment(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &id,
@@ -1711,7 +1719,7 @@ mod tests {
         )
         .unwrap();
         rdm_ext_reviews::ops::submit_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             "demo",
             &id,
             Some(Verdict::Comment),

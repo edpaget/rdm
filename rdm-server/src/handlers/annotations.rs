@@ -76,16 +76,17 @@ pub async fn get_annotations(
         ));
     };
     let store = state.store();
-    let target = rdm_ext_links::ops::parse_backlink_target(crate::host::kinds(), &raw, |item| {
+    let target = rdm_ext_links::ops::parse_backlink_target(state.kinds(), &raw, |item| {
         Ok(
-            rdm_core::model::parse_review_target_ref(crate::host::kinds(), &store, &project, item)?
+            rdm_core::model::parse_review_target_ref(state.kinds(), &store, &project, item)?
                 .document()?
                 .doc_ref(),
         )
     })
     .map_err(|e| link_error_response(e, format))?;
-    let outcome = crate::source_repo::code_annotations_for_project(&store, &project, &target)
-        .map_err(|e| serve_error_response(e, format))?;
+    let outcome =
+        crate::source_repo::code_annotations_for_project(state.kinds(), &store, &project, &target)
+            .map_err(|e| serve_error_response(e, format))?;
     let (annotations, source_note) = match outcome {
         AnnotationsOutcome::Found(annotations) => (Some(annotations), None),
         AnnotationsOutcome::SourceUnavailable(note) => (None, Some(note)),
@@ -107,9 +108,13 @@ pub async fn get_annotations(
                 .collect();
             let mut code_links = Vec::new();
             for annotation in annotations.iter().flatten() {
-                if let Some(href) =
-                    crate::link_render::code_permalink(&store, &project, &annotation.link)
-                        .map_err(|e| link_error_response(e, format))?
+                if let Some(href) = crate::link_render::code_permalink(
+                    state.kinds(),
+                    &store,
+                    &project,
+                    &annotation.link,
+                )
+                .map_err(|e| link_error_response(e, format))?
                 {
                     code_links.push(HalLink {
                         href,
@@ -144,8 +149,10 @@ pub async fn get_annotations(
         }
         ResponseFormat::Html => {
             let views = match &annotations {
-                Some(a) => crate::annotation_views::annotation_page(&store, &project, a)
-                    .map_err(|e| link_error_response(e, format))?,
+                Some(a) => {
+                    crate::annotation_views::annotation_page(state.kinds(), &store, &project, a)
+                        .map_err(|e| link_error_response(e, format))?
+                }
                 None => Vec::new(),
             };
             let page = AnnotationsPage {

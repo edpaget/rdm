@@ -16,11 +16,14 @@ pub mod content_type;
 pub mod error;
 /// HAL+JSON response helpers and content negotiation guards.
 pub mod extract;
+/// The request-forgery check every unsafe request passes.
+pub(crate) mod forgery;
 /// HAL (Hypertext Application Language) response types.
 pub mod hal;
 /// HTTP request handlers.
 pub mod handlers;
-/// The extension host handlers read plan items through.
+/// The extension host the server is given, and handlers read plan items
+/// through.
 pub mod host;
 /// Classification of resolved `rdm:` links into renderable actions, and
 /// "Referenced by" backlink views.
@@ -42,19 +45,30 @@ pub mod state;
 /// Askama template structs for HTML pages.
 pub mod templates;
 
-/// The registry of the kinds core and the extensions that own them
-/// declare: what the unit tests read plan-repo files through.
+/// The host the unit tests serve requests with: the tasks, roadmaps, runs,
+/// plans and reviews extensions, plus, with `git`, the host's plan-repo
+/// operations.
 #[cfg(test)]
-pub(crate) fn test_kinds() -> &'static rdm_kernel::kind::KindRegistry {
-    static KINDS: std::sync::LazyLock<rdm_kernel::kind::KindRegistry> =
-        std::sync::LazyLock::new(|| {
-            rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
+pub(crate) fn test_host() -> host::ServerHost {
+    static HOST: std::sync::LazyLock<host::ServerHost> = std::sync::LazyLock::new(|| {
+        host::ServerHost::new(|| {
+            let builder = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
                 .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+                .extension(Box::new(rdm_ext_runs::RunsExtension::new()))
                 .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
-                .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
-                .build()
-                .into_kinds()
-        });
-    &KINDS
+                .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()));
+            #[cfg(feature = "git")]
+            let builder = builder.repo_operations();
+            builder.build()
+        })
+    });
+    HOST.clone()
+}
+
+/// The registry of the kinds [`test_host`] registers: what the unit tests
+/// read plan-repo files through.
+#[cfg(test)]
+pub(crate) fn test_kinds() -> &'static rdm_kernel::kind::KindRegistry {
+    test_host().kinds()
 }

@@ -1,3 +1,5 @@
+mod support;
+
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;
 
@@ -50,7 +52,7 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
     .unwrap();
     rdm_extkit::test_support::seed::set_phase_status(
         &mut store,
-        rdm_server::host::kinds(),
+        support::host().kinds(),
         "demo",
         "api",
         "phase-1-design",
@@ -72,6 +74,7 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
     .unwrap();
 
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()

@@ -200,13 +200,8 @@ pub async fn list_reviews(
 
     let target = match &filters.on {
         Some(reference) => Some(
-            rdm_core::model::parse_review_target_ref(
-                crate::host::kinds(),
-                &store,
-                &project,
-                reference,
-            )
-            .map_err(core_error)?,
+            rdm_core::model::parse_review_target_ref(state.kinds(), &store, &project, reference)
+                .map_err(core_error)?,
         ),
         None => None,
     };
@@ -284,19 +279,15 @@ pub async fn create_review(
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
     let mut store = state.store();
-    let target = rdm_core::model::parse_review_target_ref(
-        crate::host::kinds(),
-        &store,
-        &project,
-        &req.target,
-    )
-    .map_err(core_error)?;
+    let target =
+        rdm_core::model::parse_review_target_ref(state.kinds(), &store, &project, &req.target)
+            .map_err(core_error)?;
     let author = req
         .author
         .filter(|a| !a.trim().is_empty())
         .unwrap_or_else(|| "api".to_string());
 
-    let mut host = crate::host::host();
+    let mut host = state.host();
 
     let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::create_review(
@@ -324,8 +315,12 @@ pub async fn create_review(
     // empty by construction — but a change review still reports whether this
     // server could reach a source repository at all, so the note is never
     // silently absent on the create response either.
-    let reading =
-        crate::source_repo::resolve_review_for_project(&store, &project, &doc.frontmatter);
+    let reading = crate::source_repo::resolve_review_for_project(
+        state.kinds(),
+        &store,
+        &project,
+        &doc.frontmatter,
+    );
     Ok(hal_created_response(
         review_resource(&project, &id, &doc, &reading),
         &location,
@@ -342,8 +337,12 @@ pub async fn get_review(
 ) -> Result<Response, Response> {
     let store = state.store();
     let doc = rdm_ext_reviews::ops::get_review(&store, &project, &review_id).map_err(core_error)?;
-    let reading =
-        crate::source_repo::resolve_review_for_project(&store, &project, &doc.frontmatter);
+    let reading = crate::source_repo::resolve_review_for_project(
+        state.kinds(),
+        &store,
+        &project,
+        &doc.frontmatter,
+    );
     Ok(hal_response(review_resource(
         &project, &review_id, &doc, &reading,
     )))
@@ -420,13 +419,13 @@ pub async fn add_comment(
     let document = match req.document.as_deref() {
         None => None,
         Some(raw) => Some(
-            rdm_core::model::parse_review_target_ref(crate::host::kinds(), &store, &project, raw)
+            rdm_core::model::parse_review_target_ref(state.kinds(), &store, &project, raw)
                 .map_err(|e| match e {
-                rdm_core::error::Error::InvalidReviewTargetRef(_) => {
-                    validation_error(e.to_string())
-                }
-                other => core_error(other),
-            })?,
+                    rdm_core::error::Error::InvalidReviewTargetRef(_) => {
+                        validation_error(e.to_string())
+                    }
+                    other => core_error(other),
+                })?,
         ),
     };
     let comment = AddComment {
@@ -443,7 +442,7 @@ pub async fn add_comment(
     // against the rendered current body, as a browser selection is): a line
     // number names a line of the version under review. With no `line`, the
     // empty request makes core fall through to a plain `add_comment`.
-    let mut host = crate::host::host();
+    let mut host = state.host();
     let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::add_comment_with_anchor(
             &mut crate::host::hosted(s, &mut host),
@@ -470,8 +469,12 @@ pub async fn add_comment(
         .map(|c| c.id)
         .unwrap_or_default();
     let location = format!("/projects/{project}/reviews/{review_id}/comments/{comment_id}");
-    let reading =
-        crate::source_repo::resolve_review_for_project(&store, &project, &doc.frontmatter);
+    let reading = crate::source_repo::resolve_review_for_project(
+        state.kinds(),
+        &store,
+        &project,
+        &doc.frontmatter,
+    );
     Ok(hal_created_response(
         review_resource(&project, &review_id, &doc, &reading),
         &location,
@@ -569,7 +572,7 @@ pub async fn update_comment(
         }
         None => None,
     };
-    let mut host = crate::host::host();
+    let mut host = state.host();
     let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::update_comment(
             &mut crate::host::hosted(s, &mut host),
@@ -595,8 +598,12 @@ pub async fn update_comment(
     // touches a commit primitive itself.
     state.post_mutate();
 
-    let reading =
-        crate::source_repo::resolve_review_for_project(&store, &project, &doc.frontmatter);
+    let reading = crate::source_repo::resolve_review_for_project(
+        state.kinds(),
+        &store,
+        &project,
+        &doc.frontmatter,
+    );
     Ok(hal_response(review_resource(
         &project, &review_id, &doc, &reading,
     )))
@@ -639,7 +646,7 @@ pub async fn submit_review(
         ));
     }
     let mut store = state.store();
-    let mut host = crate::host::host();
+    let mut host = state.host();
     let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         if let Some(summary) = &req.summary {
             rdm_ext_reviews::ops::set_summary(
@@ -665,8 +672,12 @@ pub async fn submit_review(
     state.post_mutate();
     let doc = doc.map_err(core_error)?;
 
-    let reading =
-        crate::source_repo::resolve_review_for_project(&store, &project, &doc.frontmatter);
+    let reading = crate::source_repo::resolve_review_for_project(
+        state.kinds(),
+        &store,
+        &project,
+        &doc.frontmatter,
+    );
     Ok(hal_response(review_resource(
         &project, &review_id, &doc, &reading,
     )))
@@ -707,8 +718,12 @@ pub async fn update_review(
     // touches a commit primitive itself.
     state.post_mutate();
 
-    let reading =
-        crate::source_repo::resolve_review_for_project(&store, &project, &doc.frontmatter);
+    let reading = crate::source_repo::resolve_review_for_project(
+        state.kinds(),
+        &store,
+        &project,
+        &doc.frontmatter,
+    );
     Ok(hal_response(review_resource(
         &project, &review_id, &doc, &reading,
     )))
@@ -789,6 +804,8 @@ mod tests {
         .unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()

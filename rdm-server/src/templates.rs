@@ -741,6 +741,111 @@ pub struct ErrorPage {
     pub detail: Option<String>,
 }
 
+/// One row of the operations page.
+pub struct OpRow {
+    /// The operation's name.
+    pub name: String,
+    /// The extension that registers it.
+    pub extension: String,
+    /// `mutates` or `read-only`.
+    pub access: &'static str,
+    /// Whether it acts on the adapter's machine, so is not served over HTTP.
+    pub local: bool,
+    /// Its summary.
+    pub summary: String,
+}
+
+/// `GET /ops`: every registered operation, and the refused extensions.
+#[derive(Template)]
+#[template(path = "ops.html")]
+pub struct OpsPage {
+    /// The operations, in registration order.
+    pub operations: Vec<OpRow>,
+    /// Why each refused extension was refused.
+    pub refused: Vec<String>,
+}
+
+/// `GET /ops/{name}`: one operation's spec.
+#[derive(Template)]
+#[template(path = "op_detail.html")]
+pub struct OpDetailPage {
+    /// The operation's name.
+    pub name: String,
+    /// The extension that registers it.
+    pub extension: String,
+    /// Its summary.
+    pub summary: String,
+    /// `mutates` or `read-only`.
+    pub access: &'static str,
+    /// Whether it acts on the adapter's machine.
+    pub local: bool,
+    /// Its input schema, pretty-printed.
+    pub input: String,
+    /// Its output schema, pretty-printed.
+    pub output: String,
+}
+
+/// A link on a generic document page: where it goes and what it says.
+pub struct DocLinkView {
+    /// The target page.
+    pub href: String,
+    /// The link text.
+    pub label: String,
+}
+
+/// One frontmatter entry of a document, as `doc.get` gives it.
+pub struct DocEntryView {
+    /// The key.
+    pub key: String,
+    /// The value, as written.
+    pub text: String,
+}
+
+/// `GET /projects/{project}/docs`: the registered kinds, each linking its
+/// collection.
+#[derive(Template)]
+#[template(path = "docs_index.html")]
+pub struct DocsIndexPage {
+    /// Project name.
+    pub project: String,
+    /// One link per kind.
+    pub kinds: Vec<DocLinkView>,
+}
+
+/// `GET /projects/{project}/docs/{kind}`: a kind's documents.
+#[derive(Template)]
+#[template(path = "doc_list.html")]
+pub struct DocListPage {
+    /// Project name.
+    pub project: String,
+    /// The kind.
+    pub kind: String,
+    /// One link per document.
+    pub docs: Vec<DocLinkView>,
+}
+
+/// `GET /projects/{project}/docs/{kind}/{id}`: one document.
+#[derive(Template)]
+#[template(path = "doc_detail.html")]
+pub struct DocDetailPage {
+    /// Project name.
+    pub project: String,
+    /// The document's kind.
+    pub kind: String,
+    /// The document's id.
+    pub id: String,
+    /// Its title: the kind's title field, else its id.
+    pub title: String,
+    /// The revision read, when one was asked for.
+    pub at: Option<String>,
+    /// Its frontmatter entries.
+    pub entries: Vec<DocEntryView>,
+    /// Its body, rendered.
+    pub body_html: String,
+    /// The documents that link to it.
+    pub backlinks: Vec<DocLinkView>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

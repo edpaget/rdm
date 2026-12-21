@@ -33,9 +33,9 @@ pub fn target_detail_href(project: &str, target: &ReviewTarget) -> String {
     match target {
         ReviewTarget::Item(item) => item_detail_href(project, item),
         // A change names commits in the project's *source* repository, so
-        // there is no in-app document to link to at all (not merely no
-        // route yet, as with a plan). Point at the project page so a review
-        // list containing one still renders.
+        // there is no in-app document to link to at all, not even a
+        // generic document page. Point at the project page so a review list
+        // containing one still renders.
         ReviewTarget::Change { .. } => format!("/projects/{project}"),
     }
 }
@@ -49,23 +49,27 @@ pub fn item_detail_href(project: &str, item: &ItemRef) -> String {
             format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}")
         }
         ItemRef::Task { slug } => format!("/projects/{project}/tasks/{slug}"),
-        // Plans have no detail route yet — real rdm-server support for the
-        // `plan/<slug>` kind (routes, detail views, review forms) is
-        // deliberately deferred to separately planned rdm-server work. Point
-        // at the project page so a review list containing a plan-targeted
-        // review still renders an inert, well-formed link instead of a 500.
-        ItemRef::Plan { .. } => format!("/projects/{project}"),
+        // A plan has no page of its own: its generic document page.
+        ItemRef::Plan { slug } => docs_href(project, "plan", slug),
     }
 }
 
-/// Detail-page path for a linked document: its item's page, or the project
-/// page for a kind with no detail route (a review or a run).
+/// Detail-page path for a linked document: its item's page, or, for a
+/// kind with no page of its own (a review or a run), its generic document
+/// page.
 #[must_use]
 pub fn doc_detail_href(project: &str, doc: &rdm_kernel::kind::DocRef) -> String {
     match ItemRef::from_doc_ref(doc) {
         Some(item) => item_detail_href(project, &item),
-        None => format!("/projects/{project}"),
+        None => docs_href(project, doc.kind(), doc.id()),
     }
+}
+
+/// The generic document page of document `<kind>/<id>`:
+/// `/projects/{project}/docs/{kind}/{id}`.
+#[must_use]
+pub fn docs_href(project: &str, kind: &str, id: &str) -> String {
+    format!("/projects/{project}/docs/{kind}/{id}")
 }
 
 /// The document a detail page renders, deciding which reviews it shows,
@@ -156,6 +160,7 @@ impl PageReviews {
 /// `crate::link_render::resolve_body_links` failures for any comment,
 /// reply, or summary body.
 pub fn page_reviews(
+    kinds: &'static rdm_kernel::kind::KindRegistry,
     store: &impl rdm_kernel::store::VersionedStore,
     project: &str,
     page: &PageDoc<'_>,
@@ -180,7 +185,7 @@ pub fn page_reviews(
         // anchors resolve against the source repository, and each comment's
         // coarsest true target — the degradation reason an anchorless comment
         // shows — is core's, never re-derived here.
-        let reading = crate::source_repo::resolve_review_for_project(store, project, review);
+        let reading = crate::source_repo::resolve_review_for_project(kinds, store, project, review);
         let commit_refs = review.commit_refs();
         let mut comments = Vec::new();
         for ((comment, resolved), target) in review
@@ -226,19 +231,19 @@ pub fn page_reviews(
             // to the project's default branch — same precedent as roadmap
             // bodies in the HTML handlers.
             let body_links =
-                crate::link_render::resolve_body_links(store, project, None, &comment.body)?;
+                crate::link_render::resolve_body_links(kinds, store, project, None, &comment.body)?;
             let body_html = render_markdown_with_links(&comment.body, &body_links);
             let reply_html = match comment.reply.as_deref() {
                 Some(reply) => {
                     let reply_links =
-                        crate::link_render::resolve_body_links(store, project, None, reply)?;
+                        crate::link_render::resolve_body_links(kinds, store, project, None, reply)?;
                     Some(render_markdown_with_links(reply, &reply_links))
                 }
                 None => None,
             };
 
             let (applied_commit, applied_commit_html) =
-                applied_commit_view(store, project, &commit_refs, comment)?;
+                applied_commit_view(kinds, store, project, &commit_refs, comment)?;
 
             comments.push(ReviewCommentView {
                 anchor_ref,
@@ -267,7 +272,7 @@ pub fn page_reviews(
             });
         }
         let summary_links =
-            crate::link_render::resolve_body_links(store, project, None, &doc.body)?;
+            crate::link_render::resolve_body_links(kinds, store, project, None, &doc.body)?;
         reviews.push(ReviewView {
             id: id.clone(),
             author: review.author.clone(),
@@ -305,6 +310,7 @@ pub fn page_reviews(
 /// plan repo (there is no link form for one), and a legacy value that is not
 /// commit-shaped (e.g. `HEAD`), which was never a link.
 fn applied_commit_view(
+    kinds: &'static rdm_kernel::kind::KindRegistry,
     store: &impl rdm_kernel::store::Store,
     project: &str,
     commit_refs: &[rdm_ext_reviews::model::ReviewCommitRef],
@@ -321,6 +327,7 @@ fn applied_commit_view(
     };
     let short: String = commit_ref.rev.chars().take(7).collect();
     let html = crate::annotation_views::inline_link_html(
+        kinds,
         store,
         project,
         &format!("`{short}`"),
@@ -671,8 +678,14 @@ mod tests {
         let (_dir, store) = demo_store();
         let review = change_review("HEAD");
         let refs = review.commit_refs();
-        let (inert, html) =
-            applied_commit_view(&store, "demo", &refs, &review.comments[0]).unwrap();
+        let (inert, html) = applied_commit_view(
+            crate::test_kinds(),
+            &store,
+            "demo",
+            &refs,
+            &review.comments[0],
+        )
+        .unwrap();
         assert_eq!(inert.as_deref(), Some("HEAD"));
         assert_eq!(html, None);
     }
@@ -686,8 +699,14 @@ mod tests {
         let sha = "0123456789abcdef0123456789abcdef01234567";
         let review = change_review(sha);
         let refs = review.commit_refs();
-        let (inert, html) =
-            applied_commit_view(&store, "demo", &refs, &review.comments[0]).unwrap();
+        let (inert, html) = applied_commit_view(
+            crate::test_kinds(),
+            &store,
+            "demo",
+            &refs,
+            &review.comments[0],
+        )
+        .unwrap();
         assert_eq!(inert, None);
         let html = html.expect("a commit link");
         assert!(
@@ -713,8 +732,14 @@ mod tests {
         });
         task_review.comments[0].applied_commit_repo = Some(CommitRepo::Source);
         let refs = task_review.commit_refs();
-        let (inert, html) =
-            applied_commit_view(&store, "demo", &refs, &task_review.comments[0]).unwrap();
+        let (inert, html) = applied_commit_view(
+            crate::test_kinds(),
+            &store,
+            "demo",
+            &refs,
+            &task_review.comments[0],
+        )
+        .unwrap();
         assert_eq!(inert, None);
         let html = html.expect("a commit link");
         assert!(
@@ -725,16 +750,22 @@ mod tests {
         let mut review = change_review(sha);
         review.comments[0].applied_commit_repo = Some(CommitRepo::Plan);
         let refs = review.commit_refs();
-        let (inert, html) =
-            applied_commit_view(&store, "demo", &refs, &review.comments[0]).unwrap();
+        let (inert, html) = applied_commit_view(
+            crate::test_kinds(),
+            &store,
+            "demo",
+            &refs,
+            &review.comments[0],
+        )
+        .unwrap();
         assert_eq!(inert.as_deref(), Some(sha));
         assert_eq!(html, None);
     }
 
-    /// The `plan/<slug>` review-target kind has no rdm-server detail route
-    /// yet, but `target_detail_href` has no fallback arm — so the stub must
-    /// exist AND be a well-formed in-app path. Without it, a review list
-    /// containing a plan-targeted review could not render at all.
+    /// The `plan/<slug>` review-target kind has no page of its own, so
+    /// `target_detail_href` points at its generic document page — a
+    /// well-formed in-app path. Without it, a review list containing a
+    /// plan-targeted review could not render at all.
     #[test]
     fn target_detail_href_handles_plan_target() {
         let href = target_detail_href(
@@ -748,7 +779,7 @@ mod tests {
             href.starts_with('/'),
             "expected an app-relative path: {href}"
         );
-        assert_eq!(href, "/projects/rdm");
+        assert_eq!(href, "/projects/rdm/docs/plan/impl-auth-v2");
     }
 
     /// The `change/<head>` review-target kind, like `Plan` above, has no

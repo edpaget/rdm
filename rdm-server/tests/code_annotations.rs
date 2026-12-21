@@ -21,6 +21,8 @@
 //! — and a task whose body links `rdm:src/src/lib.rs@H#L2`, `rdm:src@H`, and
 //! a malformed `rdm:src@`.
 
+mod support;
+
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -278,6 +280,7 @@ fn fixture(with_source: bool) -> Fixture {
 
 async fn spawn(dir: &Path) -> (SocketAddr, Client) {
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()
@@ -370,9 +373,9 @@ fn core_annotations_json(f: &Fixture, reference: &str) -> Vec<Value> {
     let store = FsStore::new(f.plan.path());
     let source = rdm_git::GitSourceRepo::new(f.src.path());
     let target =
-        rdm_ext_links::ops::parse_backlink_target(rdm_server::host::kinds(), reference, |item| {
+        rdm_ext_links::ops::parse_backlink_target(support::host().kinds(), reference, |item| {
             Ok(rdm_core::model::parse_review_target_ref(
-                rdm_server::host::kinds(),
+                support::host().kinds(),
                 &store,
                 PROJECT,
                 item,
@@ -382,7 +385,7 @@ fn core_annotations_json(f: &Fixture, reference: &str) -> Vec<Value> {
         })
         .unwrap();
     rdm_server::source_repo::code_annotations(
-        rdm_server::host::kinds(),
+        support::host().kinds(),
         &store,
         &source,
         PROJECT,

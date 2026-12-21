@@ -1192,8 +1192,10 @@ spike's recommendation.
   the gate's override travels through the operation context map
   (`gate.override`), and the gate's own operation stages `gate_override` in
   the same changeset. See [`extension-host.md`](extension-host.md#delivery).
-- How the server serialises access to an executable extension's process:
-  a lock per process, or multiplexed calls.
+- *Settled:* the server serialises access to an executable extension's
+  process with a lock per process, not multiplexed calls (operator,
+  2026-12-21). See
+  [`extension-host.md`](extension-host.md#executable-extensions-under-a-server).
 
 ## Spike findings
 

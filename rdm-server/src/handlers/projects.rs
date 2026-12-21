@@ -147,6 +147,8 @@ mod tests {
         rdm_core::ops::project::create_project(&mut store, "beta", "Beta Project").unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()
@@ -192,6 +194,8 @@ mod tests {
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()
@@ -265,6 +269,8 @@ mod tests {
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()
@@ -324,6 +330,8 @@ mod tests {
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()

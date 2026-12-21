@@ -43,10 +43,84 @@ impl<S: Send + Sync> FromRequestParts<S> for ResponseFormat {
     }
 }
 
+/// The representation a generic route answers in, negotiated from the
+/// `Accept` header among `text/html`, `application/hal+json` and
+/// `application/json`.
+///
+/// `text/html` wins a tie and is the default — a browser's `*/*`, no
+/// `Accept` at all, or one that does not parse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Representation {
+    /// `application/json`: the plain value.
+    Json,
+    /// `application/hal+json`: the value with `_links`.
+    Hal,
+    /// `text/html`: a page.
+    Html,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Representation {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let Some(accept) = parts
+            .headers
+            .get(axum::http::header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| headers_accept::Accept::from_str(v).ok())
+        else {
+            return Ok(Representation::Html);
+        };
+        let parse = |t: &'static str| mediatype::MediaType::parse(t).expect("valid media type");
+        let html = parse("text/html");
+        let hal = parse("application/hal+json");
+        let json = parse("application/json");
+        let available = [html, hal.clone(), json.clone()];
+        Ok(match accept.negotiate(&available) {
+            Some(matched) if *matched == hal => Representation::Hal,
+            Some(matched) if *matched == json => Representation::Json,
+            _ => Representation::Html,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use axum::http::Request;
+
+    async fn representation(accept: Option<&str>) -> Representation {
+        let mut builder = Request::builder().method("GET").uri("/");
+        if let Some(val) = accept {
+            builder = builder.header("accept", val);
+        }
+        let (mut parts, _) = builder.body(()).unwrap().into_parts();
+        Representation::from_request_parts(&mut parts, &())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn representation_negotiates_json_hal_and_html() {
+        assert_eq!(
+            representation(Some("application/json")).await,
+            Representation::Json
+        );
+        assert_eq!(
+            representation(Some("application/hal+json")).await,
+            Representation::Hal
+        );
+        assert_eq!(
+            representation(Some("text/html")).await,
+            Representation::Html
+        );
+        assert_eq!(representation(None).await, Representation::Html);
+        assert_eq!(representation(Some("*/*")).await, Representation::Html);
+        assert_eq!(
+            representation(Some("application/json, application/hal+json;q=0.5")).await,
+            Representation::Json
+        );
+    }
 
     async fn negotiate(accept: Option<&str>) -> ResponseFormat {
         let mut builder = Request::builder().method("GET").uri("/");

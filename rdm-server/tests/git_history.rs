@@ -18,6 +18,8 @@
 //! `?at=<sha>` against real git history when the plan root is a git
 //! repository.
 
+mod support;
+
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -91,7 +93,7 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
     rdm_ext_roadmaps::io::write_roadmap(&mut store, "demo", "api", &roadmap_doc).unwrap();
     rdm_extkit::test_support::seed::edit_phase(
         &mut store,
-        rdm_server::host::kinds(),
+        support::host().kinds(),
         "demo",
         "api",
         "phase-1-design",
@@ -108,17 +110,22 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
         .unwrap();
 
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()
     }
-    .with_store_factory(Arc::new(|root: &Path, _changeset: Option<&SessionId>| {
-        // Only ever invoked against the git-initialized temp dir created by
-        // `GitStore::init` above, so `GitStore::new` cannot realistically
-        // fail here.
-        Box::new(GitStore::new(root).expect("temp dir must be a git repo"))
-            as Box<dyn VersionedStore + Send + Sync>
-    }));
+    .with_store_factory(Arc::new(
+        |root: &Path,
+         _changeset: Option<&SessionId>,
+         _kinds: &'static rdm_kernel::kind::KindRegistry| {
+            // Only ever invoked against the git-initialized temp dir created by
+            // `GitStore::init` above, so `GitStore::new` cannot realistically
+            // fail here.
+            Box::new(GitStore::new(root).expect("temp dir must be a git repo"))
+                as Box<dyn VersionedStore + Send + Sync>
+        },
+    ));
 
     let app = rdm_server::router::build_router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -285,6 +292,7 @@ async fn default_store_factory_uses_git_store_for_git_repo() {
     // No `.with_store_factory(...)` override: exercises
     // `default_store_factory` exactly as `rdm serve` would.
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()

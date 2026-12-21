@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}Operations - rdm{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/">Home</a></li>
+<li><span aria-current="page">Operations</span></li>
+{% endblock %}
+
+{% block content %}
+<h1>Operations</h1>
+<table class="operations">
+  <thead>
+    <tr><th scope="col">Name</th><th scope="col">Extension</th><th scope="col">Access</th><th scope="col">Local</th><th scope="col">Summary</th></tr>
+  </thead>
+  <tbody>
+    {% for op in operations %}
+    <tr>
+      <td><a href="/ops/{{ op.name }}"><code>{{ op.name }}</code></a></td>
+      <td>{{ op.extension }}</td>
+      <td>{{ op.access }}</td>
+      <td>{% if op.local %}local{% endif %}</td>
+      <td>{{ op.summary }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if !refused.is_empty() %}
+<section aria-label="Refused extensions">
+  <h2>Refused extensions</h2>
+  <ul>
+    {% for refusal in refused %}
+    <li>{{ refusal }}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

@@ -3,6 +3,8 @@
 //! them) or as bare stems and slugs (as older rdm wrote them), and a body
 //! renders every `rdm:` link form as it always has.
 
+mod support;
+
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use rdm_kernel::store::Store;
 use rdm_store_fs::FsStore;
@@ -63,6 +65,7 @@ fn without_times(value: &mut Value) {
 
 async fn roadmap_json(dir: &TempDir) -> Value {
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()
@@ -160,7 +163,7 @@ fn seed_corpus(body: &str) -> TempDir {
     }
     // "old" has no phases yet, so archiving it moves only its roadmap file.
     rdm_kernel::relocate::relocate(
-        rdm_server::host::kinds(),
+        support::host().kinds(),
         &mut store,
         "demo",
         &rdm_kernel::kind::DocRef::new(rdm_core::vocabulary::ROADMAP, "old"),
@@ -197,7 +200,7 @@ fn seed_corpus(body: &str) -> TempDir {
         .unwrap();
     }
     rdm_ext_plans::ops::create_plan(
-        &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
+        &mut rdm_server::host::hosted(&mut store, &mut support::host().host()),
         rdm_ext_plans::ops::CreatePlan {
             project: "demo",
             slug: "p",
@@ -223,6 +226,7 @@ fn seed_corpus(body: &str) -> TempDir {
 /// `GET {path}` against a server over `dir`, with `accept`.
 async fn get(dir: &TempDir, path: &str, accept: &str) -> String {
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()
@@ -302,7 +306,7 @@ async fn a_body_renders_every_link_form_as_before() {
         r#"<span class="rdm-link-broken" title="target not found: phase/nope/1">"#,
         r#"<a class="rdm-link-item rdm-status-open" href="/projects/demo/tasks/t">"#,
         r#"<span class="rdm-link-broken" title="target not found: task/nope">"#,
-        r#"<a class="rdm-link-item" href="/projects/demo">"#,
+        r#"<a class="rdm-link-item" href="/projects/demo/docs/plan/p">"#,
         r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/blob/main/a/b.rs">"#,
         r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/blob/abc1234/a/b.rs#L3-L9">"#,
         r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/blob/main/a/b.rs#L4">"#,
@@ -332,7 +336,7 @@ async fn a_review_link_renders_as_an_item_link() {
     let dir = seed_corpus("Links:\n- [R0](rdm:review/REVIEW)\n- [R1](rdm:review/nope)\n");
     let mut store = FsStore::new(dir.path());
     let review = rdm_ext_reviews::ops::create_review(
-        &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
+        &mut rdm_server::host::hosted(&mut store, &mut support::host().host()),
         rdm_ext_reviews::ops::CreateReview {
             project: "demo",
             author: "tester",
@@ -365,7 +369,7 @@ async fn a_review_link_renders_as_an_item_link() {
     let html = get(&dir, "/projects/demo/tasks/linker", "text/html").await;
     assert_eq!(
         opening_tag(&html, "R0"),
-        r#"<a class="rdm-link-item" href="/projects/demo">"#
+        format!(r#"<a class="rdm-link-item" href="/projects/demo/docs/review/{id}">"#)
     );
     assert_eq!(
         opening_tag(&html, "R1"),
@@ -462,7 +466,7 @@ fn seed_edge_corpus() -> (TempDir, String) {
         ),
     ] {
         rdm_ext_plans::ops::create_plan(
-            &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
+            &mut rdm_server::host::hosted(&mut store, &mut support::host().host()),
             rdm_ext_plans::ops::CreatePlan {
                 project: "demo",
                 slug,
@@ -475,7 +479,7 @@ fn seed_edge_corpus() -> (TempDir, String) {
         .unwrap();
     }
     let review = rdm_ext_reviews::ops::create_review(
-        &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
+        &mut rdm_server::host::hosted(&mut store, &mut support::host().host()),
         rdm_ext_reviews::ops::CreateReview {
             project: "demo",
             author: "tester",
@@ -493,7 +497,7 @@ fn seed_edge_corpus() -> (TempDir, String) {
         "Second: [t](rdm:task/t).",
     ] {
         rdm_ext_reviews::ops::add_comment(
-            &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
+            &mut rdm_server::host::hosted(&mut store, &mut support::host().host()),
             rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &id,
@@ -572,7 +576,7 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
             json!([
                 {"href": "/projects/demo/tasks/t", "title": "t"},
                 {"href": "/projects/demo/roadmaps/auth/phases/phase-2-build", "title": "Phase 2: build"},
-                {"href": "/projects/demo", "title": "p"},
+                {"href": "/projects/demo/docs/plan/p", "title": "p"},
                 {"href": review_hash, "title": "Review by tester"},
                 {"href": comment(1), "title": "Review by tester"},
             ]),
@@ -583,7 +587,7 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
                     "/projects/demo/roadmaps/auth/phases/phase-2-build",
                     "Phase 2: build",
                 ),
-                badge("Plan", "/projects/demo", "p"),
+                badge("Plan", "/projects/demo/docs/plan/p", "p"),
                 badge("Review", &review_hash, "Review by tester"),
                 badge("Review", &comment(1), "Review by tester"),
             ],
@@ -607,8 +611,8 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
             json!([
                 {"href": "/projects/demo/roadmaps/auth", "title": "auth"},
                 {"href": "/projects/demo/roadmaps/auth/phases/phase-1-design", "title": "Phase 1: design"},
-                {"href": "/projects/demo", "title": "p"},
-                {"href": "/projects/demo", "title": "q"},
+                {"href": "/projects/demo/docs/plan/p", "title": "p"},
+                {"href": "/projects/demo/docs/plan/q", "title": "q"},
                 {"href": comment(2), "title": "Review by tester"},
             ]),
             vec![
@@ -618,8 +622,8 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
                     "/projects/demo/roadmaps/auth/phases/phase-1-design",
                     "Phase 1: design",
                 ),
-                badge("Plan", "/projects/demo", "p"),
-                badge("Plan", "/projects/demo", "q"),
+                badge("Plan", "/projects/demo/docs/plan/p", "p"),
+                badge("Plan", "/projects/demo/docs/plan/q", "q"),
                 badge("Review", &comment(2), "Review by tester"),
             ],
         ),

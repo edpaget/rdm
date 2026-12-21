@@ -1,0 +1,395 @@
+//! Generic document routes: every kind the server's host registers, read
+//! through the kernel's `doc.list`, `doc.get` and `edge.list` operations.
+//!
+//! - `GET /projects/{project}/docs` — the registered kinds, each linking
+//!   its collection ([`docs_index`]).
+//! - `GET /projects/{project}/docs/{kind}` — a kind's documents
+//!   ([`list_docs`]).
+//! - `GET /projects/{project}/docs/{kind}/{*id}` — one document
+//!   ([`get_doc`]); the id may hold slashes, as a phase's
+//!   `<roadmap>/<stem>` does. `?at=<revision>` reads it as it was then.
+//!
+//! Each answers in JSON (the operation's output as it is), HAL (that, with
+//! `_links`) and HTML ([`Representation`]). An unregistered kind, or a
+//! document that does not exist, is 404 problem details.
+
+use askama::Template;
+use axum::extract::{Path, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::link::Link;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::content_type::{Representation, ResponseFormat};
+use crate::error::problem_detail_into_response;
+use crate::hal::{HalLink, HalResource};
+use crate::host::call_blocking;
+use crate::problem::ProblemDetail;
+use crate::review_views::docs_href;
+use crate::state::AppState;
+use crate::templates::{DocDetailPage, DocEntryView, DocLinkView, DocListPage, DocsIndexPage};
+
+/// The query a document read takes.
+#[derive(Debug, Default, Deserialize)]
+pub struct DocQuery {
+    /// The revision to read the document at; now when absent.
+    pub at: Option<String>,
+}
+
+/// A 404 problem details carrying `detail`.
+fn not_found(detail: String) -> Response {
+    problem_detail_into_response(ProblemDetail {
+        problem_type: "about:blank".to_string(),
+        title: "Not Found".to_string(),
+        status: StatusCode::NOT_FOUND.as_u16(),
+        detail: Some(detail),
+        instance: None,
+    })
+}
+
+/// The 404 for a kind `kinds` does not register.
+fn unknown_kind(kinds: &KindRegistry, kind: &str) -> Response {
+    let known: Vec<&str> = kinds.kinds().map(|kind| kind.name()).collect();
+    not_found(format!(
+        "no kind of document named `{kind}` is registered — expected one of: {}",
+        known.join(", ")
+    ))
+}
+
+/// `body` as `content_type`.
+fn typed(content_type: &'static str, body: String) -> Response {
+    ([(header::CONTENT_TYPE, content_type)], body).into_response()
+}
+
+/// `value` as `application/json`.
+fn json_body(value: &impl Serialize) -> Response {
+    typed(
+        "application/json",
+        serde_json::to_string(value).unwrap_or_default(),
+    )
+}
+
+/// `value` as `application/hal+json`.
+fn hal_body(value: &impl Serialize) -> Response {
+    typed(
+        "application/hal+json",
+        serde_json::to_string(value).unwrap_or_default(),
+    )
+}
+
+/// `page` rendered as `text/html`.
+fn html_body(page: &impl Template) -> Response {
+    typed(
+        "text/html; charset=utf-8",
+        page.render().expect("template rendering cannot fail"),
+    )
+}
+
+/// Runs `op` on `input`, answering its output, or the error's problem
+/// details.
+async fn call(state: &AppState, op: &str, input: Value) -> Result<Value, Response> {
+    call_blocking(state, op, input)
+        .await
+        .map(|outcome| outcome.output)
+        .map_err(|err| problem_detail_into_response(ProblemDetail::from(&err)))
+}
+
+/// The title of document `doc` (as `doc.get` gives it) of kind `kind`: its
+/// kind's title field, else its id.
+fn title_of(kinds: &KindRegistry, doc: &Value) -> String {
+    let id = doc["id"].as_str().unwrap_or_default();
+    let field = doc["kind"]
+        .as_str()
+        .and_then(|kind| kinds.kind(kind))
+        .and_then(|kind| kind.roles().title);
+    field
+        .and_then(|field| {
+            doc["entries"]
+                .as_array()?
+                .iter()
+                .find(|entry| entry["key"] == field)
+                .map(entry_value)
+                .map(|value| unquote(&value))
+        })
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// The value an entry (`{key, text}`, as `doc.get` gives it) holds: its
+/// text — the entry as written, `key: value` — after the key.
+fn entry_value(entry: &Value) -> String {
+    let key = entry["key"].as_str().unwrap_or_default();
+    let text = entry["text"].as_str().unwrap_or_default();
+    text.strip_prefix(key)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .unwrap_or(text)
+        .trim()
+        .to_string()
+}
+
+/// `text` without the quotes a YAML scalar written in matching single or
+/// double quotes carries.
+fn unquote(text: &str) -> String {
+    let text = text.trim();
+    for quote in ['"', '\''] {
+        if let Some(inner) = text
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+        {
+            return inner.to_string();
+        }
+    }
+    text.to_string()
+}
+
+/// `GET /projects/{project}/docs` — the registered kinds.
+pub async fn docs_index(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    representation: Representation,
+) -> Response {
+    let kinds: Vec<&str> = state.kinds().kinds().map(|kind| kind.name()).collect();
+    let value = json!({ "project": project, "kinds": kinds });
+    let collection = |kind: &str| format!("/projects/{project}/docs/{kind}");
+    match representation {
+        Representation::Json => json_body(&value),
+        Representation::Hal => {
+            let links = kinds
+                .iter()
+                .map(|kind| HalLink {
+                    href: collection(kind),
+                    title: Some((*kind).to_string()),
+                    templated: None,
+                })
+                .collect();
+            hal_body(
+                &HalResource::new(value, format!("/projects/{project}/docs"))
+                    .with_links("rdm:kind", links),
+            )
+        }
+        Representation::Html => html_body(&DocsIndexPage {
+            project: project.clone(),
+            kinds: kinds
+                .iter()
+                .map(|kind| DocLinkView {
+                    href: collection(kind),
+                    label: (*kind).to_string(),
+                })
+                .collect(),
+        }),
+    }
+}
+
+/// `GET /projects/{project}/docs/{kind}` — the kind's documents, through
+/// `doc.list`.
+pub async fn list_docs(
+    State(state): State<AppState>,
+    Path((project, kind)): Path<(String, String)>,
+    representation: Representation,
+) -> Response {
+    let kinds = state.kinds();
+    if kinds.kind(&kind).is_none() {
+        return unknown_kind(kinds, &kind);
+    }
+    let listed = match call(
+        &state,
+        "doc.list",
+        json!({ "project": project, "kinds": [kind] }),
+    )
+    .await
+    {
+        Ok(listed) => listed,
+        Err(response) => return response,
+    };
+    let docs = listed.as_array().cloned().unwrap_or_default();
+    let href = |doc: &Value| {
+        docs_href(
+            &project,
+            doc["kind"].as_str().unwrap_or_default(),
+            doc["id"].as_str().unwrap_or_default(),
+        )
+    };
+    match representation {
+        Representation::Json => json_body(&listed),
+        Representation::Html => html_body(&DocListPage {
+            project: project.clone(),
+            kind: kind.clone(),
+            docs: docs
+                .iter()
+                .map(|doc| DocLinkView {
+                    href: href(doc),
+                    label: title_of(kinds, doc),
+                })
+                .collect(),
+        }),
+        Representation::Hal => {
+            let embedded = docs
+                .iter()
+                .map(|doc| {
+                    serde_json::to_value(HalResource::new(doc.clone(), href(doc)))
+                        .unwrap_or(Value::Null)
+                })
+                .collect();
+            hal_body(
+                &HalResource::new(json!({}), format!("/projects/{project}/docs/{kind}"))
+                    .with_link("project", HalLink::new(format!("/projects/{project}/docs")))
+                    .with_embedded("docs", embedded),
+            )
+        }
+    }
+}
+
+/// The edges `edge.list` gives for document `label` in `direction`
+/// (`from` or `to`).
+async fn edges(
+    state: &AppState,
+    project: &str,
+    direction: &str,
+    label: &str,
+) -> Result<Vec<Value>, Response> {
+    call(
+        state,
+        "edge.list",
+        json!({ "project": project, direction: label }),
+    )
+    .await
+    .map(|edges| edges.as_array().cloned().unwrap_or_default())
+}
+
+/// The page an edge's target `uri` names: a document's generic page, or a
+/// code location's or commit's annotations page.
+fn target_href(kinds: &KindRegistry, project: &str, uri: &str) -> Option<String> {
+    match rdm_kernel::link::parse_in(kinds, uri).ok()? {
+        Link::Doc(doc) | Link::Part { doc, .. } => Some(docs_href(project, doc.kind(), doc.id())),
+        link @ (Link::Code { .. } | Link::Commit { .. }) => {
+            Some(crate::link_render::annotations_href(project, &link))
+        }
+    }
+}
+
+/// The generic page of the document `label` (`<kind>/<id>`) names.
+fn source_href(project: &str, label: &str) -> Option<String> {
+    let (kind, id) = label.split_once('/')?;
+    Some(docs_href(project, kind, id))
+}
+
+/// `GET /projects/{project}/docs/{kind}/{*id}` — one document, through
+/// `doc.get`, with its links and backlinks from `edge.list`.
+pub async fn get_doc(
+    State(state): State<AppState>,
+    Path((project, kind, id)): Path<(String, String, String)>,
+    Query(query): Query<DocQuery>,
+    representation: Representation,
+) -> Response {
+    let kinds = state.kinds();
+    if kinds.kind(&kind).is_none() {
+        return unknown_kind(kinds, &kind);
+    }
+    let mut input = json!({ "project": project, "kind": kind, "id": id });
+    if let Some(at) = &query.at {
+        input["at"] = json!(at);
+    }
+    let doc = match call(&state, "doc.get", input).await {
+        Ok(Value::Null) => {
+            return not_found(format!(
+                "no {kind} `{id}` in project `{project}`{}",
+                query
+                    .at
+                    .as_deref()
+                    .map(|at| format!(" at revision {at}"))
+                    .unwrap_or_default()
+            ));
+        }
+        Ok(doc) => doc,
+        Err(response) => return response,
+    };
+    let label = format!("{kind}/{id}");
+    if representation == Representation::Json {
+        return json_body(&doc);
+    }
+    let backlinks = match edges(&state, &project, "to", &label).await {
+        Ok(edges) => edges,
+        Err(response) => return response,
+    };
+    let mut sources: Vec<&str> = Vec::new();
+    for edge in &backlinks {
+        if let Some(source) = edge["source"].as_str()
+            && !sources.contains(&source)
+        {
+            sources.push(source);
+        }
+    }
+    if representation == Representation::Hal {
+        let outgoing = match edges(&state, &project, "from", &label).await {
+            Ok(edges) => edges,
+            Err(response) => return response,
+        };
+        let links = outgoing
+            .iter()
+            .filter_map(|edge| {
+                let uri = edge["target"].as_str()?;
+                Some(HalLink {
+                    href: target_href(kinds, &project, uri)?,
+                    title: Some(uri.to_string()),
+                    templated: None,
+                })
+            })
+            .collect();
+        let backlinks = sources
+            .iter()
+            .filter_map(|source| {
+                Some(HalLink {
+                    href: source_href(&project, source)?,
+                    title: Some((*source).to_string()),
+                    templated: None,
+                })
+            })
+            .collect();
+        let resource = HalResource::new(doc, docs_href(&project, &kind, &id))
+            .with_link("project", HalLink::new(format!("/projects/{project}/docs")))
+            .with_link(
+                "collection",
+                HalLink::new(format!("/projects/{project}/docs/{kind}")),
+            )
+            .with_links("rdm:link", links)
+            .with_links("rdm:backlink", backlinks);
+        return hal_body(&resource);
+    }
+    let body = doc["body"].as_str().unwrap_or_default().to_string();
+    let store = state.store();
+    let body_links = match crate::link_render::docs_body_links(kinds, &store, &project, &body) {
+        Ok(links) => links,
+        Err(err) => return crate::error::link_error_response(err, ResponseFormat::Html),
+    };
+    let page = DocDetailPage {
+        project: project.clone(),
+        kind: kind.clone(),
+        id: id.clone(),
+        title: title_of(kinds, &doc),
+        at: query.at.clone(),
+        entries: doc["entries"]
+            .as_array()
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|entry| DocEntryView {
+                        key: entry["key"].as_str().unwrap_or_default().to_string(),
+                        text: entry_value(entry),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        body_html: crate::markdown::render_markdown_with_links(&body, &body_links),
+        backlinks: sources
+            .iter()
+            .filter_map(|source| {
+                Some(DocLinkView {
+                    href: source_href(&project, source)?,
+                    label: (*source).to_string(),
+                })
+            })
+            .collect(),
+    };
+    html_body(&page)
+}

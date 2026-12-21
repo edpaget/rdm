@@ -11,10 +11,6 @@ publish = false
 [package.metadata.dist]
 dist = false
 
-[[bin]]
-name = "rdm-server"
-path = "src/main.rs"
-
 [dependencies]
 rdm-core = { path = "../rdm-core" }
 rdm-kernel = { path = "../rdm-kernel" }
@@ -31,7 +27,6 @@ rdm-host = { path = "../rdm-host" }
 rdm-store-fs = { path = "../rdm-store-fs" }
 rdm-store-git = { path = "../rdm-store-git", optional = true }
 rdm-git = { path = "../rdm-git", optional = true }
-anyhow = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }
 tower-http = { workspace = true }
@@ -52,6 +47,15 @@ git = ["dep:rdm-store-git", "dep:rdm-git"]
 # `/ops` suite runs only then.
 [[test]]
 name = "ops"
+required-features = ["git"]
+
+# Both read and write a git plan repo.
+[[test]]
+name = "generic_ops"
+required-features = ["git"]
+
+[[test]]
+name = "docs"
 required-features = ["git"]
 
 [dev-dependencies]

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+
+{% block title %}{{ title }} - rdm{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/">Home</a></li>
+<li><a href="/projects/{{ project }}/docs">{{ project }} documents</a></li>
+<li><a href="/projects/{{ project }}/docs/{{ kind }}">{{ kind }}</a></li>
+<li><span aria-current="page">{{ id }}</span></li>
+{% endblock %}
+
+{% block content %}
+<h1>{{ title }}</h1>
+{% if let Some(revision) = at %}
+<p>As of revision <code>{{ revision }}</code>.</p>
+{% endif %}
+<table class="frontmatter">
+  <tbody>
+    {% for entry in entries %}
+    <tr><th scope="row">{{ entry.key }}</th><td>{{ entry.text }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+<div class="body">{{ body_html|safe }}</div>
+{% if !backlinks.is_empty() %}
+<section id="referenced-by" class="referenced-by-section" aria-label="Referenced by">
+  <h2>Referenced by</h2>
+  <ul class="referenced-by-list">
+    {% for link in backlinks %}
+    <li><a href="{{ link.href }}">{{ link.label }}</a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

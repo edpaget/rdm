@@ -397,7 +397,8 @@ pub fn widgets(event: EventName, detail: EventDetail) -> Subscription {
     }
 }
 
-/// The lines of start log `log`: `start <pid>` and `exit <pid>`.
+/// The lines of start log `log`: `start <pid>`, `exit <pid>` and
+/// `call wait`.
 pub fn log_lines(log: &Path) -> Vec<String> {
     fs::read_to_string(log)
         .unwrap_or_default()

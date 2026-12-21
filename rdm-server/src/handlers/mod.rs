@@ -1,8 +1,10 @@
 /// Code-location annotations endpoint.
 pub mod annotations;
+/// Generic document routes over the kernel's `doc.*` and `edge.*` operations.
+pub mod docs;
 /// Health check endpoint.
 pub mod health;
-/// The host's plan-repo operations, `POST /ops/{name}`.
+/// Every registered operation over HTTP: `GET /ops`, `GET` and `POST /ops/{name}`.
 pub mod ops;
 /// Phase detail endpoint.
 pub mod phases;

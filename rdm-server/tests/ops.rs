@@ -2,6 +2,8 @@
 //! policy `docs/rest-api.md` states, against a real git-backed plan repo and
 //! a real bound listener, with the server pinned to its own changeset.
 
+mod support;
+
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
@@ -30,19 +32,24 @@ async fn spawn(loopback_only: bool) -> (TempDir, SocketAddr, Client) {
     store.commit_whole_tree("seed").unwrap();
 
     let state = AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         loopback_only,
         ..Default::default()
     }
-    .with_store_factory(Arc::new(|root: &Path, changeset: Option<&SessionId>| {
-        let store = GitStore::new(root)
-            .expect("temp dir must be a git repo")
-            .with_kinds(rdm_server::host::kinds());
-        Box::new(match changeset {
-            Some(id) => store.with_session_id(id.clone()),
-            None => store,
-        }) as Box<dyn VersionedStore + Send + Sync>
-    }))
+    .with_store_factory(Arc::new(
+        |root: &Path,
+         changeset: Option<&SessionId>,
+         kinds: &'static rdm_kernel::kind::KindRegistry| {
+            let store = GitStore::new(root)
+                .expect("temp dir must be a git repo")
+                .with_kinds(kinds);
+            Box::new(match changeset {
+                Some(id) => store.with_session_id(id.clone()),
+                None => store,
+            }) as Box<dyn VersionedStore + Send + Sync>
+        },
+    ))
     .with_resolved_changeset(Some(SERVER_CS.to_string()));
 
     let app = rdm_server::router::build_router(state);
@@ -332,10 +339,8 @@ async fn every_refused_operation_names_its_command_and_others_are_not_found() {
         let detail = body(resp).await["detail"].as_str().unwrap().to_string();
         assert!(detail.contains(command), "{op}: {detail}");
     }
-    for op in ["task.create", "no.such-op"] {
-        let resp = call(&client, addr, op, json!({})).await;
-        assert_eq!(resp.status(), 404, "{op}");
-    }
+    let resp = call(&client, addr, "no.such-op", json!({})).await;
+    assert_eq!(resp.status(), 404);
 }
 
 #[tokio::test]

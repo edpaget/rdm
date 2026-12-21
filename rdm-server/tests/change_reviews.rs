@@ -26,6 +26,8 @@
 //! source repository is a real temp git checkout, exactly as
 //! `tests/reviewed_gate.rs` seeds its fixtures.
 
+mod support;
+
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -352,7 +354,7 @@ fn seed_degraded_review(plan: &Path, head: &str) {
     ];
     for (anchor_state, intended_path) in comments {
         rdm_ext_reviews::ops::add_comment(
-            &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
+            &mut rdm_server::host::hosted(&mut store, &mut support::host().host()),
             rdm_ext_reviews::ops::AddComment {
                 project: PROJECT,
                 review_id: DEGRADED_REVIEW_ID,
@@ -365,7 +367,7 @@ fn seed_degraded_review(plan: &Path, head: &str) {
         .unwrap();
     }
     rdm_ext_reviews::ops::submit_review(
-        &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
+        &mut rdm_server::host::hosted(&mut store, &mut support::host().host()),
         PROJECT,
         DEGRADED_REVIEW_ID,
         Some(Verdict::Comment),
@@ -413,6 +415,7 @@ fn assert_degraded_targets_fail_open(served: &Value, head: &str) {
 
 async fn spawn(dir: &Path) -> (SocketAddr, Client) {
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()
@@ -495,7 +498,7 @@ async fn rest_change_review_matches_cli_resolution_when_a_source_resolves() {
     let doc = rdm_ext_reviews::ops::get_review(&store, PROJECT, REVIEW_ID).unwrap();
     let source = rdm_git::GitSourceRepo::new(src.path());
     let reading = rdm_ext_reviews::ops::resolve_review(
-        rdm_server::host::kinds(),
+        support::host().kinds(),
         &store,
         PROJECT,
         &doc.frontmatter,

@@ -93,3 +93,30 @@ fn serve_advertises_its_changeset() {
         "the boot warning names it: {boot}"
     );
 }
+
+/// `rdm serve` on a plan repo whose `rdm.toml` requires an extension this
+/// machine does not provide exits non-zero naming it, before it listens.
+#[test]
+fn serve_refuses_a_repo_requiring_an_absent_extension() {
+    let dir = tempfile::TempDir::new().unwrap();
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .arg("init")
+        .assert()
+        .success();
+    let config = dir.path().join("rdm.toml");
+    let mut toml = std::fs::read_to_string(&config).unwrap();
+    toml.push_str("\n[extensions.required]\nnope = \"^1\"\n");
+    std::fs::write(&config, toml).unwrap();
+
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["serve", "--port", "0"])
+        .timeout(std::time::Duration::from_secs(60))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("nope"))
+        .stderr(predicate::str::contains("listening").not());
+}

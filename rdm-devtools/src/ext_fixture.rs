@@ -26,8 +26,8 @@
 //! - `<n>.nested {op, input}` calls `op` through the host and returns
 //!   `{ok}` or `{err}`;
 //! - `<n>.sleep {ms, write?}` writes widget `write` when given, then
-//!   sleeps; `<n>.wait {ms}` sleeps and is read-only, so an event handler
-//!   may call it; `<n>.fail` fails with `<n>.failed`, and
+//!   sleeps; `<n>.wait {ms}` appends `call wait` to the scenario's start
+//!   log, then sleeps, and is read-only, so an event handler may call it; `<n>.fail` fails with `<n>.failed`, and
 //!   `<n>.bad-output` returns output its schema does not allow;
 //! - `<n>.events` returns every event it has received, and
 //!   `<n>.event-calls` the outcome of every operation its event handler
@@ -149,7 +149,8 @@ pub struct Scenario {
     #[serde(default)]
     pub fail_post_write: bool,
     /// The file the binary appends `start <pid>` to when it starts and
-    /// `exit <pid>` to when its stdin closes.
+    /// `exit <pid>` to when its stdin closes, and the extension `call wait`
+    /// to when a `wait` call begins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_log: Option<PathBuf>,
     /// Whether the binary exits with status 2 as soon as it starts.
@@ -272,6 +273,20 @@ impl ScenarioExtension {
             hints: AdapterHints::default(),
             renders: Vec::new(),
             view: false,
+        }
+    }
+
+    /// Appends `call wait` to the scenario's start log, if it names one:
+    /// the mark a test waits for to know a `wait` call is in flight.
+    fn log_wait(&self) {
+        use std::io::Write;
+        if let Some(path) = &self.scenario.start_log
+            && let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+        {
+            let _ = writeln!(file, "call wait");
         }
     }
 
@@ -1140,6 +1155,7 @@ impl Extension for ScenarioExtension {
                 Ok(json!({}))
             }
             "wait" => {
+                self.log_wait();
                 std::thread::sleep(Duration::from_millis(input["ms"].as_u64().unwrap_or(0)));
                 Ok(json!({}))
             }

@@ -87,6 +87,8 @@ mod tests {
 
     fn test_state() -> AppState {
         AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: std::path::PathBuf::from("/tmp/rdm-test"),
             quick_filters: Vec::new(),
             ..Default::default()

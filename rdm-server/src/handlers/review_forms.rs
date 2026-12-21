@@ -256,7 +256,7 @@ pub async fn start_review_form(
     // A bad target reference means a tampered or stale hidden field — there
     // is no trustworthy page to bounce back to, so error page it is.
     let target = match rdm_core::model::parse_review_target_ref(
-        crate::host::kinds(),
+        state.kinds(),
         &store,
         &project,
         &req.target,
@@ -292,7 +292,7 @@ pub async fn start_review_form(
         Err(e) => return redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string()),
     };
     if existing.is_none() {
-        let mut host = crate::host::host();
+        let mut host = state.host();
         let created = rdm_core::ops::mutate_with(&mut store, |s| {
             rdm_ext_reviews::ops::create_review(
                 &mut crate::host::hosted(s, &mut host),
@@ -364,7 +364,7 @@ pub async fn add_comment_form(
             redirect_err(&target_href, DRAFT_FRAGMENT, message)
         };
     }
-    let mut host = crate::host::host();
+    let mut host = state.host();
     let result = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::add_comment(
             &mut crate::host::hosted(s, &mut host),
@@ -485,7 +485,7 @@ pub async fn anchor_comment_form(
     // (`derive_text_quote` runs with `commit: None` inside
     // `anchor_from_selection`).
     let anchor_body = match rdm_ext_reviews::anchor::current_body_for_comment(
-        crate::host::kinds(),
+        state.kinds(),
         &store,
         &project,
         &review.frontmatter,
@@ -515,7 +515,7 @@ pub async fn anchor_comment_form(
             "fallback",
         ),
     };
-    let mut host = crate::host::host();
+    let mut host = state.host();
     let result = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::add_comment(
             &mut crate::host::hosted(s, &mut host),
@@ -617,7 +617,7 @@ pub async fn edit_comment_form(
             None => DocUpdate::Clear,
         }
     };
-    let mut host = crate::host::host();
+    let mut host = state.host();
     let result = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::update_comment(
             &mut crate::host::hosted(s, &mut host),
@@ -725,7 +725,7 @@ pub async fn submit_review_form(
             }
         },
     };
-    let mut host = crate::host::host();
+    let mut host = state.host();
     let result = rdm_core::ops::mutate_with(&mut store, |s| {
         if !req.summary.trim().is_empty() {
             rdm_ext_reviews::ops::set_summary(
@@ -863,6 +863,8 @@ mod tests {
         .unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()
@@ -1634,7 +1636,7 @@ mod tests {
         {
             let mut store = state.store();
             rdm_ext_plans::ops::create_plan(
-                &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+                &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
                 rdm_ext_plans::ops::CreatePlan {
                     project: "demo",
                     slug: "p1",
@@ -1663,7 +1665,7 @@ mod tests {
         assert_eq!(response.status(), 303);
         assert_eq!(
             decoded_location(&response),
-            format!("/projects/demo#review-{id}")
+            format!("/projects/demo/docs/plan/p1#review-{id}")
         );
         let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.state, ReviewState::Submitted);

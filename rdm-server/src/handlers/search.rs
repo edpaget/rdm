@@ -113,7 +113,7 @@ pub async fn search_items(
     };
 
     let status_filter = match &params.status {
-        Some(s) => match ItemStatus::parse_for_kinds(s, &kinds, crate::host::kinds()) {
+        Some(s) => match ItemStatus::parse_for_kinds(s, &kinds, state.kinds()) {
             Ok(status) => Some(status),
             Err(e) => {
                 return Err(problem_detail_into_response(ProblemDetail {
@@ -142,10 +142,10 @@ pub async fn search_items(
 
     // The search reads reviews through the host's `review.records`; the
     // registry stays `kinds()`.
-    let mut host = crate::host::host();
+    let mut host = state.host();
     let results = search(
         &mut crate::host::hosted(&mut store, &mut host),
-        crate::host::kinds(),
+        state.kinds(),
         &query,
         &filter,
     )
@@ -279,6 +279,8 @@ mod tests {
         .unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()

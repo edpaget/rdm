@@ -21,6 +21,7 @@ use std::ops::Range;
 use rdm_core::item_ref::ItemRef;
 use rdm_ext_links::Result;
 use rdm_ext_links::ops::{ReferringDoc, Resolved};
+use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::link::Link;
 use rdm_kernel::store::Store;
 
@@ -102,12 +103,13 @@ pub struct BodyLink {
 /// documentation (a project-load failure for a code link; a store failure
 /// while normalizing a numeric phase stem for an item link).
 pub fn resolve_body_links(
+    kinds: &'static KindRegistry,
     store: &impl Store,
     project: &str,
     containing_commit: Option<&str>,
     body: &str,
 ) -> Result<Vec<BodyLink>> {
-    let (links, diagnostics) = rdm_kernel::link::extract_links_in(crate::host::kinds(), body);
+    let (links, diagnostics) = rdm_kernel::link::extract_links_in(kinds, body);
 
     let mut item_cache: std::collections::HashMap<
         String,
@@ -123,20 +125,16 @@ pub fn resolve_body_links(
                     cached.clone()
                 } else {
                     let resolved = rdm_ext_links::ops::resolve_link(
-                        crate::host::kinds(),
+                        kinds,
                         store,
                         project,
                         containing_commit,
                         &link,
                     )?;
-                    let item_path = rdm_ext_links::ops::item_ref_path(
-                        crate::host::kinds(),
-                        store,
-                        project,
-                        target,
-                    )
-                    .ok()
-                    .map(|p| p.to_string());
+                    let item_path =
+                        rdm_ext_links::ops::item_ref_path(kinds, store, project, target)
+                            .ok()
+                            .map(|p| p.to_string());
                     let action = classify_item(store, project, &link, &resolved);
                     let entry = (item_path, resolved, action);
                     item_cache.insert(uri.clone(), entry.clone());
@@ -145,7 +143,7 @@ pub fn resolve_body_links(
             }
             Link::Code { .. } => {
                 let resolved = rdm_ext_links::ops::resolve_link(
-                    crate::host::kinds(),
+                    kinds,
                     store,
                     project,
                     containing_commit,
@@ -156,7 +154,7 @@ pub fn resolve_body_links(
             }
             Link::Commit { .. } => {
                 let resolved = rdm_ext_links::ops::resolve_link(
-                    crate::host::kinds(),
+                    kinds,
                     store,
                     project,
                     containing_commit,
@@ -192,6 +190,72 @@ pub fn resolve_body_links(
     Ok(out)
 }
 
+/// [`resolve_body_links`] for a generic document page: every `rdm:`
+/// document link (and part link) points at its target's generic document
+/// page, `/projects/{project}/docs/{kind}/{id}`, or is
+/// [`RenderAction::Broken`] when the target does not exist; a code or
+/// commit link renders as it does on every other page.
+///
+/// # Errors
+///
+/// As [`resolve_body_links`].
+pub fn docs_body_links(
+    kinds: &'static KindRegistry,
+    store: &impl Store,
+    project: &str,
+    body: &str,
+) -> Result<Vec<BodyLink>> {
+    let (links, diagnostics) = rdm_kernel::link::extract_links_in(kinds, body);
+    let mut out = Vec::with_capacity(links.len() + diagnostics.len());
+    for (range, link) in links {
+        let resolved = rdm_ext_links::ops::resolve_link(kinds, store, project, None, &link)?;
+        let action = match (&link, &resolved) {
+            (Link::Code { .. }, _) => classify_code(project, &resolved),
+            (Link::Commit { .. }, _) => classify_commit(project, &resolved),
+            (
+                _,
+                Resolved::Item {
+                    target,
+                    exists: true,
+                },
+            ) => RenderAction::ItemLink {
+                href: crate::review_views::docs_href(project, target.kind(), target.id()),
+                class: "rdm-link-item".to_string(),
+            },
+            (_, Resolved::Item { target, .. }) => RenderAction::Broken {
+                reason: format!(
+                    "target not found: {}",
+                    link.doc_label().unwrap_or_else(|| target.label())
+                ),
+            },
+            _ => RenderAction::Broken {
+                reason: "internal error: expected an item resolution".to_string(),
+            },
+        };
+        out.push(BodyLink {
+            range,
+            uri: link.to_string(),
+            item_path: None,
+            resolved,
+            action,
+        });
+    }
+    for diag in diagnostics {
+        let reason = diag.error.to_string();
+        out.push(BodyLink {
+            range: diag.range,
+            uri: diag.uri,
+            item_path: None,
+            resolved: Resolved::Broken {
+                reason: reason.clone(),
+            },
+            action: RenderAction::Broken { reason },
+        });
+    }
+    out.sort_by_key(|l| l.range.start);
+    Ok(out)
+}
+
 /// Classifies `link`, an item reference resolved to `resolved`, into its
 /// [`RenderAction`].
 ///
@@ -201,7 +265,8 @@ pub fn resolve_body_links(
 /// An existing target gets an [`RenderAction::ItemLink`] whose class
 /// carries the target's status (`rdm-status-<status>`) for a phase or task;
 /// a roadmap target has no status field, and a plan, review or run target
-/// has no detail route, so their class is the bare `rdm-link-item`.
+/// has no page of its own (it links to its generic document page), so
+/// their class is the bare `rdm-link-item`.
 fn classify_item(
     store: &impl Store,
     project: &str,
@@ -239,9 +304,9 @@ fn classify_item(
                 .ok()
                 .map(|doc| doc.frontmatter.status.to_string()),
         ),
-        // A plan has a status, but no rdm-server detail route yet, so it
-        // renders with the bare item class until plan support lands; a
-        // review or a run has no detail route either.
+        // A plan has a status, but no page of its own: it links to its
+        // generic document page with the bare item class, as a review or a
+        // run does.
         Some(ItemRef::Plan { .. }) | None => "rdm-link-item".to_string(),
     };
     RenderAction::ItemLink { href, class }
@@ -391,9 +456,13 @@ pub fn annotations_links(body_links: &[BodyLink]) -> Vec<crate::hal::HalLink> {
 ///
 /// Propagates `rdm_ext_links::ops::resolve_link` failures (a project
 /// that fails to load).
-pub fn code_permalink(store: &impl Store, project: &str, link: &Link) -> Result<Option<String>> {
-    let resolved =
-        rdm_ext_links::ops::resolve_link(crate::host::kinds(), store, project, None, link)?;
+pub fn code_permalink(
+    kinds: &'static KindRegistry,
+    store: &impl Store,
+    project: &str,
+    link: &Link,
+) -> Result<Option<String>> {
+    let resolved = rdm_ext_links::ops::resolve_link(kinds, store, project, None, link)?;
     Ok(match resolved {
         Resolved::Code { web_url, .. } | Resolved::Commit { web_url, .. } => {
             navigable_web_url(web_url.as_deref())
@@ -479,12 +548,13 @@ pub fn outgoing_link_views(
 /// Propagates `rdm_ext_links::ops::backlinks` failures — see its
 /// documentation.
 pub fn backlink_views(
+    kinds: &'static KindRegistry,
     store: &impl Store,
     project: &str,
     target: &ItemRef,
 ) -> Result<(Vec<crate::hal::HalLink>, Vec<serde_json::Value>)> {
     let entries = rdm_ext_links::ops::backlinks(
-        crate::host::kinds(),
+        kinds,
         store,
         project,
         &rdm_ext_links::ops::BacklinkTarget::Item(target.doc_ref()),
@@ -496,7 +566,7 @@ pub fn backlink_views(
                 .expect("BacklinkEntryJson always serializes")
         })
         .collect();
-    let hal = referenced_by(store, project, target)?
+    let hal = referenced_by(kinds, store, project, target)?
         .into_iter()
         .map(|v| crate::hal::HalLink {
             href: v.href,
@@ -520,12 +590,13 @@ pub fn backlink_views(
 /// Propagates `rdm_ext_links::ops::backlinks` failures — see its
 /// documentation.
 pub fn referenced_by(
+    kinds: &'static KindRegistry,
     store: &impl Store,
     project: &str,
     target: &ItemRef,
 ) -> Result<Vec<ReferencedByEntry>> {
     let entries = rdm_ext_links::ops::backlinks(
-        crate::host::kinds(),
+        kinds,
         store,
         project,
         &rdm_ext_links::ops::BacklinkTarget::Item(target.doc_ref()),
@@ -713,13 +784,14 @@ mod tests {
     }
 
     /// Seeds a plan implementing `task/<implements_task>` with `body`. Plans
-    /// have no rdm-server detail route yet, so this exists to exercise the
-    /// `Plan` arms of `classify_item` and `doc_ref_view`, which the shared
-    /// rendering module reaches today through any body that links to a plan
-    /// and through `referenced_by` on anything a plan body links to.
+    /// have no page of their own, only a generic document page, so this
+    /// exists to exercise the `Plan` arms of `classify_item` and
+    /// `doc_ref_view`, which the shared rendering module reaches today
+    /// through any body that links to a plan and through `referenced_by` on
+    /// anything a plan body links to.
     fn seed_plan(store: &mut FsStore, slug: &str, title: &str, implements_task: &str, body: &str) {
         rdm_ext_plans::ops::create_plan(
-            &mut crate::host::hosted(store, &mut crate::host::host()),
+            &mut crate::host::hosted(store, &mut crate::test_host().host()),
             rdm_ext_plans::ops::CreatePlan {
                 project: "demo",
                 slug,
@@ -740,7 +812,7 @@ mod tests {
         let (_dir, mut store) = tmp_store();
         seed_task(&mut store, "fix-bug", "Fix bug");
         let body = "See [the task](rdm:task/fix-bug) for details.";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 1);
         assert_eq!(
             links[0].action,
@@ -755,7 +827,7 @@ mod tests {
     fn item_link_to_dangling_task_is_broken() {
         let (_dir, store) = tmp_store();
         let body = "See [gone](rdm:task/does-not-exist).";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 1);
         assert!(
             matches!(&links[0].action, RenderAction::Broken { reason } if reason.contains("does-not-exist"))
@@ -766,7 +838,7 @@ mod tests {
     fn malformed_link_is_broken() {
         let (_dir, store) = tmp_store();
         let body = "See [bad](rdm:foo/bar).";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 1);
         assert!(matches!(&links[0].action, RenderAction::Broken { .. }));
     }
@@ -775,7 +847,7 @@ mod tests {
     fn code_link_without_source_has_no_web_url() {
         let (_dir, store) = tmp_store();
         let body = "See [src](rdm:src/a/b.rs#L5).";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 1);
         let RenderAction::CodeLink {
             web_url,
@@ -822,7 +894,8 @@ mod tests {
         let (_dir, store) = tmp_store();
         let sha = "c".repeat(40);
         let body = "See [src](rdm:src/src/lib.rs#L2-L4).";
-        let links = resolve_body_links(&store, "demo", Some(&sha), body).unwrap();
+        let links =
+            resolve_body_links(crate::test_kinds(), &store, "demo", Some(&sha), body).unwrap();
         let href = annotations_href_of(&links[0].action).expect("an annotations href");
         assert_eq!(
             decoded_target(&href),
@@ -834,7 +907,14 @@ mod tests {
     fn code_link_annotations_href_keeps_an_explicit_rev_over_the_containing_commit() {
         let (_dir, store) = tmp_store();
         let body = "See [src](rdm:src/a+b/c.rs@v1.0).";
-        let links = resolve_body_links(&store, "demo", Some(&"c".repeat(40)), body).unwrap();
+        let links = resolve_body_links(
+            crate::test_kinds(),
+            &store,
+            "demo",
+            Some(&"c".repeat(40)),
+            body,
+        )
+        .unwrap();
         let href = annotations_href_of(&links[0].action).expect("an annotations href");
         assert_eq!(decoded_target(&href), "rdm:src/a+b/c.rs@v1.0");
     }
@@ -843,7 +923,7 @@ mod tests {
     fn commit_link_gets_an_annotations_href() {
         let (_dir, store) = tmp_store();
         let body = "Landed in [c](rdm:src@a1b2c3d).";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         let href = annotations_href_of(&links[0].action).expect("an annotations href");
         assert_eq!(decoded_target(&href), "rdm:src@a1b2c3d");
     }
@@ -852,7 +932,7 @@ mod tests {
     fn broken_link_gets_no_annotations_href() {
         let (_dir, store) = tmp_store();
         let body = "Landed in [c](rdm:src@).";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert!(matches!(links[0].action, RenderAction::Broken { .. }));
         assert_eq!(annotations_href_of(&links[0].action), None);
     }
@@ -866,7 +946,7 @@ mod tests {
         let (_dir, mut store) = tmp_store();
         seed_project_source(&mut store, "demo", "/srv/checkouts/demo");
         let body = "[a](rdm:src/a.rs@abc1234#L1) [b](rdm:src@abc1234)";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 2);
         for link in &links {
             assert!(
@@ -887,7 +967,7 @@ mod tests {
     fn annotations_links_dedupe_by_href() {
         let (_dir, store) = tmp_store();
         let body = "[a](rdm:src@a1b2c3d) [b](rdm:src@a1b2c3d) [c](rdm:src/x.rs) [d](rdm:task/nope)";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         let hal = annotations_links(&links);
         assert_eq!(hal.len(), 2);
         assert_eq!(decoded_target(&hal[0].href), "rdm:src@a1b2c3d");
@@ -934,14 +1014,18 @@ mod tests {
             lines: Some((2, Some(4))),
         };
         assert_eq!(
-            code_permalink(&store, "demo", &code).unwrap().as_deref(),
+            code_permalink(crate::test_kinds(), &store, "demo", &code)
+                .unwrap()
+                .as_deref(),
             Some("https://github.com/acme/demo/blob/abc1234/src/lib.rs#L2-L4")
         );
         let commit = Link::Commit {
             rev: "abc1234".to_string(),
         };
         assert_eq!(
-            code_permalink(&store, "demo", &commit).unwrap().as_deref(),
+            code_permalink(crate::test_kinds(), &store, "demo", &commit)
+                .unwrap()
+                .as_deref(),
             Some("https://github.com/acme/demo/commit/abc1234")
         );
     }
@@ -962,7 +1046,10 @@ mod tests {
                 rev: "abc1234".to_string(),
             },
         ] {
-            assert_eq!(code_permalink(&store, "demo", &link).unwrap(), None);
+            assert_eq!(
+                code_permalink(crate::test_kinds(), &store, "demo", &link).unwrap(),
+                None
+            );
         }
     }
 
@@ -972,7 +1059,7 @@ mod tests {
         seed_project_source(&mut store, "demo", "https://github.com/acme/demo");
 
         let body = "See [src](rdm:src/a/b.rs@abc123#L5-L12) for details.";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 1);
         assert!(matches!(
             &links[0].action,
@@ -1000,7 +1087,7 @@ mod tests {
         seed_project_source(&mut store, "demo", "https://github.com/acme/demo");
 
         let body = "Landed in [landed](rdm:src@a1b2c3d).";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 1);
         assert!(matches!(
             &links[0].action,
@@ -1020,7 +1107,7 @@ mod tests {
         let (_dir, mut store) = tmp_store();
         seed_task(&mut store, "fix-bug", "Fix bug");
         let body = "[a](rdm:task/fix-bug) and [b](rdm:task/fix-bug)";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].action, links[1].action);
     }
@@ -1030,7 +1117,7 @@ mod tests {
         let (_dir, mut store) = tmp_store();
         seed_task(&mut store, "reviewed-task", "Reviewed task");
         let review = rdm_ext_reviews::ops::create_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "ed",
@@ -1046,7 +1133,7 @@ mod tests {
         .unwrap();
         let id = review.frontmatter.id.clone();
         rdm_ext_reviews::ops::add_comment(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &id,
@@ -1060,7 +1147,7 @@ mod tests {
         rdm_kernel::store::Store::commit(&mut store).unwrap();
 
         let found = RenderAction::ItemLink {
-            href: "/projects/demo".to_string(),
+            href: format!("/projects/demo/docs/review/{id}"),
             class: "rdm-link-item".to_string(),
         };
         let missing = RenderAction::Broken {
@@ -1078,7 +1165,8 @@ mod tests {
                 .iter()
                 .map(|fragment| format!("[x](rdm:review/{id}{fragment}) "))
                 .collect();
-            let links = resolve_body_links(&store, "demo", None, &body).unwrap();
+            let links =
+                resolve_body_links(crate::test_kinds(), &store, "demo", None, &body).unwrap();
             let actions: Vec<RenderAction> = links.into_iter().map(|l| l.action).collect();
             assert_eq!(actions, expected, "{body}");
         }
@@ -1095,6 +1183,7 @@ mod tests {
             "See [the task](rdm:task/fix-bug).",
         );
         let entries = referenced_by(
+            crate::test_kinds(),
             &store,
             "demo",
             &ItemRef::Task {
@@ -1117,7 +1206,7 @@ mod tests {
         seed_task(&mut store, "reviewed-task", "Reviewed task");
 
         let review = rdm_ext_reviews::ops::create_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "ed",
@@ -1133,7 +1222,7 @@ mod tests {
         .unwrap();
         let review_id = review.frontmatter.id.clone();
         rdm_ext_reviews::ops::add_comment(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &review_id,
@@ -1151,6 +1240,7 @@ mod tests {
         // real HTML anchor on the REVIEW'S TARGET's detail page -- never
         // the JSON-only `/reviews/{id}` route.
         let entries = referenced_by(
+            crate::test_kinds(),
             &store,
             "demo",
             &ItemRef::Task {
@@ -1171,6 +1261,7 @@ mod tests {
         let (_dir, mut store) = tmp_store();
         seed_task(&mut store, "lonely", "Lonely");
         let entries = referenced_by(
+            crate::test_kinds(),
             &store,
             "demo",
             &ItemRef::Task {
@@ -1193,7 +1284,7 @@ mod tests {
         let (_dir, mut store) = tmp_store();
         seed_roadmap_with_phase(&mut store, "auth", "Design", "Phase body.");
         let body = "See [the roadmap](rdm:roadmap/auth) for details.";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 1);
         assert_eq!(
             links[0].action,
@@ -1223,7 +1314,7 @@ mod tests {
         let (_dir, mut store) = tmp_store();
         seed_task(&mut store, "fix-bug", "Fix bug");
         let body = "[ok](rdm:task/fix-bug) [gone](rdm:task/does-not-exist) [src](rdm:src/a/b.rs)";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 3);
         assert!(matches!(links[0].action, RenderAction::ItemLink { .. }));
         assert!(matches!(links[1].action, RenderAction::Broken { .. }));
@@ -1252,20 +1343,22 @@ mod tests {
             "Plan body.",
         );
         let body = "See [the plan](rdm:plan/impl-fix-bug) for details.";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 1);
         assert_eq!(
             links[0].action,
             RenderAction::ItemLink {
-                // The project-page stub href until plan detail routes land.
-                href: "/projects/demo".to_string(),
+                // A plan has no page of its own: its generic document page.
+                href: "/projects/demo/docs/plan/impl-fix-bug".to_string(),
                 class: "rdm-link-item".to_string(),
             }
         );
 
         let html = crate::markdown::render_markdown_with_links(body, &links);
         assert!(
-            html.contains(r#"<a class="rdm-link-item" href="/projects/demo">the plan</a>"#),
+            html.contains(
+                r#"<a class="rdm-link-item" href="/projects/demo/docs/plan/impl-fix-bug">the plan</a>"#
+            ),
             "got: {html}"
         );
     }
@@ -1274,7 +1367,7 @@ mod tests {
     fn item_link_to_dangling_plan_is_broken() {
         let (_dir, store) = tmp_store();
         let body = "See [gone](rdm:plan/does-not-exist).";
-        let links = resolve_body_links(&store, "demo", None, body).unwrap();
+        let links = resolve_body_links(crate::test_kinds(), &store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 1);
         assert!(
             matches!(&links[0].action, RenderAction::Broken { reason } if reason.contains("does-not-exist"))
@@ -1294,6 +1387,7 @@ mod tests {
             "Depends on [the task](rdm:task/fix-bug).",
         );
         let entries = referenced_by(
+            crate::test_kinds(),
             &store,
             "demo",
             &ItemRef::Task {
@@ -1304,6 +1398,6 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].kind_label, "Plan");
         assert_eq!(entries[0].title, "Implement fix");
-        assert_eq!(entries[0].href, "/projects/demo");
+        assert_eq!(entries[0].href, "/projects/demo/docs/plan/impl-fix-bug");
     }
 }

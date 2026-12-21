@@ -46,9 +46,11 @@ use crate::view::View;
 
 mod cache;
 mod connection;
+mod shared;
 
 pub use cache::{ManifestCache, Mtime, Stamp};
 use connection::{Answer, Connection, round_millis};
+pub use shared::SharedExecutable;
 
 /// How long a child may take to answer `initialize` when its manifest is
 /// read at registration, before any call gives a deadline.

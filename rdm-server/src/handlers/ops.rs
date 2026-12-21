@@ -1,39 +1,61 @@
-//! `POST /ops/{name}`: the host's plan-repo operations over HTTP, under an
-//! explicit policy.
+//! `/ops`: every operation the server's host registers, over HTTP, under
+//! one stated policy.
 //!
-//! The route serves only the host's own operations (`repo.*`, `session.*`,
-//! `remote.*`), each one top-level call over the request's store — the
-//! store pinned to the server's own changeset, the one every HTTP mutation
-//! journals to and `X-Rdm-Changeset` names. Which of them a remote caller
-//! may run, and with which inputs, is the allowlist below ([`policy`]), not
-//! an operation hint: security by a stated list, documented in
-//! `docs/rest-api.md`. Every other operation is 404 here until the generic
-//! operation route serves them.
+//! `POST /ops/{name}` runs operation `name` on the request body, a JSON
+//! object, as its input ([`call_operation`]). In order:
 //!
-//! The body is the operation's input as a JSON object, and only a JSON body
-//! is accepted (anything else is 415), so a cross-site form cannot post one.
-//! While the server is bound to loopback ([`AppState::loopback_only`]), a
-//! request whose `Host` header does not name a loopback host is refused
-//! (403), which defeats DNS rebinding.
+//! 1. An operation the host does not register is 404.
+//! 2. The host's own plan-repo operations (`repo.*`, `session.*`,
+//!    `remote.*`, the `repo` extension's) are answered only as the
+//!    allowlist below says ([`policy`]) — security by a stated list, not by
+//!    an operation hint. One the list does not name is refused (403).
+//! 3. An operation whose hints set `local` acts on the adapter's machine,
+//!    so it is refused (403), naming the command to run at the server's
+//!    shell.
+//! 4. Every other operation runs as one top-level call over the request's
+//!    store — the store pinned to the server's own changeset, the one every
+//!    HTTP mutation journals to and `X-Rdm-Changeset` names. The call
+//!    attaches no workspace.
 //!
-//! Each call's context carries the remotes the plan repo's config names
-//! (`rdm_core::config::ConfiguredRemotes`, read on each call), as the CLI's
-//! does, so `repo.status` reports the same sync as `rdm status`.
+//! Only a JSON body is accepted (anything else is 415). The answer is
+//! `{output, warnings}`, or problem details whose status the error's class
+//! gives: input the operation's schema refuses is 400, a `pre-write` or
+//! `validate` refusal 409. A mutating operation's response — whatever its
+//! status — tells the router so ([`OpMutates`]), which marks it
+//! `X-Rdm-Staged`; a successful one runs the mutation policy
+//! ([`AppState::post_mutate`]) as a mutating resource route does.
+//!
+//! The call runs on a blocking thread ([`crate::host::call_blocking`]), so
+//! a call waiting on an executable extension's process holds up no request
+//! that does not involve it.
+//!
+//! `GET /ops` lists the registered operations and the extensions refused at
+//! registration, as `rdm op list` lists them, and `GET /ops/{name}` gives
+//! one operation's spec — each in JSON, HAL and HTML ([`Representation`]).
+//!
+//! The request-forgery layer ([`crate::forgery`]) guards `/ops` as it
+//! guards every route.
 
+use askama::Template;
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use rdm_host::{CallContext, ExtensionError, Ports, Warning};
+use rdm_host::{CommandShape, ExtensionHost, OperationSpec, RepoExtension, Warning};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
+use crate::hal::{HalLink, HalResource};
 use crate::problem::ProblemDetail;
+use crate::router::OpMutates;
 use crate::state::AppState;
+use crate::templates::{OpDetailPage, OpRow, OpsPage};
 
-/// What the server does with one host operation called over HTTP.
+/// What the server does with one of the host's plan-repo operations called
+/// over HTTP.
 #[derive(Debug, Clone, Copy)]
 enum Policy {
     /// Answered, unless an input the check refuses is given.
@@ -83,8 +105,8 @@ fn discard_input(input: &Value) -> Option<&'static str> {
     set(input, "all").then_some("rdm discard --force --all")
 }
 
-/// The HTTP policy for host operation `op`, or `None` when `op` is not one
-/// (404).
+/// The HTTP policy for plan-repo operation `op`, or `None` when the list
+/// does not name it (403).
 ///
 /// The `remote.*` refusals are the current policy pending task
 /// `remote-commands-over-http`, which tracks serving fetch, push, pull and
@@ -116,21 +138,13 @@ fn policy(op: &str) -> Option<Policy> {
     })
 }
 
-/// Whether `host`, a `Host` header's value, names a loopback host, on any
-/// port: `localhost`, `127.0.0.1` or `[::1]`.
-fn is_loopback_host(host: &str) -> bool {
-    let name = if let Some(rest) = host.strip_prefix('[') {
-        match rest.split_once(']') {
-            Some((name, port)) if port.is_empty() || port.starts_with(':') => name,
-            _ => return false,
-        }
-    } else {
-        host.split_once(':').map_or(host, |(name, _)| name)
-    };
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "localhost" | "127.0.0.1" | "::1"
-    )
+/// The command that runs `spec` at a shell: `rdm` and the words of the
+/// command its hints generate, else `rdm op call`.
+fn shell_command(spec: &OperationSpec) -> String {
+    match CommandShape::new(spec, &[]) {
+        Ok(shape) if !shape.path.is_empty() => format!("rdm {}", shape.path.join(" ")),
+        _ => format!("rdm op call {} --input '<json>'", spec.name),
+    }
 }
 
 /// A Problem Details response of `status` and `title` carrying `detail`.
@@ -149,6 +163,15 @@ fn forbidden(detail: String) -> Response {
     problem(StatusCode::FORBIDDEN, "Forbidden", detail)
 }
 
+/// A 404 for an operation `host` does not register.
+fn unknown(name: &str) -> Response {
+    problem(
+        StatusCode::NOT_FOUND,
+        "Not Found",
+        format!("no operation named `{name}` is registered — `GET /ops` lists them"),
+    )
+}
+
 /// The successful response: the operation's output and the warnings it
 /// recorded.
 #[derive(Serialize)]
@@ -157,32 +180,52 @@ struct OpResponse {
     warnings: Vec<Warning>,
 }
 
-/// `POST /ops/{name}` — runs host operation `name` on the request body as
-/// its input, under the [module](self)'s policy.
+/// `POST /ops/{name}` — runs operation `name` on the request body as its
+/// input, under the [module](self)'s policy.
 pub async fn call_operation(
     State(state): State<AppState>,
     Path(name): Path<String>,
-    headers: HeaderMap,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    if state.loopback_only {
-        let host = headers
-            .get(header::HOST)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default();
-        if !is_loopback_host(host) {
-            return forbidden(format!(
-                "this server is bound to loopback and answers /ops only for a loopback Host \
-                 header, not `{host}`"
-            ));
-        }
+    let Some((extension, spec)) = state
+        .host()
+        .operation(&name)
+        .map(|(extension, spec)| (extension.to_string(), spec.clone()))
+    else {
+        return unknown(&name);
+    };
+    let mut response = answer(&state, &name, &extension, &spec, payload).await;
+    if spec.mutates {
+        response.extensions_mut().insert(OpMutates(true));
     }
-    let Some(policy) = policy(&name) else {
-        return problem(
-            StatusCode::NOT_FOUND,
-            "Not Found",
-            format!("/ops serves only the host's plan-repo operations, not `{name}`"),
-        );
+    response
+}
+
+/// The answer to `POST /ops/{name}` for registered operation `spec` of
+/// `extension`.
+async fn answer(
+    state: &AppState,
+    name: &str,
+    extension: &str,
+    spec: &OperationSpec,
+    payload: Result<Json<Value>, JsonRejection>,
+) -> Response {
+    let repo_policy = if extension == RepoExtension::NAME {
+        let Some(policy) = policy(name) else {
+            return forbidden(format!(
+                "`{name}` is not served over HTTP — run `rdm op call {name}` at the server's \
+                 shell"
+            ));
+        };
+        Some(policy)
+    } else if spec.hints.local {
+        return forbidden(format!(
+            "`{name}` acts on the machine it runs on, so it is not served over HTTP — run \
+             `{}` at the server's shell",
+            shell_command(spec)
+        ));
+    } else {
+        None
     };
     let input = match payload {
         Ok(Json(input)) => input,
@@ -195,46 +238,30 @@ pub async fn call_operation(
             );
         }
     };
-    let refused_with = match policy {
-        Policy::Refused(command) => Some(command),
-        Policy::Allowed(check) | Policy::AllowedOutsideMerge(check, _) => check(&input),
-    };
-    if let Some(command) = refused_with {
-        return forbidden(format!(
-            "`{name}` with this input is not served over HTTP — run `{command}` at the \
-             server's shell"
-        ));
-    }
-
-    let mut store = state.store();
-    if let Policy::AllowedOutsideMerge(_, command) = policy
-        && let Some(repo) = store.plan_repo()
-    {
-        match repo.merge_in_progress() {
-            Ok(false) => {}
-            Ok(true) => {
-                return forbidden(format!(
-                    "`{name}` is not served over HTTP while a merge is in progress: it would \
-                     abort the operator's merge — run `{command}` at the server's shell"
-                ));
-            }
-            Err(err) => {
-                return problem_detail_into_response(ProblemDetail::from(
-                    &rdm_core::error::Error::from(err),
-                ));
-            }
+    if let Some(policy) = repo_policy {
+        let refused_with = match policy {
+            Policy::Refused(command) => Some(command),
+            Policy::Allowed(check) | Policy::AllowedOutsideMerge(check, _) => check(&input),
+        };
+        if let Some(command) = refused_with {
+            return forbidden(format!(
+                "`{name}` with this input is not served over HTTP — run `{command}` at the \
+                 server's shell"
+            ));
+        }
+        if let Policy::AllowedOutsideMerge(_, command) = policy
+            && let Some(response) = refuse_during_merge(state, name, command)
+        {
+            return response;
         }
     }
-    // Read on each call, so a long-lived server sees a `remote.default` set
-    // after it started.
-    let remotes = rdm_core::config::ConfiguredRemotes::at(&state.plan_root);
-    let context =
-        rdm_host::repo_ops::with_remotes(CallContext::new(None), remotes.status, remotes.default);
-    let outcome = crate::host::host().call(Ports::new(&mut store, &context), &name, input);
-    match outcome {
+    match crate::host::call_blocking(state, name, input).await {
         Ok(outcome) => {
             for report in &outcome.reports {
                 eprintln!("WARN: {name}: {report}");
+            }
+            if spec.mutates {
+                state.post_mutate();
             }
             (
                 StatusCode::OK,
@@ -245,40 +272,154 @@ pub async fn call_operation(
             )
                 .into_response()
         }
-        Err(err) => problem_detail_into_response(ProblemDetail::from(&ExtensionError::from(err))),
+        Err(err) => problem_detail_into_response(ProblemDetail::from(&err)),
+    }
+}
+
+/// The refusal (403) of `name` while a merge is in progress in the plan
+/// repo, or `None` when none is.
+fn refuse_during_merge(state: &AppState, name: &str, command: &str) -> Option<Response> {
+    let mut store = state.store();
+    let repo = store.plan_repo()?;
+    match repo.merge_in_progress() {
+        Ok(false) => None,
+        Ok(true) => Some(forbidden(format!(
+            "`{name}` is not served over HTTP while a merge is in progress: it would abort the \
+             operator's merge — run `{command}` at the server's shell"
+        ))),
+        Err(err) => Some(problem_detail_into_response(ProblemDetail::from(
+            &rdm_core::error::Error::from(err),
+        ))),
+    }
+}
+
+/// `spec` as JSON, with the extension that registers it.
+fn spec_json(extension: &str, spec: &OperationSpec) -> Value {
+    let mut entry = serde_json::to_value(spec).unwrap_or(Value::Null);
+    entry["extension"] = json!(extension);
+    entry
+}
+
+/// The operations `host` registers and the extensions it refused, as
+/// `rdm op list --format json` prints them.
+fn listing(host: &ExtensionHost<'_>) -> Value {
+    let operations: Vec<Value> = host
+        .operations()
+        .into_iter()
+        .map(|(extension, spec)| spec_json(extension, spec))
+        .collect();
+    let refused: Vec<Value> = host
+        .refusals()
+        .iter()
+        .map(|refusal| {
+            let mut entry = serde_json::to_value(refusal).unwrap_or(Value::Null);
+            entry["message"] = json!(refusal.to_string());
+            entry
+        })
+        .collect();
+    json!({ "operations": operations, "refused": refused })
+}
+
+/// `body` as `content_type`.
+fn typed(content_type: &'static str, body: String) -> Response {
+    ([(header::CONTENT_TYPE, content_type)], body).into_response()
+}
+
+/// `value` as `application/json`.
+fn json_body(value: &impl Serialize) -> Response {
+    typed(
+        "application/json",
+        serde_json::to_string(value).unwrap_or_default(),
+    )
+}
+
+/// `value` as `application/hal+json`.
+fn hal_body(value: &impl Serialize) -> Response {
+    typed(
+        "application/hal+json",
+        serde_json::to_string(value).unwrap_or_default(),
+    )
+}
+
+/// `page` rendered as `text/html`.
+fn html_body(page: &impl Template) -> Response {
+    typed(
+        "text/html; charset=utf-8",
+        page.render().expect("template rendering cannot fail"),
+    )
+}
+
+/// `GET /ops` — the registered operations and the refused extensions.
+pub async fn list_operations(
+    State(state): State<AppState>,
+    representation: Representation,
+) -> Response {
+    let host = state.host();
+    match representation {
+        Representation::Json => json_body(&listing(&host)),
+        Representation::Hal => {
+            let links = host
+                .operations()
+                .into_iter()
+                .map(|(_, spec)| HalLink {
+                    href: format!("/ops/{}", spec.name),
+                    title: Some(spec.summary.clone()),
+                    templated: None,
+                })
+                .collect();
+            hal_body(&HalResource::new(listing(&host), "/ops").with_links("rdm:operation", links))
+        }
+        Representation::Html => html_body(&OpsPage {
+            operations: host
+                .operations()
+                .into_iter()
+                .map(|(extension, spec)| OpRow {
+                    name: spec.name.clone(),
+                    extension: extension.to_string(),
+                    access: if spec.mutates { "mutates" } else { "read-only" },
+                    local: spec.hints.local,
+                    summary: spec.summary.clone(),
+                })
+                .collect(),
+            refused: host.refusals().iter().map(ToString::to_string).collect(),
+        }),
+    }
+}
+
+/// `GET /ops/{name}` — one operation's spec.
+pub async fn describe_operation(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    representation: Representation,
+) -> Response {
+    let host = state.host();
+    let Some((extension, spec)) = host.operation(&name) else {
+        return unknown(&name);
+    };
+    match representation {
+        Representation::Json => json_body(&spec_json(extension, spec)),
+        Representation::Hal => hal_body(
+            &HalResource::new(spec_json(extension, spec), format!("/ops/{name}"))
+                .with_link("collection", HalLink::new("/ops")),
+        ),
+        Representation::Html => {
+            let pretty = |schema: &Value| serde_json::to_string_pretty(schema).unwrap_or_default();
+            html_body(&OpDetailPage {
+                name: spec.name.clone(),
+                extension: extension.to_string(),
+                summary: spec.summary.clone(),
+                access: if spec.mutates { "mutates" } else { "read-only" },
+                local: spec.hints.local,
+                input: pretty(&spec.input),
+                output: pretty(&spec.output),
+            })
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn loopback_hosts_are_recognised_on_any_port() {
-        for host in [
-            "localhost",
-            "localhost:3000",
-            "LOCALHOST:1",
-            "127.0.0.1",
-            "127.0.0.1:8080",
-            "[::1]",
-            "[::1]:3000",
-        ] {
-            assert!(is_loopback_host(host), "{host}");
-        }
-        for host in [
-            "",
-            "evil.example",
-            "evil.example:3000",
-            "localhost.evil.example",
-            "127.0.0.2",
-            "[::2]:3000",
-            "[::1]x",
-        ] {
-            assert!(!is_loopback_host(host), "{host}");
-        }
-    }
 
     #[test]
     fn the_policy_refuses_the_inputs_that_reach_beyond_the_server_s_changeset() {

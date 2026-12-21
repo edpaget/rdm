@@ -6,9 +6,19 @@ rdm includes a REST API server for programmatic integrations beyond the CLI.
 
 ```bash
 rdm serve --port 8400
+rdm serve --autocommit --changeset web-ui   # commit every mutation, into changeset web-ui
 ```
 
-The server binds to `127.0.0.1` by default. Use `--bind` to change the bind address.
+`rdm serve` is the only way to start the server; there is no separate
+`rdm-server` binary. It binds to `127.0.0.1` by default. Use `--bind` to
+change the bind address. `--autocommit` and `--changeset <ID>` are described
+under [Committing on every mutation](#committing-on-every-mutation).
+
+The server serves the same extensions the CLI runs: every built-in this build
+compiles in, then each executable extension the global config trusts. It
+refuses to start, naming what is unmet, on a plan repo whose `rdm.toml`
+requires an extension this machine does not provide, as every `rdm` command
+does.
 
 ## Endpoints
 
@@ -26,17 +36,25 @@ Endpoints mirror the CLI commands. All endpoints accept and return JSON by defau
 | `POST` | `/projects/:project/tasks` | Create a new task |
 | `PATCH` | `/projects/:project/tasks/:task` | Update a task |
 | `GET` | `/projects/:project/annotations?target=…` | List what annotates a code location (see [Code-location annotations](#code-location-annotations)) |
-| `POST` | `/ops/:name` | Run one of the host's plan-repo operations (see [Plan-repo operations](#plan-repo-operations-post-opsname)) |
+| `GET` | `/ops` | List every registered operation (see [Operations](#operations-ops)) |
+| `GET` | `/ops/:name` | Describe one operation: its summary, input and output schemas, `mutates` |
+| `POST` | `/ops/:name` | Run one operation (see [Operations](#operations-ops)) |
+| `GET` | `/projects/:project/docs` | List the registered kinds of document (see [Documents](#documents-projectsprojectdocs)) |
+| `GET` | `/projects/:project/docs/:kind` | List a kind's documents |
+| `GET` | `/projects/:project/docs/:kind/:id` | Show one document; the id may hold slashes (a phase is `<roadmap>/<stem>`) |
 
-## Plan-repo operations: `POST /ops/:name`
+## Operations: `/ops`
 
-The host's own plan-repo operations — `repo.status`, `repo.commit`,
-`repo.discard`, `repo.conflicts`, `session.id`, `session.journal`,
-`session.list`, the ones `rdm status`, `rdm commit` and the rest run — are
-offered at `POST /ops/<name>`, under the policy below. The route serves only
-these operations: any other name is `404` until the generic operation route
-serves every operation. A build without the `git` feature registers none of
-them, so every `/ops/<name>` is `404` there.
+Every operation the server's host registers — the built-ins' and the trusted
+executables' alike, as `rdm op list` lists them — is offered at
+`POST /ops/<name>`, under the policy below.
+
+`GET /ops` lists them, with the extensions refused at registration, in the
+shape `rdm op list --format json` prints (`{"operations": [...], "refused":
+[...]}`; each operation is its spec plus `extension`). `GET /ops/<name>` gives
+one operation's spec. Both answer in JSON, HAL (with `_links.self`, and
+`rdm:operation` links from the list, a `collection` link from one operation)
+and HTML. An unregistered name is `404`.
 
 - **Request.** The operation's input as a JSON object
   (`Content-Type: application/json`). Any other body is `415`, so a
@@ -44,26 +62,42 @@ them, so every `/ops/<name>` is `404` there.
   cross-origin JSON request fails its preflight.
 - **Response.** `200 application/json`:
   `{"output": <the operation's output>, "warnings": [{"code", "message"}]}`.
-  This representation is provisional until the generic operation route
-  settles one for every operation.
-- **Errors** are Problem Details: an input the operation's schema refuses is
-  `400` naming each violation; a refusal is `409` (`repo.discard` without
-  `force`, say); a git failure is `500`.
-- **Session.** Every call runs over the server's own changeset — the one its
-  mutations journal to and `x-rdm-changeset` names — so `repo.commit` and
-  `repo.discard` land or drop what HTTP clients staged, and nothing else.
-- **`Host` check.** While the server is bound to loopback (the default), a
-  request whose `Host` header is not `localhost`, `127.0.0.1` or `[::1]` (any
-  port) is `403`, which defeats DNS rebinding. Binding `rdm serve --bind` to
-  a non-loopback address is the operator opting into network exposure, under
-  the server's existing model: no authentication, as for every mutating route.
-- **`x-rdm-staged`** is never set on an `/ops` response: these operations
-  stage nothing.
+- **Errors** are Problem Details, their status from the error's class: an
+  input the operation's schema refuses is `400` naming each violation; a
+  missing document is `404`; a conflict or a refusal is `409` — a `pre-write`
+  or `validate` subscriber refusing the write (which then writes nothing), or
+  `repo.discard` without `force`; anything else is `500`.
+- **Session.** Every call is one top-level call over the server's own
+  changeset — the one its mutations journal to and `x-rdm-changeset` names —
+  so `repo.commit` and `repo.discard` land or drop what HTTP clients staged,
+  and nothing else. The call attaches no workspace: an operation that reads
+  the source repository or a checkout fails as the host defines.
+- **`x-rdm-staged`** is set from the operation's `mutates`, not from the
+  method: a mutating operation's response carries it (under the staging-only
+  default) and runs the mutation policy as a mutating resource route does; a
+  read's never does. The host's plan-repo operations are all `mutates: false`
+  — they read, or land or drop what is already staged.
+- **Executable extensions.** Each trusted executable is one process for the
+  server's life, shared by every request, started on first use, and started
+  again after it crashed or was killed. Calls to one process wait their turn;
+  a call to a built-in never waits on one (see `docs/extension-host.md` §
+  "Executable extensions under a server").
 
 ### Policy
 
-An explicit allowlist, not an operation hint. A refusal is `403`, and its
-detail names the command to run at the server's shell instead.
+In order:
+
+1. An operation the host does not register is `404`.
+2. The host's own plan-repo operations (`repo.*`, `session.*`, `remote.*`)
+   are served only as the allowlist below says. An explicit list, not an
+   operation hint; one it does not name is `403`.
+3. An operation whose hints set `local` acts on the machine it runs on
+   (`agent-config.emit`, `config.set`, `worktree.*`, `verify.run`), so it is
+   `403`, its detail naming the `rdm` command to run at the server's shell.
+4. Every other operation runs.
+
+A refusal is `403`, and its detail names the command to run at the server's
+shell instead. The plan-repo allowlist:
 
 | Operation | Over HTTP | Why |
 |---|---|---|
@@ -74,6 +108,61 @@ detail names the command to run at the server's shell instead.
 | `repo.resolve` | `403` | completes or edits a merge the operator is running in the working tree |
 | `session.adopt`, `session.discard`, `session.gc` | `403` | they re-point or delete changeset state that CLI sessions own |
 | `remote.add`, `remote.remove`, `remote.list`, `remote.fetch`, `remote.push`, `remote.pull` | `403` (current policy, pending task `remote-commands-over-http`) | add followed by push exfiltrates the plan repo, fetch and pull pull foreign content in, every one is network access, and remote URLs can embed tokens. Task `remote-commands-over-http` tracks serving fetch, push, pull and list over HTTP |
+
+A build without the `git` feature registers no plan-repo operation, so each
+is `404` there.
+
+## Documents: `/projects/:project/docs`
+
+Every kind of document the host registers — `roadmap`, `phase`, `task`,
+`plan`, `review`, `run`, and any other a built-in declares — is readable
+through the kernel's `doc.list`, `doc.get` and `edge.list` operations:
+
+- `GET /projects/:project/docs` lists the kinds, each linking its collection.
+- `GET /projects/:project/docs/:kind` lists the kind's documents (`doc.list`).
+- `GET /projects/:project/docs/:kind/:id` shows one (`doc.get`). The id may
+  hold slashes: a phase is `/projects/:project/docs/phase/<roadmap>/<stem>`.
+  `?at=<revision>` reads the document as it was at that revision.
+
+Each answers in three representations:
+
+- **`application/json`**: the operation's output as it is — for one document
+  `{kind, id, path, tags, entries: [{key, text}], body}`, for a list an array
+  of those.
+- **`application/hal+json`**: that, with `_links`: `self`, `project` (the kind
+  index), `collection` (the kind's list), `rdm:link` (one per link the
+  document holds: a document's generic page, or a code location's or commit's
+  annotations page) and `rdm:backlink` (one per document linking it). A list
+  embeds each document under `_embedded.docs`, each with its `self` link.
+- **`text/html`**: a generic page — the title (the kind's title field, else
+  the id), a frontmatter table, the rendered body and a "Referenced by" list.
+  Every `rdm:` document link in the body links its target's generic page.
+
+An unregistered kind, or a document that does not exist (now, or at the
+revision asked for), is `404` Problem Details.
+
+The server's other pages link a document with no page of its own — a plan, a
+review or a run record — to its generic page.
+
+## Request-forgery check
+
+One router layer guards every route, before any handler runs. It acts only on
+an unsafe method (anything but `GET`, `HEAD` and `OPTIONS`):
+
+- **Loopback `Host`.** While the server is bound to loopback (the default), a
+  request whose `Host` header is not `localhost`, `127.0.0.1` or `[::1]` (any
+  port) is `403`, which defeats DNS rebinding. Binding `rdm serve --bind` to a
+  non-loopback address is the operator opting into network exposure, under the
+  server's existing model: no authentication, as for every mutating route.
+- **Cross-site forms.** Whatever the bind address, a request whose body a page
+  on another site can send without a CORS preflight — a `Content-Type` of
+  `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`,
+  or none — is `403` when it is cross-site: its `Sec-Fetch-Site` is present
+  and neither `same-origin` nor `none`, or, without that header, its `Origin`
+  is present and names another host than the `Host` header (`Origin: null`
+  included). A request with neither header (`curl`, a script) is not a
+  browser's, and passes. A JSON body needs no such check: a cross-origin JSON
+  request is preflighted, and the server answers no preflight.
 
 ## Review comments
 
@@ -226,7 +315,7 @@ from no warning at all:
 | Header | Set on | Meaning |
 |--------|--------|---------|
 | `x-rdm-changeset` | every response, when the server resolved a changeset id | The changeset this server's mutations belong to. Pass it to `rdm commit --changeset <id>` to land them. |
-| `x-rdm-staged` | mutating responses only (anything other than `GET`/`HEAD`/`OPTIONS`), and only under the staging-only default | The plain-ASCII warning text: `WARN: mutation staged, NOT committed. Changeset '<id>'. Reconcile with: rdm commit --changeset <id>` |
+| `x-rdm-staged` | mutating responses only — a resource route's answer to anything other than `GET`/`HEAD`/`OPTIONS`, or a mutating operation's answer at `/ops/:name` — and only under the staging-only default | The plain-ASCII warning text: `WARN: mutation staged, NOT committed. Changeset '<id>'. Reconcile with: rdm commit --changeset <id>` |
 
 Under `--autocommit` the write did reach a commit, so `x-rdm-staged` is absent —
 its presence is exactly the signal that something is pending.
@@ -242,23 +331,18 @@ rdm session list                # find the id if you did not capture a header
 
 An HTTP client can land them itself: `POST /ops/repo.commit` with
 `{"message": "…"}` commits the server's own changeset, scoped (see
-[Plan-repo operations](#plan-repo-operations-post-opsname)).
+[Operations](#operations-ops)).
 
 ### Committing on every mutation
 
-Pass `--autocommit` to the `rdm-server` binary, or set
-`RDM_SERVER_AUTOCOMMIT=1` (`true` is also accepted; any other value keeps the
-staging-only default, so an unparseable value never silently opts in). Each
-mutation then lands a scoped commit of its own. `--changeset <id>` (else
-`RDM_SESSION`) pins which changeset the server attributes its writes to; a
-trailing `--changeset` with no argument, or a blank id, falls back to the
-ordinary session-resolution chain rather than naming a changeset `""`.
-
-These two flags are read by the standalone `rdm-server` binary. The `rdm serve`
-CLI subcommand starts the same router on the staging-only default and does not
-parse them, but it does resolve its changeset at startup — `RDM_SESSION` when
-set, else the ordinary session-resolution chain — prints it in the boot
-warning, and advertises it as `x-rdm-changeset`.
+Pass `rdm serve --autocommit`, or set `RDM_SERVER_AUTOCOMMIT=1` (`true` is
+also accepted; any other value keeps the staging-only default, so an
+unparseable value never silently opts in). Each mutation then lands a scoped
+commit of its own. `--changeset <id>` (else `RDM_SESSION`) pins which
+changeset the server attributes its writes to; a blank id falls back to the
+ordinary session-resolution chain rather than naming a changeset `""`. The
+changeset is resolved once, at startup, printed in the boot warning, and
+advertised as `x-rdm-changeset`.
 
 ### Concurrent writers
 
@@ -273,7 +357,9 @@ The server uses the `Accept` header to determine the response format:
 
 - **`application/hal+json`** — JSON with `_links` for discoverability and `_embedded` for related resources. API consumers should prefer this format.
 - **`text/html`** — HTML rendered from Askama templates. Browsers get a human-readable view automatically.
-- **`application/json`** — Plain JSON without HAL links.
+- **`application/json`** — Plain JSON without HAL links. The generic routes
+  (`/ops`, `/projects/:project/docs…`) answer it with the operation's output
+  as it is.
 
 ## Error Responses
 

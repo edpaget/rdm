@@ -1,3 +1,5 @@
+mod support;
+
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 use std::net::SocketAddr;
 
@@ -54,7 +56,7 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
     .unwrap();
     rdm_extkit::test_support::seed::set_phase_status(
         &mut store,
-        rdm_server::host::kinds(),
+        support::host().kinds(),
         "demo",
         "api",
         "phase-1-design",
@@ -88,6 +90,7 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
     rdm_kernel::store::Store::commit(&mut store).unwrap();
 
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()
@@ -347,7 +350,7 @@ async fn tasks_default_filter_shows_active_only() {
         if let Some(status) = status {
             set_task_status(
                 &mut store,
-                rdm_server::host::kinds(),
+                support::host().kinds(),
                 "demo",
                 slug,
                 &status.to_string(),
@@ -358,6 +361,7 @@ async fn tasks_default_filter_shows_active_only() {
     rdm_kernel::store::Store::commit(&mut store).unwrap();
 
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()
@@ -1197,6 +1201,7 @@ async fn spawn_tag_server() -> (TempDir, SocketAddr, Client) {
     }
 
     let state = rdm_server::state::AppState {
+        host: support::host(),
         plan_root: dir.path().to_path_buf(),
         quick_filters: Vec::new(),
         ..Default::default()

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block title %}{{ project }} documents - rdm{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/">Home</a></li>
+<li><span aria-current="page">{{ project }} documents</span></li>
+{% endblock %}
+
+{% block content %}
+<h1>{{ project }} documents</h1>
+<ul>
+  {% for kind in kinds %}
+  <li><a href="{{ kind.href }}">{{ kind.label }}</a></li>
+  {% endfor %}
+</ul>
+{% endblock %}

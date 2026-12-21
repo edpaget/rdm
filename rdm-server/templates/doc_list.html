@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block title %}{{ kind }} - {{ project }} - rdm{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/">Home</a></li>
+<li><a href="/projects/{{ project }}/docs">{{ project }} documents</a></li>
+<li><span aria-current="page">{{ kind }}</span></li>
+{% endblock %}
+
+{% block content %}
+<h1>{{ kind }}</h1>
+{% if docs.is_empty() %}
+<p>No documents of this kind.</p>
+{% else %}
+<ul>
+  {% for doc in docs %}
+  <li><a href="{{ doc.href }}">{{ doc.label }}</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

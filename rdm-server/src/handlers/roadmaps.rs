@@ -342,14 +342,19 @@ pub async fn get_roadmap(
             // A roadmap body carries no stamped commit (only phases/tasks
             // do), so a code link in it always falls back to the project's
             // default branch.
-            let body_links =
-                crate::link_render::resolve_body_links(&store, &project, None, &roadmap_doc.body)
-                    .map_err(|e| link_error_response(e, format))?;
+            let body_links = crate::link_render::resolve_body_links(
+                state.kinds(),
+                &store,
+                &project,
+                None,
+                &roadmap_doc.body,
+            )
+            .map_err(|e| link_error_response(e, format))?;
             let (outgoing_hal, outgoing_json) =
                 crate::link_render::outgoing_link_views(&body_links);
             let annotations_hal = crate::link_render::annotations_links(&body_links);
             let (backlink_hal, backlink_json) =
-                crate::link_render::backlink_views(&store, &project, &target)
+                crate::link_render::backlink_views(state.kinds(), &store, &project, &target)
                     .map_err(|e| link_error_response(e, format))?;
 
             let mut phase_embedded = Vec::new();
@@ -397,10 +402,16 @@ pub async fn get_roadmap(
             );
             let quick_filters =
                 state.quick_filter_views_for_path(&detail_path, filters.tag.as_deref());
-            let body_links =
-                crate::link_render::resolve_body_links(&store, &project, None, &roadmap_doc.body)
-                    .map_err(|e| link_error_response(e, format))?;
+            let body_links = crate::link_render::resolve_body_links(
+                state.kinds(),
+                &store,
+                &project,
+                None,
+                &roadmap_doc.body,
+            )
+            .map_err(|e| link_error_response(e, format))?;
             let referenced_by = crate::link_render::referenced_by(
+                state.kinds(),
                 &store,
                 &project,
                 &ItemRef::Roadmap {
@@ -415,6 +426,7 @@ pub async fn get_roadmap(
             // scoped to a filtered-out phase degrades to a stem-only link
             // label.
             let page_reviews = crate::review_views::page_reviews(
+                state.kinds(),
                 &store,
                 &project,
                 &crate::review_views::PageDoc::Roadmap {
@@ -458,6 +470,7 @@ pub async fn get_roadmap(
                 let status_cls = phase_status_class(&doc.frontmatter.status).to_string();
                 let body_html = if filters.at.is_none() && !doc.body.is_empty() {
                     let phase_links = crate::link_render::resolve_body_links(
+                        state.kinds(),
                         &store,
                         &project,
                         doc.frontmatter.commit.as_deref(),
@@ -731,6 +744,8 @@ mod tests {
         .unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()
@@ -1208,6 +1223,8 @@ mod tests {
         .unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: Vec::new(),
             ..Default::default()
@@ -1413,6 +1430,8 @@ mod tests {
         .unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             quick_filters: vec![rdm_core::config::QuickFilter {
                 label: "Foo".to_string(),
@@ -1808,7 +1827,7 @@ mod tests {
     ) -> String {
         let mut store = state.store();
         let doc = rdm_ext_reviews::ops::create_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "reviewer",
@@ -1823,7 +1842,7 @@ mod tests {
         let id = doc.frontmatter.id.clone();
         for (anchor, doc_scope, body) in comments {
             rdm_ext_reviews::ops::add_comment(
-                &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+                &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
                 rdm_ext_reviews::ops::AddComment {
                     project: "demo",
                     review_id: &id,
@@ -1836,7 +1855,7 @@ mod tests {
             .unwrap();
         }
         rdm_ext_reviews::ops::submit_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             "demo",
             &id,
             Some(Verdict::Comment),
@@ -1974,7 +1993,7 @@ mod tests {
         let (_dir, state) = setup();
         let mut store = state.store();
         rdm_ext_reviews::ops::create_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "ed",
@@ -2047,7 +2066,7 @@ mod tests {
     fn start_roadmap_draft(state: &AppState) {
         let mut store = state.store();
         rdm_ext_reviews::ops::create_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            &mut crate::host::hosted(&mut store, &mut crate::test_host().host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "ed",

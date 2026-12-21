@@ -426,8 +426,8 @@ the worktrees extension's `RepoWorktreeProbe`, `resolve_review_source`
 and the status-write composition run inside an operation unchanged. `rdm-cli`'s
 `WorkspaceOwner` makes exactly the discoveries the commands make; both
 the CLI arms and `rdm op call` use it, so a command and its operation
-receive identical ports. An adapter with no checkout (rdm-server, when it
-adopts operations) attaches none, and a read fails with
+receive identical ports. An adapter with no checkout (`rdm serve`'s
+`/ops` route) attaches none, and a read fails with
 `NoRepository { role, facet }`. Event deliveries may read the workspace.
 
 **Local operations.** An operation whose hints set `local` acts on the
@@ -438,9 +438,10 @@ plan root from the workspace facts (`Host::repo_location(Checkout)`,
 `Host::plan_location()`), and resolves the paths it is given there. Its
 effects are not part of the call's changeset and are not undone when the
 call fails. An adapter serving remote callers never offers a local
-operation. Like every hint this is advisory: rdm-server registers none of
-the extensions that declare one, and any enforcement belongs to the
-server split.
+operation. The hint is advisory to the host, which runs a local operation
+for any caller; an adapter enforces it: `rdm serve` refuses every local
+operation over `POST /ops/<name>` with `403`, naming the `rdm` command to
+run at the server's shell (`docs/rest-api.md` § Operations).
 
 ## One top-level operation is one changeset
 
@@ -509,7 +510,7 @@ call.
   `remote.{add,remove,list,fetch,push,pull}`. As with `kernel`, an
   extension named `repo` is refused as a duplicate and one declaring one
   of their names as an operation conflict. `rdm` registers it in a `git`
-  build, and so does rdm-server with its `git` feature. The extension
+  build, and so does the host `rdm serve` builds. The extension
   supplies their manifest and describes their output (`view`); it never
   runs one.
 - **Served at top level.** `ExtensionHost::call` serves a host operation
@@ -534,10 +535,10 @@ call.
   `CallOutcome::reports`.
 - **Not `local`.** They act on the plan repo's own repository, the one the
   store is, not on the adapter's machine. Whether a remote caller may run
-  one is an adapter's policy, not the `local` hint: rdm-server's is the
-  `POST /ops/<name>` allowlist (`docs/rest-api.md` § Plan-repo
-  operations), which refuses the `remote.*` operations for now — current
-  policy, pending task `remote-commands-over-http`.
+  one is an adapter's policy, not the `local` hint: `rdm serve`'s is the
+  `POST /ops/<name>` allowlist (`docs/rest-api.md` § Operations), which
+  refuses the `remote.*` operations for now — current policy, pending task
+  `remote-commands-over-http`.
 
 ## Deadlines and transport faults
 
@@ -1243,6 +1244,38 @@ let host = ExtensionHost::builder(&kinds)
   after a one-second grace.
 - **In `rdm`, only by trust.** `rdm` registers an executable extension only
   when the user has trusted it by path: see [Trust](#trust).
+
+### Executable extensions under a server
+
+A server builds a host per request, but an executable's process must
+outlive each one. `SharedExecutable` wraps one `ExecutableExtension` for
+the adapter's life and hands each host a handle to it
+(`SharedExecutable::handle`, registered with `named_extension`), so every
+request's host speaks to the same child:
+
+- **One process, one call at a time.** The handles share the child behind
+  a lock per process: a call holds it for its whole exchange, `host/*`
+  requests included, and a second call to the same executable waits its
+  turn. Calls to different executables, and calls to built-ins, never wait
+  on it. Operator decision, 2026-12-21: a lock per process, not multiplexed
+  calls, which the protocol does not offer.
+- **Lazy start, shared manifest.** The manifest is read once, from the
+  cache when it holds one, and every later host's registration reuses it,
+  so building a host per request starts nothing; with a cached manifest the
+  child starts on the first call delivered to it.
+- **Restart after a fault.** A fault (a missed deadline, a crash, a broken
+  protocol) is recorded per host, as for any extension: that host's later
+  calls report it. The wrapped `ExecutableExtension` reaps the dead child,
+  and the next host's first call starts another.
+- **Limits.** One slow call blocks every other call to the same
+  executable for up to its deadline. An executable whose operation calls,
+  through `host.call`, another of its own operations from a different
+  request's host would wait on its own lock; within one call, nesting runs
+  over the same pipe as ever. Serving requests concurrently inside one
+  process is left to a later protocol version.
+
+`rdm serve` wraps each trusted executable once, at startup, with the
+same manifest cache the CLI uses.
 
 ## Trust
 

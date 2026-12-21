@@ -47,6 +47,7 @@ const NO_RESOLUTION_NOTE: &str = "this server does not resolve change-review anc
 /// Never panics.
 #[must_use]
 pub fn resolve_review_for_project(
+    kinds: &'static rdm_kernel::kind::KindRegistry,
     store: &impl rdm_kernel::store::VersionedStore,
     project: &str,
     review: &Review,
@@ -57,17 +58,15 @@ pub fn resolve_review_for_project(
     // `MemorySourceRepo` only names the type of `None`; it is never built.
     let no_source = None::<&MemorySourceRepo>;
     if !matches!(review.target, rdm_core::model::ReviewTarget::Change { .. }) {
-        return resolve_review(crate::host::kinds(), store, project, review, no_source);
+        return resolve_review(kinds, store, project, review, no_source);
     }
     #[cfg(feature = "git")]
     {
         match source_for(store, project) {
-            Ok(source) => {
-                resolve_review(crate::host::kinds(), store, project, review, Some(&source))
-            }
+            Ok(source) => resolve_review(kinds, store, project, review, Some(&source)),
             Err(note) => ReviewResolution {
                 source_note: Some(note),
-                ..resolve_review(crate::host::kinds(), store, project, review, no_source)
+                ..resolve_review(kinds, store, project, review, no_source)
             },
         }
     }
@@ -79,7 +78,7 @@ pub fn resolve_review_for_project(
             source_note: Some(format!(
                 "{NO_RESOLUTION_NOTE} — this build has no git support"
             )),
-            ..resolve_review(crate::host::kinds(), store, project, review, no_source)
+            ..resolve_review(kinds, store, project, review, no_source)
         }
     }
 }
@@ -136,6 +135,7 @@ pub enum AnnotationsOutcome {
 /// found (an item target, an unknown revision, a missing path or one that is
 /// not a file, or a failing repository).
 pub fn code_annotations_for_project(
+    kinds: &'static rdm_kernel::kind::KindRegistry,
     store: &impl rdm_kernel::store::VersionedStore,
     project: &str,
     target: &rdm_ext_links::ops::BacklinkTarget,
@@ -150,7 +150,7 @@ pub fn code_annotations_for_project(
     // empty repository handed over here is therefore never consulted.
     if matches!(target, rdm_ext_links::ops::BacklinkTarget::Item(_)) {
         return code_annotations(
-            crate::host::kinds(),
+            kinds,
             store,
             &rdm_kernel::source::MemorySourceRepo::new(),
             project,
@@ -161,14 +161,14 @@ pub fn code_annotations_for_project(
     #[cfg(feature = "git")]
     {
         match source_for(store, project) {
-            Ok(source) => code_annotations(crate::host::kinds(), store, &source, project, target)
+            Ok(source) => code_annotations(kinds, store, &source, project, target)
                 .map(AnnotationsOutcome::Found),
             Err(note) => Ok(AnnotationsOutcome::SourceUnavailable(note)),
         }
     }
     #[cfg(not(feature = "git"))]
     {
-        let _ = (store, project, target);
+        let _ = (kinds, store, project, target);
         Ok(AnnotationsOutcome::SourceUnavailable(format!(
             "{NO_RESOLUTION_NOTE} — this build has no git support"
         )))
