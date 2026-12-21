@@ -15,6 +15,8 @@ rdm-extkit = { path = "../rdm-extkit" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
+# The markdown runs a selection is checked against (`selection`).
+pulldown-cmark = { workspace = true }
 
 [dev-dependencies]
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }

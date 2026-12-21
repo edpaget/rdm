@@ -59,6 +59,7 @@ name = "docs"
 required-features = ["git"]
 
 [dev-dependencies]
+rdm-ext-projects = { path = "../rdm-ext-projects" }
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 tower = { workspace = true }
 tempfile = { workspace = true }

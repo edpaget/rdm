@@ -1481,7 +1481,7 @@ mod tests {
         let json = json_body(response).await;
         let detail = json["detail"].as_str().unwrap();
         assert!(detail.contains("task/fix-login"), "{detail}");
-        assert!(detail.contains("--doc"), "{detail}");
+        assert!(detail.contains("`doc`"), "{detail}");
         // Nothing was stored.
         let fetched = send(&state, get_req(&format!("/projects/demo/reviews/{id}"))).await;
         assert_eq!(

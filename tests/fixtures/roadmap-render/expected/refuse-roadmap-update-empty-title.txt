@@ -2,4 +2,4 @@ $ rdm roadmap update alpha --title   --no-edit --project test
 status: 1
 --- stdout
 --- stderr
-error: title cannot be empty or whitespace-only — pass a non-empty --title (omit --title to leave the existing title unchanged)
+error: title cannot be empty or whitespace-only — pass a non-empty `title` (omit `title` to leave the existing title unchanged)

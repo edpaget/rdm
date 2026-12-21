@@ -1001,7 +1001,7 @@ fn review_comment_ambiguous_quote_lists_occurrences_for_a_plan() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--occurrence"));
+        .stderr(predicate::str::contains("`occurrence`"));
 
     // ...and the 1-based selector resolves it, exactly as for a task.
     rdm()

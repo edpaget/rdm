@@ -4697,7 +4697,7 @@ mod tests {
         );
         let text = err.to_string();
         assert!(text.contains("task/fix-login"), "{text}");
-        assert!(text.contains("--doc phase/"), "{text}");
+        assert!(text.contains("`doc` as `phase/"), "{text}");
         assert!(
             get_review(&store, "test", "r1")
                 .unwrap()
@@ -5549,8 +5549,8 @@ Summary.
         assert!(matches!(err, Error::ReviewImplementsNoApprovedPlan(_)));
         let text = err.to_string();
         assert!(
-            text.contains("no approved plan") && text.contains("--implements"),
-            "zero approved plans must name --implements: {text}"
+            text.contains("no approved plan") && text.contains("`implements`"),
+            "zero approved plans must name `implements`: {text}"
         );
     }
 

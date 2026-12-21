@@ -1312,7 +1312,7 @@ fn review_comment_ambiguous_quote_lists_occurrences_then_occurrence_selects() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--occurrence"))
+        .stderr(predicate::str::contains("`occurrence`"))
         .stderr(predicate::str::contains("1: "))
         .stderr(predicate::str::contains("2: "));
 

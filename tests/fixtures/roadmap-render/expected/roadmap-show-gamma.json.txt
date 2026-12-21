@@ -28,6 +28,7 @@ status: 0
   "ref": "gamma",
   "review_ref": "roadmap/gamma",
   "slug": "gamma",
+  "status": "done",
   "tags": [
     "cleanup"
   ],

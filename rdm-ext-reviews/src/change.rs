@@ -2274,8 +2274,8 @@ mod tests {
         assert!(matches!(err, Error::ChangeNoMergeBase { .. }));
         let text = err.to_string();
         assert!(
-            text.contains("--base") && text.contains("main"),
-            "a missing merge base must name --base and the branch: {text}"
+            text.contains("`base`") && text.contains("main"),
+            "a missing merge base must name `base` and the branch: {text}"
         );
     }
 
@@ -2323,7 +2323,7 @@ mod tests {
         let rendered = err.to_string();
         assert!(rendered.contains("empty reviewed range"), "{rendered}");
         assert!(
-            rendered.contains("--base"),
+            rendered.contains("`base`"),
             "the refusal must name the escape hatch: {rendered}"
         );
     }
@@ -2427,7 +2427,7 @@ mod tests {
         );
         assert!(text.contains(FOLLOWED), "the followed review: {text}");
         assert!(
-            text.contains("without --follows"),
+            text.contains("without `follows`"),
             "the remedy must be a full review: {text}"
         );
     }

@@ -20,6 +20,7 @@ status: 0
   "ref": "delta",
   "review_ref": "roadmap/delta",
   "slug": "delta",
+  "status": "not-started",
   "tags": [
     "new",
     "ui"

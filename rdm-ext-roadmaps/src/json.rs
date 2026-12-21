@@ -38,6 +38,10 @@ pub struct RoadmapJson {
     pub done_phases: usize,
     /// Progress as a human-readable string (e.g. "2/5 done").
     pub progress: String,
+    /// The roadmap's status, computed from its phases'
+    /// ([`computed_status`](crate::ops::roadmap::computed_status)):
+    /// `not-started`, `in-progress` or `done`.
+    pub status: &'static str,
     /// Phase summaries in order (without body content — use `phase show` for full details).
     pub phases: Vec<PhaseSummaryJson>,
     /// Roadmap slugs this depends on.
@@ -161,6 +165,10 @@ pub struct RoadmapSummaryJson {
     pub done_phases: usize,
     /// Progress as a human-readable string (e.g. "2/5 done").
     pub progress: String,
+    /// The roadmap's status, computed from its phases'
+    /// ([`computed_status`](crate::ops::roadmap::computed_status)):
+    /// `not-started`, `in-progress` or `done`.
+    pub status: &'static str,
     /// Priority level, if set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<Priority>,
@@ -222,6 +230,7 @@ struct PhaseProgress {
     total: usize,
     done: usize,
     label: String,
+    status: &'static str,
 }
 
 impl PhaseProgress {
@@ -231,10 +240,13 @@ impl PhaseProgress {
             .iter()
             .filter(|(_, pd)| pd.frontmatter.status.is_terminal())
             .count();
+        let statuses: Vec<PhaseStatus> =
+            phases.iter().map(|(_, pd)| pd.frontmatter.status).collect();
         PhaseProgress {
             total,
             done,
             label: roadmap_progress_label(done, total),
+            status: crate::ops::roadmap::computed_status(&statuses).as_str(),
         }
     }
 }
@@ -264,6 +276,7 @@ pub fn roadmap_to_json(
         total_phases: progress.total,
         done_phases: progress.done,
         progress: progress.label,
+        status: progress.status,
         phases: phases
             .iter()
             .map(|(stem, pd)| phase_summary_to_json(&rm.roadmap, stem, pd))
@@ -340,6 +353,7 @@ pub fn roadmap_summary_to_json(
         total_phases: progress.total,
         done_phases: progress.done,
         progress: progress.label,
+        status: progress.status,
         priority: rm.priority,
         tags: rm.tags.clone(),
     }

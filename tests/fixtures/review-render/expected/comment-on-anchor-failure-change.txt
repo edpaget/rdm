@@ -6,7 +6,7 @@ Added comment 1 to review '2026-01-10-1200-cccc'
 Anchor state: quote-not-found
 Intended path: src/lib.rs
 --- stderr
-warning: anchor refused (quote "fn seven() {}" not found in the current document — check the exact text (including punctuation and whitespace), or omit --quote for a whole-document comment); stored whole-document
+warning: anchor refused (quote "fn seven() {}" not found in the current document — check the exact text (including punctuation and whitespace), or omit `quote` for a whole-document comment); stored whole-document
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm review show 2026-01-10-1200-cccc --format json --project test
 status: 0

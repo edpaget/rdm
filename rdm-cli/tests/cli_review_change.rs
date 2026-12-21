@@ -360,8 +360,8 @@ fn change_review_start_names_base_when_there_is_no_merge_base() {
         .clone();
     let text = String::from_utf8_lossy(&out);
     assert!(
-        text.contains("no merge base") && text.contains("--base"),
-        "a missing merge base must name --base: {text}"
+        text.contains("no merge base") && text.contains("`base`"),
+        "a missing merge base must name `base`: {text}"
     );
 
     // …and `--base` really is the escape hatch.
@@ -721,7 +721,7 @@ fn change_comment_near_line_anchors_the_nearest_occurrence() {
     // names the new flag.
     change_comment(p, s, &id, "src/dup.rs", "let dup = 1;", &[])
         .failure()
-        .stderr(predicates::str::contains("--near-line"));
+        .stderr(predicates::str::contains("`near_line`"));
 }
 
 #[test]
@@ -758,7 +758,7 @@ fn change_comment_requires_path_and_rejects_a_missing_file() {
         .get_output()
         .stderr
         .clone();
-    assert!(String::from_utf8_lossy(&out).contains("--path"));
+    assert!(String::from_utf8_lossy(&out).contains("`path`"));
 
     // A path absent at head is refused at comment time, not silently anchored.
     let out = rdm()
@@ -1213,8 +1213,8 @@ fn implements_inference_errors_on_zero_and_on_many_approved_plans() {
         .clone();
     let text = String::from_utf8_lossy(&out);
     assert!(
-        text.contains("no approved plan") && text.contains("--implements"),
-        "zero approved plans must name --implements: {text}"
+        text.contains("no approved plan") && text.contains("`implements`"),
+        "zero approved plans must name `implements`: {text}"
     );
 
     // Two approved plans: the error lists both candidates.
@@ -1675,12 +1675,12 @@ fn base_and_implements_are_refused_on_every_non_change_target() {
             (
                 "--base",
                 head.as_str(),
-                "--base only applies to a change review",
+                "`base` only applies to a change review",
             ),
             (
                 "--implements",
                 "rdm:plan/design-plan",
-                "--implements records which plan a reviewed *change* implements",
+                "`implements` records which plan a reviewed *change* implements",
             ),
         ] {
             let out = rdm()
@@ -2588,7 +2588,7 @@ fn change_review_start_refuses_a_derived_empty_reviewed_range() {
         "a derived empty range must be refused as such: {text}"
     );
     assert!(
-        text.contains("--base"),
+        text.contains("`base`"),
         "the refusal must name the escape hatch: {text}"
     );
 
@@ -4650,7 +4650,7 @@ fn change_comment_refuses_a_line_anchor_in_both_modes() {
             .clone();
         let stderr = String::from_utf8_lossy(&out);
         assert!(
-            stderr.contains("--line only applies to a review of a plan-repo document"),
+            stderr.contains("`line` only applies to a review of a plan-repo document"),
             "{extra:?}: {stderr}"
         );
     }
@@ -5177,7 +5177,7 @@ fn document_comment_is_refused_on_a_task_review() {
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("--document only applies to a change review"),
+        stderr.contains("`document` only applies to a change review"),
         "{stderr}"
     );
     assert!(stderr.contains("task/fix-login"), "{stderr}");
@@ -5522,7 +5522,7 @@ fn a_follow_up_is_refused_naming_both_heads_when_the_followed_head_is_not_an_anc
         "the followed review must be named: {stderr}"
     );
     assert!(
-        stderr.contains("without --follows"),
+        stderr.contains("without `follows`"),
         "the remedy is a full review: {stderr}"
     );
     assert_eq!(
@@ -5611,7 +5611,7 @@ fn follows_is_refused_on_every_non_change_target() {
         );
         assert!(!ok, "`--on {on} --follows` must be refused");
         assert!(
-            stderr.contains("--follows records which earlier *change* review"),
+            stderr.contains("`follows` records which earlier *change* review"),
             "for {on}: {stderr}"
         );
         assert!(stderr.contains(named), "the target must be named: {stderr}");
@@ -6118,7 +6118,7 @@ fn change_comment_refuses_a_submodule_path_as_before() {
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
         format!(
-            "error: 'vendor/lib' is a submodule at {topic} — anchor a comment to a file, or omit --path/--quote for a whole-change comment\n"
+            "error: 'vendor/lib' is a submodule at {topic} — anchor a comment to a file, or omit `path`/`quote` for a whole-change comment\n"
         )
     );
 }

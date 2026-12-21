@@ -51,8 +51,9 @@ mod tests {
 
     /// The built-in operations with no command: the kernel's queries, the
     /// models, gates, reviews, worktrees, roadmaps and tasks extensions'
-    /// operations other extensions call through the host.
-    const OPERATION_ONLY: [&str; 19] = [
+    /// operations other extensions call through the host, and the reviews
+    /// and links operations only an adapter such as the server calls.
+    const OPERATION_ONLY: [&str; 27] = [
         "doc.list",
         "doc.get",
         "edge.list",
@@ -62,6 +63,14 @@ mod tests {
         "gate.check",
         "review.annotations",
         "review.records",
+        "review.add-comment",
+        "review.edit-comment",
+        "review.remove-comment",
+        "review.anchor-selection",
+        "review.counts",
+        "review.on-document",
+        "link.resolve-text",
+        "link.annotations",
         "plan.apply-verdict",
         "worktree.status",
         "roadmap.get",

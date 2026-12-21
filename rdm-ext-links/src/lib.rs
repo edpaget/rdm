@@ -15,6 +15,12 @@
 //! `review.annotations` operation for the review comments anchored on it
 //! (none when no extension offers it).
 //!
+//! `link.resolve-text` (every link of a set of texts, resolved in order,
+//! with each document link's target and status) and `link.annotations`
+//! (what annotates a code location, each with its permalink, or the
+//! attached source location's note when no source is attached) are no
+//! command: an adapter's pages read them.
+//!
 //! `link.resolve` describes a link to a review, or to one of its comments,
 //! further than any other: it adds what is reviewed and where the comment
 //! is, from the host's `review.show` operation (see [`review_link`]), and
@@ -36,7 +42,9 @@ use crate::json::MigrateLinksJson;
 use crate::ops::BacklinkTarget;
 use rdm_core::source_select::{ConfiguredSource, SourceEnvironment};
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{array_of, boolean, described, object, object_with, project, slug};
+use rdm_extkit::schema::{
+    array_of, boolean, described, object, object_with, project, slug, string,
+};
 use rdm_host::{
     AdapterHints, CommandHint, Extension, ExtensionError, Host, HostChangeSource, HostStore,
     Manifest, OperationSpec, RepoFacet, RepoRole, View, ViewRequest,
@@ -210,6 +218,50 @@ fn operations() -> Vec<OperationSpec> {
             ),
         ),
         spec(
+            "link.resolve-text",
+            "Resolve every `rdm:` link in each of a set of texts, in order",
+            object(
+                &["project", "texts"],
+                json!({
+                    "project": described(project(), "Project to resolve references against"),
+                    "texts": described(
+                        array_of(object(
+                            &["text"],
+                            json!({
+                                "text": described(string(), "Markdown to find links in"),
+                                "commit": described(
+                                    slug(),
+                                    "The commit the text's document stamps: a code link's \
+                                     default revision"
+                                ),
+                            }),
+                        )),
+                        "The texts, each answered by one entry of the output, in order"
+                    ),
+                }),
+            ),
+            array_of(object_with(&["links"])),
+            false,
+            rdm_extkit::hints(&[], None),
+        ),
+        spec(
+            "link.annotations",
+            "The documents and review comments annotating a code location, each with its \
+             permalink, or why no source repository was read",
+            object(
+                &["project", "reference"],
+                json!({
+                    "project": described(project(), "Project the location belongs to"),
+                    "reference": described(slug(),
+                        "The code location: `rdm:src@<sha>` or \
+                         `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]` (the `rdm:` prefix is optional)"),
+                }),
+            ),
+            object_with(&["target"]),
+            false,
+            rdm_extkit::hints(&[], None),
+        ),
+        spec(
             "migrate.links",
             "Respell every bare reference in the plan repo as an `rdm:` link",
             object(
@@ -337,6 +389,53 @@ struct ResolveInput {
 struct BacklinksInput {
     project: String,
     reference: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResolveTextInput {
+    project: String,
+    texts: Vec<TextInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TextInput {
+    text: String,
+    commit: Option<String>,
+}
+
+/// One link of a text, resolved: what `link.resolve` reports of it (its
+/// `kind`, `path`, `rev`, `exists`, …) as `resolved`, beside its place in
+/// the text and, for a document link, the document it names (`target`,
+/// `<kind>/<id>` as written), its path (`item_path`) and, when it exists
+/// and its kind records one, its status.
+fn resolved_link(
+    kinds: &rdm_kernel::kind::KindRegistry,
+    store: &HostStore<'_>,
+    project: &str,
+    commit: Option<&str>,
+    link: &rdm_kernel::link::Link,
+) -> Result<Value> {
+    let resolved = crate::ops::resolve_link(kinds, store, project, commit, link)?;
+    let item_path = crate::ops::item_path_for(kinds, store, project, link)
+        .ok()
+        .flatten();
+    let mut entry = json!({
+        "uri": link.to_string(),
+        "resolved": json::resolved_to_json(&resolved, item_path.as_deref()),
+    });
+    if let crate::ops::Resolved::Item { target, exists } = &resolved {
+        entry["target"] = json!(target.label());
+        if let Some(path) = &item_path {
+            entry["item_path"] = json!(path);
+        }
+        if *exists && let Some(status) = crate::ops::document_status(kinds, store, project, target)
+        {
+            entry["status"] = json!(status);
+        }
+    }
+    Ok(entry)
 }
 
 #[derive(Deserialize)]
@@ -590,6 +689,120 @@ impl Extension for LinksExtension {
                         .map(|annotation| annotation.document.label()),
                 ))
             }
+            "link.resolve-text" => {
+                let ResolveTextInput { project, texts } = KIT.input(raw)?;
+                // A document link resolves the same wherever it is written,
+                // so each is resolved once per call; a code link's revision
+                // defaults to its text's commit, so it is resolved in place.
+                let mut documents: std::collections::HashMap<String, Value> =
+                    std::collections::HashMap::new();
+                let mut out = Vec::with_capacity(texts.len());
+                for TextInput { text, commit } in texts {
+                    let (found, diagnostics) = rdm_kernel::link::extract_links_in(kinds, &text);
+                    let mut resolved = Vec::with_capacity(found.len() + diagnostics.len());
+                    for (range, link) in found {
+                        let mut entry = if link.doc().is_some() {
+                            let uri = link.to_string();
+                            match documents.get(&uri) {
+                                Some(entry) => entry.clone(),
+                                None => {
+                                    let entry = resolved_link(kinds, &store, &project, None, &link)
+                                        .map_err(links)?;
+                                    documents.insert(uri, entry.clone());
+                                    entry
+                                }
+                            }
+                        } else {
+                            resolved_link(kinds, &store, &project, commit.as_deref(), &link)
+                                .map_err(links)?
+                        };
+                        entry["start"] = json!(range.start);
+                        entry["end"] = json!(range.end);
+                        resolved.push(entry);
+                    }
+                    for diagnostic in diagnostics {
+                        let reason = diagnostic.error.to_string();
+                        resolved.push(json!({
+                            "start": diagnostic.range.start,
+                            "end": diagnostic.range.end,
+                            "uri": diagnostic.uri,
+                            "resolved": json::resolved_to_json(
+                                &crate::ops::Resolved::Broken { reason },
+                                None,
+                            ),
+                        }));
+                    }
+                    resolved.sort_by_key(|l| l["start"].as_u64());
+                    out.push(json!({ "links": resolved }));
+                }
+                Ok(Value::Array(out))
+            }
+            "link.annotations" => {
+                let BacklinksInput { project, reference } = KIT.input(raw)?;
+                let target = crate::ops::parse_backlink_target(kinds, &reference, |item| {
+                    Ok(
+                        rdm_core::model::parse_review_target_ref(kinds, &store, &project, item)?
+                            .document()?
+                            .doc_ref(),
+                    )
+                })
+                .map_err(links)?;
+                // An unknown project is that error, never "no source".
+                rdm_core::io::load_project(&store, &project).map_err(core)?;
+                // A plan item is not a code location: refused before any
+                // source is asked anything, so whether one is attached never
+                // masks the refusal.
+                if matches!(target, BacklinkTarget::Item(_))
+                    && let Err(err) = crate::ops::annotation_query(
+                        &rdm_kernel::source::MemorySourceRepo::new(),
+                        &target,
+                    )
+                {
+                    return Err(links(err));
+                }
+                let label = target.label();
+                let host = store.host_ref();
+                if !host.repo_attached(RepoRole::Source, RepoFacet::Changes) {
+                    let note = match host.repo_location(RepoRole::Source) {
+                        Some(Err(reason)) => reason,
+                        _ => "no source repository is attached to this call".to_string(),
+                    };
+                    return Ok(json!({ "target": label, "source_note": note }));
+                }
+                let query = crate::ops::annotation_query(
+                    &HostChangeSource::new(store.host_ref(), RepoRole::Source),
+                    &target,
+                )
+                .map_err(links)?;
+                let parts = part_annotations(kinds, &mut store, &project, &query)?;
+                let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
+                let annotations =
+                    crate::ops::code_annotations(kinds, &store, &source, &project, &target, parts)
+                        .map_err(links)?;
+                let mut entries = Vec::with_capacity(annotations.len());
+                for annotation in &annotations {
+                    let mut entry = KIT.output(json::code_annotation_to_json(annotation))?;
+                    entry["document"] = json!(annotation.document.label());
+                    let web_url = match crate::ops::resolve_link(
+                        kinds,
+                        &store,
+                        &project,
+                        None,
+                        &annotation.link,
+                    )
+                    .map_err(links)?
+                    {
+                        crate::ops::Resolved::Code { web_url, .. }
+                        | crate::ops::Resolved::Commit { web_url, .. } => web_url,
+                        _ => None,
+                    };
+                    if let Some(url) = web_url {
+                        entry["web_url"] = json!(url);
+                    }
+                    entries.push(entry);
+                }
+                Ok(json!({ "target": label, "annotations": entries }))
+            }
             "migrate.links" => {
                 let MigrateInput { dry_run } = KIT.input(raw)?;
                 let planned = crate::migrate::plan_link_migration(kinds, &store).map_err(core)?;
@@ -663,6 +876,13 @@ mod tests {
             assert_eq!(shape.path, words, "{op}");
             assert_eq!(shape.project.is_some(), project, "{op}");
             assert!(spec.view, "{op}");
+        }
+        // The operations an adapter's pages read are no command.
+        for op in ["link.resolve-text", "link.annotations"] {
+            let (ext, spec) = host.operation(op).unwrap();
+            assert_eq!(ext, "links");
+            assert!(spec.hints.command.is_none(), "{op}");
+            assert!(!spec.view, "{op}");
         }
         let (_, check) = host.operation("link.check").unwrap();
         let shape = rdm_host::adapter::CommandShape::new(check, &reserved).unwrap();

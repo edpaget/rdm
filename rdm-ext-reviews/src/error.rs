@@ -360,61 +360,61 @@ impl fmt::Display for Error {
             Error::ReviewImplementsMissing(slug) => {
                 write!(
                     f,
-                    "plan '{slug}' not found — pass --implements rdm:plan/<slug> naming an existing plan (see `rdm plan list`)"
+                    "plan '{slug}' not found — pass `implements` as `rdm:plan/<slug>` naming an existing plan (see `rdm plan list`)"
                 )
             }
             Error::ReviewImplementsInvalidKind(label) => {
                 write!(
                     f,
-                    "'{label}' is not an implementation plan — pass --implements rdm:plan/<slug>"
+                    "'{label}' is not an implementation plan — pass `implements` as `rdm:plan/<slug>`"
                 )
             }
             Error::ReviewImplementsNotApplicable(label) => {
                 write!(
                     f,
-                    "--implements records which plan a reviewed *change* implements, so it does not apply to a review of '{label}' — start the review with --on change/<sha> to use it"
+                    "`implements` records which plan a reviewed *change* implements, so it does not apply to a review of '{label}' — start the review `on` a `change/<sha>` to use it"
                 )
             }
             Error::ReviewImplementsNoApprovedPlan(item) => {
                 write!(
                     f,
-                    "no approved plan for {item} — pass --implements rdm:plan/<slug>, or approve one (`rdm plan list --implements {item}`)"
+                    "no approved plan for {item} — pass `implements` as `rdm:plan/<slug>`, or approve one of the plans that implement {item}"
                 )
             }
             Error::ReviewImplementsAmbiguous { item, candidates } => {
                 write!(
                     f,
-                    "{item} has {} approved plans, so the implemented plan is ambiguous — pass --implements with one of: {}",
+                    "{item} has {} approved plans, so the implemented plan is ambiguous — pass `implements` with one of: {}",
                     candidates.len(),
                     candidates.join(", ")
                 )
             }
             Error::ReviewImplementsNoWorktree => write!(
                 f,
-                "not inside a recognized phase or task worktree, so the implemented plan cannot be inferred — pass --implements rdm:plan/<slug>"
+                "not inside a recognized phase or task worktree, so the implemented plan cannot be inferred — pass `implements` as `rdm:plan/<slug>`"
             ),
             Error::ReviewImplementsUnreadableWorktree(why) => write!(
                 f,
-                "could not read this worktree's plan item ({why}) — pass --implements rdm:plan/<slug>"
+                "could not read this worktree's plan item ({why}) — pass `implements` as `rdm:plan/<slug>`"
             ),
             Error::ReviewImplementsWholeRoadmap(roadmap) => write!(
                 f,
-                "this worktree covers the whole roadmap '{roadmap}', which has no single plan to infer — pass --implements rdm:plan/<slug>"
+                "this worktree covers the whole roadmap '{roadmap}', which has no single plan to infer — pass `implements` as `rdm:plan/<slug>`"
             ),
             Error::ReviewBaseNotApplicable => write!(
                 f,
-                "--base only applies to a change review — pass --on change/<sha> to use it"
+                "`base` only applies to a change review — pass `on` as `change/<sha>` to use it"
             ),
             Error::ReviewFollowsNotApplicable(label) => {
                 write!(
                     f,
-                    "--follows records which earlier *change* review a change review follows, so it does not apply to a review of '{label}' — start the review with --on change/<sha> to use it"
+                    "`follows` records which earlier *change* review a change review follows, so it does not apply to a review of '{label}' — start the review `on` a `change/<sha>` to use it"
                 )
             }
             Error::ReviewFollowsNotAChange { followed, target } => {
                 write!(
                     f,
-                    "review {followed} reviews '{target}', not a change, so it cannot be followed — pass --follows the id of a `change/` review, or start a full review without --follows"
+                    "review {followed} reviews '{target}', not a change, so it cannot be followed — pass `follows` as the id of a `change/` review, or start a full review without `follows`"
                 )
             }
             Error::ReviewFollowsImplementsMismatch {
@@ -424,7 +424,7 @@ impl fmt::Display for Error {
             } => {
                 write!(
                     f,
-                    "--implements {given} differs from what review {followed} implements ({}) — a follow-up inherits the followed review's plan, so drop --implements, or start a full review without --follows",
+                    "`implements` {given} differs from what review {followed} implements ({}) — a follow-up inherits the followed review's plan, so drop `implements`, or start a full review without `follows`",
                     recorded.as_deref().unwrap_or("no plan"),
                 )
             }
@@ -435,7 +435,7 @@ impl fmt::Display for Error {
             } => {
                 write!(
                     f,
-                    "review {followed} was recorded at HEAD {}, which is not an ancestor of {} — a follow-up covers only the commits after the review it follows, so start a full review without --follows",
+                    "review {followed} was recorded at HEAD {}, which is not an ancestor of {} — a follow-up covers only the commits after the review it follows, so start a full review without `follows`",
                     short_rev(followed_head),
                     short_rev(head),
                 )
@@ -443,7 +443,7 @@ impl fmt::Display for Error {
             Error::ChangeFollowUpEmptyRange { followed, head } => {
                 write!(
                     f,
-                    "a follow-up of review {followed} at {} would cover no commits — that review was recorded at this same HEAD, so its verdict already stands there; commit the follow-up changes first, or drop --follows",
+                    "a follow-up of review {followed} at {} would cover no commits — that review was recorded at this same HEAD, so its verdict already stands there; commit the follow-up changes first, or drop `follows`",
                     short_rev(head),
                 )
             }
@@ -536,7 +536,7 @@ impl fmt::Display for Error {
                 ),
                 None => write!(
                     f,
-                    "quote {quote:?} not found in the current document — check the exact text (including punctuation and whitespace), or omit --quote for a whole-document comment"
+                    "quote {quote:?} not found in the current document — check the exact text (including punctuation and whitespace), or omit `quote` for a whole-document comment"
                 ),
             },
             Error::QuoteAmbiguous {
@@ -552,7 +552,7 @@ impl fmt::Display for Error {
                 };
                 writeln!(
                     f,
-                    "quote {quote:?} occurs {} times in {where_} — pass --occurrence <n> (1-based) or --near-line <line> to pick one:",
+                    "quote {quote:?} occurs {} times in {where_} — pass `occurrence` (1-based) or `near_line` to pick one:",
                     occurrences.len()
                 )?;
                 for occ in occurrences {
@@ -567,7 +567,7 @@ impl fmt::Display for Error {
             } => {
                 write!(
                     f,
-                    "--occurrence {occurrence} is out of range for quote {quote:?} — only {available} occurrence(s) found (valid: 1..={available})"
+                    "`occurrence` {occurrence} is out of range for quote {quote:?} — only {available} occurrence(s) found (valid: 1..={available})"
                 )
             }
             Error::LineRangeOutOfRange {
@@ -584,30 +584,30 @@ impl fmt::Display for Error {
                 match commit {
                     Some(sha) => write!(
                         f,
-                        "{lines} out of range — the document has {line_count} line(s) as of the review's created commit ({sha}); number its lines with `show --numbered --at {sha}`, or omit --line for a whole-document comment"
+                        "{lines} out of range — the document has {line_count} line(s) as of the review's created commit ({sha}); number its lines with `show --numbered --at {sha}`, or omit `line` for a whole-document comment"
                     ),
                     None => write!(
                         f,
-                        "{lines} out of range — the current document has {line_count} line(s); number its lines with `show --numbered`, or omit --line for a whole-document comment"
+                        "{lines} out of range — the current document has {line_count} line(s); number its lines with `show --numbered`, or omit `line` for a whole-document comment"
                     ),
                 }
             }
             Error::LineAnchorNotApplicable(label) => {
                 write!(
                     f,
-                    "--line only applies to a review of a plan-repo document — {label} is a change review, whose comments anchor with --path/--quote"
+                    "`line` only applies to a review of a plan-repo document — {label} is a change review, whose comments anchor with `path`/`quote`"
                 )
             }
             Error::LineAnchorWithQuote => {
                 write!(
                     f,
-                    "--line and --quote are mutually exclusive — anchor a comment by line range or by quote, not both"
+                    "`line` and `quote` are mutually exclusive — anchor a comment by line range or by quote, not both"
                 )
             }
             Error::LineAnchorMustBeDerived => {
                 write!(
                     f,
-                    "a line-range anchor is captured by rdm, never supplied — pass the line range (`--line <start>[-<end>]`, or the REST `line` field) and rdm derives its snippet from the document at the review's created commit"
+                    "a line-range anchor is captured by rdm, never supplied — pass the line range (`line`, as `<start>[-<end>]`) and rdm derives its snippet from the document at the review's created commit"
                 )
             }
             Error::QuoteOutsideChangedHunks {
@@ -619,11 +619,11 @@ impl fmt::Display for Error {
             } => match nearest {
                 Some((hs, he)) => write!(
                     f,
-                    "the quote lands on {path} lines {start_line}-{end_line}, which {range} does not touch — quote text inside a changed hunk (nearest: lines {hs}-{he}), or omit --path/--quote for a whole-change comment"
+                    "the quote lands on {path} lines {start_line}-{end_line}, which {range} does not touch — quote text inside a changed hunk (nearest: lines {hs}-{he}), or omit `path`/`quote` for a whole-change comment"
                 ),
                 None => write!(
                     f,
-                    "'{path}' is not touched by {range} — comment on a file the change modifies, or omit --path/--quote for a whole-change comment"
+                    "'{path}' is not touched by {range} — comment on a file the change modifies, or omit `path`/`quote` for a whole-change comment"
                 ),
             },
             Error::ChangePathNotAFile { path, rev, found } => {
@@ -634,19 +634,19 @@ impl fmt::Display for Error {
                 };
                 write!(
                     f,
-                    "'{path}' is {noun} at {rev} — anchor a comment to a file, or omit --path/--quote for a whole-change comment"
+                    "'{path}' is {noun} at {rev} — anchor a comment to a file, or omit `path`/`quote` for a whole-change comment"
                 )
             }
             Error::ChangeRevisionNotFound(rev) => {
                 write!(
                     f,
-                    "'{rev}' does not name a commit in the source repository — pass --on change/<sha>, a branch name, or change/HEAD from inside the checkout"
+                    "'{rev}' does not name a commit in the source repository — pass `on` as `change/<sha>`, a branch name, or `change/HEAD` from inside the checkout"
                 )
             }
             Error::ChangeBaseNotFound(rev) => {
                 write!(
                     f,
-                    "--base '{rev}' does not name a commit in the source repository"
+                    "`base` '{rev}' does not name a commit in the source repository"
                 )
             }
             Error::ChangeHeadNotInSource { head, location } => match location {
@@ -662,13 +662,13 @@ impl fmt::Display for Error {
             Error::ChangeEmptyReviewedRange { head, branch } => {
                 write!(
                     f,
-                    "an empty reviewed range is never a reviewable change — the merge base of {head} and '{branch}' IS {head}, so nothing is under review; review a commit that changes something, or pass --base <rev> naming the revision the change is diffed against"
+                    "an empty reviewed range is never a reviewable change — the merge base of {head} and '{branch}' IS {head}, so nothing is under review; review a commit that changes something, or pass `base` naming the revision the change is diffed against"
                 )
             }
             Error::ChangeNoMergeBase { head, branch } => {
                 write!(
                     f,
-                    "no merge base between {head} and '{branch}' — unrelated history, an orphan branch, or a shallow clone; pass --base <rev> to name the revision the change is diffed against"
+                    "no merge base between {head} and '{branch}' — unrelated history, an orphan branch, or a shallow clone; pass `base` to name the revision the change is diffed against"
                 )
             }
             Error::ChangeTipUnresolvable { branch } => match branch {
@@ -684,43 +684,43 @@ impl fmt::Display for Error {
             Error::ChangeQuoteNeedsPath => {
                 write!(
                     f,
-                    "--quote on a change review needs --path <repo-relative path> naming the file the quote lives in"
+                    "`quote` on a change review needs `path`: the repo-relative path of the file the quote lives in"
                 )
             }
             Error::ChangePathNeedsQuote => {
                 write!(
                     f,
-                    "--path needs --quote — pass both, or neither for a whole-change comment"
+                    "`path` needs `quote` — pass both, or neither for a whole-change comment"
                 )
             }
             Error::CommentAnchorStateWithAnchor => {
                 write!(
                     f,
-                    "an anchored comment cannot also carry an anchor state or an intended path — the anchor itself says where the comment points; pass --anchor-state/--intended-path only on a comment without --quote or --line"
+                    "an anchored comment cannot also carry an anchor state or an intended path — the anchor itself says where the comment points; pass `anchor_state`/`intended_path` only on a comment without `quote` or `line`"
                 )
             }
             Error::CommentPathNotApplicable(label) => {
                 write!(
                     f,
-                    "--path only applies to a change review — this review targets {label}, whose quotes are located in the plan-repo document itself"
+                    "`path` only applies to a change review — this review targets {label}, whose quotes are located in the plan-repo document itself"
                 )
             }
             Error::CommentDocumentNotApplicable(label) => {
                 write!(
                     f,
-                    "--document only applies to a change review — this review targets {label}, so its comments are already about that plan-repo document; on a roadmap review, point a comment at one of its phases with --doc phase/<stem-or-number>"
+                    "`document` only applies to a change review — this review targets {label}, so its comments are already about that plan-repo document; on a roadmap review, point a comment at one of its phases with `doc` as `phase/<stem-or-number>`"
                 )
             }
             Error::CommentDocumentWithAnchor => {
                 write!(
                     f,
-                    "a comment about a plan-repo document is a whole-document comment on that document — pass --document without --quote, --path, --line, --intended-path or a lost-anchor --anchor-state"
+                    "a comment about a plan-repo document is a whole-document comment on that document — pass `document` without `quote`, `path`, `line`, `intended_path` or a lost-anchor `anchor_state`"
                 )
             }
             Error::CommentDocumentIsChange(label) => {
                 write!(
                     f,
-                    "'{label}' names a change, not a plan-repo document — --document takes phase/<roadmap>/<stem-or-number>, task/<slug>, plan/<slug> or roadmap/<slug>"
+                    "'{label}' names a change, not a plan-repo document — `document` takes phase/<roadmap>/<stem-or-number>, task/<slug>, plan/<slug> or roadmap/<slug>"
                 )
             }
             Error::ChangeAnchorNeedsSource => {

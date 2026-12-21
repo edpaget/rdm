@@ -635,7 +635,7 @@ mod tests {
         assert!(matches!(err, Error::EmptyTitle));
         assert_eq!(
             err.to_string(),
-            "title cannot be empty or whitespace-only — pass a non-empty --title (omit --title to leave the existing title unchanged)"
+            "title cannot be empty or whitespace-only — pass a non-empty `title` (omit `title` to leave the existing title unchanged)"
         );
         assert_eq!(t, "Original");
     }

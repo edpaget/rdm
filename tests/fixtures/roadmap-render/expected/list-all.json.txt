@@ -10,6 +10,7 @@ status: 0
     "ref": "alpha",
     "review_ref": "roadmap/alpha",
     "slug": "alpha",
+    "status": "in-progress",
     "tags": [
       "core"
     ],
@@ -24,6 +25,7 @@ status: 0
     "ref": "beta",
     "review_ref": "roadmap/beta",
     "slug": "beta",
+    "status": "not-started",
     "title": "Beta",
     "total_phases": 1
   },
@@ -34,6 +36,7 @@ status: 0
     "ref": "gamma",
     "review_ref": "roadmap/gamma",
     "slug": "gamma",
+    "status": "done",
     "tags": [
       "cleanup"
     ],

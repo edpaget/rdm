@@ -5,7 +5,7 @@ Added comment 1 to review '2026-01-10-1000-aaaa'
 
 Anchor state: quote-not-found
 --- stderr
-warning: anchor refused (quote "not in the body" not found in the current document — check the exact text (including punctuation and whitespace), or omit --quote for a whole-document comment); stored whole-document
+warning: anchor refused (quote "not in the body" not found in the current document — check the exact text (including punctuation and whitespace), or omit `quote` for a whole-document comment); stored whole-document
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm review show 2026-01-10-1000-aaaa --format json --project test
 status: 0

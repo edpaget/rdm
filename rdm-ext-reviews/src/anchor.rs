@@ -2001,7 +2001,7 @@ mod tests {
         }
         let msg = err.to_string();
         assert!(msg.contains("beef01"), "must name the commit: {msg}");
-        assert!(msg.contains("--occurrence"), "must suggest fix: {msg}");
+        assert!(msg.contains("`occurrence`"), "must suggest fix: {msg}");
         assert!(msg.contains("1:"), "must list positions: {msg}");
         assert!(msg.contains("2:"), "must list positions: {msg}");
     }

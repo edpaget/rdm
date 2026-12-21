@@ -2387,6 +2387,7 @@ name = "rdm-ext-reviews"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "pulldown-cmark",
  "rdm-core",
  "rdm-ext-links",
  "rdm-ext-plans",
@@ -2548,6 +2549,7 @@ dependencies = [
  "rdm-ext-gates",
  "rdm-ext-links",
  "rdm-ext-plans",
+ "rdm-ext-projects",
  "rdm-ext-reviews",
  "rdm-ext-roadmaps",
  "rdm-ext-runs",

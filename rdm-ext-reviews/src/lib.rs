@@ -53,6 +53,7 @@ pub mod kind;
 pub mod model;
 pub mod ops;
 pub mod pending;
+pub mod selection;
 
 pub use error::{Error, Result};
 pub use extension::ReviewsExtension;

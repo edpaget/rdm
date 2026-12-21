@@ -24,6 +24,7 @@ status: 0
   "ref": "beta",
   "review_ref": "roadmap/beta",
   "slug": "beta",
+  "status": "not-started",
   "title": "Beta, renamed",
   "total_phases": 1
 }

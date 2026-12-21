@@ -2224,6 +2224,26 @@ pub fn load_document_body(
     Ok((document, read.body().to_string(), commit))
 }
 
+/// The status the document `target` refers to records, read from its
+/// kind's status field ([`rdm_kernel::kind::Roles::status`]) with its
+/// aliases resolved; `None` when its kind has no status field, or the
+/// document does not read.
+#[must_use]
+pub fn document_status(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    project: &str,
+    target: &DocRef,
+) -> Option<String> {
+    let field = kinds.kind(target.kind())?.roles().status?;
+    let (resolved, found) = resolve_aliases(kinds, store, project, target).ok()?;
+    if !found {
+        return None;
+    }
+    let (_, read) = read_document(kinds, store, project, &resolved).ok()?;
+    rdm_kernel::query::scalar(&read, field).ok().flatten()
+}
+
 /// The outgoing links of the document `target` refers to, as
 /// [`LINKS_TO`] edges of its markdown body in byte order, with the document
 /// and its stamped commit as [`load_document_body`] returns them.

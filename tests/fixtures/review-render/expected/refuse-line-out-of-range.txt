@@ -2,4 +2,4 @@ $ rdm review comment 2026-01-10-1000-aaaa --line 40 --body x --no-edit --project
 status: 1
 --- stdout
 --- stderr
-error: line 40 out of range — the current document has 4 line(s); number its lines with `show --numbered`, or omit --line for a whole-document comment
+error: line 40 out of range — the current document has 4 line(s); number its lines with `show --numbered`, or omit `line` for a whole-document comment

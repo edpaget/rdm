@@ -10,7 +10,12 @@
 //! `review.comment` returns the comment it added, warning when the anchor
 //! it was asked for was refused and the comment stored whole-document.
 //! `review.annotations` and `review.records` are no command: other
-//! extensions call them.
+//! extensions call them. Nor are the operations an adapter's pages and
+//! forms call: `review.add-comment` (a stored anchor or a line range, the
+//! review returned), `review.edit-comment`, `review.remove-comment`,
+//! `review.anchor-selection` (a verified selection's anchor),
+//! `review.counts` and `review.on-document` (the reviews a document's page
+//! shows).
 //!
 //! Documents are read and written through a [`HostStore`]. A `change/`
 //! review's anchors are read through the source the caller attached
@@ -25,10 +30,10 @@
 
 use crate::anchor::{LineRange, QuoteSelector};
 use crate::json;
-use crate::model::{ReviewCommentStatus, ReviewState, Verdict};
+use crate::model::{Anchor, CommentDoc, ReviewCommentStatus, ReviewState, Verdict};
 use crate::ops::{
-    AddComment, AnchorRequest, CreateReview, OnAnchorFailure, ReviewFilter, ReviewTransition,
-    UpdateComment,
+    AddComment, AnchorRequest, AnchorUpdate, CreateReview, DocUpdate, OnAnchorFailure,
+    ReviewFilter, ReviewTransition, UpdateComment,
 };
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{AnchorState, ReviewTarget};
@@ -543,6 +548,149 @@ fn operations() -> Vec<OperationSpec> {
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
         },
+        Op {
+            name: "review.add-comment",
+            summary: "Add a comment to a draft review, with a stored anchor or a line range, and \
+                      return the review",
+            required: &["project", "review_id", "body"],
+            properties: json!({
+                "project": project_of("Project the review belongs to"),
+                "review_id": review_id("Id of the draft review to comment on"),
+                "body": described(string(), "Comment text (Markdown); must not be blank"),
+                "doc": described(
+                    slug(),
+                    "Scope the comment to one of the roadmap's phases \
+                     (`phase/<stem-or-number>`). Only valid on roadmap reviews"
+                ),
+                "anchor": described(
+                    json!({ "type": "object" }),
+                    "An anchor to store as given (tagged on `anchor_type`); an anchor of an \
+                     unknown type is stored untouched. A `line-range` anchor is refused: \
+                     request one with `line`. Not with `line`, `anchor_state`, \
+                     `intended_path` or `document`"
+                ),
+                "line": described(
+                    slug(),
+                    "Anchor to a range of 1-based body lines, `N` or `N-M`, of the document as \
+                     of the review's `created_commit` (not valid on a `change/` review)"
+                ),
+                "anchor_state": described(
+                    enum_of(&anchor_states),
+                    "Why this anchorless comment has no anchor; omitted, it is recorded as \
+                     `whole-document`"
+                ),
+                "intended_path": described(
+                    slug(),
+                    "On a `change/` review: the source-repo-relative file an anchorless \
+                     comment is about"
+                ),
+                "document": described(
+                    slug(),
+                    "On a `change/` review: the plan-repo document this comment is about"
+                )
+            }),
+            output: review_schema(),
+            mutates: true,
+            hints: rdm_extkit::hints(&[], None),
+        },
+        Op {
+            name: "review.edit-comment",
+            summary: "Edit one comment of a review: its structure while the review is a draft, \
+                      its resolution once submitted",
+            required: &["project", "review_id", "comment"],
+            properties: json!({
+                "project": project(),
+                "review_id": slug(),
+                "comment": described(integer(1), "Id of the comment to edit"),
+                "body": described(string(), "New comment text; must not be blank. Draft only"),
+                "anchor": described(
+                    json!({ "type": ["object", "null"] }),
+                    "Absent keeps the anchor, `null` clears it (a whole-document comment), an \
+                     anchor replaces it. Draft only"
+                ),
+                "doc": described(
+                    json!({ "type": ["string", "null"] }),
+                    "Absent keeps the scope, `null` clears it, `phase/<stem-or-number>` \
+                     replaces it (roadmap reviews only). Draft only"
+                ),
+                "status": described(
+                    enum_of(COMMENT_STATUSES),
+                    "New resolution status. Submitted reviews only"
+                ),
+                "applied_commit": described(
+                    slug(),
+                    "The commit that addressed the comment, resolved as `review update` \
+                     resolves it. Once submitted"
+                ),
+                "reply": described(string(), "Reply note. Once submitted")
+            }),
+            output: review_schema(),
+            mutates: true,
+            hints: rdm_extkit::hints(&[], None),
+        },
+        Op {
+            name: "review.remove-comment",
+            summary: "Remove a comment from a draft review",
+            required: &["project", "review_id", "comment"],
+            properties: json!({
+                "project": project(),
+                "review_id": slug(),
+                "comment": described(integer(1), "Id of the comment to remove")
+            }),
+            output: review_schema(),
+            mutates: true,
+            hints: rdm_extkit::hints(&[], None),
+        },
+        Op {
+            name: "review.anchor-selection",
+            summary: "The text-quote anchor a selection of a review's document derives, when it \
+                      is verified",
+            required: &["project", "review_id", "start", "end", "text"],
+            properties: json!({
+                "project": project(),
+                "review_id": slug(),
+                "doc": described(
+                    slug(),
+                    "The document the offsets index: `phase/<stem-or-number>` on a roadmap \
+                     review; omitted, the review's own target"
+                ),
+                "start": described(
+                    integer(0),
+                    "Start of the selection, a byte offset into the document's current body"
+                ),
+                "end": described(integer(0), "End of the selection (exclusive)"),
+                "text": described(string(), "The visible text the user selected")
+            }),
+            output: object_with(&["anchor"]),
+            mutates: false,
+            hints: rdm_extkit::hints(&[], None),
+        },
+        Op {
+            name: "review.counts",
+            summary: "Open reviews and open comments per roadmap and per task",
+            required: &["project"],
+            properties: json!({ "project": project() }),
+            output: object_with(&["roadmaps", "tasks"]),
+            mutates: false,
+            hints: rdm_extkit::hints(&[], None),
+        },
+        Op {
+            name: "review.on-document",
+            summary: "The reviews a document's page shows, oldest first",
+            required: &["project", "on"],
+            properties: json!({
+                "project": project(),
+                "on": described(
+                    slug(),
+                    "The document: `roadmap/<slug>`, `phase/<roadmap-slug>/<stem-or-number>`, \
+                     `task/<slug>` or `plan/<slug>`"
+                ),
+                "drafts": described(boolean(), "Include draft reviews")
+            }),
+            output: array_of(review_schema()),
+            mutates: false,
+            hints: rdm_extkit::hints(&[], None),
+        },
     ]
     .into_iter()
     .map(spec)
@@ -642,6 +790,74 @@ struct UpdateInput {
     status: Option<String>,
     applied_commit: Option<String>,
     reply: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddCommentInput {
+    project: String,
+    review_id: String,
+    body: String,
+    doc: Option<String>,
+    anchor: Option<Anchor>,
+    line: Option<String>,
+    anchor_state: Option<String>,
+    intended_path: Option<String>,
+    document: Option<String>,
+}
+
+/// An input key that tells "absent" (the outer `None`: keep) from `null`
+/// (`Some(None)`: clear) from a value (`Some(Some(v))`: set).
+fn tri_state<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditCommentInput {
+    project: String,
+    review_id: String,
+    comment: u32,
+    body: Option<String>,
+    #[serde(default, deserialize_with = "tri_state")]
+    anchor: Option<Option<Anchor>>,
+    #[serde(default, deserialize_with = "tri_state")]
+    doc: Option<Option<String>>,
+    status: Option<String>,
+    applied_commit: Option<String>,
+    reply: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveCommentInput {
+    project: String,
+    review_id: String,
+    comment: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnchorSelectionInput {
+    project: String,
+    review_id: String,
+    doc: Option<String>,
+    start: usize,
+    end: usize,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OnDocumentInput {
+    project: String,
+    on: String,
+    #[serde(default)]
+    drafts: bool,
 }
 
 #[derive(Deserialize)]
@@ -826,6 +1042,85 @@ fn review_list(
             })
             .collect::<Vec<_>>(),
     )
+}
+
+/// The comment scope `reference` (`phase/<stem-or-number>`) names on
+/// `review`: only a roadmap review's comments are scoped.
+fn comment_doc(
+    store: &mut HostStore<'_>,
+    project: &str,
+    review: &crate::model::Review,
+    reference: &str,
+) -> Result<CommentDoc, ExtensionError> {
+    match &review.target {
+        ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => {
+            crate::ops::parse_comment_doc_ref(store, project, roadmap, reference).map_err(core)
+        }
+        _ => Err(core(crate::Error::CommentDocNotApplicable)),
+    }
+}
+
+/// A comment body that is not blank, or the refusal of a blank one.
+fn comment_body(body: String) -> Result<String, ExtensionError> {
+    crate::ops::nonblank(Some(body))
+        .ok_or_else(|| KIT.invalid_input("comment body must not be empty"))
+}
+
+/// The reviews `on`'s page shows: its own; on a phase, its roadmap's
+/// reviews with a comment scoped into it; and on a phase or a task, the
+/// change reviews implementing a plan that implements it. Drafts only with
+/// `drafts`. Oldest first.
+fn reviews_on_document(
+    store: &mut HostStore<'_>,
+    project: &str,
+    on: &ReviewTarget,
+    drafts: bool,
+) -> Result<Vec<(String, rdm_core::document::Document<crate::model::Review>)>, ExtensionError> {
+    use crate::model::CommentDocKind;
+    let plans: Vec<String> = match on {
+        ReviewTarget::Item(item @ (ItemRef::Phase { .. } | ItemRef::Task { .. })) => {
+            match rdm_extkit::items::PlanItems::new(&mut *store)
+                .plans_implementing(project, item, None)
+            {
+                Ok(plans) => plans.into_iter().map(|plan| plan.slug).collect(),
+                Err(err) if rdm_extkit::items::is_unoffered(&err) => Vec::new(),
+                Err(err) => return Err(err),
+            }
+        }
+        _ => Vec::new(),
+    };
+    let applies = |review: &crate::model::Review| -> bool {
+        if &review.target == on {
+            return true;
+        }
+        match (on, &review.target) {
+            (
+                ReviewTarget::Item(ItemRef::Phase { roadmap, stem }),
+                ReviewTarget::Item(ItemRef::Roadmap { roadmap: r }),
+            ) => {
+                r == roadmap
+                    && review.comments.iter().any(|c| {
+                        c.doc
+                            .as_ref()
+                            .is_some_and(|d| d.kind == CommentDocKind::Phase && &d.stem == stem)
+                    })
+            }
+            (_, ReviewTarget::Change { .. }) => matches!(
+                &review.implements,
+                Some(ItemRef::Plan { slug }) if plans.contains(slug)
+            ),
+            _ => false,
+        }
+    };
+    let mut reviews: Vec<_> = crate::io::list_reviews(&*store, project)
+        .map_err(core)?
+        .into_iter()
+        .filter(|(_, doc)| {
+            (drafts || doc.frontmatter.state != ReviewState::Draft) && applies(&doc.frontmatter)
+        })
+        .collect();
+    reviews.sort_by_key(|(_, doc)| doc.frontmatter.created);
+    Ok(reviews)
 }
 
 impl Extension for ReviewsExtension {
@@ -1364,6 +1659,219 @@ impl Extension for ReviewsExtension {
                         .collect::<Vec<_>>(),
                 )
             }
+            "review.add-comment" => {
+                let AddCommentInput {
+                    project,
+                    review_id,
+                    body,
+                    doc,
+                    anchor,
+                    line,
+                    anchor_state,
+                    intended_path,
+                    document,
+                } = KIT.input(raw)?;
+                let has_anchor = anchor.is_some();
+                conflicts(&[
+                    ("anchor", has_anchor, "line", line.is_some()),
+                    ("anchor", has_anchor, "anchor_state", anchor_state.is_some()),
+                    (
+                        "anchor",
+                        has_anchor,
+                        "intended_path",
+                        intended_path.is_some(),
+                    ),
+                    ("anchor", has_anchor, "document", document.is_some()),
+                ])?;
+                let body = comment_body(body)?;
+                let review_doc =
+                    crate::ops::get_review(&store, &project, &review_id).map_err(core)?;
+                let doc = doc
+                    .map(|reference| {
+                        comment_doc(&mut store, &project, &review_doc.frontmatter, &reference)
+                    })
+                    .transpose()?;
+                let document = document
+                    .as_deref()
+                    .map(|r| {
+                        rdm_core::model::parse_review_target_ref(
+                            store.host_ref().kinds(),
+                            &store,
+                            &project,
+                            r,
+                        )
+                    })
+                    .transpose()
+                    .map_err(core)?;
+                let comment = AddComment {
+                    project: &project,
+                    review_id: &review_id,
+                    body: &body,
+                    doc,
+                    anchor,
+                    anchor_state: KIT.parse::<AnchorState>(anchor_state)?,
+                    intended_path: intended_path.as_deref(),
+                    document,
+                };
+                match KIT.parse::<LineRange>(line)? {
+                    Some(lines) => {
+                        crate::ops::add_comment_with_anchor(
+                            &mut store,
+                            None::<&rdm_kernel::source::MemorySourceRepo>,
+                            comment,
+                            AnchorRequest {
+                                lines: Some(lines),
+                                ..Default::default()
+                            },
+                            OnAnchorFailure::Refuse,
+                        )
+                        .map_err(core)?;
+                    }
+                    None => {
+                        crate::ops::add_comment(&mut store, comment).map_err(core)?;
+                    }
+                }
+                review_now(&store, &project, &review_id, false)
+            }
+            "review.edit-comment" => {
+                let EditCommentInput {
+                    project,
+                    review_id,
+                    comment,
+                    body,
+                    anchor,
+                    doc,
+                    status,
+                    applied_commit,
+                    reply,
+                } = KIT.input(raw)?;
+                let body = body.map(comment_body).transpose()?;
+                let review_doc =
+                    crate::ops::get_review(&store, &project, &review_id).map_err(core)?;
+                let doc = match doc {
+                    None => DocUpdate::Keep,
+                    Some(None) => DocUpdate::Clear,
+                    Some(Some(reference)) => DocUpdate::Set(comment_doc(
+                        &mut store,
+                        &project,
+                        &review_doc.frontmatter,
+                        &reference,
+                    )?),
+                };
+                let anchor = match anchor {
+                    None => AnchorUpdate::Keep,
+                    Some(None) => AnchorUpdate::Clear,
+                    Some(Some(anchor)) => AnchorUpdate::Set(anchor),
+                };
+                let applied = applied_commit
+                    .as_deref()
+                    .map(|sha| applied_commit_in(&store, &review_doc.frontmatter.target, sha))
+                    .transpose()?;
+                crate::ops::update_comment(
+                    &mut store,
+                    UpdateComment {
+                        project: &project,
+                        review_id: &review_id,
+                        comment_id: comment,
+                        body: body.as_deref(),
+                        anchor,
+                        doc,
+                        status: KIT.parse::<ReviewCommentStatus>(status)?,
+                        applied_commit: applied.as_ref().map(|(sha, _)| sha.as_str()),
+                        applied_commit_repo: applied.as_ref().map(|(_, repo)| *repo),
+                        reply: reply.as_deref(),
+                    },
+                )
+                .map_err(core)?;
+                review_now(&store, &project, &review_id, false)
+            }
+            "review.remove-comment" => {
+                let RemoveCommentInput {
+                    project,
+                    review_id,
+                    comment,
+                } = KIT.input(raw)?;
+                crate::ops::remove_comment(&mut store, &project, &review_id, comment)
+                    .map_err(core)?;
+                review_now(&store, &project, &review_id, false)
+            }
+            "review.anchor-selection" => {
+                let AnchorSelectionInput {
+                    project,
+                    review_id,
+                    doc,
+                    start,
+                    end,
+                    text,
+                } = KIT.input(raw)?;
+                let review_doc =
+                    crate::ops::get_review(&store, &project, &review_id).map_err(core)?;
+                let doc = doc
+                    .map(|reference| {
+                        comment_doc(&mut store, &project, &review_doc.frontmatter, &reference)
+                    })
+                    .transpose()?;
+                // The current body, not the `created_commit` one a typed
+                // quote is pinned to: the offsets index the body the client
+                // rendered, which is the current one.
+                let body = crate::anchor::current_body_for_comment(
+                    store.host_ref().kinds(),
+                    &store,
+                    &project,
+                    &review_doc.frontmatter,
+                    doc.as_ref(),
+                )
+                .map_err(core)?;
+                let anchor = match crate::selection::anchor_from_selection(&body, start, end, &text)
+                {
+                    crate::selection::SelectionOutcome::Anchored(anchor) => Some(anchor),
+                    crate::selection::SelectionOutcome::NoAnchor => None,
+                };
+                KIT.output(json!({ "anchor": anchor }))
+            }
+            "review.counts" => {
+                let ProjectInput { project } = KIT.input(raw)?;
+                let counts = crate::ops::count_open_reviews(&store, &project).map_err(core)?;
+                let entries =
+                    |map: &std::collections::HashMap<String, crate::ops::ReviewCounts>| {
+                        map.iter()
+                            .map(|(slug, c)| {
+                                (
+                                    slug.clone(),
+                                    json!({
+                                        "open_reviews": c.open_reviews,
+                                        "open_comments": c.open_comments,
+                                    }),
+                                )
+                            })
+                            .collect::<serde_json::Map<String, Value>>()
+                    };
+                Ok(json!({
+                    "roadmaps": entries(&counts.roadmaps),
+                    "tasks": entries(&counts.tasks),
+                }))
+            }
+            "review.on-document" => {
+                let OnDocumentInput {
+                    project,
+                    on,
+                    drafts,
+                } = KIT.input(raw)?;
+                let on = rdm_core::model::parse_review_target_ref(
+                    store.host_ref().kinds(),
+                    &store,
+                    &project,
+                    &on,
+                )
+                .map_err(core)?;
+                if matches!(on, ReviewTarget::Change { .. }) {
+                    return Err(KIT.invalid_input(
+                        "on names a document: a roadmap, phase, task or plan, not a change",
+                    ));
+                }
+                let reviews = reviews_on_document(&mut store, &project, &on, drafts)?;
+                review_list(&store, &project, &reviews)
+            }
             "review.delete" => {
                 let DeleteInput {
                     project,
@@ -1421,7 +1929,16 @@ mod tests {
             assert_eq!(shape.project.as_deref(), Some("project"), "{op}");
             assert!(spec.view, "{op}");
         }
-        for op in ["review.annotations", "review.records"] {
+        for op in [
+            "review.annotations",
+            "review.records",
+            "review.add-comment",
+            "review.edit-comment",
+            "review.remove-comment",
+            "review.anchor-selection",
+            "review.counts",
+            "review.on-document",
+        ] {
             let (_, spec) = host.operation(op).unwrap();
             assert!(spec.hints.command.is_none(), "{op}");
             assert!(!spec.view, "{op}");

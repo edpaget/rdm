@@ -8,6 +8,7 @@ status: 0
     "ref": "old",
     "review_ref": "roadmap/old",
     "slug": "old",
+    "status": "done",
     "title": "Old",
     "total_phases": 2
   }

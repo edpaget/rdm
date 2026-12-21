@@ -6017,3 +6017,62 @@ fn load_roadmap_not_found() {
     let result = rdm_ext_roadmaps::io::load_roadmap(&store, "fbm", "nonexistent");
     assert!(matches!(result, Err(Error::RoadmapNotFound(ref s)) if s == "nonexistent"));
 }
+
+/// `roadmap.list` and `roadmap.show` report each roadmap's status, computed
+/// from its phases.
+#[test]
+fn roadmap_list_and_show_report_the_computed_status() {
+    use serde_json::{Value, json};
+    let mut store = MemoryStore::new();
+    rdm_core::ops::init::init(&mut store).unwrap();
+    rdm_core::ops::project::create_project(&mut store, "fbm", "FBM").unwrap();
+    store.commit().unwrap();
+    let context = rdm_host::CallContext::new(None);
+    let mut call = |op: &str, input: Value| -> Value {
+        rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
+            .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+            .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+            .build()
+            .call(rdm_host::Ports::new(&mut store, &context), op, input)
+            .unwrap_or_else(|err| panic!("{op}: {err}"))
+            .output
+    };
+    for slug in ["empty", "started", "finished"] {
+        call(
+            "roadmap.create",
+            json!({ "project": "fbm", "slug": slug, "title": slug }),
+        );
+    }
+    for (roadmap, slug) in [("started", "a"), ("started", "b"), ("finished", "a")] {
+        call(
+            "phase.create",
+            json!({ "project": "fbm", "roadmap": roadmap, "slug": slug, "title": slug }),
+        );
+    }
+    call(
+        "phase.update",
+        json!({ "project": "fbm", "roadmap": "started", "stem": "1", "status": "done" }),
+    );
+    call(
+        "phase.update",
+        json!({ "project": "fbm", "roadmap": "finished", "stem": "1", "status": "done" }),
+    );
+
+    let listed = call("roadmap.list", json!({ "project": "fbm" }));
+    let status_of = |slug: &str| {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["slug"] == slug)
+            .map(|r| r["status"].clone())
+    };
+    assert_eq!(status_of("empty"), Some(json!("not-started")), "{listed}");
+    assert_eq!(status_of("started"), Some(json!("in-progress")), "{listed}");
+    assert_eq!(status_of("finished"), Some(json!("done")), "{listed}");
+    let shown = call(
+        "roadmap.show",
+        json!({ "project": "fbm", "slug": "started" }),
+    );
+    assert_eq!(shown["status"], "in-progress", "{shown}");
+}

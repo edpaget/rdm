@@ -83,6 +83,7 @@ status: 0
   "ref": "alpha",
   "review_ref": "roadmap/alpha",
   "slug": "alpha",
+  "status": "in-progress",
   "tags": [
     "core"
   ],

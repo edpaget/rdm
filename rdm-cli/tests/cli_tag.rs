@@ -482,7 +482,8 @@ fn tag_filtered_lists_are_as_before() {
 
     let alpha = json!({
         "slug": "alpha", "ref": "alpha", "review_ref": "roadmap/alpha", "title": "Alpha",
-        "total_phases": 2, "done_phases": 0, "progress": "0/2 done", "tags": ["cli", "api"],
+        "total_phases": 2, "done_phases": 0, "progress": "0/2 done", "status": "not-started",
+        "tags": ["cli", "api"],
     });
     let table = "Roadmap  Title  Progress  Tags\nalpha    Alpha  0/2 done  cli, api\n";
     let args = &["roadmap", "list", "--tag", "cli"];
@@ -499,7 +500,8 @@ fn tag_filtered_lists_are_as_before() {
         demo_json(p, archived),
         json!([{
             "slug": "beta", "ref": "beta", "review_ref": "roadmap/beta", "title": "Beta",
-            "total_phases": 0, "done_phases": 0, "progress": "no phases", "tags": ["cli"],
+            "total_phases": 0, "done_phases": 0, "progress": "no phases", "status": "not-started",
+            "tags": ["cli"],
         }])
     );
     assert_eq!(

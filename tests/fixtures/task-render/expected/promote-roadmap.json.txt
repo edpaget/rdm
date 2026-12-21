@@ -20,6 +20,7 @@ status: 0
   "ref": "other-roadmap",
   "review_ref": "roadmap/other-roadmap",
   "slug": "other-roadmap",
+  "status": "not-started",
   "title": "Other",
   "total_phases": 1
 }

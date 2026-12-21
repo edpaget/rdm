@@ -1745,7 +1745,7 @@ fn create_review_rejects_implements_on_every_non_change_target() {
         }
         // The message names the flag and the one target kind it applies to.
         let text = err.to_string();
-        assert!(text.contains("--implements"), "for {label}: {text}");
+        assert!(text.contains("`implements`"), "for {label}: {text}");
         assert!(text.contains("change/<sha>"), "for {label}: {text}");
     }
 }
@@ -1965,7 +1965,7 @@ fn create_review_refuses_follows_on_every_non_change_target() {
             Error::ReviewFollowsNotApplicable(named) => assert_eq!(named, &label),
             other => panic!("expected ReviewFollowsNotApplicable for {label}, got {other:?}"),
         }
-        assert!(err.to_string().contains("--follows"), "{err}");
+        assert!(err.to_string().contains("`follows`"), "{err}");
     }
 }
 

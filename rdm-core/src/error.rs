@@ -430,7 +430,7 @@ impl std::fmt::Display for Error {
             Error::EmptyTitle => {
                 write!(
                     f,
-                    "title cannot be empty or whitespace-only — pass a non-empty --title (omit --title to leave the existing title unchanged)"
+                    "title cannot be empty or whitespace-only — pass a non-empty `title` (omit `title` to leave the existing title unchanged)"
                 )
             }
             Error::InvalidTag(tag) => {

@@ -71,6 +71,7 @@ fn roadmap_schema() -> Value {
             "total_phases": integer(0),
             "done_phases": integer(0),
             "progress": string(),
+            "status": enum_of(ROADMAP_STATUSES),
             "phases": array_of(phase_summary_schema()),
             "dependencies": strings(),
             "priority": enum_of(PRIORITIES),
@@ -83,8 +84,21 @@ fn roadmap_schema() -> Value {
 
 /// The keys every roadmap summary (`roadmap list --format json`) carries.
 fn summary_schema() -> Value {
-    object_with(&["slug", "ref", "title", "done_phases", "total_phases"])
+    let mut schema = object_with(&[
+        "slug",
+        "ref",
+        "title",
+        "done_phases",
+        "total_phases",
+        "status",
+    ]);
+    schema["properties"] = json!({ "status": enum_of(ROADMAP_STATUSES) });
+    schema
 }
+
+/// The statuses a roadmap's phases compute it to
+/// ([`computed_status`](crate::ops::roadmap::computed_status)).
+const ROADMAP_STATUSES: &[&str] = &["not-started", "in-progress", "done"];
 
 /// The keys every phase (`phase show --format json`) carries, and the ones
 /// it may: `body` is the property `phase show --numbered` prints.
