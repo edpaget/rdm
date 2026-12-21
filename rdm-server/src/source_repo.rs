@@ -112,6 +112,43 @@ impl WorkspaceOwner {
     }
 }
 
+/// Whether configured locator `locator` names a directory on this machine:
+/// what makes a project's source one this server opens ([`source_for`]).
+fn is_local_dir(locator: &str) -> bool {
+    std::path::Path::new(locator).is_dir()
+}
+
+/// Whether `locator` can only name a repository on another machine, so
+/// configuring it makes this server open nothing.
+///
+/// It must not name a directory here ([`WorkspaceOwner::for_project`]'s own
+/// test), and it must be spelled as a remote: an `https`, `http`, `ssh` or
+/// `git` URL with a host, or `user@host:path`. Everything else is taken for
+/// a path — one that names nothing yet, a relative or `~` path, a `file:`
+/// URL, a bare `host:path` — because a directory may appear there later.
+#[must_use]
+pub fn names_a_remote(locator: &str) -> bool {
+    if is_local_dir(locator) {
+        return false;
+    }
+    if let Some((scheme, rest)) = locator.split_once("://") {
+        let remote = ["https", "http", "ssh", "git"]
+            .iter()
+            .any(|known| scheme.eq_ignore_ascii_case(known));
+        return remote && !rest.is_empty() && !rest.starts_with('/');
+    }
+    locator
+        .split_once(':')
+        .and_then(|(login, path)| Some((login.split_once('@')?, path)))
+        .is_some_and(|((user, host), path)| {
+            !user.is_empty()
+                && !host.is_empty()
+                && !path.is_empty()
+                && !user.contains(['/', '\\'])
+                && !host.contains(['/', '\\'])
+        })
+}
+
 /// A readable source repository for `project`, or the note saying why there
 /// is none.
 ///
@@ -141,7 +178,7 @@ pub fn source_for(
         checkout_is_plan_repo: false,
         configured: source.as_ref().map(|src| ConfiguredSource {
             locator: src.repo.as_str(),
-            is_local_dir: std::path::Path::new(&src.repo).is_dir(),
+            is_local_dir: is_local_dir(&src.repo),
         }),
     };
     match select_source(&env, SourceFallback::ConfiguredLocal) {

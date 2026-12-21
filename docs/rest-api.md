@@ -143,7 +143,22 @@ In order:
 3. An operation whose hints set `local` acts on the machine it runs on
    (`agent-config.emit`, `config.set`, `worktree.*`, `verify.run`), so it is
    `403`, its detail naming the `rdm` command to run at the server's shell.
-4. Every other operation runs.
+4. `project.update` with a `source_repo` that is not plainly a remote URL
+   (`https`, `http`, `ssh` or `git` with a host, or `user@host:path`) is
+   `403` and writes nothing: the server opens a project's local source
+   repository, so only the operator, at the server's shell, may name one.
+   That covers absolute, relative and `~` paths and `file:` URLs, whether or
+   not they exist. A remote URL, `source_branch` and `clear_source` are
+   served.
+5. Every other operation runs.
+
+**`/ops` clients can read the configured source repository.** A call on a
+project whose `source.repo` the operator set to a local directory is given
+that repository, and operations answer with content from it: a
+`review.comment` with `path` and `quote`, for one, reports the text around
+each match of an ambiguous quote, at any revision a `change/` review names.
+Whoever can reach the server can read that repository's committed files, so
+configure a local `source.repo` on a server only when its clients may.
 
 A refusal is `403`, and its detail names the command to run at the server's
 shell instead. The plan-repo allowlist:

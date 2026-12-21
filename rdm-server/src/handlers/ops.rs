@@ -12,7 +12,10 @@
 //! 3. An operation whose hints set `local` acts on the adapter's machine,
 //!    so it is refused (403), naming the command to run at the server's
 //!    shell.
-//! 4. Every other operation runs as one top-level call over the request's
+//! 4. `project.update` given a `source_repo` that is not plainly a remote
+//!    URL is refused (403): the server opens a project's local source
+//!    repository, so only the operator, at a shell, may name one.
+//! 5. Every other operation runs as one top-level call over the request's
 //!    store — the store pinned to the server's own changeset, the one every
 //!    HTTP mutation journals to and `X-Rdm-Changeset` names. Its actor is
 //!    the request's `X-Rdm-Actor` header, and its workspace that of the
@@ -54,10 +57,11 @@ use crate::hal::{HalLink, HalResource};
 use crate::host::{RequestCall, request_actor, unknown_operation};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
+use crate::source_repo::names_a_remote;
 use crate::state::AppState;
 use crate::templates::{OpDetailPage, OpRow, OpsPage};
 
-/// What the server does with one of the host's plan-repo operations called
+/// What the server does with an operation the policy names when it is called
 /// over HTTP.
 #[derive(Debug, Clone, Copy)]
 enum Policy {
@@ -141,6 +145,21 @@ fn policy(op: &str) -> Option<Policy> {
     })
 }
 
+/// `project.update`: a `source_repo` naming a path on the server's machine
+/// is the operator's to set, since the server opens the repository there and
+/// answers with its content. One that is not a string is the operation's own
+/// schema's to refuse.
+fn source_input(input: &Value) -> Option<&'static str> {
+    let source_repo = input.get("source_repo")?.as_str()?;
+    (!names_a_remote(source_repo)).then_some("rdm project update <name> --source-repo <path>")
+}
+
+/// The HTTP policy for operation `op` of an extension other than the host's
+/// own `repo`, or `None` when nothing restricts it.
+fn extension_policy(op: &str) -> Option<Policy> {
+    (op == "project.update").then_some(Policy::Allowed(source_input))
+}
+
 /// The command that runs `spec` at a shell: `rdm` and the words of the
 /// command its hints generate, else `rdm op call`.
 fn shell_command(spec: &OperationSpec) -> String {
@@ -212,7 +231,7 @@ async fn answer(
     actor: Option<String>,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    let repo_policy = if extension == RepoExtension::NAME {
+    let call_policy = if extension == RepoExtension::NAME {
         let Some(policy) = policy(name) else {
             return forbidden(format!(
                 "`{name}` is not served over HTTP — run `rdm op call {name}` at the server's \
@@ -227,7 +246,7 @@ async fn answer(
             shell_command(spec)
         ));
     } else {
-        None
+        extension_policy(name)
     };
     let input = match payload {
         Ok(Json(input)) => input,
@@ -240,7 +259,7 @@ async fn answer(
             );
         }
     };
-    if let Some(policy) = repo_policy {
+    if let Some(policy) = call_policy {
         let refused_with = match policy {
             Policy::Refused(command) => Some(command),
             Policy::Allowed(check) | Policy::AllowedOutsideMerge(check, _) => check(&input),
