@@ -11,7 +11,10 @@
 use std::path::{Path, PathBuf};
 
 use rdm_kernel::error::{Error, Result};
-use rdm_kernel::source::{ChangeSource, SourceEntry, SourceObjectKind, SourceRepo};
+use rdm_kernel::source::{
+    ChangeSource, ListedFile, ListedKind, SourceEntry, SourceListing, SourceObjectKind, SourceRepo,
+    listing_dir,
+};
 
 use crate::run_git_at;
 
@@ -170,6 +173,63 @@ fn parse_ls_tree_kind(bytes: &[u8]) -> Option<SourceObjectKind> {
     }
 }
 
+/// The argv [`GitSourceRepo::list_at`] builds to list every file beneath
+/// `dir` — a directory [`ls_tree_kind_argv`] has classified, or `""` for the
+/// repository root — after resolving `commit`.
+///
+/// `-r` prints files only, at any depth, and never enters a submodule.
+/// `-z` prints each path raw and ends it with NUL, where git would otherwise
+/// quote a name holding a space-like or non-ASCII byte. `--full-tree` reads
+/// `dir` and prints paths from the repository root whatever directory the
+/// repository is rooted at. `ls-tree` takes `dir` literally, so a `[` or `*`
+/// in it is no pattern.
+#[must_use]
+pub fn ls_tree_files_argv(commit: &str, dir: &str) -> Vec<String> {
+    let mut argv: Vec<String> = [
+        "ls-tree",
+        "-r",
+        "-z",
+        "--full-tree",
+        "--end-of-options",
+        commit,
+    ]
+    .map(str::to_string)
+    .to_vec();
+    if !dir.is_empty() {
+        argv.extend(["--".to_string(), format!("{dir}/")]);
+    }
+    argv
+}
+
+/// Parses `git ls-tree -r -z` output — `<mode> <type> <sha>\t<path>` entries,
+/// each ended by NUL — into the entries it lists, by mode.
+///
+/// # Errors
+///
+/// Returns [`Error::Git`] naming an entry of any other shape, so an entry is
+/// never silently left out of the listing.
+fn parse_ls_tree_files(bytes: &[u8]) -> Result<Vec<ListedFile>> {
+    let mut files = Vec::new();
+    for entry in bytes.split(|byte| *byte == 0).filter(|e| !e.is_empty()) {
+        let entry = String::from_utf8_lossy(entry);
+        let (mode, path) = entry
+            .split_once('\t')
+            .and_then(|(meta, path)| Some((meta.split_once(' ')?.0, path)))
+            .ok_or_else(|| Error::Git(format!("unexpected `git ls-tree` entry: {entry}")))?;
+        let kind = match mode {
+            "120000" => ListedKind::Symlink,
+            "160000" => ListedKind::Gitlink,
+            _ => ListedKind::File,
+        };
+        files.push(ListedFile {
+            path: path.to_string(),
+            kind,
+        });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
 /// The argv [`GitSourceRepo::unified_diff`] builds after resolving both commits.
 ///
 /// FOUR guards make this agree with [`blob_at_argv`] about what `path` means,
@@ -250,6 +310,20 @@ fn run_ok(root: &Path, argv: &[String]) -> Result<Option<Vec<u8>>> {
     Ok(Some(out.stdout))
 }
 
+/// Runs `argv` in this repository, a non-zero exit being an [`Error::Git`]
+/// with git's stderr: for a command whose operands are already known to
+/// exist, so that a failure is never read as a miss.
+fn run_or_fail(root: &Path, argv: &[String]) -> Result<Vec<u8>> {
+    let borrowed: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let out = run_git_at(root, &borrowed)?;
+    if !out.status.success() {
+        return Err(Error::Git(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        ));
+    }
+    Ok(out.stdout)
+}
+
 /// Trims trailing whitespace off a single-line git result, mapping an empty
 /// result to `None`.
 fn single_line(bytes: Vec<u8>) -> Option<String> {
@@ -298,6 +372,31 @@ impl SourceRepo for GitSourceRepo {
         } else {
             SourceEntry::PathMissing
         })
+    }
+
+    fn list_at(&self, rev: &str, dir: &str) -> Result<SourceListing> {
+        validate_revision_input(rev)?;
+        let Some(commit) = self.rev_parse(rev)? else {
+            return Ok(SourceListing::RevMissing);
+        };
+        let Some(dir) = listing_dir(dir) else {
+            return Ok(SourceListing::PathMissing);
+        };
+        if !dir.is_empty() {
+            // The commit resolves and `ls-tree` exits 0 on a path it does not
+            // hold, so a failure here is a failure to read the repository.
+            let kind =
+                parse_ls_tree_kind(&run_or_fail(&self.root, &ls_tree_kind_argv(&commit, dir))?);
+            match kind {
+                None => return Ok(SourceListing::PathMissing),
+                Some(SourceObjectKind::Blob | SourceObjectKind::Gitlink) => {
+                    return Ok(SourceListing::NotADirectory);
+                }
+                Some(SourceObjectKind::Tree) => {}
+            }
+        }
+        let listed = run_or_fail(&self.root, &ls_tree_files_argv(&commit, dir))?;
+        Ok(SourceListing::Files(parse_ls_tree_files(&listed)?))
     }
 
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
@@ -360,8 +459,9 @@ mod tests {
             ls_tree_kind_argv("abc123", "src/lib.rs"),
             ls_tree_kind_argv("abc123", "./src/lib.rs"),
             object_name_argv("abc123", "src/dir"),
+            ls_tree_files_argv("abc123", "src/dir"),
         ];
-        assert_eq!(argvs.len(), 7);
+        assert_eq!(argvs.len(), 8);
         let mut diff_argvs = 0;
         for argv in &argvs {
             let subcommand = argv.first().map(String::as_str).unwrap_or_default();
@@ -402,6 +502,7 @@ mod tests {
             ls_tree_kind_argv("a", "p"),
             ls_tree_kind_argv("a", "../p"),
             object_name_argv("a", "p"),
+            ls_tree_files_argv("a", "p"),
         ]
         .concat()
         .join(" ");
@@ -793,6 +894,166 @@ mod tests {
         );
     }
 
+    fn listed(entries: &[(&str, ListedKind)]) -> SourceListing {
+        SourceListing::Files(
+            entries
+                .iter()
+                .map(|(path, kind)| ListedFile {
+                    path: (*path).to_string(),
+                    kind: *kind,
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn list_at_reads_the_commit_not_the_working_tree() {
+        let dir = TempDir::new().unwrap();
+        let p = dir.path();
+        git(p, &["init", "-b", "main"]);
+        std::fs::create_dir_all(p.join("docs/deep")).unwrap();
+        std::fs::create_dir_all(p.join("src")).unwrap();
+        std::fs::write(p.join("docs/a.md"), "a\n").unwrap();
+        std::fs::write(p.join("docs/deep/b.md"), "b\n").unwrap();
+        std::fs::write(p.join("src/lib.rs"), "\n").unwrap();
+        git(p, &["add", "-A"]);
+        git(p, &["commit", "-m", "base"]);
+        let repo = GitSourceRepo::new(p);
+        let commit = repo.rev_parse("HEAD").unwrap().unwrap();
+
+        std::fs::remove_file(p.join("docs/a.md")).unwrap();
+        std::fs::write(p.join("docs/staged.md"), "staged\n").unwrap();
+        git(p, &["add", "docs/staged.md"]);
+        std::fs::write(p.join("docs/new.md"), "untracked\n").unwrap();
+
+        assert_eq!(
+            repo.list_at(&commit, "docs").unwrap(),
+            listed(&[
+                ("docs/a.md", ListedKind::File),
+                ("docs/deep/b.md", ListedKind::File),
+            ])
+        );
+    }
+
+    /// `docs/a.md`, a symlink `docs/link` naming `deep`, `docs/deep/b é.md`,
+    /// a directory `docs/[x]`, and a submodule `vendor/lib` whose commit is
+    /// not in this repository.
+    fn every_listed_kind() -> TempDir {
+        let dir = TempDir::new().unwrap();
+        let p = dir.path();
+        git(p, &["init", "-b", "main"]);
+        std::fs::create_dir_all(p.join("docs/deep")).unwrap();
+        std::fs::create_dir_all(p.join("docs/[x]")).unwrap();
+        std::fs::write(p.join("docs/a.md"), "a\n").unwrap();
+        std::fs::write(p.join("docs/deep/b é.md"), "b\n").unwrap();
+        std::fs::write(p.join("docs/[x]/c.md"), "c\n").unwrap();
+        git(p, &["add", "-A"]);
+        // A symlink is a blob holding its target, recorded by mode: written
+        // to the index directly, so the fixture needs no symlink on disk.
+        std::fs::write(p.join("target"), "deep").unwrap();
+        let blob = git_test_support::git(p, &["hash-object", "-w", "target"]).stdout;
+        let blob = String::from_utf8(blob).unwrap().trim().to_string();
+        std::fs::remove_file(p.join("target")).unwrap();
+        for entry in [
+            format!("120000,{blob},docs/link"),
+            format!("160000,{},vendor/lib", "a".repeat(40)),
+        ] {
+            git(p, &["update-index", "--add", "--cacheinfo", &entry]);
+        }
+        git(p, &["commit", "-m", "every kind"]);
+        dir
+    }
+
+    #[test]
+    fn list_at_reports_symlinks_and_submodules_without_entering_them() {
+        let dir = every_listed_kind();
+        let repo = GitSourceRepo::new(dir.path());
+        assert_eq!(
+            repo.list_at("main", "").unwrap(),
+            listed(&[
+                ("docs/[x]/c.md", ListedKind::File),
+                ("docs/a.md", ListedKind::File),
+                ("docs/deep/b é.md", ListedKind::File),
+                ("docs/link", ListedKind::Symlink),
+                ("vendor/lib", ListedKind::Gitlink),
+            ])
+        );
+        assert_eq!(
+            repo.list_at("main", "vendor/").unwrap(),
+            listed(&[("vendor/lib", ListedKind::Gitlink)])
+        );
+        // A directory's name is taken literally, not as a pattern.
+        assert_eq!(
+            repo.list_at("main", "docs/[x]").unwrap(),
+            listed(&[("docs/[x]/c.md", ListedKind::File)])
+        );
+    }
+
+    #[test]
+    fn list_at_tells_its_misses_apart() {
+        let dir = every_listed_kind();
+        let repo = GitSourceRepo::new(dir.path());
+        for (rev, path, listing) in [
+            ("no-such-rev", "docs", SourceListing::RevMissing),
+            ("no-such-rev", "../x", SourceListing::RevMissing),
+            ("main", "nope", SourceListing::PathMissing),
+            ("main", "docs/a.md/x", SourceListing::PathMissing),
+            ("main", "vendor/lib/src", SourceListing::PathMissing),
+            ("main", "../x", SourceListing::PathMissing),
+            ("main", "docs//deep", SourceListing::PathMissing),
+            ("main", "./docs", SourceListing::PathMissing),
+            ("main", "/docs", SourceListing::PathMissing),
+            ("main", "docs/a.md", SourceListing::NotADirectory),
+            ("main", "docs/link", SourceListing::NotADirectory),
+            ("main", "vendor/lib", SourceListing::NotADirectory),
+        ] {
+            assert_eq!(repo.list_at(rev, path).unwrap(), listing, "{rev}:{path}");
+        }
+    }
+
+    #[test]
+    fn list_at_from_a_subdirectory_lists_root_relative_paths() {
+        let dir = every_listed_kind();
+        let repo = GitSourceRepo::new(dir.path().join("docs/deep"));
+        assert_eq!(
+            repo.list_at("main", "docs/deep").unwrap(),
+            listed(&[("docs/deep/b é.md", ListedKind::File)])
+        );
+        // No invoking-directory-relative reading of a directory.
+        assert_eq!(
+            repo.list_at("main", "deep").unwrap(),
+            SourceListing::PathMissing
+        );
+    }
+
+    #[test]
+    fn list_at_refuses_an_option_shaped_rev() {
+        let dir = every_listed_kind();
+        assert!(matches!(
+            GitSourceRepo::new(dir.path()).list_at("--output=x", "docs"),
+            Err(Error::InvalidRevisionInput(value)) if value == "--output=x"
+        ));
+    }
+
+    /// A commit whose tree this repository does not hold resolves, and cannot
+    /// be listed: a failure, not an absent directory.
+    #[test]
+    fn list_at_fails_when_the_tree_cannot_be_read() {
+        let dir = seed();
+        let p = dir.path();
+        let tree = git_test_support::git(p, &["rev-parse", "HEAD^{tree}"]).stdout;
+        let tree = String::from_utf8(tree).unwrap().trim().to_string();
+        let object = p.join(".git/objects").join(&tree[..2]).join(&tree[2..]);
+        std::fs::remove_file(object).unwrap();
+        let repo = GitSourceRepo::new(p);
+        for dir in ["", "docs"] {
+            assert!(
+                matches!(repo.list_at("HEAD", dir), Err(Error::Git(_))),
+                "{dir:?}"
+            );
+        }
+    }
+
     /// Defect 5, at the adapter level: a revision this checkout cannot resolve
     /// and a path absent at a resolvable revision are DIFFERENT answers. Both
     /// used to be `Ok(None)`, so every caller reported the path as missing.
@@ -840,6 +1101,7 @@ mod tests {
         let base = repo.merge_base("main", "topic").unwrap().unwrap();
         let _ = repo.read_at(&before_head, "a.txt").unwrap();
         let _ = repo.read_at("main", ".").unwrap();
+        let _ = repo.list_at("main", "").unwrap();
         let _ = repo.unified_diff(&base, &before_head, "a.txt").unwrap();
         let _ = repo.current_branch().unwrap();
         let _ = repo.location();

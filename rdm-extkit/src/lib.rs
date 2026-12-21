@@ -819,12 +819,13 @@ pub mod replay {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
-    use rdm_kernel::source::{SourceEntry, SourceRepo};
+    use rdm_kernel::source::{SourceEntry, SourceListing, SourceRepo};
 
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     enum Read {
         RevParse(String),
         Blob(String, String),
+        List(String, String),
         Diff(String, String, String),
     }
 
@@ -832,6 +833,7 @@ pub mod replay {
     enum Answer {
         Rev(Result<Option<String>, String>),
         Entry(Result<SourceEntry, String>),
+        List(Result<SourceListing, String>),
         Diff(Result<Option<String>, String>),
     }
 
@@ -890,6 +892,19 @@ pub mod replay {
             answer
         }
 
+        fn list_at(&self, rev: &str, dir: &str) -> rdm_kernel::Result<SourceListing> {
+            let answer = self.inner.list_at(rev, dir);
+            let kept = answer
+                .as_ref()
+                .map(Clone::clone)
+                .map_err(ToString::to_string);
+            self.log.borrow_mut().insert(
+                Read::List(rev.to_string(), dir.to_string()),
+                Answer::List(kept),
+            );
+            answer
+        }
+
         fn unified_diff(
             &self,
             base: &str,
@@ -939,6 +954,13 @@ pub mod replay {
         fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<SourceEntry> {
             match self.answer(&Read::Blob(rev.to_string(), path.to_string()))? {
                 Answer::Entry(answer) => answer.map_err(|e| kernel(&e)),
+                _ => Err(kernel("mismatched recorded read")),
+            }
+        }
+
+        fn list_at(&self, rev: &str, dir: &str) -> rdm_kernel::Result<SourceListing> {
+            match self.answer(&Read::List(rev.to_string(), dir.to_string()))? {
+                Answer::List(answer) => answer.map_err(|e| kernel(&e)),
                 _ => Err(kernel("mismatched recorded read")),
             }
         }
@@ -1152,7 +1174,10 @@ mod tests {
         let source = MemorySourceRepo::new().with_file(&sha, "src/lib.rs", "fn main() {}\n");
         let recording = replay::Recording::new(&source);
         let read = recording.read_at(&sha, "src/lib.rs").unwrap();
+        let listing = recording.list_at(&sha, "src").unwrap();
         let replay = recording.replay();
+        assert_eq!(replay.list_at(&sha, "src").unwrap(), listing);
+        assert!(replay.list_at(&sha, "").is_err());
         assert_eq!(replay.read_at(&sha, "src/lib.rs").unwrap(), read);
         assert_eq!(read, SourceEntry::Blob(b"fn main() {}\n".to_vec()));
         assert!(replay.read_at(&sha, "src/other.rs").is_err());

@@ -40,7 +40,7 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.8` (`0.1.1` added an operation's
+  `rdm_host::API_VERSION`, `0.1.9` (`0.1.1` added an operation's
   `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
   carry, `0.1.3` the link declarations of each wire kind — a part's
   `name`, the `ref_keys` and `commit` roles, a reference field's
@@ -52,7 +52,8 @@ An extension describes itself with a `Manifest`, read once, at registration:
   hints that state a whole command interface — `body_input`, `project`,
   `flags` (a flag's `short` among them), `conflicts`, `requires`, `required_unless`, `adapter_flags` and
   `command` — and a view hint's `label`, `0.1.8` a manifest's `routes` and
-  `assets`; `^0.1` still
+  `assets`, `0.1.9` `repo_list`, which lists a source repository's files at a
+  revision; `^0.1` still
   matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, and one that decodes edges against the
   `0.1.4` schema on a `part` target; see
@@ -364,8 +365,10 @@ An extension's `call(op, input, host)` reaches everything through
 - **Tags.** `tag_counts(project, kinds)`.
 - **Workspace ports.** The repositories the caller attached, by role — see
   [Workspace ports](#workspace-ports): `repo_rev_parse`, `repo_read`,
-  `repo_diff`, `repo_merge_base`, `repo_current_branch` (the `changes`
-  facet); `worktree_list`, `worktree_status`, `worktree_branch`,
+  `repo_list` (every file beneath a directory at a revision, read from the
+  object database; since host API `0.1.9`), `repo_diff`, `repo_merge_base`,
+  `repo_current_branch` (the `changes` facet); `worktree_list`,
+  `worktree_status`, `worktree_branch`,
   `worktree_head`, `worktree_resolve_commit`, `worktree_is_ancestor`,
   `worktree_merge_base`, `worktree_changed_paths`, `worktree_diff`,
   `worktree_common_dir`, `worktree_canonical_path` (the `worktrees` facet);

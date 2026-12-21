@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rdm_kernel::Doc;
-use rdm_kernel::source::{LinkedWorktree, SourceEntry};
+use rdm_kernel::source::{LinkedWorktree, SourceEntry, SourceListing};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::tags::TagUse;
 use serde_json::Value;
@@ -185,6 +185,15 @@ pub trait Host {
     ///
     /// As [`repo_rev_parse`](Self::repo_rev_parse).
     fn repo_read(&self, role: RepoRole, rev: &str, path: &str) -> Result<SourceEntry>;
+
+    /// Every file beneath the directory `dir` at `rev` in role `role`'s
+    /// repository, or which miss occurred; as
+    /// [`rdm_kernel::source::SourceRepo::list_at`]. Since API `0.1.9`.
+    ///
+    /// # Errors
+    ///
+    /// As [`repo_rev_parse`](Self::repo_rev_parse).
+    fn repo_list(&self, role: RepoRole, rev: &str, dir: &str) -> Result<SourceListing>;
 
     /// A zero-context unified diff of `path` between `base` and `head` in
     /// role `role`'s repository; `None` when the change does not touch it.

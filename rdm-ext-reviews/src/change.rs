@@ -80,7 +80,9 @@ use crate::model::{Anchor, Review, ReviewComment};
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::ReviewTarget;
 use rdm_kernel::link::Link;
-use rdm_kernel::source::{SourceEntry, SourceObjectKind, SourceObjectLookup, SourceRepo};
+use rdm_kernel::source::{
+    SourceEntry, SourceListing, SourceObjectKind, SourceObjectLookup, SourceRepo,
+};
 
 /// A contiguous run of head-side lines a change touches, 1-based and
 /// inclusive on both ends.
@@ -363,6 +365,10 @@ impl SourceRepo for MemoryChangeSource {
 
     fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<SourceEntry> {
         self.source.read_at(rev, path)
+    }
+
+    fn list_at(&self, rev: &str, dir: &str) -> rdm_kernel::Result<SourceListing> {
+        self.source.list_at(rev, dir)
     }
 
     fn unified_diff(
@@ -3322,6 +3328,9 @@ mod tests {
         }
         fn read_at(&self, _: &str, _: &str) -> rdm_kernel::Result<rdm_kernel::source::SourceEntry> {
             panic!("unexpected read_at")
+        }
+        fn list_at(&self, _: &str, _: &str) -> rdm_kernel::Result<SourceListing> {
+            panic!("unexpected list_at")
         }
         fn unified_diff(&self, _: &str, _: &str, _: &str) -> rdm_kernel::Result<Option<String>> {
             panic!("unexpected diff")

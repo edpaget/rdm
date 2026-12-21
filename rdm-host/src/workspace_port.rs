@@ -10,7 +10,9 @@
 
 use std::path::{Path, PathBuf};
 
-use rdm_kernel::source::{ChangeSource, LinkedWorktree, SourceEntry, SourceRepo, WorktreeRepo};
+use rdm_kernel::source::{
+    ChangeSource, LinkedWorktree, SourceEntry, SourceListing, SourceRepo, WorktreeRepo,
+};
 
 use crate::host_api::Host;
 use crate::workspace::RepoRole;
@@ -47,6 +49,12 @@ impl SourceRepo for HostChangeSource<'_> {
     fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<SourceEntry> {
         self.host
             .repo_read(self.role, rev, path)
+            .map_err(kernel_error)
+    }
+
+    fn list_at(&self, rev: &str, dir: &str) -> rdm_kernel::Result<SourceListing> {
+        self.host
+            .repo_list(self.role, rev, dir)
             .map_err(kernel_error)
     }
 

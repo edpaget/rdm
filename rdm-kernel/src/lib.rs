@@ -75,6 +75,7 @@ pub use lock::AdvisoryLock;
 pub use query::{DocQuery, FieldPredicate, ListedDoc};
 pub use session::{SessionId, SessionPaths};
 pub use source::{
-    ChangeSource, LinkedWorktree, MemorySourceRepo, SourceEntry, SourceRepo, WorktreeRepo,
+    ChangeSource, LinkedWorktree, ListedFile, ListedKind, MemorySourceRepo, SourceEntry,
+    SourceListing, SourceRepo, WorktreeRepo,
 };
 pub use store::{MemoryStore, RelPath, Store, VersionedStore};

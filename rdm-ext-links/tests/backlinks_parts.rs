@@ -206,6 +206,14 @@ impl rdm_kernel::source::SourceRepo for ChangeSourceOver {
         self.0.read_at(rev, path)
     }
 
+    fn list_at(
+        &self,
+        _rev: &str,
+        _dir: &str,
+    ) -> rdm_kernel::Result<rdm_kernel::source::SourceListing> {
+        Ok(rdm_kernel::source::SourceListing::PathMissing)
+    }
+
     fn unified_diff(
         &self,
         base: &str,

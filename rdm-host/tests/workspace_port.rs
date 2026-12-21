@@ -15,7 +15,9 @@ use rdm_host::{
     Error, ErrorClass, ExtensionError, ExtensionHost, Host, Ports, RepoFacet, RepoLocation,
     RepoPorts, RepoRole, Workspace,
 };
-use rdm_kernel::source::{ChangeSource, SourceEntry, SourceRepo};
+use rdm_kernel::source::{
+    ChangeSource, ListedFile, ListedKind, SourceEntry, SourceListing, SourceRepo,
+};
 use rdm_kernel::store::MemoryStore;
 use serde_json::{Value, json};
 use support::ScriptedExtension;
@@ -45,6 +47,17 @@ impl SourceRepo for RecordingSource {
             .unwrap()
             .push(format!("read_at {rev} {path}"));
         Ok(SourceEntry::Blob(format!("blob {rev}:{path}").into_bytes()))
+    }
+
+    fn list_at(&self, rev: &str, dir: &str) -> rdm_kernel::Result<SourceListing> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("list_at {rev} {dir}"));
+        Ok(SourceListing::Files(vec![ListedFile {
+            path: format!("{dir}/{rev}.rs"),
+            kind: ListedKind::File,
+        }]))
     }
 
     fn unified_diff(
@@ -98,8 +111,12 @@ fn use_source(input: Value, host: &mut dyn Host) -> Result<Value, ExtensionError
         SourceEntry::Blob(bytes) => String::from_utf8(bytes).unwrap(),
         other => panic!("expected a blob, got {other:?}"),
     };
+    let list: Vec<String> = match host.repo_list(role, &rev, "src")? {
+        SourceListing::Files(files) => files.into_iter().map(|file| file.path).collect(),
+        other => panic!("expected files, got {other:?}"),
+    };
     let diff = host.repo_diff(role, &format!("{rev}~1"), &rev, "src/lib.rs")?;
-    Ok(json!({ "rev_parse": parsed, "read": read, "diff": diff }))
+    Ok(json!({ "rev_parse": parsed, "read": read, "list": list, "diff": diff }))
 }
 
 /// A workspace with `source` attached as role `role`'s `changes` facet.
@@ -137,6 +154,7 @@ fn answers(rev: &str) -> Value {
     json!({
         "rev_parse": format!("sha-of-{rev}"),
         "read": format!("blob {rev}:src/lib.rs"),
+        "list": [format!("src/{rev}.rs")],
         "diff": format!("diff {rev}~1..{rev} src/lib.rs"),
     })
 }
@@ -145,6 +163,7 @@ fn calls_for(rev: &str) -> Vec<String> {
     vec![
         format!("rev_parse {rev}"),
         format!("read_at {rev} src/lib.rs"),
+        format!("list_at {rev} src"),
         format!("unified_diff {rev}~1 {rev} src/lib.rs"),
     ]
 }
@@ -209,6 +228,11 @@ fn record_refusals(refusals: &Refusals, host: &mut dyn Host) {
                 "repo_read",
                 RepoFacet::Changes,
                 host.repo_read(role, "HEAD", "a").map(|_| ()),
+            ),
+            (
+                "repo_list",
+                RepoFacet::Changes,
+                host.repo_list(role, "HEAD", "a").map(|_| ()),
             ),
             (
                 "repo_diff",
@@ -286,6 +310,7 @@ fn without_a_source_every_method_is_refused_top_level_and_nested() {
     let methods = [
         "repo_rev_parse",
         "repo_read",
+        "repo_list",
         "repo_diff",
         "repo_merge_base",
         "repo_current_branch",

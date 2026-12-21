@@ -20,7 +20,10 @@ use rdm_host::{
 use rdm_kernel::kind::{
     Backlink, DocRef, KindHooks, KindRegistry, KindSpec, Layout, ReferenceField, Roles,
 };
-use rdm_kernel::source::{ChangeSource, LinkedWorktree, SourceEntry, SourceRepo, WorktreeRepo};
+use rdm_kernel::source::{
+    ChangeSource, LinkedWorktree, ListedFile, ListedKind, SourceEntry, SourceListing, SourceRepo,
+    WorktreeRepo,
+};
 use rdm_kernel::store::{DirEntry, DirEntryKind, MemoryStore, RelPath, Revision};
 use rdm_kernel::{Store, VersionedStore};
 use serde_json::{Value, json};
@@ -248,6 +251,25 @@ impl SourceRepo for FakeRepo {
             (_, "logo.png") => SourceEntry::Blob(vec![0x89, b'P', b'N', b'G', 0xff, 0x00]),
             (_, "src") => SourceEntry::Tree,
             _ => SourceEntry::PathMissing,
+        })
+    }
+    fn list_at(&self, rev: &str, dir: &str) -> rdm_kernel::Result<SourceListing> {
+        let file = |path: &str, kind| ListedFile {
+            path: path.to_string(),
+            kind,
+        };
+        Ok(match (rev, dir) {
+            ("broken", _) => {
+                return Err(rdm_kernel::Error::Git("fatal: broken revision".to_string()));
+            }
+            ("missing", _) => SourceListing::RevMissing,
+            (_, "src") => SourceListing::Files(vec![
+                file("src/lib.rs", ListedKind::File),
+                file("src/link.rs", ListedKind::Symlink),
+                file("src/vendor", ListedKind::Gitlink),
+            ]),
+            (_, "src/lib.rs") => SourceListing::NotADirectory,
+            _ => SourceListing::PathMissing,
         })
     }
     fn unified_diff(

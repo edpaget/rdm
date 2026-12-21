@@ -245,6 +245,18 @@ pub struct RepoReadParams {
     pub path: String,
 }
 
+/// `host/repo-list`. Result: a
+/// [`WireSourceListing`](super::wire::WireSourceListing).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoListParams {
+    /// The role.
+    pub role: RepoRole,
+    /// The revision.
+    pub rev: String,
+    /// The directory, from the repository root; empty for the root itself.
+    pub dir: String,
+}
+
 /// `host/repo-diff`. Result: the diff, or `null`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoDiffParams {

@@ -1,8 +1,9 @@
 //! The read-only **source repository** port.
 //!
 //! Read-only access to a source repository: resolve a revision, read what a
-//! path holds at a revision, diff a path between two revisions. The port is
-//! [`SourceRepo`]; [`SourceEntry`] is what one read answers, and
+//! path holds at a revision, list the files beneath a directory at a
+//! revision, diff a path between two revisions. The port is [`SourceRepo`];
+//! [`SourceEntry`] is what one read answers, [`SourceListing`] one listing, and
 //! [`path_presence`]/[`commit_presence`] answer whether a path or a commit is
 //! there at all, through the port.
 //!
@@ -25,7 +26,7 @@
 //! and [`WorktreeRepo`] answers questions about the linked worktrees a
 //! repository has registered and the checkouts they hold.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
@@ -122,14 +123,91 @@ impl SourceEntry {
     }
 }
 
+/// What kind of entry a [`ListedFile`] is.
+///
+/// Unlike [`SourceObjectKind`], a listing tells a symlink from a regular
+/// file, so a consumer that wants the file a link names knows to follow it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListedKind {
+    /// A regular file.
+    File,
+    /// A symbolic link, listed itself and never followed. Reading it answers
+    /// the path it names.
+    Symlink,
+    /// A submodule (a commit of another repository, recorded in the tree).
+    Gitlink,
+}
+
+/// One entry of a [`SourceListing::Files`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedFile {
+    /// Where the entry is, relative to the repository root.
+    pub path: String,
+    /// What it is.
+    pub kind: ListedKind,
+}
+
+/// What is beneath a directory at a revision, as one
+/// [`SourceRepo::list_at`] answers it.
+///
+/// Every miss is an *answer* of the listing, not a failure, and none is an
+/// empty list: [`Self::Files`] with no entries says the directory is there
+/// and holds nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceListing {
+    /// The revision does not resolve in this repository at all.
+    RevMissing,
+    /// The revision resolves, but holds nothing at the path.
+    PathMissing,
+    /// The path names a file, a symlink or a submodule.
+    NotADirectory,
+    /// Every file beneath the directory, at any depth, ordered by the bytes
+    /// of its path.
+    Files(Vec<ListedFile>),
+}
+
+/// The directory a [`SourceRepo::list_at`] call names, in the one spelling
+/// implementations look up: `dir` without the one trailing `/` it may carry,
+/// `""` being the repository root.
+///
+/// `None` for a spelling that names nothing in a repository — a leading `/`,
+/// or an empty, `.` or `..` segment — which an implementation answers with
+/// [`SourceListing::PathMissing`].
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::source::listing_dir;
+///
+/// assert_eq!(listing_dir(""), Some(""));
+/// assert_eq!(listing_dir("docs/"), Some("docs"));
+/// assert_eq!(listing_dir("docs/guidance"), Some("docs/guidance"));
+/// for nothing in ["/", "/docs", "docs//a", "docs//", "./docs", "../docs", "docs/.."] {
+///     assert_eq!(listing_dir(nothing), None, "{nothing}");
+/// }
+/// ```
+#[must_use]
+pub fn listing_dir(dir: &str) -> Option<&str> {
+    if dir.is_empty() {
+        return Some(dir);
+    }
+    let dir = dir.strip_suffix('/').unwrap_or(dir);
+    (!dir
+        .split('/')
+        .any(|segment| matches!(segment, "" | "." | "..")))
+    .then_some(dir)
+}
+
 /// A read-only view of a git-like source repository: resolve a revision
 /// ([`Self::rev_parse`]), read what a path holds at a revision
-/// ([`Self::read_at`]), and diff a path between two revisions
+/// ([`Self::read_at`]), list the files beneath a directory at a revision
+/// ([`Self::list_at`]), and diff a path between two revisions
 /// ([`Self::unified_diff`]).
 ///
 /// Every method distinguishes a *benign* miss — an unknown revision, a path
 /// absent at that revision — from a genuine failure: the miss is `Ok(None)`
-/// (or, for [`Self::read_at`], whichever [`SourceEntry`] miss occurred), and
+/// (or, for [`Self::read_at`] and [`Self::list_at`], whichever
+/// [`SourceEntry`] or [`SourceListing`] miss occurred), and
 /// [`Err`] is reserved for a genuine tool failure (git missing, the path not
 /// being a repository) or unsafe revision input.
 /// Production adapters reject option-shaped operands before spawning and peel
@@ -187,6 +265,59 @@ pub trait SourceRepo {
     /// ```
     fn read_at(&self, rev: &str, path: &str) -> Result<SourceEntry>;
 
+    /// Every file beneath the directory `dir` at `rev`, at any depth.
+    ///
+    /// Read from the object database at `rev`, never from the working tree
+    /// or the index. Each [`ListedFile::path`] is relative to the repository
+    /// root — not to `dir`, and not to the directory the implementation is
+    /// rooted at — and the list is ordered by the bytes of the paths. A name
+    /// that is not UTF-8 is converted lossily. Directories themselves are
+    /// not entries.
+    ///
+    /// `dir` is a path from the repository root: `""` is the root itself and
+    /// one trailing `/` is ignored. A leading `/`, or an empty, `.` or `..`
+    /// segment, names nothing ([`listing_dir`]): unlike [`Self::read_at`],
+    /// this method has no form relative to the invoking directory.
+    ///
+    /// A symlink is one [`ListedKind::Symlink`] entry and is never followed;
+    /// a submodule is one [`ListedKind::Gitlink`] entry with nothing beneath
+    /// it. A `dir` naming either, or a file, is
+    /// [`SourceListing::NotADirectory`], and a `dir` inside a submodule is
+    /// [`SourceListing::PathMissing`]. An unresolvable `rev` is
+    /// [`SourceListing::RevMissing`]; an implementation must never report one
+    /// miss as another, nor a failure as a miss.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the repository cannot be queried or the listing
+    /// cannot be read, or [`crate::error::Error::InvalidRevisionInput`] for
+    /// option-shaped input, before any subprocess.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::source::{
+    ///     ListedFile, ListedKind, MemorySourceRepo, SourceListing, SourceRepo,
+    /// };
+    ///
+    /// let sha = "a".repeat(40);
+    /// let repo = MemorySourceRepo::new()
+    ///     .with_rev("main", &sha)
+    ///     .with_file(&sha, "docs/deep/b.md", "b\n")
+    ///     .with_file(&sha, "src/lib.rs", "fn main() {}\n");
+    /// assert_eq!(
+    ///     repo.list_at(&sha, "docs").unwrap(),
+    ///     SourceListing::Files(vec![ListedFile {
+    ///         path: "docs/deep/b.md".to_string(),
+    ///         kind: ListedKind::File,
+    ///     }])
+    /// );
+    /// assert_eq!(repo.list_at(&sha, "nope").unwrap(), SourceListing::PathMissing);
+    /// assert_eq!(repo.list_at(&sha, "src/lib.rs").unwrap(), SourceListing::NotADirectory);
+    /// assert_eq!(repo.list_at("unknown", "docs").unwrap(), SourceListing::RevMissing);
+    /// ```
+    fn list_at(&self, rev: &str, dir: &str) -> Result<SourceListing>;
+
     /// A zero-context unified diff of `path` between `base` and `head`.
     ///
     /// `Ok(None)` means the change does not touch `path` at all, which is
@@ -226,6 +357,10 @@ impl<T: SourceRepo + ?Sized> SourceRepo for &T {
         (**self).read_at(rev, path)
     }
 
+    fn list_at(&self, rev: &str, dir: &str) -> Result<SourceListing> {
+        (**self).list_at(rev, dir)
+    }
+
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
         (**self).unified_diff(base, head, path)
     }
@@ -248,7 +383,7 @@ impl<T: SourceRepo + ?Sized> SourceRepo for &T {
 ///   resolve.
 ///
 /// They live on their own trait rather than on [`SourceRepo`] so the base
-/// port stays the three operations every source reader needs; only a
+/// port stays the operations every source reader needs; only a
 /// consumer that needs history bounds on this one. Like the port, both
 /// queries take `&self` and return data: neither writes.
 pub trait ChangeSource: SourceRepo {
@@ -481,6 +616,9 @@ pub struct MemorySourceRepo {
     /// `(rev, path)` → explicitly seeded object kind, for
     /// [`SourceRepo::read_at`].
     object_kinds: HashMap<(String, String), SourceObjectKind>,
+    /// Which `(rev, path)` files are symlinks, their content being the path
+    /// they name.
+    symlinks: HashSet<(String, String)>,
     /// Revisions [`SourceRepo::rev_parse`] must fail on rather than miss.
     failing_rev_parses: HashSet<String>,
     /// Whether [`SourceRepo::rev_parse`] of `HEAD` must fail rather than
@@ -526,6 +664,17 @@ impl MemorySourceRepo {
         self.files
             .insert((rev.to_string(), path.to_string()), content.to_vec());
         self
+    }
+
+    /// Seeds a symlink at `path`, naming `target`.
+    ///
+    /// Its content is `target`, as git records a symlink, so
+    /// [`SourceRepo::read_at`] answers the target and [`SourceRepo::list_at`]
+    /// a [`ListedKind::Symlink`].
+    #[must_use]
+    pub fn with_symlink(mut self, rev: &str, path: &str, target: &str) -> Self {
+        self.symlinks.insert((rev.to_string(), path.to_string()));
+        self.with_file(rev, path, target)
     }
 
     /// Seeds the unified diff of `path` between `base` and `head`.
@@ -651,22 +800,41 @@ impl MemorySourceRepo {
             return SourceObjectLookup::Kind(SourceObjectKind::Blob);
         }
         // Otherwise: a rev this repository knows anything about at all holds
-        // nothing at this path; a rev it has never heard of is absent. "Knows
-        // anything about" deliberately includes a rev that only appears as a
-        // `with_file`/`with_object_kind` key, so the ~dozen seeds that name a
-        // revision only through its content keep reporting a missing PATH
-        // (the pre-tri-state meaning of their `Ok(None)`) rather than
-        // silently becoming missing COMMITS.
-        let rev_known = self.revs.contains_key(rev)
-            || self.files.keys().any(|(r, _)| r == rev)
-            || self.object_kinds.keys().any(|(r, _)| r == rev)
-            || self.diffs.keys().any(|(b, h, _)| b == rev || h == rev)
-            || self.head.as_deref() == Some(rev);
-        if rev_known {
+        // nothing at this path; a rev it has never heard of is absent.
+        if self.knows_rev(rev) {
             SourceObjectLookup::PathMissing
         } else {
             SourceObjectLookup::RevMissing
         }
+    }
+
+    /// Whether any seed names `rev`, and none makes it missing.
+    ///
+    /// Deliberately includes a rev that only appears as a
+    /// `with_file`/`with_object_kind` key, so the ~dozen seeds that name a
+    /// revision only through its content keep reporting a missing PATH (the
+    /// pre-tri-state meaning of their `Ok(None)`) rather than silently
+    /// becoming missing COMMITS.
+    fn knows_rev(&self, rev: &str) -> bool {
+        !self.missing_revs.contains(rev)
+            && (self.revs.contains_key(rev)
+                || self.files.keys().any(|(r, _)| r == rev)
+                || self.object_kinds.keys().any(|(r, _)| r == rev)
+                || self.diffs.keys().any(|(b, h, _)| b == rev || h == rev)
+                || self.head.as_deref() == Some(rev))
+    }
+
+    /// What the seeds hold at `rev`: every path with its kind, in path order.
+    fn seeded(&self, rev: &str) -> BTreeMap<&str, SourceObjectKind> {
+        let files = self.files.keys().map(|key| (key, SourceObjectKind::Blob));
+        let kinds = self.object_kinds.iter().map(|(key, kind)| (key, *kind));
+        // An explicit kind answers before a seeded file, as `object_lookup`
+        // reads them.
+        files
+            .chain(kinds)
+            .filter(|((r, _), _)| r == rev)
+            .map(|((_, path), kind)| (path.as_str(), kind))
+            .collect()
     }
 }
 
@@ -702,6 +870,54 @@ impl SourceRepo for MemorySourceRepo {
                     .cloned()
                     .unwrap_or_default(),
             ),
+        })
+    }
+
+    fn list_at(&self, rev: &str, dir: &str) -> Result<SourceListing> {
+        if !self.knows_rev(rev) {
+            return Ok(SourceListing::RevMissing);
+        }
+        let Some(dir) = listing_dir(dir) else {
+            return Ok(SourceListing::PathMissing);
+        };
+        let seeded = self.seeded(rev);
+        let mut found = dir.is_empty();
+        match seeded.get(dir) {
+            Some(SourceObjectKind::Tree) => found = true,
+            Some(SourceObjectKind::Blob | SourceObjectKind::Gitlink) => {
+                return Ok(SourceListing::NotADirectory);
+            }
+            None => {}
+        }
+        let mut listed = Vec::new();
+        for (path, kind) in seeded {
+            let beneath = dir.is_empty()
+                || path
+                    .strip_prefix(dir)
+                    .is_some_and(|rest| rest.starts_with('/'));
+            if !beneath {
+                continue;
+            }
+            found = true;
+            let kind = match kind {
+                SourceObjectKind::Tree => continue,
+                SourceObjectKind::Gitlink => ListedKind::Gitlink,
+                SourceObjectKind::Blob
+                    if self.symlinks.contains(&(rev.to_string(), path.to_string())) =>
+                {
+                    ListedKind::Symlink
+                }
+                SourceObjectKind::Blob => ListedKind::File,
+            };
+            listed.push(ListedFile {
+                path: path.to_string(),
+                kind,
+            });
+        }
+        Ok(if found {
+            SourceListing::Files(listed)
+        } else {
+            SourceListing::PathMissing
         })
     }
 
@@ -774,6 +990,66 @@ mod tests {
     }
 
     #[test]
+    fn memory_list_at_agrees_with_read_at_about_misses_and_kinds() {
+        let repo = MemorySourceRepo::new()
+            .with_rev("main", SHA)
+            .with_file(SHA, "src/lib.rs", "fn main() {}\n")
+            .with_file(SHA, "src-gen/out.rs", "\n")
+            .with_symlink(SHA, "src/link.rs", "lib.rs")
+            .with_object_kind(SHA, "src", SourceObjectKind::Tree)
+            .with_object_kind(SHA, "empty", SourceObjectKind::Tree)
+            .with_object_kind(SHA, "src/vendor", SourceObjectKind::Gitlink)
+            .with_missing_rev("gone")
+            .with_file("gone", "src/lib.rs", "unreachable\n");
+        let file = |path: &str, kind| ListedFile {
+            path: path.to_string(),
+            kind,
+        };
+        let src = vec![
+            file("src/lib.rs", ListedKind::File),
+            file("src/link.rs", ListedKind::Symlink),
+            file("src/vendor", ListedKind::Gitlink),
+        ];
+        for dir in ["src", "src/"] {
+            assert_eq!(
+                repo.list_at(SHA, dir).unwrap(),
+                SourceListing::Files(src.clone())
+            );
+        }
+        let mut all = vec![file("src-gen/out.rs", ListedKind::File)];
+        all.extend(src);
+        assert_eq!(repo.list_at(SHA, "").unwrap(), SourceListing::Files(all));
+        assert_eq!(
+            repo.list_at(SHA, "empty").unwrap(),
+            SourceListing::Files(Vec::new())
+        );
+        // A link reads as the path it names.
+        assert_eq!(
+            repo.read_at(SHA, "src/link.rs").unwrap(),
+            SourceEntry::Blob(b"lib.rs".to_vec())
+        );
+        // Whatever `read_at` says is not a directory, or not there, the
+        // listing says too.
+        for (rev, path) in [
+            (SHA, "src/lib.rs"),
+            (SHA, "src/link.rs"),
+            (SHA, "src/vendor"),
+            (SHA, "src/vendor/inside.rs"),
+            (SHA, "nope"),
+            ("unknown", "src"),
+            ("gone", "src"),
+        ] {
+            let listing = match repo.read_at(rev, path).unwrap() {
+                SourceEntry::RevMissing => SourceListing::RevMissing,
+                SourceEntry::PathMissing => SourceListing::PathMissing,
+                SourceEntry::Blob(_) | SourceEntry::Gitlink => SourceListing::NotADirectory,
+                SourceEntry::Tree => unreachable!("{path} is no directory"),
+            };
+            assert_eq!(repo.list_at(rev, path).unwrap(), listing, "{rev}:{path}");
+        }
+    }
+
+    #[test]
     fn memory_read_at_keeps_non_utf8_bytes() {
         let repo =
             MemorySourceRepo::new()
@@ -818,6 +1094,9 @@ mod tests {
         fn read_at(&self, _: &str, _: &str) -> Result<SourceEntry> {
             Err(crate::error::Error::Git("broken".to_string()))
         }
+        fn list_at(&self, _: &str, _: &str) -> Result<SourceListing> {
+            Err(crate::error::Error::Git("broken".to_string()))
+        }
         fn unified_diff(&self, _: &str, _: &str, _: &str) -> Result<Option<String>> {
             Err(crate::error::Error::Git("broken".to_string()))
         }
@@ -832,6 +1111,9 @@ mod tests {
         }
         fn read_at(&self, _: &str, _: &str) -> Result<SourceEntry> {
             Ok(SourceEntry::PathMissing)
+        }
+        fn list_at(&self, _: &str, _: &str) -> Result<SourceListing> {
+            Ok(SourceListing::PathMissing)
         }
         fn unified_diff(&self, _: &str, _: &str, _: &str) -> Result<Option<String>> {
             Ok(None)

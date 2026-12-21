@@ -13,7 +13,7 @@ use rdm_kernel::query::{self, DocQuery, ListedDoc};
 use std::path::{Path, PathBuf};
 
 use rdm_kernel::relocate::{RelocateError, Relocation};
-use rdm_kernel::source::{ChangeSource, LinkedWorktree, SourceEntry, WorktreeRepo};
+use rdm_kernel::source::{ChangeSource, LinkedWorktree, SourceEntry, SourceListing, WorktreeRepo};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::tags::{self, TagUse};
 use rdm_kernel::{Doc, VersionedStore};
@@ -1363,6 +1363,10 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
 
     fn repo_read(&self, role: RepoRole, rev: &str, path: &str) -> Result<SourceEntry> {
         Ok(self.changes(role)?.read_at(rev, path)?)
+    }
+
+    fn repo_list(&self, role: RepoRole, rev: &str, dir: &str) -> Result<SourceListing> {
+        Ok(self.changes(role)?.list_at(rev, dir)?)
     }
 
     fn repo_diff(

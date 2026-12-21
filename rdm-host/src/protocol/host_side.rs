@@ -9,17 +9,17 @@ use super::methods::{
     CallParams, DeleteParams, DeletePathParams, EdgesParams, GetParams, ListDirParams, ListParams,
     NoParams, PathExistsParams, PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams,
     RelocateParams, RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams,
-    RepoDistinctErrorParams, RepoItemParams, RepoLocationParams, RepoMergeBaseParams,
-    RepoReadParams, RepoRevParseParams, ResolveRevisionParams, TagCountsParams, WireResult,
-    WorktreeBranchParams, WorktreeCanonicalPathParams, WorktreeChangedPathsParams,
-    WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams,
-    WorktreeListParams, WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams,
-    WritePathParams,
+    RepoDistinctErrorParams, RepoItemParams, RepoListParams, RepoLocationParams,
+    RepoMergeBaseParams, RepoReadParams, RepoRevParseParams, ResolveRevisionParams,
+    TagCountsParams, WireResult, WorktreeBranchParams, WorktreeCanonicalPathParams,
+    WorktreeChangedPathsParams, WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams,
+    WorktreeIsAncestorParams, WorktreeListParams, WorktreeMergeBaseParams,
+    WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
 };
 use super::wire::{
     WireDirEntry, WireEdge, WireError, WireLinkedWorktree, WireListedDoc, WireRegistry,
-    WireRevision, WireSourceEntry, WireTagUse, decode_doc, decode_doc_ref, decode_path,
-    decode_rel_path, encode_doc, encode_doc_ref, encode_path,
+    WireRevision, WireSourceEntry, WireSourceListing, WireTagUse, decode_doc, decode_doc_ref,
+    decode_path, decode_rel_path, encode_doc, encode_doc_ref, encode_path,
 };
 use super::{RpcError, code, method};
 use crate::error::Error;
@@ -189,6 +189,13 @@ pub(crate) fn answer(
             answered(
                 host.repo_read(role, &rev, &path)
                     .map(|entry| WireSourceEntry::encode(&entry)),
+            )
+        }
+        method::REPO_LIST => {
+            let RepoListParams { role, rev, dir } = params(raw)?;
+            answered(
+                host.repo_list(role, &rev, &dir)
+                    .map(|listing| WireSourceListing::encode(&listing)),
             )
         }
         method::REPO_DIFF => {

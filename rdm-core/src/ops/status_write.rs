@@ -305,7 +305,7 @@ pub fn prepare_status_write(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_kernel::source::{SourceEntry, SourceRepo};
+    use rdm_kernel::source::{SourceEntry, SourceListing, SourceRepo};
 
     /// A checkout that answers nothing: the warning only needs one present.
     struct Checkout;
@@ -316,6 +316,9 @@ mod tests {
         }
         fn read_at(&self, _rev: &str, _path: &str) -> rdm_kernel::Result<SourceEntry> {
             Ok(SourceEntry::RevMissing)
+        }
+        fn list_at(&self, _rev: &str, _dir: &str) -> rdm_kernel::Result<SourceListing> {
+            Ok(SourceListing::PathMissing)
         }
         fn unified_diff(
             &self,

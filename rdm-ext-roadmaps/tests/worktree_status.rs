@@ -17,7 +17,9 @@ use rdm_host::{
     CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host, Manifest,
     OperationSpec, Ports, RepoLocation, RepoPorts, Workspace,
 };
-use rdm_kernel::source::{ChangeSource, LinkedWorktree, SourceEntry, SourceRepo, WorktreeRepo};
+use rdm_kernel::source::{
+    ChangeSource, LinkedWorktree, SourceEntry, SourceListing, SourceRepo, WorktreeRepo,
+};
 use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
 use serde_json::{Value, json};
 
@@ -347,6 +349,10 @@ impl SourceRepo for MergedCheckout {
 
     fn read_at(&self, _: &str, _: &str) -> rdm_kernel::Result<SourceEntry> {
         Ok(SourceEntry::RevMissing)
+    }
+
+    fn list_at(&self, _: &str, _: &str) -> rdm_kernel::Result<SourceListing> {
+        Ok(SourceListing::PathMissing)
     }
 
     fn unified_diff(&self, _: &str, _: &str, _: &str) -> rdm_kernel::Result<Option<String>> {

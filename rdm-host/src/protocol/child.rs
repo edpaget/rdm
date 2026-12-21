@@ -12,7 +12,7 @@ use rdm_kernel::Doc;
 use rdm_kernel::edge::Edge;
 use rdm_kernel::kind::{DocRef, KindRegistry};
 use rdm_kernel::query::{DocQuery, ListedDoc};
-use rdm_kernel::source::{LinkedWorktree, SourceEntry};
+use rdm_kernel::source::{LinkedWorktree, SourceEntry, SourceListing};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::tags::TagUse;
 use serde::Serialize;
@@ -24,7 +24,7 @@ use super::methods::{
     InitializeResult, ListDirParams, ListParams, NoParams, OpCallParams, OpRenderParams,
     OpRenderResult, OpViewParams, OpViewResult, PathExistsParams, PathRevisionsParams, PutParams,
     ReadPathAtParams, ReadPathParams, RelocateParams, RepoAttachedParams, RepoCurrentBranchParams,
-    RepoDiffParams, RepoDistinctErrorParams, RepoItemParams, RepoLocationParams,
+    RepoDiffParams, RepoDistinctErrorParams, RepoItemParams, RepoListParams, RepoLocationParams,
     RepoMergeBaseParams, RepoReadParams, RepoRevParseParams, ResolveRevisionParams,
     TagCountsParams, WireResult, WorktreeBranchParams, WorktreeCanonicalPathParams,
     WorktreeChangedPathsParams, WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams,
@@ -33,8 +33,8 @@ use super::methods::{
 };
 use super::wire::{
     WireDirEntry, WireEdge, WireError, WireLinkedWorktree, WireListedDoc, WireRegistry,
-    WireRevision, WireSourceEntry, WireTagUse, decode_doc, decode_doc_ref, decode_path, encode_doc,
-    encode_doc_ref, encode_path,
+    WireRevision, WireSourceEntry, WireSourceListing, WireTagUse, decode_doc, decode_doc_ref,
+    decode_path, encode_doc, encode_doc_ref, encode_path,
 };
 use super::{Message, RpcError, code, decode_line, encode_line, method};
 use crate::context::CallContext;
@@ -641,6 +641,18 @@ impl<R: BufRead, W: Write> Host for RemoteHost<'_, R, W> {
         entry
             .decode()
             .map_err(|why| self.bad_answer(method::REPO_READ, &why))
+    }
+
+    fn repo_list(&self, role: RepoRole, rev: &str, dir: &str) -> Result<SourceListing> {
+        let listing: WireSourceListing = self.host(
+            method::REPO_LIST,
+            &RepoListParams {
+                role,
+                rev: rev.to_string(),
+                dir: dir.to_string(),
+            },
+        )?;
+        Ok(listing.decode())
     }
 
     fn repo_diff(

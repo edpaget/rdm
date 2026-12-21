@@ -150,6 +150,14 @@ fn every_read_host_method_with_a_workspace() {
         source["read_binary"],
         json!({ "ok": { "entry": "blob", "base64": "iVBOR/8A" } })
     );
+    assert_eq!(
+        source["list"],
+        json!({ "ok": { "listing": "files", "files": [
+            { "path": "src/lib.rs", "kind": "file" },
+            { "path": "src/link.rs", "kind": "symlink" },
+            { "path": "src/vendor", "kind": "gitlink" },
+        ]}})
+    );
     assert_eq!(source["rev_parse_failing"]["err"]["code"], "host.kernel");
     assert_eq!(
         source["worktree_resolve_commit"]["err"]["code"],
@@ -166,6 +174,35 @@ fn every_read_host_method_with_a_workspace() {
             .is_some_and(|edges| edges.len() >= 3)
     );
     assert_eq!(probe["read_path_at_unknown"]["err"]["code"], "host.kernel");
+}
+
+/// A listing's misses stay apart across the transport, and a failure is none
+/// of them.
+#[test]
+fn a_missing_revision_and_a_missing_directory_are_listed_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let outcomes = same(
+        dir.path(),
+        &scenario("fx", &log),
+        none,
+        &[call("fx.probe", probe_input())],
+        true,
+    );
+    let source = &outcomes[0]["ok"]["repos"]["source"];
+    assert_eq!(
+        source["list_missing_rev"],
+        json!({ "ok": { "listing": "rev-missing" } })
+    );
+    assert_eq!(
+        source["list_missing_dir"],
+        json!({ "ok": { "listing": "path-missing" } })
+    );
+    assert_eq!(
+        source["list_file"],
+        json!({ "ok": { "listing": "not-a-directory" } })
+    );
+    assert_eq!(source["list_failing"]["err"]["code"], "host.kernel");
 }
 
 fn probe_input() -> Value {

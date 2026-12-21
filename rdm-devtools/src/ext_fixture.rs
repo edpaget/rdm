@@ -112,7 +112,8 @@
 //!   it failed;
 //! - the asset `/app.js`, [`APP_JS`].
 //!
-//! It requires host API `^0.1.8`, the first that knows routes.
+//! It requires host API `^0.1.9`, the first that knows every host method it
+//! calls.
 //!
 //! Its event handler records the event, refuses a widget or a task whose title is
 //! `forbidden` (read with [`Host::get`] under
@@ -127,7 +128,7 @@ use std::time::Duration;
 use rdm_host::http::{request_schema, response_schema};
 use rdm_host::protocol::wire::{
     WireDirEntry, WireEdge, WireLinkedWorktree, WireListedDoc, WireRegistry, WireRevision,
-    WireSourceEntry, WireTagUse, encode_doc, encode_path,
+    WireSourceEntry, WireSourceListing, WireTagUse, encode_doc, encode_path,
 };
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
@@ -580,6 +581,20 @@ fn probe(host: &mut dyn Host, input: &ProbeInput) -> Value {
                 serde_json::to_value(WireSourceEntry::encode(&entry)).unwrap_or_default()
             }),
         );
+        for (fact, rev, dir) in [
+            ("list", rev, "src"),
+            ("list_file", rev, "src/lib.rs"),
+            ("list_missing_dir", rev, "nope"),
+            ("list_missing_rev", "missing", "src"),
+            ("list_failing", "broken", "src"),
+        ] {
+            facts.insert(
+                fact,
+                reported(host.repo_list(role, rev, dir), |listing| {
+                    serde_json::to_value(WireSourceListing::encode(&listing)).unwrap_or_default()
+                }),
+            );
+        }
         facts.insert(
             "diff",
             reported(host.repo_diff(role, "base", rev, "src/lib.rs"), |diff| {
@@ -793,7 +808,7 @@ impl Extension for ScenarioExtension {
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
-            api: VersionReq::parse("^0.1.8").expect("a valid range"),
+            api: VersionReq::parse("^0.1.9").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
                 self.op("echo", false, echo_input.clone(), object(&["text"])),

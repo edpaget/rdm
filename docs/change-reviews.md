@@ -751,7 +751,8 @@ see [`autonomous-loop.md`](autonomous-loop.md).
 Every source-repo read routes through `rdm_kernel::source::SourceRepo`, a port
 with **reads only**: `rev_parse` (resolve a revision — `HEAD` included),
 `read_at` (what a path holds at a revision: a file with its bytes, a
-directory, a submodule, or which miss occurred), `unified_diff`, and
+directory, a submodule, or which miss occurred), `list_at` (the files
+beneath a directory at a revision, or which miss occurred), `unified_diff`, and
 `location`, a label for error messages rather than a read. Change reviews
 need two further read-only queries the port cannot express, so they live on
 `ChangeSource`, the port's history extension in the kernel source module

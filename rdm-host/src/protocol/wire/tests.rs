@@ -149,6 +149,47 @@ fn a_locator_on_the_wire_is_the_edge_list_form_plus_segments() {
 }
 
 #[test]
+fn source_listings_round_trip() {
+    let file = |path: &str, kind| ListedFile {
+        path: path.to_string(),
+        kind,
+    };
+    let files = SourceListing::Files(vec![
+        file("src/lib.rs", ListedKind::File),
+        file("src/link.rs", ListedKind::Symlink),
+        file("src/vendor", ListedKind::Gitlink),
+    ]);
+    for listing in [
+        SourceListing::RevMissing,
+        SourceListing::PathMissing,
+        SourceListing::NotADirectory,
+        SourceListing::Files(Vec::new()),
+        files.clone(),
+    ] {
+        let wire = WireSourceListing::encode(&listing);
+        assert_eq!(through_json(&wire).decode(), listing);
+    }
+    assert_eq!(
+        serde_json::to_value(WireSourceListing::encode(&files)).unwrap(),
+        json!({ "listing": "files", "files": [
+            { "path": "src/lib.rs", "kind": "file" },
+            { "path": "src/link.rs", "kind": "symlink" },
+            { "path": "src/vendor", "kind": "gitlink" },
+        ]})
+    );
+    for (listing, tag) in [
+        (SourceListing::RevMissing, "rev-missing"),
+        (SourceListing::PathMissing, "path-missing"),
+        (SourceListing::NotADirectory, "not-a-directory"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(WireSourceListing::encode(&listing)).unwrap(),
+            json!({ "listing": tag })
+        );
+    }
+}
+
+#[test]
 fn tags_source_entries_worktrees_dir_entries_and_revisions_round_trip() {
     let used = TagUse {
         tag: "ui".to_string(),

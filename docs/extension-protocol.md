@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.8`.** It is the host API version,
+**Protocol version: `0.1.9`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -92,6 +92,11 @@ each absent from the encoding when empty. A route is answered by an ordinary
 `call-not-served`, which a `host/call` may now answer. It is additive: an
 older child declares neither, and an older host ignores both — so an
 extension whose routes must be served should require `"^0.1.8"`.
+
+`0.1.9` adds [`host/repo-list`](#the-workspace), which lists the files beneath
+a directory of a source repository at a revision. It is additive: an older
+child never sends it, and an older host refuses it as an unknown method. An
+extension that lists files should require `"^0.1.9"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -826,6 +831,35 @@ standard base64, so a binary file crosses intact:
 }
 ```
 
+**SourceListing** — every file beneath a directory at a revision, at any
+depth, or which miss occurred:
+
+```json
+{
+  "type": "object",
+  "required": ["listing"],
+  "properties": {
+    "listing": { "enum": ["rev-missing", "path-missing", "not-a-directory", "files"] },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "kind"],
+        "properties": {
+          "path": { "type": "string" },
+          "kind": { "enum": ["file", "symlink", "gitlink"] }
+        }
+      }
+    }
+  }
+}
+```
+
+`files` is present only when `listing` is `files`, and may be empty. Each
+`path` is relative to the repository root, and they are ordered by their
+bytes. A symlink is listed and never followed (`host/repo-read` answers the
+path it names); a submodule is one `gitlink` entry with nothing beneath it.
+
 **LinkedWorktree**, **DirEntry**, **Revision** (`committed_at` in RFC 3339)
 and **RepoLocation**:
 
@@ -1269,6 +1303,7 @@ attach fails with `no-repository`.
 | `host/plan-location` | `{}` | **RepoLocation** or `null` |
 | `host/repo-rev-parse` | `{role, rev}` | string or `null` |
 | `host/repo-read` | `{role, rev, path}` | **SourceEntry** |
+| `host/repo-list` | `{role, rev, dir}` | **SourceListing**; `dir` is a path from the repository root, `""` for the root itself |
 | `host/repo-diff` | `{role, base, head, path}` | string or `null` |
 | `host/repo-merge-base` | `{role, a, b}` | string or `null` |
 | `host/repo-current-branch` | `{role}` | string or `null` |
@@ -1351,7 +1386,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.8"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.9"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

@@ -26,7 +26,7 @@ use rdm_kernel::kind::{
     Parts, ReferenceField, Roles, StatusValue,
 };
 use rdm_kernel::query::ListedDoc;
-use rdm_kernel::source::{LinkedWorktree, SourceEntry};
+use rdm_kernel::source::{LinkedWorktree, ListedFile, ListedKind, SourceEntry, SourceListing};
 use rdm_kernel::store::{DirEntry, DirEntryKind, RelPath, Revision};
 use rdm_kernel::tags::TagUse;
 use rdm_kernel::{Doc, FrontmatterError, Link, ViewError};
@@ -498,6 +498,94 @@ impl WireSourceEntry {
             WireSourceEntry::Tree => SourceEntry::Tree,
             WireSourceEntry::Gitlink => SourceEntry::Gitlink,
         })
+    }
+}
+
+/// What a listed entry is: `file`, `symlink` or `gitlink`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WireListedKind {
+    /// A regular file.
+    File,
+    /// A symbolic link.
+    Symlink,
+    /// A submodule.
+    Gitlink,
+}
+
+/// One entry of a listing: `{path, kind}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireListedFile {
+    /// The path, from the repository root.
+    pub path: String,
+    /// What it is.
+    pub kind: WireListedKind,
+}
+
+/// What is beneath a directory at a revision: `{listing: "rev-missing" |
+/// "path-missing" | "not-a-directory"}`, or `{listing: "files", files:
+/// [{path, kind}]}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "listing", rename_all = "kebab-case")]
+pub enum WireSourceListing {
+    /// The revision does not resolve.
+    RevMissing,
+    /// The revision holds nothing at the path.
+    PathMissing,
+    /// The path names a file, a symlink or a submodule.
+    NotADirectory,
+    /// Every file beneath the directory.
+    Files {
+        /// The entries, in path order.
+        files: Vec<WireListedFile>,
+    },
+}
+
+impl WireSourceListing {
+    /// `listing` in its wire form.
+    #[must_use]
+    pub fn encode(listing: &SourceListing) -> WireSourceListing {
+        match listing {
+            SourceListing::RevMissing => WireSourceListing::RevMissing,
+            SourceListing::PathMissing => WireSourceListing::PathMissing,
+            SourceListing::NotADirectory => WireSourceListing::NotADirectory,
+            SourceListing::Files(files) => WireSourceListing::Files {
+                files: files
+                    .iter()
+                    .map(|file| WireListedFile {
+                        path: file.path.clone(),
+                        kind: match file.kind {
+                            ListedKind::File => WireListedKind::File,
+                            ListedKind::Symlink => WireListedKind::Symlink,
+                            ListedKind::Gitlink => WireListedKind::Gitlink,
+                        },
+                    })
+                    .collect(),
+            },
+        }
+    }
+
+    /// The listing.
+    #[must_use]
+    pub fn decode(self) -> SourceListing {
+        match self {
+            WireSourceListing::RevMissing => SourceListing::RevMissing,
+            WireSourceListing::PathMissing => SourceListing::PathMissing,
+            WireSourceListing::NotADirectory => SourceListing::NotADirectory,
+            WireSourceListing::Files { files } => SourceListing::Files(
+                files
+                    .into_iter()
+                    .map(|file| ListedFile {
+                        path: file.path,
+                        kind: match file.kind {
+                            WireListedKind::File => ListedKind::File,
+                            WireListedKind::Symlink => ListedKind::Symlink,
+                            WireListedKind::Gitlink => ListedKind::Gitlink,
+                        },
+                    })
+                    .collect(),
+            ),
+        }
     }
 }
 
