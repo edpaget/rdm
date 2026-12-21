@@ -68,9 +68,31 @@ fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|a| (*a).to_owned()).collect()
 }
 
+/// The git variables a hook exports that would point a fixture's `git` at
+/// the repository being committed to instead of the fixture.
+const GIT_CONTEXT_VARS: [&str; 7] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+];
+
+/// `rdm-measure` with [`GIT_CONTEXT_VARS`] removed, so a hook's git
+/// context cannot reach the git it runs inside the fixtures.
+fn measure() -> Command {
+    let mut cmd = Command::new(measure_bin());
+    for k in GIT_CONTEXT_VARS {
+        cmd.env_remove(k);
+    }
+    cmd
+}
+
 fn git(repo: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .arg("-C")
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
         .arg(repo)
         .args([
             "-c",
@@ -82,10 +104,11 @@ fn git(repo: &Path, args: &[&str]) -> String {
         ])
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .stdin(Stdio::null())
-        .output()
-        .expect("git runs");
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    for k in GIT_CONTEXT_VARS {
+        cmd.env_remove(k);
+    }
+    let out = cmd.stdin(Stdio::null()).output().expect("git runs");
     assert!(
         out.status.success(),
         "git {args:?}: {}",
@@ -322,7 +345,7 @@ fn setup() -> Env {
 
 impl Env {
     fn run_on(&self, root: &Path, extra: &[&str]) -> Output {
-        Command::new(measure_bin())
+        measure()
             .args([
                 "mine-refuter-corpus",
                 "--corpus",
@@ -875,7 +898,7 @@ fn precision_remine_is_byte_identical() {
 fn mining_the_archive_matches_mining_the_projects_root() {
     let env = setup();
     let archive = env.tmp.path().join("transcript-archive");
-    let archived = Command::new(measure_bin())
+    let archived = measure()
         .args([
             "archive-transcripts",
             "--from",
@@ -902,7 +925,7 @@ fn precision_rejects_agreement_only_flags() {
     fails(&env.run(&["--min-group-size", "2"]));
     fails(&env.run(&["--project", "alpha"]));
     fails(&env.run(&["--repo", s(&env.alpha.path)]));
-    let missing_bin = Command::new(measure_bin())
+    let missing_bin = measure()
         .args([
             "mine-refuter-corpus",
             "--corpus",
@@ -922,7 +945,7 @@ fn precision_rejects_agreement_only_flags() {
 fn agreement_rejects_precision_only_flags() {
     let env = setup();
     let agreement = |extra: &[&str]| {
-        Command::new(measure_bin())
+        measure()
             .args(["mine-refuter-corpus", "--root", s(&env.archive)])
             .args(extra)
             .env("HOME", env.tmp.path())
