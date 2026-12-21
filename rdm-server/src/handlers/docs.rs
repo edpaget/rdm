@@ -25,11 +25,12 @@ use serde_json::{Value, json};
 use crate::content_type::{Representation, ResponseFormat};
 use crate::error::problem_detail_into_response;
 use crate::hal::{HalLink, HalResource};
-use crate::host::call_blocking;
+use crate::host::{RequestCall, Session};
 use crate::problem::ProblemDetail;
 use crate::review_views::docs_href;
 use crate::state::AppState;
 use crate::templates::{DocDetailPage, DocEntryView, DocLinkView, DocListPage, DocsIndexPage};
+use rdm_host::ExtensionError;
 
 /// The query a document read takes.
 #[derive(Debug, Default, Deserialize)]
@@ -87,13 +88,23 @@ fn html_body(page: &impl Template) -> Response {
     )
 }
 
-/// Runs `op` on `input`, answering its output, or the error's problem
-/// details.
-async fn call(state: &AppState, op: &str, input: Value) -> Result<Value, Response> {
-    call_blocking(state, op, input)
+/// The error's problem details.
+fn failed(err: &ExtensionError) -> Response {
+    problem_detail_into_response(ProblemDetail::from(err))
+}
+
+/// Runs `f` over one session for a read of `project`, answering what it
+/// returns, or the error's problem details.
+async fn read<T: Send + 'static>(
+    state: &AppState,
+    project: &str,
+    f: impl FnOnce(&mut Session) -> Result<T, ExtensionError> + Send + 'static,
+) -> Result<T, Response> {
+    state
+        .session(RequestCall::new(project, None), f)
         .await
-        .map(|outcome| outcome.output)
-        .map_err(|err| problem_detail_into_response(ProblemDetail::from(&err)))
+        .and_then(|result| result)
+        .map_err(|err| failed(&err))
 }
 
 /// The title of document `doc` (as `doc.get` gives it): the decoded value
@@ -196,11 +207,10 @@ pub async fn list_docs(
     if kinds.kind(&kind).is_none() {
         return unknown_kind(kinds, &kind);
     }
-    let listed = match call(
-        &state,
-        "doc.list",
-        json!({ "project": project, "kinds": [kind] }),
-    )
+    let input = json!({ "project": project, "kinds": [kind] });
+    let listed = match read(&state, &project, move |session| {
+        Ok(session.call("doc.list", input)?.output)
+    })
     .await
     {
         Ok(listed) => listed,
@@ -246,19 +256,18 @@ pub async fn list_docs(
 
 /// The edges `edge.list` gives for document `label` in `direction`
 /// (`from` or `to`).
-async fn edges(
-    state: &AppState,
+fn edges(
+    session: &mut Session,
     project: &str,
     direction: &str,
     label: &str,
-) -> Result<Vec<Value>, Response> {
-    call(
-        state,
-        "edge.list",
-        json!({ "project": project, direction: label }),
-    )
-    .await
-    .map(|edges| edges.as_array().cloned().unwrap_or_default())
+) -> Result<Vec<Value>, ExtensionError> {
+    Ok(session
+        .call("edge.list", json!({ "project": project, direction: label }))?
+        .output
+        .as_array()
+        .cloned()
+        .unwrap_or_default())
 }
 
 /// The page an edge's target `uri` names: a document's generic page, or a
@@ -294,8 +303,27 @@ pub async fn get_doc(
     if let Some(at) = &query.at {
         input["at"] = json!(at);
     }
-    let doc = match call(&state, "doc.get", input).await {
-        Ok(Value::Null) => {
+    let label = format!("{kind}/{id}");
+    let wants_links = representation != Representation::Json;
+    let wants_outgoing = representation == Representation::Hal;
+    let read_project = project.clone();
+    let read_label = label.clone();
+    let read_doc = read(&state, &project, move |session| {
+        let doc = session.call("doc.get", input)?.output;
+        if doc.is_null() || !wants_links {
+            return Ok((doc, Vec::new(), Vec::new()));
+        }
+        let backlinks = edges(session, &read_project, "to", &read_label)?;
+        let outgoing = if wants_outgoing {
+            edges(session, &read_project, "from", &read_label)?
+        } else {
+            Vec::new()
+        };
+        Ok((doc, backlinks, outgoing))
+    })
+    .await;
+    let (doc, backlinks, outgoing) = match read_doc {
+        Ok((Value::Null, _, _)) => {
             return not_found(format!(
                 "no {kind} `{id}` in project `{project}`{}",
                 query
@@ -305,17 +333,12 @@ pub async fn get_doc(
                     .unwrap_or_default()
             ));
         }
-        Ok(doc) => doc,
+        Ok(read) => read,
         Err(response) => return response,
     };
-    let label = format!("{kind}/{id}");
     if representation == Representation::Json {
         return json_body(&doc);
     }
-    let backlinks = match edges(&state, &project, "to", &label).await {
-        Ok(edges) => edges,
-        Err(response) => return response,
-    };
     let mut sources: Vec<&str> = Vec::new();
     for edge in &backlinks {
         if let Some(source) = edge["source"].as_str()
@@ -325,10 +348,6 @@ pub async fn get_doc(
         }
     }
     if representation == Representation::Hal {
-        let outgoing = match edges(&state, &project, "from", &label).await {
-            Ok(edges) => edges,
-            Err(response) => return response,
-        };
         let links = outgoing
             .iter()
             .filter_map(|edge| {

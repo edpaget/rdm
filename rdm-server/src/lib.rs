@@ -46,8 +46,8 @@ pub mod state;
 pub mod templates;
 
 /// The host the unit tests serve requests with: the tasks, roadmaps, runs,
-/// plans and reviews extensions, plus, with `git`, the host's plan-repo
-/// operations.
+/// plans, reviews, projects, search, links and gates extensions, plus, with
+/// `git`, the host's plan-repo operations.
 #[cfg(test)]
 pub(crate) fn test_host() -> host::ServerHost {
     static HOST: std::sync::LazyLock<host::ServerHost> = std::sync::LazyLock::new(|| {
@@ -57,7 +57,11 @@ pub(crate) fn test_host() -> host::ServerHost {
                 .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
                 .extension(Box::new(rdm_ext_runs::RunsExtension::new()))
                 .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
-                .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()));
+                .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
+                .extension(Box::new(rdm_ext_projects::ProjectsExtension::new()))
+                .extension(Box::new(rdm_ext_search::SearchExtension::new()))
+                .extension(Box::new(rdm_ext_links::LinksExtension::new()))
+                .extension(Box::new(rdm_ext_gates::GatesExtension::new()));
             #[cfg(feature = "git")]
             let builder = builder.repo_operations();
             builder.build()

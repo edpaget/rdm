@@ -8,8 +8,9 @@ use std::sync::LazyLock;
 use rdm_host::{Extension, ExtensionHost};
 use rdm_server::host::ServerHost;
 
-/// The tasks, roadmaps, runs, plans and reviews extensions, plus, with
-/// `git`, the host's plan-repo operations: what every page reads through.
+/// The tasks, roadmaps, runs, plans, reviews, projects, search, links and
+/// gates extensions, plus, with `git`, the host's plan-repo operations:
+/// what every page reads through.
 pub fn host() -> ServerHost {
     static HOST: LazyLock<ServerHost> = LazyLock::new(|| host_with(Vec::new));
     HOST.clone()
@@ -25,7 +26,11 @@ pub fn host_with(
             .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
             .extension(Box::new(rdm_ext_runs::RunsExtension::new()))
             .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
-            .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()));
+            .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
+            .extension(Box::new(rdm_ext_projects::ProjectsExtension::new()))
+            .extension(Box::new(rdm_ext_search::SearchExtension::new()))
+            .extension(Box::new(rdm_ext_links::LinksExtension::new()))
+            .extension(Box::new(rdm_ext_gates::GatesExtension::new()));
         #[cfg(feature = "git")]
         let builder = builder.repo_operations();
         let mut builder = builder;

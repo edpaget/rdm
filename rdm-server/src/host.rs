@@ -3,9 +3,9 @@
 //! The server names no extension of its own: its embedder hands it a
 //! [`ServerHost`] — under `rdm serve`, the CLI's host, every compiled
 //! built-in then the trusted executables — and the server builds one host
-//! from it per request ([`ServerHost::host`]). A handler never reads a
-//! task, roadmap or phase it does not own through `rdm_core`: it hands the
-//! function it calls the request's store joined to that host ([`hosted`]).
+//! from it per request ([`ServerHost::host`]). A handler reads and writes
+//! plan items only through that host's operations, each one top-level call
+//! of a [`Session`] ([`AppState::session`]).
 //!
 //! Every read of stored documents goes through the kinds that host
 //! registers ([`ServerHost::kinds`]): core's, and those the extensions on
@@ -14,12 +14,15 @@
 use std::sync::Arc;
 
 use rdm_core::vocabulary::base_registry;
-use rdm_extkit::items::Hosted;
-use rdm_host::{CallContext, CallOutcome, ErrorClass, ExtensionError, ExtensionHost, Ports};
+use rdm_host::{
+    CallContext, CallOutcome, ErrorClass, ExtensionError, ExtensionHost, OperationSpec, Ports,
+};
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::store::VersionedStore;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::source_repo::WorkspaceOwner;
 use crate::state::AppState;
 
 /// How a server builds the host each request is served by, and the kinds
@@ -96,49 +99,456 @@ impl std::fmt::Debug for ServerHost {
 pub fn hosted<'a, S: VersionedStore>(
     store: &'a mut S,
     host: &'a mut ExtensionHost<'static>,
-) -> Hosted<'a, 'static, S> {
-    Hosted::new(store, host, CallContext::new(None))
+) -> rdm_extkit::items::Hosted<'a, 'static, S> {
+    rdm_extkit::items::Hosted::new(store, host, CallContext::new(None))
 }
 
-/// Runs operation `op` on `input` as one top-level call over a fresh host
-/// and the request's store, on a blocking thread, so a request that waits
-/// on an executable extension never holds up a worker another request
-/// needs.
+/// The detail of the 404 for an operation the host does not register:
+/// what `/ops` and every route whose primary read is unregistered answer.
+#[must_use]
+pub fn unknown_operation(name: &str) -> String {
+    format!("no operation named `{name}` is registered — `GET /ops` lists them")
+}
+
+/// The header naming who is making a request: the actor of every host call
+/// the request makes.
+pub const ACTOR_HEADER: &str = "x-rdm-actor";
+
+/// The actor `headers` name ([`ACTOR_HEADER`]), trimmed; a blank or
+/// unreadable value is none.
+#[must_use]
+pub fn request_actor(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get(ACTOR_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|actor| !actor.is_empty())
+        .map(str::to_string)
+}
+
+/// What one request's host calls share: the project whose workspace they
+/// are given, who is calling, and the context entries the request sets.
+#[derive(Debug, Clone, Default)]
+pub struct RequestCall {
+    /// The project whose source repository the calls' workspace attaches;
+    /// none attaches no source.
+    pub project: Option<String>,
+    /// Who is calling ([`request_actor`]).
+    pub actor: Option<String>,
+    /// Context entries, by key (`gate.override`).
+    pub entries: Vec<(String, Value)>,
+}
+
+impl RequestCall {
+    /// The calls of a request on `project` by `actor`, with no entries.
+    #[must_use]
+    pub fn new(project: impl Into<String>, actor: Option<String>) -> Self {
+        RequestCall {
+            project: Some(project.into()),
+            actor,
+            entries: Vec::new(),
+        }
+    }
+
+    /// The calls with entry `key` set to `value`.
+    #[must_use]
+    pub fn with_entry(mut self, key: &str, value: Value) -> Self {
+        self.entries.push((key.to_string(), value));
+        self
+    }
+}
+
+/// One request's host calls: a host and a store built for the request, the
+/// context every call carries, and the workspace every call is given.
 ///
-/// The call's context carries the remotes the plan repo's config names
-/// (read on each call), as the CLI's does, and no actor; the call attaches
-/// no workspace.
-///
-/// # Errors
-///
-/// The call's failure as an [`ExtensionError`], or an internal one when
-/// the blocking thread panicked.
-pub async fn call_blocking(
-    state: &AppState,
-    op: &str,
-    input: Value,
-) -> Result<CallOutcome, ExtensionError> {
-    let state = state.clone();
-    let op = op.to_string();
-    tokio::task::spawn_blocking(move || {
-        let mut store = state.store();
+/// Made by [`AppState::session`], which runs the request's calls on a
+/// blocking thread and applies the mutation policy once after them.
+pub struct Session {
+    host: ExtensionHost<'static>,
+    store: Box<dyn VersionedStore + Send + Sync>,
+    context: CallContext,
+    workspace: WorkspaceOwner,
+    mutated: bool,
+}
+
+impl Session {
+    /// A session over `state`'s host and store for `request`.
+    fn new(state: &AppState, request: RequestCall) -> Session {
+        let store = state.store();
         let remotes = rdm_core::config::ConfiguredRemotes::at(&state.plan_root);
-        let context = rdm_host::repo_ops::with_remotes(
-            CallContext::new(None),
-            remotes.status,
-            remotes.default,
+        let mut context = CallContext::new(request.actor);
+        for (key, value) in request.entries {
+            context = context
+                .with_entry(key, value)
+                .expect("the server sets only well-formed context keys");
+        }
+        let context = rdm_host::repo_ops::with_remotes(context, remotes.status, remotes.default);
+        let workspace =
+            WorkspaceOwner::for_project(&store, &state.plan_root, request.project.as_deref());
+        Session {
+            host: state.host(),
+            store,
+            context,
+            workspace,
+            mutated: false,
+        }
+    }
+
+    /// Runs operation `op` on `input` as one top-level call, with the
+    /// session's context and workspace.
+    ///
+    /// The reports a call's event subscribers raise go to stderr as
+    /// `WARN:` lines.
+    ///
+    /// # Errors
+    ///
+    /// The call's failure as an [`ExtensionError`]; an operation the host
+    /// does not register is [`ErrorClass::NotFound`], worded as
+    /// [`unknown_operation`].
+    pub fn call(&mut self, op: &str, input: Value) -> Result<CallOutcome, ExtensionError> {
+        let Some((_, spec)) = self.host.operation(op) else {
+            return Err(ExtensionError::new(
+                "server.unknown-operation",
+                unknown_operation(op),
+                ErrorClass::NotFound,
+            ));
+        };
+        let mutates = spec.mutates;
+        let ports =
+            Ports::new(&mut self.store, &self.context).with_workspace(self.workspace.ports());
+        let outcome = self
+            .host
+            .call(ports, op, input)
+            .map_err(ExtensionError::from)?;
+        for report in &outcome.reports {
+            eprintln!("WARN: {op}: {report}");
+        }
+        self.mutated |= mutates;
+        Ok(outcome)
+    }
+
+    /// [`call`](Self::call)'s output, deserialized into `T`.
+    ///
+    /// # Errors
+    ///
+    /// The call's failure, or an internal error when its output is not a
+    /// `T`.
+    pub fn read<T: DeserializeOwned>(
+        &mut self,
+        op: &str,
+        input: Value,
+    ) -> Result<T, ExtensionError> {
+        let output = self.call(op, input)?.output;
+        serde_json::from_value(output).map_err(|err| {
+            ExtensionError::new(
+                "server.unexpected-output",
+                format!("operation `{op}` answered output the server cannot read: {err}"),
+                ErrorClass::Internal,
+            )
+        })
+    }
+
+    /// [`call`](Self::call)'s output, or `None` when the host does not
+    /// register `op`: for a page section an extension the host lacks
+    /// leaves out.
+    ///
+    /// # Errors
+    ///
+    /// The call's failure.
+    pub fn optional(&mut self, op: &str, input: Value) -> Result<Option<Value>, ExtensionError> {
+        if self.host.operation(op).is_none() {
+            return Ok(None);
+        }
+        self.call(op, input).map(|outcome| Some(outcome.output))
+    }
+
+    /// Operation `op`'s spec, when the host registers it.
+    #[must_use]
+    pub fn spec(&self, op: &str) -> Option<&OperationSpec> {
+        self.host.operation(op).map(|(_, spec)| spec)
+    }
+
+    /// The extension that registers `op` and its spec.
+    #[must_use]
+    pub fn operation(&self, op: &str) -> Option<(&str, &OperationSpec)> {
+        self.host.operation(op)
+    }
+
+    /// The session's host.
+    #[must_use]
+    pub fn host(&self) -> &ExtensionHost<'static> {
+        &self.host
+    }
+
+    /// The session's store.
+    pub fn store(&mut self) -> &mut (dyn VersionedStore + Send + Sync) {
+        &mut *self.store
+    }
+
+    /// Whether an operation that mutates succeeded in this session.
+    #[must_use]
+    pub fn mutated(&self) -> bool {
+        self.mutated
+    }
+}
+
+impl AppState {
+    /// Runs `f` over a [`Session`] for `request` on a blocking thread, so a
+    /// request that waits on an executable extension never holds up a
+    /// worker another request needs; then, when an operation that mutates
+    /// succeeded in it, applies the mutation policy once
+    /// ([`AppState::post_mutate`]).
+    ///
+    /// # Errors
+    ///
+    /// An internal [`ExtensionError`] when the blocking thread panicked.
+    pub async fn session<T: Send + 'static>(
+        &self,
+        request: RequestCall,
+        f: impl FnOnce(&mut Session) -> T + Send + 'static,
+    ) -> Result<T, ExtensionError> {
+        let state = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut session = Session::new(&state, request);
+            let answer = f(&mut session);
+            if session.mutated() {
+                state.post_mutate();
+            }
+            answer
+        })
+        .await
+        .map_err(|err| {
+            ExtensionError::new(
+                "server.call-panicked",
+                format!("the call failed: {err}"),
+                ErrorClass::Internal,
+            )
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+    use axum::http::Request;
+    use serde_json::json;
+    use tempfile::TempDir;
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::router::build_router;
+
+    /// A plan repo on disk holding project `demo`, and a server state over
+    /// it.
+    fn setup() -> (TempDir, AppState) {
+        let dir = TempDir::new().unwrap();
+        let mut store = rdm_store_fs::FsStore::new(dir.path());
+        rdm_core::ops::init::init(&mut store).unwrap();
+        rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
+        let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
+            plan_root: dir.path().to_path_buf(),
+            ..Default::default()
+        };
+        (dir, state)
+    }
+
+    /// `POST /ops/{op}` of `input`, with `headers`; the response's status
+    /// and body.
+    async fn post_op(
+        state: &AppState,
+        op: &str,
+        input: Value,
+        headers: &[(&str, &str)],
+    ) -> (u16, Value) {
+        let mut request =
+            Request::post(format!("/ops/{op}")).header("content-type", "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = build_router(state.clone())
+            .oneshot(
+                request
+                    .body(axum::body::Body::from(input.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let body = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+    }
+
+    #[tokio::test]
+    async fn the_actor_header_is_the_calls_actor() {
+        let (_dir, state) = setup();
+        let (status, task) = post_op(
+            &state,
+            "task.create",
+            json!({ "project": "demo", "slug": "t", "title": "T" }),
+            &[],
+        )
+        .await;
+        assert_eq!(status, 200, "{task}");
+        let (status, started) = post_op(
+            &state,
+            "review.start",
+            json!({ "project": "demo", "on": "task/t" }),
+            &[("x-rdm-actor", "  ed  ")],
+        )
+        .await;
+        assert_eq!(status, 200, "{started}");
+        assert_eq!(started["output"]["author"], "ed", "{started}");
+
+        // No header (or a blank one) is no actor, so a review needs an
+        // explicit author.
+        let (status, refused) = post_op(
+            &state,
+            "review.start",
+            json!({ "project": "demo", "on": "task/t" }),
+            &[("x-rdm-actor", " ")],
+        )
+        .await;
+        assert_eq!(status, 400, "{refused}");
+    }
+
+    #[test]
+    fn a_session_runs_calls_on_one_store_and_reports_whether_it_mutated() {
+        let (_dir, state) = setup();
+        let mut session = Session::new(&state, RequestCall::new("demo", None));
+        session
+            .call("task.list", json!({ "project": "demo" }))
+            .unwrap();
+        assert!(!session.mutated(), "a read mutates nothing");
+        let err = session
+            .call("nothing.here", json!({}))
+            .expect_err("an unregistered operation is refused");
+        assert_eq!(err.class, ErrorClass::NotFound);
+        assert_eq!(err.message, unknown_operation("nothing.here"));
+        assert_eq!(
+            session.optional("nothing.here", json!({})).unwrap(),
+            None,
+            "an optional read of an unregistered operation is none"
         );
-        state
-            .host()
-            .call(Ports::new(&mut store, &context), &op, input)
-            .map_err(ExtensionError::from)
-    })
-    .await
-    .unwrap_or_else(|err| {
-        Err(ExtensionError::new(
-            "server.call-panicked",
-            format!("the call failed: {err}"),
-            ErrorClass::Internal,
+        session
+            .call(
+                "task.create",
+                json!({ "project": "demo", "slug": "t", "title": "T" }),
+            )
+            .unwrap();
+        assert!(session.mutated());
+        let shown: Value = session
+            .read("task.show", json!({ "project": "demo", "slug": "t" }))
+            .unwrap();
+        assert_eq!(shown["title"], "T", "{shown}");
+    }
+
+    /// A git plan repo holding project `demo`, committed, and a server state
+    /// over it that autocommits its changeset.
+    #[cfg(feature = "git")]
+    fn autocommitting() -> (TempDir, AppState) {
+        use rdm_kernel::store::Store;
+        use rdm_store_git::GitStore;
+
+        let dir = TempDir::new().unwrap();
+        let mut store = GitStore::init(dir.path()).unwrap();
+        rdm_core::ops::init::init(&mut store).unwrap();
+        rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
+        Store::commit(&mut store).unwrap();
+        store.commit_whole_tree("seed").unwrap();
+        let state = AppState {
+            host: crate::test_host(),
+            loopback_only: false,
+            plan_root: dir.path().to_path_buf(),
+            mutation_policy: crate::state::MutationPolicy::Autocommit,
+            ..Default::default()
+        }
+        .with_store_factory(std::sync::Arc::new(
+            |root: &std::path::Path,
+             changeset: Option<&rdm_kernel::session::SessionId>,
+             kinds: &'static KindRegistry| {
+                let store = GitStore::new(root).unwrap().with_kinds(kinds);
+                Box::new(match changeset {
+                    Some(id) => store.with_session_id(id.clone()),
+                    None => store,
+                }) as Box<dyn VersionedStore + Send + Sync>
+            },
         ))
-    })
+        .with_resolved_changeset(Some("session-test".to_string()));
+        (dir, state)
+    }
+
+    /// How many commits the plan repo at `dir` has.
+    #[cfg(feature = "git")]
+    fn commits(dir: &TempDir) -> usize {
+        let out = std::process::Command::new("git")
+            .args(["rev-list", "--count", "HEAD"])
+            .current_dir(dir.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+    }
+
+    #[cfg(feature = "git")]
+    #[tokio::test]
+    async fn a_session_posts_mutate_once_after_a_successful_mutation() {
+        let (dir, state) = autocommitting();
+        let before = commits(&dir);
+
+        state
+            .session(RequestCall::new("demo", None), |session| {
+                session.call("task.list", json!({ "project": "demo" }))
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(commits(&dir), before, "a read lands nothing");
+
+        state
+            .session(RequestCall::new("demo", None), |session| {
+                session.call(
+                    "task.create",
+                    json!({ "project": "demo", "slug": "", "title": "T" }),
+                )
+            })
+            .await
+            .unwrap()
+            .expect_err("a refused write is a failure");
+        assert_eq!(commits(&dir), before, "a failed write lands nothing");
+
+        state
+            .session(RequestCall::new("demo", None), |session| {
+                for slug in ["a", "b"] {
+                    session.call(
+                        "task.create",
+                        json!({ "project": "demo", "slug": slug, "title": slug }),
+                    )?;
+                }
+                Ok::<_, ExtensionError>(())
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            commits(&dir),
+            before + 1,
+            "two writes in one session land as one commit"
+        );
+        let out = std::process::Command::new("git")
+            .args(["show", "--name-only", "--format=", "HEAD"])
+            .current_dir(dir.path())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .output()
+            .unwrap();
+        let files = String::from_utf8_lossy(&out.stdout);
+        assert!(files.contains("tasks/a.md"), "{files}");
+        assert!(files.contains("tasks/b.md"), "{files}");
+    }
 }

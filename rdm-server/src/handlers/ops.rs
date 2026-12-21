@@ -14,8 +14,10 @@
 //!    shell.
 //! 4. Every other operation runs as one top-level call over the request's
 //!    store — the store pinned to the server's own changeset, the one every
-//!    HTTP mutation journals to and `X-Rdm-Changeset` names. The call
-//!    attaches no workspace.
+//!    HTTP mutation journals to and `X-Rdm-Changeset` names. Its actor is
+//!    the request's `X-Rdm-Actor` header, and its workspace that of the
+//!    input's `project`, when that is a string
+//!    ([`crate::source_repo::WorkspaceOwner`]).
 //!
 //! Only a JSON body is accepted (anything else is 415). The answer is
 //! `{output, warnings}`, or problem details whose status the error's class
@@ -25,7 +27,7 @@
 //! `X-Rdm-Staged`; a successful one runs the mutation policy
 //! ([`AppState::post_mutate`]) as a mutating resource route does.
 //!
-//! The call runs on a blocking thread ([`crate::host::call_blocking`]), so
+//! The call runs on a blocking thread ([`AppState::session`]), so
 //! a call waiting on an executable extension's process holds up no request
 //! that does not involve it.
 //!
@@ -40,7 +42,7 @@ use askama::Template;
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use rdm_host::{CommandShape, ExtensionHost, OperationSpec, RepoExtension, Warning};
 use serde::Serialize;
@@ -49,6 +51,7 @@ use serde_json::{Value, json};
 use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
 use crate::hal::{HalLink, HalResource};
+use crate::host::{RequestCall, request_actor, unknown_operation};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
 use crate::state::AppState;
@@ -165,11 +168,7 @@ fn forbidden(detail: String) -> Response {
 
 /// A 404 for an operation `host` does not register.
 fn unknown(name: &str) -> Response {
-    problem(
-        StatusCode::NOT_FOUND,
-        "Not Found",
-        format!("no operation named `{name}` is registered — `GET /ops` lists them"),
-    )
+    problem(StatusCode::NOT_FOUND, "Not Found", unknown_operation(name))
 }
 
 /// The successful response: the operation's output and the warnings it
@@ -185,6 +184,7 @@ struct OpResponse {
 pub async fn call_operation(
     State(state): State<AppState>,
     Path(name): Path<String>,
+    headers: HeaderMap,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
     let Some((extension, spec)) = state
@@ -194,7 +194,8 @@ pub async fn call_operation(
     else {
         return unknown(&name);
     };
-    let mut response = answer(&state, &name, &extension, &spec, payload).await;
+    let actor = request_actor(&headers);
+    let mut response = answer(&state, &name, &extension, &spec, actor, payload).await;
     if spec.mutates {
         response.extensions_mut().insert(OpMutates(true));
     }
@@ -208,6 +209,7 @@ async fn answer(
     name: &str,
     extension: &str,
     spec: &OperationSpec,
+    actor: Option<String>,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
     let repo_policy = if extension == RepoExtension::NAME {
@@ -255,23 +257,28 @@ async fn answer(
             return response;
         }
     }
-    match crate::host::call_blocking(state, name, input).await {
-        Ok(outcome) => {
-            for report in &outcome.reports {
-                eprintln!("WARN: {name}: {report}");
-            }
-            if spec.mutates {
-                state.post_mutate();
-            }
-            (
-                StatusCode::OK,
-                Json(OpResponse {
-                    output: outcome.output,
-                    warnings: outcome.warnings,
-                }),
-            )
-                .into_response()
-        }
+    let request = RequestCall {
+        project: input
+            .get("project")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        actor,
+        entries: Vec::new(),
+    };
+    let name = name.to_string();
+    match state
+        .session(request, move |session| session.call(&name, input))
+        .await
+        .and_then(|result| result)
+    {
+        Ok(outcome) => (
+            StatusCode::OK,
+            Json(OpResponse {
+                output: outcome.output,
+                warnings: outcome.warnings,
+            }),
+        )
+            .into_response(),
         Err(err) => problem_detail_into_response(ProblemDetail::from(&err)),
     }
 }
