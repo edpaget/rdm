@@ -532,7 +532,7 @@ impl fmt::Display for Error {
             Error::QuoteNotFound { quote, commit } => match commit {
                 Some(sha) => write!(
                     f,
-                    "quote {quote:?} not found in the document as of the review's created commit ({sha}) — the document may have changed since the review started; view that version with `--at {sha}`, or start a fresh review to comment on the current text"
+                    "quote {quote:?} not found in the document as of the review's created commit ({sha}) — the document may have changed since the review started; view that version by setting `at` to `{sha}`, or start a fresh review to comment on the current text"
                 ),
                 None => write!(
                     f,
@@ -584,11 +584,11 @@ impl fmt::Display for Error {
                 match commit {
                     Some(sha) => write!(
                         f,
-                        "{lines} out of range — the document has {line_count} line(s) as of the review's created commit ({sha}); number its lines with `show --numbered --at {sha}`, or omit `line` for a whole-document comment"
+                        "{lines} out of range — the document has {line_count} line(s) as of the review's created commit ({sha}); count its lines in that version by setting `at` to `{sha}`, or omit `line` for a whole-document comment"
                     ),
                     None => write!(
                         f,
-                        "{lines} out of range — the current document has {line_count} line(s); number its lines with `show --numbered`, or omit `line` for a whole-document comment"
+                        "{lines} out of range — the current document has {line_count} line(s); pick a line of its current body, or omit `line` for a whole-document comment"
                     ),
                 }
             }

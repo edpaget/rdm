@@ -6439,7 +6439,7 @@ fn change_comment_on_a_missing_glob_path_reports_the_path() {
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
         format!(
-            "error: 'nope*.rs' does not exist at {topic} — check the path (it is relative to the source repository root), or omit --path/--quote for a whole-change comment\n"
+            "error: 'nope*.rs' does not exist at {topic} — check the path (it is relative to the source repository root), or omit `path` and `quote` for a whole-change comment\n"
         )
     );
 }

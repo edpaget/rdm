@@ -1823,6 +1823,10 @@ mod tests {
         assert_eq!(response.status(), 400);
         let json = json_body(response).await;
         let detail = json["detail"].as_str().unwrap();
+        assert!(
+            detail.starts_with("`applied_commit` '0123456789abcdef0123456789abcdef01234567' does"),
+            "{detail}"
+        );
         assert!(detail.contains("does not resolve to a commit"), "{detail}");
         // Both places looked are named: the plan repo by its path, and the
         // source repo this project does not configure.
@@ -1971,7 +1975,13 @@ mod tests {
         let response = send(&state, post_json(&uri, "{}")).await;
         assert_eq!(response.status(), 400);
         let json = json_body(response).await;
-        assert!(json["detail"].as_str().unwrap().contains("verdict"));
+        assert_eq!(
+            json["detail"],
+            format!(
+                "review '{id}' cannot be submitted without a verdict — provide approve, \
+                 request-changes, or comment"
+            )
+        );
     }
 
     #[tokio::test]

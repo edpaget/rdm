@@ -316,13 +316,13 @@ impl std::fmt::Display for Error {
             Error::ChangePathNotInRevision { path, rev } => {
                 write!(
                     f,
-                    "'{path}' does not exist at {rev} — check the path (it is relative to the source repository root), or omit --path/--quote for a whole-change comment"
+                    "'{path}' does not exist at {rev} — check the path (it is relative to the source repository root), or omit `path` and `quote` for a whole-change comment"
                 )
             }
             Error::ChangePathNotLinkable { path, delimiter } => {
                 write!(
                     f,
-                    "source path '{path}' contains '{delimiter}', which the rdm:src/<path>@<rev>#L<n> permalink grammar reserves — the anchor could not be linked back to the file; rename the file, or omit --path/--quote for a whole-change comment"
+                    "source path '{path}' contains '{delimiter}', which the rdm:src/<path>@<rev>#L<n> permalink grammar reserves — the anchor could not be linked back to the file; rename the file, or omit `path` and `quote` for a whole-change comment"
                 )
             }
             Error::DuplicateSlug(slug) => {

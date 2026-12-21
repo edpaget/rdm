@@ -1962,7 +1962,10 @@ mod tests {
         }
         let msg = err.to_string();
         assert!(msg.contains("abc123"), "must name the commit: {msg}");
-        assert!(msg.contains("--at abc123"), "must suggest --at: {msg}");
+        assert!(
+            msg.contains("`at` to `abc123`"),
+            "must name the revision to read: {msg}"
+        );
         assert!(
             msg.contains("may have changed since the review started"),
             "must explain drift: {msg}"

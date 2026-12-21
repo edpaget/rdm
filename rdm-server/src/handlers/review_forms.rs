@@ -1479,16 +1479,23 @@ mod tests {
             &state,
             post_form(
                 &format!("/projects/demo/reviews/{id}/form/submit"),
-                "summary=Looks%20fine.",
+                "verdict=&summary=Looks%20fine.",
             ),
         )
         .await;
         assert_eq!(response.status(), 303);
         let location = decoded_location(&response);
-        assert!(location.contains("verdict"), "{location}");
+        assert!(
+            location.contains("provide approve, request-changes, or comment"),
+            "{location}"
+        );
+        assert!(!location.contains("review.submit"), "{location}");
+        assert!(!location.contains("/verdict"), "{location}");
         assert!(location.ends_with("#review-draft"), "{location}");
+        // The refused submit keeps nothing of the form, its summary included.
         let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.state, ReviewState::Draft);
+        assert_eq!(doc.body, "");
     }
 
     #[tokio::test]

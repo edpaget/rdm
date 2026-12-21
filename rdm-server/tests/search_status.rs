@@ -60,13 +60,22 @@ async fn search(client: &Client, addr: SocketAddr, query: &str) -> (u16, Value) 
     (resp.status().as_u16(), resp.json().await.unwrap())
 }
 
+/// The refusal names what to change by its parameter, never as a CLI flag
+/// or command.
 #[tokio::test]
-async fn a_status_a_roadmap_does_not_have_is_a_400_listing_the_expected_values() {
+async fn a_status_on_a_kind_without_one_is_a_400_naming_the_parameters() {
     let (_dir, addr, client) = spawn().await;
-    let (status, body) = search(&client, addr, "q=x&type=roadmap&status=done").await;
-    assert_eq!(status, 400, "{body}");
-    let detail = body["detail"].as_str().unwrap_or_default();
-    assert!(detail.contains("roadmaps do not have a status"), "{detail}");
+    for (kind, remedy) in [
+        ("roadmap", "remove `status` or change `type`"),
+        ("review", "remove `status`, or list the reviews by `state`"),
+    ] {
+        let (status, body) = search(&client, addr, &format!("q=x&type={kind}&status=done")).await;
+        assert_eq!(status, 400, "{body}");
+        let detail = body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("do not have a status"), "{detail}");
+        assert!(detail.contains(remedy), "{detail}");
+        assert!(!detail.contains("--"), "{detail}");
+    }
 }
 
 #[tokio::test]

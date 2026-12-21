@@ -556,7 +556,9 @@ fn search_type_review_matches_summary_and_comment_bodies() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("rdm review list --state"));
+        .stderr(predicate::str::contains(
+            "list the reviews by `state` or `verdict`",
+        ));
 }
 
 fn create_tagged_task(dir: &TempDir, slug: &str, title: &str, tags: &str) {

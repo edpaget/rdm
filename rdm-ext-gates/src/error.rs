@@ -133,18 +133,18 @@ impl fmt::Display for Error {
                 write!(
                     f,
                     "refusing to mark {item} reviewed: no approved implementation plan implements it — \
-                     write one with `rdm plan create <slug> --implements {item}`, then approve it with \
-                     `rdm review start --on plan/<slug>` and `rdm review submit <id> --verdict approve` \
-                     (or bypass the record checks with `--override-gate \"<reason>\"`)"
+                     create a plan that `implements` `{item}`, then approve it: start a review `on` \
+                     `plan/<slug>` and submit it with the `verdict` `approve` (or bypass the record \
+                     checks with an `override_gate` reason)"
                 )
             }
             Error::GateNoApprovedChangeReview { item, plans } => {
                 write!(
                     f,
                     "refusing to mark {item} reviewed: no approving change review implements {} — \
-                     record one with `rdm review start --on change/HEAD --implements plan/{}`, then \
-                     `rdm review submit <id> --verdict approve` (or bypass the record checks with \
-                     `--override-gate \"<reason>\"`). Checked: {}",
+                     start a review `on` `change/HEAD` that `implements` `plan/{}` and submit it with \
+                     the `verdict` `approve` (or bypass the record checks with an `override_gate` \
+                     reason). Checked: {}",
                     if plans.len() == 1 {
                         format!("plan/{}", plans[0])
                     } else {
@@ -171,7 +171,7 @@ impl fmt::Display for Error {
                 write!(
                     f,
                     "refusing to mark this item reviewed: worktree {path} has uncommitted changes: {}{more} — \
-                     commit or stash them, then retry. `--override-gate` does NOT bypass this check: it waives \
+                     commit or stash them, then retry. `override_gate` does NOT bypass this check: it waives \
                      the plan and change-review records only.",
                     paths.join(", ")
                 )
@@ -181,7 +181,7 @@ impl fmt::Display for Error {
                     f,
                     "refusing to mark {item} reviewed: its worktree could not be inspected ({cause}) — \
                      an unobservable worktree is never a clean one. Fix the repository (or run from the \
-                     project checkout), then retry. `--override-gate` does NOT bypass this check."
+                     project checkout), then retry. `override_gate` does NOT bypass this check."
                 )
             }
             Error::GateStaleChangeReview {
@@ -196,11 +196,11 @@ impl fmt::Display for Error {
                         f,
                         "refusing to mark {item} reviewed: the approving change review {review_id} \
                          was recorded at HEAD {} but the checkout is at HEAD {} — re-review the \
-                         current HEAD with `rdm review start --on change/HEAD --implements \
-                         plan/<slug>` then `rdm review submit <id> --verdict approve`, or review \
-                         only the commits since that review with `rdm review start --on \
-                         change/HEAD --follows {review_id}` once that review is `addressed` (or \
-                         bypass the record checks with `--override-gate \"<reason>\"`)",
+                         current HEAD: start a review `on` `change/HEAD` that `implements` \
+                         `plan/<slug>` and submit it with the `verdict` `approve`, or, once that \
+                         review is `addressed`, review only the commits since it: start a review \
+                         `on` `change/HEAD` that `follows` `{review_id}` (or bypass the record \
+                         checks with an `override_gate` reason)",
                         short(reviewed_head),
                         short(observed),
                     ),
@@ -209,11 +209,11 @@ impl fmt::Display for Error {
                         "refusing to mark {item} reviewed: the approving change review {review_id} \
                          was recorded at HEAD {}, but the checkout's own HEAD could not be \
                          observed, so no approval can be matched to it — re-review the current \
-                         HEAD with `rdm review start --on change/HEAD --implements plan/<slug>` \
-                         then `rdm review submit <id> --verdict approve`, or review only the \
-                         commits since that review with `rdm review start --on change/HEAD \
-                         --follows {review_id}` once that review is `addressed` (or bypass the \
-                         record checks with `--override-gate \"<reason>\"`)",
+                         HEAD: start a review `on` `change/HEAD` that `implements` `plan/<slug>` \
+                         and submit it with the `verdict` `approve`, or, once that review is \
+                         `addressed`, review only the commits since it: start a review `on` \
+                         `change/HEAD` that `follows` `{review_id}` (or bypass the record checks \
+                         with an `override_gate` reason)",
                         short(reviewed_head),
                     ),
                 }
@@ -262,13 +262,13 @@ impl fmt::Display for Error {
                         short_rev(link_head),
                     ),
                 };
-                let full_review = "run a full review of the current HEAD with `rdm review start \
-                                   --on change/HEAD --implements plan/<slug>` (without \
-                                   `--follows`) then `rdm review submit <id> --verdict approve`";
+                let full_review = "run a full review of the current HEAD: start a review `on` \
+                                   `change/HEAD` that `implements` `plan/<slug>`, without \
+                                   `follows`, and submit it with the `verdict` `approve`";
                 let remedy = match problem.as_ref() {
                     Problem::NotAddressed { state } if state == crate::gate::SUBMITTED => format!(
-                        "resolve its comments and close it with `rdm review update {link} \
-                         --state addressed`, then retry, or {full_review}"
+                        "resolve its comments and set the `state` of `{link}` to `addressed`, then \
+                         retry, or {full_review}"
                     ),
                     _ => full_review.to_string(),
                 };
@@ -276,24 +276,24 @@ impl fmt::Display for Error {
                     f,
                     "refusing to mark {item} reviewed: the approving change review {tip} is a \
                      follow-up, and its chain back to a full review is broken at review {link}: \
-                     {what} — {remedy} (or bypass the record checks with `--override-gate \
-                     \"<reason>\"`)"
+                     {what} — {remedy} (or bypass the record checks with an \
+                     `override_gate` reason)"
                 )
             }
             Error::GateOverrideGateDisabled => {
                 write!(
                     f,
-                    "--override-gate has nothing to bypass: the `reviewed` transition gate is not \
+                    "`override_gate` has nothing to bypass: the `reviewed` transition gate is not \
                      enforcing in this plan repo, so the write needs no override and the reason and \
-                     actor would not be recorded — drop the flag, or enable the gate first with \
+                     actor would not be recorded — drop it, or enable the gate first with \
                      `rdm config set gates.reviewed true`"
                 )
             }
             Error::GateOverrideEmptyReason => {
                 write!(
                     f,
-                    "--override-gate requires a non-empty reason — it is recorded on the item as the \
-                     audit trail for the bypass, e.g. --override-gate \"hotfix: plan filed retroactively\""
+                    "`override_gate` requires a non-empty reason — it is recorded on the item as the \
+                     audit trail for the bypass, e.g. \"hotfix: plan filed retroactively\""
                 )
             }
             Error::GateOverrideNotAString => OverrideShapeError::NotAString.fmt(f),

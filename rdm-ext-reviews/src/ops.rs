@@ -1897,7 +1897,7 @@ pub fn is_commit_shaped(rev: &str) -> bool {
     )
 }
 
-/// Resolves `review update --applied-commit`'s `sha` for a review of
+/// Resolves `applied_commit`'s value `sha` for a review of
 /// `target`: in the repository the target's kind implies first (the source
 /// repository for `change/`, the plan repo otherwise), then — for a
 /// commit-shaped `sha` only — in the other, returning the full SHA and the
@@ -1965,7 +1965,7 @@ fn applied_commit_refusal(
         })
         .collect();
     let mut message = format!(
-        "--applied-commit '{sha}' does not resolve to a commit in {}",
+        "`applied_commit` '{sha}' does not resolve to a commit in {}",
         places.join(" or in ")
     );
     if primary_only {

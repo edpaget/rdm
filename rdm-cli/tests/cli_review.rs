@@ -1280,7 +1280,7 @@ fn review_comment_quote_not_found_names_created_commit() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("created commit"))
-        .stderr(predicate::str::contains("--at "))
+        .stderr(predicate::str::contains("setting `at` to `"))
         .stderr(predicate::str::contains("fresh review"));
 }
 
@@ -1621,7 +1621,7 @@ fn review_comment_empty_body_errors() {
 }
 
 #[test]
-fn review_submit_requires_verdict_flag() {
+fn review_submit_without_a_verdict_lists_the_verdicts() {
     let plan = init_plan_repo();
     let id = start_review(&plan, "task/item-x");
     rdm()
@@ -1630,7 +1630,9 @@ fn review_submit_requires_verdict_flag() {
         .args(["review", "submit", &id, "--no-edit", "--project", "demo"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--verdict"));
+        .stderr(predicate::str::contains(
+            "cannot be submitted without a verdict — provide approve, request-changes, or comment",
+        ));
 }
 
 #[test]

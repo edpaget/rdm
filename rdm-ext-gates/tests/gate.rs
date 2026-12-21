@@ -552,7 +552,7 @@ fn precondition_a_refuses_with_no_approved_plan() {
     assert!(matches!(err, Error::GateNoApprovedPlan(ref i) if i == "phase/gates/phase-1-enforce"));
     let msg = err.to_string();
     assert!(
-        msg.contains("rdm plan create"),
+        msg.contains("create a plan that `implements`"),
         "remediation missing: {msg}"
     );
     assert!(
@@ -594,7 +594,7 @@ fn precondition_b_refuses_with_no_approving_change_review_and_lists_every_plan()
     assert_eq!(plans, &vec!["plan-one".to_string(), "plan-two".to_string()]);
     let msg = err.to_string();
     assert!(
-        msg.contains("rdm review start --on change/"),
+        msg.contains("start a review `on` `change/"),
         "remediation missing: {msg}"
     );
     assert!(
@@ -699,7 +699,7 @@ fn precondition_c_refuses_a_dirty_worktree_and_names_the_paths() {
     assert!(msg.contains("/wt/gates"), "path missing: {msg}");
     assert!(msg.contains("src/leftover.rs"), "dirty path missing: {msg}");
     assert!(
-        msg.contains("--override-gate` does NOT bypass"),
+        msg.contains("`override_gate` does NOT bypass"),
         "the message must say an override will not help: {msg}"
     );
 }
@@ -1222,10 +1222,9 @@ fn a_superseded_plan_does_not_satisfy_precondition_a() {
     assert_eq!(
         err.to_string(),
         "refusing to mark phase/gates/phase-1-enforce reviewed: no approved implementation plan \
-         implements it — write one with `rdm plan create <slug> --implements \
-         phase/gates/phase-1-enforce`, then approve it with `rdm review start --on plan/<slug>` \
-         and `rdm review submit <id> --verdict approve` (or bypass the record checks with \
-         `--override-gate \"<reason>\"`)"
+         implements it — create a plan that `implements` `phase/gates/phase-1-enforce`, then \
+         approve it: start a review `on` `plan/<slug>` and submit it with the `verdict` \
+         `approve` (or bypass the record checks with an `override_gate` reason)"
     );
 }
 
@@ -1461,11 +1460,11 @@ fn a_stale_approving_change_review_is_refused_as_stale_not_absent() {
     assert!(msg.contains("aaaaaaaaaaaa"), "reviewed head missing: {msg}");
     assert!(msg.contains("bbbbbbbbbbbb"), "observed head missing: {msg}");
     assert!(
-        msg.contains("rdm review start --on change/HEAD"),
+        msg.contains("start a review `on` `change/HEAD`"),
         "the re-review remedy is missing: {msg}"
     );
     assert!(
-        msg.contains("--override-gate"),
+        msg.contains("`override_gate`"),
         "the bypass remedy is missing: {msg}"
     );
 }
@@ -1522,7 +1521,7 @@ fn an_observed_checkout_with_no_readable_head_cannot_match_an_approval() {
             "the message must say the HEAD could not be read: {msg}"
         );
         assert!(
-            msg.contains("rdm review start --on change/HEAD"),
+            msg.contains("start a review `on` `change/HEAD`"),
             "the re-review remedy is missing: {msg}"
         );
     }
@@ -1854,11 +1853,11 @@ fn a_followed_review_that_did_not_approve_breaks_the_chain() {
             );
         }
         assert!(
-            message.contains("rdm review start --on change/HEAD"),
+            message.contains("start a review `on` `change/HEAD`"),
             "the full-review remedy is missing: {message}"
         );
         assert!(
-            message.contains("--override-gate"),
+            message.contains("`override_gate`"),
             "the bypass remedy is missing: {message}"
         );
     }
@@ -1879,7 +1878,7 @@ fn a_followed_review_left_submitted_breaks_the_chain_and_names_the_fix() {
     );
     assert!(message.contains("`submitted`"), "{message}");
     assert!(
-        message.contains(&format!("rdm review update {ROOT} --state addressed")),
+        message.contains(&format!("set the `state` of `{ROOT}` to `addressed`")),
         "the remedy must name the command that closes the link: {message}"
     );
 
@@ -1906,7 +1905,7 @@ fn a_followed_review_that_was_dismissed_or_never_submitted_breaks_the_chain() {
         );
         assert!(message.contains(&format!("`{state}`")), "{message}");
         assert!(
-            !message.contains("--state addressed"),
+            !message.contains("to `addressed`"),
             "a {state} link cannot be closed as addressed, so that remedy must not be offered: \
              {message}"
         );
@@ -2400,7 +2399,7 @@ fn a_stale_refusal_names_the_follow_up_whatever_order_the_ids_sort_in() {
         );
         assert!(
             message.contains(&format!(
-                "rdm review start --on change/HEAD --follows {tip_id}"
+                "start a review `on` `change/HEAD` that `follows` `{tip_id}`"
             )),
             "the follow-up hint must name the same review: {message}"
         );
@@ -2409,7 +2408,7 @@ fn a_stale_refusal_names_the_follow_up_whatever_order_the_ids_sort_in() {
             "the tip's head and the observed head must be named: {message}"
         );
         assert!(
-            message.contains("--implements plan/<slug>"),
+            message.contains("`implements` `plan/<slug>`"),
             "the full re-review remedy must stay: {message}"
         );
     }

@@ -301,13 +301,16 @@ fn reviewed_gate_refuses_each_precondition_then_succeeds() {
 
     // Rung 1: no plan at all.
     let err = stderr_of(mark_reviewed(plan.path(), &wt, &[]).failure());
-    assert!(err.contains("rdm plan create"), "rung 1 remediation: {err}");
+    assert!(
+        err.contains("create a plan that `implements`"),
+        "rung 1 remediation: {err}"
+    );
     assert!(
         err.contains("phase/auth/design"),
         "rung 1 item label: {err}"
     );
     assert!(
-        !err.contains("rdm review start --on change/"),
+        !err.contains("start a review `on` `change/"),
         "rung 1 must not report rung 2's remediation: {err}"
     );
 
@@ -315,7 +318,7 @@ fn reviewed_gate_refuses_each_precondition_then_succeeds() {
     create_approved_plan(plan.path(), "design-plan", "phase/auth/phase-1-design");
     let err = stderr_of(mark_reviewed(plan.path(), &wt, &[]).failure());
     assert!(
-        err.contains("rdm review start --on change/"),
+        err.contains("start a review `on` `change/"),
         "rung 2 remediation: {err}"
     );
     assert!(
@@ -323,7 +326,7 @@ fn reviewed_gate_refuses_each_precondition_then_succeeds() {
         "rung 2 names the plan: {err}"
     );
     assert!(
-        !err.contains("rdm plan create"),
+        !err.contains("create a plan that `implements`"),
         "rung 2 must not fall back to rung 1's remediation: {err}"
     );
 
@@ -346,7 +349,7 @@ fn reviewed_gate_refuses_each_precondition_then_succeeds() {
         "rung 3 names the dirty path: {err}"
     );
     assert!(
-        err.contains("--override-gate` does NOT bypass"),
+        err.contains("`override_gate` does NOT bypass"),
         "rung 3 must say an override will not help: {err}"
     );
 
@@ -365,7 +368,7 @@ fn reviewed_gate_refuses_each_precondition_then_succeeds() {
         "rung 4 must name the stale review: {err}"
     );
     assert!(
-        err.contains("rdm review start --on change/HEAD"),
+        err.contains("start a review `on` `change/HEAD`"),
         "rung 4 remediation: {err}"
     );
     assert!(
@@ -674,7 +677,7 @@ fn override_gate_still_refuses_a_dirty_worktree() {
     )
     .to_string();
     assert!(err.contains("scratch.txt"), "{err}");
-    assert!(err.contains("--override-gate` does NOT bypass"), "{err}");
+    assert!(err.contains("`override_gate` does NOT bypass"), "{err}");
 }
 
 #[test]
@@ -711,7 +714,7 @@ fn override_gate_rejects_an_empty_reason_and_a_non_reviewed_status() {
     )
     .to_string();
     assert!(
-        err.contains("--override-gate requires a non-empty reason"),
+        err.contains("`override_gate` requires a non-empty reason"),
         "{err}"
     );
 
@@ -790,7 +793,7 @@ fn override_gate_is_refused_rather_than_silently_dropped_when_the_gate_is_off() 
             .failure(),
     );
     assert!(
-        err.contains("--override-gate has nothing to bypass"),
+        err.contains("`override_gate` has nothing to bypass"),
         "{err}"
     );
     assert!(
@@ -826,7 +829,7 @@ fn override_gate_is_refused_rather_than_silently_dropped_when_the_gate_is_off() 
             .failure(),
     );
     assert!(
-        err.contains("--override-gate has nothing to bypass"),
+        err.contains("`override_gate` has nothing to bypass"),
         "{err}"
     );
 
@@ -864,7 +867,7 @@ fn the_task_flow_gates_and_overrides_identically() {
             .stderr,
     )
     .to_string();
-    assert!(err.contains("rdm plan create"), "{err}");
+    assert!(err.contains("create a plan that `implements`"), "{err}");
     assert!(err.contains("task/solo"), "{err}");
 
     // Overridden, recorded, and readable back.
@@ -1978,7 +1981,7 @@ fn a_project_scoped_gate_refuses_only_that_projects_reviewed_write() {
 
     let err = stderr_of(mark("a").failure());
     assert!(
-        err.contains("rdm plan create"),
+        err.contains("create a plan that `implements`"),
         "project a's gate refuses with its first precondition: {err}"
     );
     mark("b").success();
@@ -2068,7 +2071,7 @@ fn a_project_scoped_gate_refuses_only_that_projects_task_reviewed_write() {
 
     let err = stderr_of(mark("a").failure());
     assert!(
-        err.contains("rdm plan create"),
+        err.contains("create a plan that `implements`"),
         "project a's gate refuses with its first precondition: {err}"
     );
     mark("b").success();
@@ -2313,12 +2316,12 @@ fn a_follow_up_approve_over_an_addressed_full_review_lets_reviewed_through() {
     assert!(err.contains("was recorded at HEAD"), "{err}");
     assert!(
         err.contains(&format!(
-            "rdm review start --on change/HEAD --follows {full}"
+            "start a review `on` `change/HEAD` that `follows` `{full}`"
         )),
         "the stale refusal must offer the follow-up: {err}"
     );
     assert!(
-        err.contains("--implements plan/<slug>"),
+        err.contains("`implements` `plan/<slug>`"),
         "the full re-review remedy must stay: {err}"
     );
 
@@ -2365,7 +2368,7 @@ fn a_follow_up_over_a_request_changes_review_is_refused_naming_that_review() {
         "the refusal must name the follow-up it walked from: {err}"
     );
     assert!(
-        err.contains("rdm review start --on change/HEAD"),
+        err.contains("start a review `on` `change/HEAD`"),
         "the remedy is a full review: {err}"
     );
     assert!(
@@ -2409,7 +2412,7 @@ fn a_follow_up_over_an_unaddressed_review_is_refused_until_that_review_is_addres
         "the refusal must name the state it has and the one it needs: {err}"
     );
     assert!(
-        err.contains(&format!("rdm review update {full} --state addressed")),
+        err.contains(&format!("set the `state` of `{full}` to `addressed`")),
         "the remedy must be the command that closes the link: {err}"
     );
 
@@ -2526,7 +2529,7 @@ fn a_commit_past_the_follow_up_is_a_stale_refusal_naming_the_follow_up() {
     );
     assert!(
         err.contains(&format!(
-            "rdm review start --on change/HEAD --follows {follow_up}"
+            "start a review `on` `change/HEAD` that `follows` `{follow_up}`"
         )),
         "the follow-up hint must name the same review: {err}"
     );

@@ -2728,7 +2728,7 @@ fn follow_up_persisted_lets_the_gated_reviewed_write_through() {
             "the approval at the pre-triage head is stale"
         );
         check!(
-            err.contains(&format!("--follows {}", t.prior)),
+            err.contains(&format!("that `follows` `{}`", t.prior)),
             "the refusal is the stale one, offering a follow-up of the prior review: {err}"
         );
         check!(

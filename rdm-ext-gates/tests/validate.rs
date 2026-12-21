@@ -375,7 +375,7 @@ fn an_override_while_the_gate_is_disabled_is_refused() {
     let err = put(&mut store, &override_context(), "phase", &phase_id(), &text).unwrap_err();
     assert!(
         err.to_string()
-            .contains("--override-gate has nothing to bypass"),
+            .contains("`override_gate` has nothing to bypass"),
         "{err}"
     );
     assert_untouched(&mut store);

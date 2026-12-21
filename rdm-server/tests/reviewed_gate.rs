@@ -248,13 +248,16 @@ async fn phase_patch_to_reviewed_walks_the_gate_ladder() {
     assert_eq!(code, 409, "rung 1 body: {body}");
     assert_eq!(body["status"], 409, "problem detail status: {body}");
     let d = detail(&body);
-    assert!(d.contains("rdm plan create"), "rung 1 remediation: {d}");
+    assert!(
+        d.contains("create a plan that `implements`"),
+        "rung 1 remediation: {d}"
+    );
     assert!(
         d.contains("phase/auth/phase-1-design"),
         "rung 1 item label: {d}"
     );
     assert!(
-        !d.contains("rdm review start --on change/"),
+        !d.contains("start a review `on` `change/"),
         "rung 1 must not report rung 2's remediation: {d}"
     );
 
@@ -264,7 +267,7 @@ async fn phase_patch_to_reviewed_walks_the_gate_ladder() {
     assert_eq!(code, 409, "rung 2 body: {body}");
     let d = detail(&body);
     assert!(
-        d.contains("rdm review start --on change/"),
+        d.contains("start a review `on` `change/"),
         "rung 2 remediation: {d}"
     );
     assert!(d.contains("plan/design-plan"), "rung 2 names the plan: {d}");
@@ -290,14 +293,17 @@ async fn task_patch_to_reviewed_walks_the_gate_ladder() {
     let (code, body) = patch_status(&client, addr, &path, "reviewed").await;
     assert_eq!(code, 409, "rung 1 body: {body}");
     let d = detail(&body);
-    assert!(d.contains("rdm plan create"), "rung 1 remediation: {d}");
+    assert!(
+        d.contains("create a plan that `implements`"),
+        "rung 1 remediation: {d}"
+    );
     assert!(d.contains("task/solo"), "rung 1 item label: {d}");
 
     add_approved_plan(dir.path(), "solo-plan", &task_item());
     let (code, body) = patch_status(&client, addr, &path, "reviewed").await;
     assert_eq!(code, 409, "rung 2 body: {body}");
     assert!(
-        detail(&body).contains("rdm review start --on change/"),
+        detail(&body).contains("start a review `on` `change/"),
         "rung 2 remediation: {}",
         detail(&body)
     );
@@ -524,7 +530,7 @@ async fn a_project_scoped_gate_refuses_only_that_projects_reviewed_write() {
     .await;
     assert_eq!(code, 409, "project a is gated: {body}");
     assert!(
-        detail(&body).contains("rdm plan create"),
+        detail(&body).contains("create a plan that `implements`"),
         "a gate refusal, not some other conflict: {body}"
     );
 
@@ -553,7 +559,7 @@ async fn a_project_scoped_gate_refuses_only_that_projects_task_reviewed_write() 
     .await;
     assert_eq!(code, 409, "project a is gated: {body}");
     assert!(
-        detail(&body).contains("rdm plan create"),
+        detail(&body).contains("create a plan that `implements`"),
         "a gate refusal, not some other conflict: {body}"
     );
 
@@ -590,7 +596,7 @@ fn a_stale_change_review_refusal_is_a_409_with_a_detail() {
     let d = p.detail.expect("a refusal must carry a detail");
     assert!(d.contains("2026-09-13-reviewer-1"), "names the review: {d}");
     assert!(
-        d.contains("rdm review start --on change/HEAD"),
+        d.contains("start a review `on` `change/HEAD`"),
         "names the remedy: {d}"
     );
 }

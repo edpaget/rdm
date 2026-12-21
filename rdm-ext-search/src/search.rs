@@ -77,15 +77,15 @@ impl std::fmt::Display for StatusFilterError {
                 match (roadmap, review) {
                     (true, false) => write!(
                         f,
-                        "roadmaps do not have a status — remove --status or change --type"
+                        "roadmaps do not have a status — remove `status` or change `type`"
                     ),
                     (false, true) => write!(
                         f,
-                        "reviews do not use --status in search — filter with `rdm review list --state <state>` (or --verdict) instead"
+                        "reviews do not have a status a search can filter on — remove `status`, or list the reviews by `state` or `verdict` instead"
                     ),
                     _ => write!(
                         f,
-                        "roadmaps do not have a status and reviews do not use --status in search — remove --status or add --type phase or --type task"
+                        "neither roadmaps nor reviews have a status a search can filter on — remove `status`, or add `phase` or `task` to `type`"
                     ),
                 }
             }
@@ -2173,12 +2173,24 @@ mod tests {
         ));
         // Neither: refused with the kind's own message.
         let err = ItemStatus::parse_for_kinds("done", &[Roadmap], test_kinds()).unwrap_err();
-        assert!(err.to_string().starts_with("roadmaps do not have a status"));
+        assert_eq!(
+            err.to_string(),
+            "roadmaps do not have a status — remove `status` or change `type`"
+        );
         let err = ItemStatus::parse_for_kinds("done", &[Review], test_kinds()).unwrap_err();
-        assert!(err.to_string().contains("rdm review list --state"));
+        assert_eq!(
+            err.to_string(),
+            "reviews do not have a status a search can filter on — remove `status`, or list the \
+             reviews by `state` or `verdict` instead"
+        );
         let err =
             ItemStatus::parse_for_kinds("done", &[Roadmap, Review], test_kinds()).unwrap_err();
         assert!(matches!(err, StatusFilterError::NoStatus { .. }));
+        assert_eq!(
+            err.to_string(),
+            "neither roadmaps nor reviews have a status a search can filter on — remove \
+             `status`, or add `phase` or `task` to `type`"
+        );
     }
 
     #[test]
