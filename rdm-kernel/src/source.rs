@@ -484,7 +484,7 @@ pub trait WorktreeRepo {
     fn merge_base(&self, checkout: &Path, a: &str, b: &str) -> Result<String>;
 
     /// The paths, relative to the repository root, that differ between
-    /// `base` and `head`.
+    /// `base` and `head`: a renamed file under its old path and its new one.
     ///
     /// # Errors
     ///

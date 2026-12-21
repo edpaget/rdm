@@ -22,6 +22,7 @@ use rdm_git::worktree::{
     GitWorktreeRepo, ItemRef, PruneAction, PruneOptions, Result, WorktreeInfo, add, list, prune,
     registered_worktree,
 };
+use rdm_kernel::source::WorktreeRepo as _;
 use rdm_kernel::store::MemoryStore;
 use support::{Items, Phase, Task, context, git, host, repo_fixture};
 
@@ -339,6 +340,23 @@ fn review_source_real_shared_task_range_and_refusals() {
 /// reviewed as its own diff — not the first phase's commits too. An
 /// unreachable `started_head` fails closed exactly like an invalid
 /// `--base`, and an explicit `--base` still overrides both.
+#[test]
+fn a_renamed_file_is_listed_at_both_paths() {
+    let (repo, _parent) = repo_fixture();
+    git(&repo, &["config", "diff.renames", "true"]);
+    std::fs::create_dir(repo.join("old")).unwrap();
+    std::fs::write(repo.join("old/lib.rs"), "one\ntwo\nthree\n").unwrap();
+    git(&repo, &["add", "old/lib.rs"]);
+    git(&repo, &["commit", "-m", "add"]);
+    std::fs::create_dir(repo.join("new")).unwrap();
+    git(&repo, &["mv", "old/lib.rs", "new/lib.rs"]);
+    git(&repo, &["commit", "-m", "move"]);
+    let changed = GitWorktreeRepo::new(repo.clone())
+        .changed_paths(&repo, "HEAD~1", "HEAD")
+        .unwrap();
+    assert_eq!(changed, ["new/lib.rs", "old/lib.rs"]);
+}
+
 #[test]
 fn review_source_defaults_base_to_started_head_and_falls_back_to_merge_base() {
     let (repo, _parent) = repo_fixture();

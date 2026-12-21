@@ -1031,6 +1031,7 @@ impl rdm_kernel::source::WorktreeRepo for GitWorktreeRepo {
                 "diff",
                 "--no-ext-diff",
                 "--no-relative",
+                "--no-renames",
                 "--name-only",
                 "-z",
                 base,
