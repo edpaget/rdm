@@ -239,3 +239,63 @@ async fn a_post_write_subscriber_sees_a_task_patch() {
         "{seen:?}"
     );
 }
+
+#[tokio::test]
+async fn a_validate_refusal_of_a_review_form_post_is_a_409_and_writes_nothing() {
+    let (_dir, addr, client, _) = spawn().await;
+    seed_task(&client, addr).await;
+    let review = op(
+        &client,
+        addr,
+        "review.start",
+        json!({ "project": "demo", "on": "task/t", "author": "ed" }),
+    )
+    .await;
+    let id = review["id"].as_str().unwrap().to_string();
+    let form = format!("http://{addr}/projects/demo/reviews/{id}/form/comments");
+    let comment = format!("body=Holds+{FORBIDDEN}.&doc_stem=");
+
+    let resp = client
+        .post(&form)
+        .header("accept", "text/html")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(comment.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 409);
+    assert!(
+        resp.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    let page = resp.text().await.unwrap();
+    assert!(page.contains("the document holds FORBIDDEN"), "{page}");
+
+    let resp = client
+        .post(&form)
+        .header("accept", "application/json")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(comment)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 409);
+    let body: Value = resp.json().await.unwrap();
+    assert!(
+        body["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("the document holds FORBIDDEN")),
+        "{body}"
+    );
+
+    let shown = op(
+        &client,
+        addr,
+        "review.show",
+        json!({ "project": "demo", "review_id": id }),
+    )
+    .await;
+    assert_eq!(shown["comments"], json!([]), "{shown}");
+}

@@ -564,13 +564,13 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
         (
             "/projects/demo/roadmaps/auth/phases/phase-1-design",
             json!([
-                {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
+                {"kind": "task", "slug": "t", "document": "task/t", "range_start": 4, "range_end": 43},
                 {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
-                 "range_start": 6, "range_end": 32},
-                {"kind": "plan", "slug": "p", "field": "implements"},
-                {"kind": "review", "id": id, "comment": null,
+                 "document": "phase/auth/phase-2-build", "range_start": 6, "range_end": 32},
+                {"kind": "plan", "slug": "p", "document": "plan/p", "field": "implements"},
+                {"kind": "review", "id": id, "comment": null, "document": format!("review/{id}"),
                  "range_start": 9, "range_end": 35},
-                {"kind": "review", "id": id, "comment": 1,
+                {"kind": "review", "id": id, "comment": 1, "document": format!("review/{id}#comment-1"),
                  "range_start": 7, "range_end": 46},
             ]),
             json!([
@@ -595,16 +595,16 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
         (
             "/projects/demo/tasks/t",
             json!([
-                {"kind": "roadmap", "roadmap": "auth", "range_start": 6, "range_end": 21},
+                {"kind": "roadmap", "roadmap": "auth", "document": "roadmap/auth", "range_start": 6, "range_end": 21},
                 {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
-                 "range_start": 3, "range_end": 18},
+                 "document": "phase/auth/phase-1-design", "range_start": 3, "range_end": 18},
                 {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
-                 "range_start": 25, "range_end": 46},
+                 "document": "phase/auth/phase-1-design", "range_start": 25, "range_end": 46},
                 {"kind": "run", "run": "2026-01-01-0000-abcd",
-                 "range_start": 4, "range_end": 19},
-                {"kind": "plan", "slug": "p", "range_start": 7, "range_end": 22},
-                {"kind": "plan", "slug": "q", "field": "implements"},
-                {"kind": "review", "id": id, "comment": 2,
+                 "document": "run/2026-01-01-0000-abcd", "range_start": 4, "range_end": 19},
+                {"kind": "plan", "slug": "p", "document": "plan/p", "range_start": 7, "range_end": 22},
+                {"kind": "plan", "slug": "q", "document": "plan/q", "field": "implements"},
+                {"kind": "review", "id": id, "comment": 2, "document": format!("review/{id}#comment-2"),
                  "range_start": 8, "range_end": 23},
             ]),
             // A run has no page to link to.

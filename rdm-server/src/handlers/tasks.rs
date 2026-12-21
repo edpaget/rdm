@@ -8,14 +8,13 @@ use serde_json::{Value, json};
 use crate::hal::{HalLink, HalResource};
 
 use crate::content_type::ResponseFormat;
-use crate::error::{json_rejection_response, link_error_response};
+use crate::error::json_rejection_response;
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::host::{RequestCall, request_actor};
 use crate::state::AppState;
 use crate::templates::{
     TaskDetailPage, TaskListPage, TaskRow, status_options, status_vocabulary, task_status_class,
 };
-use rdm_core::item_ref::ItemRef;
 
 /// Query parameters for filtering the task list.
 #[derive(Debug, Deserialize, Default)]
@@ -181,93 +180,45 @@ pub async fn get_task(
     if let Some(at) = &filters.at {
         input["at"] = json!(at);
     }
-    let (task, vocabulary) = state
+    let author = crate::handlers::review_forms::read_author_cookie(&headers);
+    let (session_project, slug, current) =
+        (project.clone(), task_slug.clone(), filters.at.is_none());
+    let (task, vocabulary, sections) = state
         .run(format, RequestCall::new(&project, None), move |session| {
             let task = session.call("task.show", input)?.output;
-            Ok((task, status_vocabulary(session.spec("task.update"))))
+            let vocabulary = status_vocabulary(session.spec("task.update"));
+            let sections = crate::review_views::page_sections(
+                session,
+                &session_project,
+                format,
+                &crate::review_views::PageDoc::Task { slug },
+                &text(&task, "body"),
+                task["commit"].as_str(),
+                current,
+                author.as_deref(),
+            )?;
+            Ok((task, vocabulary, sections))
         })
         .await?;
     let body = text(&task, "body");
-    let commit = task["commit"].as_str().map(str::to_string);
 
-    // The body's links, backlinks, reviews and draft panel still read the
-    // store here.
-    let store = state.store();
-    match format {
-        ResponseFormat::HalJson => {
-            let target = ItemRef::Task {
-                slug: task_slug.clone(),
-            };
-            let body_links = crate::link_render::resolve_body_links(
-                state.kinds(),
-                &store,
-                &project,
-                commit.as_deref(),
-                &body,
-            )
-            .map_err(|e| link_error_response(e, format))?;
-            let (outgoing_hal, outgoing_json) =
-                crate::link_render::outgoing_link_views(&body_links);
-            let annotations_hal = crate::link_render::annotations_links(&body_links);
-            let (backlink_hal, backlink_json) =
-                crate::link_render::backlink_views(state.kinds(), &store, &project, &target)
-                    .map_err(|e| link_error_response(e, format))?;
-
+    match sections {
+        crate::review_views::PageSections::Hal(sections) => {
             let self_href = format!("/projects/{project}/tasks/{task_slug}");
-            let resource = HalResource::new(task, self_href)
-                .with_link("project", HalLink::new(format!("/projects/{project}")))
-                .with_links("rdm:link", outgoing_hal)
-                .with_links("rdm:backlink", backlink_hal)
-                .with_links("rdm:annotations", annotations_hal)
-                .with_embedded("links", outgoing_json)
-                .with_embedded("backlinks", backlink_json);
-
+            let resource = sections.apply(
+                HalResource::new(task, self_href)
+                    .with_link("project", HalLink::new(format!("/projects/{project}"))),
+            );
             Ok(hal_response(resource))
         }
-        ResponseFormat::Html => {
-            let body_links = crate::link_render::resolve_body_links(
-                state.kinds(),
-                &store,
-                &project,
-                commit.as_deref(),
-                &body,
-            )
-            .map_err(|e| link_error_response(e, format))?;
-            let referenced_by = crate::link_render::referenced_by(
-                state.kinds(),
-                &store,
-                &project,
-                &ItemRef::Task {
-                    slug: task_slug.clone(),
-                },
-            )
-            .map_err(|e| link_error_response(e, format))?;
-            // Inline highlights index the *current* body; a pinned `?at=`
-            // view disables them (quote previews still render).
-            let page_reviews = crate::review_views::page_reviews(
-                state.kinds(),
-                &store,
-                &project,
-                &crate::review_views::PageDoc::Task { slug: &task_slug },
-                filters.at.is_none(),
-            )
-            .map_err(|e| crate::error::serve_error_response(e, format))?;
-            let draft_panel = if filters.at.is_none() {
-                Some(
-                    crate::review_views::draft_panel(
-                        &store,
-                        &project,
-                        &rdm_core::model::ReviewTarget::Item(ItemRef::Task {
-                            slug: task_slug.clone(),
-                        }),
-                        &[],
-                        crate::handlers::review_forms::read_author_cookie(&headers).as_deref(),
-                    )
-                    .map_err(|e| crate::error::review_error_response(e, format))?,
-                )
-            } else {
-                None
-            };
+        crate::review_views::PageSections::Html(sections) => {
+            let crate::review_views::DetailSections {
+                links,
+                reviews: page_reviews,
+                referenced_by,
+                draft_panel,
+            } = sections;
+            let body_links = links.into_iter().next().unwrap_or_default();
             // Exclusive render modes: selection annotations while the
             // viewer's draft is open, inline review highlights otherwise.
             let annotated = draft_panel.as_ref().is_some_and(|p| p.draft.is_some());

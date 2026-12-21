@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::hal::{HalLink, HalResource};
 
 use crate::content_type::ResponseFormat;
-use crate::error::{json_rejection_response, link_error_response};
+use crate::error::json_rejection_response;
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::handlers::phases::carries_tag;
 use crate::handlers::tasks::open_counts;
@@ -18,7 +18,6 @@ use crate::state::AppState;
 use crate::templates::{
     PhaseRow, RoadmapDetailPage, RoadmapSummaryView, RoadmapsPage, phase_status_class,
 };
-use rdm_core::item_ref::ItemRef;
 
 /// Query parameters for filtering the roadmap list.
 #[derive(Debug, Deserialize, Default)]
@@ -194,7 +193,9 @@ pub async fn get_roadmap(
     let tag = filters.tag.clone();
     let read_project = project.clone();
     let read_roadmap = roadmap.clone();
-    let (mut detail, phases) = state
+    let current = filters.at.is_none();
+    let author = crate::handlers::review_forms::read_author_cookie(&headers);
+    let (mut detail, phases, sections) = state
         .run(format, RequestCall::new(&project, None), move |session| {
             let detail = session.call("roadmap.show", input)?.output;
             let mut phases = Vec::new();
@@ -218,37 +219,66 @@ pub async fn get_roadmap(
                 };
                 phases.push(phase);
             }
-            Ok((detail, phases))
+            let body = text(&detail, "body");
+            let sections = match format {
+                // A roadmap body carries no stamped commit (only
+                // phases/tasks do), so a code link in it always falls back
+                // to the project's default branch.
+                ResponseFormat::HalJson => {
+                    crate::review_views::PageSections::Hal(crate::review_views::hal_sections(
+                        session,
+                        &read_project,
+                        &format!("roadmap/{read_roadmap}"),
+                        &body,
+                        None,
+                    )?)
+                }
+                ResponseFormat::Html => {
+                    // The draft panel's `doc` dropdowns list the
+                    // *unfiltered* phases; the reviews' cross-link labels
+                    // the shown ones (a comment scoped to a filtered-out
+                    // phase degrades to a stem-only link label).
+                    let all_phases = crate::review_views::phases_of(&detail);
+                    let shown: Vec<String> =
+                        phases.iter().map(|phase| text(phase, "stem")).collect();
+                    let shown_phases = all_phases
+                        .iter()
+                        .filter(|phase| shown.contains(&phase.stem))
+                        .cloned()
+                        .collect();
+                    // Each phase body gets its OWN resolved-link list,
+                    // using ITS OWN containing commit — a shared context
+                    // would mis-resolve rev-less code links inside phase
+                    // bodies. All of them resolve in the page's one call.
+                    let mut texts = vec![(body, None)];
+                    texts.extend(phases.iter().map(|phase| {
+                        (
+                            text(phase, "body"),
+                            phase["commit"].as_str().map(str::to_string),
+                        )
+                    }));
+                    crate::review_views::PageSections::Html(crate::review_views::detail_sections(
+                        session,
+                        &read_project,
+                        &crate::review_views::PageDoc::Roadmap {
+                            roadmap: read_roadmap,
+                            phases: shown_phases,
+                        },
+                        texts,
+                        current,
+                        author.as_deref(),
+                        &all_phases,
+                    )?)
+                }
+            };
+            Ok((detail, phases, sections))
         })
         .await?;
     let body = text(&detail, "body");
     let status = text(&detail, "status");
 
-    match format {
-        ResponseFormat::HalJson => {
-            // The body's links and backlinks still read the store here.
-            let store = state.store();
-            let target = ItemRef::Roadmap {
-                roadmap: roadmap.clone(),
-            };
-            // A roadmap body carries no stamped commit (only phases/tasks
-            // do), so a code link in it always falls back to the project's
-            // default branch.
-            let body_links = crate::link_render::resolve_body_links(
-                state.kinds(),
-                &store,
-                &project,
-                None,
-                &body,
-            )
-            .map_err(|e| link_error_response(e, format))?;
-            let (outgoing_hal, outgoing_json) =
-                crate::link_render::outgoing_link_views(&body_links);
-            let annotations_hal = crate::link_render::annotations_links(&body_links);
-            let (backlink_hal, backlink_json) =
-                crate::link_render::backlink_views(state.kinds(), &store, &project, &target)
-                    .map_err(|e| link_error_response(e, format))?;
-
+    match sections {
+        crate::review_views::PageSections::Hal(sections) => {
             let phase_embedded = phases
                 .into_iter()
                 .map(|phase| {
@@ -265,87 +295,27 @@ pub async fn get_roadmap(
                 fields.remove("phases");
             }
             let self_href = format!("/projects/{project}/roadmaps/{roadmap}");
-            let resource = HalResource::new(detail, self_href)
-                .with_link("project", HalLink::new(format!("/projects/{project}")))
-                .with_links("rdm:link", outgoing_hal)
-                .with_links("rdm:backlink", backlink_hal)
-                .with_links("rdm:annotations", annotations_hal)
-                .with_embedded("phases", phase_embedded)
-                .with_embedded("links", outgoing_json)
-                .with_embedded("backlinks", backlink_json);
+            let resource = sections.apply(
+                HalResource::new(detail, self_href)
+                    .with_link("project", HalLink::new(format!("/projects/{project}")))
+                    .with_embedded("phases", phase_embedded),
+            );
 
             Ok(hal_response(resource))
         }
-        ResponseFormat::Html => {
-            // The body's links, backlinks, reviews and draft panel still
-            // read the store here, the reviews' phases included.
-            let store = state.store();
-            let all_phases = rdm_ext_roadmaps::io::list_phases(&store, &project, &roadmap)
-                .map_err(|e| {
-                    crate::error::extension_error_response(e.into_extension_error(), format)
-                })?;
-            let shown: Vec<String> = phases.iter().map(|phase| text(phase, "stem")).collect();
-            let shown_phases: Vec<_> = all_phases
-                .iter()
-                .filter(|(stem, _)| shown.contains(stem))
-                .cloned()
-                .collect();
+        crate::review_views::PageSections::Html(sections) => {
+            let crate::review_views::DetailSections {
+                links,
+                reviews: page_reviews,
+                referenced_by,
+                draft_panel,
+            } = sections;
+            let mut links = links.into_iter();
+            let body_links = links.next().unwrap_or_default();
             let priority = optional_text(&detail, "priority");
             let detail_path = format!("/projects/{project}/roadmaps/{roadmap}");
             let quick_filters =
                 state.quick_filter_views_for_path(&detail_path, filters.tag.as_deref());
-            let body_links = crate::link_render::resolve_body_links(
-                state.kinds(),
-                &store,
-                &project,
-                None,
-                &body,
-            )
-            .map_err(|e| link_error_response(e, format))?;
-            let referenced_by = crate::link_render::referenced_by(
-                state.kinds(),
-                &store,
-                &project,
-                &ItemRef::Roadmap {
-                    roadmap: roadmap.clone(),
-                },
-            )
-            .map_err(|e| link_error_response(e, format))?;
-            // Inline highlights index the *current* body; a pinned `?at=`
-            // view disables them (quote previews still render). Doc-scoped
-            // comments never highlight here — they link through to their
-            // phase instead. Note: the phases may be tag-filtered; a
-            // comment scoped to a filtered-out phase degrades to a
-            // stem-only link label.
-            let page_reviews = crate::review_views::page_reviews(
-                state.kinds(),
-                &store,
-                &project,
-                &crate::review_views::PageDoc::Roadmap {
-                    roadmap: &roadmap,
-                    phases: &shown_phases,
-                },
-                filters.at.is_none(),
-            )
-            .map_err(|e| crate::error::serve_error_response(e, format))?;
-            // The draft panel's `doc` dropdowns list the *unfiltered*
-            // phases.
-            let draft_panel = if filters.at.is_none() {
-                Some(
-                    crate::review_views::draft_panel(
-                        &store,
-                        &project,
-                        &rdm_core::model::ReviewTarget::Item(ItemRef::Roadmap {
-                            roadmap: roadmap.clone(),
-                        }),
-                        &all_phases,
-                        crate::handlers::review_forms::read_author_cookie(&headers).as_deref(),
-                    )
-                    .map_err(|e| crate::error::review_error_response(e, format))?,
-                )
-            } else {
-                None
-            };
             // Exclusive render modes: selection annotations while the
             // viewer's draft is open, inline review highlights otherwise.
             let annotated = draft_panel.as_ref().is_some_and(|p| p.draft.is_some());
@@ -355,22 +325,12 @@ pub async fn get_roadmap(
             // keeps the browser cost off the initial view. Inline
             // highlights deliberately do NOT extend into these bodies —
             // doc-scoped comments keep linking through to the phase page —
-            // so annotations are the only instrumentation here. Each phase
-            // gets its OWN resolved-link list, using ITS OWN containing
-            // commit — a shared context would mis-resolve rev-less code
-            // links inside phase bodies.
+            // so annotations are the only instrumentation here.
             let mut phase_rows: Vec<PhaseRow> = Vec::with_capacity(phases.len());
             for phase in &phases {
                 let phase_body = text(phase, "body");
+                let phase_links = links.next().unwrap_or_default();
                 let body_html = if filters.at.is_none() && !phase_body.is_empty() {
-                    let phase_links = crate::link_render::resolve_body_links(
-                        state.kinds(),
-                        &store,
-                        &project,
-                        phase["commit"].as_str(),
-                        &phase_body,
-                    )
-                    .map_err(|e| link_error_response(e, format))?;
                     Some(if annotated {
                         crate::markdown::render_markdown_annotated_with_links(
                             &phase_body,

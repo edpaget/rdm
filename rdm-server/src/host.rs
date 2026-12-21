@@ -165,6 +165,7 @@ impl RequestCall {
 /// blocking thread and applies the mutation policy once after them.
 pub struct Session {
     host: ExtensionHost<'static>,
+    kinds: &'static KindRegistry,
     store: Box<dyn VersionedStore + Send + Sync>,
     context: CallContext,
     workspace: WorkspaceOwner,
@@ -187,6 +188,7 @@ impl Session {
             WorkspaceOwner::for_project(&store, &state.plan_root, request.project.as_deref());
         Session {
             host: state.host(),
+            kinds: state.kinds(),
             store,
             context,
             workspace,
@@ -274,6 +276,12 @@ impl Session {
         self.host.operation(op)
     }
 
+    /// The kinds of document the session's host registers.
+    #[must_use]
+    pub fn kinds(&self) -> &'static KindRegistry {
+        self.kinds
+    }
+
     /// The session's host.
     #[must_use]
     pub fn host(&self) -> &ExtensionHost<'static> {
@@ -311,6 +319,13 @@ impl AppState {
             .and_then(|result| result)
             .map_err(|err| crate::error::extension_error_response(err, format))
     }
+}
+
+/// A session over `state` for `request`, on the calling thread: what the
+/// unit tests drive a module's operation reads with.
+#[cfg(test)]
+pub(crate) fn test_session(state: &AppState, request: RequestCall) -> Session {
+    Session::new(state, request)
 }
 
 impl AppState {

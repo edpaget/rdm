@@ -301,51 +301,6 @@ fn is_user_html(event: &Event<'_>) -> bool {
     )
 }
 
-/// One visible text run of a markdown document: the source byte range it
-/// was parsed from and the text it renders as.
-///
-/// Runs come from pulldown-cmark `Text` and inline `Code` events (image
-/// alt text is excluded — it renders into an attribute, not the DOM text
-/// flow). For plain text runs `content` equals the source slice at
-/// `range`; for inline code and entity/escape runs the two differ (`range`
-/// includes backticks or the entity spelling), which callers detect by
-/// comparing `content.as_bytes()` against the source slice.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourceRun {
-    /// Byte range into the markdown source this run was parsed from.
-    pub range: Range<usize>,
-    /// The visible text the run renders as.
-    pub content: String,
-}
-
-/// Collects the visible text runs of `source`, in document order.
-///
-/// This is the server-side mirror of the DOM text nodes that
-/// [`render_markdown_annotated`] wraps in `rdm-src` spans: the `n`-th run
-/// here corresponds to the `n`-th annotated span there, with the same
-/// source range. Used by selection→anchor validation to reconstruct the
-/// rendered text of a source byte range.
-#[must_use]
-pub fn source_runs(source: &str) -> Vec<SourceRun> {
-    let mut runs = Vec::new();
-    let mut in_image = 0usize;
-    for (event, range) in Parser::new_ext(source, cmark_options()).into_offset_iter() {
-        if is_user_html(&event) {
-            continue;
-        }
-        match &event {
-            Event::Start(Tag::Image { .. }) => in_image += 1,
-            Event::End(TagEnd::Image) => in_image = in_image.saturating_sub(1),
-            Event::Text(t) | Event::Code(t) if in_image == 0 => runs.push(SourceRun {
-                range,
-                content: t.to_string(),
-            }),
-            _ => {}
-        }
-    }
-    runs
-}
-
 /// Renders Markdown to HTML like [`render_markdown`], additionally
 /// wrapping every visible text run in
 /// `<span class="rdm-src" data-so="{start}" data-se="{end}">`, where the
@@ -354,8 +309,9 @@ pub fn source_runs(source: &str) -> Vec<SourceRun> {
 /// This is the read-back half of the select-to-anchor flow: client-side
 /// JavaScript maps a DOM selection to source byte offsets by walking these
 /// spans, and the server re-validates the mapping before storing an
-/// anchor. The spans wrap exactly the runs reported by [`source_runs`],
-/// in the same order.
+/// anchor. The spans wrap exactly the runs the reviews extension's
+/// `selection::source_runs` reports, in the same order — the server test
+/// `source_runs_match_annotated_offsets` pins the agreement.
 ///
 /// Rules:
 ///
@@ -450,7 +406,7 @@ fn open_run_span(range: &Range<usize>) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HighlightSpan {
     /// Byte range into the markdown **source** (not the rendered HTML), as
-    /// produced by `rdm_ext_reviews::anchor::resolve_comments` against the same
+    /// a comment resolution reports (`review.show`'s `current`) against the same
     /// body being rendered. Must lie on `char` boundaries; ranges that
     /// don't (or that fall outside the source) are silently dropped.
     pub range: Range<usize>,
@@ -1153,10 +1109,12 @@ mod tests {
         );
     }
 
+    /// The annotated renderer wraps exactly the runs the reviews
+    /// extension's selection-to-anchor derivation reads, in order.
     #[test]
     fn source_runs_match_annotated_offsets() {
         let src = "# H\n\npara with `code` and **bold** plus AT&amp;T.\n\n- item une\n";
-        let runs = source_runs(src);
+        let runs = rdm_ext_reviews::selection::source_runs(src);
         let spans = annotated_ranges(&render_markdown_annotated(src));
         assert_eq!(
             runs.iter()
@@ -1165,39 +1123,6 @@ mod tests {
             spans,
             "source_runs and the annotated renderer must agree run-for-run"
         );
-    }
-
-    #[test]
-    fn source_runs_plain_text_content_equals_source_slice() {
-        let src = "plain text run";
-        let runs = source_runs(src);
-        assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].content, "plain text run");
-        assert_eq!(&src[runs[0].range.clone()], "plain text run");
-    }
-
-    #[test]
-    fn source_runs_entity_run_is_opaque() {
-        let src = "AT&amp;T works";
-        let runs = source_runs(src);
-        // The entity run's content ("&") differs from its source slice
-        // ("&amp;") — the opacity signal clients and the server key off.
-        let entity = runs
-            .iter()
-            .find(|r| r.content == "&")
-            .expect("entity run present");
-        assert_eq!(&src[entity.range.clone()], "&amp;");
-    }
-
-    #[test]
-    fn source_runs_exclude_image_alt() {
-        let src = "before ![alt text](http://example.com/i.png) after";
-        let runs = source_runs(src);
-        assert!(
-            runs.iter().all(|r| r.content != "alt text"),
-            "image alt must not be a run: {runs:?}"
-        );
-        assert!(runs.iter().any(|r| r.content == "before "));
     }
 
     // -- rdm: link rewrite (render_markdown_with_links /
@@ -1211,10 +1136,7 @@ mod tests {
         BodyLink {
             range: 0..0,
             uri: "rdm:test".to_string(),
-            item_path: None,
-            resolved: rdm_ext_links::ops::Resolved::Broken {
-                reason: String::new(),
-            },
+            resolved: serde_json::Value::Null,
             action,
         }
     }

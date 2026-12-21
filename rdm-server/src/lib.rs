@@ -76,3 +76,31 @@ pub(crate) fn test_host() -> host::ServerHost {
 pub(crate) fn test_kinds() -> &'static rdm_kernel::kind::KindRegistry {
     test_host().kinds()
 }
+
+/// A [`host::Session`] over [`test_host`] and the plan repo at `root`, for a
+/// request on project `demo`: what the unit tests drive operations with.
+#[cfg(test)]
+pub(crate) fn test_session_at(root: &std::path::Path) -> host::Session {
+    let state = state::AppState {
+        host: test_host(),
+        loopback_only: false,
+        plan_root: root.to_path_buf(),
+        quick_filters: Vec::new(),
+        ..Default::default()
+    };
+    host::test_session(&state, host::RequestCall::new("demo", None))
+}
+
+/// Operation `op`'s output on `input`, over the plan repo at `root`: how
+/// the unit tests seed what an operation writes.
+#[cfg(test)]
+pub(crate) fn test_call(
+    root: &std::path::Path,
+    op: &str,
+    input: serde_json::Value,
+) -> serde_json::Value {
+    test_session_at(root)
+        .call(op, input)
+        .unwrap_or_else(|err| panic!("{op}: {}", err.message))
+        .output
+}

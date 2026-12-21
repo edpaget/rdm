@@ -1,21 +1,23 @@
-//! Shapes phase 4's code-location annotations ([`CodeAnnotation`]) into what
-//! the annotations page renders, and owns the one presentation of a review
-//! comment's degradation ([`degradation`]) that the page and every detail
-//! page's Reviews section share.
+//! Shapes the code-location annotations `link.annotations` answers into
+//! what the annotations page renders, and owns the one presentation of a
+//! review comment's degradation ([`degradation`]) that the page and every
+//! detail page's Reviews section share.
 //!
 //! Pure shaping: nothing here reads the source repository. The annotations
-//! themselves come from `rdm_ext_links::ops::code_annotations` (via
-//! [`crate::source_repo::code_annotations_for_project`]); this module only
-//! loads the annotating documents from the store to label them, and renders
-//! each annotation's pinned location through the same `rdm:` link pipeline
-//! a document body uses ([`crate::link_render::resolve_body_links`]).
+//! come from the links extension; this module only reads the annotating
+//! documents (`doc.get`, `review.show`) to label them, and renders each
+//! annotation's pinned location exactly as a body link to it renders.
+
+use std::collections::HashMap;
 
 use rdm_core::kind_links::TargetReason;
-use rdm_ext_links::Result;
-use rdm_ext_links::ops::{BacklinkRef, CodeAnnotation, ReferringDoc};
+use rdm_core::model::AnchorState;
+use rdm_host::ExtensionError;
 use rdm_kernel::link::Link;
-use rdm_kernel::store::Store;
+use serde_json::{Value, json};
 
+use crate::host::Session;
+use crate::link_render::BodyLink;
 use crate::templates::ReferencedByEntry;
 
 /// How a comment's degraded (or deliberately absent) anchor is shown: a
@@ -89,75 +91,109 @@ pub fn degradation(
     Some(view)
 }
 
+/// [`degradation`] of a comment target's JSON `reason` (a stored anchor
+/// state, `not-recorded` or `ineligible`) and `reason_note`.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_server::annotation_views::degradation_of;
+///
+/// let lost = degradation_of(Some("outside-hunk"), None, Some("src/lib.rs")).unwrap();
+/// assert_eq!(lost.label, "Anchor lost: outside-hunk — meant src/lib.rs");
+/// let ineligible = degradation_of(Some("ineligible"), Some("a directory"), None).unwrap();
+/// assert_eq!(ineligible.label, "Anchor ineligible: a directory");
+/// assert!(degradation_of(None, None, None).is_none());
+/// ```
+#[must_use]
+pub fn degradation_of(
+    reason: Option<&str>,
+    reason_note: Option<&str>,
+    intended_path: Option<&str>,
+) -> Option<DegradationView> {
+    let reason = match reason? {
+        "not-recorded" => TargetReason::NotRecorded,
+        "ineligible" => TargetReason::Ineligible(reason_note.unwrap_or_default().to_string()),
+        state => TargetReason::Stored(
+            serde_json::from_value::<AnchorState>(Value::String(state.to_string()))
+                .unwrap_or_else(|_| AnchorState::Unknown(state.to_string())),
+        ),
+    };
+    degradation(Some(&reason), intended_path)
+}
+
 /// One annotation prepared for the annotations page.
 #[derive(Debug, Clone)]
 pub struct AnnotationView {
-    /// The annotated location, rendered through the body-link pipeline: a
+    /// The annotated location, rendered as a body link to it renders: a
     /// live `rdm-link-code` permalink to the forge, or the non-navigable
     /// span, wrapped in an element whose `title` is the full `rdm:` link.
     pub permalink_html: String,
-    /// The annotating document, or `None` when it no longer loads.
+    /// The annotating document, or `None` when it no longer reads.
     pub annotator: Option<ReferencedByEntry>,
     /// Where in that document: "linked in body", "[head]", "comment 2", …
     pub provenance: String,
     /// `range`, `file` or `commit`.
-    pub level: &'static str,
+    pub level: String,
     /// The comment's degradation badge, when its target is not an intact
     /// anchor.
     pub degradation: Option<DegradationView>,
-    /// `true` when core chose the comment's rung fail-open.
+    /// `true` when the links extension chose the comment's rung fail-open.
     pub unverified: bool,
 }
 
-/// Shapes `annotations` into one [`AnnotationView`] each, in core's order.
+/// Shapes `annotations` (`link.annotations`' entries) into one
+/// [`AnnotationView`] each, in their order.
 ///
 /// # Errors
 ///
-/// Propagates [`crate::link_render::resolve_body_links`] failures (a
-/// project that fails to load).
+/// A failing read of an annotating document.
 pub fn annotation_page(
-    kinds: &'static rdm_kernel::kind::KindRegistry,
-    store: &impl Store,
+    session: &mut Session,
     project: &str,
-    annotations: &[CodeAnnotation],
-) -> Result<Vec<AnnotationView>> {
-    annotations
-        .iter()
-        .map(|annotation| {
-            Ok(AnnotationView {
-                permalink_html: permalink_html(kinds, store, project, &annotation.link)?,
-                annotator: crate::link_render::doc_ref_view(store, project, &annotation.document),
-                provenance: provenance(&annotation.document, &annotation.reference),
-                level: annotation.level.as_str(),
-                degradation: degradation(
-                    annotation.reason.as_ref(),
-                    intended_path(store, project, &annotation.document).as_deref(),
-                ),
-                unverified: annotation.unverified,
-            })
-        })
-        .collect()
+    annotations: &[Value],
+) -> Result<Vec<AnnotationView>, ExtensionError> {
+    let kinds = session.kinds();
+    let mut reviews: HashMap<String, Option<Value>> = HashMap::new();
+    let mut out = Vec::with_capacity(annotations.len());
+    for annotation in annotations {
+        let permalink = annotation["link"]
+            .as_str()
+            .and_then(|uri| rdm_kernel::link::parse_in(kinds, uri).ok())
+            .map(|link| permalink_html(project, &link, annotation["web_url"].as_str()))
+            .unwrap_or_default();
+        let annotator = match annotation["document"].as_str() {
+            Some(label) => crate::link_render::doc_ref_view(session, project, label)?,
+            None => None,
+        };
+        let intended_path = intended_path(session, project, annotation, &mut reviews)?;
+        out.push(AnnotationView {
+            permalink_html: permalink,
+            annotator,
+            provenance: provenance(annotation),
+            level: annotation["level"].as_str().unwrap_or_default().to_string(),
+            degradation: degradation_of(
+                annotation["reason"].as_str(),
+                annotation["reason_note"].as_str(),
+                intended_path.as_deref(),
+            ),
+            unverified: annotation["unverified"] == Value::Bool(true),
+        });
+    }
+    Ok(out)
 }
 
-/// Renders `link` exactly as a body link to it renders — permalink or span,
+/// Renders code or commit link `link`, whose resolved permalink is
+/// `web_url`, exactly as a body link to it renders — permalink or span,
 /// plus its annotations anchor — inside a wrapper titled with the link.
-///
-/// # Errors
-///
-/// Propagates [`crate::link_render::resolve_body_links`] failures.
-pub fn permalink_html(
-    kinds: &'static rdm_kernel::kind::KindRegistry,
-    store: &impl Store,
-    project: &str,
-    link: &Link,
-) -> Result<String> {
+#[must_use]
+pub fn permalink_html(project: &str, link: &Link, web_url: Option<&str>) -> String {
     let inline = inline_link_html(
-        kinds,
-        store,
         project,
         &escape_markdown(&short_display(link)),
         link,
-    )?;
+        web_url,
+    );
     let mut title = String::new();
     for c in link.to_string().chars() {
         match c {
@@ -168,34 +204,40 @@ pub fn permalink_html(
             c => title.push(c),
         }
     }
-    Ok(format!(
-        "<span class=\"annotation-permalink\" title=\"{title}\">{inline}</span>"
-    ))
+    format!("<span class=\"annotation-permalink\" title=\"{title}\">{inline}</span>")
 }
 
-/// Renders a one-link markdown snippet `[{text_markdown}](<{link}>)` through
-/// the body-link pipeline and returns its inline HTML (no paragraph
-/// wrapper): exactly what a body link to `link` renders as.
-///
-/// # Errors
-///
-/// Propagates [`crate::link_render::resolve_body_links`] failures.
+/// Renders a one-link markdown snippet `[{text_markdown}](<{link}>)` and
+/// returns its inline HTML (no paragraph wrapper): exactly what a body link
+/// to code or commit link `link`, resolved to permalink `web_url`, renders
+/// as.
+#[must_use]
 pub fn inline_link_html(
-    kinds: &'static rdm_kernel::kind::KindRegistry,
-    store: &impl Store,
     project: &str,
     text_markdown: &str,
     link: &Link,
-) -> Result<String> {
+    web_url: Option<&str>,
+) -> String {
     let markdown = format!("[{text_markdown}](<{link}>)");
-    let links = crate::link_render::resolve_body_links(kinds, store, project, None, &markdown)?;
-    let html = crate::markdown::render_markdown_with_links(&markdown, &links);
-    Ok(html
-        .trim_end()
+    let links = [BodyLink {
+        range: 0..markdown.len(),
+        uri: link.to_string(),
+        resolved: Value::Null,
+        action: crate::link_render::code_action(project, link, web_url),
+    }];
+    strip_paragraph(&crate::markdown::render_markdown_with_links(
+        &markdown, &links,
+    ))
+}
+
+/// `html` without the paragraph wrapping a one-line render.
+#[must_use]
+pub fn strip_paragraph(html: &str) -> String {
+    html.trim_end()
         .strip_prefix("<p>")
         .and_then(|h| h.strip_suffix("</p>"))
-        .unwrap_or(&html)
-        .to_string())
+        .unwrap_or(html)
+        .to_string()
 }
 
 /// The short display text of an annotated location:
@@ -236,31 +278,58 @@ fn escape_markdown(text: &str) -> String {
     out
 }
 
-/// Where in its document an annotation was found.
-fn provenance(document: &ReferringDoc, reference: &BacklinkRef) -> String {
-    match reference {
-        BacklinkRef::Body { .. } => "linked in body".to_string(),
-        BacklinkRef::Field { field, .. } => format!("[{field}]"),
-        BacklinkRef::Anchor => match (document.doc().kind(), document.part()) {
-            ("review", Some(n)) => format!("comment {n}"),
-            _ => "anchor".to_string(),
+/// Where in its document an annotation (`link.annotations`' entry) was
+/// found.
+fn provenance(annotation: &Value) -> String {
+    match annotation["found_in"].as_str() {
+        Some("body") => "linked in body".to_string(),
+        Some("field") => format!("[{}]", annotation["field"].as_str().unwrap_or_default()),
+        _ => match review_comment(annotation) {
+            Some((_, n)) => format!("comment {n}"),
+            None => "anchor".to_string(),
         },
     }
 }
 
-/// The stored `intended_path` of the review comment `document` names, when
-/// it is one and it has one.
-fn intended_path(store: &impl Store, project: &str, document: &ReferringDoc) -> Option<String> {
-    let (true, Some(n)) = (document.doc().kind() == "review", document.part()) else {
-        return None;
+/// The review and comment number of the review comment `annotation`
+/// (`link.annotations`' entry) was found in, when it was found in one.
+fn review_comment(annotation: &Value) -> Option<(String, u32)> {
+    let (doc, part) = crate::link_render::referring(annotation["document"].as_str()?)?;
+    (doc.kind() == "review").then(|| Some((doc.id().to_string(), part?)))?
+}
+
+/// The stored `intended_path` of the review comment `annotation` names,
+/// when it is one and it has one, read through `review.show` (each review
+/// once, in `reviews`).
+fn intended_path(
+    session: &mut Session,
+    project: &str,
+    annotation: &Value,
+    reviews: &mut HashMap<String, Option<Value>>,
+) -> Result<Option<String>, ExtensionError> {
+    let Some((id, n)) = review_comment(annotation) else {
+        return Ok(None);
     };
-    let review = rdm_ext_reviews::io::load_review(store, project, document.doc().id()).ok()?;
-    review
-        .frontmatter
-        .comments
-        .into_iter()
-        .find(|c| c.id == n)?
-        .intended_path
+    let id = id.as_str();
+    if !reviews.contains_key(id) {
+        let review = match session.call(
+            "review.show",
+            json!({ "project": project, "review_id": id, "no_body": true }),
+        ) {
+            Ok(outcome) => Some(outcome.output),
+            Err(err) if err.class == rdm_host::ErrorClass::NotFound => None,
+            Err(err) => return Err(err),
+        };
+        reviews.insert(id.to_string(), review);
+    }
+    Ok(reviews[id].as_ref().and_then(|review| {
+        review["comments"]
+            .as_array()?
+            .iter()
+            .find(|comment| comment["id"].as_u64() == Some(u64::from(n)))?["intended_path"]
+            .as_str()
+            .map(str::to_string)
+    }))
 }
 
 #[cfg(test)]
@@ -273,7 +342,6 @@ mod tests {
         Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
     };
     use rdm_extkit::test_support::seed::{SeedTask, seed_task};
-    use rdm_kernel::source::MemorySourceRepo;
     use rdm_store_fs::FsStore;
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -461,51 +529,58 @@ mod tests {
         .unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
 
-        let source = MemorySourceRepo::new()
-            .with_head(HEAD)
-            .with_rev(HEAD, HEAD)
-            .with_file(HEAD, "src/lib.rs", "fn one() {}\nfn two() {}\n");
-        let target = rdm_ext_links::ops::parse_backlink_target(
-            crate::test_kinds(),
-            "rdm:src/src/lib.rs",
-            |_| unreachable!("a source path is not a document"),
-        )
-        .unwrap();
-        let annotations = crate::source_repo::code_annotations(
-            crate::test_kinds(),
-            &store,
-            &source,
-            "demo",
-            &target,
-        )
-        .unwrap();
-        assert_eq!(annotations.len(), 3, "{annotations:?}");
-
-        let views = annotation_page(crate::test_kinds(), &store, "demo", &annotations).unwrap();
+        // What `link.annotations` answers for `rdm:src/src/lib.rs` over a
+        // source whose HEAD is `HEAD`: the task's body link, comment 1's
+        // file-quote anchor, and comment 2's file-level fallback.
         let blob = format!("https://github.com/acme/demo/blob/{HEAD}/src/lib.rs");
+        let annotations = vec![
+            serde_json::json!({
+                "kind": "task", "task": "linker", "document": "task/linker",
+                "found_in": "body", "link": format!("rdm:src/src/lib.rs@{HEAD}#L2"),
+                "level": "range", "web_url": format!("{blob}#L2"),
+            }),
+            serde_json::json!({
+                "kind": "review", "id": "r1", "comment": 1, "document": "review/r1#comment-1",
+                "found_in": "anchor", "link": format!("rdm:src/src/lib.rs@{HEAD}#L2"),
+                "level": "range", "web_url": format!("{blob}#L2"),
+            }),
+            serde_json::json!({
+                "kind": "review", "id": "r1", "comment": 2, "document": "review/r1#comment-2",
+                "found_in": "anchor", "link": format!("rdm:src/src/lib.rs@{HEAD}"),
+                "level": "file", "reason": "outside-hunk", "web_url": blob,
+            }),
+        ];
+
+        let views = annotation_page(
+            &mut crate::test_session_at(dir.path()),
+            "demo",
+            &annotations,
+        )
+        .unwrap();
         for (annotation, view) in annotations.iter().zip(&views) {
-            let expected_href = match &annotation.link {
-                Link::Code {
-                    lines: Some((a, None)),
-                    ..
-                } => format!("{blob}#L{a}"),
-                Link::Code {
-                    lines: Some((a, Some(b))),
-                    ..
-                } => format!("{blob}#L{a}-L{b}"),
-                _ => blob.clone(),
-            };
+            let link = annotation["link"].as_str().unwrap();
+            let expected_href =
+                match &rdm_kernel::link::parse_in(crate::test_kinds(), link).unwrap() {
+                    Link::Code {
+                        lines: Some((a, None)),
+                        ..
+                    } => format!("{blob}#L{a}"),
+                    Link::Code {
+                        lines: Some((a, Some(b))),
+                        ..
+                    } => format!("{blob}#L{a}-L{b}"),
+                    _ => blob.clone(),
+                };
             assert!(
                 view.permalink_html.contains(&format!(
                     r#"class="rdm-link-code" target="_blank" rel="noopener" href="{expected_href}""#
                 )),
                 "{}: {}",
-                annotation.link,
+                link,
                 view.permalink_html
             );
             assert!(
-                view.permalink_html
-                    .contains(&format!(r#"title="{}""#, annotation.link)),
+                view.permalink_html.contains(&format!(r#"title="{link}""#)),
                 "{}",
                 view.permalink_html
             );

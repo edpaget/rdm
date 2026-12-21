@@ -264,7 +264,8 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
 /// at the source (or left unset with `with_source: false`).
 #[cfg_attr(not(feature = "git"), allow(dead_code))]
 struct Fixture {
-    src: TempDir,
+    /// Held so the source repository outlives the test.
+    _src: TempDir,
     plan: TempDir,
     head: String,
 }
@@ -275,7 +276,11 @@ fn fixture(with_source: bool) -> Fixture {
     if with_source {
         set_project_source(plan.path(), Some(&src.path().to_string_lossy()));
     }
-    Fixture { src, plan, head }
+    Fixture {
+        _src: src,
+        plan,
+        head,
+    }
 }
 
 async fn spawn(dir: &Path) -> (SocketAddr, Client) {
@@ -366,40 +371,27 @@ fn decoded_target(href: &str) -> String {
         .into_owned()
 }
 
-/// Core's own answer for `reference`, as `rdm backlinks --format json`
-/// prints it.
+/// The links extension's own answer for `reference`: `link.annotations`'
+/// entries, through `/ops`.
 #[cfg(feature = "git")]
-fn core_annotations_json(f: &Fixture, reference: &str) -> Vec<Value> {
-    let store = FsStore::new(f.plan.path());
-    let source = rdm_git::GitSourceRepo::new(f.src.path());
-    let target =
-        rdm_ext_links::ops::parse_backlink_target(support::host().kinds(), reference, |item| {
-            Ok(rdm_core::model::parse_review_target_ref(
-                support::host().kinds(),
-                &store,
-                PROJECT,
-                item,
-            )?
-            .document()?
-            .doc_ref())
-        })
+async fn core_annotations_json(addr: SocketAddr, client: &Client, reference: &str) -> Vec<Value> {
+    let resp = client
+        .post(format!("http://{addr}/ops/link.annotations"))
+        .json(&serde_json::json!({ "project": PROJECT, "reference": reference }))
+        .send()
+        .await
         .unwrap();
-    rdm_server::source_repo::code_annotations(
-        support::host().kinds(),
-        &store,
-        &source,
-        PROJECT,
-        &target,
-    )
-    .unwrap()
-    .iter()
-    .map(|a| serde_json::to_value(rdm_ext_links::json::code_annotation_to_json(a)).unwrap())
-    .collect()
+    assert_eq!(resp.status(), 200);
+    let body: Value = resp.json().await.unwrap();
+    body["output"]["annotations"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// AC2: the annotation list is served from phase 4's contract. The whole
-/// `_embedded.annotations` array equals `code_annotations` mapped through
-/// `code_annotation_to_json` — and is rich enough (anchor and body entries,
+/// `_embedded.annotations` array equals what `link.annotations` answers —
+/// and is rich enough (anchor and body entries,
 /// range and file levels, commit-level field entries) that equality is not
 /// vacuous: `level`, `reason` and the resolved `rev` are computed only
 /// through the source port, so a store-scanning handler would diverge.
@@ -411,7 +403,7 @@ async fn annotations_hal_equals_core_json_for_path_and_commit() {
 
     let path_ref = "rdm:src/src/lib.rs";
     let served = get_hal(addr, &client, &annotations_path(path_ref)).await;
-    let expected = core_annotations_json(&f, path_ref);
+    let expected = core_annotations_json(addr, &client, path_ref).await;
     assert_eq!(
         served["_embedded"]["annotations"],
         Value::Array(expected.clone())
@@ -433,7 +425,7 @@ async fn annotations_hal_equals_core_json_for_path_and_commit() {
 
     let commit_ref = format!("rdm:src@{}", f.head);
     let served = get_hal(addr, &client, &annotations_path(&commit_ref)).await;
-    let expected = core_annotations_json(&f, &commit_ref);
+    let expected = core_annotations_json(addr, &client, &commit_ref).await;
     assert_eq!(
         served["_embedded"]["annotations"],
         Value::Array(expected.clone())
@@ -510,7 +502,9 @@ async fn local_source_repo_yields_no_rdm_code_links() {
     ] {
         let hal = get_hal(addr, &client, &annotations_path(&reference)).await;
         assert!(
-            !core_annotations_json(&f, &reference).is_empty(),
+            !core_annotations_json(addr, &client, &reference)
+                .await
+                .is_empty(),
             "the fixture annotates {reference}"
         );
         assert!(
@@ -575,7 +569,7 @@ async fn every_listed_annotation_carries_its_pinned_link() {
     let (addr, client) = spawn(f.plan.path()).await;
     let path_ref = "rdm:src/src/lib.rs";
     let html = get_html(addr, &client, &annotations_path(path_ref)).await;
-    let expected = core_annotations_json(&f, path_ref);
+    let expected = core_annotations_json(addr, &client, path_ref).await;
 
     let items: Vec<&str> = html.split(r#"<li class="annotation">"#).skip(1).collect();
     assert_eq!(items.len(), expected.len(), "{html}");
@@ -770,7 +764,7 @@ async fn annotations_errors_map_to_problem_details() {
     let (addr, client) = spawn(f.plan.path()).await;
     let cases = [
         (annotations_path("rdm:src/src/nope.rs"), 404),
-        (annotations_path("rdm:src/src"), 422),
+        (annotations_path("rdm:src/src"), 400),
         (
             annotations_path("rdm:src@0123456789abcdef0123456789abcdef01234567"),
             404,
@@ -892,15 +886,15 @@ async fn annotations_for_binary_and_submodule_paths_as_before() {
 
     let path = annotations_path("rdm:src/vendor/lib");
     let (status, content_type, body) = get(addr, &client, &path, "application/hal+json").await;
-    assert_eq!(status, 422, "{body}");
+    assert_eq!(status, 400, "{body}");
     assert_eq!(content_type, "application/problem+json");
     let problem: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(
         problem,
         serde_json::json!({
             "detail": format!("'vendor/lib' is a submodule at {head} — name a file"),
-            "status": 422,
-            "title": "Unprocessable Content",
+            "status": 400,
+            "title": "Bad Request",
             "type": "about:blank"
         })
     );

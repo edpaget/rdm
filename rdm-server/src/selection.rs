@@ -24,7 +24,7 @@
 //!    [`rdm_ext_reviews::anchor::resolve`] must re-locate that anchor at
 //!    *exactly* the claimed byte range.
 //! 3. **Rendered cross-check** — the visible text of the source range
-//!    (reconstructed from [`crate::markdown::source_runs`]) must equal the
+//!    (reconstructed from `rdm_ext_reviews::selection::source_runs`) must equal the
 //!    text the client says the user selected, compared
 //!    whitespace-insensitively. This is the guard that proves the offsets
 //!    actually correspond to what the user highlighted: a client that
@@ -34,7 +34,7 @@
 use rdm_ext_reviews::anchor::{QuoteSelector, derive_text_quote, resolve};
 use rdm_ext_reviews::model::Anchor;
 
-use crate::markdown::source_runs;
+use rdm_ext_reviews::selection::source_runs;
 
 /// Outcome of validating a client-supplied selection descriptor.
 #[derive(Debug, Clone, PartialEq)]

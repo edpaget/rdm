@@ -4,7 +4,7 @@
 //! `GET`/`POST` with urlencoded bodies, while the review REST API
 //! (`crate::handlers::reviews`) is JSON-only and needs `PATCH`/`DELETE`
 //! for half its operations. Each handler here is a thin urlencoded shim
-//! over the same `rdm_ext_reviews::ops` operations — no business rule is
+//! over the reviews extension's operations — no business rule is
 //! re-implemented at this layer.
 //!
 //! Every action follows Post/Redirect/Get: on success it `303`s back to
@@ -29,11 +29,10 @@
 //!
 //! Consistent with the JSON API's no-auth posture, there are no ownership
 //! checks anywhere in the server: any visitor can dismiss any submitted
-//! review or delete any draft. Additionally, unlike the JSON API (which
-//! rejects a blank submit `summary` with a 422), the submit form treats a
-//! blank summary textarea as "keep the current summary" — the textarea is
-//! pre-filled, so deliberate clearing is not possible from this form (use
-//! the CLI or JSON API).
+//! review or delete any draft. The submit form treats a blank summary
+//! textarea as "keep the current summary" (it sends no `body`) — the
+//! textarea is pre-filled, so deliberate clearing is not possible from this
+//! form.
 
 use askama::Template;
 use axum::extract::{Form, Path, State};
@@ -43,21 +42,17 @@ use axum::response::{IntoResponse, Response};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::Deserialize;
 
+use rdm_core::model::ReviewTarget;
+use rdm_host::{ErrorClass, ExtensionError};
+use serde_json::{Value, json};
+
 use crate::content_type::ResponseFormat;
-use crate::error::{error_response, review_error_response};
+use crate::error::extension_error_response;
 use crate::extract::see_other_response;
-use crate::review_views::target_detail_href;
-use crate::selection::{SelectionOutcome, anchor_from_selection};
+use crate::host::{RequestCall, Session, request_actor};
+use crate::review_views::{ReviewData, target_detail_href};
 use crate::state::AppState;
 use crate::templates::DraftPanelFragment;
-use rdm_core::item_ref::ItemRef;
-use rdm_core::model::ReviewTarget;
-use rdm_core::ops::BodyUpdate;
-use rdm_ext_reviews::model::{CommentDoc, CommentDocKind, ReviewState, Verdict};
-use rdm_ext_reviews::ops::{
-    AddComment, AnchorUpdate, CreateReview, DocUpdate, ReviewFilter, ReviewTransition,
-    UpdateComment,
-};
 
 /// Name of the cookie remembering the visitor's review-author identity.
 const AUTHOR_COOKIE: &str = "rdm_author";
@@ -137,37 +132,65 @@ fn wants_json(headers: &HeaderMap) -> bool {
         .is_some_and(|v| v.contains("application/json"))
 }
 
-/// `422 Unprocessable Entity` with a `{"error": …}` JSON body, for the
-/// enhanced client's inline error rendering.
-fn json_error(message: &str) -> Response {
+/// `{"error": …}` JSON with `status`, for the enhanced client's inline
+/// error rendering.
+fn json_error(status: StatusCode, message: &str) -> Response {
     (
-        StatusCode::UNPROCESSABLE_ENTITY,
+        status,
         [(CONTENT_TYPE, "application/json")],
         serde_json::json!({ "error": message }).to_string(),
     )
         .into_response()
 }
 
-/// Renders the draft panel for `target` as a standalone HTML fragment (the
-/// same `_draft_panel.html` the detail pages embed).
+/// The answer to an action that failed with `err`.
+///
+/// A refusal by a rule — a `pre-write` or `validate` subscriber's, or a
+/// gate's — is `409`: the HTML error page, or `{"error"}` for the enhanced
+/// client. Every other failure (input the operation refused, something
+/// named that does not exist, a conflict) is the PRG redirect back with
+/// the message in `?draft_error=`, or a `400` `{"error"}` for the enhanced
+/// client.
+fn failed(err: &ExtensionError, json: bool, target_href: &str, fragment: &str) -> Response {
+    match (err.class, json) {
+        (ErrorClass::Refused, true) => json_error(StatusCode::CONFLICT, &err.message),
+        (ErrorClass::Refused, false) => extension_error_response(err.clone(), ResponseFormat::Html),
+        (_, true) => json_error(StatusCode::BAD_REQUEST, &err.message),
+        (_, false) => redirect_err(target_href, fragment, &err.message),
+    }
+}
+
+/// The HTML error page for `err`: for a request that cannot name a page to
+/// return to.
+fn error_page(err: ExtensionError) -> Response {
+    extension_error_response(err, ResponseFormat::Html)
+}
+
+/// Renders the draft panel for `target` (a review target reference) as a
+/// standalone HTML fragment (the same `_draft_panel.html` the detail pages
+/// embed).
 ///
 /// # Errors
 ///
-/// Propagates review/phase listing failures from core.
+/// A failing `roadmap.show` or `review.list`.
 fn render_panel_fragment(
-    store: &impl rdm_kernel::store::Store,
+    session: &mut Session,
     project: &str,
-    target: &ReviewTarget,
+    target: &str,
     author: Option<&str>,
-) -> Result<String, String> {
-    let phases = match target {
-        ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => {
-            rdm_ext_roadmaps::io::list_phases(store, project, roadmap).map_err(|e| e.to_string())?
-        }
-        _ => Vec::new(),
+) -> Result<String, ExtensionError> {
+    let phases = match target.strip_prefix("roadmap/") {
+        Some(roadmap) => crate::review_views::phases_of(
+            &session
+                .call(
+                    "roadmap.show",
+                    json!({ "project": project, "slug": roadmap, "no_body": true }),
+                )?
+                .output,
+        ),
+        None => Vec::new(),
     };
-    let panel = crate::review_views::draft_panel(store, project, target, &phases, author)
-        .map_err(|e| e.to_string())?;
+    let panel = crate::review_views::draft_panel(session, project, target, &phases, author)?;
     Ok(DraftPanelFragment {
         project: project.to_string(),
         panel,
@@ -180,18 +203,17 @@ fn render_panel_fragment(
 /// draft panel (plus an optional `outcome` marker for the anchor route:
 /// `"anchored"` or `"fallback"`).
 fn json_panel_response(
-    store: &impl rdm_kernel::store::Store,
+    session: &mut Session,
     project: &str,
-    target: &ReviewTarget,
-    headers: &HeaderMap,
+    target: &str,
+    author: Option<&str>,
     outcome: Option<&str>,
 ) -> Response {
-    let author = read_author_cookie(headers);
-    match render_panel_fragment(store, project, target, author.as_deref()) {
+    match render_panel_fragment(session, project, target, author) {
         Ok(panel_html) => {
             let mut body = serde_json::json!({ "panel_html": panel_html });
             if let Some(o) = outcome {
-                body["outcome"] = serde_json::Value::from(o);
+                body["outcome"] = Value::from(o);
             }
             (
                 StatusCode::OK,
@@ -200,35 +222,68 @@ fn json_panel_response(
             )
                 .into_response()
         }
-        Err(e) => json_error(&e),
+        Err(e) => json_error(StatusCode::BAD_REQUEST, &e.message),
     }
 }
 
-/// Resolves the detail-page href of the document a review targets — the
-/// redirect destination for every action on an existing review.
+/// The review `review_id` (`review.show`) and the detail-page href of the
+/// document it targets — the redirect destination for every action on an
+/// existing review.
 ///
-/// When the review itself cannot be loaded (unknown id, malformed file)
-/// there is no page to return to, so this yields the HTML error page as
-/// the `Err` response.
-#[allow(clippy::result_large_err)]
-fn review_target_href(
-    store: &impl rdm_kernel::store::Store,
+/// # Errors
+///
+/// The read's failure (an unknown review among them): there is no page to
+/// return to.
+fn review_and_href(
+    session: &mut Session,
     project: &str,
     review_id: &str,
-) -> Result<String, Response> {
-    let doc = rdm_ext_reviews::ops::get_review(store, project, review_id)
-        .map_err(|e| review_error_response(e, ResponseFormat::Html))?;
-    Ok(target_detail_href(project, &doc.frontmatter.target))
+) -> Result<(ReviewData, String), ExtensionError> {
+    let review: ReviewData = session.read(
+        "review.show",
+        json!({ "project": project, "review_id": review_id }),
+    )?;
+    let href = review.review_target().map_or_else(
+        || format!("/projects/{project}"),
+        |target| target_detail_href(project, &target),
+    );
+    Ok((review, href))
 }
 
-/// Maps the flat `doc_stem` form field to a comment scope: blank or absent
-/// means whole-document, anything else names a phase stem.
-fn comment_doc_from_stem(doc_stem: &str) -> Option<CommentDoc> {
+/// The operation `doc` reference of the flat `doc_stem` form field: blank
+/// or absent means whole-document, anything else names a phase stem.
+fn doc_reference(doc_stem: &str) -> Option<String> {
     let stem = doc_stem.trim();
-    (!stem.is_empty()).then(|| CommentDoc {
-        kind: CommentDocKind::Phase,
-        stem: stem.to_string(),
-    })
+    (!stem.is_empty()).then(|| format!("phase/{stem}"))
+}
+
+/// What one form action needs to run its calls: the request, whether the
+/// enhanced client asked, and the visitor's identity.
+struct FormRequest {
+    call: RequestCall,
+    json: bool,
+    author: Option<String>,
+}
+
+impl FormRequest {
+    /// The action's request on `project`, from `headers`.
+    fn new(project: &str, headers: &HeaderMap) -> Self {
+        FormRequest {
+            call: RequestCall::new(project, request_actor(headers)),
+            json: wants_json(headers),
+            author: read_author_cookie(headers),
+        }
+    }
+}
+
+/// Runs `f` over one session for `request`, answering its response, or the
+/// error page when the session itself failed.
+async fn run_form(
+    state: &AppState,
+    request: RequestCall,
+    f: impl FnOnce(&mut Session) -> Response + Send + 'static,
+) -> Response {
+    state.session(request, f).await.unwrap_or_else(error_page)
 }
 
 /// Form body for `POST /projects/:project/reviews/form`.
@@ -246,26 +301,27 @@ pub struct StartReviewForm {
 /// visitor's draft review on a document.
 ///
 /// If an open draft by the same author already exists on the target it is
-/// resumed instead of duplicated. Sets the `rdm_author` cookie on success.
+/// resumed instead of duplicated (`review.list`), else one is started
+/// (`review.start`). Sets the `rdm_author` cookie on success.
 pub async fn start_review_form(
     State(state): State<AppState>,
     Path(project): Path<String>,
+    headers: HeaderMap,
     Form(req): Form<StartReviewForm>,
 ) -> Response {
-    let mut store = state.store();
     // A bad target reference means a tampered or stale hidden field — there
     // is no trustworthy page to bounce back to, so error page it is.
-    let target = match rdm_core::model::parse_review_target_ref(
-        state.kinds(),
-        &store,
-        &project,
-        &req.target,
-    ) {
+    let target = match req.target.parse::<ReviewTarget>() {
         Ok(t) => t,
-        Err(e) => return error_response(e, ResponseFormat::Html),
+        Err(e) => {
+            return error_page(ExtensionError::new(
+                "server.invalid-target",
+                e.to_string(),
+                ErrorClass::InvalidInput,
+            ));
+        }
     };
     let target_href = target_detail_href(&project, &target);
-
     let author = req.author.trim().to_string();
     if author.is_empty() {
         return redirect_err(
@@ -274,52 +330,40 @@ pub async fn start_review_form(
             "your name is required to start a review — enter it and try again",
         );
     }
-
-    // Resume semantics: one open draft per (document, author).
-    let existing = match rdm_ext_reviews::io::list_reviews(&store, &project) {
-        Ok(all) => rdm_ext_reviews::ops::filter_reviews(
-            all,
-            &ReviewFilter {
-                target: Some(target.clone()),
-                state: Some(ReviewState::Draft),
-                verdict: None,
-                author: Some(author.clone()),
-                ..Default::default()
-            },
-        )
-        .into_iter()
-        .next(),
-        Err(e) => return redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string()),
-    };
-    if existing.is_none() {
-        let mut host = state.host();
-        let created = rdm_core::ops::mutate_with(&mut store, |s| {
-            rdm_ext_reviews::ops::create_review(
-                &mut crate::host::hosted(s, &mut host),
-                CreateReview {
-                    project: &project,
-                    author: &author,
-                    target: target.clone(),
-                    body: None,
-                    implements: None,
-                    change_branch: None,
-                    follows: None,
-                },
-            )
-        });
-        // One shared post-mutate helper for all 22 handler mutation
-        // sites — the policy lives in `AppState`, and no handler ever
-        // touches a commit primitive itself.
-        state.post_mutate();
-        if let Err(e) = created {
-            return redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string());
+    let request = FormRequest::new(&project, &headers);
+    let on = req.target.trim().to_string();
+    let cookie_author = author.clone();
+    let mut response = run_form(&state, request.call, move |session| {
+        let started =
+            crate::review_views::own_draft(session, &project, &on, &author).and_then(|existing| {
+                match existing {
+                    // Resume semantics: one open draft per (document, author).
+                    Some(_) => Ok(()),
+                    None => session
+                        .call(
+                            "review.start",
+                            json!({ "project": project, "on": on, "author": author }),
+                        )
+                        .map(|_| ()),
+                }
+            });
+        match started {
+            Ok(()) => redirect_ok(&target_href, DRAFT_FRAGMENT),
+            Err(e) => failed(&e, false, &target_href, DRAFT_FRAGMENT),
         }
+    })
+    .await;
+    if response.status() == StatusCode::SEE_OTHER
+        && !response
+            .headers()
+            .get(axum::http::header::LOCATION)
+            .and_then(|l| l.to_str().ok())
+            .is_some_and(|l| l.contains("draft_error="))
+    {
+        response
+            .headers_mut()
+            .insert(SET_COOKIE, author_cookie_header(&cookie_author));
     }
-
-    let mut response = redirect_ok(&target_href, DRAFT_FRAGMENT);
-    response
-        .headers_mut()
-        .insert(SET_COOKIE, author_cookie_header(&author));
     response
 }
 
@@ -336,58 +380,43 @@ pub struct AddCommentForm {
 }
 
 /// `POST /projects/:project/reviews/:review_id/form/comments` — add a
-/// whole-document (or `doc`-scoped) comment to the draft.
+/// whole-document (or `doc`-scoped) comment to the draft
+/// (`review.add-comment`).
 ///
 /// Content-negotiated: browser form posts get the PRG `303`; the enhanced
 /// client (`Accept: application/json`) gets `{"panel_html": …}` back so it
-/// can refresh the panel without a page reload. The validation and the
-/// mutation are identical either way.
+/// can refresh the panel without a page reload. The mutation is identical
+/// either way.
 pub async fn add_comment_form(
     State(state): State<AppState>,
     Path((project, review_id)): Path<(String, String)>,
     headers: HeaderMap,
     Form(req): Form<AddCommentForm>,
 ) -> Response {
-    let mut store = state.store();
-    let review = match rdm_ext_reviews::ops::get_review(&store, &project, &review_id) {
-        Ok(doc) => doc,
-        Err(e) => return review_error_response(e, ResponseFormat::Html),
-    };
-    let target = review.frontmatter.target.clone();
-    let target_href = target_detail_href(&project, &target);
-    let json = wants_json(&headers);
-    if req.body.trim().is_empty() {
-        let message = "comment body must not be empty";
-        return if json {
-            json_error(message)
-        } else {
-            redirect_err(&target_href, DRAFT_FRAGMENT, message)
+    let request = FormRequest::new(&project, &headers);
+    let (json, author) = (request.json, request.author);
+    run_form(&state, request.call, move |session| {
+        let (review, target_href) = match review_and_href(session, &project, &review_id) {
+            Ok(read) => read,
+            Err(e) => return error_page(e),
         };
-    }
-    let mut host = state.host();
-    let result = rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_reviews::ops::add_comment(
-            &mut crate::host::hosted(s, &mut host),
-            AddComment {
-                project: &project,
-                review_id: &review_id,
-                body: &req.body,
-                doc: comment_doc_from_stem(&req.doc_stem),
-                anchor: None,
-                ..Default::default()
-            },
-        )
-    });
-    // One shared post-mutate helper for all 22 handler mutation
-    // sites — the policy lives in `AppState`, and no handler ever
-    // touches a commit primitive itself.
-    state.post_mutate();
-    match result {
-        Ok(_) if json => json_panel_response(&store, &project, &target, &headers, None),
-        Ok(_) => redirect_ok(&target_href, DRAFT_FRAGMENT),
-        Err(e) if json => json_error(&e.to_string()),
-        Err(e) => redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string()),
-    }
+        let mut input = json!({ "project": project, "review_id": review_id, "body": req.body });
+        if let Some(doc) = doc_reference(&req.doc_stem) {
+            input["doc"] = Value::from(doc);
+        }
+        match session.call("review.add-comment", input) {
+            Ok(_) if json => json_panel_response(
+                session,
+                &project,
+                &review.target.reference,
+                author.as_deref(),
+                None,
+            ),
+            Ok(_) => redirect_ok(&target_href, DRAFT_FRAGMENT),
+            Err(e) => failed(&e, json, &target_href, DRAFT_FRAGMENT),
+        }
+    })
+    .await
 }
 
 /// Form body for
@@ -397,8 +426,8 @@ pub async fn add_comment_form(
 /// offsets into the markdown **source** of the document named by
 /// `doc_stem` (blank = the review target's own body), and `rendered_text`
 /// is the visible text the user selected. The offsets are treated as a
-/// hint only — see [`crate::selection`] for the validation that decides
-/// whether an anchor is stored.
+/// hint only — `review.anchor-selection` decides whether an anchor is
+/// stored.
 #[derive(Deserialize)]
 pub struct AnchorCommentForm {
     /// Comment text (Markdown). Must not be blank.
@@ -445,102 +474,84 @@ fn fallback_comment_body(rendered_text: &str, comment: &str) -> String {
 /// to a general comment (selected text quoted, visible no-anchor note)
 /// whenever the selection cannot be verified. A wrong anchor is never
 /// stored.
+///
+/// `review.anchor-selection` validates the selection against the
+/// **current** body of the comment's own document — the body the client's
+/// offsets were computed against — and `review.add-comment` stores the
+/// result.
 pub async fn anchor_comment_form(
     State(state): State<AppState>,
     Path((project, review_id)): Path<(String, String)>,
     headers: HeaderMap,
     Form(req): Form<AnchorCommentForm>,
 ) -> Response {
-    let mut store = state.store();
-    let review = match rdm_ext_reviews::ops::get_review(&store, &project, &review_id) {
-        Ok(doc) => doc,
-        Err(e) => return review_error_response(e, ResponseFormat::Html),
-    };
-    let target = review.frontmatter.target.clone();
-    let target_href = target_detail_href(&project, &target);
-    let json = wants_json(&headers);
-    if req.body.trim().is_empty() {
-        let message = "comment body must not be empty";
-        return if json {
-            json_error(message)
-        } else {
-            redirect_err(&target_href, DRAFT_FRAGMENT, message)
+    let request = FormRequest::new(&project, &headers);
+    let (json, author) = (request.json, request.author);
+    run_form(&state, request.call, move |session| {
+        let (review, target_href) = match review_and_href(session, &project, &review_id) {
+            Ok(read) => read,
+            Err(e) => return error_page(e),
         };
-    }
-    let doc = comment_doc_from_stem(&req.doc_stem);
-    // The offsets index the body of the comment's own document (per-doc
-    // offsets): a phase body for a `doc`-scoped comment on a roadmap
-    // review, the target's body otherwise. An unloadable doc means a
-    // tampered or stale `doc_stem` — an error, never a silent fallback.
-    //
-    // Deliberately the CURRENT body, not `anchor::body_for_comment`'s
-    // created_commit-pinned load (the CLI semantics for quotes typed
-    // blind): the client's offsets were computed against the annotated
-    // *rendered current body* it just fetched, so validating against
-    // anything else — once a history-capable store backs the server —
-    // would make every selection on a since-edited document fail its
-    // round-trip and degrade needlessly. Drift versus the review's start
-    // point is anchor resolution's display-time concern, not a
-    // capture-time one. The derivation context is therefore "current"
-    // (`derive_text_quote` runs with `commit: None` inside
-    // `anchor_from_selection`).
-    let anchor_body = match rdm_ext_reviews::anchor::current_body_for_comment(
-        state.kinds(),
-        &store,
-        &project,
-        &review.frontmatter,
-        doc.as_ref(),
-    ) {
-        Ok(body) => body,
-        Err(e) => {
+        if req.body.trim().is_empty() {
+            let message = "comment body must not be empty";
             return if json {
-                json_error(&e.to_string())
+                json_error(StatusCode::BAD_REQUEST, message)
             } else {
-                redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string())
+                redirect_err(&target_href, DRAFT_FRAGMENT, message)
             };
         }
-    };
-    let outcome = match (
-        req.sel_start.trim().parse::<usize>(),
-        req.sel_end.trim().parse::<usize>(),
-    ) {
-        (Ok(start), Ok(end)) => anchor_from_selection(&anchor_body, start, end, &req.rendered_text),
-        _ => SelectionOutcome::NoAnchor,
-    };
-    let (anchor, comment_body, outcome_label) = match outcome {
-        SelectionOutcome::Anchored(anchor) => (Some(anchor), req.body.clone(), "anchored"),
-        SelectionOutcome::NoAnchor => (
-            None,
-            fallback_comment_body(&req.rendered_text, &req.body),
-            "fallback",
-        ),
-    };
-    let mut host = state.host();
-    let result = rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_reviews::ops::add_comment(
-            &mut crate::host::hosted(s, &mut host),
-            AddComment {
-                project: &project,
-                review_id: &review_id,
-                body: &comment_body,
-                doc,
-                anchor,
-                ..Default::default()
-            },
-        )
-    });
-    // One shared post-mutate helper for all 22 handler mutation
-    // sites — the policy lives in `AppState`, and no handler ever
-    // touches a commit primitive itself.
-    state.post_mutate();
-    match result {
-        Ok(_) if json => {
-            json_panel_response(&store, &project, &target, &headers, Some(outcome_label))
+        let doc = doc_reference(&req.doc_stem);
+        let anchor = match (
+            req.sel_start.trim().parse::<u64>(),
+            req.sel_end.trim().parse::<u64>(),
+        ) {
+            (Ok(start), Ok(end)) => {
+                let mut input = json!({
+                    "project": project,
+                    "review_id": review_id,
+                    "start": start,
+                    "end": end,
+                    "text": req.rendered_text,
+                });
+                if let Some(doc) = &doc {
+                    input["doc"] = Value::from(doc.clone());
+                }
+                match session.call("review.anchor-selection", input) {
+                    Ok(outcome) => outcome.output["anchor"].clone(),
+                    Err(e) => return failed(&e, json, &target_href, DRAFT_FRAGMENT),
+                }
+            }
+            _ => Value::Null,
+        };
+        let (anchor, body, outcome_label) = if anchor.is_null() {
+            (
+                None,
+                fallback_comment_body(&req.rendered_text, &req.body),
+                "fallback",
+            )
+        } else {
+            (Some(anchor), req.body.clone(), "anchored")
+        };
+        let mut input = json!({ "project": project, "review_id": review_id, "body": body });
+        if let Some(doc) = doc {
+            input["doc"] = Value::from(doc);
         }
-        Ok(_) => redirect_ok(&target_href, DRAFT_FRAGMENT),
-        Err(e) if json => json_error(&e.to_string()),
-        Err(e) => redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string()),
-    }
+        if let Some(anchor) = anchor {
+            input["anchor"] = anchor;
+        }
+        match session.call("review.add-comment", input) {
+            Ok(_) if json => json_panel_response(
+                session,
+                &project,
+                &review.target.reference,
+                author.as_deref(),
+                Some(outcome_label),
+            ),
+            Ok(_) => redirect_ok(&target_href, DRAFT_FRAGMENT),
+            Err(e) => failed(&e, json, &target_href, DRAFT_FRAGMENT),
+        }
+    })
+    .await
 }
 
 /// Form body for
@@ -550,11 +561,11 @@ pub async fn anchor_comment_form(
 /// the complete new text and `doc_stem` the complete new scope (blank =
 /// whole document). Anchors are untouched by this form.
 ///
-/// A posted scope equal to the comment's current one maps to
-/// [`DocUpdate::Keep`] rather than a re-`Set`: core revalidates `Set`
-/// against the live phase list, so an untouched (possibly stale,
-/// deleted-phase) scope must not be re-asserted just because the select
-/// posted its value back.
+/// A posted scope equal to the comment's current one is not sent at all
+/// (keep) rather than re-set: the operation revalidates a set scope against
+/// the live phase list, so an untouched (possibly stale, deleted-phase)
+/// scope must not be re-asserted just because the select posted its value
+/// back.
 #[derive(Deserialize)]
 pub struct EditCommentForm {
     /// Replacement comment text (Markdown). Must not be blank.
@@ -565,245 +576,187 @@ pub struct EditCommentForm {
     doc_stem: String,
 }
 
+/// The 404 for a comment id in a form URL that is not a number: a tampered
+/// URL, not a user mistake worth a friendly banner.
+fn bad_comment_id(review_id: &str, comment_id: &str) -> Response {
+    error_page(ExtensionError::new(
+        "server.comment-not-found",
+        format!("review '{review_id}' has no comment '{comment_id}'"),
+        ErrorClass::NotFound,
+    ))
+}
+
 /// `POST /projects/:project/reviews/:review_id/form/comments/:comment_id/edit`
-/// — replace a pending comment's text and scope.
+/// — replace a pending comment's text and scope (`review.edit-comment`).
 pub async fn edit_comment_form(
     State(state): State<AppState>,
     Path((project, review_id, comment_id)): Path<(String, String, String)>,
     headers: HeaderMap,
     Form(req): Form<EditCommentForm>,
 ) -> Response {
-    let mut store = state.store();
-    // Loaded (not just href-resolved) so the posted scope can be compared
-    // against the comment's current one below.
-    let review = match rdm_ext_reviews::ops::get_review(&store, &project, &review_id) {
-        Ok(doc) => doc,
-        Err(e) => return review_error_response(e, ResponseFormat::Html),
+    let Ok(comment) = comment_id.parse::<u32>() else {
+        return bad_comment_id(&review_id, &comment_id);
     };
-    let target = review.frontmatter.target.clone();
-    let target_href = target_detail_href(&project, &target);
-    let json = wants_json(&headers);
-    let Ok(comment_id) = comment_id.parse::<u32>() else {
-        // Comment ids are template-generated; a non-numeric one is a
-        // tampered URL, not a user mistake worth a friendly banner.
-        return review_error_response(
-            rdm_ext_reviews::Error::CommentNotFound {
-                review_id: review_id.clone(),
-                comment_id: 0,
-            },
-            ResponseFormat::Html,
-        );
-    };
-    if req.body.trim().is_empty() {
-        let message = "comment body must not be empty";
-        return if json {
-            json_error(message)
-        } else {
-            redirect_err(&target_href, DRAFT_FRAGMENT, message)
+    let request = FormRequest::new(&project, &headers);
+    let (json, author) = (request.json, request.author);
+    run_form(&state, request.call, move |session| {
+        let (review, target_href) = match review_and_href(session, &project, &review_id) {
+            Ok(read) => read,
+            Err(e) => return error_page(e),
         };
-    }
-    let posted_doc = comment_doc_from_stem(&req.doc_stem);
-    let current_doc = review
-        .frontmatter
-        .comments
-        .iter()
-        .find(|c| c.id == comment_id)
-        .and_then(|c| c.doc.clone());
-    let doc = if posted_doc == current_doc {
-        DocUpdate::Keep
-    } else {
-        match posted_doc {
-            Some(d) => DocUpdate::Set(d),
-            None => DocUpdate::Clear,
+        let posted = req.doc_stem.trim();
+        let current = review
+            .comments
+            .iter()
+            .find(|c| c.id == comment)
+            .and_then(|c| c.doc.as_ref())
+            .map(|doc| doc.stem.as_str());
+        let mut input = json!({
+            "project": project,
+            "review_id": review_id,
+            "comment": comment,
+            "body": req.body,
+        });
+        if Some(posted).filter(|stem| !stem.is_empty()) != current {
+            input["doc"] = doc_reference(posted).map_or(Value::Null, Value::from);
         }
-    };
-    let mut host = state.host();
-    let result = rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_reviews::ops::update_comment(
-            &mut crate::host::hosted(s, &mut host),
-            UpdateComment {
-                project: &project,
-                review_id: &review_id,
-                comment_id,
-                body: Some(&req.body),
-                anchor: AnchorUpdate::Keep,
-                doc,
-                status: None,
-                applied_commit: None,
-                applied_commit_repo: None,
-                reply: None,
-            },
-        )
-    });
-    // One shared post-mutate helper for all 22 handler mutation
-    // sites — the policy lives in `AppState`, and no handler ever
-    // touches a commit primitive itself.
-    state.post_mutate();
-    match result {
-        Ok(_) if json => json_panel_response(&store, &project, &target, &headers, None),
-        Ok(_) => redirect_ok(&target_href, DRAFT_FRAGMENT),
-        Err(e) if json => json_error(&e.to_string()),
-        Err(e) => redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string()),
-    }
+        match session.call("review.edit-comment", input) {
+            Ok(_) if json => json_panel_response(
+                session,
+                &project,
+                &review.target.reference,
+                author.as_deref(),
+                None,
+            ),
+            Ok(_) => redirect_ok(&target_href, DRAFT_FRAGMENT),
+            Err(e) => failed(&e, json, &target_href, DRAFT_FRAGMENT),
+        }
+    })
+    .await
 }
 
 /// `POST /projects/:project/reviews/:review_id/form/comments/:comment_id/remove`
-/// — remove a pending comment from the draft.
+/// — remove a pending comment from the draft (`review.remove-comment`).
 pub async fn remove_comment_form(
     State(state): State<AppState>,
     Path((project, review_id, comment_id)): Path<(String, String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let mut store = state.store();
-    let review = match rdm_ext_reviews::ops::get_review(&store, &project, &review_id) {
-        Ok(doc) => doc,
-        Err(e) => return review_error_response(e, ResponseFormat::Html),
+    let Ok(comment) = comment_id.parse::<u32>() else {
+        return bad_comment_id(&review_id, &comment_id);
     };
-    let target = review.frontmatter.target.clone();
-    let target_href = target_detail_href(&project, &target);
-    let json = wants_json(&headers);
-    let Ok(comment_id) = comment_id.parse::<u32>() else {
-        return review_error_response(
-            rdm_ext_reviews::Error::CommentNotFound {
-                review_id: review_id.clone(),
-                comment_id: 0,
-            },
-            ResponseFormat::Html,
-        );
-    };
-    let result = rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_reviews::ops::remove_comment(s, &project, &review_id, comment_id)
-    });
-    // One shared post-mutate helper for all 22 handler mutation
-    // sites — the policy lives in `AppState`, and no handler ever
-    // touches a commit primitive itself.
-    state.post_mutate();
-    match result {
-        Ok(_) if json => json_panel_response(&store, &project, &target, &headers, None),
-        Ok(_) => redirect_ok(&target_href, DRAFT_FRAGMENT),
-        Err(e) if json => json_error(&e.to_string()),
-        Err(e) => redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string()),
-    }
+    let request = FormRequest::new(&project, &headers);
+    let (json, author) = (request.json, request.author);
+    run_form(&state, request.call, move |session| {
+        let (review, target_href) = match review_and_href(session, &project, &review_id) {
+            Ok(read) => read,
+            Err(e) => return error_page(e),
+        };
+        let input = json!({ "project": project, "review_id": review_id, "comment": comment });
+        match session.call("review.remove-comment", input) {
+            Ok(_) if json => json_panel_response(
+                session,
+                &project,
+                &review.target.reference,
+                author.as_deref(),
+                None,
+            ),
+            Ok(_) => redirect_ok(&target_href, DRAFT_FRAGMENT),
+            Err(e) => failed(&e, json, &target_href, DRAFT_FRAGMENT),
+        }
+    })
+    .await
 }
 
 /// Form body for `POST /projects/:project/reviews/:review_id/form/submit`.
 #[derive(Deserialize)]
 pub struct SubmitReviewForm {
-    /// Verdict radio value; empty when none was picked (core rejects it).
+    /// Verdict radio value; empty when none was picked (the operation
+    /// refuses it).
     #[serde(default)]
     verdict: String,
-    /// Summary textarea. Blank keeps the current summary (see the module
-    /// docs for why this diverges from the JSON API's 422).
+    /// Summary textarea. Blank keeps the current summary: no `body` is
+    /// sent.
     #[serde(default)]
     summary: String,
 }
 
 /// `POST /projects/:project/reviews/:review_id/form/submit` — submit the
-/// draft with a verdict, making it public in the Reviews section.
+/// draft with a verdict, making it public in the Reviews section
+/// (`review.submit`).
 pub async fn submit_review_form(
     State(state): State<AppState>,
     Path((project, review_id)): Path<(String, String)>,
+    headers: HeaderMap,
     Form(req): Form<SubmitReviewForm>,
 ) -> Response {
-    let mut store = state.store();
-    let target_href = match review_target_href(&store, &project, &review_id) {
-        Ok(href) => href,
-        Err(response) => return response,
-    };
-    let verdict: Option<Verdict> = match req.verdict.trim() {
-        "" => None,
-        v => match v.parse() {
-            Ok(v) => Some(v),
-            Err(_) => {
-                return redirect_err(
-                    &target_href,
-                    DRAFT_FRAGMENT,
-                    &format!(
-                        "invalid verdict: '{v}' (expected approve, request-changes, or comment)"
-                    ),
-                );
-            }
-        },
-    };
-    let mut host = state.host();
-    let result = rdm_core::ops::mutate_with(&mut store, |s| {
-        if !req.summary.trim().is_empty() {
-            rdm_ext_reviews::ops::set_summary(
-                s,
-                &project,
-                &review_id,
-                BodyUpdate::Set(req.summary.clone()),
-            )?;
+    let request = FormRequest::new(&project, &headers);
+    run_form(&state, request.call, move |session| {
+        let target_href = match review_and_href(session, &project, &review_id) {
+            Ok((_, href)) => href,
+            Err(e) => return error_page(e),
+        };
+        let mut input = json!({ "project": project, "review_id": review_id });
+        let verdict = req.verdict.trim();
+        if !verdict.is_empty() {
+            input["verdict"] = Value::from(verdict);
         }
-        rdm_ext_reviews::ops::submit_review(
-            &mut crate::host::hosted(s, &mut host),
-            &project,
-            &review_id,
-            verdict,
-        )
-    });
-    // One shared post-mutate helper for all 22 handler mutation sites — the
-    // policy lives in `AppState`, and no handler ever touches a commit
-    // primitive itself. It runs *after* `ops::mutate` returns (so the store's
-    // staged writes are flushed and journaled before anything tries to commit
-    // them) and *unconditionally* (a verdict submission with no summary is
-    // still a mutation), exactly like the other 21 sites.
-    state.post_mutate();
-    match result {
-        Ok(_) => redirect_ok(&target_href, &format!("review-{review_id}")),
-        Err(e) => redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string()),
-    }
+        if !req.summary.trim().is_empty() {
+            input["body"] = Value::from(req.summary.clone());
+        }
+        match session.call("review.submit", input) {
+            Ok(_) => redirect_ok(&target_href, &format!("review-{review_id}")),
+            Err(e) => failed(&e, false, &target_href, DRAFT_FRAGMENT),
+        }
+    })
+    .await
 }
 
 /// `POST /projects/:project/reviews/:review_id/form/dismiss` — dismiss a
-/// submitted review from its public card.
+/// submitted review from its public card (`review.update`).
 pub async fn dismiss_review_form(
     State(state): State<AppState>,
     Path((project, review_id)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Response {
-    let mut store = state.store();
-    let target_href = match review_target_href(&store, &project, &review_id) {
-        Ok(href) => href,
-        Err(response) => return response,
-    };
-    let fragment = format!("review-{review_id}");
-    let result = rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_reviews::ops::update_review(s, &project, &review_id, ReviewTransition::Dismissed)
-    });
-    // One shared post-mutate helper for all 22 handler mutation
-    // sites — the policy lives in `AppState`, and no handler ever
-    // touches a commit primitive itself.
-    state.post_mutate();
-    match result {
-        Ok(_) => redirect_ok(&target_href, &fragment),
-        Err(e) => redirect_err(&target_href, &fragment, &e.to_string()),
-    }
+    let request = FormRequest::new(&project, &headers);
+    run_form(&state, request.call, move |session| {
+        let target_href = match review_and_href(session, &project, &review_id) {
+            Ok((_, href)) => href,
+            Err(e) => return error_page(e),
+        };
+        let fragment = format!("review-{review_id}");
+        let input = json!({ "project": project, "review_id": review_id, "state": "dismissed" });
+        match session.call("review.update", input) {
+            Ok(_) => redirect_ok(&target_href, &fragment),
+            Err(e) => failed(&e, false, &target_href, &fragment),
+        }
+    })
+    .await
 }
 
 /// `POST /projects/:project/reviews/:review_id/form/delete` — delete the
-/// visitor's draft (submitted reviews are part of the record; core
-/// refuses them and the error surfaces inline).
+/// visitor's draft (`review.delete`; submitted reviews are part of the
+/// record, the operation refuses them and the error surfaces inline).
 pub async fn delete_review_form(
     State(state): State<AppState>,
     Path((project, review_id)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> Response {
-    let mut store = state.store();
-    // Resolve the redirect destination *before* deleting the review.
-    let target_href = match review_target_href(&store, &project, &review_id) {
-        Ok(href) => href,
-        Err(response) => return response,
-    };
-    let result = rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_reviews::ops::delete_review(s, &project, &review_id, false)
-    });
-    // One shared post-mutate helper for all 22 handler mutation
-    // sites — the policy lives in `AppState`, and no handler ever
-    // touches a commit primitive itself.
-    state.post_mutate();
-    match result {
-        Ok(()) => redirect_ok(&target_href, DRAFT_FRAGMENT),
-        Err(e) => redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string()),
-    }
+    let request = FormRequest::new(&project, &headers);
+    run_form(&state, request.call, move |session| {
+        // Resolve the redirect destination *before* deleting the review.
+        let target_href = match review_and_href(session, &project, &review_id) {
+            Ok((_, href)) => href,
+            Err(e) => return error_page(e),
+        };
+        let input = json!({ "project": project, "review_id": review_id });
+        match session.call("review.delete", input) {
+            Ok(_) => redirect_ok(&target_href, DRAFT_FRAGMENT),
+            Err(e) => failed(&e, false, &target_href, DRAFT_FRAGMENT),
+        }
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -1616,7 +1569,8 @@ mod tests {
         .await;
         assert_eq!(response.status(), 303);
         let location = decoded_location(&response);
-        assert!(location.contains("invalid verdict"), "{location}");
+        assert!(location.contains("/verdict"), "{location}");
+        assert!(location.contains("bogus"), "{location}");
         assert!(location.contains("approve"), "{location}");
     }
 
@@ -2187,7 +2141,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_comment_form_json_blank_body_returns_422_error() {
+    async fn add_comment_form_json_blank_body_returns_400_error() {
         let (_dir, state) = setup();
         let id = start_draft(&state, "task/fix-login", "ed").await;
         let response = send(
@@ -2198,7 +2152,7 @@ mod tests {
             ),
         )
         .await;
-        assert_eq!(response.status(), 422);
+        assert_eq!(response.status(), 400);
         let json = json_body(response).await;
         assert!(
             json["error"]

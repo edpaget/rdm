@@ -22,7 +22,7 @@ use rdm_kernel::link::Link;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::content_type::{Representation, ResponseFormat};
+use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
 use crate::hal::{HalLink, HalResource};
 use crate::host::{RequestCall, Session};
@@ -308,10 +308,11 @@ pub async fn get_doc(
     let wants_outgoing = representation == Representation::Hal;
     let read_project = project.clone();
     let read_label = label.clone();
+    let wants_body_links = representation == Representation::Html;
     let read_doc = read(&state, &project, move |session| {
         let doc = session.call("doc.get", input)?.output;
         if doc.is_null() || !wants_links {
-            return Ok((doc, Vec::new(), Vec::new()));
+            return Ok((doc, Vec::new(), Vec::new(), Vec::new()));
         }
         let backlinks = edges(session, &read_project, "to", &read_label)?;
         let outgoing = if wants_outgoing {
@@ -319,11 +320,20 @@ pub async fn get_doc(
         } else {
             Vec::new()
         };
-        Ok((doc, backlinks, outgoing))
+        let body_links = if wants_body_links {
+            crate::link_render::docs_body_links(
+                session,
+                &read_project,
+                doc["body"].as_str().unwrap_or_default(),
+            )?
+        } else {
+            Vec::new()
+        };
+        Ok((doc, backlinks, outgoing, body_links))
     })
     .await;
-    let (doc, backlinks, outgoing) = match read_doc {
-        Ok((Value::Null, _, _)) => {
+    let (doc, backlinks, outgoing, body_links) = match read_doc {
+        Ok((Value::Null, _, _, _)) => {
             return not_found(format!(
                 "no {kind} `{id}` in project `{project}`{}",
                 query
@@ -380,11 +390,6 @@ pub async fn get_doc(
         return hal_body(&resource);
     }
     let body = doc["body"].as_str().unwrap_or_default().to_string();
-    let store = state.store();
-    let body_links = match crate::link_render::docs_body_links(kinds, &store, &project, &body) {
-        Ok(links) => links,
-        Err(err) => return crate::error::link_error_response(err, ResponseFormat::Html),
-    };
     let page = DocDetailPage {
         project: project.clone(),
         kind: kind.clone(),

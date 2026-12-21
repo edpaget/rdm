@@ -1,27 +1,32 @@
 //! Shared assembly of the detail pages' Reviews sections.
 //!
 //! The roadmap, phase, and task detail handlers all render the same thing:
-//! every non-draft review of the page's document, each comment resolved via
-//! `rdm_ext_reviews::anchor::resolve_comments`, plus the inline highlight spans to
-//! thread through `render_markdown_with_highlights`. This module is the one
-//! implementation of that sequence; the handlers only differ in the
-//! [`PageDoc`](crate::review_views::PageDoc) they pass (which also drives the cross-document links between
-//! roadmap reviews and the phases their `doc`-scoped comments point at).
+//! every non-draft review of the page's document as `review.on-document`
+//! reads it — each comment with its anchor resolution — plus the inline
+//! highlight spans to thread through `render_markdown_with_highlights`.
+//! This module is the one implementation of that sequence; the handlers
+//! only differ in the [`PageDoc`] they pass (which also drives the
+//! cross-document links between roadmap reviews and the phases their
+//! `doc`-scoped comments point at).
+//!
+//! Everything here reads operation outputs: the reviews extension's JSON,
+//! read into this module's lenient view structs ([`ReviewData`]).
 
-use crate::markdown::{HighlightSpan, render_markdown_with_links};
-use crate::templates::{
-    DocLink, DocOption, DraftCommentView, DraftPanelView, DraftReviewView, ReviewCommentView,
-    ReviewView, comment_status_class, comment_status_label, relative_time, review_state_class,
-    review_state_label, verdict_class, verdict_label,
-};
-use rdm_core::document::Document;
+use chrono::{DateTime, Utc};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
-use rdm_ext_reviews::anchor::Resolution;
-use rdm_ext_reviews::model::{
-    Anchor, CommentDoc, CommentDocKind, Review, ReviewComment, ReviewState,
+use rdm_host::{ErrorClass, ExtensionError};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::host::Session;
+use crate::link_render::{BodyLink, LinkPages};
+use crate::markdown::{HighlightSpan, render_markdown_with_links};
+use crate::templates::{
+    DocLink, DocOption, DraftCommentView, DraftPanelView, DraftReviewView, ReferencedByEntry,
+    ReviewCommentView, ReviewView, comment_status_class, comment_status_label, relative_time,
+    review_state_class, review_state_label, verdict_class, verdict_label,
 };
-use rdm_ext_roadmaps::model::Phase;
 
 /// Detail-page path for a review target (the page its reviews render on).
 ///
@@ -72,30 +77,204 @@ pub fn docs_href(project: &str, kind: &str, id: &str) -> String {
     format!("/projects/{project}/docs/{kind}/{id}")
 }
 
+/// A review, as the reviews extension's `review.show` prints it: the
+/// fields the server's pages and forms read.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReviewData {
+    /// The review id.
+    pub id: String,
+    /// Who wrote it.
+    pub author: String,
+    /// What it reviews.
+    pub target: TargetData,
+    /// `draft`, `submitted`, `addressed` or `dismissed`.
+    pub state: String,
+    /// The verdict, once submitted.
+    #[serde(default)]
+    pub verdict: Option<String>,
+    /// When it was started.
+    pub created: DateTime<Utc>,
+    /// The plan a change review implements, as an `rdm:plan/<slug>` link.
+    #[serde(default)]
+    pub implements: Option<String>,
+    /// Its summary.
+    #[serde(default)]
+    pub body: String,
+    /// Its comments, in order.
+    #[serde(default)]
+    pub comments: Vec<CommentData>,
+}
+
+impl ReviewData {
+    /// What the review targets, parsed from its reference.
+    #[must_use]
+    pub fn review_target(&self) -> Option<ReviewTarget> {
+        self.target.reference.parse().ok()
+    }
+}
+
+/// A review's target, as `review.show` prints it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TargetData {
+    /// `roadmap`, `phase`, `task`, `plan` or `change`.
+    pub kind: String,
+    /// The target's reference (`task/<slug>`, `change/<sha>`, …).
+    #[serde(rename = "ref")]
+    pub reference: String,
+}
+
+/// A review comment's document scope (roadmap reviews only).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CommentScope {
+    /// Always `phase`.
+    pub kind: String,
+    /// The phase's stem.
+    pub stem: String,
+}
+
+/// A review comment, as `review.show` prints it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CommentData {
+    /// The comment's id within its review.
+    pub id: u32,
+    /// Its document scope.
+    #[serde(default)]
+    pub doc: Option<CommentScope>,
+    /// `open`, `addressed` or `wont-fix`.
+    pub status: String,
+    /// The commit recorded when it was addressed.
+    #[serde(default)]
+    pub applied_commit: Option<String>,
+    /// That commit as an `rdm:src@<sha>` link, when it is a source commit.
+    #[serde(default)]
+    pub applied_commit_link: Option<String>,
+    /// The stored anchor (tagged on `anchor_type`).
+    #[serde(default)]
+    pub anchor: Option<Value>,
+    /// The source path an anchorless change-review comment is about.
+    #[serde(default)]
+    pub intended_path: Option<String>,
+    /// The comment's text.
+    pub body: String,
+    /// The reply, once resolved.
+    #[serde(default)]
+    pub reply: Option<String>,
+    /// The anchor's resolution (tagged on `state`).
+    #[serde(default)]
+    pub resolution: Value,
+    /// The comment's coarsest true target.
+    #[serde(default)]
+    pub target: CommentTargetData,
+}
+
+/// What a comment's target says about why it is coarser than an intact
+/// anchor.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CommentTargetData {
+    /// The stored anchor state, `not-recorded` or `ineligible`.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// The ineligibility note, with `reason: "ineligible"`.
+    #[serde(default)]
+    pub reason_note: Option<String>,
+}
+
+/// `value` read as `T`, or an internal error naming `op`.
+///
+/// # Errors
+///
+/// An internal error when `value` is not a `T`.
+pub fn read_output<T: serde::de::DeserializeOwned>(
+    op: &str,
+    value: Value,
+) -> Result<T, ExtensionError> {
+    serde_json::from_value(value).map_err(|err| {
+        ExtensionError::new(
+            "server.unexpected-output",
+            format!("operation `{op}` answered output the server cannot read: {err}"),
+            ErrorClass::Internal,
+        )
+    })
+}
+
+/// One phase of a roadmap page, as `roadmap.show` lists it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PhaseInfo {
+    /// The phase's stem.
+    pub stem: String,
+    /// The phase's number.
+    pub number: u32,
+    /// The phase's title.
+    pub title: String,
+}
+
+impl PhaseInfo {
+    /// `Phase N: Title`.
+    #[must_use]
+    pub fn label(&self) -> String {
+        format!("Phase {}: {}", self.number, self.title)
+    }
+}
+
+/// The phases `roadmap` (`roadmap.show`'s output) lists.
+#[must_use]
+pub fn phases_of(roadmap: &Value) -> Vec<PhaseInfo> {
+    roadmap["phases"]
+        .as_array()
+        .map(|phases| {
+            phases
+                .iter()
+                .filter_map(|phase| serde_json::from_value(phase.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The document a detail page renders, deciding which reviews it shows,
 /// which comments highlight inline in its body, and which link elsewhere.
-pub enum PageDoc<'a> {
-    /// A roadmap detail page. `phases` (the roadmap's phase list, as
-    /// already loaded by the handler) labels the cross-links for
+#[derive(Debug, Clone)]
+pub enum PageDoc {
+    /// A roadmap detail page; `phases` labels the cross-links for
     /// `doc`-scoped comments.
     Roadmap {
         /// Roadmap slug.
-        roadmap: &'a str,
+        roadmap: String,
         /// The roadmap's phases, for cross-link labels.
-        phases: &'a [(String, Document<Phase>)],
+        phases: Vec<PhaseInfo>,
     },
     /// A phase detail page.
     Phase {
         /// Parent roadmap slug.
-        roadmap: &'a str,
+        roadmap: String,
         /// Phase file stem.
-        stem: &'a str,
+        stem: String,
     },
     /// A task detail page.
     Task {
         /// Task slug.
-        slug: &'a str,
+        slug: String,
     },
+}
+
+impl PageDoc {
+    /// The page document as a review target reference.
+    #[must_use]
+    pub fn reference(&self) -> String {
+        match self {
+            PageDoc::Roadmap { roadmap, .. } => format!("roadmap/{roadmap}"),
+            PageDoc::Phase { roadmap, stem } => format!("phase/{roadmap}/{stem}"),
+            PageDoc::Task { slug } => format!("task/{slug}"),
+        }
+    }
+
+    /// The roadmap's phases on a roadmap page; none elsewhere.
+    #[must_use]
+    pub fn phases(&self) -> &[PhaseInfo] {
+        match self {
+            PageDoc::Roadmap { phases, .. } => phases,
+            _ => &[],
+        }
+    }
 }
 
 /// The assembled Reviews section for one detail page.
@@ -120,15 +299,10 @@ impl PageReviews {
     /// review anchors highlight inline as before (plain
     /// [`render_markdown_with_links`](crate::markdown::render_markdown_with_links)
     /// when there are none). `links` is the page document's own resolved
-    /// `rdm:` links (see `crate::link_render::resolve_body_links`), threaded
-    /// through in every branch so links render in every mode.
+    /// `rdm:` links, threaded through in every branch so links render in
+    /// every mode.
     #[must_use]
-    pub fn render_body(
-        &self,
-        body: &str,
-        annotate: bool,
-        links: &[crate::link_render::BodyLink],
-    ) -> String {
+    pub fn render_body(&self, body: &str, annotate: bool, links: &[BodyLink]) -> String {
         if annotate {
             crate::markdown::render_markdown_annotated_with_links(body, links)
         } else if self.highlights.is_empty() {
@@ -139,206 +313,351 @@ impl PageReviews {
     }
 }
 
-/// Loads, filters, resolves, and shapes every review shown on a detail page.
-///
-/// Drafts are always excluded. Reviews are ordered oldest-first by their
-/// `created` timestamp. `allow_highlight` disables inline-highlight
-/// collection (used when the page renders a historical `?at=` body, whose
-/// bytes the current-body resolution ranges do not index) — quote previews
-/// still render.
-///
-/// Each comment body, comment reply, and review summary body is resolved
-/// for `rdm:` links (via [`crate::link_render::resolve_body_links`]) and
-/// rendered through [`render_markdown_with_links`], the same treatment
-/// applied to roadmap/phase/task bodies — so an `rdm:` link written inside
-/// a review gets the item/code/broken markup rather than a raw, dead href.
+/// What a detail page reads besides its document: its texts' links, its
+/// Reviews section, its "Referenced by" section and its draft panel.
+pub struct DetailSections {
+    /// The resolved links of each page text, in the order given.
+    pub links: Vec<Vec<BodyLink>>,
+    /// The Reviews section.
+    pub reviews: PageReviews,
+    /// The documents linking the page's document.
+    pub referenced_by: Vec<ReferencedByEntry>,
+    /// The draft panel; `None` on a pinned `?at=` view.
+    pub draft_panel: Option<DraftPanelView>,
+}
+
+/// Reads a detail page's sections: every page text (a text and the commit
+/// a code link in it defaults to) and every shown review text resolved in
+/// one `link.resolve-text` call, the reviews from `review.on-document`, the
+/// backlinks from `link.backlinks`, and — when `current` (no `?at=`) — the
+/// viewer's draft panel, whose `doc` dropdowns list `draft_phases`. Inline
+/// highlights are collected only when `current`.
 ///
 /// # Errors
 ///
-/// Propagates `rdm_ext_reviews::io::list_reviews` failures (project not
-/// found, unreadable reviews directory, malformed review file) and
-/// `crate::link_render::resolve_body_links` failures for any comment,
-/// reply, or summary body.
-pub fn page_reviews(
-    kinds: &'static rdm_kernel::kind::KindRegistry,
-    store: &impl rdm_kernel::store::VersionedStore,
+/// A failing read.
+pub fn detail_sections(
+    session: &mut Session,
     project: &str,
-    page: &PageDoc<'_>,
-    allow_highlight: bool,
-) -> Result<PageReviews, crate::error::ServeError> {
-    let all = rdm_ext_reviews::io::list_reviews(store, project)?;
-    let mut selected: Vec<(String, Document<Review>)> = all
-        .into_iter()
-        .filter(|(_, doc)| {
-            doc.frontmatter.state != ReviewState::Draft
-                && review_applies(store, project, page, &doc.frontmatter)
-        })
-        .collect();
-    selected.sort_by_key(|(_, doc)| doc.frontmatter.created);
+    page: &PageDoc,
+    texts: Vec<(String, Option<String>)>,
+    current: bool,
+    author: Option<&str>,
+    draft_phases: &[PhaseInfo],
+) -> Result<DetailSections, ExtensionError> {
+    let (reviews, links) = page_reviews(session, project, page, current, texts)?;
+    let backlinks = crate::link_render::backlinks(session, project, &page.reference())?;
+    let referenced_by = crate::link_render::referenced_by(session, project, &backlinks)?;
+    let draft_panel = if current {
+        Some(draft_panel(
+            session,
+            project,
+            &page.reference(),
+            draft_phases,
+            author,
+        )?)
+    } else {
+        None
+    };
+    Ok(DetailSections {
+        links,
+        reviews,
+        referenced_by,
+        draft_panel,
+    })
+}
 
-    let mut reviews = Vec::with_capacity(selected.len());
-    let mut highlights = Vec::new();
-    for (id, doc) in &selected {
-        let review = &doc.frontmatter;
-        // The same one per-review read the JSON endpoints use
-        // (`rdm_ext_reviews::ops::resolve_review`): a change review's
-        // anchors resolve against the source repository, and each comment's
-        // coarsest true target — the degradation reason an anchorless comment
-        // shows — is core's, never re-derived here.
-        let reading = crate::source_repo::resolve_review_for_project(kinds, store, project, review);
-        let commit_refs = review.commit_refs();
-        let mut comments = Vec::new();
-        for ((comment, resolved), target) in review
+/// The HAL link sections of a detail resource: its body's outgoing links
+/// (HAL and raw JSON), its code-location annotations links, and its
+/// backlinks (HAL and raw JSON).
+pub struct HalSections {
+    /// `rdm:link`.
+    pub outgoing_hal: Vec<crate::hal::HalLink>,
+    /// `_embedded.links`.
+    pub outgoing_json: Vec<Value>,
+    /// `rdm:annotations`.
+    pub annotations_hal: Vec<crate::hal::HalLink>,
+    /// `rdm:backlink`.
+    pub backlink_hal: Vec<crate::hal::HalLink>,
+    /// `_embedded.backlinks`.
+    pub backlink_json: Vec<Value>,
+}
+
+impl HalSections {
+    /// `resource` with these sections.
+    #[must_use]
+    pub fn apply<T: serde::Serialize>(
+        self,
+        resource: crate::hal::HalResource<T>,
+    ) -> crate::hal::HalResource<T> {
+        resource
+            .with_links("rdm:link", self.outgoing_hal)
+            .with_links("rdm:backlink", self.backlink_hal)
+            .with_links("rdm:annotations", self.annotations_hal)
+            .with_embedded("links", self.outgoing_json)
+            .with_embedded("backlinks", self.backlink_json)
+    }
+}
+
+/// Reads a detail resource's HAL link sections: `body`'s links (code links
+/// defaulting to `commit`) and the backlinks of `reference`.
+///
+/// # Errors
+///
+/// A failing read.
+pub fn hal_sections(
+    session: &mut Session,
+    project: &str,
+    reference: &str,
+    body: &str,
+    commit: Option<&str>,
+) -> Result<HalSections, ExtensionError> {
+    let body_links = crate::link_render::resolve_body_links(session, project, commit, body)?;
+    let (outgoing_hal, outgoing_json) = crate::link_render::outgoing_link_views(&body_links);
+    let annotations_hal = crate::link_render::annotations_links(&body_links);
+    let backlink_json = crate::link_render::backlinks(session, project, reference)?;
+    let backlink_hal = crate::link_render::backlink_hal(session, project, &backlink_json)?;
+    Ok(HalSections {
+        outgoing_hal,
+        outgoing_json,
+        annotations_hal,
+        backlink_hal,
+        backlink_json,
+    })
+}
+
+/// The sections a detail page reads for its response format.
+pub enum PageSections {
+    /// A HAL resource's link sections.
+    Hal(HalSections),
+    /// An HTML page's sections.
+    Html(DetailSections),
+}
+
+/// Reads the sections of `page`'s detail response in `format`: the HAL
+/// link sections of its `body` ([`hal_sections`]), or the HTML page's
+/// ([`detail_sections`], `texts` beyond the body following it).
+///
+/// # Errors
+///
+/// A failing read.
+#[allow(clippy::too_many_arguments)]
+pub fn page_sections(
+    session: &mut Session,
+    project: &str,
+    format: crate::content_type::ResponseFormat,
+    page: &PageDoc,
+    body: &str,
+    commit: Option<&str>,
+    current: bool,
+    author: Option<&str>,
+) -> Result<PageSections, ExtensionError> {
+    Ok(match format {
+        crate::content_type::ResponseFormat::HalJson => PageSections::Hal(hal_sections(
+            session,
+            project,
+            &page.reference(),
+            body,
+            commit,
+        )?),
+        crate::content_type::ResponseFormat::Html => PageSections::Html(detail_sections(
+            session,
+            project,
+            page,
+            vec![(body.to_string(), commit.map(str::to_string))],
+            current,
+            author,
+            page.phases(),
+        )?),
+    })
+}
+
+/// The texts of one shown comment, by their place in the page's batch.
+struct CommentTexts {
+    body: usize,
+    reply: Option<usize>,
+    applied: Option<usize>,
+}
+
+/// Reads, filters and shapes every review shown on a detail page, resolving
+/// `page_texts` and every shown review text in one `link.resolve-text`
+/// call; answers the section and `page_texts`' links.
+///
+/// Drafts are always excluded, and reviews come oldest first, as
+/// `review.on-document` gives them. `allow_highlight` disables
+/// inline-highlight collection (used when the page renders a historical
+/// `?at=` body, whose bytes the current-body resolution ranges do not
+/// index) — quote previews still render. A host without the reviews
+/// extension shows no reviews.
+///
+/// # Errors
+///
+/// A failing read.
+pub fn page_reviews(
+    session: &mut Session,
+    project: &str,
+    page: &PageDoc,
+    allow_highlight: bool,
+    page_texts: Vec<(String, Option<String>)>,
+) -> Result<(PageReviews, Vec<Vec<BodyLink>>), ExtensionError> {
+    let reviews: Vec<ReviewData> = match session.optional(
+        "review.on-document",
+        json!({ "project": project, "on": page.reference() }),
+    )? {
+        Some(output) => read_output("review.on-document", output)?,
+        None => Vec::new(),
+    };
+
+    let page_count = page_texts.len();
+    let mut texts = page_texts;
+    let mut push = |text: String| {
+        texts.push((text, None));
+        texts.len() - 1
+    };
+    let mut placed: Vec<(usize, Vec<(&CommentData, CommentTexts)>)> = Vec::new();
+    for review in &reviews {
+        let summary = push(review.body.clone());
+        let comments = review
             .comments
             .iter()
-            .zip(&reading.resolutions)
-            .zip(&reading.targets)
-        {
-            if !comment_shown(page, review, comment) {
-                continue;
-            }
-            let anchor_ref = format!("{id}-c{}", comment.id);
-            let on_page_body = comment_targets_page_body(page, review, comment);
+            .filter(|comment| comment_shown(page, review, comment))
+            .map(|comment| {
+                let applied = comment.applied_commit_link.as_ref().map(|link| {
+                    let short: String = link
+                        .strip_prefix("rdm:src@")
+                        .unwrap_or(link)
+                        .chars()
+                        .take(7)
+                        .collect();
+                    push(format!("[`{short}`](<{link}>)"))
+                });
+                let texts = CommentTexts {
+                    body: push(comment.body.clone()),
+                    reply: comment.reply.clone().map(&mut push),
+                    applied,
+                };
+                (comment, texts)
+            })
+            .collect();
+        placed.push((summary, comments));
+    }
+    let mut links = crate::link_render::resolve_texts(session, project, &texts, LinkPages::Detail)?;
+    links.resize(texts.len(), Vec::new());
+    let rendered = |index: usize| render_markdown_with_links(&texts[index].0, &links[index]);
 
+    let mut views = Vec::with_capacity(reviews.len());
+    let mut highlights = Vec::new();
+    for (review, (summary, comments)) in reviews.iter().zip(placed) {
+        let mut comment_views = Vec::new();
+        for (comment, at) in comments {
+            let anchor_ref = format!("{}-c{}", review.id, comment.id);
+            let on_page_body = comment_targets_page_body(page, review, comment);
+            let resolution = &comment.resolution;
             let (quote_text, quote_highlightable, outdated) = match &comment.anchor {
                 None => (None, false, false),
-                Some(anchor) => match &resolved.resolution {
-                    Resolution::Current { range } => {
-                        let highlightable = on_page_body && allow_highlight;
+                Some(anchor) => match resolution["state"].as_str() {
+                    Some("resolved") if resolution["body"] == "current" => {
+                        let current = &resolution["current"];
+                        let highlightable = on_page_body && allow_highlight && !current.is_null();
                         if highlightable {
+                            let start = current["range_start"].as_u64().unwrap_or_default();
+                            let end = current["range_end"].as_u64().unwrap_or_default();
                             highlights.push(HighlightSpan {
-                                range: range.clone(),
+                                range: start as usize..end as usize,
                                 anchor_ref: anchor_ref.clone(),
                             });
                         }
-                        (resolved.quote.clone(), highlightable, false)
+                        (quote(resolution), highlightable, false)
                     }
                     // Resolved against the historical body: the range does
-                    // not index the current body, so no inline highlight;
-                    // drift decides the badge.
-                    Resolution::Original { drifted, .. } => {
-                        (resolved.quote.clone(), false, *drifted)
-                    }
+                    // not index the current body, so no inline highlight.
+                    Some("resolved") => (quote(resolution), false, false),
+                    Some("drifted") => (quote(resolution), false, true),
                     // Nothing resolvable: fall back to the quote stored in
                     // the anchor itself (what the reviewer originally
                     // selected).
-                    Resolution::Unresolved => (stored_quote(anchor), false, true),
+                    _ => (stored_quote(anchor), false, true),
                 },
             };
-
-            // Reviews carry no stamped commit (unlike phase/task bodies),
-            // so a code link in a comment/reply/summary always falls back
-            // to the project's default branch — same precedent as roadmap
-            // bodies in the HTML handlers.
-            let body_links =
-                crate::link_render::resolve_body_links(kinds, store, project, None, &comment.body)?;
-            let body_html = render_markdown_with_links(&comment.body, &body_links);
-            let reply_html = match comment.reply.as_deref() {
-                Some(reply) => {
-                    let reply_links =
-                        crate::link_render::resolve_body_links(kinds, store, project, None, reply)?;
-                    Some(render_markdown_with_links(reply, &reply_links))
-                }
-                None => None,
+            let (applied_commit, applied_commit_html) = match at.applied {
+                Some(index) => (
+                    None,
+                    Some(crate::annotation_views::strip_paragraph(&rendered(index))),
+                ),
+                None => (comment.applied_commit.clone(), None),
             };
-
-            let (applied_commit, applied_commit_html) =
-                applied_commit_view(kinds, store, project, &commit_refs, comment)?;
-
-            comments.push(ReviewCommentView {
+            comment_views.push(ReviewCommentView {
                 anchor_ref,
-                status: comment_status_label(&comment.status).to_string(),
-                status_class: comment_status_class(&comment.status).to_string(),
+                status: comment_status_label(&comment.status),
+                status_class: comment_status_class(&comment.status),
                 applied_commit,
                 applied_commit_html,
-                body_html,
-                reply_html,
-                cross_link: cross_link(project, page, id, review, comment),
+                body_html: rendered(at.body),
+                reply_html: at.reply.map(rendered),
+                cross_link: cross_link(project, page, review, comment),
                 degradation: if comment.anchor.is_none() {
-                    crate::annotation_views::degradation(
-                        target.reason.as_ref(),
+                    crate::annotation_views::degradation_of(
+                        comment.target.reason.as_deref(),
+                        comment.target.reason_note.as_deref(),
                         comment.intended_path.as_deref(),
                     )
                 } else {
                     None
                 },
                 quote_text,
-                line_label: comment
-                    .anchor
-                    .as_ref()
-                    .and_then(rdm_ext_reviews::display::anchor_line_label),
+                line_label: comment.anchor.as_ref().and_then(line_label),
                 quote_highlightable,
                 outdated,
             });
         }
-        let summary_links =
-            crate::link_render::resolve_body_links(kinds, store, project, None, &doc.body)?;
-        reviews.push(ReviewView {
-            id: id.clone(),
+        views.push(ReviewView {
+            id: review.id.clone(),
             author: review.author.clone(),
             created_relative: relative_time(review.created),
-            state: review_state_label(&review.state).to_string(),
-            state_class: review_state_class(&review.state).to_string(),
-            verdict: review
-                .verdict
-                .as_ref()
-                .map(|v| verdict_label(v).to_string()),
-            verdict_class: review
-                .verdict
-                .as_ref()
-                .map(|v| verdict_class(v).to_string()),
-            summary_html: render_markdown_with_links(&doc.body, &summary_links),
-            comments,
-            dismiss_href: (review.state == ReviewState::Submitted)
-                .then(|| format!("/projects/{project}/reviews/{id}/form/dismiss")),
+            state: review_state_label(&review.state),
+            state_class: review_state_class(&review.state),
+            verdict: review.verdict.as_deref().map(verdict_label),
+            verdict_class: review.verdict.as_deref().map(verdict_class),
+            summary_html: rendered(summary),
+            comments: comment_views,
+            dismiss_href: (review.state == "submitted")
+                .then(|| format!("/projects/{project}/reviews/{}/form/dismiss", review.id)),
         });
     }
-    Ok(PageReviews {
-        reviews,
-        highlights,
+    links.truncate(page_count);
+    Ok((
+        PageReviews {
+            reviews: views,
+            highlights,
+        },
+        links,
+    ))
+}
+
+/// The quote a resolution carries.
+fn quote(resolution: &Value) -> Option<String> {
+    resolution["quote"].as_str().map(str::to_string)
+}
+
+/// The line range of a line-anchored comment (`line 3`, `lines 3-5`);
+/// `None` for any other anchor.
+fn line_label(anchor: &Value) -> Option<String> {
+    if anchor["anchor_type"] != "line-range" {
+        return None;
+    }
+    let start = anchor["start_line"].as_u64()?;
+    let end = anchor["end_line"].as_u64().unwrap_or(start);
+    Some(if start == end {
+        format!("line {start}")
+    } else {
+        format!("lines {start}-{end}")
     })
 }
 
-/// A comment's `applied_commit` as `(inert value, link HTML)` — exactly one
-/// is `Some` when the comment has one.
-///
-/// A value core derives a source-commit reference for (`commit_refs`, from
-/// [`Review::commit_refs`](rdm_ext_reviews::model::Review::commit_refs)) renders as the same link a
-/// body `rdm:src@<sha>` gets, its first seven characters as link text —
-/// that is a commit recorded in the source repository, on a review of any
-/// kind. Any other value stays inert and verbatim: a commit recorded in the
-/// plan repo (there is no link form for one), and a legacy value that is not
-/// commit-shaped (e.g. `HEAD`), which was never a link.
-fn applied_commit_view(
-    kinds: &'static rdm_kernel::kind::KindRegistry,
-    store: &impl rdm_kernel::store::Store,
-    project: &str,
-    commit_refs: &[rdm_ext_reviews::model::ReviewCommitRef],
-    comment: &ReviewComment,
-) -> rdm_ext_links::Result<(Option<String>, Option<String>)> {
-    let Some(applied) = &comment.applied_commit else {
-        return Ok((None, None));
-    };
-    let Some(commit_ref) = commit_refs
-        .iter()
-        .find(|r| r.comment == Some(comment.id) && r.field == "applied_commit")
-    else {
-        return Ok((Some(applied.clone()), None));
-    };
-    let short: String = commit_ref.rev.chars().take(7).collect();
-    let html = crate::annotation_views::inline_link_html(
-        kinds,
-        store,
-        project,
-        &format!("`{short}`"),
-        &commit_ref.link(),
-    )?;
-    Ok((None, Some(html)))
-}
-
 /// Assembles the draft-review panel for a detail page: the visitor's open
-/// draft on `target` (matched by the `rdm_author` cookie identity), or the
-/// data for a "Start review" form when they have none.
+/// draft on `target` (a review target reference, matched by the
+/// `rdm_author` cookie identity), or the data for a "Start review" form
+/// when they have none.
 ///
 /// Draft privacy: only a draft whose author equals `author` is surfaced —
 /// other visitors' drafts stay invisible, matching the non-draft filter in
@@ -351,57 +670,64 @@ fn applied_commit_view(
 ///
 /// # Errors
 ///
-/// Propagates `rdm_ext_reviews::io::list_reviews` failures (project not
-/// found, unreadable reviews directory, malformed review file).
+/// A failing `review.list`.
 pub fn draft_panel(
-    store: &impl rdm_kernel::store::Store,
+    session: &mut Session,
     project: &str,
-    target: &ReviewTarget,
-    phases: &[(String, Document<Phase>)],
+    target: &str,
+    phases: &[PhaseInfo],
     author: Option<&str>,
-) -> rdm_ext_reviews::Result<DraftPanelView> {
+) -> Result<DraftPanelView, ExtensionError> {
     let draft = match author {
         None => None,
-        Some(author) => {
-            let all = rdm_ext_reviews::io::list_reviews(store, project)?;
-            let matches = rdm_ext_reviews::ops::filter_reviews(
-                all,
-                &rdm_ext_reviews::ops::ReviewFilter {
-                    target: Some(target.clone()),
-                    state: Some(ReviewState::Draft),
-                    verdict: None,
-                    author: Some(author.to_string()),
-                    ..Default::default()
-                },
-            );
-            // `list_reviews` is id-sorted, so the first match is stable.
-            matches.into_iter().next().map(|(id, doc)| {
-                let comments = doc
-                    .frontmatter
-                    .comments
-                    .iter()
-                    .map(|c| DraftCommentView {
-                        id: c.id,
-                        body_md: c.body.clone(),
-                        doc_label: draft_doc_label(phases, c.doc.as_ref()),
-                        doc_options: doc_options(phases, c.doc.as_ref()),
-                        anchor_preview: c.anchor.as_ref().and_then(stored_quote),
-                    })
-                    .collect();
-                DraftReviewView {
-                    id,
-                    summary_md: doc.body.clone(),
-                    comments,
-                }
-            })
-        }
+        Some(author) => own_draft(session, project, target, author)?.map(|review| {
+            let comments = review
+                .comments
+                .iter()
+                .map(|c| DraftCommentView {
+                    id: c.id,
+                    body_md: c.body.clone(),
+                    doc_label: draft_doc_label(phases, c.doc.as_ref()),
+                    doc_options: doc_options(phases, c.doc.as_ref()),
+                    anchor_preview: c.anchor.as_ref().and_then(stored_quote),
+                })
+                .collect();
+            DraftReviewView {
+                id: review.id,
+                summary_md: review.body,
+                comments,
+            }
+        }),
     };
     Ok(DraftPanelView {
-        target_ref: target.label(),
+        target_ref: target.to_string(),
         author_value: author.unwrap_or_default().to_string(),
         draft,
         doc_options: doc_options(phases, None),
     })
+}
+
+/// `author`'s oldest open draft on `target` (a review target reference),
+/// through `review.list`; none when the host has no reviews extension.
+///
+/// # Errors
+///
+/// A failing `review.list` (an unknown target among them).
+pub fn own_draft(
+    session: &mut Session,
+    project: &str,
+    target: &str,
+    author: &str,
+) -> Result<Option<ReviewData>, ExtensionError> {
+    let Some(output) = session.optional(
+        "review.list",
+        json!({ "project": project, "on": target, "state": "draft", "author": author }),
+    )?
+    else {
+        return Ok(None);
+    };
+    let drafts: Vec<ReviewData> = read_output("review.list", output)?;
+    Ok(drafts.into_iter().min_by(|a, b| a.id.cmp(&b.id)))
 }
 
 /// Builds the `doc`-scope `<select>` options from a roadmap's phases,
@@ -414,17 +740,14 @@ pub fn draft_panel(
 /// round-trips the scope unchanged instead of silently clearing it (a
 /// `<select>` always posts a value; without the synthetic entry the browser
 /// would fall back to "Whole roadmap").
-fn doc_options(
-    phases: &[(String, Document<Phase>)],
-    current: Option<&CommentDoc>,
-) -> Vec<DocOption> {
+fn doc_options(phases: &[PhaseInfo], current: Option<&CommentScope>) -> Vec<DocOption> {
     let current_stem = current.map(|d| d.stem.as_str());
     let mut options: Vec<DocOption> = phases
         .iter()
-        .map(|(stem, doc)| DocOption {
-            stem: stem.clone(),
-            label: format!("Phase {}: {}", doc.frontmatter.phase, doc.frontmatter.title),
-            selected: Some(stem.as_str()) == current_stem,
+        .map(|phase| DocOption {
+            stem: phase.stem.clone(),
+            label: phase.label(),
+            selected: Some(phase.stem.as_str()) == current_stem,
         })
         .collect();
     if let Some(stem) = current_stem
@@ -442,21 +765,44 @@ fn doc_options(
 /// Display label for a draft comment's scope: "Whole document", or the
 /// targeted phase (falling back to the raw stem, marked deleted, when it
 /// isn't in `phases`).
-fn draft_doc_label(phases: &[(String, Document<Phase>)], doc: Option<&CommentDoc>) -> String {
+fn draft_doc_label(phases: &[PhaseInfo], doc: Option<&CommentScope>) -> String {
     match doc {
         None => "Whole document".to_string(),
-        Some(CommentDoc {
-            kind: CommentDocKind::Phase,
-            stem,
-        }) => phases
+        Some(CommentScope { stem, .. }) => phases
             .iter()
-            .find(|(s, _)| s == stem)
-            .map(|(_, d)| format!("Phase {}: {}", d.frontmatter.phase, d.frontmatter.title))
-            .unwrap_or_else(|| format!("Phase {stem} (deleted)")),
+            .find(|phase| &phase.stem == stem)
+            .map_or_else(|| format!("Phase {stem} (deleted)"), PhaseInfo::label),
     }
 }
 
-/// The phase or task a change review's `implements: rdm:plan/<slug>` plan
+/// The page a review (`review.show`'s output) renders on: its target, or,
+/// for a change review, the phase or task its `implements` plan itself
+/// implements ([`implemented_item`]); `None` when a change review's plan
+/// resolves to neither.
+///
+/// # Errors
+///
+/// A failing `plan.show` other than "not found".
+pub fn review_page_target(
+    session: &mut Session,
+    project: &str,
+    review: &Value,
+) -> Result<Option<ReviewTarget>, ExtensionError> {
+    let Some(target) = review["target"]["ref"]
+        .as_str()
+        .and_then(|reference| reference.parse::<ReviewTarget>().ok())
+    else {
+        return Ok(None);
+    };
+    match target {
+        ReviewTarget::Change { .. } => {
+            implemented_item(session, project, review["implements"].as_str())
+        }
+        other => Ok(Some(other)),
+    }
+}
+
+/// The phase or task the plan `implements` (an `rdm:plan/<slug>` link)
 /// itself implements, when it can be resolved.
 ///
 /// A change review names commits in the source repository, so it has no
@@ -465,73 +811,44 @@ fn draft_doc_label(phases: &[(String, Document<Phase>)], doc: Option<&CommentDoc
 /// two-hop walk is what gives a change review a page to render on: the page of
 /// the item whose implementation it reviewed.
 ///
-/// `None` when the review records no plan, when the plan is gone, or when the
-/// plan implements something other than a phase or a task.
-pub(crate) fn implemented_item(
-    store: &impl rdm_kernel::store::Store,
-    project: &str,
-    review: &Review,
-) -> Option<ReviewTarget> {
-    let ItemRef::Plan { slug } = review.implements.as_ref()? else {
-        return None;
-    };
-    let plan = rdm_ext_plans::io::load_plan(store, project, slug).ok()?;
-    match plan.frontmatter.implements {
-        item @ (ItemRef::Phase { .. } | ItemRef::Task { .. }) => Some(item.into()),
-        _ => None,
-    }
-}
-
-/// Whether a review belongs on the given page at all.
+/// `None` when no plan is named, when the plan is gone, or when the plan
+/// implements something other than a phase or a task.
 ///
-/// The `Change` arms are the one place this needs the store: a change review
-/// reaches the page of the item its `implements` plan implements (see
-/// [`implemented_item`]). Without them no HTML page would render a change
-/// review at all, and its resolution states would be unobservable outside the
-/// JSON API.
-fn review_applies(
-    store: &impl rdm_kernel::store::VersionedStore,
+/// # Errors
+///
+/// A failing `plan.show` other than "not found".
+pub fn implemented_item(
+    session: &mut Session,
     project: &str,
-    page: &PageDoc<'_>,
-    review: &Review,
-) -> bool {
-    match (page, &review.target) {
-        (PageDoc::Roadmap { roadmap, .. }, ReviewTarget::Item(ItemRef::Roadmap { roadmap: r })) => {
-            r == roadmap
-        }
-        (
-            PageDoc::Phase { roadmap, stem },
-            ReviewTarget::Item(ItemRef::Phase {
-                roadmap: r,
-                stem: s,
-            }),
-        ) => r == roadmap && s == stem,
-        // A roadmap review reaches a phase page when at least one of its
-        // comments is doc-scoped into that phase.
-        (PageDoc::Phase { roadmap, stem }, ReviewTarget::Item(ItemRef::Roadmap { roadmap: r })) => {
-            r == roadmap && review.comments.iter().any(|c| doc_scoped_to_stem(c, stem))
-        }
-        (PageDoc::Task { slug }, ReviewTarget::Item(ItemRef::Task { slug: s })) => s == slug,
-        // A change review reaches the page of the item its plan implements.
-        (PageDoc::Phase { roadmap, stem }, ReviewTarget::Change { .. }) => matches!(
-            implemented_item(store, project, review),
-            Some(ReviewTarget::Item(ItemRef::Phase { roadmap: r, stem: t })) if r == *roadmap && t == *stem
-        ),
-        (PageDoc::Task { slug }, ReviewTarget::Change { .. }) => matches!(
-            implemented_item(store, project, review),
-            Some(ReviewTarget::Item(ItemRef::Task { slug: s })) if s == *slug
-        ),
-        _ => false,
-    }
+    implements: Option<&str>,
+) -> Result<Option<ReviewTarget>, ExtensionError> {
+    let Some(ItemRef::Plan { slug }) = implements.and_then(ItemRef::from_uri) else {
+        return Ok(None);
+    };
+    let plan = match session.optional(
+        "plan.show",
+        json!({ "project": project, "slug": slug, "no_body": true }),
+    ) {
+        Ok(Some(plan)) => plan,
+        Ok(None) => return Ok(None),
+        Err(err) if err.class == ErrorClass::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    Ok(
+        match plan["implements"].as_str().and_then(ItemRef::from_uri) {
+            Some(item @ (ItemRef::Phase { .. } | ItemRef::Task { .. })) => Some(item.into()),
+            _ => None,
+        },
+    )
 }
 
-/// Whether one comment of an applicable review is rendered on the page.
+/// Whether one comment of a shown review is rendered on the page.
 ///
 /// Only one case filters: a roadmap review shown on a *phase* page shows
 /// just the comments doc-scoped into that phase.
-fn comment_shown(page: &PageDoc<'_>, review: &Review, comment: &ReviewComment) -> bool {
-    match (page, &review.target) {
-        (PageDoc::Phase { stem, .. }, ReviewTarget::Item(ItemRef::Roadmap { .. })) => {
+fn comment_shown(page: &PageDoc, review: &ReviewData, comment: &CommentData) -> bool {
+    match page {
+        PageDoc::Phase { stem, .. } if review.target.kind == "roadmap" => {
             doc_scoped_to_stem(comment, stem)
         }
         _ => true,
@@ -540,30 +857,24 @@ fn comment_shown(page: &PageDoc<'_>, review: &Review, comment: &ReviewComment) -
 
 /// Whether the comment's anchor resolves against the body the page renders
 /// (a prerequisite for inline highlighting).
-fn comment_targets_page_body(page: &PageDoc<'_>, review: &Review, comment: &ReviewComment) -> bool {
+fn comment_targets_page_body(page: &PageDoc, review: &ReviewData, comment: &CommentData) -> bool {
     match page {
         // On a roadmap page, doc-scoped comments point into phase bodies.
         PageDoc::Roadmap { .. } => comment.doc.is_none(),
         // On a phase page every shown comment targets the phase body:
         // phase-review comments directly, roadmap-review comments via the
         // doc filter in `comment_shown`.
-        PageDoc::Phase { .. } => match &review.target {
-            ReviewTarget::Item(ItemRef::Roadmap { .. }) => comment.doc.is_some(),
-            _ => true,
-        },
+        PageDoc::Phase { .. } => review.target.kind != "roadmap" || comment.doc.is_some(),
         PageDoc::Task { .. } => true,
     }
 }
 
 /// True when `comment` is doc-scoped to the phase with the given stem.
-fn doc_scoped_to_stem(comment: &ReviewComment, stem: &str) -> bool {
-    matches!(
-        &comment.doc,
-        Some(CommentDoc {
-            kind: CommentDocKind::Phase,
-            stem: s,
-        }) if s == stem
-    )
+fn doc_scoped_to_stem(comment: &CommentData, stem: &str) -> bool {
+    comment
+        .doc
+        .as_ref()
+        .is_some_and(|doc| doc.kind == "phase" && doc.stem == stem)
 }
 
 /// Cross-document link for a comment rendered away from its own document:
@@ -571,196 +882,54 @@ fn doc_scoped_to_stem(comment: &ReviewComment, stem: &str) -> bool {
 /// the roadmap review a doc-scoped comment came from.
 fn cross_link(
     project: &str,
-    page: &PageDoc<'_>,
-    review_id: &str,
-    review: &Review,
-    comment: &ReviewComment,
+    page: &PageDoc,
+    review: &ReviewData,
+    comment: &CommentData,
 ) -> Option<DocLink> {
     match page {
         PageDoc::Roadmap { roadmap, phases } => {
-            let CommentDoc {
-                kind: CommentDocKind::Phase,
-                stem,
-            } = comment.doc.as_ref()?;
-            let label = phases
-                .iter()
-                .find(|(s, _)| s == stem)
-                .map(|(_, doc)| {
-                    format!(
-                        "View in Phase {}: {}",
-                        doc.frontmatter.phase, doc.frontmatter.title
-                    )
-                })
-                .unwrap_or_else(|| format!("View in phase {stem}"));
+            let CommentScope { stem, .. } = comment.doc.as_ref()?;
+            let label = phases.iter().find(|phase| &phase.stem == stem).map_or_else(
+                || format!("View in phase {stem}"),
+                |phase| format!("View in {}", phase.label()),
+            );
             Some(DocLink {
                 label,
                 href: format!(
-                    "/projects/{project}/roadmaps/{roadmap}/phases/{stem}#comment-{review_id}-c{}",
-                    comment.id
+                    "/projects/{project}/roadmaps/{roadmap}/phases/{stem}#comment-{}-c{}",
+                    review.id, comment.id
                 ),
             })
         }
-        PageDoc::Phase { roadmap, .. } => match &review.target {
-            ReviewTarget::Item(ItemRef::Roadmap { .. }) => Some(DocLink {
-                label: format!("From roadmap review by {}", review.author),
-                href: format!("/projects/{project}/roadmaps/{roadmap}#review-{review_id}"),
-            }),
-            _ => None,
-        },
-        PageDoc::Task { .. } => None,
+        PageDoc::Phase { roadmap, .. } if review.target.kind == "roadmap" => Some(DocLink {
+            label: format!("From roadmap review by {}", review.author),
+            href: format!(
+                "/projects/{project}/roadmaps/{roadmap}#review-{}",
+                review.id
+            ),
+        }),
+        PageDoc::Phase { .. } | PageDoc::Task { .. } => None,
     }
 }
 
-/// Returns the quote text stored in the anchor itself, for anchors that no
-/// longer resolve anywhere.
-fn stored_quote(anchor: &Anchor) -> Option<String> {
-    match anchor {
-        Anchor::TextQuote { quote, .. } => Some(quote.clone()),
+/// Returns the quote text stored in the anchor itself (tagged on
+/// `anchor_type`), for anchors that no longer resolve anywhere.
+#[must_use]
+pub fn stored_quote(anchor: &Value) -> Option<String> {
+    match anchor["anchor_type"].as_str()? {
+        "text-quote" => anchor["quote"].as_str().map(str::to_string),
         // The snippet rdm captured at `created_commit` is what the comment
         // was about, whether or not those lines still match today.
-        Anchor::LineRange { snippet, .. } => Some(snippet.clone()),
+        "line-range" => anchor["snippet"].as_str().map(str::to_string),
         // A file-quote's text lives in the source repository, not in any
         // page this server renders, so there is nothing to highlight inline.
-        Anchor::FileQuote { .. } | Anchor::Unknown { .. } => None,
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn change_review(applied_commit: &str) -> Review {
-        Review {
-            id: "2026-09-26-0900-abcd".to_string(),
-            author: "reviewer".to_string(),
-            target: ReviewTarget::Change {
-                head: "a".repeat(40),
-                base: None,
-            },
-            state: ReviewState::Submitted,
-            verdict: None,
-            created: chrono::Utc::now(),
-            submitted: None,
-            created_commit: None,
-            implements: None,
-            change_branch: None,
-            follows: None,
-            comments: vec![ReviewComment {
-                id: 1,
-                doc: None,
-                status: rdm_ext_reviews::model::ReviewCommentStatus::Addressed,
-                applied_commit: Some(applied_commit.to_string()),
-                applied_commit_repo: None,
-                anchor: None,
-                anchor_state: None,
-                intended_path: None,
-                document: None,
-                body: "Finding.".to_string(),
-                reply: None,
-            }],
-        }
-    }
-
-    fn demo_store() -> (tempfile::TempDir, rdm_store_fs::FsStore) {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = rdm_store_fs::FsStore::new(dir.path());
-        rdm_core::ops::init::init(&mut store).unwrap();
-        rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-        rdm_kernel::store::Store::commit(&mut store).unwrap();
-        (dir, store)
-    }
-
-    /// A legacy change-review `applied_commit` that is not commit-shaped
-    /// (`HEAD`, core's own example) stays inert and verbatim — never a
-    /// broken `rdm:src@HEAD` link, never a character-filtered `EAD`.
-    #[test]
-    fn legacy_non_commit_applied_commit_stays_inert_and_verbatim() {
-        let (_dir, store) = demo_store();
-        let review = change_review("HEAD");
-        let refs = review.commit_refs();
-        let (inert, html) = applied_commit_view(
-            crate::test_kinds(),
-            &store,
-            "demo",
-            &refs,
-            &review.comments[0],
-        )
-        .unwrap();
-        assert_eq!(inert.as_deref(), Some("HEAD"));
-        assert_eq!(html, None);
-    }
-
-    /// A commit-shaped `applied_commit` renders as the commit link (here,
-    /// with no source configured, the non-navigable span plus its
-    /// annotations entry point).
-    #[test]
-    fn commit_shaped_applied_commit_renders_the_commit_link() {
-        let (_dir, store) = demo_store();
-        let sha = "0123456789abcdef0123456789abcdef01234567";
-        let review = change_review(sha);
-        let refs = review.commit_refs();
-        let (inert, html) = applied_commit_view(
-            crate::test_kinds(),
-            &store,
-            "demo",
-            &refs,
-            &review.comments[0],
-        )
-        .unwrap();
-        assert_eq!(inert, None);
-        let html = html.expect("a commit link");
-        assert!(
-            html.contains(&format!("?target=rdm%3Asrc%40{sha}")),
-            "{html}"
-        );
-        assert!(!html.contains("rdm-link-broken"), "{html}");
-    }
-
-    /// The link follows the repository the commit was recorded in, not the
-    /// review's kind: a source commit on a plan-document review links, and a
-    /// plan-repo commit on a change review stays inert.
-    #[test]
-    fn applied_commit_link_follows_the_recorded_repository() {
-        use rdm_ext_reviews::model::CommitRepo;
-
-        let (_dir, store) = demo_store();
-        let sha = "0123456789abcdef0123456789abcdef01234567";
-
-        let mut task_review = change_review(sha);
-        task_review.target = ReviewTarget::Item(ItemRef::Task {
-            slug: "fix-login".to_string(),
-        });
-        task_review.comments[0].applied_commit_repo = Some(CommitRepo::Source);
-        let refs = task_review.commit_refs();
-        let (inert, html) = applied_commit_view(
-            crate::test_kinds(),
-            &store,
-            "demo",
-            &refs,
-            &task_review.comments[0],
-        )
-        .unwrap();
-        assert_eq!(inert, None);
-        let html = html.expect("a commit link");
-        assert!(
-            html.contains(&format!("?target=rdm%3Asrc%40{sha}")),
-            "{html}"
-        );
-
-        let mut review = change_review(sha);
-        review.comments[0].applied_commit_repo = Some(CommitRepo::Plan);
-        let refs = review.commit_refs();
-        let (inert, html) = applied_commit_view(
-            crate::test_kinds(),
-            &store,
-            "demo",
-            &refs,
-            &review.comments[0],
-        )
-        .unwrap();
-        assert_eq!(inert.as_deref(), Some(sha));
-        assert_eq!(html, None);
-    }
 
     /// The `plan/<slug>` review-target kind has no page of its own, so
     /// `target_detail_href` points at its generic document page — a
@@ -804,13 +973,14 @@ mod tests {
     /// highlight inline and returns `None`.
     #[test]
     fn stored_quote_returns_none_for_a_file_quote_anchor() {
-        let anchor = Anchor::FileQuote {
-            path: "src/lib.rs".to_string(),
-            quote: "fn x() {}".to_string(),
-            occurrence: 1,
-            start_line: 1,
-            end_line: 1,
-        };
+        let anchor = json!({
+            "anchor_type": "file-quote",
+            "path": "src/lib.rs",
+            "quote": "fn x() {}",
+            "occurrence": 1,
+            "start_line": 1,
+            "end_line": 1,
+        });
         assert_eq!(stored_quote(&anchor), None);
     }
 
@@ -819,11 +989,22 @@ mod tests {
     /// `stored_quote` returns it verbatim.
     #[test]
     fn stored_quote_returns_the_quote_for_a_text_quote_anchor() {
-        let anchor = Anchor::TextQuote {
-            quote: "exact text".to_string(),
-            prefix: String::new(),
-            suffix: String::new(),
-        };
+        let anchor = json!({
+            "anchor_type": "text-quote",
+            "quote": "exact text",
+            "prefix": "",
+            "suffix": "",
+        });
         assert_eq!(stored_quote(&anchor), Some("exact text".to_string()));
+    }
+
+    /// A line-anchored comment shows its range; any other anchor none.
+    #[test]
+    fn line_label_names_a_line_range_anchor() {
+        let one = json!({ "anchor_type": "line-range", "start_line": 3, "end_line": 3 });
+        let many = json!({ "anchor_type": "line-range", "start_line": 3, "end_line": 5 });
+        assert_eq!(line_label(&one).as_deref(), Some("line 3"));
+        assert_eq!(line_label(&many).as_deref(), Some("lines 3-5"));
+        assert_eq!(line_label(&json!({ "anchor_type": "text-quote" })), None);
     }
 }
