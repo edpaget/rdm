@@ -1957,8 +1957,30 @@ submit`, through `formatCommentBody`, as an ordinary whole-document comment
 Triage treats it like any other whole-change comment: the implementer gets the
 criterion, or it is `wont-fix` with a reason.
 
-`escalated` gets no gate comment: the shipped code consumer never persists an
-incomplete-evidence escalation (`failure` suppresses the ladder).
+**An escalation is persisted too.** With `persist` on and a resolved source,
+the code engine always returns a ladder, whatever the outcome or failure; the
+only no-ladder cases are `persist` off and no resolved source (no
+`change/<head>` to record against). An `escalated` result carrying a non-empty
+`failure` gets the same `review-gate` comment, after any survivors: `What
+fails:` reads `The review escalated: <failure>` followed by the causes the
+evidence names (an absent or empty acceptance-criteria table, the budget and
+coverage clauses, and how many findings went ungraded), and `Why:` carries the
+failure verbatim. `persistReviewSummary` puts the failure after the escalation
+prefix. The review is submitted `request-changes`; `outcome`, `status`,
+`summary` and `reason` are classified before the ladder is built and are not
+changed by it. An `escalated` result with no `failure` (a plan-mode round-cap
+escalation) still gets no gate comment.
+
+The plan-review driver records failures the same way. With `persist` on, a unit
+whose review threw is still named in `failedUnits` and is listed on
+`failedUnitPersist` (`[{ kind, ident, failure, persistCommands, persistScript }]`,
+present and `[]` on a healthy run), whose ladder records a `request-changes`
+review on the unit's own target; a single phase/task target whose one unit
+failed also carries `outcome: 'escalated'`, `failure` and that ladder on the
+top-level result. An `implementation-plan` review that throws with a `planSlug`
+and `persist` on returns `{ outcome: 'escalated', failure, summary: 'plan
+review failed: <failure>', persistCommands, persistScript }`, recording the
+failure on `plan/<slug>`; with no slug or `persist` off it still throws.
 
 **WHO RUNS THE LADDER.** Nobody inside a workflow. `persistReviewCommands`
 returns the ordered command list as DATA; the engines hand it back on their

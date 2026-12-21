@@ -2209,7 +2209,8 @@ function summarizeFindings(findings) {
 // and `escalated` BOTH map to request-changes: rdm has no third "needs a human
 // decision" verdict. They stay tellable apart on the persisted artifact because
 // persistReviewSummary prefixes an escalated review's body with the mode's
-// `[code]`/`[plan]` escalation prefix.
+// `[code]`/`[plan]` escalation prefix (and, when the result carries one, the
+// `failure` text), and persistGateFinding adds a comment naming that failure.
 const PERSIST_VERDICT = { reviewed: 'approve', rework: 'request-changes', escalated: 'request-changes' };
 
 // persistVerdictFor(outcome) — THROWS on anything outside the vocabulary rather
@@ -2489,7 +2490,8 @@ function persistReviewSummary(result) {
   const r = result || {};
   const base = summarizeFindings(persistReviewSurvivors(r)) + (r.evidence ? '\n\nReview evidence:\n' + JSON.stringify(r.evidence, null, 2) : '');
   if (r.outcome === 'escalated') {
-    return gateFor(persistReviewMode(r), 'escalated').reasonPrefix + ' escalated: ' + base;
+    const failure = typeof r.failure === 'string' && r.failure !== '' ? r.failure + '\n\n' : '';
+    return gateFor(persistReviewMode(r), 'escalated').reasonPrefix + ' escalated: ' + failure + base;
   }
   return String(r.outcome) + ': ' + base;
 }
@@ -3255,7 +3257,8 @@ function persistReviewCommands(result, target, cfg, opts) {
   // A REWORK WITH NOTHING TO ACT ON still gets one comment (see
   // persistGateFinding): the acceptance table gated, no finding survived, and a
   // `request-changes` review with zero comments leaves triage nothing to
-  // resolve. It is written like every other persisted comment — headered
+  // resolve. A failure-carrying ESCALATION gets one too, after its survivors,
+  // naming the failure verbatim. It is written like every other persisted comment — headered
   // through formatCommentBody, whole-document on purpose — so it requests no
   // anchor and is not counted below.
   const gateFinding = persistGateFinding(result);
@@ -3366,10 +3369,21 @@ const PERSIST_GATE_FINDING_ID = 'review-gate';
 // supplied. `what_fails` is ONE line (`persistHeaderValue`), so a row's
 // multi-line evidence cannot break the comment body's `What fails: ` line.
 //
-// `escalated` is deliberately not covered: the shipped code consumer never
-// persists an incomplete-evidence escalation at all. Pure and total.
+// AN ESCALATION THAT CARRIES A `failure` gets the comment too, whatever its
+// survivors: the review ended without a trustworthy verdict, and the review is
+// the only record of why. `what_fails` reads `The review escalated: <failure>`
+// and, when `result.evidence` is present (code mode), appends the causes named
+// by that evidence — the acceptance-criteria table state, the budget and
+// coverage clauses (`budgetSummaryClause` / `coverageSummaryClause`, reused)
+// and how many findings went ungraded. Plan mode passes no evidence and gets
+// the failure alone. `why` carries the failure text untouched, so a multi-line
+// engine error is recorded verbatim. An `escalated` result with no `failure`
+// (a plan-mode round-cap escalation) still returns null. Pure and total.
 function persistGateFinding(result) {
   const r = result || {};
+  if (r.outcome === 'escalated' && typeof r.failure === 'string' && r.failure !== '') {
+    return persistEscalationFinding(r);
+  }
   if (r.outcome !== 'rework' || persistReviewSurvivors(r).length > 0) return null;
   const evidence = r.evidence || null;
   const table = evidence && Array.isArray(evidence.acTable) ? evidence.acTable : [];
@@ -3397,6 +3411,40 @@ function persistGateFinding(result) {
     severity: 'blocking',
     confidence: 100,
     what_fails: persistHeaderValue(what),
+  };
+}
+
+// persistEscalationFinding(result) — the gate finding for a failure-carrying
+// escalation (see persistGateFinding).
+function persistEscalationFinding(r) {
+  const evidence = r.evidence || null;
+  let what = 'The review escalated: ' + r.failure;
+  if (evidence) {
+    const coverage = evidence.coverage && (evidence.coverage.last || evidence.coverage);
+    const followUp = !!(coverage && coverage.followUp === true);
+    const causes = [];
+    if (!followUp) {
+      if (!Array.isArray(evidence.acTable)) causes.push('no acceptance-criteria table was produced');
+      else if (evidence.acTable.length === 0) causes.push('the acceptance-criteria table is empty');
+    }
+    const clauses = (
+      budgetSummaryClause(buildReviewBudget([evidence.budget], null)) +
+      coverageSummaryClause(buildReviewCoverage([evidence.coverage], null))
+    ).trim();
+    if (clauses) causes.push(clauses);
+    const ungraded = (Array.isArray(evidence.survivors) ? evidence.survivors : persistReviewSurvivors(r)).filter(
+      (f) => f && (f.unrefutedReason === 'budget' || f.refuterError)
+    ).length;
+    if (ungraded > 0) causes.push(ungraded + ' finding' + (ungraded === 1 ? '' : 's') + ' went ungraded');
+    if (causes.length) what += ' — ' + causes.join('; ');
+  }
+  return {
+    id: PERSIST_GATE_FINDING_ID,
+    concern: 'ac',
+    severity: 'blocking',
+    confidence: 100,
+    what_fails: persistHeaderValue(what),
+    why: 'Failure (verbatim): ' + r.failure,
   };
 }
 
@@ -5169,6 +5217,10 @@ function formatUnitBudget(budget) {
 // Returns the structured result the caller reports:
 //   - implementation-plan: { kind, outcome, summary, findings } plus, with a
 //     `planSlug` and `persist` on, the `persistCommands`/`persistScript` ladder.
+//     A plan review that throws with a `planSlug` and `persist` on returns
+//     `outcome: 'escalated'` and its `failure`, with a ladder recording it.
+//   - a failed unit, with `persist` on, is listed on `failedUnitPersist` with a
+//     ladder recording its failure on the unit's own target.
 //   - persisted targets: { kind, units:[…] } with a single phase/task target
 //     also flattened onto { outcome, summary, findings, persistCommands, … }.
 //     Nothing on the result writes to the reviewed item: the verdict is
@@ -5212,18 +5264,19 @@ async function runPlanReviewDriver(args, deps) {
   // already dismissed is re-reported rather than a live one being hidden.
   const wontFixedTexts = Array.isArray(parsed.wontFixedTexts) ? parsed.wontFixedTexts : []
 
-  // planPersistCommands(persistTarget, outcome, survivors) — THE ONE WRITER that
+  // planPersistCommands(persistTarget, outcome, survivors, failure) — THE ONE WRITER that
   // turns a plan-mode verdict into the exact command ladder recording it as a
   // REAL rdm review, so an agent's review is the same artifact a human's is. It
   // RUNS NOTHING: the ladder is returned on the unit result and the orchestrator
   // pastes it into Bash. A writer that throws (an unrepresentable target) logs
   // and yields null, leaving the outcome exactly as it was — a
   // review that could not be DESCRIBED is a lost audit trail, never a changed
-  // verdict.
-  function planPersistCommands(persistTarget, outcome, survivors) {
+  // verdict. A `failure` (a unit or plan review that threw) is recorded on the
+  // review — in its summary and one whole-document comment, verbatim.
+  function planPersistCommands(persistTarget, outcome, survivors, failure) {
     try {
       return persistReviewCommands(
-        { mode: 'plan', outcome: outcome, survivors: survivors },
+        { mode: 'plan', outcome: outcome, survivors: survivors, ...(failure ? { failure: failure } : {}) },
         persistTarget,
         { rdmBin: parsed.rdmBin, project: parsed.project }
       )
@@ -5326,31 +5379,56 @@ async function runPlanReviewDriver(args, deps) {
       : parsed.roadmap && parsed.phase
       ? parsed.rdmBin + ' phase show ' + parsed.phase + ' --roadmap ' + parsed.roadmap + projectFlag(parsed) + ' --format json'
       : null
-    const { survivors: rawSurvivors, budget, coverage } = await runPlanReview({
-      target: planTarget,
-      // The graded plan is read LINE-NUMBERED, like every unit's own
-      // document: `plan show --numbered`, or `cat -n` for a free-form file
-      // (BSD and GNU both print `%6d<TAB>`, the shape `show --numbered`
-      // prints). A free-form plan is never persisted, so its spans are only
-      // reported. The parent roadmap read below stays un-numbered.
-      itemCommand: slug
-        ? parsed.rdmBin + ' plan show ' + slug + projectFlag(parsed) + ' --numbered'
-        : 'cat -n -- ' + shellQuote(file),
-      roadmapCommand: parsed.roadmap
-        ? parsed.rdmBin + ' roadmap show ' + parsed.roadmap + projectFlag(parsed) + ' --format json'
-        : null,
-      implementsCommand: implementsCommand,
-      sourceCommand: sourceCommand,
-      reviewers: reviewers,
-      targetKind: 'implementation-plan',
-      maxRefutations: maxRefutations,
-      findModel: _findModel,
-      verifyModel: _verifyModel,
-      findEffort: _findEffort,
-      verifyEffort: _verifyEffort,
-      consolidateModel: _consolidateModel,
-      consolidateEffort: _consolidateEffort,
-    })
+    let planReview
+    try {
+      planReview = await runPlanReview({
+        target: planTarget,
+        // The graded plan is read LINE-NUMBERED, like every unit's own
+        // document: `plan show --numbered`, or `cat -n` for a free-form file
+        // (BSD and GNU both print `%6d<TAB>`, the shape `show --numbered`
+        // prints). A free-form plan is never persisted, so its spans are only
+        // reported. The parent roadmap read below stays un-numbered.
+        itemCommand: slug
+          ? parsed.rdmBin + ' plan show ' + slug + projectFlag(parsed) + ' --numbered'
+          : 'cat -n -- ' + shellQuote(file),
+        roadmapCommand: parsed.roadmap
+          ? parsed.rdmBin + ' roadmap show ' + parsed.roadmap + projectFlag(parsed) + ' --format json'
+          : null,
+        implementsCommand: implementsCommand,
+        sourceCommand: sourceCommand,
+        reviewers: reviewers,
+        targetKind: 'implementation-plan',
+        maxRefutations: maxRefutations,
+        findModel: _findModel,
+        verifyModel: _verifyModel,
+        findEffort: _findEffort,
+        verifyEffort: _verifyEffort,
+        consolidateModel: _consolidateModel,
+        consolidateEffort: _consolidateEffort,
+      })
+    } catch (e) {
+      // A FAILED PLAN REVIEW IS RECORDED when there is a target to record it
+      // against: a `request-changes` review on `plan/<slug>` naming the failure
+      // verbatim. With no slug or persist off there is none, so it propagates.
+      if (!(slug && persistOn)) throw e
+      const failure = String((e && e.message) || e)
+      _log('plan-review (implementation-plan): escalated — plan review failed: ' + failure)
+      const failedResult = {
+        kind: 'implementation-plan',
+        planSlug: slug,
+        outcome: 'escalated',
+        failure: failure,
+        summary: 'plan review failed: ' + failure,
+        findings: [],
+      }
+      const failedLadder = planPersistCommands('plan/' + slug, 'escalated', [], failure)
+      if (failedLadder) {
+        failedResult.persistCommands = failedLadder
+        failedResult.persistScript = failedLadder.join('\n')
+      }
+      return failedResult
+    }
+    const { survivors: rawSurvivors, budget, coverage } = planReview
     const survivors = suppressWontFixed(rawSurvivors, wontFixedTexts)
     // classifyPlanOutcome, NOT classifyRoundOutcome: the round cap stays out of
     // this mode, where the bound is the orchestrator's own revise budget.
@@ -5392,7 +5470,11 @@ async function runPlanReviewDriver(args, deps) {
   // Review each unit independently (parallel per-unit fan-out — a phase's
   // outcome never changes a sibling's). A single phase/task target is a
   // one-element list.
-  const results = await _parallel(units.map((u) => () => reviewUnit(u)))
+  // A thrown thunk is CAPTURED, not left to `parallel()` to degrade to null, so
+  // the failure text survives to be recorded on the unit's persisted review.
+  const results = await _parallel(
+    units.map((u) => () => reviewUnit(u).catch((e) => ({ unit: u, error: String((e && e.message) || e) })))
+  )
 
   const reported = []
   // Units whose thunk yielded nothing. `parallel()` degrades a thrown thunk to
@@ -5401,13 +5483,27 @@ async function runPlanReviewDriver(args, deps) {
   // exactly like one that reviewed every unit cleanly. Named on the result and
   // in the summary so the two can never be confused again.
   const failedUnits = []
+  // With persist on, each failed unit's failure is recorded as a
+  // `request-changes` review on the unit's own target — the ladder is returned
+  // here, one entry per failed unit.
+  const failedUnitPersist = []
   for (let i = 0; i < results.length; i++) {
     const r = results[i]
-    if (!r) {
-      const u = units[i]
+    if (!r || r.error !== undefined) {
+      const u = (r && r.unit) || units[i]
       const ident = u ? u.kind + '/' + u.ident : 'unit ' + (i + 1)
       failedUnits.push(ident)
       _log('plan-review (' + ident + '): the review produced no result — this unit was NOT reviewed')
+      if (persistOn && u) {
+        const failure = r && r.error ? r.error : 'the review produced no result'
+        const ladder = planPersistCommands(persistTargetFor(u, persist, units.length), 'escalated', [], failure)
+        const entry = { kind: u.kind, ident: u.ident, failure: failure }
+        if (ladder) {
+          entry.persistCommands = ladder
+          entry.persistScript = ladder.join('\n')
+        }
+        failedUnitPersist.push(entry)
+      }
       continue
     }
     const u = r.unit
@@ -5471,6 +5567,8 @@ async function runPlanReviewDriver(args, deps) {
     // sweep covered its phases must not have to tell absent from zero.
     failedUnits: failedUnits,
   }
+  // Present whenever persist is on (an array, `[]` on a healthy run).
+  if (persistOn) result.failedUnitPersist = failedUnitPersist
   if (kind !== 'roadmap' && reported.length === 1) {
     // Flatten a single phase/task target onto the top-level result.
     result.outcome = reported[0].outcome
@@ -5493,6 +5591,17 @@ async function runPlanReviewDriver(args, deps) {
   // says so loudest.
   if (!result.summary && failedUnits.length) {
     result.summary = 'plan-review (' + kind + '): 0 unit(s) reviewed' + skippedClause + failedClause
+  }
+  // A single phase/task target whose one unit failed: its failure ladder is the
+  // result's own, flattened like a reviewed unit's would be.
+  if (kind !== 'roadmap' && reported.length === 0 && failedUnitPersist.length === 1) {
+    const f = failedUnitPersist[0]
+    result.outcome = 'escalated'
+    result.failure = f.failure
+    if (f.persistCommands) {
+      result.persistCommands = f.persistCommands
+      result.persistScript = f.persistScript
+    }
   }
   _log(
     'plan-review (' + kind + '): ' + reported.length + ' unit(s) reviewed' + skippedClause + failedClause

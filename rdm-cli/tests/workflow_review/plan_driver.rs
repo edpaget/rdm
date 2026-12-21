@@ -2347,6 +2347,169 @@ fn failed_unit_named_not_dropped() {
     });
 }
 
+/// The error text every failing `runPlanReview` below returns: multi-line, so
+/// verbatim recording is observable.
+const PLAN_FAILURE: &str = "the plan pipeline broke:\n  every finder failed";
+
+/// Runs `script` and returns the review it created.
+fn land_review(repo: &PlanRepo, script: &str) -> Result<Value, Failure> {
+    let out = repo.run_ok(&Run::bare(), script)?;
+    let id = review_id(&out)
+        .ok_or_else(|| Failure::Check(format!("the ladder prints the id it created: {out}")))?;
+    repo.review(PROJECT, &id)
+}
+
+/// A failure's review: submitted, `request-changes`, one comment carrying the
+/// failure verbatim and naming no acceptance-criteria cause.
+fn assert_failure_review(review: &Value, target_kind: &str) -> Outcome {
+    check_eq!(review["state"], json!("submitted"), "submitted");
+    check_eq!(
+        review["verdict"],
+        json!("request-changes"),
+        "a failure never approves"
+    );
+    check_eq!(
+        review["target"]["kind"],
+        json!(target_kind),
+        "on the unit's target"
+    );
+    let cs = review["comments"].as_array().cloned().unwrap_or_default();
+    check_eq!(cs.len(), 1, "the one failure comment: {review}");
+    let body = cs[0]["body"].as_str().unwrap_or_default();
+    check!(
+        body.contains(PLAN_FAILURE),
+        "the comment carries the failure verbatim: {body}"
+    );
+    check!(
+        !body.contains("acceptance-criteria table"),
+        "a plan review names no acceptance-criteria cause: {body}"
+    );
+    Ok(())
+}
+
+#[test]
+fn failed_unit_with_persist_records_the_failure() {
+    run_real(|lib| {
+        let repo = plan_repo()?;
+        let mut js = Js::open(lib)?;
+        let d = drive_with(
+            &mut js,
+            with(&axes(), json!({ "task": "t", "tags": [], "persist": true })),
+            inert(),
+            |_| Err(PLAN_FAILURE.to_owned()),
+        )?;
+        let r = d.ok()?;
+        check_eq!(
+            r["outcome"],
+            json!("escalated"),
+            "a failed unit escalates: {r}"
+        );
+        check!(
+            r["failure"]
+                .as_str()
+                .is_some_and(|f| f.contains(PLAN_FAILURE)),
+            "the failure is reported: {r}"
+        );
+        let script = r["persistScript"].as_str().unwrap_or_default().to_owned();
+        assert_failure_review(&land_review(&repo, &script)?, "task")?;
+
+        // A sweep: the lost phase is still named, and its ladder is listed.
+        let d = drive_with(
+            &mut js,
+            with(
+                &axes(),
+                json!({ "roadmap": "r", "phases": [{ "stem": "phase-1-x" }, { "stem": "phase-2-y" }],
+                        "tags": [], "persist": true }),
+            ),
+            inert(),
+            |ctx| {
+                if ctx["target"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("phase-1-x"))
+                {
+                    Err(PLAN_FAILURE.to_owned())
+                } else {
+                    Ok(
+                        json!({ "survivors": [], "acTable": null, "budget": null, "coverage": null }),
+                    )
+                }
+            },
+        )?;
+        let r = d.ok()?;
+        check_eq!(
+            r["units"].as_array().map(Vec::len),
+            Some(2),
+            "the two reviewed units"
+        );
+        let failed = strings(&r["failedUnits"]);
+        check!(
+            failed.len() == 1 && failed[0].contains("phase-1-x"),
+            "the lost unit is named: {failed:?}"
+        );
+        check!(
+            r["summary"]
+                .as_str()
+                .is_some_and(|s| s.contains("NOT reviewed")),
+            "the summary never reads as a clean sweep: {r}"
+        );
+        let lost = r["failedUnitPersist"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        check_eq!(lost.len(), 1, "one failure ladder: {r}");
+        check_eq!(lost[0]["ident"], json!("phase-1-x"), "for the lost phase");
+        let script = lost[0]["persistScript"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let review = land_review(&repo, &script)?;
+        assert_failure_review(&review, "phase")?;
+        Ok(())
+    });
+}
+
+#[test]
+fn implementation_plan_failure_records_on_the_plan() {
+    run_real(|lib| {
+        let repo = plan_repo()?;
+        let mut js = Js::open(lib)?;
+        let d = drive_with(
+            &mut js,
+            with(
+                &axes(),
+                json!({ "implementationPlan": true, "planSlug": "p", "persist": true }),
+            ),
+            inert(),
+            |_| Err(PLAN_FAILURE.to_owned()),
+        )?;
+        let r = d.ok()?;
+        check_eq!(
+            r["outcome"],
+            json!("escalated"),
+            "a failed plan review escalates: {r}"
+        );
+        let script = r["persistScript"].as_str().unwrap_or_default().to_owned();
+        assert_failure_review(&land_review(&repo, &script)?, "plan")?;
+
+        // With persist off there is no target to record against: it throws.
+        let off = drive_with(
+            &mut js,
+            with(
+                &axes(),
+                json!({ "implementationPlan": true, "planSlug": "p", "persist": false }),
+            ),
+            inert(),
+            |_| Err(PLAN_FAILURE.to_owned()),
+        )?;
+        check!(
+            off.result.is_err(),
+            "persist off still throws: {:?}",
+            off.result
+        );
+        Ok(())
+    });
+}
+
 // --- E: the environment axes, executed ---------------------------------------------
 
 /// Every command a LIB run built or named: the reviewers' read commands, the

@@ -515,6 +515,10 @@ as the code ladder records the change review. Its comments are line-anchored (`r
 <start>-<end>`, spans the finders read off the numbered plan), and a refused line anchor lands
 whole-document mechanically, counted in `anchorsDegraded=`.
 
+If the plan-review result carries a non-empty `failure`, run its ladder (it records the failure as a
+`request-changes` review on `plan/<plan-slug>`) and park `blocked` with `[plan] plan review failed:
+<failure>` — do not enter step 7's revise loop on it.
+
 ### 7. Wait for the plan approval — ONE origin-blind read
 
 ```bash
@@ -740,7 +744,8 @@ another task) is recorded as a **document comment** (`review comment --document 
 plan-repo document, not about a source file. A ref naming no document is stored whole-document instead.
 It is not counted in `anchorsDegraded=`. A `rework` with no
 surviving finding carries **one** comment naming what gated — the unmet acceptance criterion, or the
-evidence gap — so a `request-changes` review always has something to resolve.
+evidence gap — so a `request-changes` review always has something to resolve. An escalation's
+review likewise carries one comment naming the failure and how many findings went ungraded.
 
 **A lost anchor never parks**, whatever its `anchor_state` or the finding's severity.
 `anchorsDegraded=` is informational — the number of lost anchors is a fact about the review, which
@@ -775,8 +780,9 @@ is recorded in `reviewCoverage`, so a thin set is a visible choice, not a silent
 Read the returned object and obey it:
 
 - `outcome: 'escalated'`, or a non-empty `failure` — including `'required review evidence is
-  incomplete'` — is a **park**. **You
-  MUST NOT** write `reviewed` on it.
+  incomplete'` — is a **park**. Run `persistScript` first when it is present (an escalation returns
+  one whenever `persist` is on and the source resolved), append its `reviewId` to `reviewIds`, then
+  park, naming that review id in the reason. **You MUST NOT** write `reviewed` on it.
 - The outcome is classified **before** the persist ladder is even built, and nothing recomposes it
   afterwards. An anchor that would not land is not a verdict: the ladder stores it whole-document,
   and it is triaged in step 13, never parked (see the persist block above).

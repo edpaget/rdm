@@ -2261,6 +2261,50 @@ fn persist_gate_finding_names_what_gated() {
                 "no gate finding for {none}"
             );
         }
+
+        // An escalation carrying a failure gets the gate comment, whatever its
+        // survivors: the failure is named and recorded verbatim.
+        let failure = "engine refused the run:\n  line two of the error";
+        let g = js.call(
+            "persistGateFinding",
+            vec![
+                json!({ "mode": "code", "outcome": "escalated", "failure": failure,
+                          "survivors": [{ "id": "s1", "severity": "concern", "what_fails": "x" }],
+                          "evidence": { "acTable": [], "survivors": [] } }),
+            ],
+        )?;
+        check_eq!(g["severity"], json!("blocking"), "an escalation gates");
+        let what = g["what_fails"].as_str().unwrap_or_default().to_owned();
+        check!(
+            what.contains("engine refused the run:")
+                && what.contains("line two of the error")
+                && what.contains("acceptance-criteria table is empty"),
+            "names the failure and the cause on one line: {what}"
+        );
+        check!(!what.contains('\n'), "one line: {what}");
+        check!(
+            g["why"].as_str().is_some_and(|w| w.ends_with(failure)),
+            "the failure is carried verbatim, newlines and all: {g}"
+        );
+        // Plan mode passes no evidence: the failure alone.
+        let g = js.call(
+            "persistGateFinding",
+            vec![json!({ "mode": "plan", "outcome": "escalated", "failure": "boom", "survivors": [] })],
+        )?;
+        check_eq!(
+            g["what_fails"],
+            json!("The review escalated: boom"),
+            "no evidence clauses without evidence"
+        );
+        // An escalation with no failure (a round-cap escalation) still has none.
+        check_eq!(
+            js.call(
+                "persistGateFinding",
+                vec![json!({ "mode": "plan", "outcome": "escalated", "survivors": [] })]
+            )?,
+            Value::Null,
+            "a failure-less escalation gets no gate finding"
+        );
         Ok(())
     });
 }

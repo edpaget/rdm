@@ -2153,7 +2153,8 @@ function summarizeFindings(findings) {
 // and `escalated` BOTH map to request-changes: rdm has no third "needs a human
 // decision" verdict. They stay tellable apart on the persisted artifact because
 // persistReviewSummary prefixes an escalated review's body with the mode's
-// `[code]`/`[plan]` escalation prefix.
+// `[code]`/`[plan]` escalation prefix (and, when the result carries one, the
+// `failure` text), and persistGateFinding adds a comment naming that failure.
 const PERSIST_VERDICT = { reviewed: 'approve', rework: 'request-changes', escalated: 'request-changes' };
 
 // persistVerdictFor(outcome) — THROWS on anything outside the vocabulary rather
@@ -2433,7 +2434,8 @@ function persistReviewSummary(result) {
   const r = result || {};
   const base = summarizeFindings(persistReviewSurvivors(r)) + (r.evidence ? '\n\nReview evidence:\n' + JSON.stringify(r.evidence, null, 2) : '');
   if (r.outcome === 'escalated') {
-    return gateFor(persistReviewMode(r), 'escalated').reasonPrefix + ' escalated: ' + base;
+    const failure = typeof r.failure === 'string' && r.failure !== '' ? r.failure + '\n\n' : '';
+    return gateFor(persistReviewMode(r), 'escalated').reasonPrefix + ' escalated: ' + failure + base;
   }
   return String(r.outcome) + ': ' + base;
 }
@@ -3199,7 +3201,8 @@ function persistReviewCommands(result, target, cfg, opts) {
   // A REWORK WITH NOTHING TO ACT ON still gets one comment (see
   // persistGateFinding): the acceptance table gated, no finding survived, and a
   // `request-changes` review with zero comments leaves triage nothing to
-  // resolve. It is written like every other persisted comment — headered
+  // resolve. A failure-carrying ESCALATION gets one too, after its survivors,
+  // naming the failure verbatim. It is written like every other persisted comment — headered
   // through formatCommentBody, whole-document on purpose — so it requests no
   // anchor and is not counted below.
   const gateFinding = persistGateFinding(result);
@@ -3310,10 +3313,21 @@ const PERSIST_GATE_FINDING_ID = 'review-gate';
 // supplied. `what_fails` is ONE line (`persistHeaderValue`), so a row's
 // multi-line evidence cannot break the comment body's `What fails: ` line.
 //
-// `escalated` is deliberately not covered: the shipped code consumer never
-// persists an incomplete-evidence escalation at all. Pure and total.
+// AN ESCALATION THAT CARRIES A `failure` gets the comment too, whatever its
+// survivors: the review ended without a trustworthy verdict, and the review is
+// the only record of why. `what_fails` reads `The review escalated: <failure>`
+// and, when `result.evidence` is present (code mode), appends the causes named
+// by that evidence — the acceptance-criteria table state, the budget and
+// coverage clauses (`budgetSummaryClause` / `coverageSummaryClause`, reused)
+// and how many findings went ungraded. Plan mode passes no evidence and gets
+// the failure alone. `why` carries the failure text untouched, so a multi-line
+// engine error is recorded verbatim. An `escalated` result with no `failure`
+// (a plan-mode round-cap escalation) still returns null. Pure and total.
 function persistGateFinding(result) {
   const r = result || {};
+  if (r.outcome === 'escalated' && typeof r.failure === 'string' && r.failure !== '') {
+    return persistEscalationFinding(r);
+  }
   if (r.outcome !== 'rework' || persistReviewSurvivors(r).length > 0) return null;
   const evidence = r.evidence || null;
   const table = evidence && Array.isArray(evidence.acTable) ? evidence.acTable : [];
@@ -3341,6 +3355,40 @@ function persistGateFinding(result) {
     severity: 'blocking',
     confidence: 100,
     what_fails: persistHeaderValue(what),
+  };
+}
+
+// persistEscalationFinding(result) — the gate finding for a failure-carrying
+// escalation (see persistGateFinding).
+function persistEscalationFinding(r) {
+  const evidence = r.evidence || null;
+  let what = 'The review escalated: ' + r.failure;
+  if (evidence) {
+    const coverage = evidence.coverage && (evidence.coverage.last || evidence.coverage);
+    const followUp = !!(coverage && coverage.followUp === true);
+    const causes = [];
+    if (!followUp) {
+      if (!Array.isArray(evidence.acTable)) causes.push('no acceptance-criteria table was produced');
+      else if (evidence.acTable.length === 0) causes.push('the acceptance-criteria table is empty');
+    }
+    const clauses = (
+      budgetSummaryClause(buildReviewBudget([evidence.budget], null)) +
+      coverageSummaryClause(buildReviewCoverage([evidence.coverage], null))
+    ).trim();
+    if (clauses) causes.push(clauses);
+    const ungraded = (Array.isArray(evidence.survivors) ? evidence.survivors : persistReviewSurvivors(r)).filter(
+      (f) => f && (f.unrefutedReason === 'budget' || f.refuterError)
+    ).length;
+    if (ungraded > 0) causes.push(ungraded + ' finding' + (ungraded === 1 ? '' : 's') + ' went ungraded');
+    if (causes.length) what += ' — ' + causes.join('; ');
+  }
+  return {
+    id: PERSIST_GATE_FINDING_ID,
+    concern: 'ac',
+    severity: 'blocking',
+    confidence: 100,
+    what_fails: persistHeaderValue(what),
+    why: 'Failure (verbatim): ' + r.failure,
   };
 }
 
@@ -4436,9 +4484,13 @@ let persistCommands = null
 // emitted ladder tallies it, so the REAL result is the ladder's own trailing
 // `anchorsDegraded=` line. Neither is a park signal: a lost anchor never parks.
 let persistDegraded = null
-if (persist && source && !failure) {
+// A failure does NOT suppress the ladder: an escalation is exactly where the
+// record matters most. It persists every surviving finding plus one gate
+// comment naming the failure verbatim (persistGateFinding). The only no-ladder
+// cases are `persist` off and no resolved `source` — nothing to record against.
+if (persist && source) {
   if (persist.on && persist.on !== 'change/' + source.head) throw new Error('source-bound persistence cannot target a different artifact')
-  const persistResult = { mode: 'code', outcome: outcome, survivors: survivors, evidence: evidence }
+  const persistResult = { mode: 'code', outcome: outcome, survivors: survivors, evidence: evidence, ...(failure ? { failure: failure } : {}) }
   const persistTarget = 'change/' + source.head
   // `documents`: routing context — the reviewed item itself and, when the
   // caller named one, the plan the change implements. A finding naming one of
@@ -4499,7 +4551,8 @@ if (persistCommands) {
   // reports their number as the review's `anchors_degraded`. A finding about
   // the item document or the plan lands as a document comment and is in
   // neither count, and a `rework` with no surviving finding carries one
-  // comment naming what gated.
+  // comment naming what gated. An escalation's ladder records its findings
+  // and one comment naming the failure verbatim; it is still `request-changes`.
   result.persistCommands = persistCommands
   result.persistScript = persistCommands.join('\n')
   // `persistDegraded` is an informational BUILD-TIME preview of how many

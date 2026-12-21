@@ -2119,6 +2119,235 @@ fn no_ac_reviewer_escalates() {
     });
 }
 
+// --- Escalations are persisted ---------------------------------------------------
+
+/// The four escalations the persist rule covers, each as `(name, extra args,
+/// fleet)`: two incomplete-evidence runs that still have findings (a hit
+/// refutation budget, an empty acceptance-criteria table) and two failures
+/// that produced none (an engine refusal before any agent, every finder
+/// failing).
+fn escalation_cases() -> Vec<(&'static str, Value, Agent)> {
+    vec![
+        (
+            "budget hit",
+            json!({ "maxRefutations": 1 }),
+            fleet(vec![
+                finding("budget-a", "concern", json!({})),
+                finding("budget-b", "concern", json!({ "concern": "tests" })),
+                finding("budget-c", "concern", json!({ "concern": "architecture" })),
+            ]),
+        ),
+        (
+            "empty AC table",
+            json!({}),
+            fleet_with_ac(json!([]), vec![finding("empty-ac", "concern", json!({}))]),
+        ),
+        (
+            "engine failure",
+            json!({ "findEffort": "turbo" }),
+            fleet(vec![]),
+        ),
+        (
+            "failed reviewers",
+            json!({}),
+            Agent::scripted(|_| Reply::Null),
+        ),
+    ]
+}
+
+/// Runs one escalation case on `pin` with `persist` set as given.
+fn escalate(
+    lib: &Lib,
+    pin: &Pin,
+    extra: &Value,
+    agent: &Agent,
+    persist: bool,
+) -> Result<Value, Failure> {
+    let a = merge(&[
+        persist_args(pin),
+        extra.clone(),
+        json!({ "persist": persist }),
+    ]);
+    run_driver(lib, REVIEW_ENGINE, a, agent)?.map_err(Failure::Js)
+}
+
+/// The failure text an escalated run's summary carries after its prefix.
+fn failure_text(r: &Value) -> Result<String, Failure> {
+    r["summary"]
+        .as_str()
+        .and_then(|s| s.strip_prefix("code review incomplete: "))
+        .map(str::to_owned)
+        .ok_or_else(|| Failure::Check(format!("an escalated summary names its failure: {r}")))
+}
+
+/// Lands an escalation's ladder and checks the review every escalation gets:
+/// submitted, `request-changes`, on `change/<head>`, carrying the gate
+/// comment. Returns `(review, gate comment body)`.
+fn land_escalation(fx: &Fx, pin: &Pin, r: &Value) -> Result<(Value, String), Failure> {
+    check_eq!(r["outcome"], json!("escalated"), "the run escalates: {r}");
+    check!(
+        r.get("gateCommands").is_none(),
+        "an escalation writes no status: {r}"
+    );
+    let (review, _) = land(fx, r)?;
+    check_eq!(review["state"], json!("submitted"), "submitted");
+    check_eq!(
+        review["verdict"],
+        json!("request-changes"),
+        "an escalation never approves"
+    );
+    check_eq!(review["target"]["kind"], json!("change"), "a change review");
+    check_eq!(
+        review["target"]["head"],
+        json!(pin.expected_head),
+        "on the reviewed head"
+    );
+    let gate = comment_with(&review, "finding-id: review-gate")?;
+    let body = gate["body"].as_str().unwrap_or_default().to_owned();
+    Ok((review, body))
+}
+
+#[test]
+fn budget_hit_escalation_persists_every_finding_and_the_cause() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let (_, extra, agent) = escalation_cases().remove(0);
+        let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, true)?;
+        let (review, gate) = land_escalation(&fx, &fx.roadmap_pin, &r)?;
+        for id in ["budget-a", "budget-b", "budget-c"] {
+            comment_with(&review, &format!("finding-id: {id}"))?;
+        }
+        check_eq!(
+            comments(&review).len(),
+            4,
+            "three findings and the gate comment"
+        );
+        check!(
+            gate.contains("review budget hit") && gate.contains("2 findings went ungraded"),
+            "the gate comment names the budget hit and the ungraded count: {gate}"
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn empty_ac_table_escalation_persists_the_finding_and_the_cause() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let (_, extra, agent) = escalation_cases().remove(1);
+        let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, true)?;
+        let (review, gate) = land_escalation(&fx, &fx.roadmap_pin, &r)?;
+        comment_with(&review, "finding-id: empty-ac")?;
+        check_eq!(
+            comments(&review).len(),
+            2,
+            "the finding and the gate comment"
+        );
+        check!(
+            gate.contains("the acceptance-criteria table is empty"),
+            "the gate comment names the empty table: {gate}"
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn engine_failure_persists_the_failure_verbatim() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let (_, extra, agent) = escalation_cases().remove(2);
+        let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, true)?;
+        check!(agent.calls().is_empty(), "refused before any agent ran");
+        let failure = failure_text(&r)?;
+        check!(
+            failure.contains("turbo"),
+            "the refusal names the bad effort: {failure}"
+        );
+        let (review, gate) = land_escalation(&fx, &fx.roadmap_pin, &r)?;
+        check_eq!(
+            comments(&review).len(),
+            1,
+            "only the gate comment: {review}"
+        );
+        check!(
+            gate.contains(&format!("Why: Failure (verbatim): {failure}")),
+            "the gate comment carries the failure verbatim: {gate}"
+        );
+        check!(
+            review["body"]
+                .as_str()
+                .is_some_and(|s| s.contains(&failure)),
+            "the review summary carries it too: {review}"
+        );
+        Ok(())
+    });
+}
+
+/// Every finder fails, so the review itself throws: the record is the thrown
+/// failure, with no coverage clause (no coverage was ever produced).
+#[test]
+fn failed_reviewers_escalation_persists_the_failure() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let (_, extra, agent) = escalation_cases().remove(3);
+        let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, true)?;
+        check_eq!(r["findings"], json!([]), "no finding was produced");
+        let failure = failure_text(&r)?;
+        let (review, gate) = land_escalation(&fx, &fx.roadmap_pin, &r)?;
+        check_eq!(
+            comments(&review).len(),
+            1,
+            "only the gate comment: {review}"
+        );
+        check!(
+            gate.contains(&format!("Why: Failure (verbatim): {failure}")),
+            "the gate comment carries the thrown failure verbatim: {gate}"
+        );
+        Ok(())
+    });
+}
+
+/// AC3: persisting never changes what an escalation reports.
+#[test]
+fn escalation_result_is_unchanged_by_persist() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        for ((name, extra, on), (_, _, off)) in
+            escalation_cases().into_iter().zip(escalation_cases())
+        {
+            let with = escalate(lib, &fx.roadmap_pin, &extra, &on, true)?;
+            let without = escalate(lib, &fx.roadmap_pin, &extra, &off, false)?;
+            check!(
+                with.get("persistScript").is_some(),
+                "{name}: persist on returns a ladder"
+            );
+            for key in ["outcome", "status", "summary", "reason", "failure"] {
+                check_eq!(
+                    with.get(key),
+                    without.get(key),
+                    "{name}: {key} is the same with persist on and off"
+                );
+            }
+        }
+        Ok(())
+    });
+}
+
+/// AC4: with persist off an escalation returns no ladder.
+#[test]
+fn escalation_without_persist_or_source_returns_no_ladder() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let (_, extra, agent) = escalation_cases().remove(0);
+        let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, false)?;
+        check_eq!(r["outcome"], json!("escalated"), "it escalates");
+        for key in ["persistCommands", "persistScript"] {
+            check!(r.get(key).is_none(), "persist off: no {key}: {r}");
+        }
+        Ok(())
+    });
+}
+
 #[test]
 fn unresolvable_source_escalates_without_dispatch() {
     run_real(|lib| {
