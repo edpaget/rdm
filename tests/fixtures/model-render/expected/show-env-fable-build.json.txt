@@ -3,6 +3,7 @@ status: 0
 --- stdout
 {
   "escalation_cap": "xhigh",
+  "escalation_enabled": true,
   "frontier": "opus",
   "host": "claude",
   "large": "opus",

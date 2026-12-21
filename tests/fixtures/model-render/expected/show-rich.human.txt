@@ -11,6 +11,7 @@ frontier: fable @ max
 review_floor: large
 plan_floor: medium
 escalation_cap: high
+escalation_enabled: true
 
 Step                Model              Effort
 plan                opus               high

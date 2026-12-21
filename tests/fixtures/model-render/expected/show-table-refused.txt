@@ -1,20 +1,21 @@
 $ rdm model show --format table
 status: 0
 --- stdout
-╭────────────────┬─────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ Field          │ Value                                                                                               │
-├────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ escalation_cap │ xhigh                                                                                               │
-│ frontier       │ opus                                                                                                │
-│ host           │ claude                                                                                              │
-│ large          │ opus                                                                                                │
-│ medium         │ opus                                                                                                │
-│ plan_floor     │ medium                                                                                              │
-│ preset         │                                                                                                     │
-│ presets        │ fable, fable-build                                                                                  │
-│ profiles       │ {"frontier":{"effort":"xhigh","model":"opus"},"large":{"effort":"high","model":"opus"},"medium":{"e │
-│ review_floor   │ medium                                                                                              │
-│ small          │ opus                                                                                                │
-│ steps          │ [{"effort":"medium","model":"opus","provider":"opus","step":"plan","tier":"medium"},{"effort":"medi │
-╰────────────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭────────────────────┬─────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Field              │ Value                                                                                           │
+├────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ escalation_cap     │ xhigh                                                                                           │
+│ escalation_enabled │ true                                                                                            │
+│ frontier           │ opus                                                                                            │
+│ host               │ claude                                                                                          │
+│ large              │ opus                                                                                            │
+│ medium             │ opus                                                                                            │
+│ plan_floor         │ medium                                                                                          │
+│ preset             │                                                                                                 │
+│ presets            │ fable, fable-build                                                                              │
+│ profiles           │ {"frontier":{"effort":"xhigh","model":"opus"},"large":{"effort":"high","model":"opus"},"medium" │
+│ review_floor       │ medium                                                                                          │
+│ small              │ opus                                                                                            │
+│ steps              │ [{"effort":"medium","model":"opus","provider":"opus","step":"plan","tier":"medium"},{"effort":" │
+╰────────────────────┴─────────────────────────────────────────────────────────────────────────────────────────────────╯
 --- stderr

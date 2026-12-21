@@ -11,6 +11,7 @@ frontier: gpt-6-astra @ xhigh
 review_floor: large
 plan_floor: medium
 escalation_cap: high
+escalation_enabled: true
 
 Step                Model         Effort
 plan                gpt-6-astra   xhigh

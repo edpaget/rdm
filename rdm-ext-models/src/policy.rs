@@ -1276,6 +1276,7 @@ pub fn show_view(
         review_floor: policy.review_floor().to_string(),
         plan_floor: policy.plan_floor().to_string(),
         escalation_cap: policy.escalation_cap().to_string(),
+        escalation_enabled: policy.escalation_enabled(),
         profiles: ModelProfilesJson {
             small: profile(ModelTier::Small),
             medium: profile(ModelTier::Medium),
@@ -3511,6 +3512,7 @@ mod tests {
         assert_eq!(view.review_floor, "medium");
         assert_eq!(view.plan_floor, "medium");
         assert_eq!(view.escalation_cap, "xhigh");
+        assert!(view.escalation_enabled);
         assert_eq!(view.steps.len(), 9);
         assert_eq!(view.steps[0].step, "plan");
         assert_eq!(view.steps[0].effort.as_deref(), Some("medium"));

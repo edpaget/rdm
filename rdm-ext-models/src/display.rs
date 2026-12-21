@@ -61,6 +61,7 @@ struct Policy {
     review_floor: String,
     plan_floor: String,
     escalation_cap: String,
+    escalation_enabled: bool,
     profiles: Profiles,
     steps: Vec<Step>,
 }
@@ -92,6 +93,7 @@ pub fn show(output: &Value) -> Result<View, serde_json::Error> {
         ("review_floor", policy.review_floor),
         ("plan_floor", policy.plan_floor),
         ("escalation_cap", policy.escalation_cap),
+        ("escalation_enabled", policy.escalation_enabled.to_string()),
     ];
     let rows = policy
         .steps
@@ -139,6 +141,7 @@ mod tests {
             "review_floor": "medium",
             "plan_floor": "large",
             "escalation_cap": "frontier",
+            "escalation_enabled": true,
             "profiles": {
                 "small": profile, "medium": profile, "large": profile, "frontier": profile
             },
@@ -151,6 +154,7 @@ mod tests {
         assert!(text.contains("fable (from flag)"), "{text}");
         assert!(text.contains("opus @ low"), "{text}");
         assert!(text.contains("review-find-cross  unset"), "{text}");
+        assert!(text.contains("escalation_enabled: true"), "{text}");
         let mut none = policy.clone();
         none["preset"] = Value::Null;
         none.as_object_mut().unwrap().remove("preset_source");

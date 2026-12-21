@@ -83,6 +83,12 @@ pub struct EscalationConfig {
     /// is a `claude`-only opt-in and is `xhigh` on `codex`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cap: Option<Effort>,
+    /// Whether the escalating steps climb the ladder at all (default
+    /// `true`). With `false`, `plan-revise` and `implement-rework` resolve
+    /// their rung-0 profile on every round; the escalation count is still
+    /// reported, and the revise and rework budgets are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
 }
 
 /// Configuration for the `[models]` table: model-tier sizing policy.
@@ -1043,7 +1049,8 @@ effort = "xhigh"
         assert_eq!(
             models.escalation,
             Some(EscalationConfig {
-                cap: Some(Effort::High)
+                cap: Some(Effort::High),
+                enabled: None,
             })
         );
         let out = config.to_toml().unwrap();
@@ -1054,6 +1061,25 @@ effort = "xhigh"
         assert_eq!(
             max.models.unwrap().escalation.unwrap().cap,
             Some(Effort::Max)
+        );
+    }
+
+    #[test]
+    fn escalation_enabled_parses_and_defaults_to_absent() {
+        let off = Doc::from_toml("[models.escalation]\nenabled = false\n").unwrap();
+        assert_eq!(off.models.unwrap().escalation.unwrap().enabled, Some(false));
+        let on = Doc::from_toml("[models.escalation]\nenabled = true\n").unwrap();
+        assert_eq!(on.models.unwrap().escalation.unwrap().enabled, Some(true));
+        let absent = Doc::from_toml("[models.escalation]\ncap = \"high\"\n").unwrap();
+        assert_eq!(absent.models.unwrap().escalation.unwrap().enabled, None);
+    }
+
+    #[test]
+    fn escalation_enabled_non_boolean_rejected() {
+        let err = Doc::from_toml("[models.escalation]\nenabled = \"no\"\n").unwrap_err();
+        assert!(
+            matches!(err, Error::ConfigParse(_)),
+            "expected ConfigParse, got {err:?}"
         );
     }
 

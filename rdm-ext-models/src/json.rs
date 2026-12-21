@@ -66,6 +66,9 @@ pub struct ModelPolicyJson {
     pub plan_floor: String,
     /// The configured escalation cap, before any per-host clamp.
     pub escalation_cap: String,
+    /// Whether the escalating steps climb the ladder
+    /// (`[models.escalation] enabled`, default `true`).
+    pub escalation_enabled: bool,
     /// Each tier's profile (the tier layer only).
     pub profiles: ModelProfilesJson,
     /// Each dispatch step, fully resolved.

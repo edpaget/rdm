@@ -100,6 +100,7 @@ fn model_policy_schema() -> Value {
         "review_floor",
         "plan_floor",
         "escalation_cap",
+        "escalation_enabled",
         "profiles",
         "steps",
     ])
