@@ -880,7 +880,7 @@ checkout to read, asking the cwd which worktree it is, and formatting output.
 | a follow-up's target and its ancestry rule (`resolve_follow_up_target`) | `rdm-core/src/change.rs` |
 | a follow-up's stamped base and inherited plan (`create_review`, `followed_review_head`) | `rdm-core/src/ops/reviews.rs` |
 | the follow-up chain the `reviewed` gate walks | `rdm-ext-gates/src/gate.rs` |
-| the default branch the merge base is taken against (`source_default_branch`) | `rdm-core/src/ops/reviews.rs` |
+| the default branch the merge base is taken against (`source_default_branch`) | `rdm-extkit/src/lib.rs` (`status`) |
 | `--implements` parsing and single-approved-plan inference | `rdm-ext-reviews/src/ops.rs` |
 | the git implementation | `rdm-git/src/source.rs` |
 | the drift-tip ladder (`resolve_drift_tip`) | `rdm-core/src/change.rs` |

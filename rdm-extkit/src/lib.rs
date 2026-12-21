@@ -350,6 +350,32 @@ pub mod status {
         .map_err(|e| kit.core(e))
     }
 
+    /// The default branch of `project`'s source repository: what a `change/`
+    /// review's merge base is computed against.
+    ///
+    /// Precedence: the project's own `source.default_branch`, else the plan
+    /// repo's `rdm.toml` `default_branch`, else the literal `"main"` — the same
+    /// ladder `rdm_ext_links::ops::resolve_code_link` walks for `rdm:src/`
+    /// resolution. Every extension that needs the source's default branch
+    /// calls this, so they all pick the same one.
+    ///
+    /// A project that cannot be loaded degrades to `config_default`: naming the
+    /// branch is not the place to fail a `review start`, and the merge-base
+    /// lookup that consumes it reports its own actionable error.
+    #[must_use]
+    pub fn source_default_branch(
+        store: &impl Store,
+        project: &str,
+        config_default: Option<&str>,
+    ) -> String {
+        rdm_core::io::load_project(store, project)
+            .ok()
+            .and_then(|doc| doc.frontmatter.source)
+            .and_then(|source| source.default_branch)
+            .or_else(|| config_default.map(str::to_string))
+            .unwrap_or_else(|| "main".to_string())
+    }
+
     /// Whether the `reviewed` gate is enabled for `project`.
     ///
     /// # Errors
@@ -1077,6 +1103,10 @@ pub mod schema {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::source_default_branch;
+    use rdm_core::document::Document;
+    use rdm_core::model::Project;
+    use rdm_kernel::store::{MemoryStore, Store};
     use serde::Deserialize;
     use serde_json::json;
 
@@ -1095,6 +1125,75 @@ mod tests {
         assert_eq!(err.code, "x.path-resolution-failed");
         let io = Kit::new("x").core(CoreError::Io(std::io::Error::other("disk")));
         assert_eq!(io.message, "I/O error: disk");
+    }
+
+    /// A store holding project `test`, with no `source` block.
+    fn setup_store() -> MemoryStore {
+        let mut store = MemoryStore::new();
+        write_project(&mut store, None);
+        store
+    }
+
+    /// Rewrites the test project with a `source` block.
+    fn with_source(store: &mut MemoryStore, repo: &str, default_branch: Option<&str>) {
+        write_project(
+            store,
+            Some(rdm_core::model::Source {
+                repo: repo.to_string(),
+                default_branch: default_branch.map(str::to_string),
+            }),
+        );
+    }
+
+    fn write_project(store: &mut MemoryStore, source: Option<rdm_core::model::Source>) {
+        let doc = Document {
+            frontmatter: Project {
+                name: "test".to_string(),
+                title: "Test Project".to_string(),
+                source,
+            },
+            body: String::new(),
+            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
+        };
+        store
+            .write(
+                &rdm_core::paths::project_md_path("test"),
+                doc.render().unwrap(),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn source_default_branch_walks_project_then_config_then_main() {
+        let mut store = setup_store();
+        // No `source` block at all: the plan repo's config wins, else "main".
+        assert_eq!(source_default_branch(&store, "test", None), "main");
+        assert_eq!(
+            source_default_branch(&store, "test", Some("trunk")),
+            "trunk"
+        );
+        // A `source` block with no default_branch is still not an answer.
+        with_source(&mut store, "/tmp/src", None);
+        assert_eq!(
+            source_default_branch(&store, "test", Some("trunk")),
+            "trunk"
+        );
+        // The project's own default_branch outranks the config's.
+        with_source(&mut store, "/tmp/src", Some("develop"));
+        assert_eq!(
+            source_default_branch(&store, "test", Some("trunk")),
+            "develop"
+        );
+    }
+
+    #[test]
+    fn source_default_branch_degrades_for_an_unknown_project() {
+        let store = setup_store();
+        assert_eq!(
+            source_default_branch(&store, "nope", Some("trunk")),
+            "trunk"
+        );
+        assert_eq!(source_default_branch(&store, "nope", None), "main");
     }
 
     #[test]

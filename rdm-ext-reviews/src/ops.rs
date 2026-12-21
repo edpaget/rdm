@@ -23,31 +23,6 @@ use rdm_extkit::items::{Calls, PlanItems, is_absent, is_unoffered};
 use rdm_kernel::source::SourceRepo;
 use rdm_kernel::store::{Store, VersionedStore};
 
-/// The branch a `change/` review's merge base is computed against.
-///
-/// Precedence: the project's own `source.default_branch`, else the plan
-/// repo's `rdm.toml` `default_branch`, else the literal `"main"` — the same
-/// ladder `rdm_ext_links::ops::resolve_code_link` walks for `rdm:src/`
-/// resolution, kept in core so every interface that starts a change review
-/// picks the same branch.
-///
-/// A project that cannot be loaded degrades to `config_default`: naming the
-/// branch is not the place to fail a `review start`, and the merge-base
-/// lookup that consumes it reports its own actionable error.
-#[must_use]
-pub fn source_default_branch(
-    store: &impl Store,
-    project: &str,
-    config_default: Option<&str>,
-) -> String {
-    rdm_core::io::load_project(store, project)
-        .ok()
-        .and_then(|doc| doc.frontmatter.source)
-        .and_then(|source| source.default_branch)
-        .or_else(|| config_default.map(str::to_string))
-        .unwrap_or_else(|| "main".to_string())
-}
-
 /// The status an approved plan stores, as `plan.list` filters on it.
 const APPROVED_PLAN: &str = "approved";
 
@@ -2011,7 +1986,8 @@ pub fn change_target(
             crate::change::resolve_follow_up_target(source, rev, followed_id, followed_head)
         }
         None => {
-            let default_branch = source_default_branch(store, project, Some(config_default));
+            let default_branch =
+                rdm_extkit::status::source_default_branch(store, project, Some(config_default));
             crate::change::resolve_change_target(source, rev, base, &default_branch)
         }
     }
@@ -2628,61 +2604,6 @@ mod tests {
             body: "Review summary.".to_string(),
             unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
         }
-    }
-
-    /// Rewrites the test project with a `source` block.
-    fn with_source(store: &mut MemoryStore, repo: &str, default_branch: Option<&str>) {
-        let doc = Document {
-            frontmatter: Project {
-                name: "test".to_string(),
-                title: "Test Project".to_string(),
-                source: Some(rdm_core::model::Source {
-                    repo: repo.to_string(),
-                    default_branch: default_branch.map(str::to_string),
-                }),
-            },
-            body: String::new(),
-            unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
-        };
-        store
-            .write(
-                &rdm_core::paths::project_md_path("test"),
-                doc.render().unwrap(),
-            )
-            .unwrap();
-    }
-
-    #[test]
-    fn source_default_branch_walks_project_then_config_then_main() {
-        let mut store = setup_store();
-        // No `source` block at all: the plan repo's config wins, else "main".
-        assert_eq!(source_default_branch(&store, "test", None), "main");
-        assert_eq!(
-            source_default_branch(&store, "test", Some("trunk")),
-            "trunk"
-        );
-        // A `source` block with no default_branch is still not an answer.
-        with_source(&mut store, "/tmp/src", None);
-        assert_eq!(
-            source_default_branch(&store, "test", Some("trunk")),
-            "trunk"
-        );
-        // The project's own default_branch outranks the config's.
-        with_source(&mut store, "/tmp/src", Some("develop"));
-        assert_eq!(
-            source_default_branch(&store, "test", Some("trunk")),
-            "develop"
-        );
-    }
-
-    #[test]
-    fn source_default_branch_degrades_for_an_unknown_project() {
-        let store = setup_store();
-        assert_eq!(
-            source_default_branch(&store, "nope", Some("trunk")),
-            "trunk"
-        );
-        assert_eq!(source_default_branch(&store, "nope", None), "main");
     }
 
     #[test]
