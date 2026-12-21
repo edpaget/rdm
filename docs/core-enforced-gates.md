@@ -360,9 +360,8 @@ projection for `gates.reviewed`, and
 plan-root convenience over it for callers that hold no loaded `Config`.
 `phase.update`/`task.update` (and so `rdm phase update`/`rdm task update`)
 call `resolve_reviewed_gate` through `rdm_extkit`'s status-write
-environment, and
-`rdm-server`'s `state::reviewed_gate_enabled` is a one-line delegation to
-`reviewed_gate_enabled_at`. This is
+environment, and `rdm-server`'s phase and task routes run those same
+operations, so the server resolves nothing itself. This is
 CLAUDE.md's layering contract applied to a config key: two interfaces
 re-deriving "is the gate on?" would drift — and the first draft of this phase
 proved it, because the server-side copy silently lacked the
@@ -471,7 +470,8 @@ not transitions, so they are never gated, as they never were.
 
 The backstop sees only writes made through the extension host — `rdm op
 call`, generated commands (`rdm phase update`/`rdm task update` among them),
-nested calls. rdm-server calls the gate directly (§ "Where the gate lives").
+nested calls, and every rdm-server route, which writes through those same
+operations.
 
 ## The operator override
 

@@ -828,8 +828,8 @@ independently revertible. The operator has committed to the whole sequence
    fail-closed backstop for any host-run changeset that moves an item into
    `reviewed`: it checks preconditions (a) and (b) without an observation,
    and that a context override is recorded in `gate_override`.
-   `rdm phase update`/`rdm task update` and rdm-server call the crate
-   directly; the server maps its errors by their extension error class
+   `rdm phase update`/`rdm task update` and rdm-server's routes reach it
+   through `phase.update`/`task.update`; the server maps its errors by their extension error class
    (`refused` to 409), with no gate-specific arm. Whether the gate is
    enabled stays resolved in core, and enabling it implies the requirement
    `gates = "*"`, so a build without the extension refuses the repo. The

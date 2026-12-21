@@ -43,6 +43,53 @@ Endpoints mirror the CLI commands. All endpoints accept and return JSON by defau
 | `GET` | `/projects/:project/docs/:kind` | List a kind's documents |
 | `GET` | `/projects/:project/docs/:kind/:id` | Show one document; the id may hold slashes (a phase is `<roadmap>/<stem>`) |
 
+## Routes run host operations
+
+Every route reads and writes plan data only through the operations of the
+host the server is given — the same operations `rdm` commands and
+[`/ops`](#operations-ops) run. The server itself depends on no extension.
+
+- **One session per request.** A request's host calls share one store, one
+  call context and one workspace. A write is one top-level call, so it
+  passes through the `pre-write`, `validate` and `post-write` subscribers
+  like any other: a subscriber's refusal is `409` and writes nothing. A
+  review form post refused that way answers `409` too — the HTML error
+  page, or `{"error": …}` for the enhanced client — where its other
+  failures redirect back to the page with the message.
+- **Bodies are operation outputs.** A resource's data is its read
+  operation's output (`task.show`, `phase.show`, `roadmap.show`,
+  `review.show`, a list's items), or a write's mutating operation's output,
+  with `_links` and `_embedded` added. Its keys are those
+  `rdm <kind> show --format json` prints.
+- **`X-Rdm-Actor: <name>`** names the actor of every call the request makes
+  (trimmed; blank is none). `review.start` takes it as the author when none
+  is given (`POST /projects/:project/reviews` still defaults a blank
+  `author` to `api`), `review.list`'s `mine` reads it, and a gate override
+  records it.
+- **`override_gate: "<reason>"`** on `PATCH …/tasks/:task` and
+  `PATCH …/roadmaps/:roadmap/phases/:phase` is the call's `gate.override`
+  entry, as `--override-gate <reason>` is for `rdm task update`: it moves the
+  item to `reviewed` past an enforcing gate and records the reason and
+  actor. Without an `X-Rdm-Actor` it is `400`; on a disabled gate, or with a
+  status other than `reviewed`, it is refused as the gates extension refuses
+  it.
+- **The workspace.** Every call on a project is given that project's source
+  repository: its configured local `source.repo` only — never the server's
+  working directory, and never the plan repo — or, without one, the note
+  saying why, which change-review and annotation reads report verbatim. It
+  is also given where the plan repo is. A server has no checkout, so none is
+  attached.
+- **The task list's `status`.** `GET …/tasks?status=<s>` lists the tasks in
+  status `s` (`all` for every one), as `rdm task list --status` does. With
+  no `status`, `show_completed=true` lists every task, and otherwise the
+  tasks in a non-terminal status (neither `done` nor `wont-fix`) are listed.
+- **Submitting a review.** `POST …/reviews/:review_id/submit` passes its
+  `summary` to `review.submit` as the summary. A blank summary that would
+  replace a non-empty one is refused (`400`); the submit form sends none
+  when its summary is blank.
+- Roadmap responses and pages carry the computed roadmap `status`
+  (`not-started`, `in-progress` or `done`), and no `last_changed`.
+
 ## Operations: `/ops`
 
 Every operation the server's host registers — the built-ins' and the trusted
@@ -70,8 +117,10 @@ and HTML. An unregistered name is `404`.
 - **Session.** Every call is one top-level call over the server's own
   changeset — the one its mutations journal to and `x-rdm-changeset` names —
   so `repo.commit` and `repo.discard` land or drop what HTTP clients staged,
-  and nothing else. The call attaches no workspace: an operation that reads
-  the source repository or a checkout fails as the host defines.
+  and nothing else. Its actor is the request's `X-Rdm-Actor`, and, when the
+  input's `project` is a string, it is given that project's workspace (see
+  [Routes run host operations](#routes-run-host-operations)); an operation
+  that reads a checkout fails as the host defines.
 - **`x-rdm-staged`** is set from the operation's `mutates`, not from the
   method: a mutating operation's response carries it (under the staging-only
   default) and runs the mutation policy as a mutating resource route does; a
@@ -182,7 +231,7 @@ Every review response also carries the review-level `anchors_degraded` count.
 
 | Request | Status |
 |---------|--------|
-| `document` that is not an item reference | `422` |
+| `document` that is not an item reference | `400` |
 | `document` naming a roadmap, phase, task or plan that does not exist | `404` |
 | `document` on a review that is not a `change/` review, alongside `anchor`, `line`, `intended_path` or a lost-anchor `anchor_state`, or naming a `change/` reference | `400` |
 
@@ -193,8 +242,8 @@ the stored `line-range` anchor's `snippet`; the request never supplies it.
 
 | Request | Status |
 |---------|--------|
-| Malformed `line` (`0`, `5-3`, non-numeric) | `422` |
-| A range past the end of the document at `created_commit` | `422` |
+| Malformed `line` (`0`, `5-3`, non-numeric) | `400` |
+| A range past the end of the document at `created_commit` | `400` |
 | `line` with `anchor` or `anchor_state`, or on a `change/` review | `400` |
 | A hand-built `line-range` `anchor` (here or on `PATCH …/comments/:id`) | `400`, pointing at `line` |
 
@@ -275,9 +324,8 @@ distinct code or commit link in the body.
 | Status | When |
 |--------|------|
 | `200` | the annotations, or — with no readable source repository — the fail-open note and no list |
-| `400` | `target` missing or empty, not a source-side reference (e.g. `task/x`), or malformed |
+| `400` | `target` missing or empty, not a source-side reference (e.g. `task/x`), or malformed; or the path is a directory or a submodule |
 | `404` | the revision does not resolve in the source repository, or the path does not exist there |
-| `422` | the path is a directory or a submodule |
 
 **No source repository fails open.** The server reads only a project's
 configured local `source.repo` (never its own working directory or the plan
@@ -375,7 +423,15 @@ Errors follow [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457)
 }
 ```
 
-Each `rdm-core` error variant maps to a specific HTTP status code. The mapping is exhaustive — adding a new error variant to core forces the server to handle it at compile time.
+An operation's error carries a class, and the status follows from it:
+`invalid-input` is `400` (every input refusal, including those that were
+`422` before the routes ran on operations), `not-found` `404`, `conflict`
+and `refused` (a rule's or a subscriber's refusal) `409`, and `internal`
+`500`, whose detail is withheld. The `detail` is the operation's message,
+which names input properties (`` `near_line` ``), not CLI flags. A request
+the server cannot parse at all — a malformed JSON body — is still `422`.
+The few store errors a route maps itself follow an exhaustive mapping over
+`rdm-core`'s error enum.
 
 ### Lost-update refusals (`409 Conflict`)
 
@@ -393,13 +449,15 @@ safe to retry after re-reading:
 
 With `gates.reviewed` enabled, a `PATCH` that sets a phase's or task's
 `status` to `reviewed` is refused with `409` until the review records exist
-([`core-enforced-gates.md`](core-enforced-gates.md)). The `detail` is the core
-error's message, which names the missing or broken record and the command
-that fixes it. The server observes no checkout, so the worktree and HEAD
+([`core-enforced-gates.md`](core-enforced-gates.md)), unless the request
+overrides it (`override_gate`, see
+[Routes run host operations](#routes-run-host-operations)). The `detail` is
+the gates extension's message, which names the missing or broken record and
+the command that fixes it. The server observes no checkout, so the worktree and HEAD
 checks do not apply to it:
 
-| Core error | When |
-|------------|------|
+| Refusal | When |
+|---------|------|
 | `GateNoApprovedPlan` | No `approved` plan implements the item. |
 | `GateNoApprovedChangeReview` | No approving `change/` review implements any of its approved plans. |
 | `GateFollowUpChain` | The only approving reviews are follow-ups whose chain is broken: a review they follow did not approve, is not `addressed`, is missing, implements another plan, or does not end where the follow-up starts. The `detail` names that review. |

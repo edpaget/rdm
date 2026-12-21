@@ -1,6 +1,6 @@
 # Architecture
 
-rdm is a Rust workspace with a layered architecture. The core library is the source of truth; CLI and server are thin adapters that parse input, call core, and format output.
+rdm is a Rust workspace with a layered architecture. Each domain rule lives in the extension that owns it, over the shared core library; CLI and server are thin adapters that parse input, dispatch host operations, and format output.
 
 ## Crate Layout
 
@@ -20,7 +20,7 @@ rdm (workspace)
 ├── rdm-ext-agent-config/ # library: the built-in `agent-config` extension — the guide, skills, workflows, agents and plugin tree `rdm agent-config` emits (no operations)
 ├── rdm-core/         # library: the shared layer below the extensions — vocabulary and base registry, shared field types and reference grammar, `Document<T>`, config and root resolution, the shared error enum, the mutation seam (over rdm-kernel, re-exporting none of it)
 ├── rdm-cli/          # binary: CLI porcelain over rdm-host, rdm-core and rdm-kernel (clap); compiles built-in extensions in by cargo feature (`ext-tasks`, `ext-projects`, `ext-search`, `ext-plans`, `ext-runs`, `ext-links`, `ext-roadmaps`, `ext-reviews`, `ext-agent-config`, `ext-models`, `ext-gates`, `ext-worktrees`, all default)
-├── rdm-server/       # library: REST API over rdm-host, rdm-core and rdm-kernel (axum), served by `rdm serve`
+├── rdm-server/       # library: REST API over rdm-host, rdm-core and rdm-kernel (axum), served by `rdm serve`; reaches plan data only through the host operations of the host its embedder gives it
 ├── rdm-store-fs/     # library: filesystem Store implementation (atomic writes)
 ├── rdm-store-git/    # library: git-backed Store implementation (wraps rdm-store-fs)
 ├── rdm-git/          # library: git primitives, GitSourceRepo, GitWorktreeRepo
@@ -34,7 +34,7 @@ Each domain rule lives in the extension crate (`rdm-ext-*`) that owns it, with t
 
 Core does no network I/O, and reads and writes plan documents only through the `Store` trait; the implementations live in separate crates (`rdm-store-fs`, `rdm-store-git`). Its one direct filesystem and environment access is locating the plan repo and resolving configuration (`root` and `config`: `rdm.toml`, the global config, `XDG_*`, `HOME` and the `RDM_*` overrides), [principles](principles.md) §1 carve-out (a).
 
-New interfaces — whether an editor integration or a WASM module — import and call `rdm-core`. They do not duplicate logic.
+New interfaces — whether an editor integration or a WASM module — build an extension host and dispatch its operations, as the CLI and the server do. They do not duplicate logic, and do not call an extension crate directly.
 
 ## The Kernel Boundary
 
@@ -55,7 +55,7 @@ rdm-git           -> rdm-kernel
 rdm-store-git     -> rdm-kernel, rdm-git, rdm-store-fs
 rdm-transcript    (no rdm dependency)
 rdm-cli           -> rdm-core, rdm-host, rdm-kernel, each rdm-ext-* (feature `ext-*`), rdm-server (feature `server`) and the backends
-rdm-server        -> rdm-core, rdm-host, rdm-kernel, rdm-extkit, rdm-ext-{gates,links,plans,reviews,roadmaps,runs,search,tasks} and the backends
+rdm-server        -> rdm-core, rdm-host, rdm-kernel and the backends (each rdm-ext-* its tests build a host from is a dev-dependency only)
 rdm-devtools      -> rdm-core, rdm-host, rdm-kernel, rdm-ext-{models,plans,reviews,roadmaps,runs,tasks}, rdm-transcript and the backends
 ```
 
@@ -69,7 +69,7 @@ rdm-devtools      -> rdm-core, rdm-host, rdm-kernel, rdm-ext-{models,plans,revie
 
 All persistence goes through the `Store` trait: core reads and writes plan documents only through it (its one direct filesystem access is the configuration carve-out [above](#core-is-the-source-of-truth)).
 
-- **`PlanRepo<S: Store>`** is generic over any `Store` implementation.
+- **`PlanRepo`** (in `rdm-kernel`, `store::repo`) is the plan-repo port: the session's changeset, merges and remotes. It is not generic over `Store`; a store that has one (`GitStore`) offers it through `VersionedStore::plan_repo`.
 - **`FsStore`** (in `rdm-store-fs`) provides filesystem storage with atomic writes via temp-file + rename.
 - **`GitStore`** (in `rdm-store-git`) wraps `FsStore` and adds git commits after each mutation.
 - **`MemoryStore`** (in `rdm-kernel`) is a first-class in-memory implementation used by all core tests — not a mock.
@@ -78,7 +78,7 @@ Staging semantics are built in: `Store::write()` and `Store::delete()` stage cha
 
 ## Interaction Layers Are Thin Adapters
 
-CLI commands parse arguments with `clap`, call the appropriate `rdm-core` function, and print the result. HTTP handlers extract path/query params, call core, and return a response. Neither layer contains business logic.
+CLI commands parse arguments with `clap`, dispatch the host operation the command is generated from, and print its output. HTTP handlers extract path/query params and the request body, dispatch host operations — one session of top-level calls per request, each write one call that passes through `pre-write`, `validate` and `post-write` — and render the outputs. Neither layer contains business logic.
 
 The server supports content negotiation: `application/hal+json` for API consumers (with `_links` for discoverability), `text/html` for browsers (via Askama templates), and RFC 9457 Problem Details for errors.
 

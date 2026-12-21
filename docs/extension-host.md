@@ -426,8 +426,11 @@ the worktrees extension's `RepoWorktreeProbe`, `resolve_review_source`
 and the status-write composition run inside an operation unchanged. `rdm-cli`'s
 `WorkspaceOwner` makes exactly the discoveries the commands make; both
 the CLI arms and `rdm op call` use it, so a command and its operation
-receive identical ports. An adapter with no checkout (`rdm serve`'s
-`/ops` route) attaches none, and a read fails with
+receive identical ports. `rdm serve` attaches, to every call a request
+makes, the `source` role of the project the request names — only that
+project's configured local `source.repo`, never the server's cwd, else the
+note why there is none as its location — and where the plan repo is; it has
+no checkout, so a `checkout` read fails with
 `NoRepository { role, facet }`. Event deliveries may read the workspace.
 
 **Local operations.** An operation whose hints set `local` acts on the
@@ -861,13 +864,13 @@ read-only `gate.check` operation rather than by linking it, and its
 `validate` subscriber on `phase` and `task` checks any host-run changeset
 that moves an item into `reviewed`. `rdm phase update`/`rdm task update` run
 `phase.update`/`task.update` on the built-in host, so they reach the gate the
-same way; rdm-server calls the crate directly. See
+same way, as do rdm-server's phase and task routes. See
 [`docs/core-enforced-gates.md`](core-enforced-gates.md).
 
 Reviews followed (`extract-review-workflow` phase 2): `rdm review` is
 generated from the reviews extension's operations and, but for `rdm review
-source`, exists only with the `ext-reviews` feature, and rdm-server calls
-the crate directly. `link.backlinks` reaches the review
+source`, exists only with the `ext-reviews` feature, and rdm-server's review
+routes call its operations. `link.backlinks` reaches the review
 comments anchored on a code location through the read-only
 `review.annotations` operation rather than by linking the crate; with no
 extension offering it, a code location's backlinks are its document links
@@ -895,15 +898,13 @@ needs `git`); `rdm verify resolve`, the projects extension's
 Tasks followed (`extract-roadmaps-and-tasks` phase 1): `rdm task` is
 generated from `rdm_ext_tasks`' operations and exists only with the
 `ext-tasks` feature (`rdm promote` moved to the roadmaps extension,
-below), and rdm-server's task handlers call the crate
-directly. Every other extension reads tasks only through the host, by
+below), and rdm-server's task handlers call its operations. Every other extension reads tasks only through the host, by
 the helper the worktrees extension introduced, now
 `rdm_extkit::items::PlanItems`: `task.get` for one task (review targets,
 a plan's `implements`, a run's target), `task.records` for every task
 (the needs-review queue, search, the backlog report), `task.list` for the
 tree's leaves, and `task.stamp-review` for `rdm review restamp`'s write.
-An `rdm` command or rdm-server handler (which now registers the tasks
-extension per request) hands those functions its store joined to a host
+An `rdm` command hands those functions its store joined to a host
 (`items::Hosted`): each call is a top-level call over the same store that
 never commits or discards it, so the caller's staged writes stay its
 own. With no extension offering the task operations, search, the backlog
@@ -914,7 +915,7 @@ Roadmaps and phases followed (`extract-roadmaps-and-tasks` phase 2): `rdm
 roadmap`, `rdm phase`, `rdm list`, `rdm next`, `rdm tree` and `rdm
 promote` are generated from `rdm_ext_roadmaps`' operations and exist only
 with the `ext-roadmaps` feature, and rdm-server's roadmap and phase
-handlers call the crate directly. `rdm promote` is the roadmaps
+handlers call its operations. `rdm promote` is the roadmaps
 extension's `roadmap.promote`, which reads the task through `task.get` and
 writes it through `task.fold-into`. `rdm describe` is the projects
 extension's `describe.show`, and exists only with the `ext-projects`
@@ -1515,7 +1516,10 @@ operation in that group is skipped (`first-party group`). A built-in
 operation without a `command` hint (the kernel's `doc.*`, the four op-only
 task operations, `roadmap.get`, `roadmap.records`, `phase.get`,
 `phase.stamp-review`, `plan.apply-verdict`,
-`review.annotations`, `review.records`, `worktree.status`, `model.agents`,
+`review.annotations`, `review.records`, `review.add-comment`,
+`review.edit-comment`, `review.remove-comment`, `review.anchor-selection`,
+`review.counts`, `review.on-document`, `link.resolve-text`,
+`link.annotations`, `worktree.status`, `model.agents`,
 `model.step` and the rest) has
 no
 generated command: it keeps its derived
