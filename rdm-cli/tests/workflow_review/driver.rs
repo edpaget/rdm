@@ -517,7 +517,7 @@ fn gate_false_writes_nothing() {
     });
 }
 
-/// Ported from main's review-driver.test.mjs (0f83454): `findEffort` /
+/// Ported from main's retired review-driver Node test (0f83454): `findEffort` /
 /// `verifyEffort` reach every finder and refuter dispatch, and a run without
 /// them dispatches no `effort` key at all.
 #[test]

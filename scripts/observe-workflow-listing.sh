@@ -2,8 +2,8 @@
 # Observe the RENDERED skill/slash-command listing and assert the `rdm-wf-`
 # engine-prefix contract against it.
 #
-# Why this exists as its own script rather than a section of
-# `verify-workflow-review.sh`: the listing is rendered by the Claude Code
+# Why this exists as its own script rather than a section of a CI-run
+# harness: the listing is rendered by the Claude Code
 # client from `.claude/`, not by anything in this repo, so the only way to
 # check it is to ask a real client. That makes this NON-HERMETIC — it needs
 # the `claude` CLI, credentials, and a network round trip — which is exactly
@@ -20,12 +20,10 @@
 # to the `retire-static-grep-harnesses` plan (2026-09-23): it exercised no
 # `claude` CLI, no network, nothing real — a hermetic stand-in built entirely
 # from source-derived text, which is exactly the grep-based-static-check shape
-# the amendment removes everywhere else. `verify-workflow-review.sh` § 2d no
-# longer invokes this script; § 2d now gates only the `rdm-wf-*.js` engine
-# filename set and the shipped template copies' byte-identity to the local
-# engines (its meta.name-parity and engine/skill-disjointness checks were
-# retired in the same pass). Only the live capture below — checked against
-# what a real client actually renders — remains, and it is not CI-run.
+# the amendment removes everywhere else. No harness invokes this script, and
+# the shell harness that once did is itself retired. Only the live capture
+# below — checked against what a real client actually renders — remains, and
+# it is not CI-run.
 #
 # Requires: the `claude` CLI on PATH, authenticated.
 

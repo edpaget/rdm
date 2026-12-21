@@ -6,9 +6,9 @@
 //! [`redact`] applies the seven redaction rules and compares byte for byte.
 //! A changed shape is re-blessed deliberately with the ignored [`bless`]
 //! case (see [`redact::BLESS`] and `tests/golden/README.md`); it is the only
-//! test that writes into the checkout. Ported from the retired
-//! `scripts/verify-golden-json.sh`, `scripts/capture-golden.sh` and their
-//! two shell libraries; see `docs/test-migration-inventory.md` § 8.
+//! test that writes into the checkout. Ported from a retired golden-JSON
+//! shell harness, its capture script and their two shell libraries; see
+//! `docs/test-migration-inventory.md` § 8.
 
 #[macro_use]
 #[path = "../common/workflow_support.rs"]
