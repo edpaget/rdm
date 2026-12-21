@@ -49,6 +49,7 @@ use serde_json::{Value, json};
 use crate::content_type::ResponseFormat;
 use crate::error::extension_error_response;
 use crate::extract::see_other_response;
+use crate::handlers::reviews::submit_verdict;
 use crate::host::{RequestCall, Session, request_actor};
 use crate::review_views::{ReviewData, target_detail_href};
 use crate::state::AppState;
@@ -671,8 +672,7 @@ pub async fn remove_comment_form(
 /// Form body for `POST /projects/:project/reviews/:review_id/form/submit`.
 #[derive(Deserialize)]
 pub struct SubmitReviewForm {
-    /// Verdict radio value; empty when none was picked (the operation
-    /// refuses it).
+    /// Verdict radio value; empty when none was picked, which is refused.
     #[serde(default)]
     verdict: String,
     /// Summary textarea. Blank keeps the current summary: no `body` is
@@ -696,11 +696,11 @@ pub async fn submit_review_form(
             Ok((_, href)) => href,
             Err(e) => return error_page(e),
         };
-        let mut input = json!({ "project": project, "review_id": review_id });
-        let verdict = req.verdict.trim();
-        if !verdict.is_empty() {
-            input["verdict"] = Value::from(verdict);
-        }
+        let verdict = match submit_verdict(&review_id, Some(&req.verdict)) {
+            Ok(verdict) => verdict,
+            Err(e) => return failed(&e, false, &target_href, DRAFT_FRAGMENT),
+        };
+        let mut input = json!({ "project": project, "review_id": review_id, "verdict": verdict });
         if !req.summary.trim().is_empty() {
             input["body"] = Value::from(req.summary.clone());
         }

@@ -85,6 +85,9 @@ rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 predicates = "3"
 # Golden JSON redaction (`tests/golden_json`).
 regex = "1"
+# A pseudo-terminal for stdin, for what a command does only at a terminal
+# (`tests/cli_review.rs`).
+rustix = { workspace = true, features = ["fs", "pty"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 # Parsing the scbench wrapper's plan-repo `rdm.toml` (`tests/scbench_wrapper_gate`).

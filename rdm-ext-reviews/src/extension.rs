@@ -440,14 +440,13 @@ fn operations() -> Vec<OperationSpec> {
         Op {
             name: "review.submit",
             summary: "Submit a draft review with a verdict",
-            required: &["project", "review_id"],
+            required: &["project", "review_id", "verdict"],
             properties: json!({
                 "project": project_of("Project the review belongs to"),
                 "review_id": review_id("Id of the draft review to submit"),
                 "verdict": described(
                     enum_of(VERDICTS),
-                    "Overall verdict (approve, request-changes, or comment). A review cannot be \
-                     submitted without one"
+                    "Overall verdict (approve, request-changes, or comment)"
                 ),
                 "body": described(
                     string(),
@@ -777,7 +776,7 @@ struct CommentInput {
 struct SubmitInput {
     project: String,
     review_id: String,
-    verdict: Option<String>,
+    verdict: String,
     body: Option<String>,
 }
 
@@ -1478,7 +1477,7 @@ impl Extension for ReviewsExtension {
                     verdict,
                     body,
                 } = KIT.input(raw)?;
-                let verdict = KIT.parse::<Verdict>(verdict)?;
+                let verdict = KIT.parse::<Verdict>(Some(verdict))?;
                 if body.as_deref().is_some_and(|b| b.trim().is_empty()) {
                     let existing =
                         crate::ops::get_review(&store, &project, &review_id).map_err(core)?;

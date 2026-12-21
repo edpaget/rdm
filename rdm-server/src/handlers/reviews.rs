@@ -19,11 +19,14 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use rdm_core::model::ReviewTarget;
+use rdm_host::{ErrorClass, ExtensionError};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::content_type::ResponseFormat;
-use crate::error::{json_rejection_response, problem_detail_into_response};
+use crate::error::{
+    extension_error_response, json_rejection_response, problem_detail_into_response,
+};
 use crate::extract::{hal_created_response, hal_response};
 use crate::hal::{HalLink, HalResource};
 use crate::host::{RequestCall, request_actor};
@@ -401,13 +404,41 @@ pub async fn update_comment(
 /// Request body for `POST /projects/:project/reviews/:review_id/submit`.
 #[derive(Deserialize, Default)]
 pub struct SubmitReviewRequest {
-    /// Overall verdict (approve, request-changes, or comment). Omitting it
-    /// is refused (400).
+    /// Overall verdict (approve, request-changes, or comment). Omitting it,
+    /// or leaving it blank, is refused (400).
     verdict: Option<String>,
     /// Replaces the review's summary body before submitting, if given. A
     /// blank value never replaces a non-empty summary, and is otherwise
     /// ignored — `review.submit`'s `body` rule.
     summary: Option<String>,
+}
+
+/// The verdict a submit of `review_id` names, trimmed.
+///
+/// `review.submit`'s input requires one, and the host's refusal of an input
+/// without it names the operation and a JSON pointer, so the submit routes
+/// check for it before the call.
+///
+/// # Errors
+///
+/// A missing or blank verdict, with a message naming the three it can be.
+pub(crate) fn submit_verdict<'a>(
+    review_id: &str,
+    verdict: Option<&'a str>,
+) -> Result<&'a str, ExtensionError> {
+    verdict
+        .map(str::trim)
+        .filter(|verdict| !verdict.is_empty())
+        .ok_or_else(|| {
+            ExtensionError::new(
+                "server.missing-verdict",
+                format!(
+                    "review '{review_id}' cannot be submitted without a verdict — provide \
+                     approve, request-changes, or comment"
+                ),
+                ErrorClass::InvalidInput,
+            )
+        })
 }
 
 /// `POST /projects/:project/reviews/:review_id/submit` — submit a draft
@@ -419,8 +450,9 @@ pub async fn submit_review(
     payload: Result<axum::Json<SubmitReviewRequest>, JsonRejection>,
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
-    let mut input = json!({ "project": project, "review_id": review_id });
-    set(&mut input, "verdict", req.verdict.map(Value::from));
+    let verdict = submit_verdict(&review_id, req.verdict.as_deref())
+        .map_err(|e| extension_error_response(e, ResponseFormat::HalJson))?;
+    let mut input = json!({ "project": project, "review_id": review_id, "verdict": verdict });
     set(&mut input, "body", req.summary.map(Value::from));
     let review = state
         .run(
@@ -1972,16 +2004,30 @@ mod tests {
         let (_dir, state) = setup();
         let id = draft_with_anchored_comment(&state).await;
         let uri = format!("/projects/demo/reviews/{id}/submit");
-        let response = send(&state, post_json(&uri, "{}")).await;
-        assert_eq!(response.status(), 400);
-        let json = json_body(response).await;
+        for body in [
+            r#"{"summary":"Looks fine."}"#,
+            r#"{"verdict":"","summary":"Looks fine."}"#,
+            r#"{"verdict":"  ","summary":"Looks fine."}"#,
+        ] {
+            let response = send(&state, post_json(&uri, body)).await;
+            assert_eq!(response.status(), 400, "{body}");
+            let json = json_body(response).await;
+            assert_eq!(
+                json["detail"],
+                format!(
+                    "review '{id}' cannot be submitted without a verdict — provide approve, \
+                     request-changes, or comment"
+                ),
+                "{body}"
+            );
+        }
+        // The refused submits keep nothing, the summary included.
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(
-            json["detail"],
-            format!(
-                "review '{id}' cannot be submitted without a verdict — provide approve, \
-                 request-changes, or comment"
-            )
+            doc.frontmatter.state,
+            rdm_ext_reviews::model::ReviewState::Draft
         );
+        assert_eq!(doc.body, "");
     }
 
     #[tokio::test]

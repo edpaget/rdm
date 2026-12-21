@@ -3223,7 +3223,7 @@ mod tests {
                 "--body takes 1 hyphen-values",
                 "--no-edit",
                 "--project takes 1",
-                "--verdict takes 1 one of approve|request-changes|comment",
+                "--verdict required takes 1 one of approve|request-changes|comment",
             ],
         ),
         (

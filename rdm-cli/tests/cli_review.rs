@@ -1621,7 +1621,7 @@ fn review_comment_empty_body_errors() {
 }
 
 #[test]
-fn review_submit_without_a_verdict_lists_the_verdicts() {
+fn review_submit_requires_verdict_flag() {
     let plan = init_plan_repo();
     let id = start_review(&plan, "task/item-x");
     rdm()
@@ -1630,9 +1630,7 @@ fn review_submit_without_a_verdict_lists_the_verdicts() {
         .args(["review", "submit", &id, "--no-edit", "--project", "demo"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains(
-            "cannot be submitted without a verdict — provide approve, request-changes, or comment",
-        ));
+        .stderr(predicate::str::contains("--verdict"));
 }
 
 #[test]
@@ -2878,6 +2876,79 @@ fn review_submit_no_edit_absent_stays_non_interactive_under_open_stdin_pipe() {
     // the command above if it had), so the review's body stays empty.
     let review = show_review_json(&plan, &id);
     assert_eq!(review["body"], "");
+}
+
+/// Runs `rdm --root <plan> <args>` with a pseudo-terminal as its stdin and
+/// `editor` as `$EDITOR`/`$VISUAL`: what a user at a terminal gets.
+fn run_at_a_terminal(plan: &TempDir, args: &[&str], editor: &Path) -> std::process::Output {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+
+    // `NOCTTY`: the terminal must not become this test process's own. The
+    // controller stays open until the command exits.
+    let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+    grantpt(&controller).unwrap();
+    unlockpt(&controller).unwrap();
+    let terminal = rustix::fs::open(
+        ptsname(&controller, Vec::new()).unwrap(),
+        OFlags::RDWR | OFlags::NOCTTY,
+        Mode::empty(),
+    )
+    .unwrap();
+
+    std::process::Command::new(env!("CARGO_BIN_EXE_rdm"))
+        .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
+        .env("EDITOR", editor)
+        .env("VISUAL", editor)
+        .arg("--root")
+        .arg(plan.path())
+        .args(args)
+        .stdin(terminal)
+        .output()
+        .unwrap()
+}
+
+/// A forgotten `--verdict` is refused before the editor opens, so no summary
+/// is written only to be thrown away.
+#[test]
+fn review_submit_without_a_verdict_is_refused_before_the_editor_opens() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let plan = init_plan_repo();
+    let id = start_review(&plan, "task/item-x");
+    add_plain_comment(&plan, &id, "First comment.");
+
+    let scripts = TempDir::new().unwrap();
+    let marker = scripts.path().join("editor-ran");
+    let editor = scripts.path().join("editor.sh");
+    fs::write(
+        &editor,
+        format!(
+            "#!/bin/sh\ntouch '{}'\necho 'My summary.' > \"$1\"\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let submit = ["review", "submit", &id, "--project", "demo"];
+    let out = run_at_a_terminal(&plan, &submit, &editor);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(!marker.exists(), "the editor ran: {stderr}");
+    assert!(stderr.contains("--verdict"), "{stderr}");
+    assert_eq!(show_review_json(&plan, &id)["state"], "draft");
+
+    // With a verdict, the same terminal does open the editor.
+    let out = run_at_a_terminal(
+        &plan,
+        &[&submit[..], &["--verdict", "approve"]].concat(),
+        &editor,
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(marker.exists(), "the editor did not run: {stderr}");
+    assert_eq!(show_review_json(&plan, &id)["body"], "My summary.\n");
 }
 
 #[test]
