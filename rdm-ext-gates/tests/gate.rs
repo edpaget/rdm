@@ -17,7 +17,6 @@
 //! `review.records`, so every evaluation runs joined to a host of the real
 //! plans and reviews extensions ([`gate_host`]) over the test's store.
 
-use chrono::Utc;
 use jiff::civil::{Date, date};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
@@ -31,6 +30,7 @@ use rdm_ext_roadmaps::model::*;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::items::{Calls, Hosted};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost};
+use rdm_kernel::Timestamp;
 use rdm_kernel::store::{MemoryStore, Store};
 use serde_json::json;
 
@@ -475,7 +475,7 @@ fn add_change_review(
                 },
                 state,
                 verdict,
-                created: Utc::now(),
+                created: Timestamp::now(),
                 submitted: None,
                 created_commit: None,
                 implements: Some(ItemRef::Plan {
@@ -1710,7 +1710,7 @@ fn link(id: &str, head: char, base: Option<char>, follows: Option<&str>) -> Revi
         },
         state: ReviewState::Addressed,
         verdict: Some(Verdict::Approve),
-        created: Utc::now(),
+        created: Timestamp::now(),
         submitted: None,
         created_commit: None,
         implements: Some(ItemRef::Plan {

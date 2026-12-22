@@ -8,7 +8,6 @@
 //! (`plan.apply-verdict`); a refusal comes from a `pre-write` subscriber on
 //! the `plan` kind.
 
-use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
@@ -21,6 +20,7 @@ use rdm_host::{
     CallContext, Event, EventDetail, EventName, Extension, ExtensionError, ExtensionHost, Host,
     Manifest, Ports, Reason, Subscription, Verdict as EventVerdict,
 };
+use rdm_kernel::Timestamp;
 use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
 use serde_json::{Value, json};
 
@@ -127,7 +127,7 @@ fn seeded() -> MemoryStore {
                 }),
                 state: ReviewState::Draft,
                 verdict: None,
-                created: Utc::now(),
+                created: Timestamp::now(),
                 submitted: None,
                 created_commit: None,
                 implements: None,

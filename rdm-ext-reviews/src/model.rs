@@ -11,10 +11,10 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
 use rdm_core::document::DeclaredKeys;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{AnchorState, ParseError, ReviewGuidance, ReviewTarget, StatusNote};
+use rdm_kernel::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Lifecycle state of a review.
@@ -628,10 +628,10 @@ pub struct Review {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verdict: Option<Verdict>,
     /// When the review was started.
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
     /// When the review was submitted; absent on drafts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub submitted: Option<DateTime<Utc>>,
+    pub submitted: Option<Timestamp>,
     /// Plan-repo HEAD when the review started — the version of the target
     /// the reviewer saw. Optional so files from older formats still load.
     #[serde(default, skip_serializing_if = "Option::is_none")]

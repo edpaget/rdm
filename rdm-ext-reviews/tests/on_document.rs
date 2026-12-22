@@ -2,11 +2,11 @@
 
 mod support;
 
-use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
 use rdm_ext_reviews::model::{Review, ReviewState, Verdict};
+use rdm_kernel::Timestamp;
 use rdm_kernel::store::Store;
 use serde_json::{Value, json};
 use support::{PROJECT, Repo};
@@ -57,8 +57,8 @@ fn change_review(repo: &mut Repo, id: &str, plan: &str) {
                 },
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::Approve),
-                created: Utc::now(),
-                submitted: Some(Utc::now()),
+                created: Timestamp::now(),
+                submitted: Some(Timestamp::now()),
                 created_commit: None,
                 implements: Some(ItemRef::Plan {
                     slug: plan.to_string(),

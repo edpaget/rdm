@@ -6,8 +6,8 @@
 //! ([`rdm_core::json::PlanRefJson`]) is phase and task output and stays
 //! there.
 
-use chrono::{DateTime, Utc};
 use jiff::civil::Date;
+use rdm_kernel::Timestamp;
 use serde::Serialize;
 
 use crate::model::{Plan, PlanStatus};
@@ -102,7 +102,7 @@ pub struct PlanReviewRefJson {
     pub verdict: Option<String>,
     /// When the review was submitted; absent on drafts.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub submitted: Option<DateTime<Utc>>,
+    pub submitted: Option<Timestamp>,
 }
 
 /// A reference to a `change/<sha>` review implementing a plan, embedded in
@@ -120,7 +120,7 @@ pub struct PlanChangeReviewJson {
     pub verdict: Option<String>,
     /// When the review was submitted; absent on drafts.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub submitted: Option<DateTime<Utc>>,
+    pub submitted: Option<Timestamp>,
 }
 
 /// Maps a review's record into a [`PlanChangeReviewJson`].

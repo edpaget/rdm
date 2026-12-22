@@ -8,15 +8,18 @@
 //! - `YYYY`, `YYYY-MM`, `YYYY-MM-DD` (and `±YYYYYY` extended years) — UTC;
 //! - any of those followed by `THH:mm`, `THH:mm:ss` or `THH:mm:ss.fff…`, then
 //!   an optional `Z` or `±HH:mm` offset. A date-time with no offset is **local
-//!   time**, exactly as in JavaScript. V8 also accepts a space instead of `T`,
-//!   so this does too.
+//!   time**: of an hour the clocks repeat, the later one, and in an hour they
+//!   skip, unparseable after its first second. (V8 takes the earlier one, and
+//!   reads a skipped time as if the clocks had not moved.) V8 also accepts a
+//!   space instead of `T`, so this does too.
 //!
 //! V8's legacy fallback formats (`"Jul 24 2026"`, `"2026/07/24"`, RFC 2822)
 //! are not accepted: such a value is rejected as unparseable rather than
 //! guessed at. Day-of-month is range-checked to 1–31 and rolls over like V8
 //! (`2026-02-30` is 2 March).
 
-use chrono::{Local, TimeZone};
+use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::{SignedDuration, Timestamp};
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     // Howard Hinnant's algorithm; d may exceed the month length (rolls over).
@@ -39,7 +42,26 @@ fn take_digits(s: &[u8], at: &mut usize, n: usize) -> Option<i64> {
     std::str::from_utf8(slice).ok()?.parse().ok()
 }
 
-/// Milliseconds since the epoch, or `None` where `Date.parse` yields `NaN`.
+/// The instant at which local clocks read `wall_ms`, a wall time given as if
+/// it were UTC; both are milliseconds since the epoch.
+///
+/// Of a time the clocks repeat, the later instant. `None` for a time they
+/// skip, except within the first second skipped, which is read as if they had
+/// not moved.
+fn local_ms(wall_ms: i64) -> Option<i64> {
+    let wall = TimeZone::UTC.to_datetime(Timestamp::from_millisecond(wall_ms).ok()?);
+    let zone = TimeZone::system();
+    let local = zone.to_ambiguous_timestamp(wall);
+    let at = local.later().ok()?;
+    let skipped = matches!(local.offset(), AmbiguousOffset::Gap { .. });
+    if skipped && zone.to_offset(at - SignedDuration::from_secs(1)) == zone.to_offset(at) {
+        return None;
+    }
+    Some(at.as_millisecond())
+}
+
+/// Milliseconds since the epoch, or `None` where `Date.parse` yields `NaN`
+/// (and for a local time the clocks skip).
 pub fn parse(input: &str) -> Option<f64> {
     let s = input.as_bytes();
     let mut i = 0;
@@ -111,10 +133,8 @@ pub fn parse(input: &str) -> Option<f64> {
     let offset_ms = match s.get(i) {
         None => {
             // No offset on a date-time: local time.
-            let naive = chrono::DateTime::from_timestamp_millis(date_ms + time_ms)?.naive_utc();
-            let local = Local.from_local_datetime(&naive).earliest()?;
             #[allow(clippy::cast_precision_loss)]
-            return Some(local.timestamp_millis() as f64);
+            return local_ms(date_ms + time_ms).map(|ms| ms as f64);
         }
         Some(b'Z') | Some(b'z') => {
             i += 1;

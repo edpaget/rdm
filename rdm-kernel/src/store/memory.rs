@@ -24,8 +24,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use jiff::SignedDuration;
 
+use crate::Timestamp;
 use crate::error::{Error, Result};
 
 use super::{
@@ -59,13 +60,13 @@ pub struct MemoryStore {
     snapshots: BTreeMap<String, BTreeMap<String, String>>,
     head_counter: u64,
     log: Vec<MemCommit>,
-    next_commit_time: DateTime<Utc>,
+    next_commit_time: Timestamp,
 }
 
-fn memory_epoch() -> DateTime<Utc> {
-    Utc.timestamp_opt(MEMORY_EPOCH, 0)
-        .single()
+fn memory_epoch() -> Timestamp {
+    jiff::Timestamp::from_second(MEMORY_EPOCH)
         .expect("the memory epoch is a valid timestamp")
+        .into()
 }
 
 impl MemoryStore {
@@ -127,18 +128,18 @@ impl MemoryStore {
     /// # Examples
     ///
     /// ```
-    /// use chrono::{TimeZone, Utc};
+    /// use rdm_kernel::Timestamp;
     /// use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
     ///
     /// let mut store = MemoryStore::new();
-    /// let at = Utc.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap();
+    /// let at = "2026-06-01T12:00:00Z".parse().unwrap();
     /// store.set_next_commit_time(at);
     /// let path = RelPath::new("a.md").unwrap();
     /// store.write(&path, "a".to_string()).unwrap();
     /// store.commit().unwrap();
     /// assert_eq!(store.revisions_of(&path).unwrap()[0].committed_at, at);
     /// ```
-    pub fn set_next_commit_time(&mut self, at: DateTime<Utc>) {
+    pub fn set_next_commit_time(&mut self, at: Timestamp) {
         self.next_commit_time = at;
     }
 
@@ -262,7 +263,7 @@ impl Store for MemoryStore {
         self.snapshots
             .insert(self.current_sha(), self.committed.clone());
         let committed_at = self.next_commit_time;
-        self.next_commit_time = committed_at + Duration::seconds(1);
+        self.next_commit_time = committed_at + SignedDuration::from_secs(1);
         self.log.push(MemCommit {
             revision: Revision {
                 sha: self.current_sha(),
@@ -635,7 +636,10 @@ mod tests {
         let shas: Vec<&str> = revs.iter().map(|r| r.sha.as_str()).collect();
         assert_eq!(shas, ["mem-1", "mem-3"]);
         assert_eq!(revs[0].committed_at, memory_epoch());
-        assert_eq!(revs[1].committed_at, memory_epoch() + Duration::seconds(2));
+        assert_eq!(
+            revs[1].committed_at,
+            memory_epoch() + SignedDuration::from_secs(2)
+        );
         assert_eq!(store.fetch_body_at(&a, &revs[0].sha).unwrap(), "a1");
     }
 
@@ -657,7 +661,7 @@ mod tests {
     #[test]
     fn set_next_commit_time_moves_the_synthetic_clock() {
         let mut store = MemoryStore::new();
-        let at = Utc.with_ymd_and_hms(2026, 9, 24, 0, 0, 0).unwrap();
+        let at = "2026-09-24T00:00:00Z".parse().unwrap();
         store.set_next_commit_time(at);
         let a = RelPath::new("a.md").unwrap();
         store.write(&a, "1".to_string()).unwrap();
@@ -670,6 +674,6 @@ mod tests {
             .into_iter()
             .map(|r| r.committed_at)
             .collect();
-        assert_eq!(times, [at, at + Duration::seconds(1)]);
+        assert_eq!(times, [at, at + SignedDuration::from_secs(1)]);
     }
 }

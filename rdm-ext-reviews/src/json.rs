@@ -6,7 +6,7 @@
 //! code-annotation vocabulary ([`rdm_core::json::target_reason_json`]) stays
 //! there.
 
-use chrono::{DateTime, Utc};
+use rdm_kernel::Timestamp;
 use serde::Serialize;
 
 use crate::anchor::{Resolution, ResolvedComment};
@@ -344,10 +344,10 @@ pub struct ReviewJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<Verdict>,
     /// When the review was started.
-    pub created: DateTime<Utc>,
+    pub created: Timestamp,
     /// When the review was submitted; absent on drafts.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub submitted: Option<DateTime<Utc>>,
+    pub submitted: Option<Timestamp>,
     /// Plan-repo HEAD when the review started, if recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_commit: Option<String>,
@@ -653,7 +653,7 @@ pub struct ReviewRecordJson {
     pub verdict: Option<Verdict>,
     /// When it was submitted.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub submitted: Option<DateTime<Utc>>,
+    pub submitted: Option<Timestamp>,
     /// The plan a `change/` review's change implements.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub implements: Option<rdm_core::item_ref::ItemRef>,
@@ -738,7 +738,6 @@ mod tests {
     use rdm_core::item_ref::ItemRef;
 
     use crate::model::{ReviewComment, ReviewState};
-    use chrono::TimeZone;
 
     fn make_review_doc() -> Document<Review> {
         Document {
@@ -750,8 +749,8 @@ mod tests {
                 }),
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::RequestChanges),
-                created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
-                submitted: Some(Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap()),
+                created: "2026-07-01T14:30:00Z".parse().unwrap(),
+                submitted: Some("2026-07-01T14:55:00Z".parse().unwrap()),
                 created_commit: Some("abc123".to_string()),
                 comments: vec![ReviewComment {
                     anchor_state: None,

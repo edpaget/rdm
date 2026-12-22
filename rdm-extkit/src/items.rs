@@ -463,7 +463,7 @@ pub struct ReviewRecord {
     pub verdict: Option<String>,
     /// When it was submitted.
     #[serde(default)]
-    pub submitted: Option<chrono::DateTime<chrono::Utc>>,
+    pub submitted: Option<rdm_kernel::Timestamp>,
     /// The plan a `change/` review's change implements.
     #[serde(default)]
     pub implements: Option<ItemRef>,

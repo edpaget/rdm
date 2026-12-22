@@ -10,6 +10,7 @@ description = "Claude Code session transcripts for rdm: the TranscriptSource por
 
 [dependencies]
 chrono = { workspace = true }
+jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

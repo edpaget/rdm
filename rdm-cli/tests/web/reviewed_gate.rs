@@ -16,7 +16,6 @@ use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 use std::net::SocketAddr;
 use std::path::Path;
 
-use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Priority, ReviewTarget};
@@ -24,6 +23,7 @@ use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_reviews::model::{Review, ReviewState, Verdict};
 use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_ext_tasks::model::TaskStatus;
+use rdm_kernel::Timestamp;
 use rdm_store_fs::FsStore;
 use reqwest::Client;
 use tempfile::TempDir;
@@ -172,8 +172,8 @@ fn add_approving_change_review(dir: &Path, id: &str, plan_slug: &str) {
                 },
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::Approve),
-                created: Utc::now(),
-                submitted: Some(Utc::now()),
+                created: Timestamp::now(),
+                submitted: Some(Timestamp::now()),
                 created_commit: None,
                 implements: Some(ItemRef::Plan {
                     slug: plan_slug.to_string(),
@@ -648,8 +648,8 @@ fn add_chain_review(
                 },
                 state,
                 verdict: Some(verdict),
-                created: Utc::now(),
-                submitted: Some(Utc::now()),
+                created: Timestamp::now(),
+                submitted: Some(Timestamp::now()),
                 created_commit: None,
                 implements: Some(ItemRef::Plan {
                     slug: plan_slug.to_string(),

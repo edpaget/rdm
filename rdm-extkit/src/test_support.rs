@@ -1279,7 +1279,7 @@ struct ReviewFields {
     #[serde(default)]
     verdict: Option<String>,
     #[serde(default)]
-    submitted: Option<chrono::DateTime<chrono::Utc>>,
+    submitted: Option<rdm_kernel::Timestamp>,
     #[serde(default, with = "rdm_core::model::item_ref_uri::option")]
     implements: Option<rdm_core::item_ref::ItemRef>,
     #[serde(default)]

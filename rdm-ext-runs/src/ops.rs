@@ -16,7 +16,7 @@
 //! kind [`crate::kind`]'s; reading and writing a run file ([`load_run`],
 //! [`write_run`], [`run_path`]) is here.
 
-use chrono::{DateTime, Utc};
+use rdm_kernel::Timestamp;
 
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
@@ -123,7 +123,7 @@ pub struct CreateRun<'a> {
     /// treated as absent.
     pub args: Option<&'a str>,
     /// The mint instant: becomes the run's `started` and seeds its id.
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 /// Records a new `open` run with no units.
@@ -142,7 +142,7 @@ pub struct CreateRun<'a> {
 /// # Examples
 ///
 /// ```
-/// use chrono::Utc;
+/// use rdm_kernel::Timestamp;
 /// use rdm_ext_runs::model::{RunDriver, RunStatus, RunTarget};
 /// use rdm_ext_runs::ops::{CreateRun, create_run};
 /// use rdm_kernel::store::MemoryStore;
@@ -168,7 +168,7 @@ pub struct CreateRun<'a> {
 ///         target: RunTarget::Task("fix-bug".into()),
 ///         session_uuid: Some("0f3c9a1e-1111-4222-8333-444455556666"),
 ///         args: None,
-///         now: Utc::now(),
+///         now: Timestamp::now(),
 ///     },
 /// )
 /// .unwrap();
@@ -356,7 +356,7 @@ pub fn start_unit<S: Store + Calls>(
     project: &str,
     run_id: &str,
     unit: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Document<Run>> {
     let mut doc = load_open_run(store, project, run_id)?;
     if let Some(open) = doc.frontmatter.units.iter().find(|u| !u.is_complete()) {
@@ -439,7 +439,7 @@ pub fn end_unit(
     project: &str,
     run_id: &str,
     outcome: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Document<Run>> {
     let mut doc = load_open_run(store, project, run_id)?;
     if outcome.trim().is_empty() {
@@ -498,7 +498,7 @@ pub struct RecordRound<'a> {
 /// # Examples
 ///
 /// ```
-/// use chrono::Utc;
+/// use rdm_kernel::Timestamp;
 /// use rdm_core::model::Effort;
 /// use rdm_ext_runs::model::{RunDriver, RunTarget};
 /// use rdm_ext_runs::ops::{CreateRun, RecordRound, create_run, record_round, start_unit};
@@ -524,12 +524,12 @@ pub struct RecordRound<'a> {
 ///         target: RunTarget::Task("fix-bug".into()),
 ///         session_uuid: None,
 ///         args: None,
-///         now: Utc::now(),
+///         now: Timestamp::now(),
 ///     },
 /// )
 /// .unwrap();
 /// let id = run.frontmatter.id;
-/// start_unit(&mut store, "demo", &id, "fix-bug", Utc::now()).unwrap();
+/// start_unit(&mut store, "demo", &id, "fix-bug", Timestamp::now()).unwrap();
 ///
 /// let doc = record_round(
 ///     &mut store,
@@ -616,7 +616,7 @@ pub fn close_run(
     run_id: &str,
     end: RunEnd,
     stop_reason: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Document<Run>> {
     let mut doc = load_open_run(store, project, run_id)?;
     if stop_reason.trim().is_empty() {
@@ -632,7 +632,6 @@ pub fn close_run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use rdm_core::ops::id::MAX_ID_ATTEMPTS;
     use rdm_extkit::test_support::StoreItems;
     use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
@@ -654,8 +653,8 @@ mod tests {
         .unwrap();
     }
 
-    fn t(min: u32, sec: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 9, 24, 15, min, sec).unwrap()
+    fn t(min: u32, sec: u32) -> Timestamp {
+        format!("2026-09-24T15:{min:02}:{sec:02}Z").parse().unwrap()
     }
 
     /// Deletes roadmap `slug` and its phases straight through the store:
@@ -704,7 +703,7 @@ mod tests {
         store
     }
 
-    fn record(store: &mut MemoryStore, target: RunTarget, now: DateTime<Utc>) -> String {
+    fn record(store: &mut MemoryStore, target: RunTarget, now: Timestamp) -> String {
         create_run(
             &mut StoreItems::new(store, crate::test_kinds()),
             CreateRun {
@@ -1429,8 +1428,8 @@ mod tests {
     // -- run-file I/O --
 
     /// An RFC 3339 instant.
-    fn at(s: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    fn at(s: &str) -> Timestamp {
+        s.parse().unwrap()
     }
 
     #[test]

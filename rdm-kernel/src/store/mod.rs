@@ -12,7 +12,7 @@ pub use memory::{MEMORY_EPOCH, MemoryStore};
 pub use overlay::{StagedEntry, StagedOverlay};
 pub use repo::PlanRepo;
 
-use chrono::{DateTime, Utc};
+use crate::Timestamp;
 
 use crate::error::{Error, Result};
 
@@ -456,7 +456,7 @@ pub struct Revision {
     pub sha: String,
     /// When the revision was committed (the committer date, not the author
     /// date).
-    pub committed_at: DateTime<Utc>,
+    pub committed_at: Timestamp,
     /// The revision's one-line summary (a git commit subject).
     pub summary: String,
 }

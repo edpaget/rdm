@@ -3,9 +3,9 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
 use rdm_core::document::DeclaredKeys;
 use rdm_core::model::{Effort, ParseError};
+use rdm_kernel::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Which lane driver opened a [`Run`].
@@ -174,10 +174,10 @@ pub struct RunUnit {
     /// 1-based ordinal of this entry among the run's entries for `unit`.
     pub attempt: u32,
     /// When the unit's dispatch started.
-    pub started: DateTime<Utc>,
+    pub started: Timestamp,
     /// When the unit's dispatch ended; absent until `unit-end`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended: Option<DateTime<Utc>>,
+    pub ended: Option<Timestamp>,
     /// The lane's outcome for the unit (free-form, e.g. `reviewed`,
     /// `rework`, `escalated`); absent until `unit-end`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -262,10 +262,10 @@ pub struct Run {
     /// Lifecycle status.
     pub status: RunStatus,
     /// When the run was recorded.
-    pub started: DateTime<Utc>,
+    pub started: Timestamp,
     /// When the run was closed or abandoned; absent while open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended: Option<DateTime<Utc>>,
+    pub ended: Option<Timestamp>,
     /// Why the run stopped; absent while open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
@@ -346,9 +346,7 @@ mod tests {
             session_uuid: None,
             args: None,
             status: RunStatus::Open,
-            started: DateTime::parse_from_rfc3339("2026-09-24T15:30:12.345Z")
-                .unwrap()
-                .with_timezone(&Utc),
+            started: "2026-09-24T15:30:12.345Z".parse().unwrap(),
             ended: None,
             stop_reason: None,
             units: vec![],
@@ -375,7 +373,7 @@ mod tests {
         let run = sample_run(RunTarget::Roadmap("auth".to_string()));
         let yaml = to_string(&run).unwrap();
         let back: Run = from_str(&yaml).unwrap();
-        assert_eq!(back.started.timestamp_subsec_millis(), 345);
+        assert_eq!(back.started.as_jiff().subsec_millisecond(), 345);
     }
 
     #[test]
@@ -418,9 +416,7 @@ mod tests {
 
     #[test]
     fn run_round_round_trips_with_and_without_provider() {
-        let started = DateTime::parse_from_rfc3339("2026-09-24T15:31:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let started = "2026-09-24T15:31:00Z".parse().unwrap();
         let unit = RunUnit {
             unit: "phase-1-design".to_string(),
             attempt: 1,
@@ -469,7 +465,7 @@ mod tests {
                 session_uuid: Some("sess".to_string()),
                 args: Some("alpha".to_string()),
                 status: RunStatus::Closed,
-                ended: Some(Utc::now()),
+                ended: Some(Timestamp::now()),
                 stop_reason: Some("done".to_string()),
                 ..sample_run(target)
             };

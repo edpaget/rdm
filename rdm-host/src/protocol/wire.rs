@@ -29,7 +29,7 @@ use rdm_kernel::query::ListedDoc;
 use rdm_kernel::source::{LinkedWorktree, ListedFile, ListedKind, SourceEntry, SourceListing};
 use rdm_kernel::store::{DirEntry, DirEntryKind, RelPath, Revision};
 use rdm_kernel::tags::TagUse;
-use rdm_kernel::{Doc, FrontmatterError, Link, ViewError};
+use rdm_kernel::{Doc, FrontmatterError, Link, ParseTimestampError, ViewError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -688,7 +688,7 @@ impl WireRevision {
     pub fn encode(revision: &Revision) -> WireRevision {
         WireRevision {
             sha: revision.sha.clone(),
-            committed_at: revision.committed_at.to_rfc3339(),
+            committed_at: revision.committed_at.to_numeric_offset_string(),
             summary: revision.summary.clone(),
         }
     }
@@ -704,7 +704,7 @@ impl WireRevision {
             committed_at: self
                 .committed_at
                 .parse()
-                .map_err(|err| format!("`{}` is not an RFC 3339 time: {err}", self.committed_at))?,
+                .map_err(|err: ParseTimestampError| err.to_string())?,
             summary: self.summary,
         })
     }

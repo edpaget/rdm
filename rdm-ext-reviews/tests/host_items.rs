@@ -460,7 +460,7 @@ fn write_draft_plan_review(store: &mut MemoryStore, id: &str, slug: &str) {
                 }),
                 state: rdm_ext_reviews::model::ReviewState::Draft,
                 verdict: None,
-                created: chrono::Utc::now(),
+                created: rdm_kernel::Timestamp::now(),
                 submitted: None,
                 created_commit: None,
                 implements: None,

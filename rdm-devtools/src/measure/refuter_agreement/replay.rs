@@ -1544,12 +1544,7 @@ fn call_record(world: &World, call: Call, f: CallFields) -> JsValue {
         ("durationMs", f.duration_ms.into()),
         ("tokens", f.tokens),
         ("costUsd", f.cost_usd.into()),
-        (
-            "at",
-            chrono::Utc::now()
-                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-                .into(),
-        ),
+        ("at", format!("{:.3}", rdm_kernel::Timestamp::now()).into()),
     ])
 }
 

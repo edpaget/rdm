@@ -2,7 +2,6 @@
 //! through no typed view: this pins that what its `review.records` answers
 //! is what the reviews extension itself answers.
 
-use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{ReviewGuidance, ReviewTarget};
@@ -60,8 +59,8 @@ fn store() -> MemoryStore {
         target,
         state,
         verdict,
-        created: Utc.with_ymd_and_hms(2026, 9, 13, 12, 0, 0).unwrap(),
-        submitted: verdict.map(|_| Utc.with_ymd_and_hms(2026, 9, 13, 12, 30, 0).unwrap()),
+        created: "2026-09-13T12:00:00Z".parse().unwrap(),
+        submitted: verdict.map(|_| "2026-09-13T12:30:00Z".parse().unwrap()),
         created_commit: None,
         implements: follows.map(|_| ItemRef::Plan {
             slug: "plan-one".to_string(),

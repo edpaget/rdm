@@ -1,7 +1,6 @@
 //! The `runs` extension: its manifest, operation specs and dispatch over the
 //! crate's own run, JSON and cost-report functions.
 
-use chrono::Utc;
 use rdm_core::model::Effort;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
@@ -11,6 +10,7 @@ use rdm_host::{
     AdapterHints, CommandHint, Extension, ExtensionError, FlagHint, Host, HostStore, Manifest,
     OperationSpec, View, ViewRequest, Warning,
 };
+use rdm_kernel::Timestamp;
 use rdm_kernel::kind::KindSpec;
 use rdm_transcript::FsTranscriptSource;
 use rdm_transcript::transcript::{
@@ -531,7 +531,7 @@ impl Extension for RunsExtension {
                         target,
                         session_uuid: session.as_deref(),
                         args: args.as_deref(),
-                        now: Utc::now(),
+                        now: Timestamp::now(),
                     },
                 )
                 .map_err(|e| e.into_extension_error(KIT))?;
@@ -548,7 +548,7 @@ impl Extension for RunsExtension {
             }
             "run.unit-start" => {
                 let UnitStartInput { project, id, unit } = KIT.input(raw)?;
-                let doc = runs::start_unit(&mut store, &project, &id, &unit, Utc::now())
+                let doc = runs::start_unit(&mut store, &project, &id, &unit, Timestamp::now())
                     .map_err(|e| e.into_extension_error(KIT))?;
                 run_json(&doc)
             }
@@ -558,7 +558,7 @@ impl Extension for RunsExtension {
                     id,
                     outcome,
                 } = KIT.input(raw)?;
-                let doc = runs::end_unit(&mut store, &project, &id, &outcome, Utc::now())
+                let doc = runs::end_unit(&mut store, &project, &id, &outcome, Timestamp::now())
                     .map_err(|e| e.into_extension_error(KIT))?;
                 run_json(&doc)
             }
@@ -607,8 +607,15 @@ impl Extension for RunsExtension {
                         )));
                     }
                 };
-                let doc = runs::close_run(&mut store, &project, &id, end, &stop_reason, Utc::now())
-                    .map_err(|e| e.into_extension_error(KIT))?;
+                let doc = runs::close_run(
+                    &mut store,
+                    &project,
+                    &id,
+                    end,
+                    &stop_reason,
+                    Timestamp::now(),
+                )
+                .map_err(|e| e.into_extension_error(KIT))?;
                 run_json(&doc)
             }
             "run.list" => {

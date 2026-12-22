@@ -12,12 +12,12 @@
 //! Everything here reads operation outputs: the reviews extension's JSON,
 //! read into this module's lenient view structs ([`ReviewData`]).
 
-use chrono::{DateTime, Utc};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
 use rdm_host::{ErrorClass, ExtensionError, Pages};
 use rdm_html::hal::{HalLink, HalResource};
 use rdm_html::markdown::{BodyLink, HighlightSpan, render_markdown_with_links};
+use rdm_kernel::Timestamp;
 use rdm_kernel::kind::DocRef;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -62,7 +62,7 @@ pub(crate) struct ReviewData {
     #[serde(default)]
     pub(crate) verdict: Option<String>,
     /// When it was started.
-    pub(crate) created: DateTime<Utc>,
+    pub(crate) created: Timestamp,
     /// Its summary.
     #[serde(default)]
     pub(crate) body: String,

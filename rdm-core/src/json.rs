@@ -3,7 +3,7 @@
 /// These structs combine frontmatter fields with contextual identifiers
 /// (slug, stem, project, roadmap) and optional body content, producing
 /// a stable JSON contract for scripts and agents.
-use chrono::{DateTime, Utc};
+use rdm_kernel::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::model::ReviewTarget;
@@ -107,7 +107,7 @@ pub struct HistoryEntryJson<T> {
     /// The revision id (a commit SHA).
     pub sha: String,
     /// When the revision was committed.
-    pub committed_at: DateTime<Utc>,
+    pub committed_at: Timestamp,
     /// The revision's one-line summary.
     pub summary: String,
     /// Whether the stored text parsed.

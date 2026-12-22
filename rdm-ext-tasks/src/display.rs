@@ -6,11 +6,11 @@
 /// decodes the operation's JSON output and describes it in the shared
 /// rendering vocabulary, which the adapter renders as text or markdown.
 pub mod view {
-    use chrono::{DateTime, Utc};
     use rdm_core::display::{gate_override_label, has_tags, join_tags, plans_label};
     use rdm_core::json::PlanRefJson;
     use rdm_core::model::GateOverride;
     use rdm_host::{NextStep, View};
+    use rdm_kernel::Timestamp;
     use serde::Deserialize;
     use serde_json::{Value, json};
 
@@ -56,7 +56,7 @@ pub mod view {
     #[derive(Deserialize)]
     struct Revision {
         sha: String,
-        committed_at: DateTime<Utc>,
+        committed_at: Timestamp,
         summary: String,
         state: String,
         #[serde(default)]
@@ -157,7 +157,11 @@ pub mod view {
                 };
                 vec![
                     revision.sha.chars().take(8).collect(),
-                    revision.committed_at.format("%Y-%m-%d %H:%M").to_string(),
+                    revision
+                        .committed_at
+                        .as_jiff()
+                        .strftime("%Y-%m-%d %H:%M")
+                        .to_string(),
                     status,
                     revision.summary,
                 ]

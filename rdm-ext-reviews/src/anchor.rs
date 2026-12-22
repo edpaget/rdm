@@ -1457,7 +1457,7 @@ mod tests {
             target,
             state: ReviewState::Submitted,
             verdict: None,
-            created: chrono::Utc::now(),
+            created: rdm_kernel::Timestamp::now(),
             submitted: None,
             created_commit: created_commit.map(str::to_string),
             implements: None,

@@ -121,11 +121,8 @@ pub(crate) fn comment_status_class(status: &str) -> String {
 ///
 /// Future timestamps (clock skew between writer and server) clamp to
 /// "just now" rather than rendering a negative duration.
-pub(crate) fn relative_time_at(
-    dt: chrono::DateTime<chrono::Utc>,
-    now: chrono::DateTime<chrono::Utc>,
-) -> String {
-    let secs = (now - dt).num_seconds().max(0);
+pub(crate) fn relative_time_at(dt: rdm_kernel::Timestamp, now: rdm_kernel::Timestamp) -> String {
+    let secs = (now - dt).as_secs().max(0);
     let (n, unit) = match secs {
         0..60 => return "just now".to_string(),
         60..3600 => (secs / 60, "minute"),
@@ -137,8 +134,8 @@ pub(crate) fn relative_time_at(
 }
 
 /// [`relative_time_at`] against the current wall clock.
-pub(crate) fn relative_time(dt: chrono::DateTime<chrono::Utc>) -> String {
-    relative_time_at(dt, chrono::Utc::now())
+pub(crate) fn relative_time(dt: rdm_kernel::Timestamp) -> String {
+    relative_time_at(dt, rdm_kernel::Timestamp::now())
 }
 
 /// A link from a review comment to a different document than the page it
@@ -902,37 +899,45 @@ mod tests {
 
     #[test]
     fn relative_time_buckets() {
-        use chrono::{Duration, Utc};
-        let now = Utc::now();
+        use jiff::SignedDuration;
+        use rdm_kernel::Timestamp;
+        let now = Timestamp::now();
         assert_eq!(relative_time_at(now, now), "just now");
         assert_eq!(
-            relative_time_at(now - Duration::seconds(59), now),
+            relative_time_at(now - SignedDuration::from_secs(59), now),
             "just now"
         );
         assert_eq!(
-            relative_time_at(now - Duration::minutes(1), now),
+            relative_time_at(now - SignedDuration::from_mins(1), now),
             "1 minute ago"
         );
         assert_eq!(
-            relative_time_at(now - Duration::minutes(5), now),
+            relative_time_at(now - SignedDuration::from_mins(5), now),
             "5 minutes ago"
         );
         assert_eq!(
-            relative_time_at(now - Duration::hours(3), now),
+            relative_time_at(now - SignedDuration::from_hours(3), now),
             "3 hours ago"
         );
-        assert_eq!(relative_time_at(now - Duration::days(1), now), "1 day ago");
         assert_eq!(
-            relative_time_at(now - Duration::days(40), now),
+            relative_time_at(now - SignedDuration::from_hours(24), now),
+            "1 day ago"
+        );
+        assert_eq!(
+            relative_time_at(now - SignedDuration::from_hours(40 * 24), now),
             "40 days ago"
         );
     }
 
     #[test]
     fn relative_time_future_clamps_to_just_now() {
-        use chrono::{Duration, Utc};
-        let now = Utc::now();
-        assert_eq!(relative_time_at(now + Duration::hours(2), now), "just now");
+        use jiff::SignedDuration;
+        use rdm_kernel::Timestamp;
+        let now = Timestamp::now();
+        assert_eq!(
+            relative_time_at(now + SignedDuration::from_hours(2), now),
+            "just now"
+        );
     }
 
     #[test]

@@ -48,7 +48,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use rdm_kernel::Timestamp;
 use serde::Serialize;
 
 use rdm_transcript::transcript::{
@@ -186,7 +186,7 @@ pub struct UnattributedItem {
     /// The Workflow run of a Workflow agent.
     pub workflow_run_id: Option<String>,
     /// The anchor, or the earliest of the main requests aggregated here.
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// Why it is unattributed.
     pub cause: UnattributedCause,
     /// What it spent.
@@ -258,11 +258,11 @@ pub struct RunCost {
     /// How the run joined to spend.
     pub join: RunJoin,
     /// When the run was recorded.
-    pub started: DateTime<Utc>,
+    pub started: Timestamp,
     /// When the run was closed or abandoned.
-    pub ended: Option<DateTime<Utc>>,
+    pub ended: Option<Timestamp>,
     /// Where the run's window ends; `None` is unbounded.
-    pub window_end: Option<DateTime<Utc>>,
+    pub window_end: Option<Timestamp>,
     /// `ended - started` in milliseconds; `None` while the run has no end.
     pub wall_clock_ms: Option<u64>,
     /// Per-unit, overhead and unattributed spend summed.
@@ -285,11 +285,11 @@ pub struct UnitCost {
     /// The attempt ordinal.
     pub attempt: u32,
     /// When the unit started.
-    pub started: DateTime<Utc>,
+    pub started: Timestamp,
     /// When the unit ended.
-    pub ended: Option<DateTime<Utc>>,
+    pub ended: Option<Timestamp>,
     /// Where the entry's window ends; `None` is unbounded.
-    pub window_end: Option<DateTime<Utc>>,
+    pub window_end: Option<Timestamp>,
     /// `false` when the entry never ended.
     pub complete: bool,
     /// The recorded outcome.
@@ -324,25 +324,25 @@ pub struct SessionCost {
 /// A half-open window `[start, end)`; `end: None` is unbounded.
 #[derive(Debug, Clone, Copy)]
 struct Window {
-    start: DateTime<Utc>,
-    end: Option<DateTime<Utc>>,
+    start: Timestamp,
+    end: Option<Timestamp>,
 }
 
 impl Window {
-    fn contains(self, ts: DateTime<Utc>) -> bool {
+    fn contains(self, ts: Timestamp) -> bool {
         self.start <= ts && self.end.is_none_or(|end| ts < end)
     }
 }
 
 /// The position of the window owning `ts` in `windows` (sorted by start):
 /// the last one starting at or before `ts`, if `ts` is also inside it.
-fn owner(windows: &[Window], ts: DateTime<Utc>) -> Option<usize> {
+fn owner(windows: &[Window], ts: Timestamp) -> Option<usize> {
     let i = windows.iter().rposition(|w| w.start <= ts)?;
     windows[i].contains(ts).then_some(i)
 }
 
-fn millis(start: DateTime<Utc>, end: DateTime<Utc>) -> u64 {
-    u64::try_from((end - start).num_milliseconds()).unwrap_or(0)
+fn millis(start: Timestamp, end: Timestamp) -> u64 {
+    u64::try_from((end - start).as_millis()).unwrap_or(0)
 }
 
 fn summary(ledger: &UsageLedger) -> UsageSummary {
@@ -369,7 +369,7 @@ struct UnitWindows {
     windows: Vec<Window>,
 }
 
-fn unit_windows(units: &[RunUnit], run_end: Option<DateTime<Utc>>) -> UnitWindows {
+fn unit_windows(units: &[RunUnit], run_end: Option<Timestamp>) -> UnitWindows {
     let mut order: Vec<usize> = (0..units.len()).collect();
     order.sort_by_key(|&i| (units[i].started, i));
     let windows = order
@@ -407,7 +407,7 @@ struct RunAcc {
     items: Vec<UnattributedItem>,
     /// Main requests in an incomplete unit, by unit index: earliest
     /// timestamp and ledger.
-    main_items: BTreeMap<usize, (DateTime<Utc>, UsageLedger)>,
+    main_items: BTreeMap<usize, (Timestamp, UsageLedger)>,
 }
 
 #[derive(Default)]
@@ -439,7 +439,7 @@ struct Join<'a> {
 }
 
 impl Join<'_> {
-    fn place(&self, session_runs: &[usize], ts: DateTime<Utc>, errored: bool) -> Place {
+    fn place(&self, session_runs: &[usize], ts: Timestamp, errored: bool) -> Place {
         let windows: Vec<Window> = session_runs.iter().map(|&i| self.run_windows[i]).collect();
         let Some(k) = owner(&windows, ts) else {
             return Place::Excluded;
@@ -540,7 +540,11 @@ impl Join<'_> {
         session_runs: &[usize],
         session: &mut SessionAcc,
     ) {
-        let Some(anchor) = source.anchor.filter(|_| source.anchored) else {
+        let Some(anchor) = source
+            .anchor
+            .filter(|_| source.anchored)
+            .map(Timestamp::from)
+        else {
             for r in &source.requests {
                 self.book_session_unattributed(session, r);
             }
@@ -589,7 +593,7 @@ impl Join<'_> {
         session: &mut SessionAcc,
     ) {
         for r in &source.requests {
-            let Some(ts) = r.timestamp.filter(|_| source.anchored) else {
+            let Some(ts) = r.timestamp.filter(|_| source.anchored).map(Timestamp::from) else {
                 self.book_session_unattributed(session, r);
                 session
                     .untimestamped_main
@@ -663,12 +667,12 @@ impl Join<'_> {
 /// # Examples
 ///
 /// ```
-/// use chrono::{DateTime, Utc};
+/// use rdm_kernel::Timestamp;
 /// use rdm_ext_runs::cost_report::{cost_report, RunJoin};
 /// use rdm_ext_runs::model::{Run, RunDriver, RunStatus, RunTarget, RunUnit};
 /// use rdm_transcript::transcript::MemoryTranscriptSource;
 ///
-/// let t = |s: &str| -> DateTime<Utc> { s.parse().unwrap_or_default() };
+/// let t = |s: &str| -> Timestamp { s.parse().unwrap_or_default() };
 /// let src = MemoryTranscriptSource::new().with_file("-p/s1.jsonl", concat!(
 ///     r#"{"type":"assistant","requestId":"a","timestamp":"2026-01-01T10:00:10Z","message":{"model":"opus","usage":{"output_tokens":5}}}"#, "\n",
 ///     r#"{"type":"assistant","requestId":"b","timestamp":"2026-01-01T10:02:00Z","message":{"model":"opus","usage":{"output_tokens":7}}}"#, "\n",
@@ -997,7 +1001,7 @@ mod tests {
         format!("2026-01-01T10:{min:02}:{sec:02}Z")
     }
 
-    fn t(min: u32, sec: u32) -> DateTime<Utc> {
+    fn t(min: u32, sec: u32) -> Timestamp {
         at(min, sec)
             .parse()
             .unwrap_or_else(|e| panic!("bad test time: {e}"))
@@ -1047,12 +1051,7 @@ mod tests {
         )
     }
 
-    fn unit(
-        stem: &str,
-        attempt: u32,
-        started: DateTime<Utc>,
-        ended: Option<DateTime<Utc>>,
-    ) -> RunUnit {
+    fn unit(stem: &str, attempt: u32, started: Timestamp, ended: Option<Timestamp>) -> RunUnit {
         RunUnit {
             unit: stem.to_owned(),
             attempt,
@@ -1067,8 +1066,8 @@ mod tests {
         id: &str,
         target: RunTarget,
         session: Option<&str>,
-        started: DateTime<Utc>,
-        ended: Option<DateTime<Utc>>,
+        started: Timestamp,
+        ended: Option<Timestamp>,
         units: Vec<RunUnit>,
     ) -> Run {
         Run {

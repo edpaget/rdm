@@ -125,7 +125,6 @@ mod tests {
         use crate::model::{
             Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
         };
-        use chrono::TimeZone;
         use rdm_core::model::ReviewTarget;
         Document {
             frontmatter: Review {
@@ -137,8 +136,8 @@ mod tests {
                 }),
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::RequestChanges),
-                created: chrono::Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
-                submitted: Some(chrono::Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap()),
+                created: "2026-07-01T14:30:00Z".parse().unwrap(),
+                submitted: Some("2026-07-01T14:55:00Z".parse().unwrap()),
                 created_commit: Some("a1b2c3d".to_string()),
                 comments: vec![ReviewComment {
                     anchor_state: None,
@@ -177,10 +176,8 @@ mod tests {
         assert_eq!(loaded.body, "Review summary.\n");
     }
 
-    fn run_time(s: &str) -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .unwrap()
-            .with_timezone(&chrono::Utc)
+    fn run_time(s: &str) -> rdm_kernel::Timestamp {
+        s.parse().unwrap()
     }
 
     #[test]

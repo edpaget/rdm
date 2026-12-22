@@ -161,8 +161,10 @@ impl Repo {
     }
 }
 
-fn parse_time(v: &Value) -> chrono::DateTime<chrono::FixedOffset> {
-    chrono::DateTime::parse_from_rfc3339(v.as_str().expect("timestamp is a string"))
+fn parse_time(v: &Value) -> rdm_kernel::Timestamp {
+    v.as_str()
+        .expect("timestamp is a string")
+        .parse()
         .expect("timestamp is RFC 3339")
 }
 

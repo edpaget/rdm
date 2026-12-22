@@ -8,7 +8,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use chrono::{DateTime, Utc};
+use rdm_kernel::Timestamp;
 
 /// Maximum attempts to find a non-colliding id before giving up.
 pub const MAX_ID_ATTEMPTS: u32 = 20;
@@ -27,23 +27,20 @@ static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 /// # Examples
 ///
 /// ```
-/// use chrono::TimeZone;
 /// use rdm_core::ops::id::generate_timestamp_id;
 ///
-/// let now = chrono::Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 5).unwrap();
+/// let now = "2026-09-24T15:30:05Z".parse().unwrap();
 /// assert!(generate_timestamp_id(now).starts_with("2026-09-24-1530-"));
 /// ```
 #[must_use]
-pub fn generate_timestamp_id(now: DateTime<Utc>) -> String {
+pub fn generate_timestamp_id(now: Timestamp) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    now.timestamp_nanos_opt()
-        .unwrap_or_default()
-        .hash(&mut hasher);
+    now.as_jiff().as_nanosecond().hash(&mut hasher);
     ID_COUNTER.fetch_add(1, Ordering::Relaxed).hash(&mut hasher);
     std::process::id().hash(&mut hasher);
     let suffix = (hasher.finish() & 0xffff) as u16;
-    format!("{}-{suffix:04x}", now.format("%Y-%m-%d-%H%M"))
+    format!("{}-{suffix:04x}", now.as_jiff().strftime("%Y-%m-%d-%H%M"))
 }
 
 /// Returns the first candidate id for which `exists` is `false`, calling
@@ -85,11 +82,10 @@ pub fn next_available_id<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
     #[test]
     fn generate_timestamp_id_format() {
-        let now = Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 5).unwrap();
+        let now = "2026-09-24T15:30:05Z".parse().unwrap();
         let id = generate_timestamp_id(now);
         assert!(id.starts_with("2026-09-24-1530-"), "got: {id}");
         let suffix = id.rsplit('-').next().unwrap();

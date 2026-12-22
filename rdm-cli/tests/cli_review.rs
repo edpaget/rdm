@@ -3739,7 +3739,7 @@ fn ids_of(reviews: &[Value]) -> Vec<String> {
 /// Asserts `reviews` is newest first: `created` descending, ties broken by
 /// id descending — checked against each review's own reported values.
 fn assert_newest_first(reviews: &[Value]) {
-    let keys: Vec<(chrono::DateTime<chrono::Utc>, String)> = reviews
+    let keys: Vec<(rdm_kernel::Timestamp, String)> = reviews
         .iter()
         .map(|r| {
             (

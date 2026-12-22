@@ -108,7 +108,6 @@ fn builtin_referring(kind: &str, id: impl Into<String>, part: Option<u32>) -> Re
     ReferringDoc::new(kinds(), &DocRef::new(kind, id), part).unwrap()
 }
 
-use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::model::{Priority, Source};
 use rdm_ext_reviews::model::{
@@ -1418,7 +1417,7 @@ fn write_review_fixture(store: &mut MemoryStore, project: &str, id: &str, target
             }),
             state: ReviewState::Draft,
             verdict: None,
-            created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
+            created: "2026-07-01T14:30:00Z".parse().unwrap(),
             submitted: None,
             created_commit: None,
             comments: vec![ReviewComment {
@@ -1594,7 +1593,7 @@ fn backlinks_scopes_a_comment_doc_pointer_without_error() {
             }),
             state: ReviewState::Draft,
             verdict: None,
-            created: Utc.with_ymd_and_hms(2026, 7, 1, 8, 0, 0).unwrap(),
+            created: "2026-07-01T08:00:00Z".parse().unwrap(),
             submitted: None,
             created_commit: None,
             comments: vec![ReviewComment {
@@ -1668,7 +1667,7 @@ fn backlinks_finds_reference_in_review_summary_body() {
             }),
             state: ReviewState::Draft,
             verdict: None,
-            created: Utc.with_ymd_and_hms(2026, 7, 1, 9, 0, 0).unwrap(),
+            created: "2026-07-01T09:00:00Z".parse().unwrap(),
             submitted: None,
             created_commit: None,
             comments: vec![ReviewComment {
@@ -1933,7 +1932,7 @@ fn write_change_review(store: &mut MemoryStore, id: &str, implements: Option<Ite
             },
             state: ReviewState::Draft,
             verdict: None,
-            created: chrono::Utc::now(),
+            created: rdm_kernel::Timestamp::now(),
             submitted: None,
             created_commit: None,
             implements,
@@ -2307,7 +2306,7 @@ fn write_review_with(
             target,
             state: ReviewState::Submitted,
             verdict: None,
-            created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
+            created: "2026-07-01T14:30:00Z".parse().unwrap(),
             submitted: None,
             created_commit: None,
             implements: None,

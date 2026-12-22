@@ -26,7 +26,7 @@ use crate::model::Run;
 ///     session_uuid: None,
 ///     args: None,
 ///     status: RunStatus::Open,
-///     started: chrono::Utc::now(),
+///     started: rdm_kernel::Timestamp::now(),
 ///     ended: None,
 ///     stop_reason: None,
 ///     units: vec![],
@@ -48,8 +48,8 @@ pub fn status_label(run: &Run) -> String {
 /// what `rdm run …` and `rdm cost …` print in their text and Markdown
 /// formats, built from the operations' JSON output.
 pub mod view {
-    use chrono::{DateTime, SecondsFormat, Utc};
     use rdm_host::View;
+    use rdm_kernel::Timestamp;
     use serde::Deserialize;
     use serde_json::Value;
 
@@ -67,9 +67,9 @@ pub mod view {
         #[serde(default)]
         args: Option<String>,
         status: String,
-        started: DateTime<Utc>,
+        started: Timestamp,
         #[serde(default)]
-        ended: Option<DateTime<Utc>>,
+        ended: Option<Timestamp>,
         #[serde(default)]
         stop_reason: Option<String>,
         complete: bool,
@@ -82,9 +82,9 @@ pub mod view {
     struct Unit {
         unit: String,
         attempt: u32,
-        started: DateTime<Utc>,
+        started: Timestamp,
         #[serde(default)]
-        ended: Option<DateTime<Utc>>,
+        ended: Option<Timestamp>,
         #[serde(default)]
         outcome: Option<String>,
         complete: bool,
@@ -136,8 +136,8 @@ pub mod view {
     }
 
     /// A run timestamp, RFC 3339 to the millisecond.
-    fn time(at: DateTime<Utc>) -> String {
-        at.to_rfc3339_opts(SecondsFormat::Millis, true)
+    fn time(at: Timestamp) -> String {
+        format!("{at:.3}")
     }
 
     fn run(output: &Value) -> Result<Run, serde_json::Error> {

@@ -64,7 +64,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Add;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
@@ -773,7 +773,8 @@ pub struct SourceReport {
     /// The Workflow run's `workflowName`.
     pub workflow_name: Option<String>,
     /// The main-transcript timestamp this source is anchored to.
-    pub anchor: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "serialize_anchor")]
+    pub anchor: Option<Timestamp>,
     /// For an anchored `Agent` subagent, the id of the main-transcript
     /// `tool_use` block it is anchored to: its own `toolUseId`, or for a
     /// nested subagent the `toolUseId` of the ancestor the `parentAgentId`
@@ -842,7 +843,8 @@ pub struct WorkflowRunReport {
     /// The sidecar's `workflowName`.
     pub workflow_name: Option<String>,
     /// The timestamp of the main-transcript `tool_result` naming the run.
-    pub anchor: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "serialize_anchor")]
+    pub anchor: Option<Timestamp>,
     /// `false` when no `tool_result` names the run.
     pub anchored: bool,
     /// How many of the report's sources belong to the run.
@@ -996,19 +998,37 @@ impl SessionReport {
     }
 }
 
-fn timestamp_of(line: &Value) -> Option<DateTime<Utc>> {
+/// Serializes an anchor as RFC 3339 in UTC with 0, 3, 6 or 9 fractional
+/// digits, the fewest that lose nothing: 120 ms is `.120`, where jiff's own
+/// form is `.12`.
+fn serialize_anchor<S: Serializer>(
+    anchor: &Option<Timestamp>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let Some(at) = anchor else {
+        return serializer.serialize_none();
+    };
+    let digits = match at.subsec_nanosecond() {
+        0 => 0,
+        n if n % 1_000_000 == 0 => 3,
+        n if n % 1_000 == 0 => 6,
+        _ => 9,
+    };
+    serializer.collect_str(&format_args!("{at:.digits$}"))
+}
+
+fn timestamp_of(line: &Value) -> Option<Timestamp> {
     line.get("timestamp")
         .and_then(Value::as_str)
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|t| t.with_timezone(&Utc))
+        .and_then(|s| s.parse().ok())
 }
 
 /// The anchors the main transcript offers.
 #[derive(Default)]
 struct MainIndex {
-    first_timestamp: Option<DateTime<Utc>>,
-    tool_uses: BTreeMap<String, DateTime<Utc>>,
-    run_results: BTreeMap<String, DateTime<Utc>>,
+    first_timestamp: Option<Timestamp>,
+    tool_uses: BTreeMap<String, Timestamp>,
+    run_results: BTreeMap<String, Timestamp>,
 }
 
 fn index_main(raw: &str) -> MainIndex {
@@ -1078,7 +1098,7 @@ fn agent_anchor(
     id: &str,
     metas: &BTreeMap<String, AgentMeta>,
     index: &MainIndex,
-) -> Option<(DateTime<Utc>, String)> {
+) -> Option<(Timestamp, String)> {
     let mut seen = BTreeSet::new();
     let mut current = id;
     while seen.insert(current) {
@@ -1600,7 +1620,7 @@ mod tests {
 
     const S: &str = "sess-1";
 
-    fn ts(s: &str) -> DateTime<Utc> {
+    fn ts(s: &str) -> Timestamp {
         s.parse()
             .unwrap_or_else(|e| panic!("bad test timestamp {s}: {e}"))
     }

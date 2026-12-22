@@ -923,11 +923,8 @@ pub fn mine(opts: &PrecisionOptions) -> Result<PrecisionResult, String> {
 fn iso(ms: Option<f64>) -> JsValue {
     // Epoch milliseconds fit an i64.
     #[allow(clippy::cast_possible_truncation)]
-    ms.and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))
-        .map(|d| {
-            d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-                .into()
-        })
+    ms.and_then(|ms| jiff::Timestamp::from_millisecond(ms as i64).ok())
+        .map(|at| format!("{at:.3}").into())
         .unwrap_or(JsValue::Null)
 }
 

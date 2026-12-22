@@ -121,7 +121,7 @@ fn seed_change_draft(root: &std::path::Path, head: &str, author: &str) -> String
                 },
                 state: rdm_ext_reviews::model::ReviewState::Draft,
                 verdict: None,
-                created: chrono::Utc::now(),
+                created: rdm_kernel::Timestamp::now(),
                 submitted: None,
                 created_commit: None,
                 implements: None,
@@ -295,7 +295,7 @@ async fn list_reviews_returns_newest_first() {
     let json = json_body(response).await;
     let items = json["_embedded"]["reviews"].as_array().unwrap();
     assert_eq!(items.len(), created_ids.len());
-    let keys: Vec<(chrono::DateTime<chrono::Utc>, String)> = items
+    let keys: Vec<(rdm_kernel::Timestamp, String)> = items
         .iter()
         .map(|r| {
             (

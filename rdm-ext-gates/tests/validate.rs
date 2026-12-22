@@ -6,7 +6,6 @@
 //! stand-in writer, `writer.put`, that writes one document's text as given —
 //! a write no gate-aware operation made, which only the backstop sees.
 
-use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
@@ -19,6 +18,7 @@ use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_ro
 use rdm_host::{
     CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest, OperationSpec, Ports,
 };
+use rdm_kernel::Timestamp;
 use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_kernel::{Doc, DocRef};
 use serde_json::{Value, json};
@@ -212,7 +212,7 @@ fn approve_the_phase(store: &mut MemoryStore) {
                 },
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::Approve),
-                created: Utc::now(),
+                created: Timestamp::now(),
                 submitted: None,
                 created_commit: None,
                 implements: Some(ItemRef::Plan {

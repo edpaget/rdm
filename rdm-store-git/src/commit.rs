@@ -1491,9 +1491,9 @@ fn parse_revision_line(line: &str) -> Result<Revision> {
     let sha = parts.next().ok_or_else(malformed)?;
     let date = parts.next().ok_or_else(malformed)?;
     let summary = parts.next().unwrap_or_default();
-    let committed_at = chrono::DateTime::parse_from_rfc3339(date)
-        .map_err(|_| malformed())?
-        .with_timezone(&chrono::Utc);
+    let committed_at = date
+        .parse::<rdm_kernel::Timestamp>()
+        .map_err(|_| malformed())?;
     Ok(Revision {
         sha: sha.to_string(),
         committed_at,

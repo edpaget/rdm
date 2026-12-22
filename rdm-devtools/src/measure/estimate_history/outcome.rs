@@ -1,7 +1,6 @@
 //! Pure derivation of an item's outcome from its history, its
 //! implementation plans, the project's reviews and its run records.
 
-use chrono::{DateTime, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
@@ -9,6 +8,7 @@ use rdm_core::ops::history::HistoryEntry;
 use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_reviews::model::{Review, Verdict};
 use rdm_ext_runs::model::Run;
+use rdm_kernel::Timestamp;
 
 use super::corpus::Outcome;
 
@@ -19,7 +19,7 @@ pub struct Snapshot {
     /// The revision id.
     pub sha: String,
     /// When it was committed.
-    pub committed_at: DateTime<Utc>,
+    pub committed_at: Timestamp,
     /// The status at that revision (`not-started`, `in-progress`, ...).
     pub status: Option<String>,
     /// The difficulty at that revision (phases only).
@@ -352,7 +352,7 @@ mod tests {
     #[test]
     fn a_task_run_escalation_counts_for_its_task_only() {
         let mut s = store();
-        let at = DateTime::<Utc>::UNIX_EPOCH;
+        let at = Timestamp::default();
         let run = rdm_ext_runs::ops::create_run(
             &mut rdm_extkit::test_support::StoreItems::new(&mut s, crate::kinds()),
             CreateRun {
@@ -398,7 +398,7 @@ mod tests {
     fn snap(status: Option<&str>) -> Snapshot {
         Snapshot {
             sha: String::new(),
-            committed_at: DateTime::<Utc>::UNIX_EPOCH,
+            committed_at: Timestamp::default(),
             status: status.map(str::to_owned),
             difficulty: None,
             body: None,

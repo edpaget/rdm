@@ -2705,7 +2705,6 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
 
 #[test]
 fn the_registry_labels_every_path_rdm_writes() {
-    use chrono::{TimeZone, Utc};
     use rdm_core::ops::project;
     use rdm_ext_roadmaps::ops::{phase, roadmap};
     use rdm_kernel::store::{DirEntryKind, RelPath};
@@ -2751,7 +2750,7 @@ fn the_registry_labels_every_path_rdm_writes() {
             }),
             state: rdm_ext_reviews::model::ReviewState::Draft,
             verdict: None,
-            created: Utc.with_ymd_and_hms(2026, 9, 24, 15, 29, 0).unwrap(),
+            created: "2026-09-24T15:29:00Z".parse().unwrap(),
             submitted: None,
             created_commit: None,
             implements: None,

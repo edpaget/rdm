@@ -33,7 +33,6 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
 
-use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{AnchorState, Priority, ReviewTarget};
@@ -41,6 +40,7 @@ use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_reviews::model::{
     Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
 };
+use rdm_kernel::Timestamp;
 use rdm_store_fs::FsStore;
 use reqwest::Client;
 use serde_json::Value;
@@ -294,8 +294,8 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 },
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::RequestChanges),
-                created: Utc::now(),
-                submitted: Some(Utc::now()),
+                created: Timestamp::now(),
+                submitted: Some(Timestamp::now()),
                 created_commit: None,
                 implements: Some(ItemRef::Plan {
                     slug: PLAN.to_string(),
@@ -337,7 +337,7 @@ fn seed_degraded_review(plan: &Path, head: &str) {
                 },
                 state: ReviewState::Draft,
                 verdict: None,
-                created: Utc::now(),
+                created: Timestamp::now(),
                 submitted: None,
                 created_commit: None,
                 implements: None,
@@ -619,8 +619,8 @@ async fn rest_plan_repo_review_still_resolves_against_the_plan_store() {
                 }),
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::Comment),
-                created: Utc::now(),
-                submitted: Some(Utc::now()),
+                created: Timestamp::now(),
+                submitted: Some(Timestamp::now()),
                 created_commit: None,
                 implements: None,
                 change_branch: None,
@@ -880,8 +880,8 @@ async fn applied_commit_document_review_records_the_source_repo_for_a_source_sha
                     }),
                     state: ReviewState::Submitted,
                     verdict: Some(Verdict::RequestChanges),
-                    created: Utc::now(),
-                    submitted: Some(Utc::now()),
+                    created: Timestamp::now(),
+                    submitted: Some(Timestamp::now()),
                     created_commit: None,
                     implements: None,
                     change_branch: None,
@@ -955,7 +955,7 @@ fn seed_follow_up_review(plan: &Path, followed_head: &str) {
                 },
                 state: ReviewState::Draft,
                 verdict: None,
-                created: Utc::now(),
+                created: Timestamp::now(),
                 submitted: None,
                 created_commit: None,
                 implements: Some(ItemRef::Plan {

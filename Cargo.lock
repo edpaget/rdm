@@ -2557,6 +2557,7 @@ version = "0.25.0"
 dependencies = [
  "askama",
  "chrono",
+ "jiff 1.1.1",
  "percent-encoding",
  "rdm-core",
  "rdm-extkit",
@@ -2703,6 +2704,7 @@ name = "rdm-transcript"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
  "tempfile",

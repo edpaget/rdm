@@ -5,7 +5,6 @@
 //! here composes them the same way. These
 //! cases moved here, with their names, when review logic left `rdm-core`.
 
-use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
@@ -95,7 +94,7 @@ fn write_review_with(
             target,
             state: ReviewState::Submitted,
             verdict: None,
-            created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
+            created: "2026-07-01T14:30:00Z".parse().unwrap(),
             submitted: None,
             created_commit: None,
             implements: None,

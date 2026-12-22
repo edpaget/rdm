@@ -31,6 +31,7 @@ path = "src/bin/rdm-devtools-ext-fixture.rs"
 chrono = { workspace = true }
 clap = { workspace = true }
 flate2 = { workspace = true }
+jiff = { workspace = true }
 rdm-core = { path = "../rdm-core" }
 rdm-ext-models = { path = "../rdm-ext-models" }
 rdm-ext-plans = { path = "../rdm-ext-plans" }
@@ -56,6 +57,5 @@ tree-sitter = { workspace = true }
 tree-sitter-python = { workspace = true }
 
 [dev-dependencies]
-jiff = { workspace = true }
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 minijinja = { workspace = true }

@@ -2,7 +2,6 @@
 //! read through the host the way another extension reads it
 //! (`rdm_extkit::items::PlanItems::reviews`).
 
-use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
@@ -57,8 +56,8 @@ fn store() -> MemoryStore {
         target,
         state: ReviewState::Submitted,
         verdict: Some(Verdict::Approve),
-        created: Utc.with_ymd_and_hms(2026, 9, 13, 12, 0, 0).unwrap(),
-        submitted: Some(Utc.with_ymd_and_hms(2026, 9, 13, 12, 30, 0).unwrap()),
+        created: "2026-09-13T12:00:00Z".parse().unwrap(),
+        submitted: Some("2026-09-13T12:30:00Z".parse().unwrap()),
         created_commit: None,
         implements: follows.map(|_| ItemRef::Plan {
             slug: "plan-one".to_string(),
@@ -139,7 +138,7 @@ fn a_follow_up_change_review_round_trips_through_review_records() {
             },
             state: ReviewState::Submitted.to_string(),
             verdict: Some(Verdict::Approve.to_string()),
-            submitted: Some(Utc.with_ymd_and_hms(2026, 9, 13, 12, 30, 0).unwrap()),
+            submitted: Some("2026-09-13T12:30:00Z".parse().unwrap()),
             implements: Some(ItemRef::Plan {
                 slug: "plan-one".to_string(),
             }),

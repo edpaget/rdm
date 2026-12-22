@@ -2,8 +2,8 @@
 //! record ([`RunJson`], [`run_to_json`]) and a roadmap's cost report
 //! ([`CostReportJson`], [`cost_report_to_json`]).
 
-use chrono::{DateTime, Utc};
 use rdm_core::document::Document;
+use rdm_kernel::Timestamp;
 use serde::Serialize;
 
 use crate::model::{Run, RunDriver, RunStatus};
@@ -16,10 +16,10 @@ pub struct RunUnitJson {
     /// 1-based attempt ordinal for this unit within the run.
     pub attempt: u32,
     /// When the unit started (RFC 3339).
-    pub started: DateTime<Utc>,
+    pub started: Timestamp,
     /// When the unit ended (RFC 3339); absent until it ends.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ended: Option<DateTime<Utc>>,
+    pub ended: Option<Timestamp>,
     /// The lane's outcome for the unit; absent until it ends.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
@@ -71,10 +71,10 @@ pub struct RunJson {
     /// Lifecycle status.
     pub status: RunStatus,
     /// When the run was recorded (RFC 3339).
-    pub started: DateTime<Utc>,
+    pub started: Timestamp,
     /// When the run was closed or abandoned (RFC 3339); absent while open.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ended: Option<DateTime<Utc>>,
+    pub ended: Option<Timestamp>,
     /// Why the run stopped; absent while open.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<String>,
@@ -168,11 +168,7 @@ mod tests {
     fn run_to_json_carries_target_keys_and_derived_completeness() {
         use crate::model::{RunRound, RunTarget, RunUnit};
         use rdm_core::model::Effort;
-        let at = |s: &str| {
-            chrono::DateTime::parse_from_rfc3339(s)
-                .unwrap()
-                .with_timezone(&Utc)
-        };
+        let at = |s: &str| s.parse().unwrap();
         let doc = Document {
             frontmatter: Run {
                 id: "2026-09-24-1530-a1b2".to_string(),

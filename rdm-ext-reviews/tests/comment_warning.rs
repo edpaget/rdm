@@ -1,7 +1,6 @@
 //! `review.comment` warns when the anchor it was asked for is refused and
 //! the comment is stored whole-document instead, and only then.
 
-use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
@@ -10,6 +9,7 @@ use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_reviews::ReviewsExtension;
 use rdm_ext_reviews::model::{Review, ReviewState};
 use rdm_host::{CallContext, CallOutcome, ExtensionHost, Ports};
+use rdm_kernel::Timestamp;
 use rdm_kernel::store::{MemoryStore, Store, VersionedStore};
 use serde_json::{Value, json};
 
@@ -68,7 +68,7 @@ fn seeded() -> MemoryStore {
                 }),
                 state: ReviewState::Draft,
                 verdict: None,
-                created: Utc::now(),
+                created: Timestamp::now(),
                 submitted: None,
                 created_commit,
                 implements: None,

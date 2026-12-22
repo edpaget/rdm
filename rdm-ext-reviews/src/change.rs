@@ -1252,7 +1252,7 @@ pub(crate) fn ineligibility_note(
 ///     target: ReviewTarget::Change { head: head.clone(), base: Some("b".repeat(40)) },
 ///     state: ReviewState::Submitted,
 ///     verdict: None,
-///     created: chrono::Utc::now(),
+///     created: rdm_kernel::Timestamp::now(),
 ///     submitted: None,
 ///     created_commit: None,
 ///     implements: None,
@@ -1431,8 +1431,8 @@ pub fn permalink_for(head: &str, anchor: &Anchor) -> Option<Link> {
 mod tests {
     use super::*;
     use crate::model::{ReviewCommentStatus, ReviewState};
-    use chrono::Utc;
     use rdm_core::item_ref::ItemRef;
+    use rdm_kernel::Timestamp;
     use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 
     /// AC1: the drift-tip ladder lives in core and covers every branch
@@ -1506,7 +1506,7 @@ mod tests {
             },
             state: ReviewState::Draft,
             verdict: None,
-            created: Utc::now(),
+            created: Timestamp::now(),
             submitted: None,
             created_commit: None,
             implements: None,

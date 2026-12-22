@@ -3,7 +3,6 @@
 //! source: the review comments anchored on a code location, each named by
 //! its review and comment number.
 
-use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::kind_links::{AnnotationQuery, PartAnnotation};
 use rdm_core::model::{AnchorState, ReviewTarget};
@@ -81,7 +80,7 @@ fn seed() -> MemoryStore {
             },
             state: ReviewState::Submitted,
             verdict: None,
-            created: Utc.with_ymd_and_hms(2026, 7, 2, 10, 0, 0).unwrap(),
+            created: "2026-07-02T10:00:00Z".parse().unwrap(),
             submitted: None,
             created_commit: None,
             implements: None,

@@ -213,7 +213,7 @@ pub fn create_at_parent(paths: &SessionPaths, procs: &dyn ProcessTable) -> Optio
     let lease = Lease {
         id: derive_lease_id(paths, &parent).to_string(),
         start_time: parent.start_time.clone(),
-        created_utc: chrono::Utc::now().to_rfc3339(),
+        created_utc: crate::Timestamp::now().to_numeric_offset_string(),
     };
     let landed = create_exclusive(paths, parent.pid, &lease)?;
     SessionId::new(&landed.id)
@@ -236,7 +236,7 @@ pub fn repoint_parent_lease(
     let lease = Lease {
         id: id.to_string(),
         start_time: parent.start_time.clone(),
-        created_utc: chrono::Utc::now().to_rfc3339(),
+        created_utc: crate::Timestamp::now().to_numeric_offset_string(),
     };
     std::fs::create_dir_all(paths.leases_dir())?;
     let encoded = serde_json::to_string(&lease)

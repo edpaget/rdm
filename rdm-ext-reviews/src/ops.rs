@@ -6,7 +6,7 @@
 //! items awaiting review (the needs-review queue). This module operates on
 //! the [`Review`] documents stored under a project's `reviews/` directory.
 
-use chrono::{DateTime, Utc};
+use rdm_kernel::Timestamp;
 
 use crate::anchor::LineRange;
 use crate::error::{Error, Result};
@@ -75,7 +75,7 @@ pub fn parse_comment_doc_ref<S: Store + Calls>(
 
 /// Generates a timestamp-based review id (`YYYY-MM-DD-HHMM-xxxx`) through
 /// the shared [`generate_timestamp_id`](rdm_core::ops::id::generate_timestamp_id).
-fn generate_review_id(now: DateTime<Utc>) -> String {
+fn generate_review_id(now: Timestamp) -> String {
     rdm_core::ops::id::generate_timestamp_id(now)
 }
 
@@ -384,7 +384,7 @@ pub fn create_review<S: VersionedStore + Calls>(
         Err(rdm_kernel::Error::HistoryUnavailable) => None,
         Err(e) => return Err(e.into()),
     };
-    let now = Utc::now();
+    let now = Timestamp::now();
     let id = next_available_review_id(store, project, || generate_review_id(now))?;
 
     let doc = Document {
@@ -1164,7 +1164,7 @@ pub fn submit_review<S: Store + Calls>(
     }
     review_doc.frontmatter.verdict = Some(verdict);
     review_doc.frontmatter.state = ReviewState::Submitted;
-    review_doc.frontmatter.submitted = Some(Utc::now());
+    review_doc.frontmatter.submitted = Some(Timestamp::now());
     crate::io::write_review(store, project, review_id, &review_doc)?;
 
     // Derive a plan's status from the verdict — see this function's
@@ -1796,7 +1796,7 @@ pub struct ReviewResolution {
 ///     target: ReviewTarget::Change { head: head.clone(), base: None },
 ///     state: ReviewState::Draft,
 ///     verdict: None,
-///     created: chrono::Utc::now(),
+///     created: rdm_kernel::Timestamp::now(),
 ///     submitted: None,
 ///     created_commit: None,
 ///     implements: None,
@@ -2643,7 +2643,6 @@ mod start_target_tests {
 mod tests {
     use super::*;
     use crate::model::{ReviewCommitRef, ReviewState};
-    use chrono::TimeZone;
     use rdm_core::model::parse_review_target_ref;
     use rdm_core::model::{Project, ReviewTarget};
     use rdm_core::ops::id::MAX_ID_ATTEMPTS;
@@ -2680,7 +2679,7 @@ mod tests {
                 }),
                 state: ReviewState::Draft,
                 verdict: None,
-                created: chrono::Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
+                created: "2026-07-01T14:30:00Z".parse().unwrap(),
                 submitted: None,
                 created_commit: None,
                 comments: vec![],
@@ -2713,12 +2712,7 @@ mod tests {
         assert_eq!(reviews[0].1.frontmatter.id, "2026-06-30-0900-aa11");
     }
 
-    fn write_review_created(
-        store: &mut MemoryStore,
-        id: &str,
-        author: &str,
-        created: DateTime<Utc>,
-    ) {
+    fn write_review_created(store: &mut MemoryStore, id: &str, author: &str, created: Timestamp) {
         let mut doc = sample_review(id);
         doc.frontmatter.author = author.to_string();
         doc.frontmatter.created = created;
@@ -2736,7 +2730,7 @@ mod tests {
     #[test]
     fn query_reviews_newest_first() {
         let mut store = setup_store();
-        let at = |h| chrono::Utc.with_ymd_and_hms(2026, 7, 1, h, 0, 0).unwrap();
+        let at = |h| format!("2026-07-01T{h:02}:00:00Z").parse().unwrap();
         // Ids deliberately disagree with `created`, so the order is visibly
         // not the id order.
         write_review_created(&mut store, "2026-07-01-0100-cccc", "ed", at(9));
@@ -2755,7 +2749,7 @@ mod tests {
     #[test]
     fn query_reviews_ties_broken_by_id_descending() {
         let mut store = setup_store();
-        let at = chrono::Utc.with_ymd_and_hms(2026, 7, 1, 9, 0, 0).unwrap();
+        let at = "2026-07-01T09:00:00Z".parse().unwrap();
         write_review_created(&mut store, "2026-07-01-0900-aaaa", "ed", at);
         write_review_created(&mut store, "2026-07-01-0900-zzzz", "ed", at);
         write_review_created(&mut store, "2026-07-01-0900-mmmm", "ed", at);
@@ -2772,7 +2766,7 @@ mod tests {
     #[test]
     fn query_reviews_applies_the_filter() {
         let mut store = setup_store();
-        let at = |h| chrono::Utc.with_ymd_and_hms(2026, 7, 1, h, 0, 0).unwrap();
+        let at = |h| format!("2026-07-01T{h:02}:00:00Z").parse().unwrap();
         write_review_created(&mut store, "2026-07-01-0100-aaaa", "ed", at(9));
         write_review_created(&mut store, "2026-07-01-0200-bbbb", "bot", at(12));
         write_review_created(&mut store, "2026-07-01-0300-cccc", "ed", at(10));
@@ -2893,7 +2887,7 @@ mod tests {
 
     #[test]
     fn generate_review_id_format() {
-        let now = chrono::Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 5).unwrap();
+        let now = "2026-07-01T14:30:05Z".parse().unwrap();
         let id = generate_review_id(now);
         assert!(id.starts_with("2026-07-01-1430-"), "got: {id}");
         let suffix = id.rsplit('-').next().unwrap();
@@ -2906,7 +2900,7 @@ mod tests {
 
     #[test]
     fn generate_review_id_same_instant_still_unique() {
-        let now = chrono::Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 5).unwrap();
+        let now = "2026-07-01T14:30:05Z".parse().unwrap();
         let a = generate_review_id(now);
         let b = generate_review_id(now);
         assert_ne!(a, b, "counter jitter must break same-instant ties");
@@ -2953,7 +2947,7 @@ mod tests {
             target,
             state,
             verdict,
-            created: chrono::Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
+            created: "2026-07-01T14:30:00Z".parse().unwrap(),
             submitted: None,
             created_commit: None,
             implements: None,
@@ -5691,7 +5685,7 @@ mod resolve_review_tests {
             target,
             state: ReviewState::Submitted,
             verdict: None,
-            created: chrono::Utc::now(),
+            created: rdm_kernel::Timestamp::now(),
             submitted: None,
             created_commit: None,
             implements: None,

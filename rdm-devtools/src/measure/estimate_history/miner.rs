@@ -14,7 +14,6 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::ops;
@@ -23,6 +22,7 @@ use rdm_ext_reviews::model::Review;
 use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
 use rdm_ext_runs::model::Run;
 use rdm_ext_tasks::model::{Task, TaskStatus};
+use rdm_kernel::Timestamp;
 use rdm_kernel::store::VersionedStore;
 use rdm_transcript::transcript::TranscriptSource;
 use serde::{Deserialize, Serialize};
@@ -48,12 +48,12 @@ pub const DEFAULT_EXCLUSIONS: &str = "tests/fixtures/estimate-history/exclusions
 
 /// A window of known review-pipeline bugs: items dispatched inside it are
 /// excluded, because their outcomes measure the bug, not the item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ExclusionWindow {
     /// Start (inclusive, RFC 3339).
-    pub from: DateTime<FixedOffset>,
+    pub from: Timestamp,
     /// End (exclusive, RFC 3339).
-    pub to: DateTime<FixedOffset>,
+    pub to: Timestamp,
     /// Why outcomes inside it are unreliable.
     pub reason: String,
     /// Where the bug is recorded (an rdm item reference).
@@ -71,8 +71,8 @@ pub fn parse_window_flag(raw: &str) -> Result<ExclusionWindow, String> {
         .split_once("..")
         .ok_or_else(|| format!("--exclude-window {raw:?} is not <from>..<to>"))?;
     let parse = |s: &str| {
-        DateTime::parse_from_rfc3339(s.trim())
-            .map_err(|e| format!("--exclude-window {raw:?}: {s:?} is not RFC 3339: {e}"))
+        s.parse::<Timestamp>()
+            .map_err(|e| format!("--exclude-window {raw:?}: {e}"))
     };
     let (from, to) = (parse(from)?, parse(to)?);
     if to <= from {
@@ -102,11 +102,10 @@ pub fn load_exclusions(path: &std::path::Path) -> Result<Vec<ExclusionWindow>, S
 
 /// The era an instant falls in.
 #[must_use]
-pub fn era_of(at: DateTime<Utc>) -> &'static str {
+pub fn era_of(at: Timestamp) -> &'static str {
     let bound = |s: &str| {
-        DateTime::parse_from_rfc3339(s)
+        s.parse::<Timestamp>()
             .expect("era boundary constants are RFC 3339")
-            .with_timezone(&Utc)
     };
     if at < bound(TIER_ERA_START) {
         "pre-tier"
@@ -235,10 +234,7 @@ fn place(c: &Candidate, exclusions: &[ExclusionWindow]) -> Result<(usize, usize)
         return Err("collapsed-dispatch");
     }
     let at = c.snapshots[dispatch].committed_at;
-    if exclusions
-        .iter()
-        .any(|w| at >= w.from.with_timezone(&Utc) && at < w.to.with_timezone(&Utc))
-    {
+    if exclusions.iter().any(|w| at >= w.from && at < w.to) {
         return Err("exclusion-window");
     }
     Ok((pre, dispatch))
@@ -268,7 +264,7 @@ fn build(
         kind: c.kind.to_owned(),
         title: c.title.clone(),
         dispatch_sha: d.sha.clone(),
-        dispatched_at: d.committed_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+        dispatched_at: format!("{:.0}", d.committed_at),
         era: era_of(d.committed_at).to_owned(),
         split: split_of(&c.id).to_owned(),
         pre_dispatch_body: c.snapshots[pre].body.clone().unwrap_or_default(),
@@ -452,7 +448,6 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
     use rdm_core::model::Difficulty;
     use rdm_core::ops::BodyUpdate;
     use rdm_extkit::test_support::seed::{
@@ -499,7 +494,7 @@ mod tests {
         rdm_ext_tasks::io::write_task(s, "p", slug, &doc).unwrap();
     }
 
-    fn store_at(at: DateTime<Utc>) -> MemoryStore {
+    fn store_at(at: Timestamp) -> MemoryStore {
         let mut s = MemoryStore::new();
         s.set_next_commit_time(at);
         ops::init::init(&mut s).unwrap();
@@ -561,7 +556,7 @@ mod tests {
 
     #[test]
     fn eras_split_at_the_boundary_commits() {
-        let utc = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        let utc = |s: &str| s.parse().unwrap();
         assert_eq!(era_of(utc("2026-06-22T20:36:21-05:00")), "pre-tier");
         assert_eq!(era_of(utc(TIER_ERA_START)), "tier");
         assert_eq!(era_of(utc("2026-09-23T23:23:27-05:00")), "tier");
@@ -570,7 +565,7 @@ mod tests {
 
     #[test]
     fn a_bounced_phase_keeps_its_pre_dispatch_body_and_difficulty_at_dispatch() {
-        let mut s = store_at(Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap());
+        let mut s = store_at("2026-10-01T00:00:00Z".parse().unwrap());
         let stem = phase(&mut s, "core", "the original plan");
         edit_phase(
             &mut s,
@@ -626,7 +621,7 @@ mod tests {
 
     #[test]
     fn unplaceable_and_unfinished_items_are_bucketed_or_skipped() {
-        let at = Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0).unwrap();
+        let at = "2026-07-01T00:00:00Z".parse().unwrap();
         let mut s = store_at(at);
         // Created and finished in one commit: no pre-dispatch revision.
         let a = rdm_extkit::test_support::seed::stem_of(
@@ -664,8 +659,8 @@ mod tests {
 
         let mut o = opts();
         o.exclusions = vec![ExclusionWindow {
-            from: (at + chrono::Duration::seconds(5)).fixed_offset(),
-            to: (at + chrono::Duration::hours(1)).fixed_offset(),
+            from: at + jiff::SignedDuration::from_secs(5),
+            to: at + jiff::SignedDuration::from_hours(1),
             reason: "bug".to_owned(),
             citation: "task/bug".to_owned(),
         }];
@@ -696,7 +691,7 @@ mod tests {
         use rdm_ext_runs::ops::CreateRun;
         use rdm_transcript::transcript::MemoryTranscriptSource;
 
-        let t = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        let t = |s: &str| s.parse().unwrap();
         let mut s = store_at(t("2026-11-01T00:00:00Z"));
         let spent = phase(&mut s, "spent", "b");
         let unspent = phase(&mut s, "unspent", "b");

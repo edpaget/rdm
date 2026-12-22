@@ -119,8 +119,8 @@ fn every_annotation_links_out_to_the_forge_at_its_pinned_revision() {
                 },
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::Comment),
-                created: chrono::Utc::now(),
-                submitted: Some(chrono::Utc::now()),
+                created: rdm_kernel::Timestamp::now(),
+                submitted: Some(rdm_kernel::Timestamp::now()),
                 created_commit: None,
                 implements: Some(ItemRef::Plan {
                     slug: "p".to_string(),

@@ -9,7 +9,6 @@ use std::collections::{BTreeSet, HashSet};
 use std::str::FromStr;
 use std::sync::LazyLock;
 
-use chrono::{TimeZone, Utc};
 use rdm_core::document::{DeclaredKeys, Document};
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
@@ -23,6 +22,7 @@ use rdm_ext_reviews::model::{
     ReviewState, Verdict,
 };
 use rdm_host::ExtensionHost;
+use rdm_kernel::Timestamp;
 use rdm_kernel::describe::{EntityInfo, FieldInfo, ValueFlagInfo};
 use rdm_kernel::doc::Doc;
 use rdm_kernel::frontmatter::UnknownKeys;
@@ -141,8 +141,8 @@ fn describe_review_fields_match() {
         }),
         state: ReviewState::Submitted,
         verdict: Some(Verdict::RequestChanges),
-        created: Utc::now(),
-        submitted: Some(Utc::now()),
+        created: Timestamp::now(),
+        submitted: Some(Timestamp::now()),
         created_commit: Some("abc123".to_string()),
         comments: vec![],
         implements: None,
@@ -271,13 +271,10 @@ Overall review summary markdown goes here.
     );
     assert_eq!(review.state, ReviewState::Submitted);
     assert_eq!(review.verdict, Some(Verdict::RequestChanges));
-    assert_eq!(
-        review.created,
-        Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap()
-    );
+    assert_eq!(review.created, "2026-07-01T14:30:00Z".parse().unwrap());
     assert_eq!(
         review.submitted,
-        Some(Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap())
+        Some("2026-07-01T14:55:00Z".parse().unwrap())
     );
     assert_eq!(review.created_commit.as_deref(), Some("a1b2c3d"));
     assert_eq!(review.comments.len(), 1);
@@ -579,8 +576,8 @@ fn render_review_document_round_trip() {
             }),
             state: ReviewState::Submitted,
             verdict: Some(Verdict::RequestChanges),
-            created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
-            submitted: Some(Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap()),
+            created: "2026-07-01T14:30:00Z".parse().unwrap(),
+            submitted: Some("2026-07-01T14:55:00Z".parse().unwrap()),
             created_commit: Some("a1b2c3d".to_string()),
             comments: vec![
                 ReviewComment {
@@ -694,7 +691,7 @@ fn render_review_document_omits_absent_optionals() {
             }),
             state: ReviewState::Draft,
             verdict: None,
-            created: Utc.with_ymd_and_hms(2026, 7, 1, 9, 0, 0).unwrap(),
+            created: "2026-07-01T09:00:00Z".parse().unwrap(),
             submitted: None,
             created_commit: None,
             comments: vec![],
@@ -892,8 +889,8 @@ fn a_review_with_awkward_strings_reads_back_as_written() {
                 },
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::RequestChanges),
-                created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
-                submitted: Some(Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap()),
+                created: "2026-07-01T14:30:00Z".parse().unwrap(),
+                submitted: Some("2026-07-01T14:55:00Z".parse().unwrap()),
                 created_commit: Some(s.clone()),
                 comments,
                 implements: None,
@@ -1055,8 +1052,8 @@ fn a_review_is_read_back_whole_and_written_the_same_twice() {
             },
             state: ReviewState::Submitted,
             verdict: Some(Verdict::RequestChanges),
-            created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
-            submitted: Some(Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap()),
+            created: "2026-07-01T14:30:00Z".parse().unwrap(),
+            submitted: Some("2026-07-01T14:55:00Z".parse().unwrap()),
             created_commit: Some(s.clone()),
             implements: Some(ItemRef::Plan {
                 slug: "impl".to_string(),
@@ -1172,7 +1169,7 @@ fn a_review_without_unknown_keys_is_written_as_before() {
 
 /// A review with every field set.
 fn full_review() -> Review {
-    let at = Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap();
+    let at = "2026-07-01T14:30:00Z".parse().unwrap();
     let s = || "s".to_string();
     Review {
         id: "2026-07-01-1430-a1b2".to_string(),
@@ -1393,7 +1390,7 @@ const REVIEW_ID: &str = "2026-09-24-1529-c3d4";
 fn store_with_a_review() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();
-    let written_at = Utc.with_ymd_and_hms(2026, 9, 24, 15, 29, 0).unwrap();
+    let written_at = "2026-09-24T15:29:00Z".parse().unwrap();
     let review = Document {
         frontmatter: Review {
             id: REVIEW_ID.to_string(),

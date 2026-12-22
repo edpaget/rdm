@@ -6,7 +6,6 @@ mod measure_support;
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 use std::path::{Path, PathBuf};
 
-use chrono::Utc;
 use measure_support::{fails, fixture, ok, run, run_with};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Priority, ReviewTarget};
@@ -24,6 +23,7 @@ use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_ext_runs::model::{RunDriver, RunTarget};
 use rdm_ext_runs::ops::CreateRun;
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
+use rdm_kernel::Timestamp;
 use rdm_kernel::store::Store;
 use rdm_store_git::GitStore;
 use serde_json::Value;
@@ -231,7 +231,7 @@ fn plan_repo() -> tempfile::TempDir {
             target: RunTarget::Roadmap("r".to_owned()),
             session_uuid: None,
             args: None,
-            now: Utc::now(),
+            now: Timestamp::now(),
         },
     )
     .expect("run")
@@ -242,10 +242,11 @@ fn plan_repo() -> tempfile::TempDir {
         "p",
         &run,
         &bouncy,
-        Utc::now(),
+        Timestamp::now(),
     )
     .expect("unit");
-    rdm_ext_runs::ops::end_unit(&mut store, "p", &run, "escalated", Utc::now()).expect("unit end");
+    rdm_ext_runs::ops::end_unit(&mut store, "p", &run, "escalated", Timestamp::now())
+        .expect("unit end");
     land(&mut store, "run");
     set_phase(&mut store, &bouncy, PhaseStatus::Done, BodyUpdate::Keep);
 

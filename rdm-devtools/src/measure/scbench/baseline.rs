@@ -193,7 +193,7 @@ pub fn prepare(
         Baseline {
             schema: BASELINE_SCHEMA,
             name: name.to_owned(),
-            saved: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            saved: format!("{:.0}", rdm_kernel::Timestamp::now()),
             pins: report.pins.clone(),
             observed_claude,
             source_run: report.run.clone(),

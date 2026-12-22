@@ -63,7 +63,7 @@ use std::fmt;
 use std::iter::Sum;
 use std::ops::{Add, AddAssign};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::Value;
 
 /// The ledger key used for a request whose `message.model` is missing or not a
@@ -233,7 +233,7 @@ pub struct RequestUsage {
     pub model: String,
     /// The RFC 3339 `timestamp` of the request's first line; `None` when
     /// missing or unparsable.
-    pub timestamp: Option<DateTime<Utc>>,
+    pub timestamp: Option<Timestamp>,
     /// The usage of the request's last line.
     pub usage: TokenUsage,
     /// The `tool_use` blocks of all the request's lines, in line order; a
@@ -388,8 +388,7 @@ pub fn parse_transcript(raw: &str) -> ParsedTranscript {
                 let timestamp = entry
                     .get("timestamp")
                     .and_then(Value::as_str)
-                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-                    .map(|t| t.with_timezone(&Utc));
+                    .and_then(|s| s.parse().ok());
                 index.insert(request_id.to_owned(), requests.len());
                 requests.push(RequestUsage {
                     request_id: request_id.to_owned(),
@@ -481,23 +480,23 @@ impl UsageLedger {
     /// # Examples
     ///
     /// ```
-    /// use chrono::{DateTime, Utc};
+    /// use jiff::Timestamp;
     /// use rdm_transcript::usage::{parse_transcript, UsageLedger};
     ///
     /// let raw = concat!(
     ///     r#"{"type":"assistant","requestId":"a","timestamp":"2026-01-01T00:00:00Z","message":{"model":"m","usage":{"output_tokens":1}}}"#, "\n",
     ///     r#"{"type":"assistant","requestId":"b","timestamp":"2026-01-01T01:00:00Z","message":{"model":"m","usage":{"output_tokens":10}}}"#, "\n",
     /// );
-    /// let start: DateTime<Utc> = "2026-01-01T00:00:00Z".parse().unwrap_or_default();
-    /// let end: DateTime<Utc> = "2026-01-01T01:00:00Z".parse().unwrap_or_default();
+    /// let start: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap_or_default();
+    /// let end: Timestamp = "2026-01-01T01:00:00Z".parse().unwrap_or_default();
     /// let ledger = UsageLedger::from_requests_in_window(&parse_transcript(raw).requests, start, end);
     /// assert_eq!(ledger.total().usage.output, 1, "the request at `end` is outside");
     /// ```
     #[must_use]
     pub fn from_requests_in_window(
         requests: &[RequestUsage],
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
     ) -> Self {
         let mut ledger = Self::new();
         for r in requests {
@@ -549,7 +548,7 @@ impl UsageLedger {
 mod tests {
     use super::*;
 
-    fn ts(s: &str) -> DateTime<Utc> {
+    fn ts(s: &str) -> Timestamp {
         s.parse()
             .unwrap_or_else(|e| panic!("bad test timestamp {s}: {e}"))
     }

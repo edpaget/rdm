@@ -261,7 +261,7 @@ pub fn write_marker(dir: &Path, trapped: &[Trapped], eval: &CommandSpec) -> Resu
         schema: MARKER_SCHEMA,
         trapped: trapped.to_vec(),
         eval: eval.argv(),
-        finished: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        finished: format!("{:.3}", rdm_kernel::Timestamp::now()),
     };
     let value = serde_json::to_value(&marker).map_err(|e| e.to_string())?;
     exec::write_json(&dir.join(MARKER_FILE), &value)

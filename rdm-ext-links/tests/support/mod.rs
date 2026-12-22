@@ -6,7 +6,6 @@
 
 use std::sync::LazyLock;
 
-use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
@@ -146,7 +145,7 @@ pub fn store_with_every_kind() -> (MemoryStore, Ids) {
         "## Approach\n\nSteps.\n",
     );
     let review_id = "2026-09-24-1529-c3d4".to_string();
-    let written_at = Utc.with_ymd_and_hms(2026, 9, 24, 15, 29, 0).unwrap();
+    let written_at = "2026-09-24T15:29:00Z".parse().unwrap();
     let review = Document {
         frontmatter: rdm_ext_reviews::model::Review {
             id: review_id.clone(),

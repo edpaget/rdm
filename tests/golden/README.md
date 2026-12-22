@@ -89,7 +89,7 @@ different ones, on the same day or months apart — are byte-identical:
 3. **Commit-SHA-shaped fields** (`commit`, `applied_commit`,
    `created_commit`, `review_sha`) → `<SHA>`.
 4. **Review `created`/`submitted` RFC3339 datetimes** — distinct from rule 2's
-   calendar date fields; these carry a full timestamp (`Utc::now()`) → `<DATETIME>`.
+   calendar date fields; these carry a full timestamp → `<DATETIME>`.
 5. **The review `id` field itself** (`YYYY-MM-DD-HHMM-hex`, volatile by both
    day and run) → `<REVIEW-ID>`. Scoped to the review-id shape so the small,
    stable per-comment integer `id` field is never touched.

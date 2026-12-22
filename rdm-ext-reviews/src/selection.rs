@@ -526,7 +526,7 @@ mod tests {
             }),
             state: ReviewState::Draft,
             verdict: None,
-            created: chrono::Utc::now(),
+            created: rdm_kernel::Timestamp::now(),
             submitted: None,
             created_commit: Some(created_sha.clone()),
             comments: Vec::new(),

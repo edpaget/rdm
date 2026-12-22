@@ -3,7 +3,6 @@
 //! and a unit's phase through `phase.get`: each item here exists only in
 //! the `test-support` stand-in, never in the store.
 
-use chrono::{TimeZone, Utc};
 use rdm_ext_runs::model::{RunDriver, RunTarget};
 use rdm_ext_runs::ops::{CreateRun, create_run, start_unit};
 use rdm_extkit::items::Hosted;
@@ -32,7 +31,7 @@ fn run_on(slug: &str) -> CreateRun<'static> {
         target: RunTarget::Task(slug.to_string()),
         session_uuid: None,
         args: None,
-        now: Utc.with_ymd_and_hms(2026, 12, 14, 9, 0, 0).unwrap(),
+        now: "2026-12-14T09:00:00Z".parse().unwrap(),
     }
 }
 
@@ -112,7 +111,7 @@ fn a_run_drives_a_roadmap_and_phase_only_the_host_knows() {
     );
     let run = create_run(&mut hosted, run_on_roadmap("hosted")).unwrap();
     let id = run.frontmatter.id;
-    let now = Utc.with_ymd_and_hms(2026, 12, 14, 9, 5, 0).unwrap();
+    let now = "2026-12-14T09:05:00Z".parse().unwrap();
     for bad in ["9", "phase-9-gone"] {
         let err = start_unit(&mut hosted, "demo", &id, bad, now).unwrap_err();
         assert_eq!(

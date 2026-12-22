@@ -28,7 +28,6 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
 
-use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{AnchorState, Priority, ReviewTarget};
@@ -36,6 +35,7 @@ use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_reviews::model::{
     Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
 };
+use rdm_kernel::Timestamp;
 use rdm_store_fs::FsStore;
 use reqwest::Client;
 use serde_json::Value;
@@ -243,8 +243,8 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 },
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::RequestChanges),
-                created: Utc::now(),
-                submitted: Some(Utc::now()),
+                created: Timestamp::now(),
+                submitted: Some(Timestamp::now()),
                 created_commit: None,
                 implements: Some(ItemRef::Plan {
                     slug: PLAN.to_string(),
