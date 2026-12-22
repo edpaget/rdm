@@ -10,6 +10,9 @@ default-filter = "not (package(rdm-cli) & binary(suite_hygiene))"
 # of a `--test-threads 2` run (a stand-in for a 2-core CI runner) with ample
 # headroom; docs/test-migration-inventory.md § 10 records the measurement.
 slow-timeout = { period = "60s", terminate-after = 5 }
+# Repeated at the end, because `rdm verify run` keeps only the tail of the
+# output.
+failure-output = "immediate-final"
 
 # Each test is a whole-suite nested run: serial, so runs never contend for the
 # target-dir lock or multiply CPU, with a backstop above the nested run's own

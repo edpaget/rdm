@@ -22,7 +22,7 @@ use std::time::Instant;
 use serde_json::Value;
 
 use crate::git_test_support::repo_redirect_removals;
-use crate::mirror::{CARGO_BUILD_REMOVALS, Edit, Mirror};
+use crate::mirror::{CARGO_BUILD_REMOVALS, Edit, Mirror, path_with_real_cc};
 use crate::workflow_support::{Failure, infra};
 
 /// A planted-regression build.
@@ -166,6 +166,9 @@ pub fn build(family: Family, into: &Path) -> Result<PathBuf, Failure> {
     for key in CARGO_BUILD_REMOVALS {
         cmd.env_remove(key);
     }
+    if let Some(path) = path_with_real_cc(&std::env::var_os("PATH").unwrap_or_default(), into)? {
+        cmd.env("PATH", path);
+    }
     let out = cmd
         .args([
             "build",
@@ -217,4 +220,76 @@ pub fn build(family: Family, into: &Path) -> Result<PathBuf, Failure> {
     );
     drop(mirror);
     Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn script(path: &Path, prints: &str) {
+        fs::create_dir_all(path.parent().expect("a parent")).expect("create dir");
+        fs::write(path, format!("#!/bin/sh\necho {prints}\n")).expect("write script");
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+
+    /// A directory whose `cc` is a mise shim: a link to a file named `mise`.
+    fn shim_dir(root: &Path) -> PathBuf {
+        let mise = root.join("mise-install/mise");
+        script(&mise, "shim");
+        let dir = root.join("shims");
+        fs::create_dir_all(&dir).expect("create dir");
+        symlink(&mise, dir.join("cc")).expect("link cc");
+        dir
+    }
+
+    /// A directory whose `cc` is not a shim.
+    fn real_dir(root: &Path) -> PathBuf {
+        let dir = root.join("real");
+        script(&dir.join("cc"), "real");
+        dir
+    }
+
+    fn join(dirs: &[&Path]) -> OsString {
+        std::env::join_paths(dirs).expect("join PATH")
+    }
+
+    #[test]
+    fn a_real_cc_behind_a_shim_is_run_first() {
+        let tmp = TempDir::new().expect("tempdir");
+        let (shims, real) = (shim_dir(tmp.path()), real_dir(tmp.path()));
+        let path = path_with_real_cc(&join(&[&shims, &real]), &tmp.path().join("scratch"))
+            .expect("resolve cc")
+            .expect("the shim is bypassed");
+
+        let out = Command::new("cc")
+            .env("PATH", &path)
+            .output()
+            .expect("run cc");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "real\n");
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(dirs[1..], [shims, real]);
+    }
+
+    #[test]
+    fn a_path_that_finds_a_real_cc_first_is_kept() {
+        let tmp = TempDir::new().expect("tempdir");
+        let (shims, real) = (shim_dir(tmp.path()), real_dir(tmp.path()));
+        let path = path_with_real_cc(&join(&[&real, &shims]), &tmp.path().join("scratch"))
+            .expect("resolve cc");
+        assert_eq!(path, None);
+    }
+
+    #[test]
+    fn a_path_with_only_a_shim_is_kept() {
+        let tmp = TempDir::new().expect("tempdir");
+        let shims = shim_dir(tmp.path());
+        let path =
+            path_with_real_cc(&join(&[&shims]), &tmp.path().join("scratch")).expect("resolve cc");
+        assert_eq!(path, None);
+    }
 }

@@ -11,8 +11,9 @@
 //! `RDM_*` except `RDM_TEST_NODE`, every `NEXTEST_*`/`__NEXTEST_*`, the
 //! repo-redirecting git variables
 //! ([`crate::git_test_support::repo_redirect_removals`]) and the per-test cargo
-//! variables. Then `CARGO_TERM_COLOR=never` and `TMPDIR=<scratch>` are set, and
-//! the scenario's overrides are applied last. The test process's own
+//! variables. Then `CARGO_TERM_COLOR=never` and `TMPDIR=<scratch>` are set,
+//! `PATH` leads to the real `cc` ([`crate::mirror::path_with_real_cc`]), and the
+//! scenario's overrides are applied last. The test process's own
 //! environment is never touched.
 //!
 //! The result is classified by nextest's exit status, never by parsing its
@@ -28,6 +29,7 @@ use std::time::{Duration, Instant};
 use rdm_devtools::process::{Hooks, ProcessSpec, RunError, run_bounded};
 
 use crate::git_test_support::repo_redirect_removals;
+use crate::mirror::path_with_real_cc;
 use crate::workflow_support::{Failure, infra, repo_root};
 
 /// The inner deadline of one nested run: below the `suite-hygiene` profile's
@@ -192,6 +194,10 @@ impl Nested {
             spec = spec.env_remove(key);
         }
         spec = spec.env("CARGO_TERM_COLOR", "never").env("TMPDIR", &tmpdir);
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        if let Some(path) = path_with_real_cc(&path, &self.scratch)? {
+            spec = spec.env("PATH", path);
+        }
         for (key, value) in self.env {
             spec = spec.env(key, value);
         }

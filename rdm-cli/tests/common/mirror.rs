@@ -21,13 +21,21 @@
 //! `rdm_devtools::workflow::MutantTree::replace_once`, not an assertion about
 //! source text.
 //!
+//! A nested build links with the real `cc`, not a mise shim
+//! ([`path_with_real_cc`]): mise refuses to run where any config file from the
+//! working directory upwards is untrusted, and a mirror holds a copied
+//! `.mise.toml` that nobody trusted. Bypassing the shim needs no trust granted.
+//!
 //! Included with `#[path = "../common/mirror.rs"] mod mirror;`; it names
 //! `crate::plan_fixture` and `crate::workflow_support`.
 
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
+use std::io::ErrorKind;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -311,3 +319,37 @@ pub const CARGO_BUILD_REMOVALS: &[&str] = &[
     "MAKEFLAGS",
     "MFLAGS",
 ];
+
+/// The `PATH` for a nested build started from `path`: when the first `cc` on
+/// it is a mise shim, `path` with a directory in front (under `dir`) that
+/// links to the first real `cc`. `None` when there is nothing to bypass or no
+/// real `cc` to use, so the child keeps its `PATH`.
+///
+/// Only `cc` is replaced, so every other tool is found as before.
+///
+/// # Errors
+///
+/// [`Failure::Infra`] if the link cannot be made.
+pub fn path_with_real_cc(path: &OsStr, dir: &Path) -> Result<Option<OsString>, Failure> {
+    let is_shim = |cc: &PathBuf| {
+        fs::canonicalize(cc).is_ok_and(|p| p.file_name() == Some(OsStr::new("mise")))
+    };
+    let mut candidates = std::env::split_paths(path)
+        .map(|d| d.join("cc"))
+        .filter(|cc| cc.is_file());
+    if !candidates.next().is_some_and(|cc| is_shim(&cc)) {
+        return Ok(None);
+    }
+    let Some(real) = candidates.find(|cc| !is_shim(cc)) else {
+        return Ok(None);
+    };
+    let bin = dir.join("linker-bin");
+    fs::create_dir_all(&bin).map_err(infra)?;
+    match symlink(&real, bin.join("cc")) {
+        Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(infra(e)),
+        _ => {}
+    }
+    std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(path)))
+        .map(Some)
+        .map_err(infra)
+}
