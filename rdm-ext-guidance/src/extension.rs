@@ -61,9 +61,9 @@ fn selection_properties() -> Value {
     json!({
         "project": described(project(), "Project whose source repository holds the guidance"),
         "stage": described(enum_of(&stages), "Only documents for this stage"),
-        "reviewer": described(
-            enum_of(&reviewers),
-            "Only documents routed to this reviewer"
+        "reviewers": described(
+            array_of(enum_of(&reviewers)),
+            "Only documents routed to this reviewer (repeatable: to any of them)"
         ),
         "paths": described(
             strings(),
@@ -73,7 +73,7 @@ fn selection_properties() -> Value {
         "base": described(
             string(),
             "Only documents that apply to a path changed since this revision; the documents \
-             are read there too, unless `--at` names another"
+             are read there too, unless `--at` or `--at-review` names another"
         ),
         "head": described(string(), "The end of the range `--base` starts"),
         "on": described(
@@ -86,6 +86,11 @@ fn selection_properties() -> Value {
             string(),
             "The source revision to read the documents at; `--base`, else the head of the \
              project's default branch, when absent"
+        ),
+        "at_review": described(
+            string(),
+            "Read the documents at the revision this review was judged by, so that a review \
+             following it is judged by the same text"
         ),
     })
 }
@@ -112,6 +117,12 @@ fn operation(name: &str, summary: &str, about: &str) -> OperationSpec {
                 "paths",
                 FlagHint::default().long("path").comma_separated(false),
             )
+            .flag(
+                "reviewers",
+                FlagHint::default().long("reviewer").comma_separated(false),
+            )
+            .flag("at_review", FlagHint::default().value_name("REVIEW_ID"))
+            .conflict("at", "at_review")
             .requires("base", "head")
             .requires("head", "base")
             .command(
@@ -150,12 +161,13 @@ fn operations() -> Vec<OperationSpec> {
 struct SelectionInput {
     project: String,
     stage: Option<String>,
-    reviewer: Option<String>,
+    reviewers: Option<Vec<String>>,
     paths: Option<Vec<String>>,
     base: Option<String>,
     head: Option<String>,
     on: Option<String>,
     at: Option<String>,
+    at_review: Option<String>,
 }
 
 /// The project's source repository, or why there is none to read.
@@ -252,6 +264,35 @@ fn item_body(
     })
 }
 
+/// The revision the guidance of review `id` was read at: the one it
+/// recorded, else the one the nearest review it follows recorded, else the
+/// base of the first review of that chain, which is where that one's guidance
+/// was read. `None` when none of them says.
+fn reviewed_revision(
+    store: &mut HostStore<'_>,
+    project: &str,
+    id: &str,
+) -> Result<Option<String>, ExtensionError> {
+    let reviews = PlanItems::new(store).reviews(project, false)?;
+    let find = |id: &str| reviews.iter().find(|review| review.id == id);
+    let mut review = find(id).ok_or_else(|| Error::ReviewNotFound { id: id.to_string() })?;
+    // A followed review that is gone, or was seen already, ends the chain.
+    let mut seen = BTreeSet::from([review.id.as_str()]);
+    loop {
+        if let Some(guidance) = &review.guidance {
+            return Ok(Some(guidance.revision.clone()));
+        }
+        match review.follows.as_deref().and_then(find) {
+            Some(followed) if seen.insert(&followed.id) => review = followed,
+            _ => break,
+        }
+    }
+    Ok(match &review.target {
+        ReviewTarget::Change { base, .. } => base.clone(),
+        ReviewTarget::Item(_) => None,
+    })
+}
+
 /// The documents a selection is made from.
 struct Documents {
     documents: Vec<GuidanceDocument>,
@@ -336,12 +377,30 @@ fn selection(
         return Err(KIT.core(rdm_core::error::Error::ProjectNotFound(project)));
     }
     let stage = KIT.parse::<Stage>(input.stage)?;
-    let reviewer = KIT.parse::<Reviewer>(input.reviewer)?;
+    let reviewers = input
+        .reviewers
+        .map(|reviewers| {
+            reviewers
+                .into_iter()
+                .filter_map(|reviewer| KIT.parse::<Reviewer>(Some(reviewer)).transpose())
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
     let range = match (input.base, input.head) {
         (Some(base), Some(head)) => Some((base, head)),
         (None, None) => None,
         (Some(_), None) => return Err(KIT.invalid_input("`base` needs `head`")),
         (None, Some(_)) => return Err(KIT.invalid_input("`head` needs `base`")),
+    };
+    let at = match (input.at, input.at_review) {
+        (Some(_), Some(_)) => {
+            return Err(KIT.invalid_input("`at` and `at_review` are not used together"));
+        }
+        (Some(at), None) => Some((at, RevisionRole::At)),
+        (None, Some(id)) => {
+            reviewed_revision(store, &project, &id)?.map(|rev| (rev, RevisionRole::AtReview))
+        }
+        (None, None) => None,
     };
     let mut paths: Option<BTreeSet<String>> = input
         .paths
@@ -371,8 +430,8 @@ fn selection(
                 ))
             })
             .transpose()?;
-        let (rev, role) = match (input.at, &range) {
-            (Some(at), _) => (at, RevisionRole::At),
+        let (rev, role) = match (at, &range) {
+            (Some(at), _) => at,
             (None, Some((base, _))) => (base.clone(), RevisionRole::Base),
             (None, None) => {
                 let configured = default_branch(KIT, store, &project)?;
@@ -417,7 +476,7 @@ fn selection(
     };
     let filter = Filter {
         stage,
-        reviewer,
+        reviewers,
         paths,
     };
     let documents = select(documents, &filter, &tree)

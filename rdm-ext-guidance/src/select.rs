@@ -14,8 +14,8 @@ use crate::tree::Tree;
 pub struct Filter {
     /// The stage a document must apply to.
     pub stage: Option<Stage>,
-    /// The reviewer a document must be routed to.
-    pub reviewer: Option<Reviewer>,
+    /// The reviewers a document must be routed to one of.
+    pub reviewers: Option<Vec<Reviewer>>,
     /// The paths a scoped document must match one of. An empty set, unlike
     /// `None`, keeps only the unscoped documents.
     pub paths: Option<BTreeSet<String>>,
@@ -42,9 +42,11 @@ pub fn select(
             filter
                 .stage
                 .is_none_or(|stage| document.stages.contains(&stage))
-                && filter
-                    .reviewer
-                    .is_none_or(|reviewer| document.reviewers.contains(&reviewer))
+                && filter.reviewers.as_ref().is_none_or(|reviewers| {
+                    reviewers
+                        .iter()
+                        .any(|reviewer| document.reviewers.contains(reviewer))
+                })
                 && match (&document.scope, &paths) {
                     (Some(scope), Some(paths)) => scope.matches(paths),
                     (None, _) | (_, None) => true,
@@ -143,13 +145,18 @@ mod tests {
         };
         assert_eq!(paths(&stage), ["all.md"]);
         let reviewer = Filter {
-            reviewer: Some(Reviewer::Architecture),
+            reviewers: Some(vec![Reviewer::Architecture]),
             ..Filter::default()
         };
         assert_eq!(paths(&reviewer), ["docs.md", "src.md"]);
+        let either = Filter {
+            reviewers: Some(vec![Reviewer::Security, Reviewer::Architecture]),
+            ..Filter::default()
+        };
+        assert_eq!(paths(&either), ["all.md", "docs.md", "src.md"]);
         let both = Filter {
             stage: Some(Stage::Plan),
-            reviewer: Some(Reviewer::Architecture),
+            reviewers: Some(vec![Reviewer::Architecture]),
             paths: None,
         };
         assert!(paths(&both).is_empty());
@@ -173,7 +180,7 @@ mod tests {
             for reviewer in Reviewer::ALL {
                 let filter = Filter {
                     stage: Some(*stage),
-                    reviewer: Some(*reviewer),
+                    reviewers: Some(vec![*reviewer]),
                     paths: Some(BTreeSet::new()),
                 };
                 let kept = select(vec![fallback("CLAUDE.md", String::new())], &filter, &tree());

@@ -10,7 +10,7 @@ read_rows! {
         "guidance", "list", "--stage", "review", "--reviewer", "tests", "--path", "src/lib.rs",
         "--project", "fbm"
     ] => "guidance.list" {
-        "project": "fbm", "stage": "review", "reviewer": "tests", "paths": ["src/lib.rs"]
+        "project": "fbm", "stage": "review", "reviewers": ["tests"], "paths": ["src/lib.rs"]
     },
     guidance_list_on: ["guidance", "list", "--on", "task/code-task", "--project", "fbm"]
         => "guidance.list" { "project": "fbm", "on": "task/code-task" },

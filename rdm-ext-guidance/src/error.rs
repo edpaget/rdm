@@ -16,6 +16,8 @@ use crate::document::Problem;
 pub enum RevisionRole {
     /// The one documents are read from (`--at`).
     At,
+    /// The one the review `--at-review` names was judged by.
+    AtReview,
     /// A range's base (`--base`).
     Base,
     /// A range's head (`--head`).
@@ -67,6 +69,11 @@ pub enum Error {
         /// The reference as given.
         reference: String,
     },
+    /// `--at-review` names no review of the project.
+    ReviewNotFound {
+        /// The review id as given.
+        id: String,
+    },
 }
 
 /// A `Result` whose error is the guidance extension's [`Error`].
@@ -88,6 +95,10 @@ impl fmt::Display for Error {
             } => {
                 let (what, next) = match role {
                     RevisionRole::At => ("the `--at` revision", "fetch it, or name another"),
+                    RevisionRole::AtReview => (
+                        "the revision the `--at-review` review was judged by",
+                        "fetch it, or name another with `--at`",
+                    ),
                     RevisionRole::Base => ("the `--base` revision", "fetch it, or name another"),
                     RevisionRole::Head => ("the `--head` revision", "fetch it, or name another"),
                     RevisionRole::DefaultBranch => (
@@ -116,6 +127,10 @@ impl fmt::Display for Error {
                 f,
                 "`{reference}` is a change, which cites no source paths — pass its range as \
                  `--base <rev> --head <rev>`"
+            ),
+            Error::ReviewNotFound { id } => write!(
+                f,
+                "the project has no review `{id}` — `rdm review list` prints the ids"
             ),
         }
     }
@@ -155,6 +170,7 @@ impl From<Error> for ExtensionError {
             Error::InvalidLocation { .. } => ("invalid-location", ErrorClass::InvalidInput),
             Error::InvalidPath { .. } => ("invalid-path", ErrorClass::InvalidInput),
             Error::InvalidItem { .. } => ("invalid-item", ErrorClass::InvalidInput),
+            Error::ReviewNotFound { .. } => ("review-not-found", ErrorClass::NotFound),
         };
         ExtensionError::new(format!("{}.{code}", KIT.ns()), err.to_string(), class)
     }
@@ -185,6 +201,12 @@ mod tests {
                 "guidance.revision-missing",
                 ErrorClass::NotFound,
                 &["`--base`", "`v9`", "/src/demo"],
+            ),
+            (
+                missing(RevisionRole::AtReview),
+                "guidance.revision-missing",
+                ErrorClass::NotFound,
+                &["`--at-review`", "`v9`", "/src/demo", "`--at`"],
             ),
             (
                 missing(RevisionRole::DefaultBranch),
@@ -226,6 +248,14 @@ mod tests {
                 "guidance.invalid-item",
                 ErrorClass::InvalidInput,
                 &["`change/abc`", "--base"],
+            ),
+            (
+                Error::ReviewNotFound {
+                    id: "2020-01-01-0000-0000".to_string(),
+                },
+                "guidance.review-not-found",
+                ErrorClass::NotFound,
+                &["`2020-01-01-0000-0000`", "rdm review list"],
             ),
         ] {
             let reported = ExtensionError::from(err);

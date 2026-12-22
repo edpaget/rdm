@@ -177,7 +177,7 @@ name = "cli_generated"
 required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees", "ext-web", "ext-guidance"]
 [[test]]
 name = "cli_guidance"
-required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps", "ext-plans", "ext-guidance"]
+required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps", "ext-plans", "ext-reviews", "ext-guidance"]
 [[test]]
 name = "cli_history_render"
 required-features = ["git", "ext-tasks", "ext-roadmaps"]

@@ -72,11 +72,11 @@ A pattern with no wildcard matches one path, so `src` matches nothing beneath th
 | Flag | Selects |
 |---|---|
 | `--stage <plan\|implement\|review>` | Documents for this stage |
-| `--reviewer <key>` | Documents routed to this reviewer |
+| `--reviewer <key>` (repeatable) | Documents routed to this reviewer, or to any of them when several are given |
 | `--path <path>` (repeatable) | Documents that apply to this source path, a file or a directory. It need not exist, and it is not a glob |
 | `--base <rev> --head <rev>` | Documents that apply to a path that differs between the two revisions; a renamed file counts at both its paths |
 | `--on <item>` | Documents that apply to a source path the item's own body cites. The item is `roadmap/<slug>`, `phase/<roadmap>/<stem-or-number>`, `task/<slug>` or `plan/<slug>` |
-| `--at <rev>` | Nothing: it says [which revision](#which-revision-is-read) to read |
+| `--at <rev>`, `--at-review <review-id>` | Nothing: they say [which revision](#which-revision-is-read) to read, and are not used together |
 
 A flag that is left out does not filter. The paths of `--path`, the range and `--on` are taken together, and a document without a scope applies to all of them. When a path source is given and yields no path, such as an item that cites none, only the documents without a scope apply.
 
@@ -91,11 +91,13 @@ An item cites:
 
 Documents are read from one commit of the source repository, never from the working tree:
 
-1. `--at <rev>`, when given;
+1. `--at <rev>`, or the revision the review `--at-review <review-id>` names was judged by, when given;
 2. else `--base`, so that a change is judged by the rules in force before it and cannot rewrite them;
 3. else the head of the project's default branch: its own `source.default_branch`, then the `default_branch` config key, then `main`.
 
-The output's `revision` is that commit's full SHA. A follow-up review of the same work passes it back as `--at`, with its own `--base` and `--head`, to be judged by the same text.
+The output's `revision` is that commit's full SHA, which a review [records](change-reviews.md#recorded-guidance---guidance). A follow-up review of the same work passes the id of the review it follows as `--at-review`, with its own `--base` and `--head`: the changed paths are its own, and the text is what the review it follows was judged by, whatever the branch has done to those documents since.
+
+A review that recorded no guidance passes the question on to the review it follows, and the first of the chain, when it recorded none either, answers with its own base. A review that has neither, such as one of a plan document from before guidance was recorded, does not decide the revision: the next rule of the list applies.
 
 The source repository is the one rdm resolves for the project everywhere else: the checkout the command runs in when it is the project's source, else the project's configured local `source.repo`.
 
@@ -144,7 +146,7 @@ The operations behind the commands are `guidance.list` and `guidance.show`, of t
 
 ## Errors
 
-Exit status 2 is a usage error: an unknown `--stage` or `--reviewer`, or `--base` without `--head`. Every other refusal exits 1:
+Exit status 2 is a usage error: an unknown `--stage` or `--reviewer`, `--base` without `--head`, or `--at` with `--at-review`. Every other refusal exits 1:
 
 | Code | Cause |
 |---|---|
@@ -155,6 +157,7 @@ Exit status 2 is a usage error: an unknown `--stage` or `--reviewer`, or `--base
 | `guidance.invalid-location` | `guidance.documents` is not a valid glob |
 | `guidance.invalid-config-value` | `guidance.documents` was edited to a value that could match nothing |
 | `guidance.invalid-path` | A `--path` that is empty, absolute, or has an empty, `.` or `..` segment |
+| `guidance.review-not-found` | `--at-review` names no review of the project |
 | `guidance.invalid-input` | `--on` is not an item reference |
 | `guidance.invalid-item` | `--on` names a change; pass its range as `--base` and `--head` |
 

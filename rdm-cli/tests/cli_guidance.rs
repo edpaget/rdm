@@ -121,6 +121,18 @@ impl Repos {
         stderr
     }
 
+    /// Starts a review of the change `base..head`, or of `head` as a
+    /// follow-up of review `follows`, that implements plan `rules`; its id.
+    fn change_review(&self, head: &str, extra: &[&str]) -> String {
+        let on = format!("change/{head}");
+        let mut args = vec!["review", "start", "--on", &on, "--no-edit"];
+        args.extend(extra);
+        args.extend(["--project", "demo", "--format", "json"]);
+        let (code, stdout, stderr) = self.run_in(&self.source, &args);
+        assert_eq!(code, Some(0), "rdm {args:?}: {stderr}");
+        json_of(&stdout)["id"].as_str().unwrap().to_string()
+    }
+
     /// Asserts `list` and `show` both exit 1 and name each of `needles` on
     /// stderr.
     fn both_refuse(&self, needles: &[&str]) {
@@ -628,6 +640,177 @@ fn the_default_revision_is_the_default_branch_head() {
     let shown = repos.guidance(&["show"]);
     let body = shown["documents"][0]["body"].as_str().unwrap();
     assert!(body.contains("On topic."), "{body}");
+}
+
+#[test]
+fn several_reviewers_select_the_documents_of_any_of_them() {
+    let repos = Repos::new();
+    let of = |reviewers: &str| doc(&format!("stages: [review]\nreviewers: [{reviewers}]\n"), "");
+    repos.commit(&[
+        ("docs/guidance/both.md", &of("security, tests")),
+        ("docs/guidance/scope.md", &of("scope")),
+        ("docs/guidance/security.md", &of("security")),
+        ("docs/guidance/tests.md", &of("tests")),
+    ]);
+    let listed = repos.guidance(&["list", "--reviewer", "tests", "--reviewer", "security"]);
+    assert_eq!(
+        paths(&listed),
+        [
+            "docs/guidance/both.md",
+            "docs/guidance/security.md",
+            "docs/guidance/tests.md",
+        ]
+    );
+}
+
+/// A source repo whose one guidance document differs at each of three
+/// commits, and plan `rules` for a change review to implement; the commits.
+fn guidance_edited_twice(repos: &Repos) -> [String; 3] {
+    let at = |text: &str| {
+        repos.commit(&[(
+            "docs/guidance/a.md",
+            &doc("stages: [review]\n", &format!("{text}\n")),
+        )])
+    };
+    let commits = [at("First text."), at("Second text."), at("Third text.")];
+    repos.ok(&[
+        "task",
+        "create",
+        "rules",
+        "--title",
+        "Rules",
+        "--body",
+        "Edit the rules.",
+        "--no-edit",
+        "--project",
+        "demo",
+    ]);
+    repos.ok(&[
+        "plan",
+        "create",
+        "rules",
+        "--implements",
+        "task/rules",
+        "--title",
+        "Rules",
+        "--body",
+        "Edit them.",
+        "--no-edit",
+        "--project",
+        "demo",
+    ]);
+    commits
+}
+
+#[test]
+fn at_review_reads_the_revision_the_review_recorded() {
+    let repos = Repos::new();
+    let [first, second, third] = guidance_edited_twice(&repos);
+    // Recorded at a revision that is neither the base nor the head.
+    let recorded = repos.ok(&guidance_args(&["list", "--at", &first], "json"));
+    let review = repos.change_review(
+        &third,
+        &[
+            "--base",
+            &second,
+            "--implements",
+            "plan/rules",
+            "--guidance",
+            &recorded,
+        ],
+    );
+    let shown = repos.guidance(&["show", "--at-review", &review]);
+    assert_eq!(shown["revision"], json!(first));
+    // It wins over a range's base, which still selects the paths.
+    let shown = repos.guidance(&[
+        "show",
+        "--at-review",
+        &review,
+        "--base",
+        &second,
+        "--head",
+        &third,
+    ]);
+    assert_eq!(shown["revision"], json!(first));
+    let body = shown["documents"][0]["body"].as_str().unwrap();
+    assert!(body.contains("First text."), "{body}");
+}
+
+#[test]
+fn at_review_without_a_record_reads_the_first_reviews_base() {
+    let repos = Repos::new();
+    let [first, second, third] = guidance_edited_twice(&repos);
+    let review = repos.change_review(&second, &["--base", &first, "--implements", "plan/rules"]);
+    let follow_up = repos.change_review(&third, &["--follows", &review]);
+    // The follow-up's own base is `second`, the head of the review it
+    // follows.
+    let shown = repos.guidance(&["show", "--at-review", &follow_up]);
+    assert_eq!(shown["revision"], json!(first));
+
+    // A follow-up that recorded none asks the review it follows.
+    let recorded = repos.ok(&guidance_args(&["list", "--at", &third], "json"));
+    let review = repos.change_review(
+        &second,
+        &[
+            "--base",
+            &first,
+            "--implements",
+            "plan/rules",
+            "--guidance",
+            &recorded,
+        ],
+    );
+    let follow_up = repos.change_review(&third, &["--follows", &review]);
+    let shown = repos.guidance(&["show", "--at-review", &follow_up]);
+    assert_eq!(shown["revision"], json!(third));
+}
+
+#[test]
+fn at_review_of_a_document_review_without_a_record_changes_nothing() {
+    let repos = Repos::new();
+    let [first, second, third] = guidance_edited_twice(&repos);
+    let started = repos.ok(&[
+        "review",
+        "start",
+        "--on",
+        "plan/rules",
+        "--no-edit",
+        "--project",
+        "demo",
+        "--format",
+        "json",
+    ]);
+    let started = json_of(&started);
+    let review = started["id"].as_str().unwrap();
+    let shown = repos.guidance(&["show", "--at-review", review]);
+    assert_eq!(shown["revision"], json!(third));
+    let shown = repos.guidance(&[
+        "show",
+        "--at-review",
+        review,
+        "--base",
+        &first,
+        "--head",
+        &second,
+    ]);
+    assert_eq!(shown["revision"], json!(first));
+}
+
+#[test]
+fn at_review_is_refused_when_it_names_no_review_or_with_at() {
+    let repos = Repos::new();
+    repos.commit(&[("docs/guidance/a.md", &unscoped())]);
+    let stderr = repos.refused(&["list", "--at-review", "2020-01-01-0000-0000"]);
+    assert!(stderr.contains("2020-01-01-0000-0000"), "{stderr}");
+    let args = [
+        "list",
+        "--at",
+        "main",
+        "--at-review",
+        "2020-01-01-0000-0000",
+    ];
+    let (code, _, stderr) = repos.run(&guidance_args(&args, "human"));
+    assert_eq!(code, Some(2), "{stderr}");
 }
 
 #[test]
