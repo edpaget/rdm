@@ -705,6 +705,10 @@ fn guidance_edited_twice(repos: &Repos) -> [String; 3] {
 #[test]
 fn at_review_reads_the_revision_the_review_recorded() {
     let repos = Repos::new();
+    repos.commit(&[(
+        "docs/guidance/web.md",
+        &doc("stages: [review]\nscope: ['web/**']\n", "Web text.\n"),
+    )]);
     let [first, second, third] = guidance_edited_twice(&repos);
     // Recorded at a revision that is neither the base nor the head.
     let recorded = repos.ok(&guidance_args(&["list", "--at", &first], "json"));
@@ -721,7 +725,11 @@ fn at_review_reads_the_revision_the_review_recorded() {
     );
     let shown = repos.guidance(&["show", "--at-review", &review]);
     assert_eq!(shown["revision"], json!(first));
-    // It wins over a range's base, which still selects the paths.
+    assert_eq!(
+        paths(&shown),
+        ["docs/guidance/a.md", "docs/guidance/web.md"]
+    );
+    // It wins over a range's base, and the range still selects the paths.
     let shown = repos.guidance(&[
         "show",
         "--at-review",
@@ -732,6 +740,7 @@ fn at_review_reads_the_revision_the_review_recorded() {
         &third,
     ]);
     assert_eq!(shown["revision"], json!(first));
+    assert_eq!(paths(&shown), ["docs/guidance/a.md"]);
     let body = shown["documents"][0]["body"].as_str().unwrap();
     assert!(body.contains("First text."), "{body}");
 }

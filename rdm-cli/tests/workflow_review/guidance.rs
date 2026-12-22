@@ -288,9 +288,10 @@ fn a_review_of_an_unpinned_target_names_no_guidance_command() {
 
 // --- A follow-up review ---------------------------------------------------------------
 
-/// The follow-up of a triaged review whose reviewed range edited the one
-/// document, in a branch that edited it again before the follow-up: the
-/// result, the agent, and the fixture.
+/// The follow-up of a triaged review whose reviewed range edited
+/// `docs/guidance/trust.md`, in a branch that edited it again before the
+/// follow-up. The first range also changed `first/a.rs` and the commit since
+/// changed `later/b.rs`; a document is scoped to each (`DOGWOOD` and `ELDER`).
 struct FollowUp {
     fx: Fx,
     /// The base of the review the follow-up follows.
@@ -302,14 +303,30 @@ struct FollowUp {
 fn follow_up(lib: &Lib, reviewers: &str) -> Result<FollowUp, Failure> {
     let at = |marker: &str| doc("premise", "review", reviewers, marker);
     let fx = reviewed(
-        &[("docs/guidance/trust.md", &at("ALDER"))],
-        &[("docs/guidance/trust.md", &at("BIRCH"))],
+        &[
+            ("docs/guidance/trust.md", &at("ALDER")),
+            (
+                "docs/guidance/first.md",
+                &doc("premise", "review", "scope: ['first/**']\n", "DOGWOOD"),
+            ),
+            (
+                "docs/guidance/later.md",
+                &doc("premise", "review", "scope: ['later/**']\n", "ELDER"),
+            ),
+        ],
+        &[
+            ("docs/guidance/trust.md", &at("BIRCH")),
+            ("first/a.rs", "// a\n"),
+        ],
     )?;
     let first_base = fx.roadmap_pin.base.clone();
     let mut t = triaged_on(lib, fx, false)?;
     t.head = commit(
         &t.fx.roadmap_wt(),
-        &[("docs/guidance/trust.md", &at("CEDAR"))],
+        &[
+            ("docs/guidance/trust.md", &at("CEDAR")),
+            ("later/b.rs", "// b\n"),
+        ],
     )?;
     let agent = planted(
         "follow-up",
@@ -340,9 +357,8 @@ fn a_follow_up_receives_a_document_for_one_reviewer_only() {
     run_real(|lib| {
         let f = follow_up(lib, "reviewers: [security]\n")?;
         for call in f.agent.calls() {
-            check_eq!(
-                markers(&handed(&f.fx.repo, &call.prompt)?).len(),
-                1,
+            check!(
+                handed(&f.fx.repo, &call.prompt)?.contains("ALDER"),
                 "{}: the document routed to the security reviewer",
                 call.label
             );
@@ -351,7 +367,23 @@ fn a_follow_up_receives_a_document_for_one_reviewer_only() {
     });
 }
 
-/// The document says one thing at the first review's base, another at that
+#[test]
+fn a_follow_up_receives_the_documents_for_the_paths_changed_since() {
+    run_real(|lib| {
+        let f = follow_up(lib, "")?;
+        for call in f.agent.calls() {
+            check_eq!(
+                markers(&handed(&f.fx.repo, &call.prompt)?),
+                ["ALDER", "ELDER"].into(),
+                "{}: not the one for a path only the first range changed",
+                call.label
+            );
+        }
+        Ok(())
+    });
+}
+
+/// `trust.md` says one thing at the first review's base, another at that
 /// review's head (which is the follow-up's own base) and a third at the head.
 #[test]
 fn a_follow_up_reads_the_revision_the_followed_review_recorded() {
@@ -359,7 +391,8 @@ fn a_follow_up_reads_the_revision_the_followed_review_recorded() {
         let f = follow_up(lib, "")?;
         for call in f.agent.calls() {
             let printed = handed(&f.fx.repo, &call.prompt)?;
-            check_eq!(markers(&printed), ["ALDER"].into(), "{}", call.label);
+            let texts = ["ALDER", "BIRCH", "CEDAR"].map(|m| printed.contains(m));
+            check_eq!(texts, [true, false, false], "{}", call.label);
             check!(
                 printed.contains(&f.first_base),
                 "{}: read at the first review's base: {printed}",
@@ -370,9 +403,111 @@ fn a_follow_up_reads_the_revision_the_followed_review_recorded() {
         let (review, _) = land(&f.fx, &f.result)?;
         check_eq!(
             review["guidance"],
-            json!({ "revision": f.first_base, "documents": ["docs/guidance/trust.md"] }),
+            json!({ "revision": f.first_base,
+                    "documents": ["docs/guidance/later.md", "docs/guidance/trust.md"] }),
             "the follow-up's own record"
         );
+        Ok(())
+    });
+}
+
+// --- A roadmap sweep -------------------------------------------------------------------
+
+#[test]
+fn each_unit_of_a_sweep_receives_the_documents_for_what_its_own_document_cites() {
+    run_real(|lib| {
+        let repo = plan_repo()?;
+        repo.seed(&[
+            &[
+                "roadmap",
+                "create",
+                "sweep",
+                "--title",
+                "Sweep",
+                "--body",
+                "Reshape [the core](rdm:src/core/lib.rs).",
+                "--no-edit",
+                "--project",
+                "prv",
+            ],
+            &[
+                "phase",
+                "create",
+                "api",
+                "--title",
+                "Api",
+                "--number",
+                "1",
+                "--body",
+                "Change [the server](rdm:src/api/server.rs).",
+                "--no-edit",
+                "--roadmap",
+                "sweep",
+                "--project",
+                "prv",
+            ],
+            &[
+                "phase",
+                "create",
+                "web",
+                "--title",
+                "Web",
+                "--number",
+                "2",
+                "--body",
+                "Change [the page](rdm:src/web/page.ts).",
+                "--no-edit",
+                "--roadmap",
+                "sweep",
+                "--project",
+                "prv",
+            ],
+        ])?;
+        let src = SourceRepo::init(&repo)?;
+        let scoped = |dir: &str, marker: &str| {
+            doc("premise", "plan", &format!("scope: ['{dir}/**']\n"), marker)
+        };
+        commit(
+            &src.root,
+            &[
+                ("docs/guidance/core.md", &scoped("core", "ALDER")),
+                ("docs/guidance/api.md", &scoped("api", "BIRCH")),
+                ("docs/guidance/web.md", &scoped("web", "CEDAR")),
+                ("docs/guidance/uncited.md", &scoped("cli", "DOGWOOD")),
+            ],
+        )?;
+        let mut js = crate::support::Js::open(lib)?;
+        let (_, agent) = drive_real(
+            &mut js,
+            json!({ "rdmBin": rdm_bin(), "project": "prv", "roadmap": "sweep",
+                    "phases": [{ "stem": "phase-1-api" }, { "stem": "phase-2-web" }] }),
+            Agent::scripted(|_| Reply::Value(json!({ "findings": [] }))),
+        )?;
+        let run = Run::bare().cwd(&src.root);
+        // A finder's unit is the one whose document its prompt tells it to read.
+        let units = [
+            ("roadmap show sweep --project prv --numbered", 1, "ALDER"),
+            ("phase show phase-1-api --roadmap sweep", 3, "BIRCH"),
+            ("phase show phase-2-web --roadmap sweep", 3, "CEDAR"),
+        ];
+        let finders = agent.calls_with("find:");
+        check_eq!(finders.len(), 7, "every unit's reviewers");
+        for (reads, reviewers, marker) in units {
+            let of_unit: Vec<_> = finders
+                .iter()
+                .filter(|c| c.prompt.contains(reads))
+                .collect();
+            check_eq!(of_unit.len(), reviewers, "{reads}: its reviewers");
+            for call in of_unit {
+                let printed = repo.run_ok(&run, &command(&call.prompt)?)?;
+                check_eq!(
+                    markers(&printed),
+                    [marker].into(),
+                    "{reads}: {}",
+                    call.label
+                );
+            }
+        }
         Ok(())
     });
 }
