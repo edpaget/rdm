@@ -32,7 +32,7 @@ use crate::frontmatter;
 use crate::kind::{DocRef, Kind, KindRegistry, Parts, ReferenceField, SRC};
 use crate::link::{self, Link};
 use crate::markdown::{self, lines_before};
-use crate::store::Store;
+use crate::store::{Store, read_listed};
 
 /// The relation of a link written in a markdown body, a document's or a
 /// part's.
@@ -453,7 +453,8 @@ impl EdgeTable {
     /// first-declared layout — its primary one — with `{project}` bound to
     /// `project`, read in ID order. Each document's text is checked with
     /// its kind's [`view_check`](crate::kind::KindSpec::view_check), when it
-    /// declares one, before its edges are read.
+    /// declares one, before its edges are read. A document deleted while the
+    /// table is read has no edges.
     ///
     /// # Errors
     ///
@@ -478,7 +479,9 @@ impl EdgeTable {
                 registry.enumerate(store, name, Some(layout.name), &[("project", project)])?;
             found.sort_by(|a, b| a.at.id().cmp(b.at.id()));
             for doc in found {
-                let text = store.read(&doc.path)?;
+                let Some(text) = read_listed(store, &doc.path)? else {
+                    continue;
+                };
                 if let Some(check) = kind.view_check() {
                     check(&doc.path, &text)?;
                 }

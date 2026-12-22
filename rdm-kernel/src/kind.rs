@@ -47,7 +47,7 @@ use std::fmt;
 
 use crate::doc::Doc;
 use crate::error::{Error, Result, ViewError};
-use crate::store::{DirEntryKind, RelPath, Store};
+use crate::store::{DirEntryKind, RelPath, Store, read_listed};
 
 /// The reserved scope variable every layout binds and no ID may use.
 const SCOPE: &str = "project";
@@ -1919,7 +1919,9 @@ impl KindRegistry {
         // Every document is checked, not only those before the first
         // match, so a malformed one fails the lookup wherever it sorts.
         for found in self.enumerate(store, kind, Some(layout), bound)? {
-            let text = store.read(&found.path)?;
+            let Some(text) = read_listed(store, &found.path)? else {
+                continue;
+            };
             if let Some(check) = found_kind.view_check() {
                 check(&found.path, &text)?;
             }

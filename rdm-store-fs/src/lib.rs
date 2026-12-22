@@ -30,13 +30,25 @@
 //! can hold one across many calls) keeps re-observing rather than staying
 //! pinned to what it last wrote.
 
+//!
+//! # One flush, one step
+//!
+//! A flush changes every staged path or none ([`Store::commit`]), and within
+//! one process no read sees part of one: each root has a lock, shared by
+//! every [`FsStore`] on it, that a flush holds from its check to its last
+//! rename and that each single read holds shared. The lock also makes the
+//! check and the renames one step to every other flush of the process.
+
 #![warn(missing_docs)]
+
+mod flush;
+
+pub use flush::{FLUSH_TEMP_PREFIX, replace_file};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock, PoisonError, RwLockReadGuard};
 use std::time::Duration;
 
 use rdm_kernel::error::{Error, Result};
@@ -70,6 +82,32 @@ const FLUSH_LOCK_STALE_AFTER: Duration = Duration::from_secs(30);
 /// [`rdm_kernel::session::harness_barrier`]'s, shared with the journal seams.
 const HARNESS_FLUSH_BARRIER: &str = "RDM_HARNESS_FLUSH_BARRIER";
 
+/// A test-only seam: called on the flushing thread, it may fail the step it
+/// stands in front of.
+#[cfg(test)]
+type Seam = Box<dyn FnMut() -> std::io::Result<()>>;
+
+#[cfg(test)]
+thread_local! {
+    /// Run once per flush, after the baselines are verified and before
+    /// anything is prepared or written.
+    static AFTER_VERIFY_SEAM: std::cell::RefCell<Option<Seam>> =
+        const { std::cell::RefCell::new(None) };
+
+    /// Run before each change is applied to disk; an error stands for a
+    /// rename or an unlink that failed.
+    static BEFORE_APPLY_SEAM: std::cell::RefCell<Option<Seam>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs the seam installed in `slot`, if any.
+#[cfg(test)]
+fn run_seam(
+    slot: &'static std::thread::LocalKey<std::cell::RefCell<Option<Seam>>>,
+) -> std::io::Result<()> {
+    slot.with(|seam| seam.borrow_mut().as_mut().map_or(Ok(()), |seam| seam()))
+}
+
 /// A [`Store`] backed by the local filesystem with in-memory staging.
 ///
 /// Writes and deletes are buffered in memory. Reads see staged changes first
@@ -77,8 +115,7 @@ const HARNESS_FLUSH_BARRIER: &str = "RDM_HARNESS_FLUSH_BARRIER";
 /// disk, or [`Store::discard`] to drop them.
 ///
 /// Commit verifies every staged path against the [`Baseline`] this process
-/// first observed (see the module docs), then uses write-to-temp + rename for
-/// best-effort atomicity on each file.
+/// first observed (see the module docs), then lands every change or none.
 #[derive(Debug)]
 pub struct FsStore {
     root: PathBuf,
@@ -92,6 +129,8 @@ pub struct FsStore {
     baselines: Mutex<BTreeMap<String, Baseline>>,
     /// The registry error messages label paths through, if one is attached.
     kinds: Option<&'static KindRegistry>,
+    /// This process's lock on the root, looked up on first use.
+    gate: OnceLock<flush::Gate>,
 }
 
 impl Clone for FsStore {
@@ -107,6 +146,7 @@ impl Clone for FsStore {
             staged: self.staged.clone(),
             baselines: Mutex::new(self.snapshot_baselines()),
             kinds: self.kinds,
+            gate: self.gate.clone(),
         }
     }
 }
@@ -122,6 +162,7 @@ impl FsStore {
             staged: StagedOverlay::new(),
             baselines: Mutex::new(BTreeMap::new()),
             kinds: None,
+            gate: OnceLock::new(),
         }
     }
 
@@ -204,6 +245,17 @@ impl FsStore {
         if !baselines.contains_key(key) {
             baselines.insert(key.to_string(), observed());
         }
+    }
+
+    /// This process's lock on the root.
+    fn gate(&self) -> &flush::Gate {
+        self.gate.get_or_init(|| flush::gate(&self.root))
+    }
+
+    /// Keeps this process's flushes of the root out while it is held. Taken
+    /// once per read, never while it is already held.
+    fn reading(&self) -> RwLockReadGuard<'_, ()> {
+        self.gate().read().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Observes `key`'s current on-disk state as a [`Baseline`].
@@ -291,6 +343,7 @@ impl Store for FsStore {
             // Only the committed fall-through observes the world; a read
             // served from the overlay saw this process's own staged content
             // and must not be mistaken for an observation of disk.
+            let _reading = self.reading();
             match fs::read_to_string(&full) {
                 Ok(content) => {
                     self.note_baseline(path.as_str(), || {
@@ -317,6 +370,7 @@ impl Store for FsStore {
         self.staged.exists(path.as_str(), || {
             // A create only ever probes; recording the probe is what lets a
             // create racing another create on the same path be rejected.
+            let _reading = self.reading();
             self.note_baseline(path.as_str(), || Self::observe_at(&full));
             full.exists()
         })
@@ -330,6 +384,7 @@ impl Store for FsStore {
         };
 
         // Start with filesystem entries
+        let _reading = self.reading();
         let dir = self.resolve(path);
         let mut entries_map: BTreeMap<String, DirEntryKind> = BTreeMap::new();
 
@@ -339,6 +394,9 @@ impl Store for FsStore {
                 let Ok(name) = entry.file_name().into_string() else {
                     continue;
                 };
+                if name.starts_with(FLUSH_TEMP_PREFIX) {
+                    continue;
+                }
                 let kind = if entry.file_type()?.is_dir() {
                     DirEntryKind::Dir
                 } else {
@@ -444,17 +502,36 @@ impl Store for FsStore {
         // A blind write — one with no prior read or probe — still has a
         // baseline: whatever is on disk right now. Without it, a caller that
         // constructs content from nothing could clobber a concurrent write.
-        self.note_baseline(path.as_str(), || self.observe(path));
+        self.note_baseline(path.as_str(), || {
+            let _reading = self.reading();
+            self.observe(path)
+        });
         self.staged.write(path.as_str(), content);
         Ok(())
     }
 
     fn delete(&mut self, path: &RelPath) -> Result<()> {
         let full = self.resolve(path);
+        let gate = self.gate().clone();
+        let _reading = gate.read().unwrap_or_else(PoisonError::into_inner);
         self.note_baseline(path.as_str(), || Self::observe_at(&full));
         self.staged.delete(path.as_str(), || full.exists())
     }
 
+    /// Flushes every staged change to disk, or none of them.
+    ///
+    /// Once the baselines hold, everything that can fail without changing a
+    /// document is done first; only then are files renamed into place and
+    /// unlinked. When one of those fails, the ones already done are undone.
+    /// Either way the staged changes stay staged, so the caller can retry or
+    /// discard them. A reader in this process sees all of a flush or none
+    /// of it at each read; one in another process can see a document of a
+    /// failing flush until it is undone.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::commit`]; [`Error::Io`] when the disk refuses the flush,
+    /// naming the paths left changed when undoing it failed too.
     fn commit(&mut self) -> Result<()> {
         // Test seam, inert unless the harness variable is set.
         Self::harness_barrier();
@@ -472,46 +549,21 @@ impl Store for FsStore {
             )
         });
 
-        // Verify BEFORE draining: a rejection must leave the overlay intact
-        // and zero files touched, so the caller can retry or discard.
+        // From the check to the last rename, or to the last one undone, this
+        // process reads nothing and flushes nothing else here. The code below
+        // uses the filesystem directly, never this store's reads, which take
+        // the same lock.
+        let gate = self.gate().clone();
+        let _exclusive = gate.write().unwrap_or_else(PoisonError::into_inner);
+
+        // Verify BEFORE writing anything: a rejection must leave the overlay
+        // intact and zero files touched, so the caller can retry or discard.
         self.verify_baselines()?;
+        #[cfg(test)]
+        run_seam(&AFTER_VERIFY_SEAM)?;
 
-        let staged = self.staged.drain();
-        for (key, entry) in staged {
-            let rel = if key.is_empty() {
-                RelPath::root()
-            } else {
-                RelPath::new(&key)?
-            };
-            let full = self.resolve(&rel);
-
-            match entry {
-                StagedEntry::Write(content) => {
-                    if let Some(parent) = full.parent() {
-                        fs::create_dir_all(parent)?;
-                    }
-                    // Write to temp file then rename for best-effort atomicity
-                    let parent = full.parent().unwrap_or(&self.root);
-                    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| {
-                        Error::Io(std::io::Error::new(
-                            e.kind(),
-                            format!("failed to create temp file: {e}"),
-                        ))
-                    })?;
-                    tmp.write_all(content.as_bytes())?;
-                    tmp.persist(&full).map_err(|e| {
-                        Error::Io(std::io::Error::other(format!(
-                            "failed to persist temp file: {e}"
-                        )))
-                    })?;
-                }
-                StagedEntry::Delete => {
-                    if full.exists() {
-                        fs::remove_file(&full)?;
-                    }
-                }
-            }
-        }
+        flush::Flush::prepare(&self.root, &self.staged)?.apply()?;
+        self.staged.discard();
 
         // A flush ends the cycle those baselines described, so drop all of
         // them — the same thing `discard` does, for the same reason. The next
@@ -1023,6 +1075,159 @@ mod tests {
         );
         // And the staging overlay survives, so the caller can retry.
         assert_eq!(store.read(&innocent).unwrap(), "unrelated");
+    }
+
+    /// How long a thread that is expected to be held up is watched before
+    /// the test goes on: on correct code it is still waiting however slow
+    /// the machine is.
+    const STILL_WAITING: std::time::Duration = std::time::Duration::from_millis(300);
+    /// How long anything that must finish may take.
+    const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// Every file and directory below `dir`, sorted.
+    fn everything(dir: &std::path::Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.extend(everything(&path));
+            }
+            found.push(path);
+        }
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn a_flush_that_cannot_prepare_changes_nothing() {
+        let (dir, mut store) = setup();
+        write_disk(&dir, "kept.md", "kept");
+        write_disk(&dir, "removed.md", "removed");
+        write_disk(&dir, "zz", "a file where a directory is needed");
+        let before = everything(dir.path());
+        let path = |path: &str| RelPath::new(path).unwrap();
+        store
+            .write(&path("kept.md"), "changed".to_string())
+            .unwrap();
+        store
+            .write(&path("new/deep/doc.md"), "new".to_string())
+            .unwrap();
+        store.delete(&path("removed.md")).unwrap();
+        store
+            .write(&path("zz/doc.md"), "never".to_string())
+            .unwrap();
+
+        assert!(store.commit().is_err());
+        assert_eq!(
+            everything(dir.path()),
+            before,
+            "no document, directory or temporary file may be left"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("kept.md")).unwrap(),
+            "kept"
+        );
+
+        // What was staged still is: with the obstacle gone, it all lands.
+        fs::remove_file(dir.path().join("zz")).unwrap();
+        store.commit().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("zz/doc.md")).unwrap(),
+            "never"
+        );
+        assert!(!dir.path().join("removed.md").exists());
+    }
+
+    #[test]
+    fn a_flush_that_fails_while_applying_is_undone_unseen() {
+        let (dir, mut store) = setup();
+        let path = |path: &str| RelPath::new(path).unwrap();
+        for name in ["a.md", "b.md"] {
+            write_disk(&dir, name, "old");
+        }
+        store.write(&path("a.md"), "new".to_string()).unwrap();
+        store.delete(&path("b.md")).unwrap();
+        store.write(&path("c/new.md"), "new".to_string()).unwrap();
+        store.write(&path("d.md"), "new".to_string()).unwrap();
+        let before = everything(dir.path());
+
+        // The fourth change fails, once the other three are on disk and a
+        // reader of the first is on its way.
+        let (answer, answered) = std::sync::mpsc::channel();
+        let reader = FsStore::new(dir.path());
+        let mut reader = Some((reader, answer));
+        let answered = std::sync::Arc::new(Mutex::new(answered));
+        let watched = answered.clone();
+        let mut applied = 0;
+        let root = dir.path().to_path_buf();
+        BEFORE_APPLY_SEAM.set(Some(Box::new(move || {
+            applied += 1;
+            if applied < 4 {
+                return Ok(());
+            }
+            assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "new");
+            let (reader, answer) = reader.take().unwrap();
+            std::thread::spawn(move || {
+                let a = reader.read(&RelPath::new("a.md").unwrap()).unwrap();
+                answer.send(a).unwrap();
+            });
+            assert!(
+                watched.lock().unwrap().recv_timeout(STILL_WAITING).is_err(),
+                "a reader saw a flush that had not finished"
+            );
+            Err(std::io::Error::other("the disk is gone"))
+        })));
+        let failed = store.commit();
+        BEFORE_APPLY_SEAM.set(None);
+
+        assert!(failed.unwrap_err().to_string().contains("the disk is gone"));
+        let seen = answered.lock().unwrap().recv_timeout(WATCHDOG).unwrap();
+        assert_eq!(seen, "old", "a reader saw what a failed flush wrote");
+        assert_eq!(everything(dir.path()), before);
+        for name in ["a.md", "b.md"] {
+            assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), "old");
+        }
+
+        // What was staged still is.
+        store.commit().unwrap();
+        assert!(!dir.path().join("b.md").exists());
+        assert_eq!(fs::read_to_string(dir.path().join("d.md")).unwrap(), "new");
+    }
+
+    #[test]
+    fn two_flushes_of_one_document_cannot_both_pass_verification() {
+        // A root without git, where only this process's own lock stands
+        // between the check and the rename.
+        let (dir, mut first) = setup();
+        write_disk(&dir, "doc.md", "old");
+        let path = RelPath::new("doc.md").unwrap();
+        let mut second = FsStore::new(dir.path());
+        for (store, text) in [(&mut first, "first"), (&mut second, "second")] {
+            store.read(&path).unwrap();
+            store.write(&path, text.to_string()).unwrap();
+        }
+
+        let (finished, finish) = std::sync::mpsc::channel();
+        let finish = std::sync::Arc::new(Mutex::new(finish));
+        let watched = finish.clone();
+        let mut second = Some((second, finished));
+        AFTER_VERIFY_SEAM.set(Some(Box::new(move || {
+            let (mut second, finished) = second.take().unwrap();
+            std::thread::spawn(move || finished.send(second.commit()).unwrap());
+            let early = watched.lock().unwrap().recv_timeout(STILL_WAITING);
+            assert!(early.is_err(), "a second flush ran inside the first's");
+            Ok(())
+        })));
+        let landed = first.commit();
+        AFTER_VERIFY_SEAM.set(None);
+
+        landed.unwrap();
+        let refused = finish.lock().unwrap().recv_timeout(WATCHDOG).unwrap();
+        assert!(matches!(refused, Err(Error::StaleWrite { .. })));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("doc.md")).unwrap(),
+            "first"
+        );
     }
 
     #[test]

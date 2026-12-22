@@ -12,10 +12,14 @@
 //! - [`Guard`] (`guard`) refuses a note titled `forbidden`, before it is
 //!   written or when the changeset is validated.
 //! - [`OnePage`] serves one page, to collide with.
+//! - [`Gate`] (`gate`) stops a call part-way until the test lets it go on,
+//!   so requests overlap where the test says and not by chance.
 
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use rdm_host::http::{request_schema, response_schema};
 use rdm_host::semver::{Version, VersionReq};
@@ -628,5 +632,99 @@ impl Extension for OnePage {
             "text/html; charset=utf-8",
             format!("<h1>{}</h1>", self.name)
         )))
+    }
+}
+
+/// How long a parked call, or a test waiting for one, waits before it fails.
+pub const WATCHDOG: Duration = Duration::from_secs(60);
+
+/// Where the calls of [`Gate`] stop: each waits until the test opens the
+/// latch, which then closes behind them for the next ones.
+#[derive(Default)]
+pub struct Latch {
+    /// How many calls wait, and how often the latch was opened.
+    state: Mutex<(usize, usize)>,
+    changed: Condvar,
+}
+
+impl Latch {
+    /// Waits until the latch is next opened.
+    fn park(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.0 += 1;
+        self.changed.notify_all();
+        let opened = state.1;
+        let (_state, waited) = self
+            .changed
+            .wait_timeout_while(state, WATCHDOG, |state| state.1 == opened)
+            .unwrap();
+        assert!(!waited.timed_out(), "the test never opened the latch");
+    }
+
+    /// Waits until `calls` calls wait at the latch.
+    pub async fn parked(self: &Arc<Self>, calls: usize) {
+        let latch = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let state = latch.state.lock().unwrap();
+            let (_state, waited) = latch
+                .changed
+                .wait_timeout_while(state, WATCHDOG, |state| state.0 < calls)
+                .unwrap();
+            assert!(!waited.timed_out(), "{calls} calls never came to wait");
+        })
+        .await
+        .unwrap();
+    }
+
+    /// Lets every waiting call go on.
+    pub fn open(&self) {
+        let mut state = self.state.lock().unwrap();
+        *state = (0, state.1 + 1);
+        self.changed.notify_all();
+    }
+}
+
+/// The `gate` extension, whose operations stop at its latch.
+///
+/// - `gate.put-then-fail` stages a note, stops, and then fails.
+/// - `gate.update` reads a note, stops, and then writes its body.
+pub struct Gate(pub Arc<Latch>);
+
+impl Extension for Gate {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        let string = || json!({ "type": "string" });
+        let note = json!({ "project": string(), "slug": string(), "body": string() });
+        let required = &["project", "slug"];
+        Ok(Manifest {
+            operations: vec![
+                operation("gate.put-then-fail", true, note.clone(), required),
+                operation("gate.update", true, note, required),
+            ],
+            ..manifest("gate")
+        })
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        input: Value,
+        host: &mut dyn Host,
+    ) -> Result<Value, ExtensionError> {
+        let (project, slug) = (text(&input, "project"), text(&input, "slug"));
+        if op == "gate.put-then-fail" {
+            let doc = document(&[("title", slug), ("status", "open")], "")?;
+            host.put(project, &DocRef::new("note", slug), &doc)?;
+            self.0.park();
+            return Err(invalid("it fails after it wrote"));
+        }
+        let before = show(project, slug, host)?;
+        self.0.park();
+        let fields = [
+            ("title", text(&before, "title")),
+            ("status", text(&before, "status")),
+        ];
+        let doc = document(&fields, text(&input, "body"))?;
+        host.put(project, &DocRef::new("note", slug), &doc)?;
+        Ok(json!({ "was": before["body"] }))
     }
 }

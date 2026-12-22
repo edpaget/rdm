@@ -32,6 +32,7 @@ use gix::objs::tree::EntryMode;
 use rdm_kernel::error::{Error, Result};
 use rdm_kernel::lock::AdvisoryLock;
 use rdm_kernel::store::{RelPath, Revision};
+use rdm_store_fs::FLUSH_TEMP_PREFIX;
 
 use crate::repo::GitRepo;
 use crate::{FileChange, FileStatus, HeadCommitInfo, StatusReport};
@@ -357,7 +358,8 @@ impl GitRepo {
 
     /// Recursively builds a git tree object from a directory on disk.
     ///
-    /// Skips the `.git` directory. Writes blob objects for files and
+    /// Skips the `.git` directory and the temporary files of a flush
+    /// ([`FLUSH_TEMP_PREFIX`]). Writes blob objects for files and
     /// recursively creates subtree objects for directories.
     fn build_tree_from_dir(&self, repo: &gix::Repository, dir: &Path) -> Result<gix::ObjectId> {
         let mut entries: Vec<gix::objs::tree::Entry> = Vec::new();
@@ -372,7 +374,7 @@ impl GitRepo {
                 .into_string()
                 .map_err(|_| Error::Git("non-UTF-8 filename".to_string()))?;
 
-            if name == ".git" {
+            if name == ".git" || name.starts_with(FLUSH_TEMP_PREFIX) {
                 continue;
             }
 
@@ -1348,7 +1350,8 @@ impl GitRepo {
         Ok(())
     }
 
-    /// Collects all files from the working directory as `path -> blob_oid`.
+    /// Collects all files from the working directory as `path -> blob_oid`,
+    /// but for the temporary files of a flush ([`FLUSH_TEMP_PREFIX`]).
     fn collect_working_tree(
         &self,
         repo: &gix::Repository,
@@ -1366,7 +1369,7 @@ impl GitRepo {
                 .file_name()
                 .into_string()
                 .map_err(|_| Error::Git("non-UTF-8 filename".to_string()))?;
-            if name == ".git" {
+            if name == ".git" || name.starts_with(FLUSH_TEMP_PREFIX) {
                 continue;
             }
             let path = if prefix.is_empty() {
@@ -1381,8 +1384,13 @@ impl GitRepo {
                 let sub = self.collect_working_tree(repo, &entry.path(), &path)?;
                 files.extend(sub);
             } else {
-                let content = std::fs::read(entry.path())
-                    .map_err(|e| Error::Git(format!("failed to read {path}: {e}")))?;
+                let content = match std::fs::read(entry.path()) {
+                    Ok(content) => content,
+                    // Deleted since its directory was read, so it is not in
+                    // the working tree.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(Error::Git(format!("failed to read {path}: {e}"))),
+                };
                 let blob_id = repo
                     .write_blob(&content)
                     .map_err(|e| Error::Git(format!("failed to write blob: {e}")))?

@@ -40,7 +40,11 @@ git = ["dep:rdm-store-git", "dep:rdm-git"]
 name = "ops"
 required-features = ["git"]
 
-# Both read and write a git plan repo.
+# These read and write a git plan repo.
+[[test]]
+name = "concurrent_writes"
+required-features = ["git"]
+
 [[test]]
 name = "generic_ops"
 required-features = ["git"]

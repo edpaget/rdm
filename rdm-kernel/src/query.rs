@@ -18,7 +18,7 @@ use crate::doc::Doc;
 use crate::error::{Error, Result};
 use crate::frontmatter;
 use crate::kind::{DocRef, Kind, KindRegistry};
-use crate::store::{RelPath, Store};
+use crate::store::{RelPath, Store, read_listed};
 use crate::tags::{self, matches_all_tags};
 
 /// What [`list`] reads and keeps.
@@ -133,7 +133,7 @@ pub fn scalar(doc: &Doc, key: &str) -> Result<Option<String>> {
 /// field holds, by [`scalar`], exactly the predicate's value.
 ///
 /// Whether the project exists is not checked: a project with no documents
-/// lists nothing.
+/// lists nothing. A document deleted while the listing is read is left out.
 ///
 /// # Errors
 ///
@@ -198,7 +198,9 @@ pub fn list(
         )?;
         found.sort_by(|a, b| a.at.id().cmp(b.at.id()));
         for found in found {
-            let text = store.read(&found.path)?;
+            let Some(text) = read_listed(store, &found.path)? else {
+                continue;
+            };
             if let Some(check) = kind.view_check() {
                 check(&found.path, &text)?;
             }
@@ -430,6 +432,74 @@ mod tests {
             store.write(&path, (*text).to_string()).unwrap();
         }
         store
+    }
+
+    /// A store that still lists a document another process has deleted.
+    struct Listing(MemoryStore);
+
+    /// What [`Listing`] lists and cannot read.
+    const DELETED: &str = "projects/p/widgets/b.md";
+
+    impl Store for Listing {
+        fn read(&self, path: &RelPath) -> Result<String> {
+            if path.as_str() == DELETED {
+                return Err(Error::Io(std::io::ErrorKind::NotFound.into()));
+            }
+            self.0.read(path)
+        }
+        fn exists(&self, path: &RelPath) -> bool {
+            self.0.exists(path)
+        }
+        fn list(&self, path: &RelPath) -> Result<Vec<crate::store::DirEntry>> {
+            self.0.list(path)
+        }
+        fn write(&mut self, path: &RelPath, content: String) -> Result<()> {
+            self.0.write(path, content)
+        }
+        fn delete(&mut self, path: &RelPath) -> Result<()> {
+            self.0.delete(path)
+        }
+        fn commit(&mut self) -> Result<()> {
+            self.0.commit()
+        }
+        fn discard(&mut self) {
+            self.0.discard();
+        }
+    }
+
+    #[test]
+    fn a_document_deleted_after_the_listing_is_not_listed() {
+        use crate::edge::EdgeTable;
+        use crate::kind::{Alias, AliasForm};
+
+        let mut registry = KindRegistry::new();
+        let widget = KindSpec {
+            aliases: &[Alias {
+                var: "widget",
+                form: AliasForm::U32 { field: "n" },
+            }],
+            ..*self::registry().kind("widget").unwrap().spec()
+        };
+        registry.register(widget).unwrap();
+        let store = Listing(store_of(&[
+            ("widgets/a.md", "---\nn: 1\n---\n"),
+            ("widgets/b.md", "---\nn: 2\n---\n"),
+            ("widgets/c.md", "---\nn: 3\n---\n[a](rdm:widget/a)\n"),
+        ]));
+
+        let listed = list(&registry, &store, &DocQuery::new("p")).unwrap();
+        let ids: Vec<&str> = listed.iter().map(|listed| listed.doc.id()).collect();
+        assert_eq!(ids, ["a", "c"]);
+
+        let table = EdgeTable::build(&registry, &store, "p").unwrap();
+        assert_eq!(table.edges().len(), 1);
+
+        let resolve = |n| {
+            let bound = [("project", "p")];
+            registry.resolve_alias(&store, "widget", "active", &bound, "widget", n)
+        };
+        assert_eq!(resolve("3").unwrap().as_deref(), Some("c"));
+        assert_eq!(resolve("2").unwrap(), None);
     }
 
     fn labels(listed: &[ListedDoc]) -> Vec<String> {

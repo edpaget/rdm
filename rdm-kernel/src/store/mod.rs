@@ -285,6 +285,22 @@ pub trait Store {
     }
 }
 
+/// Reads the document a listing of `store` found at `path`, or `None` when
+/// it has been deleted since: another process, or another request of a
+/// server, may delete one at any moment, and a listing that no longer holds
+/// is no failure.
+///
+/// # Errors
+///
+/// What [`Store::read`] returns for any other reason.
+pub(crate) fn read_listed(store: &impl Store, path: &RelPath) -> Result<Option<String>> {
+    match store.read(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 /// A [`Store`] that also exposes read access to committed history.
 ///
 /// Version-control-backed stores (such as the git store) and the in-memory
