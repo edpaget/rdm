@@ -15,6 +15,9 @@
 //! 4. `project.update` given a `source_repo` that is not plainly a remote
 //!    URL is refused (403): the server opens a project's local source
 //!    repository, so only the operator, at a shell, may name one.
+//!    Rules 3 and 4 hold for every call the operation goes on to make too
+//!    ([`serves`]): one refused below it is 403 as well, unless the
+//!    operation answers without it.
 //! 5. Every other operation runs as one top-level call over the request's
 //!    store — the store pinned to the server's own changeset, the one every
 //!    HTTP mutation journals to and `X-Rdm-Changeset` names. Its actor is
@@ -154,10 +157,34 @@ fn source_input(input: &Value) -> Option<&'static str> {
     (!names_a_remote(source_repo)).then_some("rdm project update <name> --source-repo <path>")
 }
 
-/// The HTTP policy for operation `op` of an extension other than the host's
-/// own `repo`, or `None` when nothing restricts it.
-fn extension_policy(op: &str) -> Option<Policy> {
-    (op == "project.update").then_some(Policy::Allowed(source_input))
+/// The check of the input of operation `op` of an extension other than the
+/// host's own `repo`, or `None` when nothing restricts it.
+fn extension_policy(op: &str) -> Option<fn(&Value) -> Option<&'static str>> {
+    (op == "project.update").then_some(source_input)
+}
+
+/// What every host the server builds checks each extension operation call
+/// against, at every depth ([`ServerHost`](crate::host::ServerHost)): the
+/// rules for `local` operations and local source repositories. The host's
+/// own `repo` operations run at top level only, under [`policy`].
+///
+/// # Errors
+///
+/// Why the call is refused, naming the command that does it at a shell.
+pub(crate) fn serves(spec: &OperationSpec, input: &Value) -> Result<(), String> {
+    if spec.hints.local {
+        return Err(format!(
+            "it acts on the machine it runs on, so it is not served over HTTP — run `{}` at the \
+             server's shell",
+            shell_command(spec)
+        ));
+    }
+    match extension_policy(&spec.name).map(|check| check(input)) {
+        Some(Some(command)) => Err(format!(
+            "with this input it is not served over HTTP — run `{command}` at the server's shell"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// The command that runs `spec` at a shell: `rdm` and the words of the
@@ -246,7 +273,7 @@ async fn answer(
             shell_command(spec)
         ));
     } else {
-        extension_policy(name)
+        extension_policy(name).map(Policy::Allowed)
     };
     let input = match payload {
         Ok(Json(input)) => input,

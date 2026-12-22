@@ -154,6 +154,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Refusals name input properties, not CLI flags.** The review, anchor, title, search-status, applied-commit and `reviewed`-gate refusals an HTTP route can reach now name the input property in backticks (`` `implements` ``, `` `near_line` ``, `` `title` ``, `` `status` ``, `` `applied_commit` ``, `` `override_gate` ``, …) rather than a `--flag`, in the CLI as well.
 - **Submitting a review without a verdict lists the verdicts.** `POST …/reviews/:id/submit` and the web form refuse a missing or blank `verdict` with a message naming the three it can be.
 - **Breaking for direct `rdm-server` library consumers: the server depends on no extension crate.** `rdm-server` reaches plan data only through the host its embedder gives it (`AppState::session` and `host::Session`); `host::hosted`, `host::call_blocking`, the `selection` module (now `rdm_ext_reviews::selection`), the extension-error helpers and `ServeError` in `error`, `state::reviewed_gate_enabled` and the review-resolution, annotation and applied-commit helpers in `source_repo` are gone.
+- **Breaking for direct `rdm-server` library consumers: `ServerHost::new` takes a closure returning an `ExtensionHostBuilder`** rather than a built host, so the server can add to it what it does not serve. Drop the closure's final `.build()`. The `rdm-host` side is `ExtensionHostBuilder::call_guard`, a check of every extension operation call at every depth, and `Error::CallNotServed` (`host.call-not-served`), which is the refusal and poisons no caller.
 
 ### Changed
 
@@ -188,6 +189,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`rdm roadmap split` no longer renames the phases that stay in the source roadmap.** It renumbers them in place — a phase whose number does not change is not written at all — so links and reviews pointing at them keep resolving. Extracted phases keep their file names in the new roadmap (a multi-hyphen stem such as `a-b-c` is no longer truncated); a reference to an extracted phase under its old roadmap is not rewritten.
 - **The Codex estimate runtime accepts bare phase stems.** It refused a roadmap's whole phase list as `invalid phase list` when any stem lacked the `phase-` prefix; a stem now only has to start with a letter or digit and hold letters, digits, `.`, `_` and `-`.
 - **An escalated or failed review is recorded instead of vanishing.** When a code review escalates (incomplete evidence, a hit refutation budget, failed reviewers or an engine error) or a plan review fails, the review engines now return a persist ladder that records a `request-changes` review on the target, carrying every surviving finding plus one comment naming the failure verbatim and how many findings went ungraded. The outcome is unchanged: an escalation still parks. Only a run with `persist` off, or with no resolved source, records nothing.
+
+### Security
+
+- **`rdm serve` holds every operation call to its HTTP policy, whoever makes it.** `POST /ops/{name}` refused an operation that acts on the server's machine, and `project.update` naming a local source repository, only when the request named it. A trusted extension whose operation calls another operation with input from its caller could therefore be used to run either. Both are now refused (403) at every depth, before they run, for built-in and executable extensions alike. `rdm` at a shell still runs them.
 
 ## [0.25.0] - 2026-12-10
 

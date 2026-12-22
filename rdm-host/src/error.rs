@@ -164,6 +164,16 @@ pub enum Error {
         /// The operation.
         op: String,
     },
+    /// The adapter does not serve the operation, or not with this input, to
+    /// the call it runs in
+    /// ([`ExtensionHostBuilder::call_guard`](crate::ExtensionHostBuilder::call_guard)).
+    /// It is refused before it runs, so the caller's call is not poisoned.
+    CallNotServed {
+        /// The operation.
+        op: String,
+        /// Why, as the adapter says it.
+        reason: String,
+    },
     /// The kernel or the store failed.
     Kernel(rdm_kernel::Error),
 }
@@ -193,6 +203,7 @@ impl Error {
             Error::ExtensionCrashed { .. } => "extension-crashed",
             Error::NoPlanRepo { .. } => "no-plan-repo",
             Error::TopLevelOnly { .. } => "top-level-only",
+            Error::CallNotServed { .. } => "call-not-served",
             Error::Kernel(_) => "kernel",
         }
     }
@@ -212,7 +223,8 @@ impl Error {
             | Error::WriteInEvent { .. }
             | Error::ExtensionUnavailable { .. }
             | Error::NoPlanRepo { .. }
-            | Error::TopLevelOnly { .. } => ErrorClass::Refused,
+            | Error::TopLevelOnly { .. }
+            | Error::CallNotServed { .. } => ErrorClass::Refused,
             Error::NestedCallFailed { source, .. } => source.class,
             Error::Extension { error, .. } => error.class,
             Error::InvalidOutput { .. }
@@ -361,6 +373,9 @@ impl fmt::Display for Error {
                 "refused the call to `{op}`: it is a host operation, which runs only as a \
                  top-level call, never from inside an extension's operation or event handler"
             ),
+            Error::CallNotServed { op, reason } => {
+                write!(f, "refused the call to `{op}`: {reason}")
+            }
             Error::Kernel(err) => write!(f, "{err}"),
         }
     }

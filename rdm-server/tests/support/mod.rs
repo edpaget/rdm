@@ -37,7 +37,7 @@ pub fn host_with(
         for extension in extra() {
             builder = builder.extension(extension);
         }
-        builder.build()
+        builder
     })
 }
 

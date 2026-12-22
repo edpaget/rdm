@@ -314,6 +314,8 @@ pub struct ExtensionHost<'k> {
     pub(crate) event_deadline: Duration,
     /// How long an operation call may take.
     pub(crate) call_deadline: Duration,
+    /// What the adapter does not serve, if it said.
+    pub(crate) call_guard: Option<CallGuard>,
     refusals: Vec<Refusal>,
     /// Every mounted route and asset; none when nothing is mounted.
     served: Vec<Served>,
@@ -367,6 +369,10 @@ fn declared_paths(
     routes.chain(assets).collect()
 }
 
+/// An adapter's check of one operation call: see
+/// [`ExtensionHostBuilder::call_guard`].
+pub(crate) type CallGuard = Box<dyn Fn(&OperationSpec, &Value) -> Result<(), String> + Send + Sync>;
+
 /// Builds an [`ExtensionHost`]: see [`ExtensionHost::builder`].
 pub struct ExtensionHostBuilder<'k> {
     kinds: &'k KindRegistry,
@@ -380,6 +386,7 @@ pub struct ExtensionHostBuilder<'k> {
     /// Where routes and assets are mounted, if anywhere
     /// ([`ExtensionHostBuilder::http`]).
     http: Option<HttpMounts>,
+    call_guard: Option<CallGuard>,
 }
 
 /// A candidate whose manifest was read and checked.
@@ -418,6 +425,7 @@ impl<'k> ExtensionHost<'k> {
             call_deadline: DEFAULT_CALL_DEADLINE,
             repo: false,
             http: None,
+            call_guard: None,
         }
     }
 
@@ -801,6 +809,50 @@ impl<'k> ExtensionHostBuilder<'k> {
         self
     }
 
+    /// Has `guard` check every call of an extension's operation, at every
+    /// depth: the top-level one, those an operation or an event handler
+    /// makes through its [`Host`](crate::Host), and those of an executable
+    /// extension. It is given the operation's spec and its input, after the
+    /// input satisfied the operation's schema and before anything runs.
+    /// Refusing, it says why, and the call fails with
+    /// [`Error::CallNotServed`], which poisons no caller.
+    ///
+    /// This is where an adapter that serves strangers states what it does
+    /// not do for them, since the operation named in a request may call any
+    /// other. The host's own operations
+    /// ([`repo_operations`](Self::repo_operations)) are not checked: they run
+    /// at top level only, where the adapter names them itself. A guard given
+    /// later replaces the earlier one; without one, every call is served.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::{CallContext, Error, ExtensionHost, Ports};
+    /// use rdm_kernel::KindRegistry;
+    /// use rdm_kernel::store::MemoryStore;
+    /// use serde_json::json;
+    ///
+    /// let kinds = KindRegistry::new();
+    /// let mut host = ExtensionHost::builder(&kinds)
+    ///     .call_guard(|spec, _| match spec.name.as_str() {
+    ///         "doc.list" => Err("listing is not served here".to_string()),
+    ///         _ => Ok(()),
+    ///     })
+    ///     .build();
+    /// let (mut store, context) = (MemoryStore::new(), CallContext::new(None));
+    /// let ports = Ports::new(&mut store, &context);
+    /// let err = host.call(ports, "doc.list", json!({ "project": "p" })).unwrap_err();
+    /// assert!(matches!(err, Error::CallNotServed { .. }));
+    /// ```
+    #[must_use]
+    pub fn call_guard(
+        mut self,
+        guard: impl Fn(&OperationSpec, &Value) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        self.call_guard = Some(Box::new(guard));
+        self
+    }
+
     /// Registers the host's own `repo` extension, second after `kernel`: the
     /// plan repo's version control as *host operations* —
     /// `repo.{status,commit,discard,conflicts,resolve}`,
@@ -1073,6 +1125,7 @@ impl<'k> ExtensionHostBuilder<'k> {
             ops: BTreeMap::new(),
             event_deadline: self.event_deadline,
             call_deadline: self.call_deadline,
+            call_guard: self.call_guard,
             refusals: Vec::new(),
             served: Vec::new(),
             pages: self

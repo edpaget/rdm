@@ -299,3 +299,42 @@ fn a_nested_calls_warning_crosses_the_executable_transport_once() {
         ]
     );
 }
+
+#[test]
+fn the_guard_checks_an_executables_nested_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let kinds = kinds();
+    let exe = fixture_copy(dir.path(), "fx", &scenario("fx", &log));
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(Box::new(ExecutableExtension::new(&exe)))
+        .extension(Box::new(rdm_devtools::ext_fixture::ScenarioExtension::new(
+            Scenario::new("other"),
+        )))
+        .call_guard(|spec, input| {
+            if spec.name == "other.store-write" && input["id"] == "secret" {
+                Err("not for you".to_string())
+            } else {
+                Ok(())
+            }
+        })
+        .build();
+    let mut store = CountingStore::new(store());
+    let before = support::ext::dump(&store.inner);
+
+    // Reported by the caller, or passed on: refused either way, and nothing
+    // written.
+    let write = |id: &str, strict: bool| json!({ "op": "other.store-write", "input": { "id": id }, "strict": strict });
+    let ports = Ports::new(&mut store, context());
+    let reported = outcome(&host.call(ports, "fx.nested", write("secret", false)));
+    assert_eq!(reported["ok"]["err"]["code"], "host.call-not-served");
+    let ports = Ports::new(&mut store, context());
+    let passed_on = outcome(&host.call(ports, "fx.nested", write("secret", true)));
+    assert_eq!(err_code(&passed_on), "host.call-not-served");
+    store.assert_nothing_staged();
+    assert_eq!(support::ext::dump(&store.inner), before);
+
+    let ports = Ports::new(&mut store, context());
+    let served = outcome(&host.call(ports, "fx.nested", write("open", true)));
+    assert_eq!(served["ok"], json!({ "ok": {} }));
+}

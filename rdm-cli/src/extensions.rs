@@ -143,7 +143,7 @@ pub(crate) fn server_host(global: &GlobalConfig) -> rdm_server::host::ServerHost
         for (name, extension) in &shared {
             builder = builder.named_extension(name.clone(), extension.handle());
         }
-        builder.build()
+        builder
     })
 }
 

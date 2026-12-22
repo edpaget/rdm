@@ -62,7 +62,7 @@ pub(crate) fn test_host() -> host::ServerHost {
                 .extension(Box::new(rdm_ext_gates::GatesExtension::new()));
             #[cfg(feature = "git")]
             let builder = builder.repo_operations();
-            builder.build()
+            builder
         })
     });
     HOST.clone()

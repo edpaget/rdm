@@ -28,7 +28,7 @@ use crate::extension::{Extension, ExtensionError, Fault, RenderRequest, ViewRequ
 use crate::host_api::{EdgeQuery, Host};
 use crate::http::{RouteRequest, RouteResponse, RouteSpec};
 use crate::manifest::{Manifest, RenderFormat};
-use crate::registry::{ExtensionHost, OpEntry, Slot};
+use crate::registry::{CallGuard, ExtensionHost, OpEntry, Slot};
 use crate::schema::Violation;
 use crate::view::View;
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole, Workspace};
@@ -160,6 +160,9 @@ impl ExtensionHost<'_> {
     /// call calls a host operation through its [`Host`]; this call fails
     /// with it, as that operation's [`Error::Extension`], only when the
     /// operation passes it on (see [Host operations](#host-operations)).
+    /// [`Error::CallNotServed`] when the adapter's guard refuses `op`
+    /// ([`ExtensionHostBuilder::call_guard`](crate::ExtensionHostBuilder::call_guard)),
+    /// which checks nested calls too.
     ///
     /// # Host operations
     ///
@@ -269,6 +272,7 @@ impl ExtensionHost<'_> {
             ops,
             event_deadline,
             call_deadline,
+            call_guard,
             ..
         } = self;
         let mut scope = CallScope {
@@ -282,6 +286,7 @@ impl ExtensionHost<'_> {
             context,
             event_deadline: *event_deadline,
             call_deadline: *call_deadline,
+            call_guard: call_guard.as_ref(),
             deadline_at: None,
             paused: Duration::ZERO,
             mode: Mode::Operation,
@@ -609,6 +614,7 @@ impl ExtensionHost<'_> {
             ops,
             event_deadline,
             call_deadline,
+            call_guard,
             ..
         } = self;
         CallScope {
@@ -622,6 +628,7 @@ impl ExtensionHost<'_> {
             context,
             event_deadline: *event_deadline,
             call_deadline: *call_deadline,
+            call_guard: call_guard.as_ref(),
             deadline_at: None,
             paused: Duration::ZERO,
             mode: Mode::Event(EventName::PostCommit),
@@ -721,6 +728,8 @@ struct CallScope<'a, S> {
     event_deadline: Duration,
     /// How long an operation call may take.
     call_deadline: Duration,
+    /// What the adapter does not serve.
+    call_guard: Option<&'a CallGuard>,
     /// When the request this scope serves must be answered by, before
     /// [`paused`](Self::paused) moves it back.
     deadline_at: Option<Instant>,
@@ -745,6 +754,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             context: self.context,
             event_deadline: self.event_deadline,
             call_deadline: self.call_deadline,
+            call_guard: self.call_guard,
             deadline_at,
             paused: Duration::ZERO,
             mode,
@@ -780,6 +790,18 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             return (Err(Error::WriteInEvent { event }), false);
         }
         let index = entry.extension;
+        // Checked for every call, whatever its depth, and before it runs: a
+        // refusal poisons nothing.
+        if let Some(guard) = self.call_guard
+            && let Some(spec) = self.manifests[index]
+                .operations
+                .iter()
+                .find(|spec| spec.name == op)
+            && let Err(reason) = guard(spec, &input)
+        {
+            let op = op.to_string();
+            return (Err(Error::CallNotServed { op, reason }), false);
+        }
         let name = self.manifests[index].name.clone();
         let mut extension = match std::mem::replace(&mut self.slots[index], Slot::Busy) {
             Slot::Ready(extension) => extension,

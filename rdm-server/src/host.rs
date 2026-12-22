@@ -15,7 +15,8 @@ use std::sync::Arc;
 
 use rdm_core::vocabulary::base_registry;
 use rdm_host::{
-    CallContext, CallOutcome, ErrorClass, ExtensionError, ExtensionHost, OperationSpec, Ports,
+    CallContext, CallOutcome, ErrorClass, ExtensionError, ExtensionHost, ExtensionHostBuilder,
+    OperationSpec, Ports,
 };
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::store::VersionedStore;
@@ -33,6 +34,12 @@ use crate::state::AppState;
 /// kind, so they never change — and leaked, because a store reads
 /// through a `&'static` registry: one small allocation per server.
 ///
+/// Every host it builds checks each operation call, at every depth, against
+/// what the server serves over HTTP: no operation that acts on the server's
+/// own machine (`local`), and no `project.update` naming a source repository
+/// that could be a path on it. So an extension's operation does no more for
+/// an HTTP caller than the caller could ask for by name.
+///
 /// # Examples
 ///
 /// ```
@@ -42,7 +49,6 @@ use crate::state::AppState;
 /// let host = ServerHost::new(|| {
 ///     ExtensionHost::builder(rdm_core::vocabulary::base_registry())
 ///         .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
-///         .build()
 /// });
 /// assert!(host.kinds().kind("task").is_some());
 /// assert!(host.host().operation("task.create").is_some());
@@ -54,9 +60,11 @@ pub struct ServerHost {
 }
 
 impl ServerHost {
-    /// The server host `build` makes: it is called once now, for the
-    /// kinds, then once per request.
-    pub fn new(build: impl Fn() -> ExtensionHost<'static> + Send + Sync + 'static) -> Self {
+    /// The server host `build` describes: it is called once now, for the
+    /// kinds, then once per request. A guard it installs
+    /// ([`ExtensionHostBuilder::call_guard`]) is replaced by the server's.
+    pub fn new(build: impl Fn() -> ExtensionHostBuilder<'static> + Send + Sync + 'static) -> Self {
+        let build = move || build().call_guard(crate::handlers::ops::serves).build();
         let kinds: &'static KindRegistry = Box::leak(Box::new(build().into_kinds()));
         ServerHost {
             build: Arc::new(build),

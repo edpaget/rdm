@@ -235,10 +235,15 @@ impl From<&Error> for ProblemDetail {
 /// `refused` is 409 for the reason the core mapping gives a refused write
 /// 409: the request is well-formed, and the plan repo's state forbids it.
 /// Every other class carries the error's message as its detail.
+///
+/// One code is mapped by itself: a call the server does not serve over HTTP
+/// (`host.call-not-served`), wherever it was made, is 403 Forbidden, since
+/// no state of the plan repo would allow it.
 impl From<&rdm_host::ExtensionError> for ProblemDetail {
     fn from(err: &rdm_host::ExtensionError) -> Self {
         use rdm_host::ErrorClass;
         let (status, title) = match err.class {
+            _ if err.code == "host.call-not-served" => (403, "Forbidden"),
             ErrorClass::InvalidInput => (400, "Bad Request"),
             ErrorClass::NotFound => (404, "Not Found"),
             ErrorClass::Conflict | ErrorClass::Refused => (409, "Conflict"),
@@ -280,6 +285,20 @@ mod tests {
                 assert_eq!(pd.detail.as_deref(), Some("what went wrong"), "{class:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_call_the_server_does_not_serve_is_forbidden() {
+        let err = rdm_host::ExtensionError::from(&rdm_host::Error::CallNotServed {
+            op: "demo.run".to_string(),
+            reason: "no".to_string(),
+        });
+        let pd = ProblemDetail::from(&err);
+        assert_eq!((pd.status, pd.title.as_str()), (403, "Forbidden"));
+        assert_eq!(
+            pd.detail.as_deref(),
+            Some("refused the call to `demo.run`: no")
+        );
     }
 
     #[test]

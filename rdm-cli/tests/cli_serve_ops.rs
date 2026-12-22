@@ -188,6 +188,66 @@ fn a_trusted_executable_is_served_shared_and_restarted() {
     assert_eq!(starts(&exe), running + 1, "one new process");
 }
 
+/// What an extension's operation does for an HTTP caller is no more than the
+/// caller could ask for by name: the operations it calls are held to the
+/// same rules.
+#[cfg(unix)]
+#[test]
+fn an_executable_s_nested_calls_are_held_to_the_http_policy() {
+    let fx = Fixture::new();
+    trusted_fixture(&fx);
+    let local = fx.dir("home");
+    let served = Served::start(&fx, &[]);
+    let project = || served.post("/ops/project.show", &json!({ "name": "p" }));
+    let before = project().json();
+    let status = || served.post("/ops/repo.status", &json!({ "all": true }));
+    let clean = status().json();
+
+    for (op, input, command) in [
+        (
+            "project.update",
+            json!({ "name": "p", "source_repo": path_str(&local) }),
+            "rdm project update",
+        ),
+        (
+            "project.update",
+            json!({ "name": "p", "source_repo": "/nowhere/yet" }),
+            "rdm project update",
+        ),
+        (
+            "config.set",
+            json!({ "key": "gates.reviewed", "value": "true" }),
+            "rdm config set",
+        ),
+    ] {
+        let nested = served.post(
+            "/ops/fx.nested",
+            &json!({ "op": op, "input": input, "strict": true }),
+        );
+        assert_eq!(nested.status, 403, "{op}: {}", nested.body);
+        let detail = nested.json()["detail"].as_str().unwrap().to_string();
+        assert!(detail.contains(command), "{op}: {detail}");
+        assert_eq!(served.post(&format!("/ops/{op}"), &input).status, 403);
+    }
+    assert_eq!(project().json(), before);
+    assert_eq!(status().json(), clean, "nothing was written");
+
+    let url = "https://example.com/org/repo";
+    let resp = served.post(
+        "/ops/fx.nested",
+        &json!({ "op": "project.update", "input": { "name": "p", "source_repo": url } }),
+    );
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    assert_eq!(project().json()["output"]["source"]["repo"], url);
+
+    // The operator, at a shell, still names a path.
+    fx.run_ok(&["project", "update", "p", "--source-repo", path_str(&local)]);
+    assert_eq!(
+        project().json()["output"]["source"]["repo"],
+        path_str(&local)
+    );
+}
+
 #[test]
 fn a_builtin_request_does_not_wait_on_an_executable() {
     let fx = Fixture::new();

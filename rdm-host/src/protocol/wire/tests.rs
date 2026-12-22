@@ -658,6 +658,10 @@ fn host_errors() -> Vec<Error> {
         Error::TopLevelOnly {
             op: "repo.commit".to_string(),
         },
+        Error::CallNotServed {
+            op: "config.set".to_string(),
+            reason: "no".to_string(),
+        },
         Error::Refused {
             op: "a.b".to_string(),
             event: EventName::Validate,

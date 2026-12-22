@@ -1088,6 +1088,10 @@ pub enum WireError {
     TopLevelOnly {
         op: String,
     },
+    CallNotServed {
+        op: String,
+        reason: String,
+    },
     Kernel {
         kernel: WireKernelError,
     },
@@ -1311,6 +1315,10 @@ impl From<&Error> for WireError {
             },
             Error::NoPlanRepo { op } => WireError::NoPlanRepo { op: op.clone() },
             Error::TopLevelOnly { op } => WireError::TopLevelOnly { op: op.clone() },
+            Error::CallNotServed { op, reason } => WireError::CallNotServed {
+                op: op.clone(),
+                reason: reason.clone(),
+            },
             Error::Refused {
                 op,
                 event,
@@ -1392,6 +1400,7 @@ impl From<WireError> for Error {
             WireError::NoRepository { role, facet } => Error::NoRepository { role, facet },
             WireError::NoPlanRepo { op } => Error::NoPlanRepo { op },
             WireError::TopLevelOnly { op } => Error::TopLevelOnly { op },
+            WireError::CallNotServed { op, reason } => Error::CallNotServed { op, reason },
             WireError::Refused {
                 op,
                 event,
