@@ -61,7 +61,8 @@ pub enum Error {
         /// Why it was refused, worded to follow the path.
         reason: String,
     },
-    /// An item reference whose body cites no source paths.
+    /// A `change/` reference where a plan item is wanted: a change has no
+    /// body to cite source paths.
     InvalidItem {
         /// The reference as given.
         reference: String,

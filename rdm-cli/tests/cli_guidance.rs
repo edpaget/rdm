@@ -381,6 +381,53 @@ fn on_returns_only_unscoped_documents_when_nothing_is_cited() {
     assert_eq!(paths(&listed), ["docs/guidance/all.md"]);
 }
 
+#[test]
+fn paths_a_range_and_an_item_select_together() {
+    let repos = Repos::new();
+    let base = repos.commit(&[
+        ("docs/guidance/changed.md", &scoped("changed/**")),
+        ("docs/guidance/cited.md", &scoped("cited/**")),
+        ("docs/guidance/first.md", &scoped("first/**")),
+        ("docs/guidance/second.md", &scoped("second/**")),
+        ("docs/guidance/unmatched.md", &scoped("unmatched/**")),
+    ]);
+    let head = repos.commit(&[("changed/lib.rs", "one\n")]);
+    repos.ok(&[
+        "task",
+        "create",
+        "cites",
+        "--title",
+        "Cites",
+        "--body",
+        "Add [it](rdm:src/cited/lib.rs).",
+        "--no-edit",
+        "--project",
+        "demo",
+    ]);
+    let listed = repos.guidance(&[
+        "list",
+        "--path",
+        "first/lib.rs",
+        "--path",
+        "second/lib.rs",
+        "--base",
+        &base,
+        "--head",
+        &head,
+        "--on",
+        "task/cites",
+    ]);
+    assert_eq!(
+        paths(&listed),
+        [
+            "docs/guidance/changed.md",
+            "docs/guidance/cited.md",
+            "docs/guidance/first.md",
+            "docs/guidance/second.md",
+        ]
+    );
+}
+
 const STAGES: [&str; 3] = ["plan", "implement", "review"];
 
 const REVIEWERS: [&str; 14] = [
@@ -663,6 +710,24 @@ fn a_path_or_item_that_can_select_nothing_is_refused() {
     assert!(stderr.contains("nope"), "{stderr}");
     let stderr = repos.refused(&["list", "--on", "plan/nope"]);
     assert!(stderr.contains("nope"), "{stderr}");
+}
+
+#[test]
+fn an_unknown_project_is_refused_even_inside_a_source_checkout() {
+    let repos = Repos::new();
+    repos.commit(&[("CLAUDE.md", "Another project's rules.\n")]);
+    for cwd in [repos.source.as_path(), repos.config.path()] {
+        for verb in ["list", "show"] {
+            let (code, stdout, stderr) =
+                repos.run_in(cwd, &["guidance", verb, "--project", "nope"]);
+            assert_eq!(code, Some(1), "{verb}: {stdout}{stderr}");
+            assert_eq!(stdout, "", "{verb}");
+            assert!(
+                stderr.contains("project not found: nope"),
+                "{verb}: {stderr}"
+            );
+        }
+    }
 }
 
 #[test]

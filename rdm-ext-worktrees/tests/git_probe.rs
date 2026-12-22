@@ -333,13 +333,6 @@ fn review_source_real_shared_task_range_and_refusals() {
     assert!(resolve_review_source(&probe, &task, &wrong).is_err());
 }
 
-/// Phase-scoped review base (`docs/change-reviews.md` § "The target"):
-/// with no explicit `--base`, `review_source` prefers the item's
-/// recorded `started_head` over the merge-base with the default branch,
-/// so a second phase implemented in the same shared roadmap worktree is
-/// reviewed as its own diff — not the first phase's commits too. An
-/// unreachable `started_head` fails closed exactly like an invalid
-/// `--base`, and an explicit `--base` still overrides both.
 #[test]
 fn a_renamed_file_is_listed_at_both_paths() {
     let (repo, _parent) = repo_fixture();
@@ -357,6 +350,13 @@ fn a_renamed_file_is_listed_at_both_paths() {
     assert_eq!(changed, ["new/lib.rs", "old/lib.rs"]);
 }
 
+/// Phase-scoped review base (`docs/change-reviews.md` § "The target"):
+/// with no explicit `--base`, `review_source` prefers the item's
+/// recorded `started_head` over the merge-base with the default branch,
+/// so a second phase implemented in the same shared roadmap worktree is
+/// reviewed as its own diff — not the first phase's commits too. An
+/// unreachable `started_head` fails closed exactly like an invalid
+/// `--base`, and an explicit `--base` still overrides both.
 #[test]
 fn review_source_defaults_base_to_started_head_and_falls_back_to_merge_base() {
     let (repo, _parent) = repo_fixture();

@@ -7,6 +7,7 @@ use std::path::Path;
 use rdm_core::config::resolve_guidance_documents;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
+use rdm_core::paths::project_md_path;
 use rdm_extkit::items::{Calls, PlanItems};
 use rdm_extkit::schema::{
     array_of, described, enum_of, object, object_with, project, slug, string, strings,
@@ -19,6 +20,7 @@ use rdm_host::{
     Warning,
 };
 use rdm_kernel::source::{SourceListing, SourceRepo, WorktreeRepo};
+use rdm_kernel::store::Store;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -328,6 +330,11 @@ fn selection(
     with_body: bool,
 ) -> Result<(SelectionJson, Vec<Warning>), ExtensionError> {
     let project = input.project;
+    // Checked first: the source repository falls back to the checkout the
+    // command runs in, which would answer for any name.
+    if !store.exists(&project_md_path(&project)) {
+        return Err(KIT.core(rdm_core::error::Error::ProjectNotFound(project)));
+    }
     let stage = KIT.parse::<Stage>(input.stage)?;
     let reviewer = KIT.parse::<Reviewer>(input.reviewer)?;
     let range = match (input.base, input.head) {

@@ -148,6 +148,7 @@ Exit status 2 is a usage error: an unknown `--stage` or `--reviewer`, or `--base
 
 | Code | Cause |
 |---|---|
+| `guidance.project-not-found` | The plan repo has no such project |
 | `guidance.no-source-repo` | The project has no source repository on this machine, or this rdm is built without `git` |
 | `guidance.revision-missing` | The source repository does not hold the revision; the message says which one |
 | `guidance.invalid-document` | One or more files at the guidance location are not valid documents; every problem is listed, with its file |
