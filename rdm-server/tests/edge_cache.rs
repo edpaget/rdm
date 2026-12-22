@@ -4,10 +4,15 @@
 mod support;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use rdm_host::{ErrorClass, Extension, ExtensionError, Host, Manifest};
+use rdm_kernel::error::ViewError;
+use rdm_kernel::kind::{Backlink, KindHooks, KindSpec, Layout, ReferenceField, Roles};
+use rdm_kernel::store::RelPath;
 use serde_json::{Value, json};
 
-use support::ext::{Gate, Latch};
+use support::ext::{Gate, Latch, manifest};
 use support::host_with;
 use support::server::Server;
 
@@ -61,4 +66,82 @@ async fn a_mutating_call_sees_its_own_edge_and_a_concurrent_request_does_not() {
     let answer: Value = answer.json().await.unwrap();
     assert_eq!(edges(&answer["output"]), after);
     assert_eq!(listed(&server).await, after);
+}
+
+/// How often a document of the kind `leaf` was parsed: its view check runs
+/// once each time.
+static LEAVES_PARSED: AtomicUsize = AtomicUsize::new(0);
+
+fn count(_: &RelPath, _: &str) -> Result<(), ViewError> {
+    LEAVES_PARSED.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
+/// The `leaves` extension, which only declares the kind `leaf`.
+struct Leaves;
+
+impl Extension for Leaves {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        Ok(manifest("leaves"))
+    }
+
+    fn kinds(&self) -> Vec<KindSpec> {
+        vec![KindSpec {
+            name: "leaf",
+            id: "{leaf}",
+            layouts: &[Layout {
+                name: "active",
+                template: "projects/{project}/leaves/{leaf}.md",
+            }],
+            aliases: &[],
+            roles: Roles::default(),
+            references: &[ReferenceField {
+                field: "follows",
+                rel: "follows",
+                relative: "leaf/{value}",
+                backlinks: Backlink::Onward,
+                link_floor: false,
+            }],
+            view_check: Some(count),
+            hooks: KindHooks::NONE,
+            parts: None,
+        }]
+    }
+
+    fn call(&mut self, op: &str, _: Value, _: &mut dyn Host) -> Result<Value, ExtensionError> {
+        let message = format!("no operation {op}");
+        Err(ExtensionError::new(
+            "leaves.none",
+            message,
+            ErrorClass::NotFound,
+        ))
+    }
+}
+
+/// The table one request builds is there for the next.
+#[tokio::test]
+async fn a_second_request_over_an_unchanged_project_parses_nothing() {
+    let server = Server::start(host_with(|| vec![Box::new(Leaves)])).await;
+    let leaves = server.dir.path().join("projects/demo/leaves");
+    std::fs::create_dir_all(&leaves).unwrap();
+    let write = |leaf: &str, follows: &str| {
+        let text = format!("---\nfollows: {follows}\n---\n");
+        std::fs::write(leaves.join(format!("{leaf}.md")), text).unwrap();
+    };
+    write("a", "b");
+    write("b", "a");
+
+    let expected = ["leaf/a -> rdm:leaf/b", "leaf/b -> rdm:leaf/a"];
+    assert_eq!(listed(&server).await, expected);
+    let parsed = LEAVES_PARSED.swap(0, Ordering::SeqCst);
+    assert_eq!(parsed, 2, "the first request parses each document once");
+    assert_eq!(listed(&server).await, expected);
+    let parsed = LEAVES_PARSED.swap(0, Ordering::SeqCst);
+    assert_eq!(parsed, 0, "the second one parses none again");
+
+    // And only what changed is parsed for the one after.
+    write("b", "b");
+    let expected = ["leaf/a -> rdm:leaf/b", "leaf/b -> rdm:leaf/b"];
+    assert_eq!(listed(&server).await, expected);
+    assert_eq!(LEAVES_PARSED.load(Ordering::SeqCst), 1);
 }

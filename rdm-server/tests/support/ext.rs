@@ -73,7 +73,7 @@ fn builder() -> ExtensionHostBuilder<'static> {
 }
 
 /// A manifest of `name` that declares nothing.
-fn manifest(name: &str) -> Manifest {
+pub fn manifest(name: &str) -> Manifest {
     Manifest {
         name: name.to_string(),
         version: Version::new(1, 0, 0),
