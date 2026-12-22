@@ -483,7 +483,8 @@ impl std::fmt::Display for Error {
             Error::PlanRepoBusy { waited_secs } => write!(
                 f,
                 "the plan repo is busy: another rdm process has held it for {waited_secs} s. \
-                 Nothing was written — re-run the command"
+                 The write, commit or discard that waited for it was refused and changed nothing \
+                 — try it again once that process is done"
             ),
             Error::RootNotDetermined => {
                 write!(

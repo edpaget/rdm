@@ -478,11 +478,7 @@ impl AppState {
                     // backing it is gone. Reporting only on total failure
                     // would let that pass as a clean autocommit.
                     Ok(commit) => self.skipped_notice(&commit).into_iter().collect(),
-                    Err(e) => vec![format!(
-                        "ERROR: autocommit failed: {e}. The write is on disk and \
-                         journaled — land it with {}",
-                        self.reconcile_command()
-                    )],
+                    Err(e) => vec![self.failed_notice(&e)],
                 }
             }
             Err(e) => vec![format!(
@@ -498,6 +494,28 @@ impl AppState {
     #[cfg(not(feature = "git"))]
     fn autocommit_notices(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// The ERROR for an autocommit that `err` stopped after its write landed.
+    ///
+    /// A busy plan repo is worded here: the error's own text says to try
+    /// again what was refused, which an operator could take for the write,
+    /// and a write that appends would then be applied twice.
+    #[cfg(feature = "git")]
+    fn failed_notice(&self, err: &rdm_kernel::Error) -> String {
+        if let rdm_kernel::Error::PlanRepoBusy { waited_secs } = err {
+            return format!(
+                "ERROR: autocommit refused: another rdm process has held the plan repo for \
+                 {waited_secs} s, so nothing was committed. But the write is on disk and \
+                 journaled: do not send it again — land it with {}",
+                self.reconcile_command()
+            );
+        }
+        format!(
+            "ERROR: autocommit failed: {err}. The write is on disk and \
+             journaled — land it with {}",
+            self.reconcile_command()
+        )
     }
 
     /// The WARN naming journaled paths whose files vanished before the commit.
@@ -631,6 +649,24 @@ mod tests {
             state_with(MutationPolicy::Autocommit, Some("cs-1")).staged_notice(),
             None
         );
+    }
+
+    /// The write before the commit landed, so sending it again could apply it
+    /// twice: the operator is told to commit it, and nothing else.
+    #[cfg(feature = "git")]
+    #[test]
+    fn a_refused_autocommit_does_not_ask_for_the_write_again() {
+        let state = state_with(MutationPolicy::Autocommit, Some("cs-1"));
+        let notice = state.failed_notice(&rdm_kernel::Error::PlanRepoBusy { waited_secs: 30 });
+        assert!(notice.starts_with("ERROR: autocommit"), "{notice}");
+        assert!(notice.contains("30 s"), "{notice}");
+        assert!(notice.contains("the write is on disk"), "{notice}");
+        assert!(notice.contains("do not send it again"), "{notice}");
+        assert!(notice.contains("rdm commit --changeset cs-1"), "{notice}");
+        let lower = notice.to_lowercase();
+        for untrue in ["nothing was written", "re-run", "try it again"] {
+            assert!(!lower.contains(untrue), "{notice}");
+        }
     }
 
     #[test]

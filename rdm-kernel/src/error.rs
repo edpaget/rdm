@@ -347,7 +347,8 @@ impl std::fmt::Display for Error {
             Error::PlanRepoBusy { waited_secs } => write!(
                 f,
                 "the plan repo is busy: another rdm process has held it for {waited_secs} s. \
-                 Nothing was written — re-run the command"
+                 The write, commit or discard that waited for it was refused and changed nothing \
+                 — try it again once that process is done"
             ),
         }
     }
@@ -379,3 +380,24 @@ impl From<ViewError> for Error {
 
 /// A convenient `Result` type for the kernel.
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A flush, a commit and a discard are all refused with it, and a commit
+    /// can follow a write that landed: it answers for the refused step, not
+    /// for the command that took it.
+    #[test]
+    fn a_busy_plan_repo_answers_only_for_the_step_it_refused() {
+        let text = Error::PlanRepoBusy { waited_secs: 30 }.to_string();
+        assert!(text.starts_with("the plan repo is busy"), "{text}");
+        assert!(text.contains("30 s"), "{text}");
+        let refused = "The write, commit or discard that waited for it was refused";
+        assert!(text.contains(refused), "{text}");
+        assert!(text.contains("changed nothing"), "{text}");
+        for of_the_command in ["Nothing was written", "re-run the command"] {
+            assert!(!text.contains(of_the_command), "{text}");
+        }
+    }
+}

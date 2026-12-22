@@ -474,6 +474,11 @@ ordinary session-resolution chain rather than naming a changeset `""`. The
 changeset is resolved once, at startup, printed in the boot warning, and
 advertised as `x-rdm-changeset`.
 
+A commit that fails does not fail the request: the write is on disk, and is
+answered as a success. The server prints an `ERROR` line on stderr that names
+the `rdm commit --changeset <id>` to land it with. Do not send the request
+again, which could apply the write twice.
+
 ### Concurrent writers
 
 Because scoping is per changeset, a server and a CLI session working in the same
