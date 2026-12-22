@@ -3202,16 +3202,17 @@ mod tests {
             // pre-existing `<!-- rdm:review-spec:… -->` generator markers,
             // which are HTML comments rather than engine references, and
             // the document-linking roadmap's `rdm:` URI scheme
-            // (`rdm:roadmap/…`, `rdm:phase/…`, `rdm:task/…`, `rdm:src/…`)
-            // taught in the Linking-aware skill templates — a distinct
-            // namespace that happens to share the `rdm:` prefix syntax
-            // with engine invocation but is never rewritten (it names
-            // plan-repo items and source files, not shipped engines).
+            // (`rdm:roadmap/…`, `rdm:phase/…`, `rdm:task/…`,
+            // `rdm:review/…`, `rdm:src/…`) taught in the Linking-aware
+            // skill templates — a distinct namespace that happens to share
+            // the `rdm:` prefix syntax with engine invocation but is never
+            // rewritten (it names plan-repo items and source files, not
+            // shipped engines).
             // Plugin-scoped AGENT names (`rdm:rdm-effort-<level>`) are the
             // third legitimate `rdm:` form: they must name an agent the plugin
             // emits, or be the `rdm:rdm-effort-<…>` placeholder a skill fills
             // in with a resolved effort.
-            const LINK_SCHEME_KINDS: [&str; 4] = ["roadmap", "phase", "task", "src"];
+            const LINK_SCHEME_KINDS: [&str; 5] = ["roadmap", "phase", "task", "review", "src"];
             let agent_stems: Vec<String> = generate_plugin_agents()
                 .iter()
                 .map(|f| {

@@ -177,11 +177,15 @@ finding that gates (the one naming the unmet criterion) is handled like a whole-
 source comment. Every route records the commit that made
 the fix: `--applied-commit` accepts a source-repo or a plan-repo SHA and stores which repository
 it resolved in. A finding marked `unrefutedReason: budget` was never
-graded, so its reply says so explicitly on either branch.
+graded, so its reply says so explicitly on either branch. A finding that repeats a comment already
+settled on the item is persisted with a `Repeats:` line naming that comment; it does not gate, and
+triage closes it `wont-fix` by reference to that comment once it has confirmed the match.
 
 **Re-review by rule.** After triage the orchestrator does not choose what to review again. It
 calls the code-review engine once more with the item's latest change review as `prior` (its id,
-verdict and head), and the engine returns one of three `reReview` results:
+verdict and head). Like every code-review call, this one also carries the item's settled findings
+(`rdm review settled`), read again after triage, so a finding just resolved `wont-fix` does not come
+back as a blocker. The engine returns one of three `reReview` results:
 
 - `none`: the prior review approved and HEAD has not moved. Triage committed nothing to source
   (replies, `wont-fix` resolutions, or plan-repo fixes), so the approval stands and no agent runs.

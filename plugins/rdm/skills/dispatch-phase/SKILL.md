@@ -676,6 +676,17 @@ so it reaches the persisted review.
 
 ### 12. Invoke the code review — in THIS session
 
+Read what was already settled on this item, before every code review:
+
+```bash
+<rdmBin> review settled --on <item> --no-body<proj-flag> --format json
+```
+
+It prints one entry per comment resolved `wont-fix` on the item's earlier change reviews. The
+`comment` of each, a link like `rdm:review/<id>#c<n>`, is what you pass as `settled` below. Pass the
+links as printed, all of them, and never a link you composed yourself. When the command prints `[]`,
+as it does before an item's first review, omit the key.
+
 Invoke the **`rdm:rdm-wf-review-refute-fix` Workflow** (`rdm:rdm-wf-review-refute-fix`, installed by the `rdm` plugin)
 via the Workflow tool, passing `args` as a JSON object (never a stringified value):
 
@@ -695,6 +706,7 @@ via the Workflow tool, passing `args` as a JSON object (never a stringified valu
   crossFindModel: '<profiles.reviewFindCross.model>',   // OMIT both cross keys when review-find-cross resolved model null
   crossFindEffort: '<profiles.reviewFindCross.effort>',
   maxRefutations: <maxRefutations>,               // OMIT the key when step 4 resolved nothing
+  settled: ['rdm:review/<id>#c<n>', …],           // every settled comment's link; OMIT the key when there are none
   rdmBin: '<rdmBin>', project: '<project>',
 }
 ```
@@ -711,6 +723,8 @@ consolidator (`consolidate:<mode>`, plus one `:retry`) only on a unit with two o
   model, an omitted effort its effort.
 - `crossFindModel` / `crossFindEffort` — `profiles.reviewFindCross`, enabling the cross-provider
   finder pass. It is enabled only by a non-null resolved model, is additive, and never gates.
+- `settled` — each reviewer and refuter then reads those comments and their replies itself. A finding
+  that repeats one is returned and recorded, naming the comment, and does not gate.
 
 `persist: true` therefore does **not** write a review. It returns the ladder as `persistCommands` /
 `persistScript`: ready-to-run Bash that records the review on `change/<head>`. **You run it**, in
@@ -863,6 +877,11 @@ Per comment, run this numbered checklist:
      <review-id>`, the text the review was judged by, and resolve the comment `wont-fix` with a
      `--reply` naming the document and the anchor. If the premise does not say what the comment
      claims, treat the comment as an ungraded finding instead.
+   - **Repeat of a settled finding** — the comment's body has a `Repeats:` line. Whatever its
+     `severity`, it does not gate and is not routed to a rework. Open the comment it names. If it is
+     the same defect and its reply still holds, resolve this one `wont-fix` with a reply that links to
+     it and says it was settled there; do not argue it again. If it is another defect, or the reason no
+     longer holds, treat the comment as an ungraded finding instead.
    - **Degraded anchor** — a comment that *carries* an anchor which no longer resolves is read as
      whole-document feedback and its reply MUST state that the anchor did not resolve; read the
      reviewed-side body with `--at <created_commit>` before deciding. A comment authored
@@ -922,8 +941,9 @@ with three outcomes, and the engine applies it. **You MUST NOT** decide it yours
    ```bash
    <rdmBin> review show <prior-id><proj-flag> --format json
    ```
-3. Invoke the engine exactly as in step 12, with `expectedHead` set to the new `identity.head`,
-   plus one more argument:
+3. Read the settled findings again with step 12's command, because triage may have settled more.
+   Then invoke the engine exactly as in step 12, with `settled` from that read and `expectedHead`
+   set to the new `identity.head`, plus one more argument:
    ```js
    prior: { review: '<prior-id>', verdict: '<its verdict>', head: '<its target.head>' },
    ```
