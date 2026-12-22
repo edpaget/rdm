@@ -17,8 +17,8 @@ mod workflow_support;
 
 mod support;
 
-#[path = "../git_test_support.rs"]
-mod git_test_support;
+#[path = "../common/sandbox.rs"]
+mod sandbox;
 
 #[path = "../common/plan_fixture.rs"]
 mod plan_fixture;

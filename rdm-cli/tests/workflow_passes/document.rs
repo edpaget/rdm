@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use rdm_devtools::workflow::Host;
 
 use crate::generators::Generator;
-use crate::plan_fixture::{PlanRepo, Run, SourceRepo, commit_file, rdm_bin};
+use crate::plan_fixture::{PlanRepo, Run, SourceRepo, commit_file};
+use crate::sandbox::rdm_bin;
 use crate::workflow_support::{Agent, Failure, Module, Reply, run_driver, run_real};
 
 const LIB: &str = ".claude/workflows/lib/document.mjs";

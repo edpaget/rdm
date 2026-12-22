@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use crate::nested::Nested;
-use crate::plan_fixture::Sandbox;
+use crate::sandbox::Sandbox;
 use crate::workflow_support::{Failure, infra};
 
 fn must<T>(r: Result<T, Failure>) -> T {

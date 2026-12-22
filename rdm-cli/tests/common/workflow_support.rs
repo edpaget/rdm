@@ -8,9 +8,8 @@
 //!
 //! Included with `#[macro_use] #[path = "../common/workflow_support.rs"] mod
 //! workflow_support;` from each binary's `main.rs`. It lives under
-//! `tests/common/` rather than beside `git_test_support.rs` because it is not
-//! self-contained (its macros name `crate::workflow_support`), and cargo
-//! builds every top-level `tests/*.rs` as a test target of its own. Nothing
+//! `tests/common/` because it is not self-contained (its macros name
+//! `crate::workflow_support`), and cargo builds every top-level `tests/*.rs` as a test target of its own. Nothing
 //! here is specific to one workflow.
 //!
 //! A scenario is a function or closure `(&Lib) -> Outcome`. The normal test runs it against the
@@ -75,6 +74,12 @@ impl From<WorkflowError> for Failure {
             WorkflowError::Js(js) => Self::Js(js),
             other => Self::Infra(other.to_string()),
         }
+    }
+}
+
+impl From<std::io::Error> for Failure {
+    fn from(e: std::io::Error) -> Self {
+        infra(e)
     }
 }
 

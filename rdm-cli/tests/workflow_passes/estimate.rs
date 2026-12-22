@@ -17,7 +17,8 @@ use rdm_devtools::workflow::{Host, JsError};
 use serde_json::{Value, json};
 
 use crate::generators::Generator;
-use crate::plan_fixture::{PlanRepo, Run, rdm_bin};
+use crate::plan_fixture::{PlanRepo, Run};
+use crate::sandbox::rdm_bin;
 use crate::workflow_support::{Agent, Failure, Lib, Module, Reply, run_driver, run_real, strings};
 
 const LIB: &str = ".claude/workflows/lib/estimate.mjs";

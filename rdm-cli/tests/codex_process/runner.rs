@@ -21,7 +21,7 @@ use rdm_devtools::process::{ProcessSpec, RunError, run_bounded};
 use rdm_devtools::workflow::{Host, JsError, resolve_node};
 use serde_json::{Value, json};
 
-use crate::plan_fixture::{Sandbox, rdm_bin};
+use crate::sandbox::{Sandbox, rdm_bin};
 use crate::support::{
     Call, Event, FAKE_RUNNER_CODEX, HOST_TIMEOUT, Reaper, Root, alive, calls, events, host_config,
     journal, manifest, peak, records, signal, until, write_exec,

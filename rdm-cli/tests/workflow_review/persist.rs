@@ -6,8 +6,9 @@ use std::process::{Command, Output};
 use rdm_devtools::workflow::Host;
 use serde_json::{Value, json};
 
-use crate::git_test_support::git;
-use crate::plan_fixture::{PlanRepo, hermetic, rdm_bin};
+use crate::plan_fixture::{PlanRepo, hermetic};
+use crate::sandbox::git_test_support::git;
+use crate::sandbox::rdm_bin;
 use crate::support::{Agent, Failure, Js, Lib, Outcome, REVIEW_LIB, Reply, run_mutant, run_real};
 
 pub(crate) const PROJECT: &str = "persist-verify";

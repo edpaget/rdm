@@ -26,7 +26,7 @@ use std::process::{Command, Output};
 use serde_json::Value;
 
 use crate::downstream::{BRANCH, Downstream, PHASE, PROJECT, ROADMAP};
-use crate::plan_fixture::Sandbox;
+use crate::sandbox::Sandbox;
 use crate::support::{Emit, entries, repo_root, tree, tree_diff};
 
 /// The fenced ```bash blocks of a Markdown document, one entry per line.
@@ -250,7 +250,7 @@ impl FakeCargo {
         let stub = format!(
             "#!/bin/sh\n{{ printf 'call cwd=%s\\n' \"$(pwd)\"; for a in \"$@\"; do printf 'arg=%s\\n' \"$a\"; done; }} >> '{record}'\nwhile [ \"$#\" -gt 0 ] && [ \"$1\" != -- ]; do shift; done\n[ \"$#\" -gt 0 ] || {{ echo 'fake cargo: no -- separator' >&2; exit 2; }}\nshift\nexec '{rdm}' \"$@\"\n",
             record = record.display(),
-            rdm = crate::plan_fixture::rdm_bin(),
+            rdm = crate::sandbox::rdm_bin(),
         );
         let cargo = bin.join("cargo");
         std::fs::write(&cargo, stub).expect("write fake cargo");

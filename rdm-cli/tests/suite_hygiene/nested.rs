@@ -10,7 +10,7 @@
 //! `CARGO_TARGET_DIR` and the rest match and nothing rebuilds — minus every
 //! `RDM_*` except `RDM_TEST_NODE`, every `NEXTEST_*`/`__NEXTEST_*`, the
 //! repo-redirecting git variables
-//! ([`crate::git_test_support::repo_redirect_removals`]) and the per-test cargo
+//! ([`crate::sandbox::git_test_support::repo_redirect_removals`]) and the per-test cargo
 //! variables. Then `CARGO_TERM_COLOR=never` and `TMPDIR=<scratch>` are set,
 //! `PATH` leads to the real `cc` ([`crate::mirror::path_with_real_cc`]), and the
 //! scenario's overrides are applied last. The test process's own
@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 
 use rdm_devtools::process::{Hooks, ProcessSpec, RunError, run_bounded};
 
-use crate::git_test_support::repo_redirect_removals;
 use crate::mirror::path_with_real_cc;
+use crate::sandbox::git_test_support::repo_redirect_removals;
 use crate::workflow_support::{Failure, infra, repo_root};
 
 /// The inner deadline of one nested run: below the `suite-hygiene` profile's

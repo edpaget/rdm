@@ -25,9 +25,9 @@ use rdm_devtools::workflow::Host;
 use serde_json::{Value, json};
 
 use crate::plan_fixture::{
-    OpenStdin, Pin, PlanRepo, Run, Shell, SourceRepo, branch, commit_file, pin, rdm_bin, rev,
-    review_id,
+    OpenStdin, Pin, PlanRepo, Run, Shell, SourceRepo, branch, commit_file, pin, rev, review_id,
 };
+use crate::sandbox::rdm_bin;
 use crate::support::{
     Agent, Failure, Js, Lib, Outcome, REVIEW_ENGINE, Reply, infra, run_driver, run_real,
 };

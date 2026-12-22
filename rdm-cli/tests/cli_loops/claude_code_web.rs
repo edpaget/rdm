@@ -96,7 +96,7 @@ fn session_start_bootstraps_and_manual_land_completes_the_phase() {
     // The sandbox: rdm already installed, and a curl that must never run.
     let bin = plan.sandbox.home.join(".local/bin");
     std::fs::create_dir_all(&bin).expect("create sandbox bin");
-    std::os::unix::fs::symlink(crate::plan_fixture::rdm_bin(), bin.join("rdm")).expect("link rdm");
+    std::os::unix::fs::symlink(crate::sandbox::rdm_bin(), bin.join("rdm")).expect("link rdm");
     let curl = bin.join("curl");
     std::fs::write(
         &curl,

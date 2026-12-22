@@ -1,17 +1,12 @@
-//! Shared, isolated `git` test helper for `rdm-cli`'s integration tests that
-//! drive real project-repo git state: `cli_worktree.rs`, `cli_gate.rs`,
-//! `cli_verify.rs`, `cli_review_change.rs`, `cli_review_interface.rs`,
-//! `cli_phase.rs`, `cli_task.rs`, and the `workflow_review/`, `workflow_passes/`, `distribution/`,
-//! `cli_loops/`, `golden_json/` and `concurrency/` test binaries (through
-//! `common/plan_fixture.rs`). Included via
-//! `#[path = "git_test_support.rs"] mod git_test_support;` from each — it is
-//! deliberately NOT shared with any other `cli_*.rs` file, and NOT exposed
-//! as a public API of `rdm-git` (see that crate's own copy at
-//! `rdm-git/src/git_test_support.rs`), since a cross-crate boundary means
-//! this side cannot import the other's `cfg(test)` module. The two copies
-//! are an accepted, documented duplication rather than a defect; the
-//! `suite_hygiene::git_config` test (`cargo nextest run --profile
-//! suite-hygiene`) exercises both under a hostile git config.
+//! Isolated `git` for `rdm-cli`'s tests: [`git`] runs one command and requires
+//! success; [`git_command`] is the same command unrun, for a caller that
+//! checks a failing status itself or sets its own identity.
+//!
+//! Included by `common/sandbox.rs`, which every test binary reaches it
+//! through. It uses only the standard library, so a unit test module can
+//! include it by path. `rdm-git/src/git_test_support.rs` is a separate copy;
+//! `suite_hygiene::git_config` (`cargo nextest run --profile suite-hygiene`)
+//! exercises both under a hostile git config.
 //!
 //! # Why ambient global/system git config is isolated by default
 //!
@@ -85,6 +80,31 @@ pub fn repo_redirect_removals() -> Vec<OsString> {
     keys
 }
 
+/// `git` with no inherited repo-redirecting variable, no user or system
+/// config, and the identity `test <test@test.com>`.
+pub fn git_command() -> Command {
+    command(None)
+}
+
+fn command(global_override: Option<&Path>) -> Command {
+    let mut cmd = Command::new("git");
+    for key in repo_redirect_removals() {
+        cmd.env_remove(key);
+    }
+    // `GIT_CONFIG_GLOBAL` does not cover `$XDG_CONFIG_HOME/git/ignore`.
+    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@test.com")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@test.com")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null");
+    match global_override {
+        Some(path) => cmd.env("GIT_CONFIG_GLOBAL", path),
+        None => cmd.env("GIT_CONFIG_GLOBAL", "/dev/null"),
+    };
+    cmd
+}
+
 /// Runs `git` in `dir`, asserting success and returning the raw [`Output`].
 ///
 /// Isolated from the developer's real global/system git config — see the
@@ -96,7 +116,7 @@ pub fn repo_redirect_removals() -> Vec<OsString> {
 /// Panics (via `assert!`) if the command exits non-zero, printing the argv
 /// and stderr.
 pub fn git(dir: &Path, args: &[&str]) -> Output {
-    run(dir, args, None)
+    run(git_command(), dir, args)
 }
 
 /// Like [`git`], but overrides `GIT_CONFIG_GLOBAL` with `global_config_path`
@@ -107,26 +127,11 @@ pub fn git(dir: &Path, args: &[&str]) -> Output {
 /// Panics (via `assert!`) if the command exits non-zero, printing the argv
 /// and stderr.
 pub fn git_with_global(dir: &Path, args: &[&str], global_config_path: &Path) -> Output {
-    run(dir, args, Some(global_config_path))
+    run(command(Some(global_config_path)), dir, args)
 }
 
-fn run(dir: &Path, args: &[&str], global_override: Option<&Path>) -> Output {
-    let mut cmd = Command::new("git");
-    for key in repo_redirect_removals() {
-        cmd.env_remove(key);
-    }
-    cmd.args(args)
-        .current_dir(dir)
-        .env("GIT_AUTHOR_NAME", "test")
-        .env("GIT_AUTHOR_EMAIL", "test@test.com")
-        .env("GIT_COMMITTER_NAME", "test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null");
-    match global_override {
-        Some(path) => cmd.env("GIT_CONFIG_GLOBAL", path),
-        None => cmd.env("GIT_CONFIG_GLOBAL", "/dev/null"),
-    };
-    let out = cmd.output().unwrap();
+fn run(mut cmd: Command, dir: &Path, args: &[&str]) -> Output {
+    let out = cmd.args(args).current_dir(dir).output().unwrap();
     assert!(
         out.status.success(),
         "git {args:?} failed: {}",

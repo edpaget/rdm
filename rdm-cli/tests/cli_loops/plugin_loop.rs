@@ -17,6 +17,7 @@ use rdm_devtools::process::{Hooks, ProcessSpec, Session, run_bounded};
 use serde_json::Value;
 
 use crate::seeded_plan::{SESSION, SeededPlan};
+use crate::workflow_support::Failure;
 use crate::{field, items, must, stderr, stdout};
 
 const PROJECT: &str = "plugin-loop";
@@ -33,13 +34,13 @@ fn json(fx: &SeededPlan, args: &[&str]) -> Value {
 
 /// The bounded spec for `rdm --root <plan> <args>` under the fixture sandbox.
 fn spec(fx: &SeededPlan, args: &[&str], timeout: Duration) -> ProcessSpec {
-    let mut spec = ProcessSpec::new(crate::plan_fixture::rdm_bin())
+    let mut spec = ProcessSpec::new(crate::sandbox::rdm_bin())
         .arg("--root")
         .arg(&fx.plan)
         .args(args)
         .cwd(fx.dir.path())
         .timeout(timeout);
-    for key in crate::plan_fixture::Sandbox::removals() {
+    for key in crate::sandbox::Sandbox::removals() {
         spec = spec.env_remove(key);
     }
     for (key, value) in fx.sandbox.vars() {
@@ -235,7 +236,8 @@ fn errors_and_warnings_stay_on_stderr() {
     let code = must(fx.code()).to_owned();
     must(
         fx.sandbox
-            .git(&code, &["checkout", "--quiet", "-b", "other-branch"]),
+            .git(&code, &["checkout", "--quiet", "-b", "other-branch"])
+            .map_err(Failure::from),
     );
     must(fx.ok(&[
         "task",

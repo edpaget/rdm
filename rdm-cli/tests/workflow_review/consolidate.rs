@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::persist::{
     PROJECT as PERSIST_PROJECT, comments as persisted_comments, ladder, land, seeded,
 };
-use crate::plan_fixture::rdm_bin;
+use crate::sandbox::rdm_bin;
 use crate::support::{
     Agent, AgentCall, Failure, Js, Label, Lib, Outcome, REVIEW_ENGINE, Reply, find, ids,
     parse_label, run_driver, run_real,

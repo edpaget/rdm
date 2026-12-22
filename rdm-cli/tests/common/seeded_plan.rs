@@ -10,19 +10,16 @@
 //! `<TempDir>/code` on `main` with one empty commit, so `rdm worktree` has a
 //! base; its `code__worktrees/` sibling stays inside the same `TempDir`.
 //!
-//! Every process runs under a [`Sandbox`] rooted in the same `TempDir`
-//! (`home`, `xdg-config`, `xdg-data`, `xdg-state`), with every inherited
-//! `RDM_*` removed, an explicit `--root`, a fixed `RDM_SESSION` and the fixed
-//! git identity `fixture-bot <fixture@example.invalid>`. A seed step that
-//! fails returns a [`Failure`] naming the command.
+//! Every process runs under a [`Sandbox`] rooted in the same `TempDir`,
+//! with an explicit `--root` and a fixed `RDM_SESSION`. A seed step that fails
+//! returns a [`Failure`] naming the command.
 //!
 //! Two fixtures built on the same calendar day produce the same
 //! `--format json` output once the volatile fields the `golden_json`
 //! redactor names are redacted; `golden_json` is where that is asserted.
 //!
 //! Included with `#[path = "../common/seeded_plan.rs"] mod seeded_plan;`
-//! next to `common/plan_fixture.rs`, `common/workflow_support.rs` and
-//! `git_test_support.rs`.
+//! next to `common/sandbox.rs` and `common/workflow_support.rs`.
 
 #![allow(dead_code)]
 
@@ -32,7 +29,7 @@ use std::process::{Command, Output};
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::plan_fixture::Sandbox;
+use crate::sandbox::Sandbox;
 use crate::workflow_support::{Failure, infra};
 
 /// The project every seeded plan uses unless a test names another.
@@ -208,8 +205,8 @@ impl SeededPlan {
     /// has returned.
     pub fn disable_maintenance(&self, repo: &Path) -> Result<(), Failure> {
         self.sandbox
-            .git(repo, &["config", "maintenance.auto", "false"])
-            .map(drop)
+            .git(repo, &["config", "maintenance.auto", "false"])?;
+        Ok(())
     }
 
     /// The code repo; a [`Failure`] if [`SeededPlan::with_code_repo`] was

@@ -10,12 +10,12 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use crate::fixture::template;
-use crate::plan_fixture::Sandbox;
 use crate::redact::Redactor;
+use crate::sandbox::Sandbox;
 use crate::seeded_plan::SESSION;
 
 /// The sandbox directories a copy carries over from the template.
-const SANDBOX_DIRS: &[&str] = &["home", "xdg-config", "xdg-data", "xdg-state"];
+const SANDBOX_DIRS: &[&str] = &["home", "xdg-config", "xdg-data", "xdg-state", "xdg-cache"];
 
 /// One copy of the template plan repo with its own sandbox. The code repo
 /// is not copied: every copy shares the template's, read-only.

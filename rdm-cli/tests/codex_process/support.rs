@@ -36,7 +36,7 @@ use rdm_devtools::workflow::{Host, HostConfig, JsError, WorkflowError};
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::plan_fixture::Sandbox;
+use crate::sandbox::Sandbox;
 
 /// The deadline every Node host in this binary runs under.
 pub const HOST_TIMEOUT: Duration = Duration::from_secs(30);

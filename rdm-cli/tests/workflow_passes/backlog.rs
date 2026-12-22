@@ -15,7 +15,8 @@ use rdm_devtools::workflow::{Host, JsError, is_fn};
 use serde_json::{Value, json};
 
 use crate::generators::Generator;
-use crate::plan_fixture::{PlanRepo, Run, rdm_bin};
+use crate::plan_fixture::{PlanRepo, Run};
+use crate::sandbox::rdm_bin;
 use crate::workflow_support::{Agent, Failure, Module, Reply, load, run_driver, run_real, split};
 
 const LIB: &str = ".claude/workflows/lib/backlog.mjs";

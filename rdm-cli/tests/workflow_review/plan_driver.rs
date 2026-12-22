@@ -23,7 +23,8 @@ use std::rc::Rc;
 use rdm_devtools::workflow::{Host, JsError};
 use serde_json::{Value, json};
 
-use crate::plan_fixture::{PlanRepo, Run, rdm_bin, review_id, script};
+use crate::plan_fixture::{PlanRepo, Run, review_id, script};
+use crate::sandbox::rdm_bin;
 use crate::support::{
     Agent, Failure, Js, Lib, Outcome, PLAN_ENGINE, Reply, infra, run_driver, run_real, strings,
 };

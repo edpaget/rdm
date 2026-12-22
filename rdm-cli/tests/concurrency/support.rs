@@ -30,7 +30,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::plan_fixture::{BARE_PATH, Sandbox, rdm_bin};
+use crate::plan_fixture::BARE_PATH;
+use crate::sandbox::{Sandbox, rdm_bin};
 use crate::workflow_support::{Failure, infra};
 
 /// How long a child may take to reach its barrier.
@@ -283,7 +284,7 @@ impl Plan {
         let dir = TempDir::new().expect("tempdir");
         let root = dir.path().join("plan");
         fs::create_dir_all(&root).expect("create plan dir");
-        let sandbox = must(Sandbox::new(&dir.path().join("sandbox")));
+        let sandbox = must(Sandbox::new(&dir.path().join("sandbox")).map_err(Failure::from));
         Self {
             root,
             sandbox,
@@ -438,7 +439,7 @@ impl Plan {
     /// `git <args>` in the plan repo under the sandbox, requiring success;
     /// returns stdout.
     pub fn git(&self, args: &[&str]) -> String {
-        must(self.sandbox.git(&self.root, args))
+        must(self.sandbox.git(&self.root, args).map_err(Failure::from))
     }
 
     /// The plan repo's HEAD.

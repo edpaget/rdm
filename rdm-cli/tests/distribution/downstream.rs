@@ -42,7 +42,8 @@ use std::path::PathBuf;
 use rdm_devtools::workflow::{Host, WorkflowError, helper_source, invert_helper_source};
 use serde_json::{Value, json};
 
-use crate::plan_fixture::{PlanRepo, Run, Sandbox, review_id};
+use crate::plan_fixture::{PlanRepo, Run, review_id};
+use crate::sandbox::Sandbox;
 use crate::workflow_support::{
     Agent, Failure, Lib, Outcome, Reply, infra, load, run_driver, run_mutant, run_real,
 };
@@ -178,7 +179,7 @@ impl Downstream {
         let tools = plan.dir.path().join("tools");
         std::fs::create_dir_all(&tools).map_err(infra)?;
         let bin = tools.join("acme-rdm");
-        std::os::unix::fs::symlink(crate::plan_fixture::rdm_bin(), &bin).map_err(infra)?;
+        std::os::unix::fs::symlink(crate::sandbox::rdm_bin(), &bin).map_err(infra)?;
 
         let out = sandbox
             .command(&bin)

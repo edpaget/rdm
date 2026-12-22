@@ -13,7 +13,7 @@ use std::process::Output;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::plan_fixture::Sandbox;
+use crate::sandbox::Sandbox;
 
 /// The skills `agent-config claude --skills` ships, by directory.
 pub const SKILLS: [&str; 11] = [

@@ -21,8 +21,8 @@ use std::time::Instant;
 
 use serde_json::Value;
 
-use crate::git_test_support::repo_redirect_removals;
 use crate::mirror::{CARGO_BUILD_REMOVALS, Edit, Mirror, path_with_real_cc};
+use crate::sandbox::git_test_support::repo_redirect_removals;
 use crate::workflow_support::{Failure, infra};
 
 /// A planted-regression build.

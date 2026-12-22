@@ -17,9 +17,10 @@ use crate::driver::{
     Fx, PROJECT, args, drive, finding, fixture, fleet, land, merge, persist_args, strict,
     triaged_on,
 };
-use crate::git_test_support::git;
 use crate::plan_driver::{drive_real, plan_repo};
-use crate::plan_fixture::{Pin, PlanRepo, Run, SourceRepo, branch, rdm_bin, rev, review_id};
+use crate::plan_fixture::{Pin, PlanRepo, Run, SourceRepo, branch, rev, review_id};
+use crate::sandbox::git_test_support::git;
+use crate::sandbox::rdm_bin;
 use crate::support::{
     Agent, Failure, Lib, Outcome, REVIEW_ENGINE, Reply, infra, run_driver, run_real, strings,
 };

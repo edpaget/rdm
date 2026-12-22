@@ -27,7 +27,7 @@
 //! `.mise.toml` that nobody trusted. Bypassing the shim needs no trust granted.
 //!
 //! Included with `#[path = "../common/mirror.rs"] mod mirror;`; it names
-//! `crate::plan_fixture` and `crate::workflow_support`.
+//! `crate::sandbox` and `crate::workflow_support`.
 
 #![allow(dead_code)]
 
@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use crate::plan_fixture::Sandbox;
+use crate::sandbox::Sandbox;
 use crate::workflow_support::{Failure, infra, repo_root};
 
 /// One planted edit.

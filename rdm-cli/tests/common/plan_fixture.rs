@@ -1,23 +1,20 @@
 //! Real-binary fixtures for the workflow component tests: a per-test plan
 //! repo seeded through `CARGO_BIN_EXE_rdm`, a source repo with registered
-//! worktrees, a shell runner for the commands a workflow hands back, and the
-//! isolated user context ([`Sandbox`]) every distribution and CLI-loop
-//! process runs in.
+//! worktrees, and a shell runner for the commands a workflow hands back.
 //!
 //! Included with `#[path = "../common/plan_fixture.rs"] mod plan_fixture;` by
 //! the `workflow_review`, `workflow_passes`, `distribution`, `cli_loops`,
 //! `golden_json` and `concurrency` binaries, each of which also
-//! includes `common/workflow_support.rs` and `git_test_support.rs` (this file
+//! includes `common/workflow_support.rs` and `common/sandbox.rs` (this file
 //! names both through `crate::`, which is why it is under `tests/common/`
 //! and not a test target of its own).
 //!
 //! # Hermetic environment
 //!
-//! Every `rdm` and shell process runs with no inherited `RDM_*` variable,
-//! global/system git config pointed at `/dev/null`, an unreachable
-//! `XDG_CONFIG_HOME` (so no real rdm global config is read), a fixed review
-//! author and git identity, and `RDM_ROOT` naming this repo. The commands a
-//! workflow emits carry no `--root`, so `RDM_ROOT` is how they find the plan.
+//! Every `rdm` and shell process runs under [`Sandbox::detached`] with a fixed
+//! review author and git identity, and `RDM_ROOT` naming this repo. The
+//! commands a workflow emits carry no `--root`, so `RDM_ROOT` is how they find
+//! the plan.
 //!
 //! # Executing returned commands (the decoy fixture)
 //!
@@ -49,7 +46,8 @@ use rdm_devtools::process::{ProcessSpec, Session, SessionError};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::git_test_support::git;
+use crate::sandbox::git_test_support::git;
+use crate::sandbox::{Sandbox, rdm_bin};
 use crate::workflow_support::{Failure, infra};
 
 /// The default project of a [`PlanRepo::with_decoy`] repo: a command that
@@ -62,14 +60,8 @@ pub const REVIEW_AUTHOR: &str = "workflow-test";
 /// `PATH` for [`Run::bare`]: system directories only.
 pub const BARE_PATH: &str = "/usr/bin:/bin";
 
-/// The binary under test.
-pub fn rdm_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_rdm")
-}
-
 /// Applies the hermetic environment every `rdm` (and emitted-command) process
-/// runs under: no inherited `RDM_*`, no real global/system git or rdm config,
-/// a fixed review author and git identity.
+/// runs under (see the module doc).
 pub fn hermetic(cmd: &mut Command, root: &Path, session: &str) {
     for key in hermetic_removals() {
         cmd.env_remove(key);
@@ -79,151 +71,25 @@ pub fn hermetic(cmd: &mut Command, root: &Path, session: &str) {
     }
 }
 
-/// The variables [`hermetic`] removes: every inherited `RDM_*`, and the git
-/// variables that would redirect a repo
-/// ([`crate::git_test_support::repo_redirect_removals`]).
+/// The variables [`hermetic`] removes.
 pub fn hermetic_removals() -> Vec<OsString> {
-    let mut keys: Vec<OsString> = std::env::vars_os()
-        .map(|(k, _)| k)
-        .filter(|k| k.to_string_lossy().starts_with("RDM_"))
-        .collect();
-    keys.extend(crate::git_test_support::repo_redirect_removals());
-    keys
+    Sandbox::removals()
 }
 
-/// The variables [`hermetic`] sets.
+/// The variables [`hermetic`] sets: a [`Sandbox::detached`] user context and,
+/// on top of it, this plan repo, session, review author and git identity.
 pub fn hermetic_vars(root: &Path, session: &str) -> Vec<(&'static str, OsString)> {
-    vec![
+    let mut vars = Sandbox::detached().vars();
+    vars.extend([
         ("RDM_ROOT", root.into()),
         ("RDM_SESSION", session.into()),
         ("RDM_REVIEW_AUTHOR", REVIEW_AUTHOR.into()),
-        ("XDG_CONFIG_HOME", "/dev/null/nonexistent".into()),
-        ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
-        ("GIT_CONFIG_SYSTEM", "/dev/null".into()),
         ("GIT_AUTHOR_NAME", "test".into()),
         ("GIT_AUTHOR_EMAIL", "test@test.com".into()),
         ("GIT_COMMITTER_NAME", "test".into()),
         ("GIT_COMMITTER_EMAIL", "test@test.com".into()),
-    ]
-}
-
-/// The fixed git identity sandboxed processes commit as.
-pub const SANDBOX_GIT_NAME: &str = "fixture-bot";
-/// The fixed git email sandboxed processes commit as.
-pub const SANDBOX_GIT_EMAIL: &str = "fixture@example.invalid";
-
-/// An isolated user context for a process a test spawns: its own `HOME` and
-/// `XDG_{CONFIG,DATA,STATE}_HOME` under the test's temp directory, no
-/// inherited `RDM_*`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, or harness session
-/// variable (`CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID` — either would
-/// silently move a bare `rdm` from rung 2 to rung 3), no repo-redirecting git
-/// variable, global/system git config pointed at
-/// `/dev/null`, and a fixed git identity. Everything goes on the child
-/// [`Command`]; the test process's own environment is never touched.
-#[derive(Clone, Debug)]
-pub struct Sandbox {
-    /// `HOME`.
-    pub home: PathBuf,
-    /// `XDG_CONFIG_HOME`.
-    pub xdg_config: PathBuf,
-    /// `XDG_DATA_HOME`.
-    pub xdg_data: PathBuf,
-    /// `XDG_STATE_HOME`.
-    pub xdg_state: PathBuf,
-}
-
-impl Sandbox {
-    /// Creates `home`, `xdg-config`, `xdg-data` and `xdg-state` under
-    /// `parent` (a directory the test owns).
-    pub fn new(parent: &Path) -> Result<Self, Failure> {
-        let sandbox = Self {
-            home: parent.join("home"),
-            xdg_config: parent.join("xdg-config"),
-            xdg_data: parent.join("xdg-data"),
-            xdg_state: parent.join("xdg-state"),
-        };
-        for dir in [
-            &sandbox.home,
-            &sandbox.xdg_config,
-            &sandbox.xdg_data,
-            &sandbox.xdg_state,
-        ] {
-            std::fs::create_dir_all(dir).map_err(infra)?;
-        }
-        Ok(sandbox)
-    }
-
-    /// The variables [`Sandbox::apply`] removes.
-    pub fn removals() -> Vec<OsString> {
-        let mut keys = hermetic_removals();
-        keys.extend(
-            [
-                "CODEX_HOME",
-                "CLAUDE_CONFIG_DIR",
-                "CLAUDE_CODE_SESSION_ID",
-                "CLAUDE_SESSION_ID",
-            ]
-            .map(OsString::from),
-        );
-        keys
-    }
-
-    /// The variables [`Sandbox::apply`] sets.
-    pub fn vars(&self) -> Vec<(&'static str, OsString)> {
-        vec![
-            ("HOME", self.home.clone().into()),
-            ("XDG_CONFIG_HOME", self.xdg_config.clone().into()),
-            ("XDG_DATA_HOME", self.xdg_data.clone().into()),
-            ("XDG_STATE_HOME", self.xdg_state.clone().into()),
-            ("GIT_CONFIG_GLOBAL", "/dev/null".into()),
-            ("GIT_CONFIG_SYSTEM", "/dev/null".into()),
-            ("GIT_AUTHOR_NAME", SANDBOX_GIT_NAME.into()),
-            ("GIT_AUTHOR_EMAIL", SANDBOX_GIT_EMAIL.into()),
-            ("GIT_COMMITTER_NAME", SANDBOX_GIT_NAME.into()),
-            ("GIT_COMMITTER_EMAIL", SANDBOX_GIT_EMAIL.into()),
-        ]
-    }
-
-    /// Applies the sandbox to `cmd`.
-    pub fn apply<'c>(&self, cmd: &'c mut Command) -> &'c mut Command {
-        for key in Self::removals() {
-            cmd.env_remove(key);
-        }
-        for (key, value) in self.vars() {
-            cmd.env(key, value);
-        }
-        cmd
-    }
-
-    /// `program` under the sandbox.
-    pub fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
-        let mut cmd = Command::new(program);
-        self.apply(&mut cmd);
-        cmd
-    }
-
-    /// The binary under test under the sandbox.
-    pub fn rdm(&self) -> Command {
-        self.command(rdm_bin())
-    }
-
-    /// `git` under the sandbox in `dir`, requiring success; returns stdout.
-    pub fn git(&self, dir: &Path, args: &[&str]) -> Result<String, Failure> {
-        let out = self
-            .command("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .map_err(infra)?;
-        if !out.status.success() {
-            return Err(Failure::Infra(format!(
-                "git {args:?} in {} failed: {}",
-                dir.display(),
-                String::from_utf8_lossy(&out.stderr)
-            )));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    }
+    ]);
+    vars
 }
 
 /// Which shell runs a script.

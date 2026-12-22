@@ -99,7 +99,7 @@ fn key() -> Result<String, Failure> {
     let mut hasher = DefaultHasher::new();
     for path in [
         std::env::current_exe().map_err(infra)?,
-        PathBuf::from(crate::plan_fixture::rdm_bin()),
+        PathBuf::from(crate::sandbox::rdm_bin()),
     ] {
         let meta = std::fs::metadata(&path).map_err(infra)?;
         path.hash(&mut hasher);

@@ -15,8 +15,8 @@
 #[path = "../common/workflow_support.rs"]
 mod workflow_support;
 
-#[path = "../git_test_support.rs"]
-mod git_test_support;
+#[path = "../common/sandbox.rs"]
+mod sandbox;
 
 #[path = "../common/plan_fixture.rs"]
 mod plan_fixture;
@@ -36,7 +36,7 @@ use std::process::{Command, Output};
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::plan_fixture::Sandbox;
+use crate::sandbox::Sandbox;
 use crate::workflow_support::Failure;
 
 /// Unwraps a fixture result, panicking with the failure.
@@ -71,7 +71,7 @@ impl Plan {
         let dir = TempDir::new().expect("tempdir");
         let root = dir.path().join("plan");
         std::fs::create_dir_all(&root).expect("create plan dir");
-        let sandbox = must(Sandbox::new(dir.path()));
+        let sandbox = must(Sandbox::new(dir.path()).map_err(Failure::from));
         Self { dir, root, sandbox }
     }
 
@@ -150,7 +150,9 @@ impl Plan {
 
     /// `git <args>` in `dir` under the sandbox; returns trimmed stdout.
     pub fn git(&self, dir: &Path, args: &[&str]) -> String {
-        must(self.sandbox.git(dir, args)).trim().to_owned()
+        must(self.sandbox.git(dir, args).map_err(Failure::from))
+            .trim()
+            .to_owned()
     }
 
     /// The plan repo's HEAD.
