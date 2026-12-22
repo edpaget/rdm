@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
 use axum::extract::FromRequestParts;
-use axum::http::HeaderMap;
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, header};
 
 /// The one of `available`, media types in order of preference, that the
 /// request's `Accept` header asks for: the first on a tie, and when there is
@@ -17,7 +17,7 @@ pub(crate) fn negotiate<'a>(headers: &HeaderMap, available: &[&'a str]) -> &'a s
         .filter_map(|text| mediatype::MediaType::parse(text).ok())
         .collect();
     headers
-        .get(axum::http::header::ACCEPT)
+        .get(header::ACCEPT)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| headers_accept::Accept::from_str(value).ok())
         .and_then(|accept| accept.negotiate(&types).cloned())
@@ -28,6 +28,38 @@ pub(crate) fn negotiate<'a>(headers: &HeaderMap, available: &[&'a str]) -> &'a s
         })
         .copied()
         .unwrap_or(available[0])
+}
+
+/// The `Content-Type` the request was sent with, as sent; none when it has
+/// none.
+///
+/// # Errors
+///
+/// Why it cannot be told: the header is there more than once, or holds
+/// something other than visible ASCII. A caller refuses such a request
+/// rather than take it for one without a type.
+pub(crate) fn sent(headers: &HeaderMap) -> Result<Option<&str>, &'static str> {
+    let mut given = headers.get_all(header::CONTENT_TYPE).iter();
+    let Some(value) = given.next() else {
+        return Ok(None);
+    };
+    if given.next().is_some() {
+        return Err("the request has more than one `Content-Type` header");
+    }
+    value
+        .to_str()
+        .map(Some)
+        .map_err(|_| "the request's `Content-Type` holds a byte that is not visible ASCII")
+}
+
+/// Whether `content_type`, parameters allowed, is JSON's:
+/// `application/json`, or a type with the suffix `+json`.
+pub(crate) fn is_json(content_type: &str) -> bool {
+    let essence = content_type.split(';').next().unwrap_or_default().trim();
+    mediatype::MediaType::parse(essence).is_ok_and(|given| {
+        (given.ty == "application" && given.subty == "json" && given.suffix.is_none())
+            || given.suffix.is_some_and(|suffix| suffix == "json")
+    })
 }
 
 /// The format of an error response.
@@ -104,6 +136,31 @@ mod tests {
             representation(Some("application/json, application/hal+json;q=0.5")).await,
             Representation::Json
         );
+    }
+
+    #[test]
+    fn json_is_told_by_its_essence() {
+        for given in [
+            "application/json",
+            " Application/JSON ; charset=utf-8",
+            "application/json;",
+            "application/merge-patch+json",
+            "application/vnd.acme.v1+json;a=b",
+        ] {
+            assert!(is_json(given), "{given}");
+        }
+        for given in [
+            "",
+            "json",
+            "+json",
+            "text/plain;a=b, application/json",
+            "text/plain, application/hal+json",
+            "text/plain;a=+json",
+            "application/jsonp",
+            "application/json+xml",
+        ] {
+            assert!(!is_json(given), "{given}");
+        }
     }
 
     /// The one of HTML and HAL the `Accept` header `accept` asks for.

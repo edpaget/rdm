@@ -67,6 +67,8 @@ first-party route is:
 
 - the [request-forgery check](#request-forgery-check), before the extension
   is called, and no way to send a CORS header;
+- a `400` for a request whose `Content-Type` is not visible ASCII or is there
+  more than once, so the extension never takes it for one without a type;
 - [content negotiation](#content-negotiation) over the media types the route
   declares;
 - one top-level call, so one changeset, passing the `pre-write`, `validate`
@@ -281,15 +283,17 @@ an unsafe method (anything but `GET`, `HEAD` and `OPTIONS`):
   port) is `403`, which defeats DNS rebinding. Binding `rdm serve --bind` to a
   non-loopback address is the operator opting into network exposure, under the
   server's existing model: no authentication, as for every mutating route.
-- **Cross-site forms.** Whatever the bind address, a request whose body a page
-  on another site can send without a CORS preflight — a `Content-Type` of
-  `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`,
-  or none — is `403` when it is cross-site: its `Sec-Fetch-Site` is present
-  and neither `same-origin` nor `none`, or, without that header, its `Origin`
-  is present and names another host than the `Host` header (`Origin: null`
-  included). A request with neither header (`curl`, a script) is not a
-  browser's, and passes. A JSON body needs no such check: a cross-origin JSON
-  request is preflighted, and the server answers no preflight.
+- **Cross-site requests.** Whatever the bind address, a request that does not
+  declare a JSON body is `403` when it is cross-site: its `Sec-Fetch-Site` is
+  present and neither `same-origin` nor `none`, or, without that header, its
+  `Origin` is present and names another host than the `Host` header
+  (`Origin: null` included). A request with neither header (`curl`, a script)
+  is not a browser's, and passes. Only a single `Content-Type` of
+  `application/json` or `…+json` declares one. It needs no such check: a
+  cross-origin JSON request is preflighted, and the server answers no
+  preflight. Every other type is refused, because a browser sends many without
+  a preflight — a form's, `text/plain`, none at all, a link's `ping` or a
+  content security policy's report — and so is one the server cannot read.
 
 ## Review comments
 

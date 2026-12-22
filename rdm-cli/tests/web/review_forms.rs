@@ -1,6 +1,6 @@
 //! The form routes of the detail pages' review section.
 
-use axum::http::Request;
+use axum::http::{HeaderValue, Request};
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use tempfile::TempDir;
 use tower::ServiceExt;
@@ -910,6 +910,51 @@ async fn delete_review_form_removes_draft_and_redirects() {
         decoded_location(&response),
         "/projects/demo/tasks/fix-login#review-draft"
     );
+    assert!(reviews(&state).is_empty());
+}
+
+/// A form that takes no body does not look at what it was sent as, so only
+/// the server's request-forgery check keeps another site from posting it.
+#[tokio::test]
+async fn delete_review_form_posted_from_another_site_deletes_nothing() {
+    let (_dir, state) = setup();
+    let id = start_draft(&state, "task/fix-login", "ed").await;
+    let uri = format!("/projects/demo/reviews/{id}/form/delete");
+    let post = |site: (&str, &str), content_type: Option<&[u8]>| {
+        let mut request = Request::post(&uri)
+            .header("host", "127.0.0.1:3000")
+            .header(site.0, site.1);
+        if let Some(given) = content_type {
+            request = request.header("content-type", HeaderValue::from_bytes(given).unwrap());
+        }
+        request.body(axum::body::Body::empty()).unwrap()
+    };
+    let sent: [Option<&[u8]>; 7] = [
+        None,
+        Some(b""),
+        Some(b"text/plain"),
+        Some(b"text/plain;a=\xe9"),
+        Some(b"text/ping"),
+        Some(b"application/csp-report"),
+        Some(b"application/x-www-form-urlencoded"),
+    ];
+    for site in [
+        ("sec-fetch-site", "cross-site"),
+        ("origin", "http://evil.example"),
+    ] {
+        for content_type in sent {
+            let response = send(&state, post(site, content_type)).await;
+            let content_type = content_type.map(|given| given.escape_ascii().to_string());
+            assert_eq!(response.status(), 403, "{site:?} {content_type:?}");
+            assert_eq!(reviews(&state).len(), 1, "{site:?} {content_type:?}");
+        }
+    }
+    // The page's own form still does.
+    let own = post(
+        ("sec-fetch-site", "same-origin"),
+        Some(b"application/x-www-form-urlencoded"),
+    );
+    assert_eq!(send(&state, own).await.status(), 303);
     assert!(reviews(&state).is_empty());
 }
 

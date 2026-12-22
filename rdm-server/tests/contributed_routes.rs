@@ -6,6 +6,7 @@ mod support;
 
 use rdm_host::{EventName, Extension};
 use rdm_server::router::{CHANGESET_HEADER, STAGED_HEADER};
+use reqwest::header::HeaderValue;
 use reqwest::{Method, Response};
 use serde_json::{Value, json};
 use support::ext;
@@ -277,6 +278,114 @@ async fn a_forged_request_to_a_route_is_refused() {
         assert_eq!(answer.status(), 403, "{forged:?}");
     }
     assert_eq!(s.dirty(), Vec::<String>::new());
+}
+
+/// POSTs `body` to `path` with each of `content_types` as a `Content-Type`
+/// of its own, and `headers`.
+async fn post_typed(
+    s: &Server,
+    path: &str,
+    content_types: &[&[u8]],
+    headers: &[(&str, &str)],
+    body: &Value,
+) -> Response {
+    let mut request = s.request(Method::POST, path).body(body.to_string());
+    for given in content_types {
+        request = request.header("content-type", HeaderValue::from_bytes(given).unwrap());
+    }
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    request.send().await.unwrap()
+}
+
+/// Whatever `Content-Type` a page on another site has a browser send, only
+/// JSON says that the browser asked first.
+#[tokio::test]
+async fn no_content_type_but_json_passes_a_request_from_another_site() {
+    let s = Server::start(ext::host()).await;
+    let note = json!({ "project": "demo", "slug": "n1", "title": "Note One" });
+    let paths = ["/x/notes/projects/demo/notes", "/ops/note.create"];
+    let from_elsewhere = [
+        ("sec-fetch-site", "cross-site"),
+        ("origin", "http://evil.example"),
+    ];
+    let sent: [&[&[u8]]; 10] = [
+        // Not readable as text.
+        &[b"text/plain;a=\xe9"],
+        &[b"application/json;a=\xe9"],
+        // None, an empty one, and one that is no media type.
+        &[],
+        &[b""],
+        &[b"json"],
+        // What a browser sends by itself, for a link's `ping` and a content
+        // security policy's `report-uri`.
+        &[b"text/ping"],
+        &[b"application/csp-report"],
+        // More than one, in one header or two.
+        &[b"text/plain;a=b, application/json"],
+        &[b"application/json", b"text/plain"],
+        // A form's, written oddly.
+        &[b" Text/Plain ; charset=utf-8"],
+    ];
+    for path in paths {
+        for header in from_elsewhere {
+            for types in sent {
+                let answer = post_typed(&s, path, types, &[header], &note).await;
+                let types: Vec<_> = types
+                    .iter()
+                    .map(|given| given.escape_ascii().to_string())
+                    .collect();
+                assert_eq!(answer.status(), 403, "{path} {header:?} {types:?}");
+            }
+        }
+    }
+    assert_eq!(s.dirty(), Vec::<String>::new(), "nothing was written");
+
+    // The body was one either would have taken.
+    for (path, slug) in paths.into_iter().zip(["n1", "n2"]) {
+        let mut note = note.clone();
+        note["slug"] = json!(slug);
+        let json: &[&[u8]] = &[b"Application/JSON; charset=utf-8"];
+        let answer = post_typed(&s, path, json, &from_elsewhere, &note).await;
+        assert!(answer.status().is_success(), "{path}: {}", answer.status());
+        assert!(s.holds(&format!("projects/demo/notes/{slug}.md")));
+    }
+}
+
+/// An extension is told the `Content-Type` its client sent, or is not
+/// called: never that there was none.
+#[tokio::test]
+async fn a_content_type_that_cannot_be_told_is_a_400() {
+    let s = Server::start(ext::host()).await;
+    let note = json!({ "slug": "n1", "title": "Note One" });
+    let path = "/x/notes/projects/demo/notes";
+    let sent: [&[&[u8]]; 2] = [
+        &[b"application/json;a=\xe9"],
+        &[b"application/json", b"application/json"],
+    ];
+    for types in sent {
+        for (accept, content_type) in [
+            ("application/json", "application/problem+json"),
+            ("text/html", "text/html; charset=utf-8"),
+        ] {
+            let answer = post_typed(&s, path, types, &[("accept", accept)], &note).await;
+            assert_eq!(answer.status(), 400);
+            assert_eq!(header(&answer, "content-type"), Some(content_type));
+            assert_eq!(header(&answer, STAGED_HEADER), None);
+            let body = answer.text().await.unwrap();
+            assert!(body.contains("Content-Type"), "{body}");
+        }
+    }
+    assert_eq!(s.dirty(), Vec::<String>::new());
+
+    // A client that sends none is one the extension hears that from.
+    let answer = post_typed(&s, "/x/notes/mirror", &[], &[], &note).await;
+    assert_eq!(answer.status(), 200);
+    assert_eq!(
+        header(&answer, "content-type"),
+        Some("application/octet-stream")
+    );
 }
 
 #[tokio::test]

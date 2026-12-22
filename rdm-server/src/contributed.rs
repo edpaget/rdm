@@ -14,7 +14,9 @@
 //!   operation, and every one that calls, is held to the policy of `/ops`
 //!   ([`crate::handlers::ops`]). A response of status 400 or more has
 //!   written nothing, and an operation's failure is problem details, or the
-//!   HTML error page when the request asked for HTML.
+//!   HTML error page when the request asked for HTML. A request whose
+//!   `Content-Type` cannot be told — unreadable, or sent twice — is 400,
+//!   never one passed on as having none.
 //! - An **asset** is answered from the manifest, with a strong `ETag`.
 //! - `HEAD` is the `GET` without its body. A path answered by other methods
 //!   only is 405 with `Allow`, which is also what `OPTIONS` gets: the server
@@ -39,7 +41,7 @@ use rdm_host::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::content_type::{ResponseFormat, negotiate};
+use crate::content_type::{self, ResponseFormat, negotiate};
 use crate::error::problem_response;
 use crate::host::{RequestCall, Session, home, request_actor};
 use crate::problem::ProblemDetail;
@@ -135,10 +137,17 @@ fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat)
         Ok(query) => query,
         Err(why) => return unwritten(problem(StatusCode::BAD_REQUEST, why, format, home)),
     };
-    let content_type = parts
-        .headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok());
+    let content_type = match content_type::sent(&parts.headers) {
+        Ok(content_type) => content_type,
+        Err(why) => {
+            return unwritten(problem(
+                StatusCode::BAD_REQUEST,
+                why.to_string(),
+                format,
+                home,
+            ));
+        }
+    };
     let project = params.get("project").or_else(|| {
         let named = query.iter().find(|(name, _)| name == "project");
         named.map(|(_, project)| project)
@@ -243,11 +252,7 @@ fn context_entries(
     content_type: Option<&str>,
     body: &Bytes,
 ) -> Vec<(String, Value)> {
-    let essence = content_type
-        .and_then(|given| given.split(';').next())
-        .map(|essence| essence.trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    if route.context.is_empty() || !(essence == "application/json" || essence.ends_with("+json")) {
+    if route.context.is_empty() || !content_type.is_some_and(content_type::is_json) {
         return Vec::new();
     }
     let body: Value = serde_json::from_slice(body).unwrap_or_default();
