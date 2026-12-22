@@ -81,6 +81,62 @@ fn a_canonical_task_is_read_and_written_back_byte_for_byte() {
 }
 
 #[test]
+fn a_task_s_created_and_completed_dates_are_written_back_byte_for_byte() {
+    const DATED: &str = "---\nproject: p\ntitle: Fix bug\nstatus: done\npriority: high\ncreated: 2026-03-04\ncompleted: 2026-11-15\n---\n\nDetails.\n";
+    let doc = parse(DATED);
+    assert_eq!(
+        doc.frontmatter.created,
+        NaiveDate::from_ymd_opt(2026, 3, 4).unwrap()
+    );
+    assert_eq!(
+        doc.frontmatter.completed,
+        Some(NaiveDate::from_ymd_opt(2026, 11, 15).unwrap())
+    );
+    assert_eq!(doc.render().unwrap(), DATED);
+}
+
+/// The canonical task with its `created` date spelled `created` and a
+/// `completed` date spelled `completed`.
+fn dated(created: &str, completed: &str) -> String {
+    CANONICAL
+        .replace("created: 2026-03-14\n", &format!("created: {created}\n"))
+        .replace("- data\n", &format!("- data\ncompleted: {completed}\n"))
+}
+
+#[test]
+fn a_hand_written_date_is_read_and_written_padded() {
+    for (spelled, padded) in [
+        ("2026-3-4", "2026-03-04"),
+        ("' 2026 - 03 - 14'", "2026-03-14"),
+    ] {
+        let doc = parse(&dated(spelled, spelled));
+        assert_eq!(doc.frontmatter.created.to_string(), padded, "{spelled}");
+        assert_eq!(
+            doc.frontmatter.completed,
+            Some(doc.frontmatter.created),
+            "{spelled}"
+        );
+        assert_eq!(doc.render().unwrap(), dated(padded, padded), "{spelled}");
+    }
+}
+
+#[test]
+fn a_value_that_is_not_a_calendar_date_is_refused() {
+    for spelled in [
+        "2026-03-14T10:00:00",
+        "20260314",
+        "2026-02-30",
+        "2026-13-01",
+        "''",
+    ] {
+        for text in [dated(spelled, "2026-03-14"), dated("2026-03-14", spelled)] {
+            let read = Document::<Task>::parse(&text);
+            assert!(read.is_err(), "{spelled} was read:\n{text}");
+        }
+    }
+}
+
+#[test]
 fn a_task_without_unknown_keys_is_written_as_before() {
     // Keys out of order, a single-quoted string, an explicit null, and a
     // block scalar ending the frontmatter with the empty line after it.

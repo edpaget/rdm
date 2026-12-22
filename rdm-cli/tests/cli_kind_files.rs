@@ -28,9 +28,9 @@ impl Repo {
         repo
     }
 
-    fn rdm(&self, args: &[&str]) -> std::process::Output {
-        Command::cargo_bin("rdm")
-            .unwrap()
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::cargo_bin("rdm").unwrap();
+        command
             .env_remove("RDM_ROOT")
             .env_remove("RDM_PROJECT")
             .env_remove("CLAUDE_CODE_SESSION_ID")
@@ -40,13 +40,25 @@ impl Repo {
             .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
             .arg("--root")
             .arg(self.dir.path())
-            .args(args)
-            .output()
-            .unwrap()
+            .args(args);
+        command
+    }
+
+    fn rdm(&self, args: &[&str]) -> std::process::Output {
+        self.command(args).output().unwrap()
+    }
+
+    /// Runs `args` with the local time zone set to `tz`.
+    fn rdm_in_zone(&self, tz: &str, args: &[&str]) -> std::process::Output {
+        self.command(args).env("TZ", tz).output().unwrap()
     }
 
     fn ok(&self, args: &[&str]) -> String {
-        let out = self.rdm(args);
+        Self::stdout_of(args, self.rdm(args))
+    }
+
+    /// What a successful run of `args` printed.
+    fn stdout_of(args: &[&str], out: std::process::Output) -> String {
         assert!(
             out.status.success(),
             "rdm {args:?} failed: {}",
@@ -389,6 +401,37 @@ fn fixture_repo() -> Repo {
     repo.write("plans/impl-v2.md", PLAN_FIXTURE);
     repo.write(&format!("reviews/{REVIEW_ID}.md"), REVIEW_FIXTURE);
     repo
+}
+
+/// Fourteen hours ahead of UTC and twelve behind it are always on different
+/// days, whatever the time, so a build that took today from UTC would stamp
+/// both tasks alike.
+#[test]
+fn a_document_is_stamped_with_today_in_the_local_time_zone() {
+    let repo = Repo::new();
+    let created_in = |slug: &str, tz: &str| {
+        let args = [
+            "task",
+            "create",
+            slug,
+            "--title",
+            "T",
+            "--no-edit",
+            "--project",
+            "demo",
+        ];
+        Repo::stdout_of(&args, repo.rdm_in_zone(tz, &args));
+        let text = repo.read(&format!("tasks/{slug}.md"));
+        text.lines()
+            .find_map(|line| line.strip_prefix("created: "))
+            .unwrap_or_else(|| panic!("no created date:\n{text}"))
+            .to_string()
+    };
+
+    let ahead = created_in("ahead", "Etc/GMT-14");
+    let behind = created_in("behind", "Etc/GMT+12");
+    // `YYYY-MM-DD` sorts as the dates do.
+    assert!(ahead > behind, "ahead: {ahead}, behind: {behind}");
 }
 
 #[test]

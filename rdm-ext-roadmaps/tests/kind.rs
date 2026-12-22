@@ -422,6 +422,17 @@ fn parse_phase_document() {
 }
 
 #[test]
+fn a_phase_s_completed_date_is_written_back_byte_for_byte() {
+    let content = "---\nphase: 1\ntitle: Core valuation\nstatus: done\ncompleted: 2026-03-04\n---\n\nDetails.\n";
+    let doc: Document<Phase> = Document::parse(content).unwrap();
+    assert_eq!(
+        doc.frontmatter.completed,
+        Some(NaiveDate::from_ymd_opt(2026, 3, 4).unwrap())
+    );
+    assert_eq!(doc.render().unwrap(), content);
+}
+
+#[test]
 fn render_phase_document() {
     let doc = Document {
         frontmatter: Phase {
