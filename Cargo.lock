@@ -2496,6 +2496,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rdm-ext-web"
+version = "0.25.0"
+dependencies = [
+ "askama",
+ "chrono",
+ "percent-encoding",
+ "rdm-core",
+ "rdm-extkit",
+ "rdm-host",
+ "rdm-html",
+ "rdm-kernel",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+]
+
+[[package]]
 name = "rdm-ext-worktrees"
 version = "0.25.0"
 dependencies = [

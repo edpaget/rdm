@@ -1,0 +1,102 @@
+{% extends "web_base.html" %}
+
+{% block title %}{{ title }} - rdm{% endblock %}
+
+{% block header_search %}
+<form class="header-search" action="/projects/{{ project }}/search" method="get">
+  <label for="header-search-q" class="skip-link">Search</label>
+  <input type="search" id="header-search-q" name="q" placeholder="Search..." aria-label="Search project">
+  <button type="submit">Search</button>
+</form>
+{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/">Home</a></li>
+<li><a href="/projects/{{ project }}/roadmaps">{{ project }}</a></li>
+<li><a href="/projects/{{ project }}/roadmaps/{{ slug }}" aria-current="page">{{ title }}</a></li>
+{% endblock %}
+
+{% block content %}
+<h1>{{ title }}</h1>
+{% if let Some(sha) = revision %}
+<p class="revision-badge" aria-live="polite" aria-label="Viewing historical revision">
+  <span class="badge badge-revision">Viewing revision {{ sha }}</span>
+</p>
+{% endif %}
+{% if let Some(err) = draft_error %}
+<p class="form-error" role="alert">{{ err }}</p>
+{% endif %}
+<dl class="meta">
+  <dt>Status</dt>
+  <dd><span class="badge badge-{{ status_class }}">{{ status }}</span></dd>
+  {% if let Some(pri) = priority %}
+  <dt>Priority</dt>
+  <dd><span class="badge badge-{{ priority_class.as_deref().unwrap_or("") }}">{{ pri }}</span></dd>
+  {% endif %}
+  {% if let Some(deps) = dependencies %}{% if !deps.is_empty() %}
+  <dt>Dependencies</dt>
+  <dd>{% for d in deps %}{% if !loop.first %}, {% endif %}<a href="/projects/{{ project }}/roadmaps/{{ d }}">{{ d }}</a>{% endfor %}</dd>
+  {% endif %}{% endif %}
+  {% if let Some(tag_list) = tags %}{% if !tag_list.is_empty() %}
+  <dt>Tags</dt>
+  <dd>{{ tag_list.join(", ") }}</dd>
+  {% endif %}{% endif %}
+</dl>
+{% if !body_html.is_empty() %}
+<div class="body-content"{% if annotated %} data-rdm-annotated{% endif %}>{{ body_html|safe }}</div>
+{% endif %}
+<details class="body-edit">
+  <summary>Edit body</summary>
+  <form class="body-edit-form" data-rdm-edit data-rdm-method="PATCH" method="post"
+        action="/projects/{{ project }}/roadmaps/{{ slug }}">
+    <label for="roadmap-body-edit" class="visually-hidden">Body (markdown)</label>
+    <textarea id="roadmap-body-edit" name="body" rows="12">
+{{ body_md }}</textarea>
+    <button type="submit">Save body</button>
+  </form>
+</details>
+<details class="tag-edit">
+  <summary>Edit tags</summary>
+  <form class="tag-edit-form" data-rdm-edit data-rdm-method="PATCH" method="post"
+        action="/projects/{{ project }}/roadmaps/{{ slug }}">
+    <label for="roadmap-tags-edit">Tags (comma-separated)</label>
+    <input type="text" id="roadmap-tags-edit" name="tags"
+           value="{% if let Some(tag_list) = tags %}{{ tag_list.join(", ") }}{% endif %}">
+    <button type="submit">Save tags</button>
+    <button type="submit" name="clear_tags" value="true">Clear tags</button>
+  </form>
+</details>
+<h2>Phases</h2>
+{% if phases.is_empty() %}
+{% if let Some(tag) = active_tag %}
+<p>No phases match tag "{{ tag }}".</p>
+{% else %}
+<p>No phases defined.</p>
+{% endif %}
+{% else %}
+<ul class="phase-disclosures">
+  {% for p in phases %}
+  <li>
+    <details class="phase-disclosure" id="phase-{{ p.stem }}">
+      <summary>
+        <span class="phase-number">{{ p.phase }}</span>
+        <span class="phase-title">{{ p.title }}</span>
+        <span class="badge badge-{{ p.status_class }}">{{ p.status }}</span>
+      </summary>
+      <p class="phase-disclosure-link"><a href="/projects/{{ project }}/roadmaps/{{ slug }}/phases/{{ p.stem }}">Open phase page</a></p>
+      {% if let Some(phase_body) = p.body_html %}
+      <div class="body-content" data-rdm-doc="{{ p.stem }}"{% if annotated %} data-rdm-annotated{% endif %}>{{ phase_body|safe }}</div>
+      {% endif %}
+    </details>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% include "_referenced_by.html" %}
+{% if let Some(panel) = draft_panel %}
+{% include "_draft_panel.html" %}
+{% endif %}
+{% include "_reviews_section.html" %}
+{% endblock %}
+
+{% block quick_filters %}{% include "_quick_filters.html" %}{% endblock %}

@@ -1,5 +1,5 @@
 [workspace]
-members = ["rdm-kernel", "rdm-host", "rdm-html", "rdm-extkit", "rdm-ext-tasks", "rdm-ext-reviews", "rdm-ext-roadmaps", "rdm-ext-links", "rdm-ext-runs", "rdm-ext-agent-config", "rdm-ext-plans", "rdm-ext-search", "rdm-ext-projects", "rdm-ext-models", "rdm-ext-gates", "rdm-ext-worktrees", "rdm-core", "rdm-cli", "rdm-server", "rdm-store-fs", "rdm-git", "rdm-store-git", "rdm-devtools", "rdm-transcript"]
+members = ["rdm-kernel", "rdm-host", "rdm-html", "rdm-extkit", "rdm-ext-tasks", "rdm-ext-reviews", "rdm-ext-roadmaps", "rdm-ext-links", "rdm-ext-runs", "rdm-ext-agent-config", "rdm-ext-plans", "rdm-ext-search", "rdm-ext-projects", "rdm-ext-models", "rdm-ext-gates", "rdm-ext-worktrees", "rdm-ext-web", "rdm-core", "rdm-cli", "rdm-server", "rdm-store-fs", "rdm-git", "rdm-store-git", "rdm-devtools", "rdm-transcript"]
 resolver = "2"
 
 [workspace.package]
@@ -34,6 +34,7 @@ nucleo-matcher = "0.3"
 askama = { version = "0.16", default-features = false, features = ["config", "derive", "std", "urlencode"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
+serde_urlencoded = "0.7"
 tabled = { version = "0.22", default-features = false, features = ["std"] }
 terminal_size = "0.4"
 tracing = "0.1"

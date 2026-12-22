@@ -1,0 +1,56 @@
+{% extends "web_base.html" %}
+
+{% block title %}Roadmaps - {{ project }} - rdm{% endblock %}
+
+{% block header_search %}
+<form class="header-search" action="/projects/{{ project }}/search" method="get">
+  <label for="header-search-q" class="skip-link">Search</label>
+  <input type="search" id="header-search-q" name="q" placeholder="Search..." aria-label="Search project">
+  <button type="submit">Search</button>
+</form>
+{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/">Home</a></li>
+<li><a href="/projects/{{ project }}/roadmaps" aria-current="page">{{ project }}</a></li>
+{% endblock %}
+
+{% block content %}
+<h1>Roadmaps for {{ project }}</h1>
+<p>
+{% if show_completed %}
+  <a href="/projects/{{ project }}/roadmaps">Hide completed roadmaps</a>
+{% else %}
+  <a href="/projects/{{ project }}/roadmaps?show_completed=true">Show completed roadmaps</a>
+{% endif %}
+</p>
+{% if roadmaps.is_empty() %}
+<p>No roadmaps found.</p>
+{% else %}
+<table>
+  <thead>
+    <tr>
+      <th scope="col">Roadmap</th>
+      <th scope="col">Status</th>
+      <th scope="col">Priority</th>
+      <th scope="col">Progress</th>
+      <th scope="col">Reviews</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for r in roadmaps %}
+    <tr>
+      <td><a href="/projects/{{ project }}/roadmaps/{{ r.slug }}">{{ r.title }}</a></td>
+      <td><span class="badge badge-{{ r.status_class }}">{{ r.status }}</span></td>
+      <td>{% if let Some(pri) = r.priority %}<span class="badge badge-{{ r.priority_class.as_deref().unwrap_or("") }}">{{ pri }}</span>{% else %}—{% endif %}</td>
+      <td>{{ r.done_phases }}/{{ r.total_phases }} phases done</td>
+      <td>{% if r.open_reviews > 0 %}<a href="/projects/{{ project }}/roadmaps/{{ r.slug }}#reviews">{{ r.open_reviews }} open ({{ r.open_comments }} comments)</a>{% else %}—{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+<p><a href="/projects/{{ project }}/tasks">View tasks</a></p>
+{% endblock %}
+
+{% block quick_filters %}{% include "_quick_filters.html" %}{% endblock %}

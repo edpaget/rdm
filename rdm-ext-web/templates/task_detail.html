@@ -1,0 +1,85 @@
+{% extends "web_base.html" %}
+
+{% block title %}{{ title }} - rdm{% endblock %}
+
+{% block header_search %}
+<form class="header-search" action="/projects/{{ project }}/search" method="get">
+  <label for="header-search-q" class="skip-link">Search</label>
+  <input type="search" id="header-search-q" name="q" placeholder="Search..." aria-label="Search project">
+  <button type="submit">Search</button>
+</form>
+{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/">Home</a></li>
+<li><a href="/projects/{{ project }}/roadmaps">{{ project }}</a></li>
+<li><a href="/projects/{{ project }}/tasks">Tasks</a></li>
+<li><a href="/projects/{{ project }}/tasks/{{ slug }}" aria-current="page">{{ title }}</a></li>
+{% endblock %}
+
+{% block content %}
+<h1>{{ title }}</h1>
+{% if let Some(sha) = revision %}
+<p class="revision-badge" aria-live="polite" aria-label="Viewing historical revision">
+  <span class="badge badge-revision">Viewing revision {{ sha }}</span>
+</p>
+{% endif %}
+{% if let Some(err) = draft_error %}
+<p class="form-error" role="alert">{{ err }}</p>
+{% endif %}
+<dl class="meta">
+  <dt>Status</dt>
+  <dd>
+    <span class="badge badge-{{ status_class }}">{{ status }}</span>
+    <form class="status-edit-form" data-rdm-edit data-rdm-method="PATCH" method="post"
+          action="/projects/{{ project }}/tasks/{{ slug }}">
+      <label for="task-status-edit" class="visually-hidden">New status</label>
+      <select id="task-status-edit" name="status">
+        {% for opt in status_options %}
+        <option value="{{ opt.value }}"{% if opt.selected %} selected{% endif %}>{{ opt.label }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">Update</button>
+    </form>
+  </dd>
+  <dt>Priority</dt>
+  <dd><span class="badge badge-{{ priority_class }}">{{ priority }}</span></dd>
+  <dt>Created</dt>
+  <dd>{{ created }}</dd>
+  {% if let Some(tags) = tags %}
+  {% if !tags.is_empty() %}
+  <dt>Tags</dt>
+  <dd>{{ tags.join(", ") }}</dd>
+  {% endif %}
+  {% endif %}
+</dl>
+{% if !body_html.is_empty() %}
+<div class="body-content"{% if annotated %} data-rdm-annotated{% endif %}>{{ body_html|safe }}</div>
+{% endif %}
+<details class="body-edit">
+  <summary>Edit body</summary>
+  <form class="body-edit-form" data-rdm-edit data-rdm-method="PATCH" method="post"
+        action="/projects/{{ project }}/tasks/{{ slug }}">
+    <label for="task-body-edit" class="visually-hidden">Body (markdown)</label>
+    <textarea id="task-body-edit" name="body" rows="12">
+{{ body_md }}</textarea>
+    <button type="submit">Save body</button>
+  </form>
+</details>
+<details class="tag-edit">
+  <summary>Edit tags</summary>
+  <form class="tag-edit-form" data-rdm-edit data-rdm-method="PATCH" method="post"
+        action="/projects/{{ project }}/tasks/{{ slug }}">
+    <label for="task-tags-edit">Tags (comma-separated)</label>
+    <input type="text" id="task-tags-edit" name="tags"
+           value="{% if let Some(tag_list) = tags %}{{ tag_list.join(", ") }}{% endif %}">
+    <button type="submit">Save tags</button>
+    <button type="submit" name="clear_tags" value="true">Clear tags</button>
+  </form>
+</details>
+{% include "_referenced_by.html" %}
+{% if let Some(panel) = draft_panel %}
+{% include "_draft_panel.html" %}
+{% endif %}
+{% include "_reviews_section.html" %}
+{% endblock %}

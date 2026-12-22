@@ -1,0 +1,22 @@
+[package]
+name = "rdm-ext-web"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "rdm's built-in web extension: the project pages, the resource routes behind them and their assets"
+
+[dependencies]
+rdm-host = { path = "../rdm-host" }
+rdm-core = { path = "../rdm-core" }
+rdm-kernel = { path = "../rdm-kernel" }
+rdm-extkit = { path = "../rdm-extkit" }
+rdm-html = { path = "../rdm-html" }
+askama = { workspace = true }
+chrono = { workspace = true }
+percent-encoding = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_urlencoded = { workspace = true }
+
