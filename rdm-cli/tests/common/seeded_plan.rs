@@ -194,12 +194,22 @@ impl SeededPlan {
         std::fs::create_dir_all(&code).map_err(infra)?;
         self.sandbox
             .git(&code, &["init", "--quiet", "-b", "main"])?;
+        self.disable_maintenance(&code)?;
         self.sandbox.git(
             &code,
             &["commit", "--quiet", "--allow-empty", "-m", "chore: initial"],
         )?;
         self.code = Some(code);
         Ok(self)
+    }
+
+    /// Turns off git's automatic maintenance in `repo`: `git commit` starts it
+    /// in the background, where it can delete loose objects after the commit
+    /// has returned.
+    pub fn disable_maintenance(&self, repo: &Path) -> Result<(), Failure> {
+        self.sandbox
+            .git(repo, &["config", "maintenance.auto", "false"])
+            .map(drop)
     }
 
     /// The code repo; a [`Failure`] if [`SeededPlan::with_code_repo`] was

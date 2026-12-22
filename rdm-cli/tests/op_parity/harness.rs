@@ -50,10 +50,19 @@ pub fn fresh() -> Repo {
 
 /// Copies directory `from` to `to`, recursively, symlinks as symlinks.
 pub fn copy_dir(from: &Path, to: &Path) {
+    copy_dir_with(from, to, || {});
+}
+
+/// [`copy_dir`], calling `listed` once `from` has been listed and before any
+/// of its entries is copied.
+pub fn copy_dir_with(from: &Path, to: &Path, listed: impl FnOnce()) {
     std::fs::create_dir_all(to).unwrap_or_else(|e| panic!("create {}: {e}", to.display()));
-    for entry in std::fs::read_dir(from).unwrap_or_else(|e| panic!("read {}: {e}", from.display()))
-    {
-        let entry = entry.expect("a directory entry");
+    let entries: Vec<_> = std::fs::read_dir(from)
+        .unwrap_or_else(|e| panic!("read {}: {e}", from.display()))
+        .map(|entry| entry.expect("a directory entry"))
+        .collect();
+    listed();
+    for entry in entries {
         let kind = entry.file_type().expect("a file type");
         let target = to.join(entry.file_name());
         if kind.is_dir() {

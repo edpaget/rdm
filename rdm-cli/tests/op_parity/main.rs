@@ -34,6 +34,7 @@ mod seeded_plan;
 #[path = "../golden_json/redact.rs"]
 mod redact;
 
+mod cache;
 mod fixture;
 #[macro_use]
 mod harness;

@@ -4,10 +4,16 @@
 //! `RDM_SESSION` and git identity), and committed in two commits — the
 //! seed, then a body edit — so `--at` and `history` have something to show.
 //! nextest runs every test in its own process, so the built template is
-//! cached under `$TMPDIR/rdm-op-parity/<key>`, keyed by this test
-//! binary and the `rdm` binary, and guarded by a file lock: the first
-//! process to need it builds it and every other one reuses it. The code
-//! repo inside it is shared read-only by every copy.
+//! cached under `$TMPDIR/rdm-op-parity-v2/<key>`, keyed by this test
+//! binary and the `rdm` binary: the first process to need it builds it and
+//! every other one reuses it. The code repo inside it is shared read-only by
+//! every copy.
+//!
+//! A process that uses the template holds a shared lock on it until it
+//! exits, so no other process rebuilds or prunes it meanwhile ([`cache`]).
+//! Git is no party to that lock, and its background maintenance outlives the
+//! commit that starts it, so both template repos have maintenance off:
+//! otherwise it could pack loose objects a test is copying.
 //!
 //! What it holds, in project [`PROJECT`]:
 //!
@@ -33,13 +39,13 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
+use crate::cache::{self, Held};
 use crate::seeded_plan::SeededPlan;
 use crate::workflow_support::{Failure, infra};
 
@@ -55,6 +61,8 @@ pub struct Template {
     /// `<root>/code`, project [`PROJECT`]'s configured source.
     pub code: PathBuf,
     meta: BTreeMap<String, String>,
+    /// Kept so the template stays locked for as long as it can be used.
+    _held: Held,
 }
 
 static TEMPLATE: OnceLock<Template> = OnceLock::new();
@@ -82,7 +90,7 @@ pub fn meta(key: &str) -> String {
 /// under the checkout (`$CARGO_TARGET_TMPDIR` is inside it), because the
 /// template is built by commands that read the git checkout they run in.
 fn cache_dir() -> PathBuf {
-    std::env::temp_dir().join("rdm-op-parity")
+    std::env::temp_dir().join("rdm-op-parity-v2")
 }
 
 /// A key naming this test binary and the `rdm` binary, so a rebuild of
@@ -101,65 +109,13 @@ fn key() -> Result<String, Failure> {
     Ok(format!("{:016x}", hasher.finish()))
 }
 
-fn lock(path: &Path) -> Result<File, Failure> {
-    OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path)
-        .map_err(infra)
-}
-
 fn load_or_build() -> Result<Template, Failure> {
-    let cache = cache_dir();
-    std::fs::create_dir_all(&cache).map_err(infra)?;
-    let key = key()?;
-    let dir = cache.join(&key);
-    let guard = lock(&cache.join(format!("{key}.lock")))?;
-    guard.lock().map_err(infra)?;
-    let manifest = dir.join("template.json");
-    if let Ok(text) = std::fs::read_to_string(&manifest) {
-        return parse(&text);
-    }
-    prune(&cache, &key);
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(infra)?;
-    }
-    std::fs::create_dir_all(&dir).map_err(infra)?;
-    let template = build(&dir)?;
-    let text = json!({
-        "root": template.root,
-        "meta": template.meta,
-    })
-    .to_string();
-    std::fs::write(&manifest, text).map_err(infra)?;
-    Ok(template)
+    let held = cache::acquire(&cache_dir(), &key()?, || {}, build)?;
+    parse(held)
 }
 
-/// Removes the templates of other builds no process is using.
-fn prune(cache: &Path, key: &str) {
-    let Ok(entries) = std::fs::read_dir(cache) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(other) = name.strip_suffix(".lock") else {
-            continue;
-        };
-        if other == key {
-            continue;
-        }
-        if let Ok(file) = lock(&entry.path())
-            && file.try_lock().is_ok()
-        {
-            let _ = std::fs::remove_dir_all(cache.join(other));
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-}
-
-fn parse(text: &str) -> Result<Template, Failure> {
-    let value: Value = serde_json::from_str(text).map_err(infra)?;
+fn parse(held: Held) -> Result<Template, Failure> {
+    let value: Value = serde_json::from_str(&held.manifest).map_err(infra)?;
     let root = PathBuf::from(
         value["root"]
             .as_str()
@@ -171,6 +127,7 @@ fn parse(text: &str) -> Result<Template, Failure> {
         code: root.join("code"),
         root,
         meta,
+        _held: held,
     })
 }
 
@@ -190,8 +147,11 @@ fn head(fixture: &SeededPlan) -> Result<String, Failure> {
         .to_string())
 }
 
-fn build(parent: &Path) -> Result<Template, Failure> {
+/// Builds the template in `parent`; returns its manifest, which [`parse`]
+/// reads.
+fn build(parent: &Path) -> Result<String, Failure> {
     let fixture = SeededPlan::new_in(parent, PROJECT)?.with_code_repo()?;
+    fixture.disable_maintenance(&fixture.plan)?;
     let code = fixture.code()?.to_path_buf();
     let code_arg = code.to_string_lossy().into_owned();
     cost_project(&fixture)?;
@@ -496,17 +456,10 @@ fn build(parent: &Path) -> Result<Template, Failure> {
     fixture.ok(&["commit", "-m", "seed: op_parity body edits"])?;
     bare_reference(&fixture)?;
     let head = head(&fixture)?;
+    meta.insert("seed".to_string(), seed);
+    meta.insert("head".to_string(), head);
     let root = fixture.dir.keep();
-    Ok(Template {
-        plan: root.join("plan"),
-        code,
-        root,
-        meta: {
-            meta.insert("seed".to_string(), seed);
-            meta.insert("head".to_string(), head);
-            meta
-        },
-    })
+    Ok(json!({ "root": root, "meta": meta }).to_string())
 }
 
 /// An approved plan (`beta-plan`, approved by review `meta("plan_review")`)
