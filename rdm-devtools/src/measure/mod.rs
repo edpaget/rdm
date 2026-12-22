@@ -2,7 +2,8 @@
 //!
 //! Most replace the JavaScript instruments that measured the autonomous
 //! lane's token spend and graded refuter behaviour; `scbench run`,
-//! `scbench report`, `scbench ladder` and `scbench image` are new:
+//! `scbench report`, `scbench ladder`, `scbench image` and `task-page` (which
+//! times `rdm serve`, not the lane) are new:
 //!
 //! | Subcommand | Replaces | Module |
 //! |---|---|---|
@@ -16,6 +17,7 @@
 //! | `scbench report` | — (new) | [`scbench::report`] |
 //! | `scbench ladder` | — (new) | [`scbench::ladder`] |
 //! | `scbench image build` / `check` | — (new) | [`scbench::image`] |
+//! | `task-page` | — (new) | [`task_page`] |
 //!
 //! Measurement orchestration, parsing, scoring and reporting are Rust. The
 //! few canonical workflow decisions a measurement replays (ranking, gating,
@@ -39,3 +41,4 @@ pub mod refuter_severity;
 pub mod review_rules;
 pub mod scbench;
 pub mod sidecar;
+pub mod task_page;

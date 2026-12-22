@@ -41,6 +41,7 @@
 //!                                 [--docker-bin PATH] [--uv-bin PATH]
 //! rdm-measure scbench image check [--manifest PATH] [--cache-dir DIR]
 //!                                 [--docker-bin PATH]
+//! rdm-measure task-page --rdm-bin PATH [--tasks N] [--backlinks N] [--requests N]
 //! ```
 //!
 //! COST WARNING: `refuter-agreement` with `--tiers` and without `--dry-run`
@@ -88,7 +89,7 @@ use rdm_devtools::measure::review_rules::{
     DEFAULT_HOST_TIMEOUT, NodeReviewRules, checkout_root, default_review_lib,
 };
 use rdm_devtools::measure::sidecar::{RunFilters, default_projects_root};
-use rdm_devtools::measure::{jsdate, lane_tokens, scbench};
+use rdm_devtools::measure::{jsdate, lane_tokens, scbench, task_page};
 
 #[derive(Parser)]
 #[command(
@@ -135,6 +136,27 @@ enum Cmd {
     /// COST WARNING: `scbench run` without --dry-run runs paid Claude Code
     /// agents in Docker (arms x seeds x problems x checkpoints).
     Scbench(ScbenchArgs),
+    /// How long `rdm serve` takes to answer a task's page, first and
+    /// afterwards, over a temporary plan repo. No model call; nothing of
+    /// yours is read or written.
+    TaskPage(TaskPageArgs),
+}
+
+#[derive(clap::Args)]
+struct TaskPageArgs {
+    /// The `rdm` binary to serve with; a release build for figures worth
+    /// keeping.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    rdm_bin: String,
+    /// How many tasks the project has.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "5000")]
+    tasks: u64,
+    /// How many of them link to the task whose page is requested.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "20")]
+    backlinks: u64,
+    /// How many requests to make for the page as HTML, and again as HAL.
+    #[arg(long, value_name = "N", value_parser = int_at_least_two, default_value = "50")]
+    requests: u64,
 }
 
 #[derive(clap::Args)]
@@ -868,6 +890,22 @@ fn corpus_path(arg: Option<&str>) -> PathBuf {
     )
 }
 
+fn task_page_cmd(a: &TaskPageArgs) -> Result<(), String> {
+    let count = |n: u64| usize::try_from(n).map_err(|_| format!("{n} is too many"));
+    let rdm_bin = PathBuf::from(&a.rdm_bin);
+    let rdm_bin = rdm_bin
+        .canonicalize()
+        .map_err(|e| format!("cannot find {}: {e}", rdm_bin.display()))?;
+    let report = task_page::measure(&task_page::Options {
+        rdm_bin,
+        tasks: count(a.tasks)?,
+        backlinks: count(a.backlinks)?,
+        requests: count(a.requests)?,
+    })?;
+    print!("{}", report.render());
+    Ok(())
+}
+
 fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
     let root = match &a.root {
         Some(r) => PathBuf::from(r),
@@ -1087,6 +1125,7 @@ fn main() -> ExitCode {
         Cmd::MineEstimateCorpus(a) => mine_estimate_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::EstimateEval(a) => estimate_eval_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::Scbench(a) => scbench_cmd(a),
+        Cmd::TaskPage(a) => task_page_cmd(a).map(|()| ExitCode::SUCCESS),
     };
     match result {
         Ok(code) => code,

@@ -132,6 +132,9 @@ required-features = ["git"]
 name = "cli_commit"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
 [[test]]
+name = "measure_task_page"
+required-features = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees", "ext-web"]
+[[test]]
 name = "cli_repo_interface"
 required-features = ["git", "ext-tasks", "ext-projects"]
 [[test]]
