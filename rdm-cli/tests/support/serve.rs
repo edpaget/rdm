@@ -48,12 +48,18 @@ impl Served {
     /// Starts `rdm serve --port 0 <args>` over `fx`'s plan repo and waits
     /// until it listens.
     pub fn start(fx: &Fixture, args: &[&str]) -> Served {
+        Served::start_with_env(fx, args, &[])
+    }
+
+    /// [`start`](Served::start) with the environment variables `env`.
+    pub fn start_with_env(fx: &Fixture, args: &[&str], env: &[(&str, &str)]) -> Served {
         let mut child = Command::new(assert_cmd::cargo::cargo_bin("rdm"))
             .env_remove("RDM_ROOT")
             .env_remove("RDM_PROJECT")
             .env_remove("RDM_FORMAT")
             .env_remove("RDM_SESSION")
             .env_remove("RDM_SERVER_AUTOCOMMIT")
+            .env_remove("RDM_SERVER_QUICK_FILTERS")
             .env("HOME", fx.dir("home"))
             .env("XDG_CONFIG_HOME", fx.dir("config"))
             .env("XDG_CACHE_HOME", fx.dir("cache"))
@@ -62,6 +68,7 @@ impl Served {
             .env("GIT_AUTHOR_EMAIL", "test@test.com")
             .env("GIT_COMMITTER_NAME", "test")
             .env("GIT_COMMITTER_EMAIL", "test@test.com")
+            .envs(env.iter().copied())
             .arg("--root")
             .arg(fx.root.path())
             .args(["serve", "--port", "0"])

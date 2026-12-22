@@ -1,7 +1,8 @@
 //! `rdm serve` serves every operation of the CLI's host over `/ops`: one
 //! of every compiled built-in, every `local` one refused naming a command,
 //! a trusted executable's — one process, shared, restarted after a kill,
-//! never holding up a built-in — and `--autocommit` / `--changeset`.
+//! never holding up a built-in — and `--autocommit`, `--changeset` and
+//! `--quick-filter`.
 //!
 //! Every test runs a real `rdm serve` with its own `HOME` and XDG config,
 //! cache and data directories ([`Fixture`]), and speaks raw HTTP/1.1 to it.
@@ -472,4 +473,33 @@ fn serve_autocommit_commits_into_the_named_changeset() {
         paths.contains("projects/p/tasks/auto.md"),
         "a commit holds the task: {paths:?}"
     );
+}
+
+/// The project pages show the quick filters `rdm serve` was given, by flag
+/// or by variable, in place of the plan repo's.
+#[test]
+fn a_quick_filter_given_to_serve_replaces_the_plan_repo_s() {
+    let fx = Fixture::new();
+    let config = fx.root.path().join("rdm.toml");
+    let mut toml = std::fs::read_to_string(&config).unwrap();
+    toml.push_str("\n[server]\nquick_filters = [{ label = \"Interface\", tag = \"ui\" }]\n");
+    std::fs::write(&config, toml).unwrap();
+
+    let flag = ["--quick-filter", "Bugs:bug"];
+    let variable = [("RDM_SERVER_QUICK_FILTERS", "Bugs:bug")];
+    for (args, env, shown, hidden) in [
+        (&[][..], &[][..], "?tag=ui", "?tag=bug"),
+        (&flag[..], &[][..], "?tag=bug", "?tag=ui"),
+        (&[][..], &variable[..], "?tag=bug", "?tag=ui"),
+    ] {
+        let served = Served::start_with_env(&fx, args, env);
+        let page = served.get("/projects/p/tasks", "text/html");
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert!(page.body.contains(shown), "{args:?} {env:?}: {}", page.body);
+        assert!(
+            !page.body.contains(hidden),
+            "{args:?} {env:?}: {}",
+            page.body
+        );
+    }
 }
