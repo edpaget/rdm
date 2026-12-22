@@ -8,6 +8,7 @@ rdm is a Rust workspace with a layered architecture. Each domain rule lives in t
 rdm (workspace)
 ├── rdm-kernel/       # library: the document kernel — documents, kinds, links, edges, tags, source port, store/session/lock machinery
 ├── rdm-host/         # library: the extension host — extension API, operation registry and dispatcher, built-in transport, kernel query operations (over rdm-kernel)
+├── rdm-html/         # library: the rendering the server's generic pages and the web extension share — markdown, `rdm:` links, HAL, the base template and the stylesheet (over rdm-host and rdm-kernel; not an extension)
 ├── rdm-extkit/       # library: glue the built-in extensions share — input/output, core-error mapping, schema fragments, the status-write environment (not an extension)
 ├── rdm-ext-tasks/    # library: the built-in `tasks` extension — task commands as host operations (over rdm-host, rdm-core, rdm-kernel and rdm-extkit)
 ├── rdm-ext-projects/ # library: the built-in `projects` extension — project, config, model, verify and describe operations
@@ -17,10 +18,11 @@ rdm (workspace)
 ├── rdm-ext-links/    # library: the built-in `links` extension — link, backlinks and link-migration operations
 ├── rdm-ext-roadmaps/ # library: the built-in `roadmaps` extension — roadmap, phase, list, next and tree operations
 ├── rdm-ext-reviews/  # library: the built-in `reviews` extension — review operations
+├── rdm-ext-web/      # library: the built-in `web` extension — the project pages and resource routes `rdm serve` mounts at `/`, their forms, templates and assets (also over rdm-html)
 ├── rdm-ext-agent-config/ # library: the built-in `agent-config` extension — the guide, skills, workflows, agents and plugin tree `rdm agent-config` emits (no operations)
 ├── rdm-core/         # library: the shared layer below the extensions — vocabulary and base registry, shared field types and reference grammar, `Document<T>`, config and root resolution, the shared error enum, the mutation seam (over rdm-kernel, re-exporting none of it)
-├── rdm-cli/          # binary: CLI porcelain over rdm-host, rdm-core and rdm-kernel (clap); compiles built-in extensions in by cargo feature (`ext-tasks`, `ext-projects`, `ext-search`, `ext-plans`, `ext-runs`, `ext-links`, `ext-roadmaps`, `ext-reviews`, `ext-agent-config`, `ext-models`, `ext-gates`, `ext-worktrees`, all default)
-├── rdm-server/       # library: REST API over rdm-host, rdm-core and rdm-kernel (axum), served by `rdm serve`; reaches plan data only through the host operations of the host its embedder gives it
+├── rdm-cli/          # binary: CLI porcelain over rdm-host, rdm-core and rdm-kernel (clap); compiles built-in extensions in by cargo feature (`ext-tasks`, `ext-projects`, `ext-search`, `ext-plans`, `ext-runs`, `ext-links`, `ext-roadmaps`, `ext-reviews`, `ext-agent-config`, `ext-models`, `ext-gates`, `ext-worktrees`, `ext-web`, all default)
+├── rdm-server/       # library: the generic HTTP adapter over rdm-host, rdm-core and rdm-kernel (axum), served by `rdm serve`: `/ops`, `/projects/:project/docs`, `/healthz`, and the routes and assets the host's extensions declare; names no extension, and reaches plan data only through the operations of the host its embedder gives it
 ├── rdm-store-fs/     # library: filesystem Store implementation (atomic writes)
 ├── rdm-store-git/    # library: git-backed Store implementation (wraps rdm-store-fs)
 ├── rdm-git/          # library: git primitives, GitSourceRepo, GitWorktreeRepo
@@ -49,13 +51,14 @@ rdm-kernel            (no rdm dependency)
 rdm-host          -> rdm-kernel
 rdm-core          -> rdm-kernel
 rdm-extkit        -> rdm-host, rdm-core, rdm-kernel
-rdm-ext-*         -> rdm-host, rdm-core, rdm-kernel, rdm-extkit (rdm-ext-agent-config not rdm-kernel; rdm-ext-runs also rdm-transcript; rdm-ext-worktrees also rdm-git)
+rdm-html          -> rdm-host, rdm-kernel
+rdm-ext-*         -> rdm-host, rdm-core, rdm-kernel, rdm-extkit (rdm-ext-agent-config not rdm-kernel; rdm-ext-runs also rdm-transcript; rdm-ext-web also rdm-html; rdm-ext-worktrees also rdm-git)
 rdm-store-fs      -> rdm-kernel
 rdm-git           -> rdm-kernel
 rdm-store-git     -> rdm-kernel, rdm-git, rdm-store-fs
 rdm-transcript    (no rdm dependency)
 rdm-cli           -> rdm-core, rdm-host, rdm-kernel, each rdm-ext-* (feature `ext-*`), rdm-server (feature `server`) and the backends
-rdm-server        -> rdm-core, rdm-host, rdm-kernel and the backends (each rdm-ext-* its tests build a host from is a dev-dependency only)
+rdm-server        -> rdm-core, rdm-host, rdm-kernel, rdm-html and the backends (no rdm-ext-*, in its tests either: they serve an extension of their own, and the first-party pages' suites are rdm-cli's `tests/web`)
 rdm-devtools      -> rdm-core, rdm-host, rdm-kernel, rdm-ext-{models,plans,reviews,roadmaps,runs,tasks}, rdm-transcript and the backends
 ```
 
@@ -78,7 +81,7 @@ Staging semantics are built in: `Store::write()` and `Store::delete()` stage cha
 
 ## Interaction Layers Are Thin Adapters
 
-CLI commands parse arguments with `clap`, dispatch the host operation the command is generated from, and print its output. HTTP handlers extract path/query params and the request body, dispatch host operations — one session of top-level calls per request, each write one call that passes through `pre-write`, `validate` and `post-write` — and render the outputs. Neither layer contains business logic.
+CLI commands parse arguments with `clap`, dispatch the host operation the command is generated from, and print its output. HTTP handlers extract path/query params and the request body, dispatch host operations — one session of top-level calls per request, each write one call that passes through `pre-write`, `validate` and `post-write` — and render the outputs. The project pages are an extension's (`rdm-ext-web`): the server resolves a request against the routes its host's extensions declare, gives the route's operation the request, and sends what it answers. Neither layer contains business logic.
 
 The server supports content negotiation: `application/hal+json` for API consumers (with `_links` for discoverability), `text/html` for browsers (via Askama templates), and RFC 9457 Problem Details for errors.
 

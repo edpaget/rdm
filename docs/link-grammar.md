@@ -5,7 +5,7 @@ comments) can carry `rdm:` links, written as ordinary Markdown links:
 `[the auth roadmap](rdm:roadmap/auth)`. The grammar is implemented once, by
 `rdm_kernel::link::parse_in` over the kind registry the host assembled,
 and every surface (`rdm link check` / `list` / `resolve`, `rdm backlinks`,
-rdm-server's renderer) goes through it.
+the web UI's renderer) goes through it.
 
 ## Forms
 
@@ -346,7 +346,7 @@ Item backlinks keep their own shape.
 
 #### In the web UI
 
-rdm-server serves this lookup at `GET /projects/:project/annotations?target=…`,
+`rdm serve` answers this lookup at `GET /projects/:project/annotations?target=…`,
 whose HAL `_embedded.annotations` are these JSON entries verbatim (see
 [`rest-api.md` § "Code-location annotations"](rest-api.md#code-location-annotations)).
 Every rendered `rdm:src/…` and `rdm:src@…` link is followed by an `annotations`

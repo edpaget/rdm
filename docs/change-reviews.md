@@ -364,7 +364,7 @@ src@<sha>` returns the `commit`-level comments of the review whose head is
 that commit — so a comment is found by exactly the query its target names.
 See [`link-grammar.md`](link-grammar.md#reverse-lookup-from-a-code-location).
 
-**The web UI shows it.** rdm-server's annotations page shows each comment's
+**The web UI shows it.** Its annotations page shows each comment's
 level, and both it and every detail page's Reviews section label an anchorless
 comment by its reason: "Whole document" (or "Whole file …") for a deliberate
 one, "Anchor lost: <reason>" with a warning marker for a lost one, and "Anchor
@@ -888,7 +888,7 @@ checkout to read, asking the cwd which worktree it is, and formatting output.
 | the whole read-path degrade ladder and its note strings (`resolve_change_review`) | `rdm-core/src/change.rs` |
 | the review operations and their views (the generated `rdm review` commands) | `rdm-ext-reviews/src/extension.rs`, `rdm-ext-reviews/src/display.rs` |
 | the server's discovery: **configured-local only**, structurally cwd-blind | `rdm-server/src/source_repo.rs` |
-| the REST + HTML read surfaces, both routed through `resolve_change_review` | `rdm-server/src/handlers/reviews.rs`, `rdm-server/src/review_views.rs` |
+| the REST + HTML read surfaces, both routed through `resolve_change_review` | `rdm-ext-web/src/pages/reviews.rs`, `rdm-ext-web/src/review_views.rs` |
 
 Every failure mode above is a matchable `rdm_core::Error` variant rather than
 a formatted string, so the server layer maps them onto its own status codes
@@ -903,7 +903,7 @@ its own (the CLI reads the cwd, the server reads only a configured local
 directory).
 
 Integration coverage: `rdm-cli/tests/cli_review_change.rs` (real temp git
-source repo + real temp plan repo), `rdm-server/tests/change_reviews.rs` (the
+source repo + real temp plan repo), `rdm-cli/tests/web/change_reviews.rs` (the
 REST and HTML surfaces against a real temp source repo, including the
 never-`unresolved`-with-a-null-note invariant) and `rdm-cli/tests/workflow_review/persist.rs`
 (the review core's emitted persist ladder run under a real shell against the

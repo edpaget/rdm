@@ -260,6 +260,14 @@ Rules:
 
 ### UI contributions
 
+*Built* (`split-server-and-ui` phase 2): an extension declares HTTP routes and
+assets in its manifest, `rdm serve` mounts them under `/x/<extension>/`, and
+a route may be the canonical page of a kind of document, which every other
+page then links to. The first-party pages are such an extension, `web`. See
+[HTTP routes and assets](extension-host.md#http-routes-and-assets). Slots,
+wrapping a page in the base layout with an entry in the navigation, and
+per-kind renderers, as proposed below, are not built.
+
 - **Slots.** Named places in first-party pages: `task.aside`,
   `phase.aside`, `roadmap.header`, `nav`, `search.result`. An extension
   returns an HTML fragment for a slot and a context (`project`, `kind`, `id`).
@@ -270,7 +278,7 @@ Rules:
   (title, frontmatter table, rendered body, backlinks). An extension may
   replace the main region for a kind it owns.
 - **Assets.** An extension serves its own JS and CSS under
-  `/x/<extension>/assets/…`.
+  `/x/<extension>/…`, at the paths its manifest declares.
 
 ## Transports
 
@@ -365,6 +373,9 @@ each one's schema and the protocol version, is
   the plumbing, not the policy.
 
 ## UI composition
+
+This section is the proposal for slots. What is built is whole pages: see
+[UI contributions](#ui-contributions).
 
 The server keeps askama for first-party pages. A slot is a string the handler
 fills before rendering:
@@ -1038,6 +1049,13 @@ independently revertible. The operator has committed to the whole sequence
    `host.unknown-operation`.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
+   *Done* (`split-server-and-ui` phases 1 and 2): the server's routes first
+   ran on host operations alone, then left it for `rdm-ext-web`, one
+   `web.*` operation each, through the route and asset contributions of host
+   API `0.1.8`, which executables have too. `rdm-server` serves `/ops`,
+   `/docs`, `/healthz` and what its host's extensions declare, and depends on
+   no extension crate, in its tests either. The check of what an HTTP client
+   may run moved into the host as a call guard, so it holds for nested calls.
 
 Steps 1 to 6 deliver the DAG extension. Steps 7 and 8 are the larger restructuring.
 Every step leaves a working system.
@@ -1119,6 +1137,13 @@ each is shared:
 - `test_fixture`: test-only (`#[cfg(test)]`).
 
 `rdm-core` re-exports no kernel module or item.
+
+`rdm-html` is the other library two sides share: `rdm-server`'s generic
+pages (`/ops`, `/docs`, the error page) and `rdm-ext-web`'s render markdown,
+resolve `rdm:` links, build HAL and extend a base page alike. It is not in
+`rdm-extkit`, or every extension would compile a template engine, nor in
+`rdm-host`, which names no transport's markup. It knows no kind, and takes
+the address of each document's page from the host (`rdm_host::http::Pages`).
 
 Each is shared because extension crates never depend on one another
 (outside dev-dependencies), so whatever two of them must agree on lives

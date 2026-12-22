@@ -116,7 +116,7 @@ RDM_SERVER_QUICK_FILTERS="Bugs:bug,UI work:ui" rdm serve
 rdm serve --quick-filter Bugs:bug --quick-filter "UI work:ui"
 ```
 
-Precedence: `--quick-filter` flags > `RDM_SERVER_QUICK_FILTERS` env var > `[server.quick_filters]` in `rdm.toml`. Each chip links to the same page with `?tag=<value>`; the active chip is visually highlighted, and an "All" link appears next to the chips when a filter is active so users can clear it in one click. Chips render right-aligned on the breadcrumb row as a horizontal group with vertical separators on desktop, and stack below the breadcrumb on narrow screens.
+Precedence: `--quick-filter` flags > `RDM_SERVER_QUICK_FILTERS` env var > `[server.quick_filters]` in `rdm.toml`. The flags and the variable are read once, when the server starts; `rdm.toml` is read for each request, so an edit shows without a restart. An empty `RDM_SERVER_QUICK_FILTERS` counts as unset. The chips are the built-in `web` extension's: a build without it accepts the flag and warns that no page shows it. Each chip links to the same page with `?tag=<value>`; the active chip is visually highlighted, and an "All" link appears next to the chips when a filter is active so users can clear it in one click. Chips render right-aligned on the breadcrumb row as a horizontal group with vertical separators on desktop, and stack below the breadcrumb on narrow screens.
 
 > **2026-09-12 — the MCP server was removed.** It previously exposed an
 > `rdm_*` tool per tag-carrying operation, updated in lockstep with the CLI and
@@ -138,7 +138,7 @@ The in-repo Claude Code skills (`.claude/skills/rdm-do`, `.claude/skills/rdm-roa
 - **Data model**: `Phase` and `Roadmap` in `rdm-core` gained a `tags: Option<Vec<String>>` field with the same `serde(skip_serializing_if = "Option::is_none")` pattern already used on `Task`. Frontmatter round-trips unchanged for items with no tags. Existing tag-less files still parse, so this is a backward-compatible addition.
 - **Promote**: `rdm promote <task>` carries the source task's tags onto the seed phase of the new roadmap, so context isn't lost on conversion.
 - **Search**: `SearchFilter.tags: Option<Vec<String>>` is a hard pre-filter applied before fuzzy scoring. AND semantics — every listed tag must be present. `Some(vec![])` and `None` both mean "no tag constraint".
-- **Server config**: a new `[server]` table in `rdm.toml` with a `quick_filters` list, settable via `rdm config set server.quick_filters`. Resolved per-request via the new `AppState.quick_filters` field. Full replacement (not merge) at every precedence level so you can override the project default for a one-off run.
+- **Server config**: a new `[server]` table in `rdm.toml` with a `quick_filters` list, settable via `rdm config set server.quick_filters`. Resolved for each request by the web extension (`rdm-ext-web/src/quick_filters.rs`), unless the server was started with an override. Full replacement (not merge) at every precedence level so you can override the project default for a one-off run.
 - **Clear semantics**: across all surfaces, the core ops treat `Some(empty Vec)` as "clear" and `None` as "preserve". The HTTP layer exposes this as a `clear_tags: true` boolean (because JSON omits-vs-empty is awkward), and the CLI exposes it as `--tags ""`.
 
 ## Limitations

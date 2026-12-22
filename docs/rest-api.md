@@ -20,9 +20,24 @@ refuses to start, naming what is unmet, on a plan repo whose `rdm.toml`
 requires an extension this machine does not provide, as every `rdm` command
 does.
 
+On stderr, at start, it names each extension the host refused. One reason
+only a server has is an extension whose routes collide with a path already
+taken: see [Extension routes](#extension-routes-xextension). A required
+extension refused for that stops the start.
+
 ## Endpoints
 
-Endpoints mirror the CLI commands. All endpoints accept and return JSON by default.
+The server itself answers `/healthz`, [`/ops`](#operations-ops) and
+[`/projects/:project/docs`](#documents-projectsprojectdocs). Every other
+route is an extension's. The project pages and resources below, `/`, the
+review forms, `/static/*` and `/favicon.ico` are the built-in `web`
+extension's (`rdm-ext-web`), mounted at `/`; a trusted extension's are under
+[`/x/<extension>/`](#extension-routes-xextension). All endpoints accept and
+return JSON by default.
+
+A build of `rdm` without the `ext-web` feature serves `/healthz`, `/ops`,
+`/docs` and `/x/…` only: `/`, `/projects` and the rest are `404`. There
+`--quick-filter` is accepted, with a warning that no page shows it.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -43,18 +58,46 @@ Endpoints mirror the CLI commands. All endpoints accept and return JSON by defau
 | `GET` | `/projects/:project/docs/:kind` | List a kind's documents |
 | `GET` | `/projects/:project/docs/:kind/:id` | Show one document; the id may hold slashes (a phase is `<roadmap>/<stem>`) |
 
+## Extension routes: `/x/<extension>`
+
+A trusted executable extension's HTTP routes and assets, declared in its
+manifest ([HTTP routes and assets](extension-host.md#http-routes-and-assets)),
+are served under `/x/<extension>/`. Each is subject to everything a
+first-party route is:
+
+- the [request-forgery check](#request-forgery-check), before the extension
+  is called, and no way to send a CORS header;
+- [content negotiation](#content-negotiation) over the media types the route
+  declares;
+- one top-level call, so one changeset, passing the `pre-write`, `validate`
+  and `post-write` subscribers; an answer of `400` or more writes nothing;
+- the [policy](#policy) on local operations and local source repositories,
+  for every call it makes.
+
+A path no route answers is `404`, and one that has routes for other methods
+only is `405` with `Allow`. `HEAD` is answered by the `GET` route. An
+extension with a route or an asset that could answer a path another one
+already does is refused whole, and `GET /ops` lists it under `refused`.
+
+**Assets** (the `web` extension's included) have an `ETag`, and answer
+`304` to a matching `If-None-Match`; their `Cache-Control` is `no-cache`, or
+`public, max-age=<n>` when they declare one.
+
 ## Routes run host operations
 
 Every route reads and writes plan data only through the operations of the
 host the server is given — the same operations `rdm` commands and
 [`/ops`](#operations-ops) run. The server itself depends on no extension.
+Each project route is answered by an operation of `web`
+(`GET …/tasks/:task` by `web.task`), which calls the extensions' own; a
+subscriber sees `web`'s as the event's `operation`.
 
 - **One session per request.** A request's host calls share one store, one
   call context and one workspace. A write is one top-level call, so it
   passes through the `pre-write`, `validate` and `post-write` subscribers
   like any other: a subscriber's refusal is `409` and writes nothing. A
   review form post refused that way answers `409` too — the HTML error
-  page, or `{"error": …}` for the enhanced client — where its other
+  page, or Problem Details for the enhanced client — where its other
   failures redirect back to the page with the message.
 - **Bodies are operation outputs.** A resource's data is its read
   operation's output (`task.show`, `phase.show`, `roadmap.show`,
@@ -152,6 +195,16 @@ In order:
    served.
 5. Every other operation runs.
 
+Rules 3 and 4 hold at every depth, not only for the operation named in the
+request: an operation run through `/ops` or a route that calls
+`project.update` or a `local` operation itself, built in or executable, is
+refused the same way, `403`, and nothing is written
+([Guarding calls](extension-host.md#guarding-calls)). Rule 2 needs no such
+check, since the host runs its plan-repo operations only as a top-level
+call. The policy covers operations, not what a trusted executable does with
+its own process or writes through the store port: trusting one gives it the
+server user's authority.
+
 **`/ops` clients can read the configured source repository.** A call on a
 project whose `source.repo` the operator set to a local directory is given
 that repository, and operations answer with content from it: a
@@ -194,19 +247,28 @@ Each answers in three representations:
   `{kind, id, path, tags, entries: [{key, text, value}], body}`, for a list an
   array of those.
 - **`application/hal+json`**: that, with `_links`: `self`, `project` (the kind
-  index), `collection` (the kind's list), `rdm:link` (one per link the
-  document holds: a document's generic page, or a code location's or commit's
-  annotations page) and `rdm:backlink` (one per document linking it). A list
+  index), `collection` (the kind's list), `canonical` (the page an extension
+  contributes for this document, if one does), `rdm:link` (one per link the
+  document holds: a document's canonical page, or a code location's or
+  commit's annotations page) and `rdm:backlink` (one per document linking
+  it, at its canonical page). A list
   embeds each document under `_embedded.docs`, each with its `self` link.
 - **`text/html`**: a generic page — the title (the kind's title field's
   `value`, else the id), a frontmatter table (each entry's `value`, else its
-  source text), the rendered body and a "Referenced by" list.
-  Every `rdm:` document link in the body links its target's generic page.
+  source text), the rendered body, a "Referenced by" list and, when an
+  extension contributes a page for the document, a link to it.
+  Every `rdm:` document link in the body links its target's canonical page.
+
+A document's **canonical page** is the one an extension contributes for its
+kind, else its page here. `web` contributes those of a roadmap, a phase and
+a task, and of a source location; another extension may contribute those of
+other kinds, and every page then links to them. With no page contributed for
+source locations, a link to one is shown without a link to its annotations.
 
 An unregistered kind, or a document that does not exist (now, or at the
 revision asked for), is `404` Problem Details.
 
-The server's other pages link a document with no page of its own — a plan, a
+So the project pages link a document no extension has a page for — a plan, a
 review or a run record — to its generic page.
 
 ## Request-forgery check
@@ -379,7 +441,7 @@ from no warning at all:
 | Header | Set on | Meaning |
 |--------|--------|---------|
 | `x-rdm-changeset` | every response, when the server resolved a changeset id | The changeset this server's mutations belong to. Pass it to `rdm commit --changeset <id>` to land them. |
-| `x-rdm-staged` | mutating responses only — a resource route's answer to anything other than `GET`/`HEAD`/`OPTIONS`, or a mutating operation's answer at `/ops/:name` — and only under the staging-only default | The plain-ASCII warning text: `WARN: mutation staged, NOT committed. Changeset '<id>'. Reconcile with: rdm commit --changeset <id>` |
+| `x-rdm-staged` | mutating responses only — a route's answer when the request wrote something, or a mutating operation's answer at `/ops/:name` — and only under the staging-only default | The plain-ASCII warning text: `WARN: mutation staged, NOT committed. Changeset '<id>'. Reconcile with: rdm commit --changeset <id>` |
 
 Under `--autocommit` the write did reach a commit, so `x-rdm-staged` is absent —
 its presence is exactly the signal that something is pending.
@@ -423,7 +485,11 @@ The server uses the `Accept` header to determine the response format:
 - **`text/html`** — HTML rendered from Askama templates. Browsers get a human-readable view automatically.
 - **`application/json`** — Plain JSON without HAL links. The generic routes
   (`/ops`, `/projects/:project/docs…`) answer it with the operation's output
-  as it is.
+  as it is, and the project resources with the HAL resource without its
+  `_links`.
+
+An extension's route is negotiated over the media types it declares, the
+first of them when the client names none it knows.
 
 ## Error Responses
 
@@ -444,7 +510,9 @@ An operation's error carries a class, and the status follows from it:
 and `refused` (a rule's or a subscriber's refusal) `409`, and `internal`
 `500`, whose detail is withheld. The `detail` is the operation's message,
 which names input properties (`` `near_line` ``), not CLI flags. A request
-the server cannot parse at all — a malformed JSON body — is still `422`.
+a route cannot read at all — a malformed JSON body — is `422`, and a form
+post of another content type `415`; both are Problem Details, as every error
+is.
 The few store errors a route maps itself follow an exhaustive mapping over
 `rdm-core`'s error enum.
 

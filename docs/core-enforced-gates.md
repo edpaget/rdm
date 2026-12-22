@@ -649,7 +649,7 @@ actually fail rather than only where its call site can be grepped:
 | `phase.update` / `task.update` | `rdm-ext-roadmaps/tests/gate_check.rs`, `rdm-ext-tasks/tests/gate_check.rs` — the update hands a stand-in `gate.check` its item and stamps its override, a refusal stages nothing, and without a `gates` extension an enabled gate refuses while a disabled one writes; the `op_parity` rows for both commands |
 | the implied requirement | `rdm-core` `config::tests::implied_requirements_*` and `root::tests::required_extensions_merges_the_implied_gates_requirement`; `rdm-cli` `extensions::tests::a_gates_enabled_repo_is_refused_without_the_gates_extension` (and the injected-env case); `rdm-cli/tests/cli_ext.rs::a_gates_enabled_repo_requires_the_gates_extension` |
 | `rdm-cli` | `rdm-cli/tests/cli_gate.rs` — the full ladder end to end through the real binary, against a temp plan repo and a real `rdm worktree add` worktree; the follow-up chain accepted and refused for a phase and a task, the three-link chain, and the stale refusal naming the follow-up. `rdm-cli/tests/cli_review_change.rs` — `review start --follows` and each of its refusals |
-| `rdm-server` | `rdm-server/tests/reviewed_gate.rs` — `PATCH` to `status: reviewed` refused **409** per precondition (the gates extension's errors, mapped by class: `problem::tests::from_extension_error_maps_each_class`) and allowed once the records exist, for phases and tasks; plus the opt-in and other-transitions-unaffected cases, and a follow-up over a `request-changes` full review refused **409** naming the link |
+| the web UI | `rdm-cli/tests/web/reviewed_gate.rs` — `PATCH` to `status: reviewed` refused **409** per precondition (the gates extension's errors, mapped by class: `problem::tests::from_extension_error_maps_each_class`) and allowed once the records exist, for phases and tasks; plus the opt-in and other-transitions-unaffected cases, and a follow-up over a `request-changes` full review refused **409** naming the link |
 | the worktree probe (`rdm_ext_worktrees::probe::RepoWorktreeProbe` over `rdm-git`'s `GitWorktreeRepo`) | `rdm-ext-worktrees/tests/git_probe.rs`, against real git — the roadmap-over-stale-phase resolution (`probe_prefers_shared_roadmap_over_stale_phase`, `probe_falls_back_to_the_roadmap_worktree_for_a_phase`), the task branch (`probe_resolves_a_task_worktree`), dirty-path reporting (`probe_reports_a_dirty_worktree_with_its_paths`), benign misses (`probe_reports_no_worktree_rather_than_failing_on_a_miss`); `rdm-ext-worktrees/tests/host_probe.rs` over the host's workspace ports; `status_porcelain_at` erroring outside a repo stays in `rdm-git`'s tests |
 
 The threading (the ungated allowlist and the gated-entry boundary) was
@@ -664,7 +664,7 @@ grep (§ D) — CI's feature-matrix step (`.github/workflows/ci.yml`'s
 fails the build if an update arm calls a feature-only crate without the
 feature guard.
 
-The `rdm-server` row exists because a static call-site grep cannot see a gate
+The web UI row exists because a static call-site grep cannot see a gate
 that is wired but not enforcing: a wrong config key, a wrong file, or an error
 variant falling through to the wrong HTTP status would all leave the grep
 green. It asserts the refusal an HTTP caller actually receives.

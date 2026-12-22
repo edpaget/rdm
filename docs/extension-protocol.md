@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.7`.** It is the host API version,
+**Protocol version: `0.1.8`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -84,6 +84,14 @@ for an operation that sets `view`, so an older child is never sent one. A
 view's `hint` block may carry a `label` (absent, `Next`), and a view may
 hold a `quote` block and a `tree` block. An extension that relies on
 any of these should require `"^0.1.7"`.
+
+`0.1.8` adds HTTP contributions: the manifest's optional `routes` and
+`assets` (see [HTTP routes and assets](extension-host.md#http-routes-and-assets)),
+each absent from the encoding when empty. A route is answered by an ordinary
+`op/call`, so there is no new method. It also adds the host error
+`call-not-served`, which a `host/call` may now answer. It is additive: an
+older child declares neither, and an older host ignores both — so an
+extension whose routes must be served should require `"^0.1.8"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -214,7 +222,11 @@ An `error` object is `{code, message, data?}`:
 - **A host error** is `-32000` with a **WireError** as `data`: every
   `rdm_host::Error` variant as data, so the child rebuilds the same error. An
   extension that passes a host error on (with `?`, in Rust) therefore fails
-  with the same `ExtensionError` code on both transports.
+  with the same `ExtensionError` code on both transports. A `host/call` the
+  adapter does not serve ([Guarding calls](extension-host.md#guarding-calls))
+  is `{"code":"call-not-served","op":…,"reason":…}`; passed on, it is the
+  `ExtensionError` `host.call-not-served` of class `refused`, which
+  `rdm serve` answers as `403`.
 - A `-32601` or `-32602` the child answers `op/call`, `event`, `op/render`
   or `op/view` with fails that request with `host.extension-protocol-error`; it does not
   stop the child.
@@ -247,8 +259,9 @@ the calls that need it fail.
 
 ## Reserved names
 
-`ui/render` and `ui/asset` (host to extension) are reserved for UI
-contributions, which this version does not have. Every other `ui/*` name and
+`ui/render` and `ui/asset` (host to extension) are reserved for fragments of
+other extensions' pages, which this version does not have; an extension's own
+pages and assets are its manifest's `routes` and `assets`. Every other `ui/*` name and
 every other `host/*` name is reserved too.
 
 ## Schemas
@@ -356,7 +369,119 @@ describes it:
           "detail": { "enum": ["refs", "full"] }
         }
       }
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["method", "path", "op"],
+        "properties": {
+          "method": { "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+          "path": { "type": "string" },
+          "op": { "type": "string" },
+          "produces": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "cookies": { "type": "array", "items": { "type": "string" } },
+          "context": { "type": "object", "additionalProperties": { "type": "string" } },
+          "page": {
+            "type": ["string", "object"],
+            "$comment": "\"source\", or {\"document\": \"<kind>\"}"
+          }
+        }
+      }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "media_type"],
+        "$comment": "with exactly one of text and base64",
+        "properties": {
+          "path": { "type": "string" },
+          "media_type": { "type": "string" },
+          "text": { "type": "string" },
+          "base64": { "type": "string" },
+          "max_age": { "type": "integer", "minimum": 0 }
+        }
+      }
     }
+  }
+}
+```
+
+**RouteRequest** — the `input` of the `op/call` that answers a route
+(protocol `0.1.8`):
+
+```json
+{
+  "type": "object",
+  "required": ["method", "path", "mount", "params", "query", "media_type", "pages"],
+  "properties": {
+    "method": { "type": "string" },
+    "path": { "type": "string" },
+    "mount": { "type": "string" },
+    "params": { "type": "object", "additionalProperties": { "type": "string" } },
+    "query": {
+      "type": "array",
+      "items": { "type": "array", "items": { "type": "string" }, "minItems": 2 }
+    },
+    "media_type": { "type": "string" },
+    "cookies": { "type": "object", "additionalProperties": { "type": "string" } },
+    "body": { "$comment": "HttpBody" },
+    "pages": {
+      "type": "object",
+      "required": ["fallback"],
+      "properties": {
+        "documents": { "type": "object", "additionalProperties": { "type": "string" } },
+        "source": { "type": "string" },
+        "fallback": { "type": "string" }
+      }
+    }
+  }
+}
+```
+
+`pages` gives the page of each kind of document as a path pattern, whose
+`{project}`, `{kind}` and `{id}`, or parameters in the order of the ID's
+segments, the extension fills to link a document. A kind that is not in
+`documents` has the `fallback` page.
+
+**RouteResponse** — its `result`:
+
+```json
+{
+  "type": "object",
+  "required": ["status"],
+  "additionalProperties": false,
+  "properties": {
+    "status": { "type": "integer" },
+    "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+    "cookies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "value"],
+        "properties": {
+          "name": { "type": "string" },
+          "value": { "type": "string" },
+          "max_age": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "body": { "$comment": "HttpBody" }
+  }
+}
+```
+
+**HttpBody** — a request's or a response's body: `text`, or `base64` for
+content that is not UTF-8, never both:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "media_type": { "type": "string" },
+    "text": { "type": "string" },
+    "base64": { "type": "string" }
   }
 }
 ```
@@ -1217,7 +1342,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.7"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.8"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}
@@ -1232,6 +1357,15 @@ been registered, with
 
 ```text
 → {"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"`nope/fix-it` names no document: …","data":{"code":"invalid-doc-ref","doc":"nope/fix-it"}}}
+```
+
+An extension mounted by `rdm serve` answers its routes the same way. This
+one declares `{"method":"GET","path":"/greet/{name}","op":"acme.greet"}`,
+and a browser asks for `/x/acme/greet/ed`:
+
+```text
+→ {"jsonrpc":"2.0","id":3,"method":"op/call","params":{"op":"acme.greet","input":{"method":"GET","path":"/x/acme/greet/ed","mount":"/x/acme","params":{"name":"ed"},"query":[],"media_type":"text/html","cookies":{},"pages":{"documents":{"task":"/projects/{project}/tasks/{task}"},"fallback":"/projects/{project}/docs/{kind}/{id}"}},"context":{},"deadline_ms":60000}}
+← {"jsonrpc":"2.0","id":3,"result":{"status":200,"body":{"media_type":"text/html; charset=utf-8","text":"<h1>Hello, ed</h1>"}}}
 ```
 
 When the command ends, the host closes the child's stdin; the child exits.

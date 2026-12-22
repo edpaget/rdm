@@ -24,6 +24,12 @@ An extension describes itself with a `Manifest`, read once, at registration:
   "operations": [ … ],
   "subscriptions": [
     { "event": "validate", "kinds": ["task"], "detail": "refs" }
+  ],
+  "routes": [
+    { "method": "GET", "path": "/projects/{project}/tasks", "op": "tasks.page" }
+  ],
+  "assets": [
+    { "path": "/app.js", "media_type": "text/javascript", "text": "…" }
   ]
 }
 ```
@@ -34,7 +40,7 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.7` (`0.1.1` added an operation's
+  `rdm_host::API_VERSION`, `0.1.8` (`0.1.1` added an operation's
   `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
   carry, `0.1.3` the link declarations of each wire kind — a part's
   `name`, the `ref_keys` and `commit` roles, a reference field's
@@ -45,7 +51,8 @@ An extension describes itself with a `Manifest`, read once, at registration:
   declared status values and their lifecycle stages, `0.1.7` the adapter
   hints that state a whole command interface — `body_input`, `project`,
   `flags` (a flag's `short` among them), `conflicts`, `requires`, `required_unless`, `adapter_flags` and
-  `command` — and a view hint's `label`; `^0.1` still
+  `command` — and a view hint's `label`, `0.1.8` a manifest's `routes` and
+  `assets`; `^0.1` still
   matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, and one that decodes edges against the
   `0.1.4` schema on a `part` target; see
@@ -53,6 +60,9 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`requires`** names other extensions and the version range of each.
 - **`subscriptions`** names the write-path events the extension handles,
   each for the documents of some kinds; see [Events](#events).
+- **`routes`** and **`assets`** name the HTTP routes the extension's
+  operations answer and the static files it serves; see
+  [HTTP routes and assets](#http-routes-and-assets).
 
 ## Registration
 
@@ -73,11 +83,12 @@ operations is callable (calling one is an unknown operation):
 | `Cycle` | its requirements form a cycle; every member is refused |
 | `DuplicateExtension` | an extension of the same name was given first, whether or not that one registered |
 | `OperationConflict` | one of its operation names is declared by an extension given before it, whether or not that one registered — an operation name belongs to the first extension given that declares it, decided before requirements are resolved |
-| `InvalidManifest` | a bad extension or operation name, a repeated operation, a hint naming no input property, a subscription naming no kind (`EmptySubscription`), or two subscriptions to one event (`DuplicateSubscription`) |
+| `InvalidManifest` | a bad extension or operation name, a repeated operation, a hint naming no input property, a subscription naming no kind (`EmptySubscription`), two subscriptions to one event (`DuplicateSubscription`), or a route or an asset that cannot be declared (`InvalidRoute`, `InvalidAsset`; see [HTTP routes and assets](#http-routes-and-assets)) |
 | `InvalidSchema` | an input or output schema outside the supported subset |
 | `ManifestFailed` | the extension failed to produce a manifest |
 | `NameMismatch` | it was given a name (`named_extension`) and its manifest gives another |
 | `InvalidKind` | a kind it declares cannot be registered: its declaration is malformed, its name is reserved (`src`, or a name the host's base kinds reserve), or the kind is already registered or declared by an extension given before it. The reason names the kind, and none of the extension's kinds is registered |
+| `RouteConflict` | the host is built for an HTTP server, and one of the extension's routes or assets could answer a path the server keeps for itself, or one an extension given before it answers; see [Mounting](#mounting) |
 | `UnknownKind` | a subscription names a kind the host does not register: neither one of its base kinds nor one a registered extension declares |
 
 A refusal names the extension by its manifest's name, or by its position
@@ -623,7 +634,9 @@ the extension at registration.
 ### The payload
 
 Each subscriber is sent an `Event`: `event`; `operation`, the top-level
-operation (absent for `post-commit`); `context`; `changes`, only those of
+operation (absent for `post-commit`), which for a write made through an
+HTTP route is the route's (`web.task-update`), not the one it calls
+(`task.update`); `context`; `changes`, only those of
 the kinds it subscribed to, in path order; and `commit`, the commit's ID,
 for `post-commit` only. A subscriber with no matching change is not woken.
 
@@ -759,6 +772,133 @@ refused with `Reentrant { op, extension, stack }` before anything runs.
 Calling another extension, or the same one again after it returned, is
 allowed.
 
+## HTTP routes and assets
+
+An extension contributes HTTP routes and static files to `rdm serve` by
+declaring them in its manifest (host API `0.1.8`; one that does should
+require `^0.1.8`). Nothing about them is particular to a transport: a
+built-in and a trusted executable declare and answer them alike. Rust
+types: `rdm_host::http`.
+
+### Routes
+
+A route names the operation that answers it:
+
+```json
+{
+  "method": "GET",
+  "path": "/projects/{project}/graphs/{graph}",
+  "op": "acme.graph-page",
+  "produces": ["text/html", "application/json"],
+  "cookies": ["acme_zoom"],
+  "context": { "gate.override": "override_gate" },
+  "page": { "document": "graph" }
+}
+```
+
+- **`method`** is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. A `GET` route's
+  operation must be `mutates: false`; a server answers `HEAD` with it.
+- **`path`** starts with `/`; each segment is a literal, a `{param}` or, last
+  only, a catch-all `{*rest}`. Segments are matched percent-decoded. A
+  literal wins over a parameter, and a parameter over a catch-all.
+- **`op`** is one of the manifest's own operations, and not a `local` one.
+- **`produces`** lists the media types it answers in, best first; the server
+  negotiates over them and gives the operation the winner. The default is
+  `text/html`.
+- **`cookies`** names the cookies the operation reads and may set. No other
+  cookie reaches it.
+- **`context`** maps a call-context entry to the property of a JSON body it
+  is taken from, when that property is a string: the `web` extension's
+  `PATCH` of a task takes `gate.override` from `override_gate` so. The
+  `repo.` and `adapter.` namespaces are refused.
+- **`page`** says the route is the canonical page of a kind of document
+  (`{"document": "<kind>"}`) or of a source location (`"source"`); see
+  [Canonical pages](#canonical-pages).
+
+The operation's input is a **`RouteRequest`** — `method`, `path`, `mount`
+(where the extension's paths start), `params`, `query` (ordered pairs),
+`media_type`, the declared `cookies`, the `body` (`text`, or `base64` when it
+is not UTF-8, with its `media_type`) and `pages` — and its output a
+**`RouteResponse`**: `status`, `headers`, `cookies` and `body`.
+`rdm_host::http::{request_schema, response_schema}` are their schemas, for
+the operation's spec. The host checks the response whatever the operation's
+output schema says, and one that fails is invalid output, which writes
+nothing:
+
+- the status is `200`-`299`, `400`-`599`, or a `301`, `302`, `303`, `307` or
+  `308` with a `location`;
+- the headers are among `cache-control`, `content-disposition`,
+  `content-language`, `content-security-policy`, `etag`, `last-modified`,
+  `location`, `referrer-policy` and `vary` — so no route can send a CORS
+  header, or one of the server's own; the content type is the body's
+  `media_type`;
+- a cookie set is a declared one. The server adds `Path=/`, `SameSite=Lax`
+  and `HttpOnly`.
+
+**Serving one is one top-level call.** `ExtensionHost::serve_route` runs the
+operation as [`call`](#one-top-level-operation-is-one-changeset) does, with
+the same events and one changeset, and one more rule: a response whose
+status is `400` or more discards what the call staged, as a failure does. A
+`3xx` keeps it, so a form that redirects back with an error must not have
+written. The `RouteOutcome` says whether anything was written. A route
+cannot reach the [host operations](#host-operations) (`repo.*`, `session.*`,
+`remote.*`), which run only as a top-level call.
+
+### Assets
+
+An asset is a file whose content is in the manifest: a literal `path`, a
+`media_type`, exactly one of `text` and `base64`, and optionally `max_age`
+in seconds. The server answers it without calling the extension, with a
+strong `ETag`, `Cache-Control: public, max-age=<n>` (`no-cache` without
+`max_age`), and `304` to a matching `If-None-Match`.
+
+### Mounting
+
+A server gives its host builder an `HttpMounts`: the patterns it keeps for
+itself, and where each extension is mounted, `/x/<extension>` unless it says
+otherwise. `rdm serve` mounts the `web` built-in at `/`, and everything else
+under `/x/`. No configuration mounts an executable elsewhere.
+
+Paths belong to whoever claims them first: the server's own, then each
+extension's in the order the extensions are given. An extension with a route
+or an asset that could answer a path already claimed, whatever the method, is
+refused whole as `RouteConflict`, naming the path and its owner. A host built
+without `HttpMounts` — the CLI's — serves nothing and refuses nobody for a
+path.
+
+`ExtensionHost::resolve(method, path)` finds what answers a request: a route
+with its parameters, an asset, the methods the path does have, or nothing.
+
+### Canonical pages
+
+`ExtensionHost::pages()` is the table of where documents are linked, built
+from every route that declares a `page`, and every `RouteRequest` carries it.
+`Pages::document(project, doc)` is the contributed page of the document's
+kind — the route's parameters after `{project}` filled in order from the
+segments of the document's ID — or, without one, the server's generic page.
+`Pages::source(project, target)` is the page of a code location, if an
+extension contributes one. So the pages of `/docs`, of the `web` extension
+and of any other link a document at the same place, and an extension that
+contributes the page of a kind is linked from all of them.
+
+## Guarding calls
+
+`ExtensionHostBuilder::call_guard` gives the host a check it makes before
+every extension operation it runs, at every depth: a top-level call, a
+route's operation, and each `host.call` under either, by a built-in or an
+executable. The check sees the operation's spec and its validated input, and
+returns why the call is not served, or nothing. A refusal is
+`Error::CallNotServed { op, reason }`, code `host.call-not-served`, class
+`refused`: the operation does not run and nothing is poisoned, so a caller
+may handle it. The CLI installs none.
+
+`rdm serve` always installs one. It refuses `local` operations, which act on
+the server's machine, and a `project.update` whose `source_repo` is not
+plainly a remote URL; see [the server's policy](rest-api.md#policy). The
+guard covers operations, not what an extension does itself: a trusted
+executable that writes `project.md` through the store port, or opens a file
+an HTTP client named, acts with the authority the user gave it.
+
 ## The kernel's operations
 
 The built-in `kernel` extension offers the kernel's own queries, all
@@ -829,6 +969,7 @@ operations read git only through the host's workspace ports:
 | `rdm-ext-reviews` | `ext-reviews` | `review.*` (including `review.annotations`) |
 | `rdm-ext-agent-config` | `ext-agent-config` | local: `agent-config.emit` |
 | `rdm-ext-gates` | `ext-gates` | `gate.check` (`validate` on `phase`, `task`) |
+| `rdm-ext-web` | `ext-web` | `web.*`, one for each HTTP route of the project pages; no command (see below) |
 | `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `verify.run` |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
@@ -864,12 +1005,12 @@ read-only `gate.check` operation rather than by linking it, and its
 `validate` subscriber on `phase` and `task` checks any host-run changeset
 that moves an item into `reviewed`. `rdm phase update`/`rdm task update` run
 `phase.update`/`task.update` on the built-in host, so they reach the gate the
-same way, as do rdm-server's phase and task routes. See
+same way, as do the web extension's phase and task routes. See
 [`docs/core-enforced-gates.md`](core-enforced-gates.md).
 
 Reviews followed (`extract-review-workflow` phase 2): `rdm review` is
 generated from the reviews extension's operations and, but for `rdm review
-source`, exists only with the `ext-reviews` feature, and rdm-server's review
+source`, exists only with the `ext-reviews` feature, and the web extension's review
 routes call its operations. `link.backlinks` reaches the review
 comments anchored on a code location through the read-only
 `review.annotations` operation rather than by linking the crate; with no
@@ -898,7 +1039,7 @@ needs `git`); `rdm verify resolve`, the projects extension's
 Tasks followed (`extract-roadmaps-and-tasks` phase 1): `rdm task` is
 generated from `rdm_ext_tasks`' operations and exists only with the
 `ext-tasks` feature (`rdm promote` moved to the roadmaps extension,
-below), and rdm-server's task handlers call its operations. Every other extension reads tasks only through the host, by
+below), and the web extension's task pages call its operations. Every other extension reads tasks only through the host, by
 the helper the worktrees extension introduced, now
 `rdm_extkit::items::PlanItems`: `task.get` for one task (review targets,
 a plan's `implements`, a run's target), `task.records` for every task
@@ -914,8 +1055,8 @@ report and the tree list no tasks, and every other task read fails with
 Roadmaps and phases followed (`extract-roadmaps-and-tasks` phase 2): `rdm
 roadmap`, `rdm phase`, `rdm list`, `rdm next`, `rdm tree` and `rdm
 promote` are generated from `rdm_ext_roadmaps`' operations and exist only
-with the `ext-roadmaps` feature, and rdm-server's roadmap and phase
-handlers call its operations. `rdm promote` is the roadmaps
+with the `ext-roadmaps` feature, and the web extension's roadmap and phase
+pages call its operations. `rdm promote` is the roadmaps
 extension's `roadmap.promote`, which reads the task through `task.get` and
 writes it through `task.fold-into`. `rdm describe` is the projects
 extension's `describe.show`, and exists only with the `ext-projects`
@@ -928,6 +1069,19 @@ needs-review and blocked queues, search, the backlog report), and
 offering the roadmap operations, search and the backlog report list no
 roadmaps or phases, and every other roadmap or phase read fails with
 `host.unknown-operation`.
+
+The project pages followed (`split-server-and-ui` phase 2). `rdm-ext-web`
+holds every page and resource `rdm serve` answers under `/` and
+`/projects`, its forms, templates, scripts and stylesheet: 34 routes, each
+answered by an operation of its own (`web.tasks`, `web.task-update`), and
+five assets. It reads and writes plan data through the other extensions'
+operations only. A part of a page whose extension is missing — the reviews on
+a task's page — is left out, and a page whose own extension is missing is
+`404`. It is written to be mounted at `/`, where `rdm serve` mounts it, and
+renders with `rdm-html`, the library it shares with the server's own pages.
+Its operations have no command; `rdm op call` can run one with a
+`RouteRequest` as input. `[server] quick_filters` is its configuration, read
+from `rdm.toml` for each request unless `rdm serve` was given others.
 
 ## First-party operations
 
