@@ -23,8 +23,9 @@
 //!   project `p`;
 //! - `<n>.store-write {id}` writes widget `id`'s path and the non-document
 //!   path `notes/<id>.txt` through the store port;
-//! - `<n>.nested {op, input, strict?}` calls `op` through the host and
-//!   returns `{ok}` or `{err}` — or, when `strict`, fails as `op` failed;
+//! - `<n>.nested {op, input, strict?, then_ms?}` calls `op` through the host,
+//!   then sleeps for `then_ms`, and returns `{ok}` or `{err}` — or, when
+//!   `strict`, fails as `op` failed;
 //! - `<n>.sleep {ms, write?}` writes widget `write` when given, then
 //!   sleeps; `<n>.wait {ms}` appends `call wait` to the scenario's start
 //!   log, then sleeps, and is read-only, so an event handler may call it; `<n>.fail` fails with `<n>.failed`, and
@@ -1222,8 +1223,11 @@ impl Extension for ScenarioExtension {
             }
             "nested" => {
                 let strict = input["strict"] == Value::Bool(true);
+                let then = Duration::from_millis(input["then_ms"].as_u64().unwrap_or(0));
                 let NestedCall { op, input } = decode(input)?;
-                Ok(match host.call(&op, input) {
+                let called = host.call(&op, input);
+                std::thread::sleep(then);
+                Ok(match called {
                     Ok(output) => json!({ "ok": output }),
                     Err(err) if strict => return Err(err.into()),
                     Err(err) => json!({ "err": ExtensionError::from(&err) }),

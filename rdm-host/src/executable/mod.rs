@@ -21,7 +21,8 @@
 //!   or event fails with [`Fault::DeadlineExceeded`]. The child is judged
 //!   on its own time: its deadline moves back by the time the host spends
 //!   answering each of its `host/*` requests, a nested call included,
-//!   which runs on a deadline of its own. A child that exits,
+//!   which runs on a deadline of its own, and by the time the request
+//!   waited for its turn with a [`SharedExecutable`]'s child. A child that exits,
 //!   closes its output or breaks the protocol is [`Fault::Crashed`]. Either
 //!   way the host keeps it unavailable for the rest of its life.
 //! - **Shutdown.** Dropping the extension closes the child's stdin — the
@@ -47,6 +48,7 @@ use crate::view::View;
 mod cache;
 mod connection;
 mod shared;
+mod turn;
 
 pub use cache::{ManifestCache, Mtime, Stamp};
 use connection::{Answer, Connection, round_millis};
@@ -92,6 +94,9 @@ pub struct ExecutableExtension {
     child: Option<Connection>,
     /// The fault the last call or event ended in, until taken.
     fault: Option<Fault>,
+    /// How long the next request waited for its turn with the child, which
+    /// is not the child's time.
+    waited: Duration,
 }
 
 impl ExecutableExtension {
@@ -105,6 +110,7 @@ impl ExecutableExtension {
             registered: None,
             child: None,
             fault: None,
+            waited: Duration::ZERO,
         }
     }
 
@@ -215,7 +221,8 @@ impl ExecutableExtension {
     /// it first if need be, answering its `host/*` requests through `host`.
     /// The deadline is `host`'s, else `default_deadline` from now; with no
     /// `host`, the request takes no `host/*` request — one is a protocol
-    /// violation — and its deadline is `given`.
+    /// violation — and its deadline is `given`. A deadline set before the
+    /// request had its turn with the child moves back by the wait.
     fn request(
         &mut self,
         method_name: &str,
@@ -225,11 +232,12 @@ impl ExecutableExtension {
         given: Option<Instant>,
     ) -> Result<Answer, ExtensionError> {
         let started = Instant::now();
+        let waited = std::mem::take(&mut self.waited);
         let deadline = host
             .as_deref()
             .and_then(Host::deadline)
             .or(given)
-            .unwrap_or_else(|| started + default_deadline);
+            .map_or_else(|| started + default_deadline, |at| at + waited);
         let outcome = self.running(started, deadline).and_then(|child| {
             let remaining = deadline.saturating_duration_since(Instant::now());
             child.exchange(

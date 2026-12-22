@@ -5,13 +5,16 @@
 //! registers a fresh [`handle`](SharedExecutable::handle) on every host it
 //! builds. Every handle speaks to the one child.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use super::ExecutableExtension;
-use crate::event::{Event, Verdict};
-use crate::extension::{Extension, ExtensionError, Fault, RenderRequest, ViewRequest};
+use super::turn::{Refused, Turn, Turns};
+use crate::event::{DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, Event, Verdict};
+use crate::extension::{ErrorClass, Extension, ExtensionError, Fault, RenderRequest, ViewRequest};
 use crate::host_api::Host;
 use crate::manifest::Manifest;
 use crate::view::View;
@@ -28,11 +31,23 @@ use crate::view::View;
 ///   manifest differs from the kept one — the executable was replaced —
 ///   fails that call and drops the kept manifest, so the next host reads
 ///   the new one.
-/// - **One call at a time.** A lock per process serialises the calls,
-///   events, renders and views sent to it. A request that involves no
-///   handle never takes the lock. Two requests that call two shared
-///   executables, each through the other, can deadlock: a wait has no
-///   deadline yet.
+/// - **One call at a time.** The calls, events, renders and views sent to
+///   the child take turns, first come first served. A request that involves
+///   no handle never waits for one.
+/// - **A wait ends.** It is refused at the deadline of the call that waits —
+///   the call's own, an event's, a render's or a view's, and at a manifest
+///   read the startup deadline — and at once when the request whose turn it
+///   is waits, itself or through others, for one this request has: of the
+///   requests that wait for each other in a ring, one is refused and the
+///   others go on. The refusal is an [`ExtensionError`] of code
+///   `host.extension-busy` and class [`Refused`](ErrorClass::Refused), and
+///   no [`Fault`]: nothing was sent to the child, which goes on with what it
+///   does, and the handle stays usable. A handle's calls must be made on one
+///   thread per request, as an [`ExtensionHost`](crate::ExtensionHost)'s
+///   are: the thread is what tells one request from another.
+/// - **Waiting is not the child's time.** Its deadline starts with its turn,
+///   and [`Extension::take_wait`] tells the host what to leave out of the
+///   extension's own.
 /// - **Restart after a fault.** A child that crashed, or was killed at its
 ///   deadline, is dropped, and the host that saw the fault marks the
 ///   extension unavailable for its own life only; the next host's call
@@ -70,7 +85,10 @@ struct Inner {
     /// both are taken, `process` is taken first.
     manifest: Mutex<Option<Manifest>>,
     /// The extension, and with it the child process.
-    process: Mutex<ExecutableExtension>,
+    process: Turns<ExecutableExtension>,
+    /// The extension's path and startup deadline, readable without a turn.
+    path: PathBuf,
+    startup_deadline: Duration,
 }
 
 impl SharedExecutable {
@@ -80,7 +98,9 @@ impl SharedExecutable {
         SharedExecutable {
             inner: Arc::new(Inner {
                 manifest: Mutex::new(None),
-                process: Mutex::new(extension),
+                path: extension.path.clone(),
+                startup_deadline: extension.startup_deadline,
+                process: Turns::new(extension),
             }),
         }
     }
@@ -92,27 +112,54 @@ impl SharedExecutable {
         Box::new(Handle {
             inner: Arc::clone(&self.inner),
             fault: None,
+            waited: Duration::ZERO,
         })
     }
 
     /// The running child's process ID, when it has been started and is
-    /// running. Waits for a call in progress.
+    /// running. Waits, without limit, for a call in progress.
     #[must_use]
     pub fn pid(&self) -> Option<u32> {
-        self.inner.lock().pid()
+        self.inner.process.take(None).ok()?.pid()
     }
 }
 
 impl Inner {
-    /// The extension, locked. A lock poisoned by a panicking holder is
-    /// taken anyway: the extension clears its child on any fault, so its
-    /// state is sound.
-    fn lock(&self) -> MutexGuard<'_, ExecutableExtension> {
-        self.process.lock().unwrap_or_else(PoisonError::into_inner)
+    /// A turn with the extension, waited for until `deadline`. One passed on
+    /// by a holder that panicked is taken like any other: the extension
+    /// clears its child on any fault, so its state is sound.
+    ///
+    /// # Errors
+    ///
+    /// `host.extension-busy`, when there is none to be had.
+    fn turn(&self, deadline: Instant) -> Result<Turn<'_, ExecutableExtension>, ExtensionError> {
+        let started = Instant::now();
+        self.process.take(Some(deadline)).map_err(|refused| {
+            let name = match &*self.manifest() {
+                Some(manifest) => format!("`{}`", manifest.name),
+                None => format!("at {}", self.path.display()),
+            };
+            let why = match refused {
+                Refused::Deadline => format!(
+                    "extension {name} was busy with other requests for the {} ms this call could \
+                     wait",
+                    super::round_millis(started.elapsed())
+                ),
+                Refused::Crossed => format!(
+                    "extension {name} is busy with a request that itself waits for an extension \
+                     this one is calling, so neither could go on"
+                ),
+            };
+            ExtensionError::new(
+                "host.extension-busy",
+                format!("{why}; nothing was sent to it — try again"),
+                ErrorClass::Refused,
+            )
+        })
     }
 
-    /// The kept manifest, locked; poisoning is ignored as for
-    /// [`lock`](Inner::lock).
+    /// The kept manifest, locked for no longer than it takes to read or
+    /// replace it; poisoning is ignored.
     fn manifest(&self) -> MutexGuard<'_, Option<Manifest>> {
         self.manifest.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -123,16 +170,27 @@ struct Handle {
     inner: Arc<Inner>,
     /// The fault this host's last request ended in, until taken.
     fault: Option<Fault>,
+    /// How long this host's last request waited for its turn, until taken.
+    waited: Duration,
 }
 
 impl Handle {
-    /// Runs `ask` on the locked extension, then keeps the fault it ended
-    /// in, taken under the same lock, so no other host's request can take
-    /// it. When the extension no longer holds a registered manifest — the
-    /// child it started describes itself differently — the kept manifest
-    /// is dropped too, so the next host reads it again.
-    fn with<T>(&mut self, ask: impl FnOnce(&mut ExecutableExtension) -> T) -> T {
-        let mut extension = self.inner.lock();
+    /// Waits for a turn with the extension until `deadline`, runs `ask` on
+    /// it, then keeps the fault it ended in, taken in the same turn, so no
+    /// other host's request can take it. When the extension no longer holds
+    /// a registered manifest — the child it started describes itself
+    /// differently — the kept manifest is dropped too, so the next host
+    /// reads it again.
+    fn with<T>(
+        &mut self,
+        deadline: Instant,
+        ask: impl FnOnce(&mut ExecutableExtension) -> Result<T, ExtensionError>,
+    ) -> Result<T, ExtensionError> {
+        let started = Instant::now();
+        let turn = self.inner.turn(deadline);
+        self.waited = started.elapsed();
+        let mut extension = turn?;
+        extension.waited = self.waited;
         let answer = ask(&mut extension);
         self.fault = extension.take_fault();
         if extension.registered.is_none() {
@@ -143,14 +201,15 @@ impl Handle {
 }
 
 impl Extension for Handle {
-    /// The kept manifest; else the extension's, read under the process
-    /// lock and kept when the read succeeds.
+    /// The kept manifest; else the extension's, read in a turn waited for
+    /// no longer than the startup deadline, and kept when the read succeeds.
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         if let Some(manifest) = self.inner.manifest().clone() {
             return Ok(manifest);
         }
-        let mut extension = self.inner.lock();
-        // Another host may have read it while this one waited for the lock.
+        let deadline = Instant::now() + self.inner.startup_deadline;
+        let mut extension = self.inner.turn(deadline)?;
+        // Another host may have read it while this one waited.
         if let Some(manifest) = self.inner.manifest().clone() {
             return Ok(manifest);
         }
@@ -165,22 +224,30 @@ impl Extension for Handle {
         input: Value,
         host: &mut dyn Host,
     ) -> Result<Value, ExtensionError> {
-        self.with(|extension| extension.call(op, input, host))
+        let deadline = host.deadline();
+        let deadline = deadline.unwrap_or_else(|| Instant::now() + DEFAULT_CALL_DEADLINE);
+        self.with(deadline, |extension| extension.call(op, input, host))
     }
 
     fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {
-        self.with(|extension| extension.event(event, host))
+        let deadline = host.deadline();
+        let deadline = deadline.unwrap_or_else(|| Instant::now() + DEFAULT_EVENT_DEADLINE);
+        self.with(deadline, |extension| extension.event(event, host))
     }
 
     fn render(&mut self, request: &RenderRequest<'_>) -> Result<String, ExtensionError> {
-        self.with(|extension| extension.render(request))
+        self.with(request.deadline, |extension| extension.render(request))
     }
 
     fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
-        self.with(|extension| extension.view(request))
+        self.with(request.deadline, |extension| extension.view(request))
     }
 
     fn take_fault(&mut self) -> Option<Fault> {
         self.fault.take()
+    }
+
+    fn take_wait(&mut self) -> Duration {
+        std::mem::take(&mut self.waited)
     }
 }

@@ -332,8 +332,8 @@ impl fmt::Display for EventFailure {
         ) {
             write!(
                 f,
-                " — it stays unavailable until rdm is restarted; report it to the \
-                 extension's maintainer"
+                " — it stays unavailable for the rest of this command (under `rdm serve`, of \
+                 this request); report it to the extension's maintainer"
             )?;
         }
         Ok(())

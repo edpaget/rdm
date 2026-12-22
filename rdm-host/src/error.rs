@@ -340,7 +340,8 @@ impl fmt::Display for Error {
             Error::ExtensionUnavailable { extension, op } => write!(
                 f,
                 "refused the call to `{op}`: extension `{extension}` crashed or was stopped \
-                 earlier and is unavailable until rdm is restarted"
+                 earlier and stays unavailable for the rest of this command (under `rdm \
+                 serve`, of this request)"
             ),
             Error::DeadlineExceeded {
                 extension,
@@ -350,9 +351,9 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "extension `{extension}` did not answer `{op}` within its {deadline_ms} ms \
-                 deadline and was stopped after {elapsed_ms} ms; every write was discarded. It \
-                 stays unavailable until rdm is restarted — report it to the extension's \
-                 maintainer"
+                 deadline and was stopped after {elapsed_ms} ms; every write was discarded. The \
+                 next command (under `rdm serve`, the next request) starts it again — report it \
+                 to the extension's maintainer"
             ),
             Error::ExtensionCrashed {
                 extension,
@@ -361,8 +362,8 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "extension `{extension}` crashed during `{op}`: {message}; every write was \
-                 discarded. It stays unavailable until rdm is restarted — report it to the \
-                 extension's maintainer"
+                 discarded. The next command (under `rdm serve`, the next request) starts it \
+                 again — report it to the extension's maintainer"
             ),
             Error::NoPlanRepo { op } => write!(
                 f,

@@ -3,7 +3,7 @@
 //! [`Fault`] a transport reports.
 
 use std::fmt;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rdm_kernel::kind::KindSpec;
 use serde::{Deserialize, Serialize};
@@ -264,6 +264,19 @@ pub trait Extension: Send {
     /// [`SubscriberFailure::DeadlineExceeded`]: crate::event::SubscriberFailure::DeadlineExceeded
     fn take_fault(&mut self) -> Option<Fault> {
         None
+    }
+
+    /// Takes how long the last call or event waited before the extension
+    /// was asked at all: for another request's turn with a process they
+    /// share.
+    ///
+    /// The host asks after every event, and leaves the time out when it
+    /// judges whether the subscriber kept to the event deadline.
+    ///
+    /// The default is none: only a handle of a
+    /// [`SharedExecutable`](crate::executable::SharedExecutable) waits.
+    fn take_wait(&mut self) -> Duration {
+        Duration::ZERO
     }
 }
 

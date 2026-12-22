@@ -573,6 +573,13 @@ call scope it is handed and readable as `Host::deadline()`:
   deadline also moves back by the time the host spends answering each of
   its other `host/*` requests, and its `DeadlineExceeded` reports its own
   time, without them.
+- **Waiting for a shared process is nobody's own time.** Under a server, a
+  call can wait for its turn with an executable extension's process
+  ([below](#executable-extensions-under-a-server)). The wait itself ends at
+  the call's deadline; when the turn comes, the child has its whole deadline
+  from there. A subscriber's wait (`Extension::take_wait()`) is left out when
+  its answer is judged by the event deadline. So one request takes at most
+  two deadlines, and what its nested calls take.
 
 How a deadline is enforced depends on the transport:
 
@@ -1413,12 +1420,32 @@ the adapter's life and hands each host a handle to it
 (`SharedExecutable::handle`, registered with `named_extension`), so every
 request's host speaks to the same child:
 
-- **One process, one call at a time.** The handles share the child behind
-  a lock per process: a call holds it for its whole exchange, `host/*`
-  requests included, and a second call to the same executable waits its
-  turn. Calls to different executables, and calls to built-ins, never wait
+- **One process, one call at a time.** The handles take turns with the
+  child: a call has it for its whole exchange, `host/*` requests included,
+  and further calls to the same executable wait, first come first served.
+  Calls to different executables, and calls to built-ins, never wait
   on it. Operator decision, 2026-12-21: a lock per process, not multiplexed
   calls, which the protocol does not offer.
+- **A wait ends at the deadline of the call that waits** — `call_deadline`
+  for an operation, `event_deadline` for an event, a render's or a view's
+  own; for a manifest not read yet, the startup deadline. The call is then
+  refused with `host.extension-busy`, class `refused` (HTTP `409`): nothing
+  was sent to the child, which goes on with the call it is on, and the
+  request's host can still use the extension. A subscriber refused its turn
+  fails with it (`SubscriberFailure::Failed`), which refuses the write for
+  `pre-write` and `validate` and is a report for `post-*`. This is not a
+  child over its own deadline, which is stopped: `DeadlineExceeded`, class
+  `internal`, HTTP `500`.
+- **Two requests cannot wait for each other.** When one request, in the
+  middle of a call to extension A, calls B, while another, in the middle of a
+  call to B, calls A, neither could go on. The call that would close such a
+  ring — of two requests or more — is refused with `host.extension-busy` at
+  once, without waiting for its deadline, and the other requests go on.
+- **Locks are taken in one order.** A request's turns come first; a flush, a
+  commit or a discard then takes the plan repo's locks
+  ([principles § 3](principles.md#3-io-lives-behind-the-store-trait)) and has
+  given them back before the next extension is called. No request waits for a
+  turn while it holds one of those.
 - **Lazy start, shared manifest.** The first successful read of the
   manifest, from the cache when it holds one, is kept, and every later
   host's registration reuses it, so building a host per request starts
@@ -1435,10 +1462,8 @@ request's host speaks to the same child:
   calls report it. The wrapped `ExecutableExtension` reaps the dead child,
   and the next host's first call starts another.
 - **Limits.** One slow call blocks every other call to the same
-  executable for up to its deadline. An executable whose operation calls,
-  through `host.call`, another of its own operations from a different
-  request's host would wait on its own lock; within one call, nesting runs
-  over the same pipe as ever. Serving requests concurrently inside one
+  executable until it ends or their own deadlines pass; within one call,
+  nesting runs over the same pipe as ever. Serving requests concurrently inside one
   process is left to a later protocol version.
 
 `rdm serve` wraps each trusted executable once, at startup, with the

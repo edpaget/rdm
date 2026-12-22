@@ -991,8 +991,12 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             let answer = catch_unwind(AssertUnwindSafe(|| extension.event(payload, &mut inner)));
             (answer, inner.paused)
         };
-        // The nested calls it made are not its own time.
-        let elapsed = started.elapsed().saturating_sub(paused);
+        // The nested calls it made are not its own time, nor is what it
+        // waited for its turn with a shared process.
+        let elapsed = started
+            .elapsed()
+            .saturating_sub(paused)
+            .saturating_sub(extension.take_wait());
         self.state.stack.truncate(depth);
         let answer = match answer {
             Ok(answer) => {
