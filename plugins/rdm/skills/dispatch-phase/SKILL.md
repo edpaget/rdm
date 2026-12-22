@@ -843,7 +843,7 @@ Per comment, run this numbered checklist:
        plan-repo SHA as `--applied-commit`. It does not move the source head.
      - on a review whose own target is a plan-repo document: run the `revise` loop, which edits
        the document body in the plan repo.
-   - **Gate comment** — the one comment of a `rework` that had no surviving finding (its header's
+   - **Gate comment** — the comment of a `rework` that had no finding that gates (its header's
      `finding-id` is `review-gate`). Handle it like a whole-change source comment: give the rework
      implementer the criterion it names and require a commit, or resolve it `wont-fix` with a reason.
    - **`wont-fix`**: a reasoned `--reply` is mandatory, not optional.
@@ -857,6 +857,12 @@ Per comment, run this numbered checklist:
      dispatch. Route it `wont-fix` with a `--reply` that states it is deferred as future work —
      optionally filing a task for it — never a silent drop. This is a confirmed defect, not an
      unverified observation, so the reply must not read as a dismissal of the finding itself.
+   - **Premise-downgraded finding** — the comment's body has a `Premise: <document>#<anchor>` line:
+     one of the project's own premises removes the finding's basis. Whatever its `severity`, it does
+     not gate and is not routed to a rework. Read the premise with `guidance show --at-review
+     <review-id>`, the text the review was judged by, and resolve the comment `wont-fix` with a
+     `--reply` naming the document and the anchor. If the premise does not say what the comment
+     claims, treat the comment as an ungraded finding instead.
    - **Degraded anchor** — a comment that *carries* an anchor which no longer resolves is read as
      whole-document feedback and its reply MUST state that the anchor did not resolve; read the
      reviewed-side body with `--at <created_commit>` before deciding. A comment authored
