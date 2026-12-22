@@ -6,9 +6,10 @@
 //! finds every document that references it ([`backlinks`]), and given a
 //! code location, every document and review comment annotating it
 //! ([`code_annotations`]). Both inversions are answered from the
-//! [edge table](rdm_kernel::edge::EdgeTable) ([`project_edges`] is the whole
-//! table); `rdm link check` ([`check_project`]) still walks bodies, since
-//! it reports the links that do not parse.
+//! [edge table](rdm_kernel::edge::EdgeTable) of the project, which the caller
+//! hands in: the links extension reads it through its host, a library caller
+//! builds it with [`project_edges`]. `rdm link check` ([`check_project`])
+//! still walks bodies, since it reports the links that do not parse.
 //!
 //! Every operation runs over the [`KindRegistry`] it is given and names no
 //! kind: a kind's own pieces arrive through its registration — its parts,
@@ -840,6 +841,10 @@ fn part_exists(
 /// each part of one, such as a review's comments) for references to
 /// `target`, returning one [`BacklinkEntry`] per occurrence.
 ///
+/// `table` holds the project's edges, over the same `kinds`: every one,
+/// as [`project_edges`] reads them. The project itself is not checked to
+/// exist here; an absent one has an empty table.
+///
 /// The two target kinds search different things:
 ///
 /// - [`BacklinkTarget::Item`]: `rdm:` item links in every body and part,
@@ -880,8 +885,7 @@ fn part_exists(
 ///
 /// # Errors
 ///
-/// Returns [`rdm_core::error::Error::ProjectNotFound`] if the project doesn't
-/// exist, [`rdm_core::error::Error::Io`] if a directory cannot be listed or a
+/// Returns [`rdm_core::error::Error::Io`] if a directory cannot be listed or a
 /// file cannot be read, or the error loading a document would raise when
 /// its kind's typed view refuses it — including while resolving an aliased
 /// ID value found in a link.
@@ -892,12 +896,13 @@ fn part_exists(
 pub fn backlinks(
     kinds: &KindRegistry,
     store: &impl Store,
+    table: &EdgeTable,
     project: &str,
     target: &BacklinkTarget,
 ) -> Result<Vec<BacklinkEntry>> {
     let mut entries = match target {
-        BacklinkTarget::Item(item) => item_backlinks(kinds, store, project, item)?,
-        BacklinkTarget::Commit { rev } => commit_backlinks(kinds, store, project, rev)?,
+        BacklinkTarget::Item(item) => item_backlinks(kinds, store, table, project, item)?,
+        BacklinkTarget::Commit { rev } => commit_backlinks(kinds, store, table, project, rev)?,
         BacklinkTarget::Code { .. } => {
             return Err(Error::InvalidBacklinkTarget {
                 reference: target.label(),
@@ -929,7 +934,7 @@ pub fn project_edges(kinds: &KindRegistry, store: &impl Store, project: &str) ->
 
 /// [`rdm_core::error::Error::ProjectNotFound`] unless `project` has a
 /// `project.md`.
-fn ensure_project(store: &impl Store, project: &str) -> Result<()> {
+pub(crate) fn ensure_project(store: &impl Store, project: &str) -> Result<()> {
     if store.exists(&rdm_core::paths::project_md_path(project)) {
         Ok(())
     } else {
@@ -943,10 +948,11 @@ fn ensure_project(store: &impl Store, project: &str) -> Result<()> {
 fn commit_backlinks(
     kinds: &KindRegistry,
     store: &impl Store,
+    table: &EdgeTable,
     project: &str,
     rev: &str,
 ) -> Result<Vec<BacklinkEntry>> {
-    Ok(commit_refs(kinds, store, project, rev)?
+    Ok(commit_refs(kinds, store, table, project, rev)?
         .into_iter()
         .map(|(entry, _found)| entry)
         .collect())
@@ -1021,11 +1027,11 @@ fn field_commits(
 fn commit_refs(
     kinds: &KindRegistry,
     store: &impl Store,
+    table: &EdgeTable,
     project: &str,
     rev: &str,
 ) -> Result<Vec<(BacklinkEntry, String)>> {
     let mut entries = Vec::new();
-    let table = project_edges(kinds, store, project)?;
     for edge in table.read(&EdgeFilter::new().rel(LINKS_TO).target_kind(SRC)) {
         let Link::Commit { rev: found } = &edge.target else {
             continue;
@@ -1085,8 +1091,9 @@ fn body_link(kinds: &KindRegistry, edge: &Edge) -> Option<(ReferringDoc, Range<u
 /// rdm document.
 ///
 /// This is the source-side sibling of [`backlinks`], which answers a plan
-/// item from the store alone; a code location needs the source repository
-/// too, so `source` is taken beside `store`. Every question about the
+/// item from the plan repo alone; a code location needs the source
+/// repository too, so `source` is taken beside `store` and `table` (the
+/// project's edges, as for [`backlinks`]). Every question about the
 /// source repository goes through the [`SourceRepo`] port — nothing here
 /// touches the filesystem.
 ///
@@ -1152,6 +1159,7 @@ fn body_link(kinds: &KindRegistry, edge: &Edge) -> Option<(ReferringDoc, Range<u
 pub fn code_annotations(
     kinds: &KindRegistry,
     store: &impl Store,
+    table: &EdgeTable,
     source: &impl SourceRepo,
     project: &str,
     target: &BacklinkTarget,
@@ -1161,10 +1169,12 @@ pub fn code_annotations(
     let parts = part_annotations(kinds, parts);
     let mut entries = match (target, query) {
         (BacklinkTarget::Commit { .. }, AnnotationQuery::Commit { rev }) => {
-            commit_annotations(kinds, store, project, rev, parts)?
+            commit_annotations(kinds, store, table, project, rev, parts)?
         }
         (BacklinkTarget::Code { lines, .. }, AnnotationQuery::Path { path, pinned }) => {
-            path_annotations(kinds, store, source, project, &path, pinned, *lines, parts)?
+            path_annotations(
+                kinds, store, table, source, project, &path, pinned, *lines, parts,
+            )?
         }
         // `annotation_query` answers a commit for a commit and a path for a
         // path, and refuses an item.
@@ -1229,11 +1239,12 @@ pub fn annotation_query(
 fn commit_annotations(
     kinds: &KindRegistry,
     store: &impl Store,
+    table: &EdgeTable,
     project: &str,
     full: String,
     parts: Vec<CodeAnnotation>,
 ) -> Result<Vec<CodeAnnotation>> {
-    let mut out: Vec<CodeAnnotation> = commit_refs(kinds, store, project, &full)?
+    let mut out: Vec<CodeAnnotation> = commit_refs(kinds, store, table, project, &full)?
         .into_iter()
         .map(|(entry, found)| CodeAnnotation {
             document: entry.document,
@@ -1273,6 +1284,7 @@ fn part_annotations(kinds: &KindRegistry, parts: Vec<PartAnnotation>) -> Vec<Cod
 fn path_annotations(
     kinds: &KindRegistry,
     store: &impl Store,
+    table: &EdgeTable,
     source: &impl SourceRepo,
     project: &str,
     path: &str,
@@ -1287,7 +1299,6 @@ fn path_annotations(
     // value.
     let mut resolved_revs: HashMap<String, Option<String>> = HashMap::new();
     let mut stamped: HashMap<DocRef, Option<String>> = HashMap::new();
-    let table = project_edges(kinds, store, project)?;
     for edge in table.read(&EdgeFilter::new().rel(LINKS_TO).target_kind(SRC)) {
         let Link::Code {
             path: found,
@@ -1528,6 +1539,7 @@ pub fn parse_backlink_target(
 fn item_backlinks(
     kinds: &KindRegistry,
     store: &impl Store,
+    table: &EdgeTable,
     project: &str,
     target: &DocRef,
 ) -> Result<Vec<BacklinkEntry>> {
@@ -1535,7 +1547,6 @@ fn item_backlinks(
     // so a caller passing an aliased ID value matches links written with
     // the canonical one, and vice versa.
     let (target, _) = resolve_aliases(kinds, store, project, target)?;
-    let table = project_edges(kinds, store, project)?;
     let mut entries = Vec::new();
     let push_field = |document: ReferringDoc,
                       field: &'static str,

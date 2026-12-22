@@ -46,8 +46,8 @@ use rdm_extkit::schema::{
     array_of, boolean, described, object, object_with, project, slug, string,
 };
 use rdm_host::{
-    AdapterHints, CommandHint, Extension, ExtensionError, Host, HostChangeSource, HostStore,
-    Manifest, OperationSpec, RepoFacet, RepoRole, View, ViewRequest,
+    AdapterHints, CommandHint, EdgeQuery, Extension, ExtensionError, Host, HostChangeSource,
+    HostStore, Manifest, OperationSpec, RepoFacet, RepoRole, View, ViewRequest,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -518,6 +518,22 @@ fn part_annotations(
         .collect()
 }
 
+/// Every edge of `project`, which must exist, as the host reads them: what
+/// backlinks and annotations are answered from.
+fn project_edges(
+    store: &HostStore<'_>,
+    project: &str,
+) -> std::result::Result<rdm_kernel::edge::EdgeTable, ExtensionError> {
+    crate::ops::ensure_project(store, project).map_err(Error::into_extension_error)?;
+    let edges = store.host_ref().edges(project, &EdgeQuery::default());
+    edges
+        .map(rdm_kernel::edge::EdgeTable::from_edges)
+        .map_err(|err| match err {
+            rdm_host::Error::Kernel(err) => Error::from(err).into_extension_error(),
+            err => ExtensionError::from(err),
+        })
+}
+
 impl Extension for LinksExtension {
     fn manifest(&mut self) -> std::result::Result<Manifest, ExtensionError> {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
@@ -653,8 +669,9 @@ impl Extension for LinksExtension {
                 })
                 .map_err(links)?;
                 if matches!(target, BacklinkTarget::Item(_)) {
-                    let entries =
-                        crate::ops::backlinks(kinds, &store, &project, &target).map_err(links)?;
+                    let table = project_edges(&store, &project)?;
+                    let entries = crate::ops::backlinks(kinds, &store, &table, &project, &target)
+                        .map_err(links)?;
                     let output = KIT.output(
                         entries
                             .iter()
@@ -672,10 +689,12 @@ impl Extension for LinksExtension {
                 )
                 .map_err(links)?;
                 let parts = part_annotations(kinds, &mut store, &project, &query)?;
+                let table = project_edges(&store, &project)?;
                 let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
-                let annotations =
-                    crate::ops::code_annotations(kinds, &store, &source, &project, &target, parts)
-                        .map_err(links)?;
+                let annotations = crate::ops::code_annotations(
+                    kinds, &store, &table, &source, &project, &target, parts,
+                )
+                .map_err(links)?;
                 let output = KIT.output(
                     annotations
                         .iter()
@@ -775,10 +794,12 @@ impl Extension for LinksExtension {
                 )
                 .map_err(links)?;
                 let parts = part_annotations(kinds, &mut store, &project, &query)?;
+                let table = project_edges(&store, &project)?;
                 let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
-                let annotations =
-                    crate::ops::code_annotations(kinds, &store, &source, &project, &target, parts)
-                        .map_err(links)?;
+                let annotations = crate::ops::code_annotations(
+                    kinds, &store, &table, &source, &project, &target, parts,
+                )
+                .map_err(links)?;
                 let mut entries = Vec::with_capacity(annotations.len());
                 for annotation in &annotations {
                     let mut entry = KIT.output(json::code_annotation_to_json(annotation))?;

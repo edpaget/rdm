@@ -35,7 +35,8 @@ fn code_annotations(
     let query = rdm_ext_links::ops::annotation_query(source, target)?;
     let parts = rdm_ext_reviews::comment_annotations(kinds(), store, source, project, &query)
         .expect("the reviews this crate wrote parse");
-    rdm_ext_links::ops::code_annotations(kinds(), store, source, project, target, parts)
+    let table = rdm_ext_links::ops::project_edges(kinds(), store, project)?;
+    rdm_ext_links::ops::code_annotations(kinds(), store, &table, source, project, target, parts)
 }
 
 /// The registry of the kinds core and the extensions that own them
@@ -149,6 +150,7 @@ fn backlinks_name_the_comment_a_link_sits_in() {
     let entries = rdm_ext_links::ops::backlinks(
         kinds(),
         &store,
+        &rdm_ext_links::ops::project_edges(kinds(), &store, PROJECT).unwrap(),
         PROJECT,
         &BacklinkTarget::Item(DocRef::new("task", "fix-it")),
     )
@@ -206,6 +208,7 @@ fn a_source_applied_commit_is_a_reference_of_its_comment() {
         rdm_ext_links::ops::backlinks(
             kinds(),
             &store,
+            &rdm_ext_links::ops::project_edges(kinds(), &store, PROJECT).unwrap(),
             PROJECT,
             &BacklinkTarget::Commit {
                 rev: rev.to_string(),

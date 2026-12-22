@@ -59,7 +59,8 @@ fn code_annotations(
     let query = rdm_ext_links::ops::annotation_query(source, target)?;
     let parts = rdm_ext_reviews::comment_annotations(kinds(), store, source, project, &query)
         .expect("the fixture reviews parse");
-    rdm_ext_links::ops::code_annotations(kinds(), store, source, project, target, parts)
+    let table = rdm_ext_links::ops::project_edges(kinds(), store, project)?;
+    rdm_ext_links::ops::code_annotations(kinds(), store, &table, source, project, target, parts)
 }
 
 /// The referring document of builtin kind `kind`, or its part `part`.

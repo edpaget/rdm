@@ -433,6 +433,13 @@ pub struct EdgeTable {
 }
 
 impl EdgeTable {
+    /// The table of `edges`, in the order given: what a caller that has them
+    /// already — from a host, say — hands to a function that reads a table.
+    #[must_use]
+    pub fn from_edges(edges: Vec<Edge>) -> EdgeTable {
+        EdgeTable { edges }
+    }
+
     /// Reads the edges of every document of every kind registered on
     /// `registry` in project `project` of `store`, kinds in registration
     /// order. See [`build_for`](Self::build_for).

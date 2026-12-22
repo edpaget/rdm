@@ -3,8 +3,8 @@
 
 use rdm_core::error::Error;
 use rdm_ext_links::ops::{
-    BacklinkRef, BacklinkTarget, ReferringDoc, Resolved, backlinks, check_document, check_project,
-    resolve_link,
+    BacklinkEntry, BacklinkRef, BacklinkTarget, ReferringDoc, Resolved, check_document,
+    check_project, project_edges, resolve_link,
 };
 use rdm_kernel::FrontmatterError;
 use rdm_kernel::ViewError;
@@ -147,6 +147,17 @@ const TICKET: KindSpec = KindSpec {
 };
 
 /// The error [`ticket_check`] refuses the ticket at `path` with.
+/// [`rdm_ext_links::ops::backlinks`] over the edges of the project as it is.
+fn backlinks(
+    kinds: &KindRegistry,
+    store: &MemoryStore,
+    project: &str,
+    target: &BacklinkTarget,
+) -> rdm_ext_links::Result<Vec<BacklinkEntry>> {
+    let table = project_edges(kinds, store, project)?;
+    rdm_ext_links::ops::backlinks(kinds, store, &table, project, target)
+}
+
 fn ticket_refusal(path: &str) -> Error {
     Error::FrontmatterParse(FrontmatterError::new("a bad ticket", None).in_document(path))
 }

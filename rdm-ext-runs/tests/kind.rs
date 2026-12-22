@@ -4,7 +4,7 @@
 
 use rdm_core::document::Document;
 use rdm_core::vocabulary::base_registry;
-use rdm_ext_links::ops::{BacklinkTarget, backlinks};
+use rdm_ext_links::ops::{BacklinkTarget, backlinks, project_edges};
 use rdm_ext_runs::RunsExtension;
 use rdm_ext_runs::kind::RUN;
 use rdm_ext_runs::model::{Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
@@ -259,7 +259,9 @@ fn a_runs_tags_are_counted_and_a_malformed_run_is_refused_by_path() {
 fn a_run_is_listed_among_the_backlinks_of_what_it_links() {
     let kinds = host().into_kinds();
     let target = BacklinkTarget::Item(DocRef::new("task", "fix-it"));
-    let found = backlinks(&kinds, &store_with_run("open"), "p", &target).unwrap();
+    let store = store_with_run("open");
+    let table = project_edges(&kinds, &store, "p").unwrap();
+    let found = backlinks(&kinds, &store, &table, "p", &target).unwrap();
     let citing: Vec<String> = found
         .iter()
         .map(|entry| entry.document.doc().label())

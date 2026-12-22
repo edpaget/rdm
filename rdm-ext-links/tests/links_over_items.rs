@@ -52,7 +52,8 @@ fn backlinks(
     project: &str,
     target: &BacklinkTarget,
 ) -> Result<Vec<BacklinkEntry>> {
-    rdm_ext_links::ops::backlinks(kinds(), store, project, target)
+    let table = project_edges(store, project)?;
+    rdm_ext_links::ops::backlinks(kinds(), store, &table, project, target)
 }
 
 fn code_annotations(
@@ -62,7 +63,8 @@ fn code_annotations(
     target: &BacklinkTarget,
     parts: Vec<PartAnnotation>,
 ) -> Result<Vec<CodeAnnotation>> {
-    rdm_ext_links::ops::code_annotations(kinds(), store, source, project, target, parts)
+    let table = project_edges(store, project)?;
+    rdm_ext_links::ops::code_annotations(kinds(), store, &table, source, project, target, parts)
 }
 
 /// [`rdm_ext_links::ops::parse_backlink_target`] with the review-target parser the
