@@ -330,6 +330,57 @@ fn a_trusted_executable_s_route_and_asset_are_served_under_x() {
     assert_eq!(show("yes").json()["output"]["title"], "Yes");
 }
 
+/// A trusted executable's route that calls the operation its request names
+/// can reach no more than `/ops` can, and what it may not reach writes
+/// nothing.
+#[cfg(unix)]
+#[test]
+fn an_executable_s_route_is_held_to_the_http_policy() {
+    let fx = Fixture::new();
+    let exe = fx.install(
+        "rdm-ext-fx",
+        Scenario {
+            routes: true,
+            ..Scenario::new("fx")
+        },
+    );
+    fx.write_global(&format!(
+        "[extensions.trusted.fx]\npath = {:?}\n",
+        path_str(&exe)
+    ));
+    let local = fx.dir("home");
+    let served = Served::start(&fx, &[]);
+    let project = || {
+        served
+            .post("/ops/project.show", &json!({ "name": "p" }))
+            .json()
+    };
+    let status = || {
+        served
+            .post("/ops/repo.status", &json!({ "all": true }))
+            .json()
+    };
+    let (before, clean) = (project(), status());
+
+    let update = |source: &str| json!({ "op": "project.update", "input": { "name": "p", "source_repo": source } });
+    for asked in [
+        update(path_str(&local)),
+        update("/nowhere/yet"),
+        json!({ "op": "config.set", "input": { "key": "gates.reviewed", "value": "true" } }),
+    ] {
+        let answer = served.post("/x/fx/nested", &asked);
+        assert_eq!(answer.status, 403, "{asked}: {}", answer.body);
+        assert_eq!(answer.header("x-rdm-staged"), None, "{asked}");
+    }
+    assert_eq!(project(), before);
+    assert_eq!(status(), clean, "nothing was written");
+
+    let url = "https://example.com/org/repo";
+    let answer = served.post("/x/fx/nested", &update(url));
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(project()["output"]["source"]["repo"], url);
+}
+
 /// An extension the server's host has not registered is named once, at start.
 #[test]
 fn serve_names_a_refused_extension_when_it_starts() {

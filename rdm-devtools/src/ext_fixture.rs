@@ -106,6 +106,9 @@
 //! - `POST /tasks`, `<n>.task-page`, which calls `task.create` through the
 //!   host on its JSON body — in the project the query names — and answers
 //!   201 with the task's page as its `Location`;
+//! - `POST /nested`, `<n>.nested-page`, which calls the `op` its JSON body
+//!   names on the `input` it holds, and answers with the output, or fails as
+//!   it failed;
 //! - the asset `/app.js`, [`APP_JS`].
 //!
 //! It requires host API `^0.1.8`, the first that knows routes.
@@ -302,6 +305,13 @@ impl ScenarioExtension {
         {
             let _ = writeln!(file, "call wait");
         }
+    }
+
+    /// The JSON body of `request`.
+    fn json_body(&self, request: &RouteRequest) -> Result<Value, ExtensionError> {
+        let body = request.body.as_ref().and_then(|body| body.text.as_deref());
+        serde_json::from_str(body.unwrap_or_default())
+            .map_err(|err| self.error("body", err.to_string(), ErrorClass::InvalidInput))
     }
 
     fn error(&self, verb: &str, message: impl Into<String>, class: ErrorClass) -> ExtensionError {
@@ -742,6 +752,7 @@ impl Extension for ScenarioExtension {
             for (verb, mutates, method, path) in [
                 ("echo-page", false, RouteMethod::Get, "/echo/{text}"),
                 ("task-page", true, RouteMethod::Post, "/tasks"),
+                ("nested-page", true, RouteMethod::Post, "/nested"),
             ] {
                 let page = self.op(verb, mutates, request_schema(), response_schema());
                 routes.push(
@@ -1170,9 +1181,7 @@ impl Extension for ScenarioExtension {
                     .find(|(name, _)| name == "project")
                     .map(|(_, project)| project.clone())
                     .unwrap_or_default();
-                let body = request.body.and_then(|body| body.text).unwrap_or_default();
-                let mut task: Value = serde_json::from_str(&body)
-                    .map_err(|err| self.error("body", err.to_string(), ErrorClass::InvalidInput))?;
+                let mut task = self.json_body(&request)?;
                 task["project"] = json!(project);
                 let task = host.call("task.create", task)?;
                 let slug = task["slug"].as_str().unwrap_or_default();
@@ -1181,6 +1190,14 @@ impl Extension for ScenarioExtension {
                     RouteResponse::new(201)
                         .header("location", page)
                         .body(request.media_type, task.to_string())
+                ))
+            }
+            "nested-page" => {
+                let request: RouteRequest = decode(input)?;
+                let NestedCall { op, input } = decode(self.json_body(&request)?)?;
+                let output = host.call(&op, input)?;
+                Ok(json!(
+                    RouteResponse::new(200).body(request.media_type, output.to_string())
                 ))
             }
             "probe" => Ok(probe(host, &decode::<ProbeInput>(input)?)),
