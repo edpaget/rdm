@@ -3211,6 +3211,7 @@ mod tests {
                 "--base takes 1",
                 "--body takes 1 hyphen-values",
                 "--follows takes 1",
+                "--guidance takes 1",
                 "--implements takes 1",
                 "--no-edit",
                 "--on required takes 1",

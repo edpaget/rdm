@@ -162,6 +162,7 @@ pub fn store_with_every_kind() -> (MemoryStore, Ids) {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
             comments: vec![rdm_ext_reviews::model::ReviewComment {
                 id: 1,
                 doc: None,

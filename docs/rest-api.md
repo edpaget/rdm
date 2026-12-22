@@ -344,6 +344,14 @@ filters as `rdm review list`, combined as an AND:
 The list items are metadata only and carry no `comments` array; fetch a review
 to read which of its comments are open.
 
+## Recorded guidance
+
+A review that recorded the project [guidance](guidance.md) it was judged by
+reports it on every review response as
+`guidance: { "revision": "<sha>", "documents": ["<path>", …] }`; the key is
+absent when none was recorded. It is recorded with
+`rdm review start --guidance`, not over the REST API.
+
 ## Follow-up reviews
 
 A change review that follows an earlier one (started with

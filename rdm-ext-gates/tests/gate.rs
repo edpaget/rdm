@@ -482,6 +482,7 @@ fn add_change_review(
                 }),
                 change_branch: None,
                 follows: None,
+                guidance: None,
                 comments: Vec::new(),
             },
             body: "Looks right.".to_string(),
@@ -1716,6 +1717,7 @@ fn link(id: &str, head: char, base: Option<char>, follows: Option<&str>) -> Revi
         }),
         change_branch: None,
         follows: follows.map(str::to_string),
+        guidance: None,
         comments: Vec::new(),
     }
 }

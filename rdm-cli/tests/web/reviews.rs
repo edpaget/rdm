@@ -127,6 +127,7 @@ fn seed_change_draft(root: &std::path::Path, head: &str, author: &str) -> String
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
                 comments: Vec::new(),
             },
             body: String::new(),

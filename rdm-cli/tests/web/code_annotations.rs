@@ -249,6 +249,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 }),
                 change_branch: Some("topic".to_string()),
                 follows: None,
+                guidance: None,
                 comments: vec![c1, c2, c3, c4],
             },
             body: "Four findings.\n".to_string(),

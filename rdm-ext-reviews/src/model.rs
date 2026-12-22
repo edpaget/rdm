@@ -14,7 +14,7 @@ use std::str::FromStr;
 use chrono::{DateTime, Utc};
 use rdm_core::document::DeclaredKeys;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{AnchorState, ParseError, ReviewTarget, StatusNote};
+use rdm_core::model::{AnchorState, ParseError, ReviewGuidance, ReviewTarget, StatusNote};
 use serde::{Deserialize, Serialize};
 
 /// Lifecycle state of a review.
@@ -674,6 +674,14 @@ pub struct Review {
     /// chain — see `rdm_ext_gates::check_reviewed_gate`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// The project guidance the review was judged by, when its author
+    /// recorded any.
+    ///
+    /// Written only at creation (`rdm_ext_reviews::ops::create_review`), on
+    /// any kind of target. Absent when none was recorded, so every
+    /// pre-existing review file still loads and re-serializes unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<ReviewGuidance>,
     /// The inline comments attached to this review.
     pub comments: Vec<ReviewComment>,
 }
@@ -968,6 +976,30 @@ comments: []
         assert!(review.follows.is_none());
         let out = to_string(&review).unwrap();
         assert!(!out.contains("follows"), "{out}");
+    }
+
+    #[test]
+    fn a_review_without_guidance_loads_and_reserializes_without_the_key() {
+        let without = "id: r1
+author: a
+target:
+  kind: task
+  slug: t
+state: draft
+created: 2026-07-01T00:00:00Z
+comments: []
+";
+        let mut review: Review = from_str(without).unwrap();
+        assert!(review.guidance.is_none());
+        let out = to_string(&review).unwrap();
+        assert_eq!(out, without);
+
+        review.guidance = Some(ReviewGuidance {
+            revision: "a".repeat(40),
+            documents: vec!["docs/guidance/testing.md".to_string()],
+        });
+        let out = to_string(&review).unwrap();
+        assert_eq!(from_str::<Review>(&out).unwrap(), review, "{out}");
     }
 
     #[test]

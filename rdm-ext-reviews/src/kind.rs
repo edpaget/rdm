@@ -176,6 +176,14 @@ pub fn review_entity() -> EntityInfo {
                 ..FieldInfo::default()
             },
             FieldInfo {
+                name: "guidance",
+                type_name: "object",
+                required: false,
+                enum_values: &[],
+                description: "The project guidance the review was judged by: revision (the source commit the documents were read at, a full SHA) and documents (their paths). Set with `rdm review start --guidance <json>` and never changed afterwards; absent when none was recorded.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
                 name: "comments",
                 type_name: "list of comment objects",
                 required: true,

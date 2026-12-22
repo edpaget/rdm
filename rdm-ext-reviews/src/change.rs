@@ -1258,6 +1258,7 @@ pub(crate) fn ineligibility_note(
 ///     implements: None,
 ///     change_branch: None,
 ///     follows: None,
+///     guidance: None,
 ///     comments: vec![ReviewComment {
 ///         anchor_state: None,
 ///         intended_path: None,
@@ -1511,6 +1512,7 @@ mod tests {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
             comments: vec![ReviewComment {
                 anchor_state: None,
                 intended_path: None,

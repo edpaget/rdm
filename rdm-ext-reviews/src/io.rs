@@ -160,6 +160,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
             body: "Review summary.".to_string(),
             unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
@@ -339,6 +340,7 @@ Draft in progress.
                 }),
                 change_branch: Some("roadmap/alpha".to_string()),
                 follows: None,
+                guidance: None,
                 comments: vec![
                     ReviewComment {
                         doc: Some(CommentDoc {
@@ -428,6 +430,7 @@ Draft in progress.
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
                 comments: vec![],
             },
             body: "Draft in progress.\n".to_string(),

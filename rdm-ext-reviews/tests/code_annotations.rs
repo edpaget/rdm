@@ -101,6 +101,7 @@ fn write_review_with(
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
             comments,
         },
         body: "Summary.".to_string(),

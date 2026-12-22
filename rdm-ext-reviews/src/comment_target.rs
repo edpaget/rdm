@@ -112,6 +112,7 @@ enum Existence {
 ///     implements: None,
 ///     change_branch: None,
 ///     follows: None,
+///     guidance: None,
 ///     comments: vec![comment.clone()],
 /// };
 /// let source = MemorySourceRepo::new().with_file(&head, "src/lib.rs", "fn main() {}\n");
@@ -287,6 +288,7 @@ mod tests {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
             comments: vec![],
         }
     }

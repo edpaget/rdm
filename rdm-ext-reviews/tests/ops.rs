@@ -261,6 +261,45 @@ fn task_review_target() -> ReviewTarget {
     })
 }
 
+#[test]
+fn create_review_records_the_guidance_it_is_given_on_any_target() {
+    let mut store = setup_with_project();
+    add_task_fix_login(&mut store);
+    for target in [
+        task_review_target(),
+        ReviewTarget::Change {
+            head: "b".repeat(40),
+            base: Some("a".repeat(40)),
+        },
+    ] {
+        for guidance in [
+            None,
+            Some(ReviewGuidance {
+                revision: "a".repeat(40),
+                documents: vec!["docs/guidance/testing.md".to_string()],
+            }),
+        ] {
+            let doc = rdm_ext_reviews::ops::create_review(
+                &mut StoreItems::new(&mut store, kinds()),
+                CreateReview {
+                    project: "fbm",
+                    author: "ed",
+                    target: target.clone(),
+                    body: None,
+                    implements: None,
+                    change_branch: None,
+                    follows: None,
+                    guidance: guidance.clone(),
+                },
+            )
+            .unwrap();
+            let loaded =
+                rdm_ext_reviews::ops::get_review(&store, "fbm", &doc.frontmatter.id).unwrap();
+            assert_eq!(loaded.frontmatter.guidance, guidance, "{target:?}");
+        }
+    }
+}
+
 /// Creates a draft review of the `fix-login` task with a summary body,
 /// returning its id.
 fn draft_task_review(store: &mut MemoryStore) -> String {
@@ -274,6 +313,7 @@ fn draft_task_review(store: &mut MemoryStore) -> String {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap()
@@ -319,6 +359,7 @@ fn create_review_stamps_draft_state_and_created_commit() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap();
@@ -375,6 +416,7 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     );
     assert!(matches!(
@@ -395,6 +437,7 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     );
     assert!(matches!(missing_phase, Err(Error::ReviewTargetMissing(_))));
@@ -411,6 +454,7 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     );
     assert!(matches!(missing_task, Err(Error::ReviewTargetMissing(_))));
@@ -430,6 +474,7 @@ fn start_review_on(store: &mut MemoryStore, on: &str) -> Result<Document<Review>
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
 }
@@ -511,6 +556,7 @@ fn create_review_project_not_found() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     );
     assert!(matches!(
@@ -548,6 +594,7 @@ fn create_review_body_defaults_to_empty() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap();
@@ -649,6 +696,7 @@ fn add_comment_doc_valid_phase_in_roadmap_review() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap();
@@ -689,6 +737,7 @@ fn add_comment_doc_out_of_scope_phase_not_in_roadmap() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap();
@@ -726,6 +775,7 @@ fn add_comment_doc_rejected_on_phase_review() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap();
@@ -813,6 +863,7 @@ fn update_comment_body_anchor_doc_while_draft() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap();
@@ -1241,6 +1292,7 @@ fn update_comment_doc_clear_and_set_validation() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap();
@@ -1393,6 +1445,7 @@ fn submit_review_rejects_empty_review() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap();
@@ -1434,6 +1487,7 @@ fn submit_review_with_only_comments_is_not_empty() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap();
@@ -1734,6 +1788,7 @@ fn create_review_rejects_implements_on_every_non_change_target() {
                 implements: Some(ReviewTarget::from(existing_plan.clone())),
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
         )
         .unwrap_err();
@@ -1812,6 +1867,7 @@ fn store_with_a_full_change_review() -> (MemoryStore, String) {
             implements: Some(plan_ref("the-plan")),
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap();
@@ -1836,6 +1892,7 @@ fn start_follow_up(
             implements,
             change_branch: Some("topic".to_string()),
             follows: Some(followed),
+            guidance: None,
         },
     )
 }
@@ -1914,6 +1971,7 @@ fn create_review_refuses_an_explicit_implements_when_the_followed_review_impleme
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
     )
     .unwrap()
@@ -1958,6 +2016,7 @@ fn create_review_refuses_follows_on_every_non_change_target() {
                 implements: None,
                 change_branch: None,
                 follows: Some(&full),
+                guidance: None,
             },
         )
         .unwrap_err();

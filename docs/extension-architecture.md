@@ -1076,7 +1076,9 @@ each is shared:
   and `base_registry()`, which every host starts from.
 - `model`: the field types more than one kind uses (`Priority`,
   `GateOverride`, `Difficulty`, `ModelTier`, `Effort`, `StatusNote`,
-  `ParseError`, `AnchorState`), the review-target grammar (`ReviewTarget`,
+  `ParseError`, `AnchorState`, and `ReviewGuidance`, which the reviews
+  extension stores and the guidance extension reads back to judge a
+  follow-up by the same text), the review-target grammar (`ReviewTarget`,
   `ReviewTargetKind`, `parse_review_target_ref`, `is_full_commit_sha`,
   `revs_match`) and the scope's `Project` and `Source`.
 - `item_ref`: `ItemRef`, `ItemKind`, `item_ref_uri`, `canonical_item_ref`

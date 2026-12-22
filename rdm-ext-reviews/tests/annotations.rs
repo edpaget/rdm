@@ -87,6 +87,7 @@ fn seed() -> MemoryStore {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
             comments: vec![
                 comment(
                     1,

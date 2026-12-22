@@ -290,6 +290,102 @@ fn change_review_start_records_head_and_base() {
 }
 
 #[test]
+fn a_review_records_and_reports_the_guidance_it_was_judged_by() {
+    let src = init_source_repo();
+    let plan = init_plan_repo(src.path());
+    create_plan(plan.path(), "design-plan", true);
+    let base = git_out(src.path(), &["rev-parse", "main"]);
+    // What `rdm guidance list --format json` prints, whole: the keys a
+    // review does not record are ignored.
+    let selection = |paths: &[&str]| {
+        serde_json::json!({
+            "revision": base,
+            "location": "docs/guidance/*.md",
+            "fallback": false,
+            "documents": paths
+                .iter()
+                .map(|path| serde_json::json!({ "path": path, "title": "T", "anchors": [] }))
+                .collect::<Vec<_>>(),
+        })
+        .to_string()
+    };
+    let two = ["docs/guidance/api.md", "docs/guidance/testing.md"];
+    for (on, extra, paths, text) in [
+        (
+            "change/HEAD",
+            &["--implements", "rdm:plan/design-plan"][..],
+            &two[..],
+            format!("{base}: docs/guidance/api.md, docs/guidance/testing.md"),
+        ),
+        (
+            "phase/auth/phase-1-design",
+            &[],
+            &[],
+            format!("{base}: no documents"),
+        ),
+    ] {
+        let guidance = selection(paths);
+        let mut args = extra.to_vec();
+        args.extend(["--guidance", &guidance]);
+        let id = start_change_review(plan.path(), src.path(), on, &args);
+        let shown = review_json(plan.path(), src.path(), &id);
+        assert_eq!(
+            shown["guidance"],
+            serde_json::json!({ "revision": base, "documents": paths }),
+            "{on}"
+        );
+        let (ok, stdout, stderr) = run_rdm(plan.path(), src.path(), &["review", "show", &id]);
+        assert!(ok, "{stderr}");
+        assert!(stdout.contains(&text), "{on}: {stdout}");
+    }
+    let id = start_change_review(plan.path(), src.path(), "phase/auth/phase-1-design", &[]);
+    let shown = review_json(plan.path(), src.path(), &id);
+    assert!(shown.get("guidance").is_none(), "{shown}");
+}
+
+#[test]
+fn review_start_refuses_guidance_that_is_not_a_selection_and_starts_nothing() {
+    let src = init_source_repo();
+    let plan = init_plan_repo(src.path());
+    let sha = git_out(src.path(), &["rev-parse", "main"]);
+    let short = &sha[..12];
+    for (value, needle) in [
+        ("not json".to_string(), "rdm guidance list"),
+        (r#"{"documents": []}"#.to_string(), "revision"),
+        (
+            format!(r#"{{"revision": "{short}", "documents": []}}"#),
+            "full 40-character",
+        ),
+        (
+            format!(r#"{{"revision": "{sha}", "documents": [{{"title": "T"}}]}}"#),
+            "path",
+        ),
+    ] {
+        let (ok, _, stderr) = run_rdm(
+            plan.path(),
+            src.path(),
+            &[
+                "review",
+                "start",
+                "--on",
+                "phase/auth/phase-1-design",
+                "--no-edit",
+                "--guidance",
+                &value,
+            ],
+        );
+        assert!(!ok, "{value}");
+        assert!(stderr.contains(needle), "{value}: {stderr}");
+    }
+    let listed = rdm_json(plan.path(), src.path(), &["review", "list"]);
+    assert_eq!(
+        listed,
+        serde_json::json!([]),
+        "a refused start wrote a review"
+    );
+}
+
+#[test]
 fn change_review_start_rejects_an_unknown_rev() {
     let src = init_source_repo();
     let plan = init_plan_repo(src.path());

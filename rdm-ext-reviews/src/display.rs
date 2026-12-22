@@ -43,6 +43,7 @@ pub fn anchor_line_label(anchor: &Anchor) -> Option<String> {
 /// the shared rendering vocabulary ([`rdm_host::View`]), which the adapter
 /// renders as text or markdown.
 pub mod view {
+    use rdm_core::model::ReviewGuidance;
     use rdm_host::View;
     use serde::Deserialize;
     use serde_json::Value;
@@ -133,6 +134,8 @@ pub mod view {
         #[serde(default)]
         follows: Option<String>,
         #[serde(default)]
+        guidance: Option<ReviewGuidance>,
+        #[serde(default)]
         source_verification_skipped: Option<String>,
         #[serde(default)]
         anchors_degraded: usize,
@@ -162,6 +165,16 @@ pub mod view {
         } else {
             format!("lines {start}-{end}")
         })
+    }
+
+    /// The guidance a review was judged by, as `<revision>: <path>, <path>`.
+    fn guidance_label(guidance: &ReviewGuidance) -> String {
+        let documents = if guidance.documents.is_empty() {
+            "no documents".to_string()
+        } else {
+            guidance.documents.join(", ")
+        };
+        format!("{}: {documents}", guidance.revision)
     }
 
     /// The heading of comment `comment`: its number, status and where its
@@ -207,6 +220,7 @@ pub mod view {
             ("Created commit", review.created_commit),
             ("Base", review.target.base),
             ("Follows", review.follows),
+            ("Guidance", review.guidance.as_ref().map(guidance_label)),
             ("Branch", review.change_branch),
             ("Implements", review.implements),
             (

@@ -300,6 +300,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 }),
                 change_branch: Some("topic".to_string()),
                 follows: None,
+                guidance: None,
                 comments: vec![
                     comment(1, RESOLVING_QUOTE, 2),
                     comment(2, DRIFTING_QUOTE, 4),
@@ -340,6 +341,7 @@ fn seed_degraded_review(plan: &Path, head: &str) {
                 implements: None,
                 change_branch: Some("topic".to_string()),
                 follows: None,
+                guidance: None,
                 comments: Vec::new(),
             },
             body: "Degraded findings.\n".to_string(),
@@ -621,6 +623,7 @@ async fn rest_plan_repo_review_still_resolves_against_the_plan_store() {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
                 comments: vec![ReviewComment {
                     anchor_state: None,
                     intended_path: None,
@@ -881,6 +884,7 @@ async fn applied_commit_document_review_records_the_source_repo_for_a_source_sha
                     implements: None,
                     change_branch: None,
                     follows: None,
+                    guidance: None,
                     comments: vec![ReviewComment {
                         anchor_state: None,
                         intended_path: None,
@@ -957,6 +961,7 @@ fn seed_follow_up_review(plan: &Path, followed_head: &str) {
                 }),
                 change_branch: Some("topic".to_string()),
                 follows: Some(REVIEW_ID.to_string()),
+                guidance: None,
                 comments: Vec::new(),
             },
             body: "The triage delta.\n".to_string(),

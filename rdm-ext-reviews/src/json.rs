@@ -16,7 +16,7 @@ use crate::model::{
 };
 use rdm_core::document::Document;
 use rdm_core::json::{ANCHOR_STATE_NOT_RECORDED, target_reason_json};
-use rdm_core::model::{AnchorState, ReviewTarget};
+use rdm_core::model::{AnchorState, ReviewGuidance, ReviewTarget};
 
 /// Which body a resolved anchor range indexes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -364,6 +364,10 @@ pub struct ReviewJson {
     /// review that follows nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// The project guidance the review was judged by. Absent when none was
+    /// recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<ReviewGuidance>,
     /// Why source-repository anchor verification was skipped, when it was
     /// (no checkout reachable, no resolvable HEAD, a build without git).
     /// Absent when resolution really ran — the same degrade-with-a-reason
@@ -563,6 +567,7 @@ pub fn review_to_json(
         implements: fm.implements.as_ref().map(|r| format!("rdm:{}", r.label())),
         change_branch: fm.change_branch.clone(),
         follows: fm.follows.clone(),
+        guidance: fm.guidance.clone(),
         source_verification_skipped: None,
         anchors_degraded: fm.degraded_anchor_count(),
         body: doc.body.clone(),
@@ -655,6 +660,9 @@ pub struct ReviewRecordJson {
     /// The id of the change review this one follows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// The project guidance it was judged by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guidance: Option<ReviewGuidance>,
     /// Its summary body.
     pub body: String,
     /// Each comment's body, in comment order.
@@ -679,6 +687,7 @@ pub fn review_record_to_json(
         submitted: fm.submitted,
         implements: fm.implements.clone(),
         follows: fm.follows.clone(),
+        guidance: fm.guidance.clone(),
         body: if with_bodies {
             doc.body.clone()
         } else {
@@ -733,6 +742,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
             body: "Overall summary.".to_string(),
             unknown: rdm_kernel::frontmatter::UnknownKeys::default(),

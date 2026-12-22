@@ -536,6 +536,33 @@ pub enum ReviewTarget {
     },
 }
 
+/// The project guidance a review was judged by: which documents its reviewers
+/// were handed, and the one source revision they were read at.
+///
+/// Recorded when a review is started and never changed, so that a review
+/// following it can be judged by the same text.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::model::ReviewGuidance;
+///
+/// let guidance: ReviewGuidance = serde_json::from_value(serde_json::json!({
+///     "revision": "1f0c9a4e1f0c9a4e1f0c9a4e1f0c9a4e1f0c9a4e",
+///     "documents": ["docs/guidance/testing.md"]
+/// }))
+/// .unwrap();
+/// assert_eq!(guidance.documents, ["docs/guidance/testing.md"]);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewGuidance {
+    /// Full SHA of the source-repository commit the documents were read at.
+    pub revision: String,
+    /// The paths, in the source repository, of the documents selected for the
+    /// review's reviewers. Empty when no document applied.
+    pub documents: Vec<String>,
+}
+
 /// [`ReviewTarget`] as it is stored: one flat tagged mapping per kind.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]

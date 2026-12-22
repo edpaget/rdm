@@ -64,6 +64,7 @@ fn store() -> MemoryStore {
         }),
         change_branch: None,
         follows: follows.map(str::to_string),
+        guidance: None,
         comments,
     };
     for (doc, body) in [
@@ -142,6 +143,7 @@ fn a_follow_up_change_review_round_trips_through_review_records() {
                 slug: "plan-one".to_string(),
             }),
             follows: Some("2026-09-13-1000-root".to_string()),
+            guidance: None,
             body: "Looks right.\n".to_string(),
             comments: vec!["First finding.".to_string(), "Second finding.".to_string()],
         }

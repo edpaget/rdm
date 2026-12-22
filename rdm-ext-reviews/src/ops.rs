@@ -17,7 +17,7 @@ use crate::model::{
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{AnchorState, ParseError, ReviewTarget, ReviewTargetKind};
+use rdm_core::model::{AnchorState, ParseError, ReviewGuidance, ReviewTarget, ReviewTargetKind};
 use rdm_core::vocabulary::{ACTIVE, REVIEW};
 use rdm_extkit::items::{Calls, PlanItems, is_absent, is_unoffered};
 use rdm_kernel::source::SourceRepo;
@@ -233,6 +233,9 @@ pub struct CreateReview<'a> {
     /// setting this field must have resolved `target` through
     /// [`crate::change::resolve_follow_up_target`], which does.
     pub follows: Option<&'a str>,
+    /// The project guidance the review is judged by, stored as given on any
+    /// kind of target.
+    pub guidance: Option<ReviewGuidance>,
 }
 
 /// Loads the review a follow-up names in `follows`, returning its
@@ -325,6 +328,7 @@ pub fn create_review<S: VersionedStore + Calls>(
         implements,
         change_branch,
         follows,
+        guidance,
     } = req;
     target.validate_stored_identity()?;
     if !store.exists(&rdm_core::paths::project_md_path(project)) {
@@ -396,6 +400,7 @@ pub fn create_review<S: VersionedStore + Calls>(
             implements,
             change_branch,
             follows: follows.map(str::to_string),
+            guidance,
             comments: Vec::new(),
         },
         body: body.unwrap_or_default().to_string(),
@@ -1716,6 +1721,7 @@ pub struct ReviewResolution {
 ///     implements: None,
 ///     change_branch: None,
 ///     follows: None,
+///     guidance: None,
 ///     comments: vec![comment],
 /// };
 ///
@@ -2600,6 +2606,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
             body: "Review summary.".to_string(),
             unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
@@ -2871,6 +2878,7 @@ mod tests {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
             comments: vec![],
         }
     }
@@ -3442,6 +3450,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
         )
         .unwrap();
@@ -3471,6 +3480,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
         )
         .unwrap();
@@ -3507,6 +3517,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
         )
         .unwrap();
@@ -3581,6 +3592,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
         )
         .unwrap();
@@ -3623,6 +3635,7 @@ mod tests {
                     implements: None,
                     change_branch: None,
                     follows: None,
+                    guidance: None,
                 },
             )
             .unwrap();
@@ -3707,6 +3720,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
         )
         .unwrap();
@@ -3736,6 +3750,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
         )
         .unwrap_err();
@@ -3761,6 +3776,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
         )
         .unwrap();
@@ -4098,6 +4114,7 @@ mod tests {
                             implements: None,
                             change_branch: None,
                             follows: None,
+                            guidance: None,
                         },
                     )
                     .unwrap_err(),
@@ -4184,7 +4201,7 @@ mod tests {
             assert!(
                 matches!(create_review(&mut rdm_extkit::test_support::StoreItems::new(&mut NoPlanAccess, crate::test_kinds()), CreateReview {
                 project: "test", author: "test", target: ReviewTarget::Change { head, base },
-                body: None, implements: None, change_branch: None, follows: None,
+                body: None, implements: None, change_branch: None, follows: None, guidance: None,
             }), Err(Error::Core(CoreError::InvalidStoredChangeRevision { field: f, .. })) if f == field)
             );
         }
@@ -5599,6 +5616,7 @@ mod resolve_review_tests {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
             comments,
         }
     }

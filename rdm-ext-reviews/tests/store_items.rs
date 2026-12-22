@@ -5,7 +5,7 @@
 use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::ReviewTarget;
+use rdm_core::model::{ReviewGuidance, ReviewTarget};
 use rdm_ext_reviews::ReviewsExtension;
 use rdm_ext_reviews::model::{Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict};
 use rdm_extkit::items::{Calls, TopLevel};
@@ -68,6 +68,10 @@ fn store() -> MemoryStore {
         }),
         change_branch: None,
         follows: follows.map(str::to_string),
+        guidance: follows.map(|_| ReviewGuidance {
+            revision: "a".repeat(40),
+            documents: vec!["docs/guidance/testing.md".to_string()],
+        }),
         comments,
     };
     for (doc, body) in [

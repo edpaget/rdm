@@ -1832,6 +1832,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
                 comments: vec![rdm_ext_reviews::model::ReviewComment {
                     anchor_state: Some(rdm_core::model::AnchorState::WholeDocument),
                     intended_path: None,
@@ -1873,6 +1874,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
                 comments: vec![rdm_ext_reviews::model::ReviewComment {
                     anchor_state: None,
                     intended_path: None,

@@ -13,7 +13,7 @@ use chrono::{TimeZone, Utc};
 use rdm_core::document::{DeclaredKeys, Document};
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{AnchorState, ReviewTarget};
+use rdm_core::model::{AnchorState, ReviewGuidance, ReviewTarget};
 use rdm_core::vocabulary::base_registry;
 use rdm_core::vocabulary::{ACTIVE, IMPLEMENTS, REVIEW};
 use rdm_ext_reviews::ReviewsExtension;
@@ -147,9 +147,13 @@ fn describe_review_fields_match() {
         comments: vec![],
         implements: None,
         change_branch: None,
-        // Set so the optional key is serialized and compared against
-        // the described `follows` field.
+        // Set so the optional keys are serialized and compared against
+        // the described `follows` and `guidance` fields.
         follows: Some("2026-06-30-0900-c3d4".to_string()),
+        guidance: Some(ReviewGuidance {
+            revision: "a".repeat(40),
+            documents: vec!["docs/guidance/testing.md".to_string()],
+        }),
     };
     assert_fields_match(&sample, &review_entity());
 }
@@ -618,6 +622,7 @@ fn render_review_document_round_trip() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
         body: "Overall summary.\n".to_string(),
         unknown: UnknownKeys::default(),
@@ -660,6 +665,7 @@ fn render_review_document_omits_absent_optionals() {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         },
         body: String::new(),
         unknown: UnknownKeys::default(),
@@ -857,6 +863,10 @@ fn a_review_with_awkward_strings_reads_back_as_written() {
                 implements: None,
                 change_branch: Some(s.clone()),
                 follows: Some(s.clone()),
+                guidance: Some(ReviewGuidance {
+                    revision: s.clone(),
+                    documents: vec![s.clone(), s.clone()],
+                }),
             },
             body: "Summary.\n".to_string(),
             unknown: UnknownKeys::default(),
@@ -1017,6 +1027,7 @@ fn a_review_is_read_back_whole_and_written_the_same_twice() {
             }),
             change_branch: Some(s.clone()),
             follows: Some(s.clone()),
+            guidance: None,
             comments,
         };
         assert_stable(review, "Summary.\n", &format!("review {s:?}"));
@@ -1162,6 +1173,10 @@ fn full_review() -> Review {
         implements: Some(ItemRef::Plan { slug: s() }),
         change_branch: Some(s()),
         follows: Some(s()),
+        guidance: Some(ReviewGuidance {
+            revision: s(),
+            documents: vec![s(), s()],
+        }),
     }
 }
 
@@ -1317,7 +1332,12 @@ const RENDERED: &[(&str, &str)] = &[
 #[test]
 fn a_review_is_written_as_before_for_every_last_value_shape() {
     let mut cases = Vec::new();
-    rendering_cases_of(&mut cases, "review", &full_review(), |r, v| {
+    // Without guidance, as the recorded renderings were written.
+    let review = Review {
+        guidance: None,
+        ..full_review()
+    };
+    rendering_cases_of(&mut cases, "review", &review, |r, v| {
         r.follows = Some(v);
     });
     assert_eq!(cases.len(), RENDERED.len());
@@ -1353,6 +1373,7 @@ fn store_with_a_review() -> MemoryStore {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
             comments: vec![ReviewComment {
                 id: 1,
                 doc: None,

@@ -236,6 +236,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
         )
         .unwrap()

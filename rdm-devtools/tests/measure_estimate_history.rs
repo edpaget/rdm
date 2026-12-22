@@ -152,6 +152,7 @@ fn plan_repo() -> tempfile::TempDir {
                 implements,
                 change_branch: None,
                 follows: None,
+                guidance: None,
             },
         )
         .expect("review");

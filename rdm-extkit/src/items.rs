@@ -40,7 +40,7 @@
 use chrono::NaiveDate;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::json::PlanRefJson;
-use rdm_core::model::{Difficulty, ModelTier, Priority, ReviewTarget};
+use rdm_core::model::{Difficulty, ModelTier, Priority, ReviewGuidance, ReviewTarget};
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, HostStore, Ports};
 use rdm_kernel::kind::{KindRegistry, Lifecycle};
 use rdm_kernel::store::{DirEntry, RelPath, Revision, Store, VersionedStore};
@@ -470,6 +470,9 @@ pub struct ReviewRecord {
     /// The id of the change review this one follows.
     #[serde(default)]
     pub follows: Option<String>,
+    /// The project guidance it was judged by, if recorded.
+    #[serde(default)]
+    pub guidance: Option<ReviewGuidance>,
     /// Its summary body.
     #[serde(default)]
     pub body: String,
@@ -1002,6 +1005,7 @@ mod tests {
             submitted: None,
             implements,
             follows: None,
+            guidance: None,
             body: String::new(),
             comments: Vec::new(),
         };

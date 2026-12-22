@@ -125,6 +125,7 @@ fn every_annotation_links_out_to_the_forge_at_its_pinned_revision() {
                 }),
                 change_branch: None,
                 follows: None,
+                guidance: None,
                 comments: vec![
                     comment(
                         1,

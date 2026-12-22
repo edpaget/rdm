@@ -36,7 +36,7 @@ use crate::ops::{
     ReviewFilter, ReviewTransition, UpdateComment,
 };
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{AnchorState, ReviewTarget};
+use rdm_core::model::{AnchorState, ReviewGuidance, ReviewTarget, is_full_commit_sha};
 use rdm_core::ops::BodyUpdate;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
@@ -322,6 +322,11 @@ fn operations() -> Vec<OperationSpec> {
                     string(),
                     "Review author (defaults to $RDM_REVIEW_AUTHOR, then $USER)"
                 ),
+                "guidance": described(
+                    string(),
+                    "The guidance the review was judged by: what \
+                     `rdm guidance list --format json` printed"
+                ),
                 "body": described(string(), "Initial summary body for the review")
             }),
             output: review_schema(),
@@ -330,6 +335,7 @@ fn operations() -> Vec<OperationSpec> {
                 .body("body", BodyInput::FlagOrEditor)
                 .flag("body", hyphen())
                 .flag("follows", named("REVIEW_ID"))
+                .flag("guidance", named("JSON"))
                 .conflict("follows", "base")
                 .command(CommandHint::default().about(START_ABOUT).group_about(
                     "Author document reviews and inspect items awaiting \
@@ -750,7 +756,42 @@ struct StartInput {
     implements: Option<String>,
     follows: Option<String>,
     author: Option<String>,
+    guidance: Option<String>,
     body: Option<String>,
+}
+
+/// What is read of `rdm guidance list --format json`'s output: every other
+/// key is ignored.
+#[derive(Deserialize)]
+struct GuidanceSelection {
+    revision: String,
+    documents: Vec<GuidanceDocument>,
+}
+
+/// One document of a [`GuidanceSelection`].
+#[derive(Deserialize)]
+struct GuidanceDocument {
+    path: String,
+}
+
+/// The guidance `raw`, the JSON `rdm guidance list` printed, records.
+fn parse_guidance(raw: &str) -> Result<ReviewGuidance, ExtensionError> {
+    let selection: GuidanceSelection = serde_json::from_str(raw).map_err(|err| {
+        KIT.invalid_input(format!(
+            "guidance is not what `rdm guidance list --format json` prints: {err}"
+        ))
+    })?;
+    if !is_full_commit_sha(&selection.revision) {
+        return Err(KIT.invalid_input(format!(
+            "guidance names the revision `{}`, which is not a full 40-character commit SHA — \
+             pass what `rdm guidance list --format json` printed",
+            selection.revision
+        )));
+    }
+    Ok(ReviewGuidance {
+        revision: selection.revision,
+        documents: selection.documents.into_iter().map(|d| d.path).collect(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -1247,12 +1288,14 @@ impl Extension for ReviewsExtension {
                     implements,
                     follows,
                     author,
+                    guidance,
                     body,
                 } = KIT.input(raw)?;
                 conflicts(&[("follows", follows.is_some(), "base", base.is_some())])?;
                 let author = author.or(actor).ok_or_else(|| {
                     KIT.invalid_input("no review author: pass author, or call with an actor")
                 })?;
+                let guidance = guidance.as_deref().map(parse_guidance).transpose()?;
                 let parsed = rdm_core::model::parse_review_target_ref(
                     store.host_ref().kinds(),
                     &store,
@@ -1291,6 +1334,7 @@ impl Extension for ReviewsExtension {
                         implements: implements_ref.map(ReviewTarget::from),
                         change_branch,
                         follows: follows.as_deref(),
+                        guidance,
                     },
                 )
                 .map_err(core)?;

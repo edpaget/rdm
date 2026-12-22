@@ -563,6 +563,19 @@ comments:
 | `change_branch` | no | string | Source-repo branch the change was on, used to pick the tip anchor drift is measured against. Absent on a detached HEAD |
 | `implements` | no | item ref | The `rdm:plan/<slug>` this change implements. Only meaningful on a `change` target; absent on every other kind, so every pre-existing review file still loads |
 | `follows` | no | string | Id of the earlier `change` review this one follows. Present only on a follow-up, written once by `rdm review start --follows <id>` |
+| `guidance` | no | object | The project [guidance](guidance.md) the review was judged by. On a review of any target kind, not only a change |
+
+`guidance` holds the source-repository commit the documents were read at and
+their paths, written once by `rdm review start --guidance <json>`. An empty
+`documents` says that no document applied; no `guidance` key says that none was
+recorded:
+
+```yaml
+guidance:
+  revision: 9b2d1c0a9b2d1c0a9b2d1c0a9b2d1c0a9b2d1c0a   # always a full 40-char SHA
+  documents:
+    - docs/guidance/testing.md
+```
 
 A **follow-up** review covers only the commits after the review it follows, so
 its `base` is that review's `head`:

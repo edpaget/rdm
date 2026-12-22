@@ -218,6 +218,7 @@ fn approve_the_phase(store: &mut MemoryStore) {
                 }),
                 change_branch: None,
                 follows: None,
+                guidance: None,
                 comments: Vec::new(),
             },
             body: "Looks right.".to_string(),

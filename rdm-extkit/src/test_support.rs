@@ -1284,6 +1284,8 @@ struct ReviewFields {
     implements: Option<rdm_core::item_ref::ItemRef>,
     #[serde(default)]
     follows: Option<String>,
+    #[serde(default)]
+    guidance: Option<rdm_core::model::ReviewGuidance>,
     comments: Vec<CommentBody>,
 }
 
@@ -1524,6 +1526,9 @@ fn review_record(
     }
     if let Some(follows) = &fm.follows {
         out["follows"] = json!(follows);
+    }
+    if let Some(guidance) = &fm.guidance {
+        out["guidance"] = json!(guidance);
     }
     out
 }

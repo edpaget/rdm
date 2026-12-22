@@ -643,6 +643,21 @@ Surfaced two ways:
   `rdm backlinks rdm:src@<sha>` — see
   [Commit references are links](#commit-references-are-links).
 
+## Recorded guidance (`--guidance`)
+
+```
+rdm review start --on change/HEAD --guidance "$(rdm guidance list … --format json)" --project <p>
+```
+
+A review of any target can record the project [guidance](guidance.md) it was
+judged by. `--guidance` takes the JSON `rdm guidance list` printed, and the
+review keeps its `revision` and each document's `path`; every other key is
+ignored. JSON that does not parse, a revision that is not a full 40-character
+SHA, and a document without a path are refused, and no review is started. The
+record is written once and never changed. `rdm review show` prints it as a
+`Guidance` line, and as `guidance: { revision, documents }` with
+`--format json`.
+
 ## Follow-up reviews (`--follows`)
 
 ```

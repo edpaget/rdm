@@ -533,6 +533,7 @@ mod tests {
             implements: None,
             change_branch: None,
             follows: None,
+            guidance: None,
         };
 
         // WEB path: the browser selected "Added since review" in the
