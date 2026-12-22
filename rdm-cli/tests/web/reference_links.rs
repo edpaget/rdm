@@ -3,7 +3,7 @@
 //! them) or as bare stems and slugs (as older rdm wrote them), and a body
 //! renders every `rdm:` link form as it always has.
 
-mod support;
+use crate::support;
 
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use rdm_kernel::store::Store;
@@ -543,6 +543,8 @@ fn referenced_by_items(html: &str) -> Vec<&str> {
         .collect()
 }
 
+/// The entries are in the order of the kinds, which is the order `rdm`
+/// registers their extensions in: roadmaps, tasks, plans, reviews, runs.
 #[tokio::test]
 async fn backlinks_embed_and_referenced_by_render_as_before() {
     use serde_json::json;
@@ -564,9 +566,9 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
         (
             "/projects/demo/roadmaps/auth/phases/phase-1-design",
             json!([
-                {"kind": "task", "slug": "t", "document": "task/t", "range_start": 4, "range_end": 43},
                 {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
                  "document": "phase/auth/phase-2-build", "range_start": 6, "range_end": 32},
+                {"kind": "task", "slug": "t", "document": "task/t", "range_start": 4, "range_end": 43},
                 {"kind": "plan", "slug": "p", "document": "plan/p", "field": "implements"},
                 {"kind": "review", "id": id, "comment": null, "document": format!("review/{id}"),
                  "range_start": 9, "range_end": 35},
@@ -574,19 +576,19 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
                  "range_start": 7, "range_end": 46},
             ]),
             json!([
-                {"href": "/projects/demo/tasks/t", "title": "t"},
                 {"href": "/projects/demo/roadmaps/auth/phases/phase-2-build", "title": "Phase 2: build"},
+                {"href": "/projects/demo/tasks/t", "title": "t"},
                 {"href": "/projects/demo/docs/plan/p", "title": "p"},
                 {"href": review_hash, "title": "Review by tester"},
                 {"href": comment(1), "title": "Review by tester"},
             ]),
             vec![
-                badge("Task", "/projects/demo/tasks/t", "t"),
                 badge(
                     "Phase",
                     "/projects/demo/roadmaps/auth/phases/phase-2-build",
                     "Phase 2: build",
                 ),
+                badge("Task", "/projects/demo/tasks/t", "t"),
                 badge("Plan", "/projects/demo/docs/plan/p", "p"),
                 badge("Review", &review_hash, "Review by tester"),
                 badge("Review", &comment(1), "Review by tester"),
@@ -600,12 +602,12 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
                  "document": "phase/auth/phase-1-design", "range_start": 3, "range_end": 18},
                 {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
                  "document": "phase/auth/phase-1-design", "range_start": 25, "range_end": 46},
-                {"kind": "run", "run": "2026-01-01-0000-abcd",
-                 "document": "run/2026-01-01-0000-abcd", "range_start": 4, "range_end": 19},
                 {"kind": "plan", "slug": "p", "document": "plan/p", "range_start": 7, "range_end": 22},
                 {"kind": "plan", "slug": "q", "document": "plan/q", "field": "implements"},
                 {"kind": "review", "id": id, "comment": 2, "document": format!("review/{id}#comment-2"),
                  "range_start": 8, "range_end": 23},
+                {"kind": "run", "run": "2026-01-01-0000-abcd",
+                 "document": "run/2026-01-01-0000-abcd", "range_start": 4, "range_end": 19},
             ]),
             // A run has no page to link to.
             json!([

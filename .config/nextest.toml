@@ -23,7 +23,7 @@ slow-timeout = { period = "300s", terminate-after = 6 }
 max-threads = 4
 
 [[profile.default.overrides]]
-filter = "package(rdm-server) & kind(test)"
+filter = "(package(rdm-server) & kind(test)) | (package(rdm-cli) & binary(web))"
 test-group = "server-integration"
 
 # rdm-devtools lifecycle tests spawn real process groups; a teardown regression

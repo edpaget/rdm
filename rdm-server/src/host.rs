@@ -48,15 +48,38 @@ use crate::state::AppState;
 /// # Examples
 ///
 /// ```
-/// use rdm_host::ExtensionHost;
+/// use rdm_host::{Extension, ExtensionError, ExtensionHost, Host, Manifest};
 /// use rdm_server::host::ServerHost;
+/// use serde_json::{Value, json};
+///
+/// struct Hello;
+///
+/// impl Extension for Hello {
+///     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+///         let manifest = json!({
+///             "name": "hello",
+///             "version": "1.0.0",
+///             "api": "^0.1.8",
+///             "operations": [{
+///                 "name": "hello.say",
+///                 "summary": "Says hello",
+///                 "input": {},
+///                 "output": {},
+///                 "mutates": false,
+///             }],
+///         });
+///         Ok(serde_json::from_value(manifest).unwrap())
+///     }
+///
+///     fn call(&mut self, _: &str, _: Value, _: &mut dyn Host) -> Result<Value, ExtensionError> {
+///         Ok(json!("hello"))
+///     }
+/// }
 ///
 /// let host = ServerHost::new(|| {
-///     ExtensionHost::builder(rdm_core::vocabulary::base_registry())
-///         .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+///     ExtensionHost::builder(rdm_core::vocabulary::base_registry()).extension(Box::new(Hello))
 /// });
-/// assert!(host.kinds().kind("task").is_some());
-/// assert!(host.host().operation("task.create").is_some());
+/// assert!(host.host().operation("hello.say").is_some());
 /// ```
 #[derive(Clone)]
 pub struct ServerHost {
@@ -412,13 +435,6 @@ impl AppState {
     }
 }
 
-/// A session over `state` for `request`, on the calling thread: what the
-/// unit tests drive a module's operation reads with.
-#[cfg(test)]
-pub(crate) fn test_session(state: &AppState, request: RequestCall) -> Session {
-    Session::new(state, request)
-}
-
 impl AppState {
     /// Runs `f` over a [`Session`] for `request` on a blocking thread, so a
     /// request that waits on an executable extension never holds up a
@@ -474,7 +490,7 @@ mod tests {
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
         rdm_kernel::store::Store::commit(&mut store).unwrap();
         let state = AppState {
-            host: crate::test_host(),
+            host: crate::test_ext::host(),
             loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             ..Default::default()
@@ -511,33 +527,14 @@ mod tests {
     #[tokio::test]
     async fn the_actor_header_is_the_calls_actor() {
         let (_dir, state) = setup();
-        let (status, task) = post_op(
-            &state,
-            "task.create",
-            json!({ "project": "demo", "slug": "t", "title": "T" }),
-            &[],
-        )
-        .await;
-        assert_eq!(status, 200, "{task}");
-        let (status, started) = post_op(
-            &state,
-            "review.start",
-            json!({ "project": "demo", "on": "task/t" }),
-            &[("x-rdm-actor", "  ed  ")],
-        )
-        .await;
+        let (status, started) =
+            post_op(&state, "note.sign", json!({}), &[("x-rdm-actor", "  ed  ")]).await;
         assert_eq!(status, 200, "{started}");
         assert_eq!(started["output"]["author"], "ed", "{started}");
 
-        // No header (or a blank one) is no actor, so a review needs an
-        // explicit author.
-        let (status, refused) = post_op(
-            &state,
-            "review.start",
-            json!({ "project": "demo", "on": "task/t" }),
-            &[("x-rdm-actor", " ")],
-        )
-        .await;
+        // No header (or a blank one) is no actor.
+        let (status, refused) =
+            post_op(&state, "note.sign", json!({}), &[("x-rdm-actor", " ")]).await;
         assert_eq!(status, 400, "{refused}");
     }
 
@@ -546,7 +543,7 @@ mod tests {
         let (_dir, state) = setup();
         let mut session = Session::new(&state, RequestCall::new("demo", None));
         session
-            .call("task.list", json!({ "project": "demo" }))
+            .call("note.list", json!({ "project": "demo" }))
             .unwrap();
         assert!(!session.mutated(), "a read mutates nothing");
         let err = session
@@ -561,13 +558,13 @@ mod tests {
         );
         session
             .call(
-                "task.create",
+                "note.create",
                 json!({ "project": "demo", "slug": "t", "title": "T" }),
             )
             .unwrap();
         assert!(session.mutated());
         let shown: Value = session
-            .read("task.show", json!({ "project": "demo", "slug": "t" }))
+            .read("note.show", json!({ "project": "demo", "slug": "t" }))
             .unwrap();
         assert_eq!(shown["title"], "T", "{shown}");
     }
@@ -586,7 +583,7 @@ mod tests {
         Store::commit(&mut store).unwrap();
         store.commit_whole_tree("seed").unwrap();
         let state = AppState {
-            host: crate::test_host(),
+            host: crate::test_ext::host(),
             loopback_only: false,
             plan_root: dir.path().to_path_buf(),
             mutation_policy: crate::state::MutationPolicy::Autocommit,
@@ -629,7 +626,7 @@ mod tests {
 
         state
             .session(RequestCall::new("demo", None), |session| {
-                session.call("task.list", json!({ "project": "demo" }))
+                session.call("note.list", json!({ "project": "demo" }))
             })
             .await
             .unwrap()
@@ -639,7 +636,7 @@ mod tests {
         state
             .session(RequestCall::new("demo", None), |session| {
                 session.call(
-                    "task.create",
+                    "note.create",
                     json!({ "project": "demo", "slug": "", "title": "T" }),
                 )
             })
@@ -652,7 +649,7 @@ mod tests {
             .session(RequestCall::new("demo", None), |session| {
                 for slug in ["a", "b"] {
                     session.call(
-                        "task.create",
+                        "note.create",
                         json!({ "project": "demo", "slug": slug, "title": slug }),
                     )?;
                 }
@@ -675,7 +672,7 @@ mod tests {
             .output()
             .unwrap();
         let files = String::from_utf8_lossy(&out.stdout);
-        assert!(files.contains("tasks/a.md"), "{files}");
-        assert!(files.contains("tasks/b.md"), "{files}");
+        assert!(files.contains("notes/a.md"), "{files}");
+        assert!(files.contains("notes/b.md"), "{files}");
     }
 }

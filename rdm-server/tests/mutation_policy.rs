@@ -19,13 +19,12 @@
 
 mod support;
 
-use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
 use rdm_kernel::session::SessionId;
-use rdm_kernel::store::{Store, VersionedStore};
+use rdm_kernel::store::{RelPath, Store, VersionedStore};
 use rdm_server::router::{CHANGESET_HEADER, STAGED_HEADER};
 use rdm_server::state::{AppState, MutationPolicy};
 use rdm_store_git::GitStore;
@@ -78,12 +77,11 @@ async fn spawn(policy: MutationPolicy, changeset: &str) -> (TempDir, SocketAddr,
     (dir, addr, Client::new())
 }
 
-/// POSTs a task create, returning the response.
-async fn create_task(client: &Client, addr: SocketAddr, slug: &str) -> reqwest::Response {
+/// Creates a note through its operation, returning the response.
+async fn create_note(client: &Client, addr: SocketAddr, slug: &str) -> reqwest::Response {
     client
-        .post(format!("http://{addr}/projects/demo/tasks"))
-        .header("accept", "application/hal+json")
-        .json(&serde_json::json!({ "slug": slug, "title": "A Task" }))
+        .post(format!("http://{addr}/ops/note.create"))
+        .json(&serde_json::json!({ "project": "demo", "slug": slug, "title": "A Note" }))
         .send()
         .await
         .unwrap()
@@ -128,8 +126,8 @@ async fn staging_only_default_does_not_commit_and_says_so_on_every_mutating_resp
     let (dir, addr, client) = spawn(MutationPolicy::StagingOnly, "server-cs").await;
     let before = head_sha(dir.path());
 
-    let resp = create_task(&client, addr, "staged-task").await;
-    assert_eq!(resp.status(), 201, "the mutation itself must succeed");
+    let resp = create_note(&client, addr, "staged-note").await;
+    assert_eq!(resp.status(), 200, "the mutation itself must succeed");
 
     // Loud per *mutation*, not merely per process: the response names the
     // changeset and the exact command that lands it.
@@ -159,7 +157,7 @@ async fn staging_only_default_does_not_commit_and_says_so_on_every_mutating_resp
     );
     assert!(
         dir.path()
-            .join("projects/demo/tasks/staged-task.md")
+            .join("projects/demo/notes/staged-note.md")
             .exists(),
         "the write is still on disk — staged, not lost"
     );
@@ -169,7 +167,7 @@ async fn staging_only_default_does_not_commit_and_says_so_on_every_mutating_resp
 async fn staging_only_does_not_tag_safe_method_responses_as_staged() {
     let (_dir, addr, client) = spawn(MutationPolicy::StagingOnly, "server-cs").await;
     let resp = client
-        .get(format!("http://{addr}/projects/demo/tasks"))
+        .get(format!("http://{addr}/projects/demo/docs/note"))
         .header("accept", "application/hal+json")
         .send()
         .await
@@ -190,8 +188,8 @@ async fn autocommit_lands_the_mutation_scoped_to_the_advertised_changeset() {
     let (dir, addr, client) = spawn(MutationPolicy::Autocommit, "server-cs").await;
     let before = head_sha(dir.path());
 
-    let resp = create_task(&client, addr, "landed-task").await;
-    assert_eq!(resp.status(), 201);
+    let resp = create_note(&client, addr, "landed-note").await;
+    assert_eq!(resp.status(), 200);
     assert_eq!(resp.headers().get(CHANGESET_HEADER).unwrap(), "server-cs");
     assert!(
         resp.headers().get(STAGED_HEADER).is_none(),
@@ -206,179 +204,9 @@ async fn autocommit_lands_the_mutation_scoped_to_the_advertised_changeset() {
     // path and nothing else. Whole-set equality, deliberately.
     assert_eq!(
         paths,
-        vec!["projects/demo/tasks/landed-task.md".to_string()],
+        vec!["projects/demo/notes/landed-note.md".to_string()],
         "the commit must be exactly the changeset's one authored path, got {paths:?}"
     );
-}
-
-#[tokio::test]
-async fn autocommit_lands_a_review_verdict_submitted_with_no_summary() {
-    // The regression this covers: `submit_review` used to call
-    // `post_mutate()` from *inside* the `ops::mutate` closure, behind the
-    // guard that decides whether to set a summary. A verdict submitted with
-    // no summary therefore never reached a commit at all.
-    let (dir, addr, client) = spawn(MutationPolicy::Autocommit, "server-cs").await;
-
-    let resp = client
-        .post(format!("http://{addr}/projects/demo/tasks"))
-        .header("accept", "application/hal+json")
-        .json(&serde_json::json!({ "slug": "reviewed-task", "title": "Reviewed" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), 201);
-
-    let resp = client
-        .post(format!("http://{addr}/projects/demo/reviews"))
-        .header("accept", "application/hal+json")
-        .json(&serde_json::json!({
-            "author": "tester",
-            "target": "task/reviewed-task",
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), 201, "review draft must be created");
-    let created: serde_json::Value = resp.json().await.unwrap();
-    let review_id = created["id"].as_str().expect("review id").to_string();
-
-    let resp = client
-        .post(format!(
-            "http://{addr}/projects/demo/reviews/{review_id}/comments"
-        ))
-        .header("accept", "application/hal+json")
-        .json(&serde_json::json!({ "body": "Looks fine." }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), 201, "comment must be added");
-
-    let before = head_sha(dir.path());
-    // No `summary` field at all — the case that used to skip post_mutate.
-    let resp = client
-        .post(format!(
-            "http://{addr}/projects/demo/reviews/{review_id}/submit"
-        ))
-        .header("accept", "application/hal+json")
-        .json(&serde_json::json!({ "verdict": "approve" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), 200, "verdict submission must succeed");
-
-    assert_ne!(
-        head_sha(dir.path()),
-        before,
-        "a verdict submitted with no summary must still reach a commit"
-    );
-}
-
-/// `git status --porcelain` in the temp repo, with the ambient git
-/// environment scrubbed (see [`head_paths`]).
-fn porcelain(root: &Path) -> String {
-    let out = std::process::Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(root)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    String::from_utf8_lossy(&out.stdout).into_owned()
-}
-
-/// Starts a draft review of `plan/<slug>` with a summary, returning its id.
-async fn start_plan_review(client: &Client, addr: SocketAddr, slug: &str) -> String {
-    let resp = client
-        .post(format!("http://{addr}/projects/demo/reviews"))
-        .header("accept", "application/hal+json")
-        .json(&serde_json::json!({
-            "author": "tester",
-            "target": format!("plan/{slug}"),
-            "summary": "Looks right.",
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), 201, "review draft must be created");
-    let created: serde_json::Value = resp.json().await.unwrap();
-    created["id"].as_str().expect("review id").to_string()
-}
-
-/// Submits review `id` approving it.
-async fn approve(client: &Client, addr: SocketAddr, id: &str) -> reqwest::Response {
-    client
-        .post(format!("http://{addr}/projects/demo/reviews/{id}/submit"))
-        .header("accept", "application/hal+json")
-        .json(&serde_json::json!({ "verdict": "approve" }))
-        .send()
-        .await
-        .unwrap()
-}
-
-/// Commits plan `slug` to the repo at `root` with `content` as its file.
-fn commit_plan_file(root: &Path, slug: &str, content: &str) {
-    let mut store = GitStore::new(root).unwrap();
-    store
-        .write(
-            &rdm_ext_plans::kind::plan_path("demo", slug),
-            content.to_string(),
-        )
-        .unwrap();
-    Store::commit(&mut store).unwrap();
-    store.commit_whole_tree("seed: a plan").unwrap();
-}
-
-#[tokio::test]
-async fn a_submit_whose_plan_cannot_be_read_is_refused_and_writes_nothing() {
-    let (dir, addr, client) = spawn(MutationPolicy::Autocommit, "server-cs").await;
-    commit_plan_file(dir.path(), "p1", "---\nplan: [unclosed\n---\n");
-    let id = start_plan_review(&client, addr, "p1").await;
-    let plan_file = dir.path().join("projects/demo/plans/p1.md");
-    let review_file = dir.path().join(format!("projects/demo/reviews/{id}.md"));
-    let plan_before = std::fs::read(&plan_file).unwrap();
-    let review_before = std::fs::read(&review_file).unwrap();
-    let before = head_sha(dir.path());
-
-    let resp = approve(&client, addr, &id).await;
-    assert!(resp.status().is_server_error(), "{}", resp.status());
-
-    assert_eq!(head_sha(dir.path()), before, "nothing was committed");
-    assert_eq!(std::fs::read(&plan_file).unwrap(), plan_before);
-    assert_eq!(std::fs::read(&review_file).unwrap(), review_before);
-    assert_eq!(porcelain(dir.path()), "", "nothing is left on disk");
-}
-
-#[tokio::test]
-async fn a_plan_review_submit_lands_the_review_and_the_plan_in_one_commit() {
-    let (dir, addr, client) = spawn(MutationPolicy::Autocommit, "server-cs").await;
-    commit_plan_file(
-        dir.path(),
-        "p1",
-        "---\nproject: demo\nplan: p1\ntitle: P1\nimplements: rdm:task/item-x\n\
-         status: draft\ncreated: 2026-09-13\nupdated: 2026-09-13\n---\n",
-    );
-    let id = start_plan_review(&client, addr, "p1").await;
-    let before = head_sha(dir.path());
-
-    let resp = approve(&client, addr, &id).await;
-    assert_eq!(resp.status(), 200);
-
-    assert_ne!(head_sha(dir.path()), before);
-    let mut paths = head_paths(dir.path());
-    paths.sort();
-    assert_eq!(
-        paths,
-        [
-            "projects/demo/plans/p1.md".to_string(),
-            format!("projects/demo/reviews/{id}.md"),
-        ]
-    );
-    let plan_md = std::fs::read_to_string(dir.path().join("projects/demo/plans/p1.md")).unwrap();
-    assert!(plan_md.contains("status: approved"), "{plan_md}");
 }
 
 // ==================== Loud-failure branches of post_mutate ====================
@@ -401,25 +229,18 @@ fn seed_repo() -> TempDir {
     dir
 }
 
-/// Creates a task the way a handler does — through a store pinned to the
-/// server's changeset, so the write is journaled under it.
-fn journal_task(root: &Path, changeset: &str, slug: &str) {
+/// Writes a note through a store pinned to the server's changeset, so the
+/// write is journaled under it.
+fn journal_note(root: &Path, changeset: &str, slug: &str) {
     let mut store =
         GitStore::new(root)
             .unwrap()
             .with_session_id(SessionId::new(changeset).unwrap_or_else(|| {
                 panic!("'{changeset}' must be a usable changeset id");
             }));
-    seed_task(
-        &mut store,
-        SeedTask {
-            project: "demo",
-            slug,
-            title: "A Task",
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let path = RelPath::new(&format!("projects/demo/notes/{slug}.md")).unwrap();
+    let text = "---\ntitle: A Note\nstatus: open\n---\n".to_string();
+    Store::write(&mut store, &path, text).unwrap();
     Store::commit(&mut store).unwrap();
 }
 
@@ -440,7 +261,7 @@ async fn autocommit_is_silent_when_it_lands_cleanly() {
     // The baseline the two tests below are read against: without this, a
     // notice asserted there could just be unconditional noise.
     let dir = seed_repo();
-    journal_task(dir.path(), "server-cs", "clean-task");
+    journal_note(dir.path(), "server-cs", "clean-note");
 
     let notices = autocommit_state(dir.path(), "server-cs").post_mutate_notices();
     assert!(
@@ -456,9 +277,9 @@ async fn autocommit_reports_a_vanished_journaled_path_even_when_it_lands_nothing
     // correctly produces no SHA. Reporting only "landed nothing" would read as
     // "the changeset was empty" when in fact the server's write disappeared.
     let dir = seed_repo();
-    journal_task(dir.path(), "server-cs", "vanishing-task");
-    let path = dir.path().join("projects/demo/tasks/vanishing-task.md");
-    assert!(path.exists(), "precondition: the task file was written");
+    journal_note(dir.path(), "server-cs", "vanishing-note");
+    let path = dir.path().join("projects/demo/notes/vanishing-note.md");
+    assert!(path.exists(), "precondition: the note file was written");
     std::fs::remove_file(&path).unwrap();
 
     let before = head_sha(dir.path());
@@ -469,7 +290,7 @@ async fn autocommit_reports_a_vanished_journaled_path_even_when_it_lands_nothing
         "the operator must be told nothing landed: {joined}"
     );
     assert!(
-        joined.contains("no longer on disk") && joined.contains("vanishing-task.md"),
+        joined.contains("no longer on disk") && joined.contains("vanishing-note.md"),
         "and must be told WHY — which path vanished: {joined}"
     );
     assert!(
@@ -489,9 +310,9 @@ async fn autocommit_reports_a_vanished_journaled_path_alongside_what_it_landed()
     // — the skipped path stays claimed by the changeset (truncation covers
     // only what landed) while the file backing it is gone.
     let dir = seed_repo();
-    journal_task(dir.path(), "server-cs", "survivor");
-    journal_task(dir.path(), "server-cs", "casualty");
-    std::fs::remove_file(dir.path().join("projects/demo/tasks/casualty.md")).unwrap();
+    journal_note(dir.path(), "server-cs", "survivor");
+    journal_note(dir.path(), "server-cs", "casualty");
+    std::fs::remove_file(dir.path().join("projects/demo/notes/casualty.md")).unwrap();
 
     let before = head_sha(dir.path());
     let notices = autocommit_state(dir.path(), "server-cs").post_mutate_notices();
@@ -508,11 +329,11 @@ async fn autocommit_reports_a_vanished_journaled_path_alongside_what_it_landed()
     assert_ne!(head_sha(dir.path()), before, "the survivor must land");
     let paths = head_paths(dir.path());
     assert!(
-        paths.iter().any(|p| p == "projects/demo/tasks/survivor.md"),
+        paths.iter().any(|p| p == "projects/demo/notes/survivor.md"),
         "the surviving path must be in the commit, got {paths:?}"
     );
     assert!(
-        !paths.iter().any(|p| p == "projects/demo/tasks/casualty.md"),
+        !paths.iter().any(|p| p == "projects/demo/notes/casualty.md"),
         "a vanished path must never be committed, got {paths:?}"
     );
 }
@@ -560,5 +381,34 @@ async fn staging_only_notices_are_exactly_the_per_mutation_staged_warning() {
             .join("\n")
             .contains("NOT committed"),
         "and it must be unmistakable"
+    );
+}
+
+/// A route an extension declares is held to the same policy: what one call
+/// of it writes is one commit, and a call that writes nothing is none.
+#[tokio::test]
+async fn autocommit_lands_a_contributed_route_s_writes_in_one_commit() {
+    let (dir, addr, client) = spawn(MutationPolicy::Autocommit, "server-cs").await;
+    let before = head_sha(dir.path());
+    let post = |note: serde_json::Value| {
+        let url = format!("http://{addr}/x/notes/projects/demo/notes");
+        client.post(url).json(&note).send()
+    };
+    let refused = serde_json::json!({ "slug": "no", "title": "No", "status_code": 409 });
+    assert_eq!(post(refused).await.unwrap().status(), 409);
+    assert_eq!(head_sha(dir.path()), before);
+
+    let resp = post(serde_json::json!({ "slug": "yes", "title": "Yes" })).await;
+    let resp = resp.unwrap();
+    assert_eq!(resp.status(), 201);
+    assert!(resp.headers().get(STAGED_HEADER).is_none());
+    let mut paths = head_paths(dir.path());
+    paths.sort();
+    assert_eq!(
+        paths,
+        [
+            "projects/demo/notes/yes.md",
+            "projects/demo/sections/yes/intro.md"
+        ]
     );
 }

@@ -50,29 +50,7 @@ required-features = ["git"]
 name = "docs"
 required-features = ["git"]
 
-# Seeds and commits through the host's plan-repo operations.
-[[test]]
-name = "host_writes"
-required-features = ["git"]
-
-# Seeds and commits through the host's plan-repo operations.
-[[test]]
-name = "route_operations"
-required-features = ["git"]
-
 [dev-dependencies]
-# The built-in extensions the tests serve requests with: the server itself
-# reaches plan data only through the host it is given.
-rdm-ext-gates = { path = "../rdm-ext-gates" }
-rdm-ext-links = { path = "../rdm-ext-links" }
-rdm-ext-plans = { path = "../rdm-ext-plans" }
-rdm-ext-projects = { path = "../rdm-ext-projects" }
-rdm-ext-reviews = { path = "../rdm-ext-reviews" }
-rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }
-rdm-ext-runs = { path = "../rdm-ext-runs" }
-rdm-ext-search = { path = "../rdm-ext-search" }
-rdm-ext-tasks = { path = "../rdm-ext-tasks" }
-rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 tower = { workspace = true }
 tempfile = { workspace = true }
 reqwest = { workspace = true }

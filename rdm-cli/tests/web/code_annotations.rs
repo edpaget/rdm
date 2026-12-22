@@ -21,7 +21,7 @@
 //! — and a task whose body links `rdm:src/src/lib.rs@H#L2`, `rdm:src@H`, and
 //! a malformed `rdm:src@`.
 
-mod support;
+use crate::support;
 
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;

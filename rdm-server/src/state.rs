@@ -535,7 +535,7 @@ mod tests {
 
     fn state_with(policy: MutationPolicy, changeset: Option<&str>) -> AppState {
         AppState {
-            host: crate::test_host(),
+            host: crate::test_ext::host(),
             loopback_only: false,
             mutation_policy: policy,
             changeset: changeset.map(str::to_string),

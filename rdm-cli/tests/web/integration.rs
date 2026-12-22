@@ -1,4 +1,4 @@
-mod support;
+use crate::support;
 
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 use std::net::SocketAddr;

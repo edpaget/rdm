@@ -2,7 +2,7 @@
 //! filtered kinds do not have is a 400 carrying the search extension's
 //! refusal, and a valid one keeps only the hits in that status.
 
-mod support;
+use crate::support;
 
 use std::net::SocketAddr;
 

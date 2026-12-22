@@ -2,17 +2,15 @@
 //! a git-backed plan repo: where they are mounted, what a request to one
 //! writes, what it can reach, and what a refusal looks like.
 
-#[path = "support/ext.rs"]
-mod ext;
-#[path = "support/server.rs"]
-mod server;
+mod support;
 
-use ext::{APP_JS, Guard, LOGO, OnePage};
 use rdm_host::{EventName, Extension};
 use rdm_server::router::{CHANGESET_HEADER, STAGED_HEADER};
 use reqwest::{Method, Response};
 use serde_json::{Value, json};
-use server::{SERVER_CS, Server, header};
+use support::ext;
+use support::ext::{APP_JS, Guard, LOGO, OnePage};
+use support::server::{SERVER_CS, Server, header};
 
 /// The response's body as JSON, after checking its status.
 async fn json_of(response: Response, status: u16) -> Value {

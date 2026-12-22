@@ -5,7 +5,7 @@
 //! The server runs over a real git-backed plan repo, seeded through `/ops`,
 //! with a test-only extension registered beside the built-ins.
 
-mod support;
+use crate::support;
 
 use std::net::SocketAddr;
 use std::path::Path;

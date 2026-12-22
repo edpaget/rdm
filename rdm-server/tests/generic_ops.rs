@@ -5,16 +5,11 @@
 
 mod support;
 
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 
-use rdm_host::semver::{Version, VersionReq};
-use rdm_host::{
-    ErrorClass, Event, EventDetail, EventName, Extension, ExtensionError, Host, Manifest, Reason,
-    Subscription, Verdict,
-};
+use rdm_host::EventName;
 use rdm_kernel::session::SessionId;
 use rdm_kernel::store::repo::PlanRepo;
 use rdm_kernel::store::{Store, VersionedStore};
@@ -25,6 +20,8 @@ use rdm_store_git::GitStore;
 use reqwest::Client;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+use support::ext::Guard;
 
 /// A committed git plan repo with project `demo`, served with `host`.
 async fn spawn(host: ServerHost) -> (TempDir, SocketAddr, Client) {
@@ -107,13 +104,13 @@ fn dirty(root: &Path) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn task_create_then_show_round_trips_and_only_the_create_is_staged() {
+async fn note_create_then_show_round_trips_and_only_the_create_is_staged() {
     let (_dir, addr, client) = spawn(support::host()).await;
 
     let resp = call(
         &client,
         addr,
-        "task.create",
+        "note.create",
         json!({ "project": "demo", "slug": "t1", "title": "T" }),
     )
     .await;
@@ -123,7 +120,7 @@ async fn task_create_then_show_round_trips_and_only_the_create_is_staged() {
     let resp = call(
         &client,
         addr,
-        "task.show",
+        "note.show",
         json!({ "project": "demo", "slug": "t1" }),
     )
     .await;
@@ -140,7 +137,7 @@ async fn input_the_schema_refuses_is_a_bad_request_naming_it() {
     let resp = call(
         &client,
         addr,
-        "task.create",
+        "note.create",
         json!({ "project": "demo", "title": "T" }),
     )
     .await;
@@ -151,68 +148,16 @@ async fn input_the_schema_refuses_is_a_bad_request_naming_it() {
     assert!(detail.contains("slug"), "{detail}");
 }
 
-/// A built-in that subscribes to `event` on tasks and refuses one titled
-/// `forbidden`.
-struct Gatekeeper(EventName);
-
-impl Extension for Gatekeeper {
-    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        Ok(Manifest {
-            name: "gatekeeper".to_string(),
-            version: Version::new(1, 0, 0),
-            api: VersionReq::parse("^0.1").unwrap(),
-            requires: BTreeMap::new(),
-            operations: Vec::new(),
-            subscriptions: vec![Subscription {
-                event: self.0,
-                kinds: vec!["task".to_string()],
-                detail: EventDetail::Full,
-            }],
-            routes: Vec::new(),
-            assets: Vec::new(),
-        })
-    }
-
-    fn call(&mut self, op: &str, _: Value, _: &mut dyn Host) -> Result<Value, ExtensionError> {
-        Err(ExtensionError::new(
-            "gatekeeper.unknown",
-            format!("no operation {op}"),
-            ErrorClass::NotFound,
-        ))
-    }
-
-    fn event(&mut self, event: &Event, _: &mut dyn Host) -> Result<Verdict, ExtensionError> {
-        let forbidden = event.changes.iter().any(|change| {
-            change
-                .delta
-                .as_ref()
-                .and_then(|delta| delta.new.as_deref())
-                .and_then(|text| rdm_kernel::Doc::parse(text).ok())
-                .and_then(|doc| rdm_kernel::query::scalar(&doc, "title").ok().flatten())
-                .as_deref()
-                == Some("forbidden")
-        });
-        Ok(if forbidden {
-            Verdict::Refuse(vec![Reason {
-                doc: None,
-                message: "a task may not be titled `forbidden`".to_string(),
-            }])
-        } else {
-            Verdict::Accept
-        })
-    }
-}
-
 #[tokio::test]
 async fn a_pre_write_or_validate_refusal_is_a_conflict_and_writes_nothing() {
     for event in [EventName::PreWrite, EventName::Validate] {
-        let host = support::host_with(move || vec![Box::new(Gatekeeper(event)) as Box<_>]);
+        let host = support::host_with(move || vec![Box::new(Guard(event)) as Box<_>]);
         let (dir, addr, client) = spawn(host).await;
 
         let resp = call(
             &client,
             addr,
-            "task.create",
+            "note.create",
             json!({ "project": "demo", "slug": "nope", "title": "forbidden" }),
         )
         .await;
@@ -223,15 +168,15 @@ async fn a_pre_write_or_validate_refusal_is_a_conflict_and_writes_nothing() {
             "{event:?}: {body}"
         );
         assert!(
-            !dir.path().join("projects/demo/tasks/nope.md").exists(),
-            "{event:?}: the task was written"
+            !dir.path().join("projects/demo/notes/nope.md").exists(),
+            "{event:?}: the note was written"
         );
         assert_eq!(dirty(dir.path()), Vec::<String>::new(), "{event:?}");
 
         let resp = call(
             &client,
             addr,
-            "task.create",
+            "note.create",
             json!({ "project": "demo", "slug": "fine", "title": "Fine" }),
         )
         .await;
@@ -276,7 +221,7 @@ async fn every_operation_is_described_in_json_hal_and_html() {
     assert_eq!(resp.status(), 200);
     assert!(content_type(&resp).starts_with("text/html"));
     let html = resp.text().await.unwrap();
-    assert!(html.contains("task.create"), "{html}");
+    assert!(html.contains("note.create"), "{html}");
 
     for name in &names {
         let path = format!("/ops/{name}");

@@ -10,7 +10,7 @@
 //! Everything is seeded through `rdm-core` against a temp plan repo, exactly
 //! as `tests/integration.rs` does, and driven through a real TCP server.
 
-mod support;
+use crate::support;
 
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 use std::net::SocketAddr;

@@ -188,7 +188,8 @@ impl Extension for Notes {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         let string = || json!({ "type": "string" });
         let note = json!({
-            "project": string(), "slug": string(), "title": string(), "body": string(),
+            "project": string(), "slug": { "type": "string", "minLength": 1 },
+            "title": string(), "body": string(),
             "status": { "type": "string", "enum": ["open", "done"] }, "follows": string(),
         });
         Ok(Manifest {
@@ -218,8 +219,10 @@ impl Extension for Notes {
                     json!({ "op": string(), "input": { "type": "object" } }),
                     &["op", "input"],
                 ),
+                operation("note.sign", false, json!({}), &[]),
                 page_operation("note.page", false),
                 page_operation("note.create-page", true),
+                page_operation("note.update-page", true),
                 page_operation("note.relay-page", true),
                 page_operation("note.echo-page", false),
             ],
@@ -235,6 +238,12 @@ impl Extension for Notes {
                     "/projects/{project}/notes",
                     "note.create-page",
                 ),
+                RouteSpec::new(
+                    RouteMethod::Patch,
+                    "/projects/{project}/notes/{note}",
+                    "note.update-page",
+                )
+                .produces(&["application/json"]),
                 RouteSpec::new(
                     RouteMethod::Post,
                     "/projects/{project}/relay",
@@ -254,6 +263,7 @@ impl Extension for Notes {
                 .context("gate.override", "override_gate"),
                 RouteSpec::new(RouteMethod::Post, "/mirror", "note.echo-page"),
                 RouteSpec::new(RouteMethod::Get, "/moved", "note.echo-page"),
+                RouteSpec::new(RouteMethod::Post, "/moved", "note.echo-page"),
             ],
             assets: vec![
                 AssetSpec::text("/app.js", "text/javascript; charset=utf-8", APP_JS).max_age(3600),
@@ -281,12 +291,23 @@ impl Extension for Notes {
                 json!({ "project": text(&input, "project"), "kinds": ["note"] }),
             )?),
             "note.relay" => Ok(host.call(text(&input, "op"), input["input"].clone())?),
+            "note.sign" => match host.context().actor() {
+                Some(actor) => Ok(json!({ "author": actor })),
+                None => Err(invalid("nobody is calling")),
+            },
             _ => {
                 let request: RouteRequest = serde_json::from_value(input)
                     .map_err(|err| invalid(format!("it is no request: {err}")))?;
                 let response = match op {
                     "note.page" => note_page(&request, host)?,
                     "note.create-page" => create_page(&request, host)?,
+                    "note.update-page" => {
+                        let mut note = json_body(&request)?;
+                        note["project"] = json!(request.params["project"]);
+                        note["slug"] = json!(request.params["note"]);
+                        let note = write_note("note.update", &note, host)?;
+                        RouteResponse::new(200).body("application/json", note.to_string())
+                    }
                     "note.relay-page" => {
                         let asked = json_body(&request)?;
                         let output = host.call(text(&asked, "op"), asked["input"].clone())?;

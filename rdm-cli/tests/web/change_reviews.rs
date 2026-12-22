@@ -26,7 +26,7 @@
 //! source repository is a real temp git checkout, exactly as
 //! `tests/reviewed_gate.rs` seeds its fixtures.
 
-mod support;
+use crate::support;
 
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;

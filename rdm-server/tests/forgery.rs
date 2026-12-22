@@ -6,31 +6,24 @@ mod support;
 
 use std::net::SocketAddr;
 
-use rdm_extkit::test_support::seed::{SeedTask, seed_task};
+use rdm_kernel::store::{RelPath, Store};
 use rdm_server::state::AppState;
 use rdm_store_fs::FsStore;
 use reqwest::{Client, StatusCode};
 use serde_json::json;
 use tempfile::TempDir;
 
-/// A plan repo with project `demo` and task `t`, served with
+/// A plan repo with project `demo` and note `t`, served with
 /// `loopback_only` as given, and a client that does not follow redirects.
 async fn spawn(loopback_only: bool) -> (TempDir, SocketAddr, Client) {
     let dir = TempDir::new().unwrap();
     let mut store = FsStore::new(dir.path());
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, "demo", "Demo Project").unwrap();
-    seed_task(
-        &mut store,
-        SeedTask {
-            project: "demo",
-            slug: "t",
-            title: "T",
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    rdm_kernel::store::Store::commit(&mut store).unwrap();
+    let note = RelPath::new("projects/demo/notes/t.md").unwrap();
+    let text = "---\ntitle: T\nstatus: open\n---\n".to_string();
+    Store::write(&mut store, &note, text).unwrap();
+    Store::commit(&mut store).unwrap();
     let state = AppState {
         host: support::host(),
         plan_root: dir.path().to_path_buf(),
@@ -50,24 +43,24 @@ async fn spawn(loopback_only: bool) -> (TempDir, SocketAddr, Client) {
     (dir, addr, client)
 }
 
-/// `PATCH /projects/demo/tasks/t` with `headers`.
+/// `PATCH` of note `t` with `headers`.
 async fn patch(client: &Client, addr: SocketAddr, headers: &[(&str, &str)]) -> StatusCode {
     let mut request = client
-        .patch(format!("http://{addr}/projects/demo/tasks/t"))
+        .patch(format!("http://{addr}/x/notes/projects/demo/notes/t"))
         .header("accept", "application/hal+json")
-        .json(&json!({ "priority": "high" }));
+        .json(&json!({ "title": "High" }));
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
     request.send().await.unwrap().status()
 }
 
-/// The review-start form, posted with `headers`.
+/// A form that answers with a redirect, posted with `headers`.
 async fn form(client: &Client, addr: SocketAddr, headers: &[(&str, &str)]) -> StatusCode {
     let mut request = client
-        .post(format!("http://{addr}/projects/demo/reviews/form"))
+        .post(format!("http://{addr}/x/notes/moved"))
         .header("content-type", "application/x-www-form-urlencoded")
-        .body("target=task%2Ft&author=ed");
+        .body("target=note%2Ft&author=ed");
     for (name, value) in headers {
         request = request.header(*name, *value);
     }

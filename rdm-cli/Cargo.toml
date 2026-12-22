@@ -90,6 +90,14 @@ regex = "1"
 rustix = { workspace = true, features = ["fs", "pty"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+# What the web suites (`tests/web`) seed a plan repo with, and send requests
+# to the server with.
+percent-encoding = { workspace = true }
+rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
+rdm-html = { path = "../rdm-html" }
+rdm-store-git = { path = "../rdm-store-git" }
+reqwest = { workspace = true }
+tower = { workspace = true }
 # Parsing the scbench wrapper's plan-repo `rdm.toml` (`tests/scbench_wrapper_gate`).
 toml = { workspace = true }
 gix = { version = "0.87", default-features = false, features = ["basic", "sha1"] }
@@ -350,6 +358,12 @@ required-features = ["git", "ext-projects"]
 [[test]]
 name = "suite_hygiene"
 required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+# The first-party pages, over the server and every extension they read
+# through. It runs without `git` too, where the tests that need it are left
+# out.
+[[test]]
+name = "web"
+required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-models", "ext-gates"]
 [[test]]
 name = "workflow_passes"
 required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees"]

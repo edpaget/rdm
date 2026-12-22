@@ -265,11 +265,12 @@ mod tests {
 
     #[test]
     fn a_query_value_without_the_rdm_prefix_names_its_code_location() {
+        let kinds = crate::test_ext::host().kinds();
         assert_eq!(
-            code_location(crate::test_kinds(), "src/src/lib.rs@abc1234"),
+            code_location(kinds, "src/src/lib.rs@abc1234"),
             Some(code(Some("abc1234"), None))
         );
-        assert_eq!(code_location(crate::test_kinds(), "task/t"), None);
+        assert_eq!(code_location(kinds, "note/n"), None);
     }
 
     #[test]

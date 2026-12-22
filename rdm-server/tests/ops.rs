@@ -76,16 +76,12 @@ async fn body(resp: reqwest::Response) -> Value {
     resp.json().await.unwrap()
 }
 
-/// Stages a task through the HTTP API, journaled to the server's changeset.
-async fn create_task(client: &Client, addr: SocketAddr, slug: &str) {
-    let resp = client
-        .post(format!("http://{addr}/projects/demo/tasks"))
-        .header("accept", "application/hal+json")
-        .json(&json!({ "slug": slug, "title": "A Task" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), 201);
+/// Stages a note through its operation, journaled to the server's
+/// changeset.
+async fn create_note(client: &Client, addr: SocketAddr, slug: &str) {
+    let input = json!({ "project": "demo", "slug": slug, "title": "A Note" });
+    let resp = call(client, addr, "note.create", input).await;
+    assert_eq!(resp.status(), 200);
 }
 
 /// Writes `path` in changeset `id`, journaled there, as another session.
@@ -157,7 +153,7 @@ fn start_conflicting_merge(dir: &Path) {
 #[tokio::test]
 async fn status_answers_with_the_output_and_the_warnings() {
     let (_dir, addr, client) = spawn(true).await;
-    create_task(&client, addr, "staged").await;
+    create_note(&client, addr, "staged").await;
 
     let resp = call(&client, addr, "repo.status", json!({})).await;
     assert_eq!(resp.status(), 200);
@@ -174,7 +170,7 @@ async fn status_answers_with_the_output_and_the_warnings() {
     let user = body["output"]["changes"]["user"].as_array().unwrap();
     assert!(
         user.iter()
-            .any(|file| file["path"].as_str().unwrap().ends_with("tasks/staged.md")),
+            .any(|file| file["path"].as_str().unwrap().ends_with("notes/staged.md")),
         "{body}"
     );
     assert_eq!(body["output"]["merge"], Value::Null);
@@ -216,7 +212,7 @@ async fn status_reports_sync_against_the_plan_repo_s_remote_default() {
 async fn commit_lands_only_the_server_s_changeset() {
     let (dir, addr, client) = spawn(true).await;
     write_as(dir.path(), "other-cs", "notes/other.md");
-    create_task(&client, addr, "landed").await;
+    create_note(&client, addr, "landed").await;
 
     let resp = call(
         &client,
@@ -273,7 +269,7 @@ async fn inputs_beyond_the_server_s_changeset_are_forbidden() {
 #[tokio::test]
 async fn discard_needs_force() {
     let (dir, addr, client) = spawn(true).await;
-    create_task(&client, addr, "dropped").await;
+    create_note(&client, addr, "dropped").await;
 
     let resp = call(&client, addr, "repo.discard", json!({})).await;
     assert_eq!(resp.status(), 409);
@@ -401,125 +397,11 @@ async fn a_foreign_host_header_is_forbidden_while_loopback_only() {
 #[tokio::test]
 async fn ops_responses_are_never_marked_staged() {
     let (_dir, addr, client) = spawn(true).await;
-    create_task(&client, addr, "staged").await;
+    create_note(&client, addr, "staged").await;
     for op in ["repo.status", "repo.commit"] {
         let resp = call(&client, addr, op, json!({})).await;
         assert_eq!(resp.status(), 200, "{op}");
         assert!(resp.headers().get(STAGED_HEADER).is_none(), "{op}");
         assert_eq!(resp.headers().get(CHANGESET_HEADER).unwrap(), SERVER_CS);
     }
-}
-
-/// Project `demo` as `project.show` returns it.
-async fn shown_project(client: &Client, addr: SocketAddr) -> Value {
-    let resp = call(client, addr, "project.show", json!({ "name": "demo" })).await;
-    assert_eq!(resp.status(), 200);
-    body(resp).await["output"].clone()
-}
-
-/// No HTTP client chooses a path the server opens: a `source_repo` that is
-/// not plainly a remote URL is refused, whether or not it exists now, and
-/// nothing is written.
-#[tokio::test]
-async fn a_local_source_repo_is_refused_and_writes_nothing() {
-    let (dir, addr, client) = spawn(false).await;
-    let existing = TempDir::new().unwrap();
-    let existing = existing.path().to_str().unwrap();
-    for source_repo in [
-        existing,
-        &format!("file://{existing}"),
-        &format!("file:{existing}"),
-        &format!("FILE://{existing}"),
-        &format!(" {existing}"),
-        &format!("https://{existing}"),
-        "/nowhere/yet",
-        ".",
-        "..",
-        "../repo",
-        "repo",
-        "~/repo",
-        "C:\\repo",
-        "host:repo",
-        "./git@host:repo",
-        "",
-    ] {
-        for input in [
-            json!({ "name": "demo", "source_repo": source_repo }),
-            json!({ "name": "demo", "source_repo": source_repo, "source_branch": "main" }),
-        ] {
-            let resp = call(&client, addr, "project.update", input).await;
-            assert_eq!(resp.status(), 403, "{source_repo:?}");
-            let refusal = body(resp).await;
-            let detail = refusal["detail"].as_str().unwrap();
-            assert!(
-                detail.contains("rdm project update <name> --source-repo <path>"),
-                "{source_repo:?}: {detail}"
-            );
-        }
-    }
-    // Not a string at all: the operation's schema refuses it.
-    let input = json!({ "name": "demo", "source_repo": [existing] });
-    let resp = call(&client, addr, "project.update", input).await;
-    assert_eq!(resp.status(), 400);
-
-    assert_eq!(shown_project(&client, addr).await.get("source"), None);
-    assert_eq!(dirty(dir.path()), Vec::<String>::new());
-}
-
-/// Creating a project sets no source, through the operation or the route,
-/// and the operation that writes configuration is not served at all.
-#[tokio::test]
-async fn no_other_route_sets_a_source_repo() {
-    let (dir, addr, client) = spawn(false).await;
-    let input = json!({ "name": "new", "source_repo": "/srv/repo" });
-    let resp = call(&client, addr, "project.create", input).await;
-    assert_eq!(resp.status(), 400);
-    let input = json!({ "key": "source_repo", "value": "/srv/repo", "project": "demo" });
-    let resp = call(&client, addr, "config.set", input).await;
-    assert_eq!(resp.status(), 403);
-    assert_eq!(dirty(dir.path()), Vec::<String>::new());
-
-    let resp = client
-        .post(format!("http://{addr}/projects"))
-        .header("accept", "application/hal+json")
-        .json(&json!({
-            "name": "new",
-            "title": "New",
-            "source_repo": "/srv/repo",
-            "source": { "repo": "/srv/repo" }
-        }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), 201);
-    let resp = call(&client, addr, "project.show", json!({ "name": "new" })).await;
-    assert_eq!(body(resp).await["output"].get("source"), None);
-}
-
-#[tokio::test]
-async fn a_remote_source_repo_a_branch_and_clearing_are_still_served() {
-    let (_dir, addr, client) = spawn(false).await;
-    for source_repo in [
-        "https://github.com/org/repo",
-        "http://git.example.com/org/repo.git",
-        "ssh://git@example.com/org/repo.git",
-        "git://example.com/repo.git",
-        "git@github.com:org/repo.git",
-    ] {
-        let input = json!({ "name": "demo", "source_repo": source_repo });
-        let resp = call(&client, addr, "project.update", input).await;
-        assert_eq!(resp.status(), 200, "{source_repo}");
-        let project = shown_project(&client, addr).await;
-        assert_eq!(project["source"]["repo"], source_repo);
-    }
-    let input = json!({ "name": "demo", "source_branch": "trunk" });
-    let resp = call(&client, addr, "project.update", input).await;
-    assert_eq!(resp.status(), 200);
-    let project = shown_project(&client, addr).await;
-    assert_eq!(project["source"]["default_branch"], "trunk");
-
-    let input = json!({ "name": "demo", "clear_source": true });
-    let resp = call(&client, addr, "project.update", input).await;
-    assert_eq!(resp.status(), 200);
-    assert_eq!(shown_project(&client, addr).await.get("source"), None);
 }

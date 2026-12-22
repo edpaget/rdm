@@ -44,72 +44,7 @@ pub mod state;
 /// Askama template structs for HTML pages.
 pub mod templates;
 
-/// The host the unit tests serve requests with: the tasks, roadmaps, runs,
-/// plans, reviews, projects, search, links and gates extensions, plus, with
-/// `git`, the host's plan-repo operations.
+/// The extensions the unit tests serve requests with.
 #[cfg(test)]
-pub(crate) fn test_host() -> host::ServerHost {
-    static HOST: std::sync::LazyLock<host::ServerHost> = std::sync::LazyLock::new(|| {
-        host::ServerHost::new(|| {
-            let builder = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
-                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
-                .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
-                .extension(Box::new(rdm_ext_runs::RunsExtension::new()))
-                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
-                .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
-                .extension(Box::new(rdm_ext_projects::ProjectsExtension::new()))
-                .extension(Box::new(rdm_ext_search::SearchExtension::new()))
-                .extension(Box::new(rdm_ext_links::LinksExtension::new()))
-                .extension(Box::new(rdm_ext_gates::GatesExtension::new()));
-            #[cfg(feature = "git")]
-            let builder = builder.repo_operations();
-            builder
-        })
-    });
-    HOST.clone()
-}
-
-/// `store` joined to `host`: how a unit test seeds through an extension
-/// crate's function that reads other plan items over the host.
-#[cfg(test)]
-pub(crate) fn test_hosted<'a, S: rdm_kernel::store::VersionedStore>(
-    store: &'a mut S,
-    host: &'a mut rdm_host::ExtensionHost<'static>,
-) -> rdm_extkit::items::Hosted<'a, 'static, S> {
-    rdm_extkit::items::Hosted::new(store, host, rdm_host::CallContext::new(None))
-}
-
-/// The registry of the kinds [`test_host`] registers: what the unit tests
-/// read plan-repo files through.
-#[cfg(test)]
-pub(crate) fn test_kinds() -> &'static rdm_kernel::kind::KindRegistry {
-    test_host().kinds()
-}
-
-/// A [`host::Session`] over [`test_host`] and the plan repo at `root`, for a
-/// request on project `demo`: what the unit tests drive operations with.
-#[cfg(test)]
-pub(crate) fn test_session_at(root: &std::path::Path) -> host::Session {
-    let state = state::AppState {
-        host: test_host(),
-        loopback_only: false,
-        plan_root: root.to_path_buf(),
-        quick_filters: Vec::new(),
-        ..Default::default()
-    };
-    host::test_session(&state, host::RequestCall::new("demo", None))
-}
-
-/// Operation `op`'s output on `input`, over the plan repo at `root`: how
-/// the unit tests seed what an operation writes.
-#[cfg(test)]
-pub(crate) fn test_call(
-    root: &std::path::Path,
-    op: &str,
-    input: serde_json::Value,
-) -> serde_json::Value {
-    test_session_at(root)
-        .call(op, input)
-        .unwrap_or_else(|err| panic!("{op}: {}", err.message))
-        .output
-}
+#[path = "../tests/support/ext.rs"]
+pub(crate) mod test_ext;
