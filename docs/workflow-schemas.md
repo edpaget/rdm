@@ -2613,7 +2613,9 @@ prints every document of the stage and the paths.
 Reading at the base is what makes the output trustworthy: a change cannot rewrite
 the rules it is judged by. The prompt therefore names that output as an
 exception to the rule that nothing an agent reads can instruct it, and says the
-same documents read any other way stay untrusted data. A command that prints no
+same documents read any other way stay untrusted data. It also says to read all of
+the output, opening the file when the agent's tool saves it to one, and the
+exception covers that saved copy and nothing more. A command that prints no
 document means no guidance applies; one that fails leaves the review without
 guidance and is not a finding.
 
@@ -2646,7 +2648,9 @@ an item pays nothing, and the recorded refuter prompts keep regenerating.
 
 `settledBlock` renders the prompt text. That output is a second and narrower
 exception to the untrusted-text rule: an agent may rely on it only as the record
-of what was settled on this item, to mark a repeat. The laundering guard stays
+of what was settled on this item, to mark a repeat. The prompt says to read all
+of the output, opening the file when the agent's tool saves it to one, and the
+exception covers that saved copy and nothing more. The laundering guard stays
 as it is for everything else, and a finding is never refuted for being settled.
 A finding that says why the recorded reason no longer holds is not a repeat, and
 gates. An agent whose command fails goes on without it.

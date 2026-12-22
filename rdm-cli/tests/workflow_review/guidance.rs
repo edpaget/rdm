@@ -86,6 +86,29 @@ fn handed(repo: &PlanRepo, prompt: &str) -> Result<String, Failure> {
     repo.run_ok(&strict(), &command(prompt)?)
 }
 
+/// Asserts the line of `prompt` right after `command` tells the agent to read
+/// all of that command's output, in the file it was saved to if there is one.
+/// Only that line counts: a prompt may carry two commands, and what is said of
+/// one says nothing of the other.
+pub(crate) fn assert_read_whole(label: &str, prompt: &str, command: &str) -> Outcome {
+    let next = prompt
+        .lines()
+        .skip_while(|l| l.trim() != command)
+        .nth(1)
+        .unwrap_or_default();
+    for phrase in [
+        "all of its output",
+        "saves the output to a file",
+        "open that file",
+    ] {
+        check!(
+            next.contains(phrase),
+            "{label}: the line after `{command}` says {phrase:?}: {next}"
+        );
+    }
+    Ok(())
+}
+
 /// The markers in `text`.
 fn markers(text: &str) -> BTreeSet<&'static str> {
     MARKERS.into_iter().filter(|m| text.contains(m)).collect()
@@ -223,6 +246,7 @@ fn a_range_that_edits_guidance_is_judged_by_the_text_at_its_base() {
                 "{}: read at the base: {printed}",
                 call.label
             );
+            assert_read_whole(&call.label, &call.prompt, &command(&call.prompt)?)?;
         }
         Ok(())
     });
@@ -277,6 +301,12 @@ fn a_review_of_an_unpinned_target_names_no_guidance_command() {
                 check!(
                     !call.prompt.contains(" guidance show "),
                     "{mode}: {} names a command: {}",
+                    call.label,
+                    call.prompt
+                );
+                check!(
+                    !call.prompt.contains("all of its output"),
+                    "{mode}: {} is told to read the output of no command: {}",
                     call.label,
                     call.prompt
                 );
@@ -378,6 +408,7 @@ fn a_follow_up_receives_the_documents_for_the_paths_changed_since() {
                 "{}: not the one for a path only the first range changed",
                 call.label
             );
+            assert_read_whole(&call.label, &call.prompt, &command(&call.prompt)?)?;
         }
         Ok(())
     });
@@ -568,6 +599,10 @@ fn a_refuter_is_handed_its_finders_command() {
             command_of(&agent, "find:plan:code-change")?,
             "plan"
         );
+        for label in ["find:plan:code-change", "refute:plan:vague"] {
+            let call = &agent.calls_with(label)[0];
+            assert_read_whole(label, &call.prompt, &command(&call.prompt)?)?;
+        }
         Ok(())
     });
 }

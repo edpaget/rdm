@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::driver::{
     Fx, PROJECT, args, drive, finding, fixture, land, merge, persist_args, strict, triaged_on,
 };
-use crate::guidance::{drive_as, planted, upheld};
+use crate::guidance::{assert_read_whole, drive_as, planted, upheld};
 use crate::plan_fixture::{Pin, commit_file};
 use crate::support::{Agent, Failure, Outcome, run_real, strings};
 
@@ -143,7 +143,8 @@ fn plan(fx: &Fx, slug: &str, item: &str, extra: &[&str]) -> Outcome {
 }
 
 /// Asserts every finder and refuter of `agent`, `count` of them, is handed a
-/// command that prints the comment `link` and exactly the markers `want`.
+/// command that prints the comment `link` and exactly the markers `want`, and
+/// is told to read all it prints.
 fn assert_handed(fx: &Fx, agent: &Agent, count: usize, link: &str, want: [&str; 2]) -> Outcome {
     let calls = judges(agent);
     check_eq!(calls.len(), count, "the finders and the refuter");
@@ -155,6 +156,7 @@ fn assert_handed(fx: &Fx, agent: &Agent, count: usize, link: &str, want: [&str; 
             BTreeSet::from(want),
             "{label}: its finding and its reply, and no other"
         );
+        assert_read_whole(&label, &prompt, commands(&prompt)[0])?;
     }
     Ok(())
 }
