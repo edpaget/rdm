@@ -65,6 +65,9 @@ pub mod store;
 /// counting and renaming them, plus the shared tag-filter predicate and tag
 /// normalization.
 pub mod tags;
+/// A point in time, read and written in the one text form rdm's files and
+/// JSON use.
+pub mod timestamp;
 
 pub use doc::Doc;
 pub use edge::{Edge, EdgeFilter, EdgeTable};
@@ -79,3 +82,4 @@ pub use source::{
     SourceListing, SourceRepo, WorktreeRepo,
 };
 pub use store::{MemoryStore, RelPath, Store, VersionedStore};
+pub use timestamp::{ParseTimestampError, Timestamp};

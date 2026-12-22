@@ -2639,6 +2639,7 @@ name = "rdm-kernel"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "pulldown-cmark",
  "serde",
  "serde-saphyr",
