@@ -2,9 +2,12 @@
 mod codex_bridge;
 #[path = "support/command.rs"]
 mod command;
+#[path = "common/sandbox.rs"]
+mod sandbox;
 
 use serde_json::{Value, json};
-use std::process::Command;
+
+use sandbox::Sandbox;
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -40,14 +43,10 @@ impl Fixture {
     }
     fn git(&self, args: &[&str]) -> String {
         let output = command::bounded_output(
-            Command::new("git")
+            Sandbox::detached()
+                .cleared_command("git")
                 .args(args)
-                .current_dir(self.root.path())
-                .env_clear()
-                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                .env("HOME", self.root.path())
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1"),
+                .current_dir(self.root.path()),
         )
         .unwrap();
         assert!(
@@ -289,22 +288,13 @@ impl RealRepo {
         session: &str,
     ) -> Result<String, String> {
         let out = command::bounded_output(
-            Command::new(bin)
+            Sandbox::detached()
+                .cleared_command(bin)
                 .args(args)
                 .current_dir(self.root.path())
-                .env_clear()
-                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                .env("HOME", self.root.path())
-                .env("XDG_CONFIG_HOME", self.root.path())
                 .env("RDM_ROOT", self.root.path())
                 .env("RDM_PROJECT", "fixture")
-                .env("RDM_SESSION", session)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_AUTHOR_NAME", "Fixture")
-                .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-                .env("GIT_COMMITTER_NAME", "Fixture")
-                .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+                .env("RDM_SESSION", session),
         )
         .unwrap();
         if !out.status.success() {
@@ -566,17 +556,12 @@ fn spike_rejects_malformed_rating(fault: &str) {
     let session = identity["session"].as_str().unwrap();
     let run = |args: &[&str]| {
         let out = command::bounded_output(
-            Command::new(assert_cmd::cargo::cargo_bin!("rdm"))
+            Sandbox::detached()
+                .cleared_command(sandbox::rdm_bin())
                 .args(args)
-                .env_clear()
-                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                .env("HOME", root.path())
-                .env("XDG_CONFIG_HOME", root.path())
                 .env("RDM_ROOT", identity["root"].as_str().unwrap())
                 .env("RDM_SESSION", session)
-                .env("RDM_PROJECT", "fixture")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1"),
+                .env("RDM_PROJECT", "fixture"),
         )
         .unwrap();
         assert!(

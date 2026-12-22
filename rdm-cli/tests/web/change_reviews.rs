@@ -26,12 +26,12 @@
 //! source repository is a real temp git checkout, exactly as
 //! `tests/reviewed_gate.rs` seeds its fixtures.
 
+use crate::sandbox::git_test_support::git;
 use crate::support;
 
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;
 use std::path::Path;
-use std::process::Command;
 
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
@@ -64,33 +64,6 @@ const DRIFTING_QUOTE: &str = "fn four_renamed";
 
 fn flush(store: &mut FsStore) {
     rdm_kernel::store::Store::commit(store).unwrap();
-}
-
-/// A `git` command in `dir`, isolated from the developer's ambient git config
-/// and identity — the same construction `rdm-cli/tests/git_test_support.rs`
-/// uses, so a hostile `~/.gitconfig` cannot change what these fixtures build.
-fn git(dir: &Path, args: &[&str]) -> std::process::Output {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "Fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
-        .env("GIT_COMMITTER_NAME", "Fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.com")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
 }
 
 fn git_out(dir: &Path, args: &[&str]) -> String {

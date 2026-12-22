@@ -220,24 +220,8 @@ pub(crate) fn discover_source_repo(
 #[cfg(all(test, feature = "git"))]
 mod tests {
     use super::*;
-    use std::path::Path;
-    use std::process::Command;
+    use crate::git_test_support::git;
     use tempfile::TempDir;
-
-    /// A `git` command in `dir` with the ambient git environment cleared —
-    /// these tests must work unchanged from inside a git hook, which exports
-    /// `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE`.
-    fn git(dir: &Path, args: &[&str]) {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "git {args:?} failed");
-    }
 
     #[test]
     fn repo_matches_source_compares_url_form_via_origin_remote() {

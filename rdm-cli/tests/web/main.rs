@@ -28,6 +28,8 @@ mod root;
 #[cfg(feature = "git")]
 mod route_operations;
 mod routes;
+#[path = "../common/sandbox.rs"]
+mod sandbox;
 mod search;
 mod search_status;
 mod selection_runs;

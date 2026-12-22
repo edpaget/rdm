@@ -2,29 +2,25 @@
 mod bridge;
 #[path = "support/command.rs"]
 mod command;
+#[path = "common/sandbox.rs"]
+mod sandbox;
 
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use sandbox::Sandbox;
+
 const RUNTIME: &str = "scripts/lib/codex-runtime.mjs";
 const SPIKE: &str = "scripts/lib/codex-spike-review.mjs";
 
 fn git(root: &Path, args: &[&str]) -> String {
     let output = command::bounded_output(
-        Command::new("git")
+        Sandbox::detached()
+            .cleared_command("git")
             .args(args)
-            .current_dir(root)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", root)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "Test")
-            .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Test")
-            .env("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+            .current_dir(root),
     )
     .unwrap();
     assert!(
@@ -619,12 +615,10 @@ fn code_review_hands_finder_and_refuter_the_guidance_at_the_base() {
     let plan = tempfile::tempdir().unwrap();
     let run = |args: &[&str]| {
         let output = command::bounded_output(
-            Command::new(args[0])
+            Sandbox::detached()
+                .cleared_command(args[0])
                 .args(&args[1..])
                 .current_dir(plan.path())
-                .env_clear()
-                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-                .env("HOME", plan.path())
                 .env("RDM_ROOT", plan.path().join("plan"))
                 .env("RDM_SESSION", "codex-guidance"),
         )

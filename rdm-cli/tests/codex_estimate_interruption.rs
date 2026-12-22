@@ -4,6 +4,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 #[path = "support/command.rs"]
 mod command;
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::Sandbox;
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -17,10 +20,9 @@ impl Fixture {
         self.root.path().join("plans")
     }
     fn command(&self, bin: impl AsRef<std::ffi::OsStr>, args: &[&str], session: &str) -> Command {
-        let mut c = Command::new(bin);
+        let mut c = Sandbox::detached().cleared_command(bin);
         c.args(args)
             .current_dir(self.source())
-            .env_clear()
             .env(
                 "PATH",
                 format!(
@@ -29,20 +31,12 @@ impl Fixture {
                     std::env::var("PATH").unwrap()
                 ),
             )
-            .env("HOME", self.root.path())
-            .env("XDG_CONFIG_HOME", self.root.path())
             .env("RDM_ROOT", self.plans())
             .env("RDM_PROJECT", "fixture")
             .env("RDM_SESSION", session)
             .env("RDM_BIN", assert_cmd::cargo::cargo_bin!("rdm"))
             .env("FIXTURE_ROOT", self.root.path())
-            .env("FIXTURE_RDM", assert_cmd::cargo::cargo_bin!("rdm"))
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_AUTHOR_NAME", "Fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-            .env("GIT_COMMITTER_NAME", "Fixture")
-            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+            .env("FIXTURE_RDM", assert_cmd::cargo::cargo_bin!("rdm"));
         c
     }
     fn exec(&self, bin: impl AsRef<std::ffi::OsStr>, args: &[&str], session: &str) -> String {

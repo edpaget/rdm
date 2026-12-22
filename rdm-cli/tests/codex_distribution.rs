@@ -2,22 +2,19 @@
 #[path = "support/codex_bridge.rs"]
 #[allow(dead_code)]
 mod bridge;
-#[path = "git_test_support.rs"]
-mod git_test_support;
+#[path = "common/sandbox.rs"]
+mod sandbox;
 
 use serde_json::json;
 use std::path::Path;
 
+use sandbox::{Sandbox, git_test_support, rdm_bin};
+
 fn rdm(root: &Path, home: &Path, args: &[&str]) {
-    assert_cmd::Command::cargo_bin("rdm")
-        .unwrap()
+    assert_cmd::Command::from_std(Sandbox::detached().cleared_command(rdm_bin()))
         .timeout(std::time::Duration::from_secs(20))
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("RDM_ROOT", root)
         .env("RDM_SESSION", "foreign-distribution")
         .args(args)

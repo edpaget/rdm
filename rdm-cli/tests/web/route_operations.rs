@@ -4,6 +4,7 @@
 //!
 //! The server runs over a real git-backed plan repo, seeded through `/ops`.
 
+use crate::sandbox::git_test_support;
 use crate::support;
 
 use std::net::SocketAddr;
@@ -431,24 +432,9 @@ async fn the_anchor_form_anchors_a_verified_selection_and_quotes_an_unverified_o
     assert!(fallback.ends_with("And?"), "{fallback}");
 }
 
-/// `git args` in `dir`, isolated from the caller's git environment: its
-/// trimmed stdout, after asserting success.
+/// `git args` in `dir`: its trimmed stdout, after asserting success.
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "Fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
-        .env("GIT_COMMITTER_NAME", "Fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.com")
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "git {args:?}: {out:?}");
+    let out = git_test_support::git(dir, args);
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 

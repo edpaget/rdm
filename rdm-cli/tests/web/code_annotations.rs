@@ -21,12 +21,12 @@
 //! — and a task whose body links `rdm:src/src/lib.rs@H#L2`, `rdm:src@H`, and
 //! a malformed `rdm:src@`.
 
+use crate::sandbox::git_test_support::git;
 use crate::support;
 
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;
 use std::path::Path;
-use std::process::Command;
 
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
@@ -52,30 +52,6 @@ const TASK: &str = "linker";
 /// document — so its absence from every response proves no file content is
 /// served.
 const SOURCE_ONLY_LINE: &str = "const NEVER_SERVED_SENTINEL: u32 = 42;";
-
-fn git(dir: &Path, args: &[&str]) -> std::process::Output {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "Fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
-        .env("GIT_COMMITTER_NAME", "Fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.com")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
 
 fn git_out(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&git(dir, args).stdout)

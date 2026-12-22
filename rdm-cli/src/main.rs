@@ -10,6 +10,9 @@ mod command_reference;
 mod commands;
 mod extensions;
 mod generated;
+#[cfg(all(test, feature = "git"))]
+#[path = "../tests/git_test_support.rs"]
+mod git_test_support;
 mod paths;
 // `workspace` and `commands::op` read the source repo, through
 // `git`-gated code: without the feature there is no repository to discover.

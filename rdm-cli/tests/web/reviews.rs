@@ -9,6 +9,9 @@ use tower::ServiceExt;
 use rdm_server::router::build_router;
 use rdm_server::state::AppState;
 
+#[cfg(feature = "git")]
+use crate::sandbox::git_test_support::git;
+
 /// A plan repo with project `demo`, roadmap `alpha` (one phase,
 /// `phase-1-one`), and task `fix-login`.
 fn setup() -> (TempDir, AppState) {
@@ -163,34 +166,6 @@ async fn submit_ok(state: &AppState, review_id: &str, verdict: &str) {
     let body = serde_json::json!({ "verdict": verdict, "summary": "Overall summary." });
     let response = send(state, post_json(&uri, &body.to_string())).await;
     assert_eq!(response.status(), 200);
-}
-
-/// A `git` command in `dir`, isolated from the developer's ambient git
-/// config and identity — the same construction
-/// `rdm-server/tests/change_reviews.rs` uses.
-#[cfg(feature = "git")]
-fn git(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_AUTHOR_NAME", "Fixture")
-        .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
-        .env("GIT_COMMITTER_NAME", "Fixture")
-        .env("GIT_COMMITTER_EMAIL", "fixture@example.com")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
 }
 
 /// Git-initializes `state.plan_root` with one commit and returns its

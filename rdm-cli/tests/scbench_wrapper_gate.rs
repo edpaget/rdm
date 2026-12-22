@@ -6,16 +6,17 @@
 //! section, committed beside the overrides. `claude` is a fake that prints one stream-json line; no
 //! Docker, network or SCBench is involved.
 //!
-//! Every child runs with a cleared environment: a temp `HOME`, an
-//! unreachable `XDG_CONFIG_HOME`, `GIT_CONFIG_GLOBAL=/dev/null`,
-//! `GIT_CONFIG_NOSYSTEM=1` and a fixed identity, so neither the invoking
-//! user's rdm or git config nor an inherited `GIT_*` variable can change a
-//! result.
+//! Every child runs in the bare environment of the container the wrapper is
+//! written for: a cleared one, with a temp `HOME` and a fixed identity.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use rdm_devtools::measure::scbench::manifest::Manifest;
+
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::Sandbox;
 
 /// The repository root (the workspace holding `bench/`).
 fn repo_root() -> PathBuf {
@@ -35,13 +36,14 @@ fn committed_verify() -> String {
         .clone()
 }
 
-struct Sandbox {
+/// What the benchmark's container gives the wrapper script.
+struct Container {
     _tmp: tempfile::TempDir,
     root: PathBuf,
     verify: String,
 }
 
-impl Sandbox {
+impl Container {
     fn new() -> Self {
         let tmp = tempfile::tempdir().expect("tempdir");
         // One level down, so nothing rdm or git writes beside a directory
@@ -74,23 +76,19 @@ impl Sandbox {
         self.root.join("plan")
     }
 
-    /// A command with the sandbox's cleared environment.
+    /// `program` with the environment the wrapper's container has.
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
-        let mut cmd = Command::new(program);
-        cmd.env_clear()
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", self.root.join("bin").display()),
-            )
-            .env("HOME", self.root.join("home"))
-            .env("TMPDIR", self.root.join("tmp"))
-            .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_NAME", "rdm-scbench")
-            .env("GIT_AUTHOR_EMAIL", "rdm-scbench@localhost")
-            .env("GIT_COMMITTER_NAME", "rdm-scbench")
-            .env("GIT_COMMITTER_EMAIL", "rdm-scbench@localhost");
+        let mut cmd = Sandbox::detached().cleared_command(program);
+        cmd.env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", self.root.join("bin").display()),
+        )
+        .env("HOME", self.root.join("home"))
+        .env("TMPDIR", self.root.join("tmp"))
+        .env("GIT_AUTHOR_NAME", "rdm-scbench")
+        .env("GIT_AUTHOR_EMAIL", "rdm-scbench@localhost")
+        .env("GIT_COMMITTER_NAME", "rdm-scbench")
+        .env("GIT_COMMITTER_EMAIL", "rdm-scbench@localhost");
         cmd
     }
 
@@ -99,7 +97,7 @@ impl Sandbox {
         self.wrapper_with(&[])
     }
 
-    /// [`Sandbox::wrapper`] with `env` added.
+    /// [`Container::wrapper`] with `env` added.
     fn wrapper_with(&self, env: &[(&str, &str)]) -> Output {
         self.command("sh")
             .arg(repo_root().join("bench/scbench/agent/claude-rdm.sh"))
@@ -160,7 +158,7 @@ fn assert_ok(out: &Output) {
 
 #[test]
 fn wrapper_setup_resolves_dispatch_verify_to_the_bench_command() {
-    let s = Sandbox::new();
+    let s = Container::new();
     assert!(!s.verify.is_empty());
     let out = s.wrapper();
     assert_ok(&out);
@@ -179,7 +177,7 @@ fn wrapper_setup_resolves_dispatch_verify_to_the_bench_command() {
 
 #[test]
 fn a_later_wrapper_call_keeps_the_plan_repos_gate() {
-    let s = Sandbox::new();
+    let s = Container::new();
     assert_ok(&s.wrapper());
     s.rdm(&["config", "set", "dispatch.verify", "other"]);
     assert_ok(&s.wrapper());
@@ -191,7 +189,7 @@ fn a_later_wrapper_call_keeps_the_plan_repos_gate() {
 
 #[test]
 fn wrapper_setup_applies_the_arms_config_overrides_beside_the_gate() {
-    let s = Sandbox::new();
+    let s = Container::new();
     assert_ok(&s.wrapper_with(&[("RDM_SCBENCH_CONFIG", "max_refutations=0")]));
     assert_eq!(
         s.rdm(&[
@@ -259,7 +257,7 @@ models = {{ plan_floor = "large", escalation = {{ cap = "max" }}, providers = {{
     let arm = m.arms.iter().find(|a| a.name == "routed").expect("arm");
     let models = arm.models_toml().expect("models document");
     let config = arm.config_lines().expect("config lines");
-    let s = Sandbox::new();
+    let s = Container::new();
     assert_ok(&s.wrapper_with(&[
         ("RDM_SCBENCH_MODELS", &models),
         ("RDM_SCBENCH_CONFIG", &config),
