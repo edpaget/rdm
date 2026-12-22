@@ -31,6 +31,7 @@ mod driver;
 mod effort;
 mod engine;
 mod generators;
+mod guidance;
 mod outcome;
 mod persist;
 mod pipeline;

@@ -118,7 +118,7 @@ fn seed_into(repo: &PlanRepo) -> Outcome {
 }
 
 /// A decoy-default repo with the shared seed in project `prv`.
-fn plan_repo() -> Result<PlanRepo, Failure> {
+pub(crate) fn plan_repo() -> Result<PlanRepo, Failure> {
     let repo = PlanRepo::with_decoy(&[PROJECT])?;
     seed_into(&repo)?;
     Ok(repo)
@@ -210,7 +210,11 @@ fn drive_lib(js: &mut Js, args: Value, survivors: Value) -> Result<Driven, Failu
 }
 
 /// REAL: the driver over the real plan pipeline, both wired to `agent`.
-fn drive_real(js: &mut Js, args: Value, agent: Agent) -> Result<(Value, Agent), Failure> {
+pub(crate) fn drive_real(
+    js: &mut Js,
+    args: Value,
+    agent: Agent,
+) -> Result<(Value, Agent), Failure> {
     let mut deps = agent.install(&mut js.host);
     let pipeline = js.call("buildReviewPipeline", vec![json!("plan"), deps.clone()])?;
     deps["runPlanReview"] = pipeline;
@@ -1354,7 +1358,8 @@ fn item_command_reaches_finders_only_when_an_item_is_named() {
         // that has no such key at all.
         let bare = drive_lib(&mut js, plan.clone(), json!([]))?;
         let ctx = json!({ "target": bare.contexts[0]["target"],
-                          "itemCommand": bare.contexts[0]["itemCommand"] });
+                          "itemCommand": bare.contexts[0]["itemCommand"],
+                          "guidance": bare.contexts[0]["guidance"] });
         let (_, agent) = drive_real(&mut js, plan, inert())?;
         let without_item = finder_prompts(&agent);
         check_eq!(
@@ -2812,8 +2817,8 @@ fn source_pin_sweep_binds_each_unit() {
         );
         for c in &roadmap {
             check!(
-                !c.prompt.contains(PIN_PATH),
-                "the roadmap-body unit carries no source pin:\n{}",
+                !c.prompt.contains(" review source "),
+                "the roadmap-body unit names no source to bind:\n{}",
                 c.prompt
             );
         }

@@ -46,6 +46,8 @@ An empty list is refused, because the document would never apply: omit the key i
 
 The follow-up reviewer of a code review has no key: it takes every document of the `review` stage that applies to the paths, which is the command with no `--reviewer`.
 
+The review workflow hands every reviewer its command, and the refuter that checks a finding the command of the reviewer that reported it. When a `premise` removes a finding's basis, the finding names the premise by document and anchor, is still reported, and does not block the work.
+
 ### Anchors
 
 A level-3 heading of the form `### <ID> — <title>` names a rule, so that a review can cite it. The ID is upper-case words joined by `-` and ending in a number with no leading zero (`TDD-1`, `API-DOCS-12`), and an em dash with a space on each side separates it from the title.

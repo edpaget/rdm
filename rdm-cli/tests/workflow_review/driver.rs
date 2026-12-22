@@ -32,7 +32,7 @@ use crate::support::{
     Agent, Failure, Js, Lib, Outcome, REVIEW_ENGINE, Reply, infra, run_driver, run_real,
 };
 
-const PROJECT: &str = "rev-verify";
+pub(crate) const PROJECT: &str = "rev-verify";
 const ROADMAP: &str = "rm-rev";
 const TASK: &str = "standalone-task";
 const PLAN: &str = "rev-verify-plan";
@@ -47,14 +47,14 @@ const DIMS: [&str; 6] = [
     "security",
 ];
 
-struct Fx {
-    repo: PlanRepo,
-    roadmap_pin: Pin,
-    task_pin: Pin,
+pub(crate) struct Fx {
+    pub(crate) repo: PlanRepo,
+    pub(crate) roadmap_pin: Pin,
+    pub(crate) task_pin: Pin,
 }
 
 impl Fx {
-    fn roadmap_wt(&self) -> PathBuf {
+    pub(crate) fn roadmap_wt(&self) -> PathBuf {
         PathBuf::from(&self.roadmap_pin.source)
     }
 }
@@ -78,7 +78,7 @@ fn phase_seed(slug: &'static str, n: &'static str) -> Vec<&'static str> {
     ]
 }
 
-fn fixture() -> Result<Fx, Failure> {
+pub(crate) fn fixture() -> Result<Fx, Failure> {
     let repo = PlanRepo::with_decoy(&[PROJECT])?;
     let implements = format!("phase/{ROADMAP}/phase-2-dirty");
     repo.seed(&[
@@ -136,7 +136,7 @@ fn fixture() -> Result<Fx, Failure> {
 }
 
 /// Shallow-merges objects left to right.
-fn merge(parts: &[Value]) -> Value {
+pub(crate) fn merge(parts: &[Value]) -> Value {
     let mut out = serde_json::Map::new();
     for p in parts {
         if let Some(o) = p.as_object() {
@@ -149,7 +149,7 @@ fn merge(parts: &[Value]) -> Value {
 }
 
 /// The engine arguments every source-bound case shares, plus `extra`.
-fn args(pin: &Pin, extra: Value) -> Value {
+pub(crate) fn args(pin: &Pin, extra: Value) -> Value {
     merge(&[
         json!({ "mode": "code", "rdmBin": rdm_bin(), "project": PROJECT, "gate": true }),
         pin.args(),
@@ -166,7 +166,7 @@ fn phase_args(fx: &Fx, phase: &str, extra: Value) -> Value {
 }
 
 /// Persist-only arguments naming the approved plan, on `phase-2-dirty`.
-fn persist_args(pin: &Pin) -> Value {
+pub(crate) fn persist_args(pin: &Pin) -> Value {
     args(
         pin,
         json!({ "gate": false, "persist": true, "implements": format!("plan/{PLAN}"),
@@ -180,7 +180,7 @@ fn persist_args(pin: &Pin) -> Value {
 /// fails open to singletons, the pre-consolidation behaviour). A
 /// cross-provider finder (`find-cross:`) resolves `null`, as one whose model id
 /// the gateway rejected does.
-fn fleet(findings: Vec<Value>) -> Agent {
+pub(crate) fn fleet(findings: Vec<Value>) -> Agent {
     fleet_with_ac(
         json!([{ "criterion": "AC1: it works", "status": "PASS", "evidence": "the tests cover it" }]),
         findings,
@@ -210,13 +210,17 @@ fn fleet_with_ac(ac: Value, findings: Vec<Value>) -> Agent {
 }
 
 /// Runs the engine with `args` under [`fleet`]; a throw is a failure.
-fn drive(lib: &Lib, args: Value, findings: Vec<Value>) -> Result<(Value, Agent), Failure> {
+pub(crate) fn drive(
+    lib: &Lib,
+    args: Value,
+    findings: Vec<Value>,
+) -> Result<(Value, Agent), Failure> {
     let agent = fleet(findings);
     let out = run_driver(lib, REVIEW_ENGINE, args, &agent)?.map_err(Failure::Js)?;
     Ok((out, agent))
 }
 
-fn strict() -> Run {
+pub(crate) fn strict() -> Run {
     Run::bare().shell(Shell::BashStrict)
 }
 
@@ -233,7 +237,7 @@ fn task_status(fx: &Fx) -> Result<Value, Failure> {
 }
 
 /// Runs the returned persist ladder to success and returns `(review, stdout)`.
-fn land(fx: &Fx, result: &Value) -> Result<(Value, String), Failure> {
+pub(crate) fn land(fx: &Fx, result: &Value) -> Result<(Value, String), Failure> {
     let script = result["persistScript"]
         .as_str()
         .ok_or_else(|| Failure::Check(format!("a persist:true run emits a ladder: {result}")))?;
@@ -345,7 +349,7 @@ fn header_anchor(js: &mut Js, c: &Value) -> Result<Value, Failure> {
     Ok(h.get("anchor").cloned().unwrap_or(Value::Null))
 }
 
-fn finding(id: &str, severity: &str, extra: Value) -> Value {
+pub(crate) fn finding(id: &str, severity: &str, extra: Value) -> Value {
     merge(&[
         json!({ "id": id, "concern": "correctness", "severity": severity, "confidence": 90,
                 "what_fails": format!("{id} fails") }),
@@ -2390,14 +2394,14 @@ const PRIOR_FINDING: &str = "prior-note";
 /// [`fixture`] after one triage round on `phase-2-dirty`: a full review that
 /// approved with one comment, a triage commit that fixed it, the comment
 /// resolved `addressed` with that commit and a reply, and the review closed.
-struct Triaged {
-    fx: Fx,
+pub(crate) struct Triaged {
+    pub(crate) fx: Fx,
     /// The full review's id.
     prior: String,
     /// The head the full review covered.
     prior_head: String,
     /// The head after the triage commit.
-    head: String,
+    pub(crate) head: String,
 }
 
 impl Triaged {
@@ -2412,7 +2416,7 @@ impl Triaged {
 
     /// Persist-only engine arguments at the post-triage head, with the full
     /// review as `prior`.
-    fn args(&self) -> Value {
+    pub(crate) fn args(&self) -> Value {
         merge(&[
             persist_args(&self.pin()),
             json!({ "prior": { "review": self.prior, "verdict": "approve", "head": self.prior_head } }),
@@ -2465,7 +2469,12 @@ fn rdm_in_wt(fx: &Fx, session: &str, args: &[&str]) -> Result<String, Failure> {
 /// See [`Triaged`]. With `gated`, the project runs with `gates.reviewed` on
 /// and the plan is approved by a plan review.
 fn triaged(lib: &Lib, gated: bool) -> Result<Triaged, Failure> {
-    let fx = fixture()?;
+    triaged_on(lib, fixture()?, gated)
+}
+
+/// [`triaged`] on a fixture the caller made, whose reviewed range is its
+/// `roadmap_pin`.
+pub(crate) fn triaged_on(lib: &Lib, fx: Fx, gated: bool) -> Result<Triaged, Failure> {
     if gated {
         fx.repo.ok(
             "seed",

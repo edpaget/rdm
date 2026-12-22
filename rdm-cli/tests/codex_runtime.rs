@@ -594,6 +594,81 @@ fn code_review_supplies_approved_plan_scope_to_independent_refuter() {
     assert_eq!(result["outcome"], "reviewed");
 }
 
+/// The command a finder is handed prints the project's guidance as it was at
+/// the reviewed base, and its refuter is handed the same one.
+#[test]
+#[cfg(unix)]
+fn code_review_hands_finder_and_refuter_the_guidance_at_the_base() {
+    let mut fixture = Fixture::new();
+    let guidance = |text: &str| {
+        let dir = fixture.root.join("docs/guidance");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("trust.md"),
+            format!("---\ntitle: Trust\nkind: premise\nstages: [review]\n---\n\n{text}\n"),
+        )
+        .unwrap();
+        git(&fixture.root, &["add", "."]);
+        git(&fixture.root, &["commit", "-qm", text]);
+        git(&fixture.root, &["rev-parse", "HEAD"])
+    };
+    let base = guidance("Trusted at the base.");
+    let head = guidance("Trusted at the head.");
+    fixture.base = base;
+    fixture.head = head;
+    let plan = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let output = command::bounded_output(
+            Command::new(args[0])
+                .args(&args[1..])
+                .current_dir(plan.path())
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", plan.path())
+                .env("RDM_ROOT", plan.path().join("plan"))
+                .env("RDM_SESSION", "codex-guidance"),
+        )
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let rdm = env!("CARGO_BIN_EXE_rdm");
+    run(&[rdm, "init"]);
+    run(&[rdm, "project", "create", "fixture"]);
+    let mut spec = fixture.spec();
+    spec["reviewers"] = json!(["correctness"]);
+    let mut commands = Vec::new();
+    fixture
+        .review(spec, |name, args| {
+            let prompt = args[0].as_str().unwrap();
+            commands.extend(
+                prompt
+                    .lines()
+                    .filter(|line| line.contains(" guidance show "))
+                    .map(|line| line.trim().to_owned()),
+            );
+            match args[1]["label"].as_str().unwrap() {
+                "find:code:correctness" => Ok(json!({"findings":[finding(0)]})),
+                label if label.starts_with("refute:") => {
+                    Ok(json!({"refuted":false,"confidence":95}))
+                }
+                _ => reply(name, args),
+            }
+        })
+        .unwrap();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    assert_eq!(commands[0], commands[1]);
+    let printed = run(&["sh", "-c", &commands[0]]);
+    assert!(
+        printed.contains("Trusted at the base.") && !printed.contains("Trusted at the head."),
+        "{printed}"
+    );
+}
+
 #[test]
 #[cfg(unix)]
 fn judgment_process_receives_selected_plan_and_session_identity() {

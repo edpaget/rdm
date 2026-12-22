@@ -351,7 +351,7 @@ name = "codex_process"
 required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees"]
 [[test]]
 name = "codex_runtime"
-required-features = ["git", "ext-projects", "ext-plans", "ext-roadmaps", "ext-models"]
+required-features = ["git", "ext-projects", "ext-plans", "ext-roadmaps", "ext-models", "ext-guidance"]
 [[test]]
 name = "concurrency"
 required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
@@ -384,4 +384,4 @@ name = "workflow_passes"
 required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees"]
 [[test]]
 name = "workflow_review"
-required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-links", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees"]
+required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-links", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees", "ext-guidance"]

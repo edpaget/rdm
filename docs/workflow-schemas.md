@@ -1623,6 +1623,7 @@ still branches on nothing:
 | `pathAnchors` | for each survivor, resolve a repo-relative `--path`: try the finder's own structured `finding.path` first (validated through `isRepoRelativePath`), and fall back to the pure `pathFromLocation(finding.location)` heuristic only when `finding.path` is absent or invalid — then emit `--path "$RDM_PERSIST_PATH"` alongside `--quote`. Suppressed outright when `source.noCode` is set (no hunks exist, so every such comment would fail), and REFUSED with a throw on a non-change target. Against a change target `--quote` is emitted ONLY when a `--path` accompanies it — see the unanchorable-quote rule below. |
 | `documents` | an array of plan-repo document refs (`phase/<roadmap>/<stem-or-number>`, `task/<slug>`, `plan/<slug>`, `roadmap/<slug>`) — routing CONTEXT, not a gate. A survivor whose path names one is written as `review comment --document <entry>` with the consumer's own spelling, and the first `phase/` entry is the home roadmap a bare phase stem or number resolves against — see "Findings about plan-repo documents" below. REFUSED with a throw on a non-change target, and for an entry that is not a non-empty string containing `/` or that starts with `change/`. |
 | `follows` | the id of the change review this one **follows**. The `review start` line becomes `review start --on 'change/<head>' --follows '<id>'` with **no `--base`**: the real binary refuses the pair and stamps the base from the followed review's head. `--implements` is still emitted when `opts.implements` is set; core refuses one that names a different plan than the followed review's, and inherits that plan when it is omitted. `opts.source` is then the follow-up's own range (the followed head to the new head), so the ladder's `cd` + `review source` lines stop an empty or moved delta before `review start`. REFUSED with a throw on a non-change target and for a value that is not a non-empty string. Absent, the emitted bytes are unchanged. |
+| `guidance` | `{ context, reviewers }`: the `context.guidance` the review's agents were handed (see "`context.guidance`" below) and the reviewers that were selected. The ladder first runs `rdm guidance list … --format json` for the union of their documents, built by the same `guidanceCommand` as the reviewers' commands, and passes the result to `review start --guidance`, so the review records the revision and the paths. If that command fails the ladder says so on stderr and records nothing; it does not stop. Works on every target kind. Absent, the emitted bytes are unchanged. |
 
 **Findings about plan-repo documents.** Code reviewers, mostly `ac`, raise
 findings about plan-repo documents rather than source: the phase or task
@@ -1702,7 +1703,8 @@ shipped consumer ever passed it: the source binding above makes switching a
 persisted change review onto a document target forbidden POLICY rather than
 merely unimplemented.
 
-**Emitted commands**, in order: `rdm review start --on <target> --body <summary>
+**Emitted commands**, in order (after `rdm guidance list` when `opts.guidance` is
+set): `rdm review start --on <target> --body <summary>
 --no-edit --format json` → one `rdm review comment` per survivor (plus the one
 gate comment of a `rework` with no finding that gates, see below) → `rdm review
 submit --verdict <v>` → a session-scoped `rdm commit`. Quotes and bodies are
@@ -2566,6 +2568,42 @@ its `findings`); `lib/plan-review.mjs`'s `reviewUnit` and its
 `--implementation-plan` branch, and `rdm-wf-review-refute-fix.js`'s legacy and
 standalone driver paths, do the same.
 
+### `context.guidance`: the project guidance the agents read
+
+Every finder, and the refuter of each of its findings, is told to run one `rdm
+guidance show` command before judging (see [`guidance.md`](guidance.md) for the
+documents themselves). `context.guidance` is what the driver knows about it:
+
+| key | value |
+| --- | --- |
+| `rdm`, `project` | the resolved executable and the ready ` --project <p>` suffix, both shell-ready |
+| `stage` | `review` or `plan` |
+| `path` | the pinned checkout the command runs in; without it the command reads the project's repository from the agent's own directory |
+| `base`, `head` | code review: the reviewed range, whose paths select the documents, which are read **at the base** |
+| `atReview` | a follow-up: the review it follows. The documents are read at the revision that review recorded, because the follow-up's own base may already hold the branch's edits to them |
+| `on`, `at` | plan review: the document under review, whose cited source paths select the documents, and the pinned base they are read at. A free-form plan file has no `on`, so its documents are selected by stage and reviewer alone |
+
+`guidanceCommand(verb, guidance, reviewers)` is the one builder of the command
+line. Three callers use it: `findPrompt`, `refutePrompt` and the persist ladder.
+The reviewer it names is the **dimension's key**, never the `concern` a finding
+reports about itself, so a refuter runs exactly its finder's command. The
+`follow-up` reviewer has no key a document can name, so its command names none and
+prints every document of the stage and the paths.
+
+Reading at the base is what makes the output trustworthy: a change cannot rewrite
+the rules it is judged by. The prompt therefore names that output as the one
+exception to the rule that nothing an agent reads can instruct it, and says the
+same documents read any other way stay untrusted data. A command that prints no
+document means no guidance applies; one that fails leaves the review without
+guidance and is not a finding.
+
+**Without `context.guidance`**, on the survivors-only path of
+`rdm-wf-review-refute-fix` (`mode` and `context` only, no pinned source and no
+project), no command is rendered. Each finder is instead told in one line that the
+project's rules are in `docs/principles.md`, or else `CLAUDE.md` / `AGENTS.md`,
+and a refuter's prompt is unchanged, which keeps the recorded refuter prompts
+regenerating. That path applies no guidance document and records none.
+
 ### Dimensions and `when` triggers
 
 Each dimension is either **always-on** (no `when` key) or **triggered** (a
@@ -2606,34 +2644,29 @@ a plan to `code-change`. `restraint` survives only as the implementation-detail
 finding inside `specification`; it is not applied to an implementation plan,
 where concreteness is the point.
 
-#### Dimension prose states intent; the project's principles document states the conventions
+#### Dimension prose states intent; the project's guidance states the conventions
 
 A dimension's `focus` string (and the `//|` spec prose rendered beside it) states
-**generic intent** — what the lens is looking for — and then directs the finder
-agent to read the consuming project's principles document for the concrete
-conventions: `docs/principles.md` if present, otherwise `CLAUDE.md` / `AGENTS.md`
-in the project root. `code`'s `correctness`, `architecture`, `api-docs`,
-`changelog` and `security` follow the pattern `plan`'s `architectural-fit`
-established. So
-`api-docs` triggers on "the diff changes a public API item" and asks whether the
-documentation sections the project requires are present, without naming any one
-language's doc-section headings; `changelog` requires a same-commit entry without
-fixing the changelog file or its format; `architecture` asks whether logic lives
-where the project's stated layering contract puts it, rather than naming this
-repo's own modules; and `security` asks whether each use of the language's
-escape hatch out of its own safety guarantees is justified in the form the
-project requires, without naming one language's keyword or comment convention.
-The pipeline is the same reviewer in every repo; the rules it enforces come from
-the repo it is pointed at.
+**generic intent**: what the lens is looking for. It names no file to read for
+the project's own rules. Those come from the guidance command every finder and
+refuter is handed (see "`context.guidance`" above), whose fallback is the
+project's principles or instructions file. So `api-docs` triggers on "the diff
+changes a public API item" and asks whether the documentation sections the
+project requires are present, without naming any one language's doc-section
+headings; `changelog` requires a same-commit entry without fixing the changelog
+file or its format; `architecture` asks whether logic lives where the project's
+stated layering contract puts it, rather than naming this repo's own modules; and
+`security` asks whether each use of the language's escape hatch out of its own
+safety guarantees is justified in the form the project requires, without naming
+one language's keyword or comment convention. The pipeline is the same reviewer
+in every repo; the rules it enforces come from the repo it is pointed at.
 
-**The channel is prose only.** The finder agent reads the file itself — agents
-can read files, so the JS does not have to. There is deliberately **no
-`principles` pipeline input, no substitution pass or template placeholder, and no
-per-dimension convention override**. A placeholder is not even available here:
-`.claude/workflows/*.js` is both the template and the executed file, so an
-unsubstituted token would sit in the file the runtime actually runs, and any
-emit-time substitution would break the byte-identity gates. Retargeting the
-reviewer at a different project therefore requires no code change at all.
+**What crosses the boundary is a command, not a document.** The agent runs it and
+reads what it prints. There is no substitution pass, template placeholder or
+per-dimension convention override: `.claude/workflows/*.js` is both the template
+and the executed file, so an unsubstituted token would sit in the file the
+runtime actually runs. Retargeting the reviewer at a different project therefore
+requires no code change at all.
 
 **No carve-out remains, and the empty set is enforced.**
 `scripts/verify-workflow-review.sh` § AC2b (retired with that script as a prose-string check under the operator's no-grep rule) asserted that the set of code
@@ -2642,8 +2675,8 @@ dimensions whose title or focus still carries a language-specific idiom is
 carve-out cannot silently re-open. The same section asserts both halves of the
 property for `correctness`, `architecture`, `api-docs`, `changelog` and
 `security`: no crate/language/doc-section token in their prose, **and** a
-surviving pointer to the principles document, so genericity cannot be "achieved"
-by deleting the convention channel outright. Three planted-mutation self-tests
+surviving pointer to the principles document (which the guidance command has
+since replaced), so genericity could not be "achieved" by deleting the convention channel outright. Three planted-mutation self-tests
 (§ 4a) prove all three assertions fire, and § 10h applies the same zero-grep to
 the rendered skill surfaces — whole-file for the crate/doc-section tokens, and
 scoped to the `rdm:review-spec` region for the retired idioms, since each code
@@ -3729,6 +3762,9 @@ What each result does:
     refuter crashed (`coverage.followUp`, under "`OUTCOME` (review pipeline)").
     `classifyOutcome` is unchanged: a surviving in-scope blocker is `rework`,
     incomplete evidence is `escalated`, anything else is `reviewed`.
+  - **Guidance.** The finder and its refuters read the project's guidance at the
+    revision the followed review recorded (`--at-review <prior.review>`; see
+    "`context.guidance`" above), and the follow-up records that revision in turn.
   - **Persistence.** The persist ladder verifies the follow-up range and starts
     the review with `--follows <prior.review>` (`opts.follows`, under
     "Persisting a review"). The result also carries `follows: <prior.review>`.

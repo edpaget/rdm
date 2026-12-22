@@ -188,7 +188,9 @@ export async function reviewCode(ctx, spec, deps, models, tier, initialItem, max
   const target=`Review source ${root}, exact range ${base}..${head}. Read relevant files in this checkout.\n\n${body}\n\nDiff:\n${diff}`;
   ctx.record('code-snapshot',{base,head,changedFiles,targetHash:hash(target),item,plan});
   const planCommand = plan ? `${shellQuote(ctx.identity.rdmBin ?? 'rdm')} plan show ${shellQuote(spec.planSlug)} --project ${shellQuote(ctx.identity.project)} --format json` : null;
-  const result=await buildReviewPipeline('code',deps)({target,reviewers,planCommand,findModel:models['review-find']?.model,verifyModel:models['review-verify']?.model,consolidateModel:models['review-consolidate']?.model,...(maxRefutations === undefined ? {} : {maxRefutations})});
+  // The review-stage guidance that applies to the reviewed range, as it was at its base.
+  const guidance = {rdm:shellQuote(ctx.identity.rdmBin ?? 'rdm'),project:` --project ${shellQuote(ctx.identity.project)}`,stage:'review',path:root,base,head};
+  const result=await buildReviewPipeline('code',deps)({target,reviewers,planCommand,guidance,findModel:models['review-find']?.model,verifyModel:models['review-verify']?.model,consolidateModel:models['review-consolidate']?.model,...(maxRefutations === undefined ? {} : {maxRefutations})});
   clean(root);
   if (safeGit(root,['rev-parse','HEAD']) !== head || (item && JSON.stringify(await readItem(ctx,spec.item)) !== JSON.stringify(item))) throw new Error('Review target changed during review');
   if (plan && JSON.stringify(await readApprovedPlan(ctx,spec.planSlug,spec.item,item)) !== JSON.stringify(plan)) throw new Error('Approved plan changed during review');

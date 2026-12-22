@@ -133,6 +133,24 @@ function planSourceCommand(item, pin, rdmBin, projFlag) {
   return reviewSourceCommand(item, pin, rdmBin, projFlag, { noCode: true }) + ' --format json'
 }
 
+// planGuidance(parsed, on) — the project guidance a plan review's agents read
+// (`context.guidance`, see guidanceCommand in the review core): the plan-stage
+// documents that apply to the source paths the document under review cites. `on`
+// is that document's own ref, or null for a free-form plan file, which no
+// operation reads: its documents are filtered by stage and reviewer alone. With a
+// pin they are read in the pinned checkout at its base, otherwise at the head of
+// the project's default branch.
+function planGuidance(parsed, on) {
+  const pin = parsed.sourcePin
+  return {
+    rdm: resolveRdmBin(parsed.rdmBin),
+    project: projectFlag(parsed),
+    stage: 'plan',
+    ...(on ? { on: on } : {}),
+    ...(pin ? { path: pin.path, at: pin.base } : {}),
+  }
+}
+
 // parsePlanArgs(rawArgs) — resolve the four target types from a raw $ARGUMENTS
 // flag string, a JSON payload, or a structured object. Returns
 // { kind, roadmap, phase, task, planSlug, ... } where kind is one of
@@ -937,6 +955,7 @@ function buildReviewUnits(parsed) {
         target: 'roadmap/' + parsed.roadmap,
         itemCommand: RDM + ' roadmap show ' + parsed.roadmap + PROJ + ' --numbered',
         roadmapCommand: null,
+        guidance: planGuidance(parsed, 'roadmap/' + parsed.roadmap),
       },
     ]
     const phases = Array.isArray(parsed.phases) ? parsed.phases : []
@@ -965,6 +984,7 @@ function buildReviewUnits(parsed) {
         // `rdm review source` requires a phase or task item and rejects a
         // roadmap (`resolve_review_source` in rdm-ext-worktrees/src/source.rs).
         sourceCommand: parsed.sourcePin ? planSourceCommand(phaseTarget, parsed.sourcePin, RDM, PROJ) : null,
+        guidance: planGuidance(parsed, phaseTarget),
       })
     }
     return { units: units, skippedPhases: skippedPhases }
@@ -991,6 +1011,7 @@ function buildReviewUnits(parsed) {
         // A task has no parent roadmap, so no intent to inherit.
         roadmapCommand: isTask ? null : roadmapCommand,
         sourceCommand: parsed.sourcePin ? planSourceCommand(unitTarget, parsed.sourcePin, RDM, PROJ) : null,
+        guidance: planGuidance(parsed, unitTarget),
       },
     ],
   }
@@ -1085,7 +1106,7 @@ async function runPlanReviewDriver(args, deps) {
   // already dismissed is re-reported rather than a live one being hidden.
   const wontFixedTexts = Array.isArray(parsed.wontFixedTexts) ? parsed.wontFixedTexts : []
 
-  // planPersistCommands(persistTarget, outcome, survivors, failure) — THE ONE WRITER that
+  // planPersistCommands(persistTarget, outcome, survivors, failure, guidance) — THE ONE WRITER that
   // turns a plan-mode verdict into the exact command ladder recording it as a
   // REAL rdm review, so an agent's review is the same artifact a human's is. It
   // RUNS NOTHING: the ladder is returned on the unit result and the orchestrator
@@ -1094,17 +1115,26 @@ async function runPlanReviewDriver(args, deps) {
   // review that could not be DESCRIBED is a lost audit trail, never a changed
   // verdict. A `failure` (a unit or plan review that threw) is recorded on the
   // review — in its summary and one whole-document comment, verbatim.
-  function planPersistCommands(persistTarget, outcome, survivors, failure) {
+  // `guidance` (`guidanceRecord`) is what the review records it was judged by; a
+  // failed review has none.
+  function planPersistCommands(persistTarget, outcome, survivors, failure, guidance) {
     try {
       return persistReviewCommands(
         { mode: 'plan', outcome: outcome, survivors: survivors, ...(failure ? { failure: failure } : {}) },
         persistTarget,
-        { rdmBin: parsed.rdmBin, project: parsed.project }
+        { rdmBin: parsed.rdmBin, project: parsed.project },
+        guidance ? { guidance: guidance } : undefined
       )
     } catch (e) {
       _log('plan-review: could not build the persist ladder for ' + persistTarget + ' (' + String((e && e.message) || e) + ')')
       return null
     }
+  }
+
+  // guidanceRecord(guidance, coverage) — the writer's `opts.guidance`: the
+  // guidance the agents were handed, for the reviewers that were selected.
+  function guidanceRecord(guidance, coverage) {
+    return coverage ? { context: guidance, reviewers: coverage.selected } : null
   }
 
   // reviewUnit — run find → refute → filter for ONE review unit, drop anything
@@ -1119,6 +1149,7 @@ async function runPlanReviewDriver(args, deps) {
       itemCommand: unit.itemCommand,
       roadmapCommand: unit.roadmapCommand,
       sourceCommand: unit.sourceCommand,
+      guidance: unit.guidance,
       reviewers: reviewers,
       // The unit's own document kind selects its default reviewer set, so a
       // sweep reviews the roadmap body and each phase against the item-document
@@ -1200,6 +1231,7 @@ async function runPlanReviewDriver(args, deps) {
       : parsed.roadmap && parsed.phase
       ? parsed.rdmBin + ' phase show ' + parsed.phase + ' --roadmap ' + parsed.roadmap + projectFlag(parsed) + ' --format json'
       : null
+    const guidance = planGuidance(parsed, slug ? planTarget : null)
     let planReview
     try {
       planReview = await runPlanReview({
@@ -1217,6 +1249,7 @@ async function runPlanReviewDriver(args, deps) {
           : null,
         implementsCommand: implementsCommand,
         sourceCommand: sourceCommand,
+        guidance: guidance,
         reviewers: reviewers,
         targetKind: 'implementation-plan',
         maxRefutations: maxRefutations,
@@ -1271,7 +1304,7 @@ async function runPlanReviewDriver(args, deps) {
     if (slug) planResult.planSlug = slug
     if (file) planResult.planFile = file
     if (slug && persistOn) {
-      const ladder = planPersistCommands('plan/' + slug, outcome, survivors)
+      const ladder = planPersistCommands('plan/' + slug, outcome, survivors, null, guidanceRecord(guidance, coverage))
       if (ladder) {
         planResult.persistCommands = ladder
         planResult.persistScript = ladder.join('\n')
@@ -1332,7 +1365,7 @@ async function runPlanReviewDriver(args, deps) {
 
     // The persist ladder for this unit, BUILT and returned, never run.
     const unitPersist = persistOn
-      ? planPersistCommands(persistTargetFor(u, persist, units.length), r.outcome, r.survivors)
+      ? planPersistCommands(persistTargetFor(u, persist, units.length), r.outcome, r.survivors, null, guidanceRecord(u.guidance, r.coverage))
       : null
 
     // `reason` derives from the UNDECORATED summary: only `escalated` carries a
