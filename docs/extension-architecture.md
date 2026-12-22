@@ -1405,8 +1405,40 @@ Reading them:
   it shipping old and new bodies. That is the case for subscriptions that ask
   for references only.
 - There is no index. The edge table is rebuilt per process (50 ms at 5000).
-  That is acceptable for the CLI and wants a cache keyed by store revision
-  under the server.
+  That is acceptable for the CLI. The server keeps each project's table between
+  requests and reads again only the documents whose stamp changed
+  ([extension-host.md](extension-host.md#edges-kept-between-calls)).
+
+Those figures are the spike's. The server's own, for the page of a task that 20
+others link to, over a git plan repo on disk, every task about 880 bytes with
+one body link:
+
+| `GET /projects/<project>/tasks/<task>` | | First request | Median | 90th percentile |
+|---|---|---|---|---|
+| 5000 tasks, HTML | before | 173 ms | 146 ms | 150 ms |
+| | with the edge cache | 187 ms | 17.4 ms | 17.8 ms |
+| 5000 tasks, HAL | before | 155 ms | 147 ms | 152 ms |
+| | with the edge cache | 169 ms | 17.4 ms | 17.8 ms |
+| 1000 tasks, HTML | before | 52 ms | 30 ms | 32 ms |
+| | with the edge cache | 54 ms | 5.7 ms | 6.0 ms |
+| 1000 tasks, HAL | before | 33 ms | 30 ms | 31 ms |
+| | with the edge cache | 35 ms | 5.7 ms | 6.1 ms |
+
+Release builds of the commits before and after the cache, Apple M5 Max (18
+cores), APFS, 2026-12-22, one-minute load average 1.9 to 5.1. Each cell is the
+median of three runs, the two builds taking turns. A run is one server per
+representation and 50 requests, one after another over one connection; the
+first is reported apart. To take them again:
+
+```sh
+cargo build --release -p rdm-cli
+cargo run --release -q -p rdm-devtools --bin rdm-measure -- \
+  task-page --rdm-bin target/release/rdm --tasks 5000 --backlinks 20 --requests 50
+```
+
+The first request pays for the stamps on top of the build, about 14 ms at 5000
+tasks. Later ones still list the project and look at every file's metadata,
+so they still grow with it.
 
 ### What the spike did not cover
 
