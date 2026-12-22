@@ -1502,6 +1502,37 @@ fn parse_revision_line(line: &str) -> Result<Revision> {
 }
 
 #[cfg(test)]
+mod revision_line_tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_date_with_an_offset_is_read_in_utc() {
+        let revision =
+            parse_revision_line("abc123\x002026-07-01T23:30:00-05:00\0Add a: b").unwrap();
+        assert_eq!(
+            revision,
+            Revision {
+                sha: "abc123".to_string(),
+                committed_at: "2026-07-02T04:30:00Z".parse().unwrap(),
+                summary: "Add a: b".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_line_with_a_malformed_date_is_refused_whole() {
+        for line in [
+            "abc123\0yesterday\0Add a",
+            "abc123\x002026-07-01T23:30:00\0Add a",
+            "abc123",
+        ] {
+            let err = parse_revision_line(line).unwrap_err().to_string();
+            assert!(err.contains(&format!("{line:?}")), "{err}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod commit_lock_tests {
     use super::*;
     use std::time::Instant;

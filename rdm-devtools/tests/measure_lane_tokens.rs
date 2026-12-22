@@ -297,6 +297,71 @@ fn default_root_is_home_claude_projects() {
     assert_eq!(report["runsConsidered"], 1);
 }
 
+/// A date-time with no offset is local time. The zone is given as its own
+/// rule, so no zone database is needed: US Eastern, whose clocks went back
+/// at 2026-11-01T06:00Z and forward at 2026-03-08T07:00Z.
+#[test]
+fn a_since_with_no_offset_is_local_time() {
+    let root = tempfile::tempdir().expect("root");
+    let workflows = root.path().join("-p/sess/workflows");
+    std::fs::create_dir_all(&workflows).expect("mkdir");
+    let starts = [
+        "2026-03-08T06:59:59Z",
+        "2026-03-08T07:00:00Z",
+        "2026-07-01T03:59:59Z",
+        "2026-07-01T04:00:00Z",
+        "2026-11-01T06:29:59Z",
+        "2026-11-01T06:30:00Z",
+    ];
+    for (i, start) in starts.iter().enumerate() {
+        std::fs::write(
+            workflows.join(format!("wf_{i}.json")),
+            serde_json::json!({
+                "runId": format!("wf_{i}"),
+                "workflowName": "w",
+                "startTime": start,
+                "totalTokens": 0,
+                "workflowProgress": [],
+            })
+            .to_string(),
+        )
+        .expect("write sidecar");
+    }
+    let since = |local: &str| {
+        run_with(
+            &[
+                "lane-tokens",
+                "--root",
+                root.path().to_str().expect("utf-8"),
+                "--format",
+                "json",
+                "--since",
+                local,
+            ],
+            &[
+                ("HOME", root.path().to_str().expect("utf-8")),
+                ("TZ", "EST5EDT,M3.2.0,M11.1.0"),
+            ],
+        )
+    };
+    let kept = |local: &str| json(&ok(&since(local)))["runsConsidered"].clone();
+
+    // Every run starting at or after the instant is kept, so the count says
+    // between which two starts the instant falls.
+    assert_eq!(kept("2026-07-01T00:00:00"), 3, "04:00:00Z");
+    assert_eq!(
+        kept("2026-11-01T01:30:00"),
+        1,
+        "of the two 01:30s, the later: 06:30:00Z"
+    );
+    assert_eq!(kept("2026-03-08T02:00:00"), 5, "07:00:00Z");
+    let err = fails(&since("2026-03-08T02:30:00"));
+    assert!(
+        err.contains("2026-03-08T02:30:00"),
+        "a time the clocks skipped is refused: {err}"
+    );
+}
+
 fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
     std::fs::create_dir_all(to).expect("mkdir");
     for entry in std::fs::read_dir(from).expect("read_dir") {

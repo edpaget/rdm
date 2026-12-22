@@ -698,5 +698,8 @@ mod tests {
         assert_eq!(m.schema, MARKER_SCHEMA);
         assert_eq!(m.trapped, traps);
         assert_eq!(m.eval, eval.argv());
+        // `2026-07-01T14:30:05.120Z`: always to the millisecond.
+        assert_eq!(m.finished.len(), 24, "{}", m.finished);
+        assert!(m.finished.ends_with('Z'), "{}", m.finished);
     }
 }

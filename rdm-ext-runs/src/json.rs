@@ -152,6 +152,18 @@ pub fn cost_report_to_json<'a>(
 mod tests {
     use super::*;
 
+    /// A time keeps its trailing zeros in JSON, as it does in the file.
+    #[test]
+    fn run_to_json_writes_each_time_with_every_digit_it_had() {
+        let text = "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nstatus: closed\nstarted: 2026-07-01T14:30:05.120Z\nended: 2026-07-01T15:30:05.123400Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:40:05.123456700Z\n  ended: 2026-07-01T14:50:05.450Z\n  outcome: s\n---\n";
+        let doc = Document::<Run>::parse(text).unwrap();
+        let v = serde_json::to_value(run_to_json(&doc)).unwrap();
+        assert_eq!(v["started"], "2026-07-01T14:30:05.120Z");
+        assert_eq!(v["ended"], "2026-07-01T15:30:05.123400Z");
+        assert_eq!(v["units"][0]["started"], "2026-07-01T14:40:05.123456700Z");
+        assert_eq!(v["units"][0]["ended"], "2026-07-01T14:50:05.450Z");
+    }
+
     #[test]
     fn run_to_json_carries_target_keys_and_derived_completeness() {
         use crate::model::{RunRound, RunTarget, RunUnit};

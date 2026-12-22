@@ -789,6 +789,38 @@ pub mod view {
         }
 
         #[test]
+        fn a_run_prints_its_times_cut_to_the_millisecond() {
+            let run = json!({
+                "id": "r1",
+                "driver": "autopilot",
+                "roadmap": "alpha",
+                "status": "closed",
+                "started": "2026-09-24T15:30:12Z",
+                "ended": "2026-09-24T16:30:12.999999Z",
+                "complete": true,
+                "units": [{
+                    "unit": "one",
+                    "attempt": 1,
+                    "started": "2026-09-24T15:31:00.120Z",
+                    "ended": "2026-09-24T15:40:00.123900Z",
+                    "outcome": "reviewed",
+                    "complete": true
+                }]
+            });
+            let shown = text_of(&show(&run).unwrap());
+            for time in [
+                "Started: 2026-09-24T15:30:12.000Z\n",
+                "Ended: 2026-09-24T16:30:12.999Z\n",
+                "2026-09-24T15:31:00.120Z ",
+                "2026-09-24T15:40:00.123Z ",
+            ] {
+                assert!(shown.contains(time), "{time:?} in {shown}");
+            }
+            let listed = text_of(&list(&json!([run])).unwrap());
+            assert!(listed.contains("2026-09-24T15:30:12.000Z "), "{listed}");
+        }
+
+        #[test]
         fn a_report_with_no_runs_says_so_and_prints_its_warnings() {
             let report = json!({
                 "project": "p",

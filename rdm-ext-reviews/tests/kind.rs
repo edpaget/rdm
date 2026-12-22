@@ -647,6 +647,42 @@ fn render_review_document_round_trip() {
     assert_eq!(parsed.body, original.body);
 }
 
+/// A submitted review file with the two times given.
+fn timed_review(created: &str, submitted: &str) -> String {
+    format!(
+        "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: submitted\nverdict: approve\ncreated: {created}\nsubmitted: {submitted}\ncomments: []\n---\n\nSummary.\n"
+    )
+}
+
+/// A time is written with 0, 3, 6 or 9 fractional digits, whichever is the
+/// fewest that loses nothing, trailing zeros included.
+#[test]
+fn a_reviews_times_are_written_back_with_every_digit_they_had() {
+    let times = [
+        "2026-07-01T14:30:05.120Z",
+        "2026-07-01T14:30:05.123400Z",
+        "2026-07-01T14:30:05.123456700Z",
+        "2026-07-01T14:30:05Z",
+    ];
+    for created in times {
+        for submitted in times {
+            let text = timed_review(created, submitted);
+            let doc: Document<Review> = Document::parse(&text).unwrap();
+            assert_eq!(doc.render().unwrap(), text);
+        }
+    }
+}
+
+#[test]
+fn hand_written_review_times_are_rewritten_in_rdms_form() {
+    let text = timed_review("2026-7-1 4:3:5.12 UTC", "2026-07-01T14:30:05.1234+0200");
+    let doc: Document<Review> = Document::parse(&text).unwrap();
+    assert_eq!(
+        doc.render().unwrap(),
+        timed_review("2026-07-01T04:03:05.120Z", "2026-07-01T12:30:05.123400Z")
+    );
+}
+
 #[test]
 fn render_review_document_omits_absent_optionals() {
     let doc = Document {

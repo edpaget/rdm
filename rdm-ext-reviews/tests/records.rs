@@ -8,9 +8,10 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
 use rdm_ext_reviews::ReviewsExtension;
 use rdm_ext_reviews::model::{Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict};
-use rdm_extkit::items::{PlanItems, ReviewRecord, TopLevel};
+use rdm_extkit::items::{Calls, PlanItems, ReviewRecord, TopLevel};
 use rdm_host::{CallContext, ExtensionHost};
-use rdm_kernel::store::MemoryStore;
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
+use serde_json::json;
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
@@ -171,5 +172,64 @@ fn without_bodies_a_record_carries_no_body_and_no_comments() {
         Some(ItemRef::Plan {
             slug: "plan-one".to_string()
         })
+    );
+}
+
+/// The JSON of `review.records`, and of the two review lists `plan.show`
+/// builds from it, keeps a time's trailing zeros.
+#[test]
+fn a_submitted_time_reaches_review_records_and_plan_show_with_every_digit_it_had() {
+    let mut store = MemoryStore::new();
+    rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
+    let head = "b".repeat(40);
+    for (path, text) in [
+        (
+            "projects/demo/plans/plan-one.md",
+            "---\nproject: demo\nplan: plan-one\ntitle: Plan one\nimplements: rdm:task/solo\nstatus: draft\ncreated: 2026-09-13\nupdated: 2026-09-13\n---\n\nThe plan.\n".to_string(),
+        ),
+        (
+            "projects/demo/reviews/2026-09-13-1000-plan.md",
+            "---\nid: 2026-09-13-1000-plan\nauthor: ed\ntarget:\n  kind: plan\n  slug: plan-one\nstate: submitted\nverdict: approve\ncreated: 2026-09-13T10:00:00Z\nsubmitted: 2026-09-13T10:00:05.120Z\ncomments: []\n---\n".to_string(),
+        ),
+        (
+            "projects/demo/reviews/2026-09-13-1100-chng.md",
+            format!(
+                "---\nid: 2026-09-13-1100-chng\nauthor: ed\ntarget:\n  kind: change\n  head: {head}\nstate: submitted\nverdict: comment\ncreated: 2026-09-13T11:00:00Z\nsubmitted: 2026-09-13T11:00:05.123400Z\ncomments: []\nimplements: rdm:plan/plan-one\n---\n"
+            ),
+        ),
+    ] {
+        store
+            .write(&RelPath::new(path).unwrap(), text)
+            .unwrap();
+    }
+    store.commit().unwrap();
+
+    let mut host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
+        .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+        .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+        .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+        .extension(Box::new(ReviewsExtension::new()))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    let mut calls = TopLevel::new(&mut host, &mut store, CallContext::new(None));
+
+    let records = calls
+        .call("review.records", json!({ "project": PROJECT }))
+        .unwrap();
+    assert_eq!(records[0]["submitted"], "2026-09-13T10:00:05.120Z");
+    assert_eq!(records[1]["submitted"], "2026-09-13T11:00:05.123400Z");
+
+    let plan = calls
+        .call(
+            "plan.show",
+            json!({ "project": PROJECT, "slug": "plan-one" }),
+        )
+        .unwrap();
+    assert_eq!(plan["reviews"][0]["id"], "2026-09-13-1000-plan", "{plan}");
+    assert_eq!(plan["reviews"][0]["submitted"], "2026-09-13T10:00:05.120Z");
+    assert_eq!(plan["change_reviews"][0]["head"], head, "{plan}");
+    assert_eq!(
+        plan["change_reviews"][0]["submitted"],
+        "2026-09-13T11:00:05.123400Z"
     );
 }

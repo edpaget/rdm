@@ -816,6 +816,17 @@ mod tests {
         assert_eq!(c["resolution"]["current"]["range_end"], 11);
     }
 
+    /// A time keeps its trailing zeros in JSON, as it does in the file.
+    #[test]
+    fn review_json_writes_each_time_with_every_digit_it_had() {
+        let mut doc = make_review_doc();
+        doc.frontmatter.created = "2026-07-01T14:30:05.120Z".parse().unwrap();
+        doc.frontmatter.submitted = Some("2026-07-01T14:55:05.123400Z".parse().unwrap());
+        let v = serde_json::to_value(review_to_json("id", &doc, &[], &[], &[])).unwrap();
+        assert_eq!(v["created"], "2026-07-01T14:30:05.120Z");
+        assert_eq!(v["submitted"], "2026-07-01T14:55:05.123400Z");
+    }
+
     #[test]
     fn review_json_reports_follows_only_on_a_follow_up() {
         let mut doc = make_review_doc();

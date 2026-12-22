@@ -1101,7 +1101,14 @@ fn each_replicate_records_its_token_classes() {
         assert_eq!(rec["numTurns"], 3);
         assert_eq!(rec["durationMs"], 1500);
         assert_eq!(rec["permissionDenials"], 0);
-        assert!(rec["at"].as_str().is_some_and(|a| a.ends_with('Z')));
+        // `2026-07-01T14:30:05.120Z`: always to the millisecond.
+        assert!(
+            rec["at"]
+                .as_str()
+                .is_some_and(|a| a.len() == 24 && a.ends_with('Z')),
+            "{key:?}: {}",
+            rec["at"]
+        );
     }
 }
 

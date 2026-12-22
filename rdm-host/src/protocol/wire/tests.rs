@@ -247,6 +247,25 @@ fn tags_source_entries_worktrees_dir_entries_and_revisions_round_trip() {
     );
 }
 
+/// A revision's time is written with a numeric offset and every digit it
+/// had; `Z` is read as well.
+#[test]
+fn a_revision_time_crosses_the_wire_with_a_numeric_offset() {
+    let revision = Revision {
+        sha: "mem-3".to_string(),
+        committed_at: "2026-12-12T10:11:12.340Z".parse().unwrap(),
+        summary: "Add a".to_string(),
+    };
+    let wire = WireRevision::encode(&revision);
+    assert_eq!(wire.committed_at, "2026-12-12T10:11:12.340+00:00");
+    assert_eq!(wire.clone().decode().unwrap(), revision);
+    let zulu = WireRevision {
+        committed_at: "2026-12-12T10:11:12.340Z".to_string(),
+        ..wire
+    };
+    assert_eq!(zulu.decode().unwrap(), revision);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_path_that_is_not_utf8_does_not_encode() {

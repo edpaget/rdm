@@ -614,6 +614,17 @@ mod tests {
     }
 
     #[test]
+    fn a_dispatch_time_drops_the_fraction_of_the_commit_time() {
+        let mut s = store_at("2026-10-01T00:00:00Z".parse().unwrap());
+        let stem = phase(&mut s, "core", "b");
+        s.set_next_commit_time("2026-10-02T00:00:00.987600Z".parse().unwrap());
+        status(&mut s, &stem, PhaseStatus::InProgress, BodyUpdate::Keep);
+        status(&mut s, &stem, PhaseStatus::Done, BodyUpdate::Keep);
+        let r = mine(&s, &opts()).unwrap();
+        assert_eq!(r.items[0].dispatched_at, "2026-10-02T00:00:00Z");
+    }
+
+    #[test]
     fn unplaceable_and_unfinished_items_are_bucketed_or_skipped() {
         let at = Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0).unwrap();
         let mut s = store_at(at);

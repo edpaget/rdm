@@ -1677,6 +1677,83 @@ mod tests {
         assert_session_conservation(&report);
     }
 
+    /// Every time in the serialized report keeps its trailing zeros, and a
+    /// wall clock drops the part below a millisecond.
+    #[test]
+    fn a_serialized_report_writes_each_time_with_every_digit_it_had() {
+        let time = |s: &str| s.parse().unwrap_or_else(|e| panic!("bad test time: {e}"));
+        let main = [
+            line(
+                "m-launch",
+                Some("2026-01-01T10:04:10.120Z"),
+                "opus",
+                1,
+                Some("tu-a"),
+            ),
+            line(
+                "m-later",
+                Some("2026-01-01T10:04:20.123400Z"),
+                "opus",
+                2,
+                None,
+            ),
+        ]
+        .join("\n");
+        let src = MemoryTranscriptSource::new().with_file("-p/s1.jsonl", main);
+        let src = agent(src, "s1", "a", "tu-a", 10);
+        let r = run(
+            "r1",
+            roadmap("demo"),
+            Some("s1"),
+            time("2026-01-01T10:00:00.120Z"),
+            Some(time("2026-01-01T10:09:00.123400Z")),
+            vec![
+                unit(
+                    "phase-1-a",
+                    1,
+                    time("2026-01-01T10:01:00.123450Z"),
+                    Some(time("2026-01-01T10:02:00.123400Z")),
+                ),
+                unit("phase-2-b", 1, time("2026-01-01T10:04:00.123456700Z"), None),
+            ],
+        );
+        let report = cost_report("demo", &[r], &src);
+        let json = serde_json::to_value(&report).unwrap_or_default();
+
+        let run = &json["runs"][0];
+        assert_eq!(run["started"], "2026-01-01T10:00:00.120Z");
+        assert_eq!(run["ended"], "2026-01-01T10:09:00.123400Z");
+        assert_eq!(run["window_end"], "2026-01-01T10:09:00.123400Z");
+        // 540 003.4 ms.
+        assert_eq!(run["wall_clock_ms"], 540_003);
+
+        let complete = &run["units"][0];
+        assert_eq!(complete["started"], "2026-01-01T10:01:00.123450Z");
+        assert_eq!(complete["ended"], "2026-01-01T10:02:00.123400Z");
+        assert_eq!(complete["window_end"], "2026-01-01T10:02:00.123400Z");
+        // 59 999.95 ms: cut, not rounded.
+        assert_eq!(complete["wall_clock_ms"], 59_999);
+        let open = &run["units"][1];
+        assert_eq!(open["started"], "2026-01-01T10:04:00.123456700Z");
+        assert_eq!(open["ended"], serde_json::Value::Null);
+        assert_eq!(open["window_end"], "2026-01-01T10:09:00.123400Z");
+
+        // The agent's anchor, and the earliest of the main requests.
+        let items: Vec<(&serde_json::Value, &serde_json::Value)> = json["unattributed"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|item| (&item["kind"], &item["timestamp"]))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                (&"agent".into(), &"2026-01-01T10:04:10.120Z".into()),
+                (&"main".into(), &"2026-01-01T10:04:10.120Z".into()),
+            ]
+        );
+    }
+
     #[test]
     fn no_runs_for_the_roadmap_is_an_empty_report() {
         let src = MemoryTranscriptSource::new();

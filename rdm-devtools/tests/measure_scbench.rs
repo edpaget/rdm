@@ -1175,7 +1175,12 @@ fn run_record_holds_pins_versions_and_commands() {
     assert_eq!(argvs, expected);
     for c in commands {
         assert_eq!(c["exit"], 0, "{c}");
-        assert!(c["started"].is_string() && c["finished"].is_string());
+        // `2026-07-01T14:30:05.120Z`: always to the millisecond.
+        for key in ["started", "finished"] {
+            let at = c[key].as_str().expect("a time");
+            assert_eq!(at.len(), 24, "{key} in {c}");
+            assert!(at.ends_with('Z'), "{key} in {c}");
+        }
     }
     for c in &commands[10..] {
         assert_eq!(c["cwd"], sc);

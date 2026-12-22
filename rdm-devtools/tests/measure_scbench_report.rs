@@ -917,6 +917,10 @@ fn save_baseline_writes_the_five_pins() {
             "claude_code_version": "2.1.322",
         })
     );
+    // `2026-07-01T14:30:05Z`: whole seconds.
+    let saved = b["saved"].as_str().expect("saved");
+    assert_eq!(saved.len(), 20, "{saved}");
+    assert!(saved.ends_with('Z'), "{saved}");
     assert_eq!(b["observed_claude"], "2.1.322 (Claude Code)");
     assert_eq!(b["source_run"], json!(run));
     assert_eq!(b["report"]["baseline"], Value::Null);

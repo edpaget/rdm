@@ -308,3 +308,40 @@ fn phase_get_and_roadmap_records_answer_what_the_roadmaps_extension_answers() {
         );
     }
 }
+
+/// A commit's time keeps its trailing zeros in `phase.history`'s JSON.
+#[test]
+fn history_writes_each_commit_time_with_every_digit_it_had() {
+    let mut store = MemoryStore::new();
+    rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
+    store.write(&roadmap_path(), canonical_roadmap()).unwrap();
+    store.commit().unwrap();
+    for (at, text) in [
+        ("2026-07-01T14:30:05.120Z", canonical_phase()),
+        (
+            "2026-07-01T14:40:05.123400Z",
+            canonical_phase().replace("0123abc", "4567def"),
+        ),
+    ] {
+        store.set_next_commit_time(at.parse().unwrap());
+        store.write(&phase_path(), text).unwrap();
+        store.commit().unwrap();
+    }
+    let mut host = host();
+    let history = TopLevel::new(&mut host, &mut store, CallContext::new(None))
+        .call(
+            "phase.history",
+            json!({ "project": PROJECT, "roadmap": ROADMAP, "stem": STEM }),
+        )
+        .unwrap();
+    let times: Vec<&Value> = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| &entry["committed_at"])
+        .collect();
+    assert_eq!(
+        times,
+        ["2026-07-01T14:30:05.120Z", "2026-07-01T14:40:05.123400Z"]
+    );
+}

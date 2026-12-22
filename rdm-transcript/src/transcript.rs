@@ -2355,4 +2355,61 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(kinds, ["agent", "workflow_run"]);
     }
+
+    /// A source's anchor keeps its trailing zeros in JSON.
+    #[test]
+    fn a_source_anchor_serializes_with_every_digit_it_had() {
+        for (at, written) in [
+            ("2026-03-01T12:00:00.120Z", "2026-03-01T12:00:00.120Z"),
+            ("2026-03-01T12:00:00.1234Z", "2026-03-01T12:00:00.123400Z"),
+            (
+                "2026-03-01T12:00:00.123456700Z",
+                "2026-03-01T12:00:00.123456700Z",
+            ),
+            ("2026-03-01T12:00:00.000Z", "2026-03-01T12:00:00Z"),
+        ] {
+            let src =
+                MemoryTranscriptSource::new().with_file("-p/sess-1.jsonl", asst_at("m1", at, 10));
+            let json = serde_json::to_value(reap(&src)).unwrap_or_default();
+            assert_eq!(json["sources"][0]["anchor"], written);
+        }
+        // One with no anchor stays `null`.
+        let src = MemoryTranscriptSource::new()
+            .with_file("-p/sess-1/subagents/agent-a.jsonl", asst("a1", "opus", 3));
+        let json = serde_json::to_value(reap(&src)).unwrap_or_default();
+        assert_eq!(json["sources"][0].get("anchor"), Some(&Value::Null));
+    }
+
+    /// A Workflow run's anchor keeps its trailing zeros in JSON.
+    #[test]
+    fn a_workflow_run_anchor_serializes_with_every_digit_it_had() {
+        for (at, written) in [
+            ("2026-03-01T12:00:00.120Z", "2026-03-01T12:00:00.120Z"),
+            ("2026-03-01T12:00:00.1234Z", "2026-03-01T12:00:00.123400Z"),
+        ] {
+            let src = MemoryTranscriptSource::new()
+                .with_file("-p/sess-1.jsonl", main_with(&[run_result(at, "wf_r1")]))
+                .with_file(
+                    "-p/sess-1/workflows/wf_r1.json",
+                    r#"{"runId":"wf_r1","workflowName":"review","workflowProgress":[]}"#,
+                );
+            let json = serde_json::to_value(reap(&src)).unwrap_or_default();
+            assert_eq!(json["workflow_runs"][0]["anchor"], written);
+        }
+        let json = serde_json::to_value(reap(&workflow_src())).unwrap_or_default();
+        assert_eq!(json["workflow_runs"][1]["run_id"], "wf_r2");
+        assert_eq!(json["workflow_runs"][1].get("anchor"), Some(&Value::Null));
+    }
+
+    #[test]
+    fn a_time_with_microseconds_and_an_offset_anchors_a_source_in_utc() {
+        let src = MemoryTranscriptSource::new().with_file(
+            "-p/sess-1.jsonl",
+            asst_at("m1", "2026-03-01T12:00:00.123456+02:00", 10),
+        );
+        let report = reap(&src);
+        let utc = Some(ts("2026-03-01T10:00:00.123456Z"));
+        assert_eq!(report.sources[0].anchor, utc);
+        assert_eq!(report.sources[0].requests[0].timestamp, utc);
+    }
 }

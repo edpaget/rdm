@@ -588,6 +588,23 @@ mod tests {
     }
 
     #[test]
+    fn a_request_time_with_microseconds_and_an_offset_is_read_in_utc() {
+        let line = |at: &str| {
+            format!(
+                r#"{{"type":"assistant","requestId":"r1","timestamp":"{at}","message":{{"model":"m","usage":{{"output_tokens":1}}}}}}"#
+            )
+        };
+        let read = |at: &str| parse_transcript(&line(at)).requests[0].timestamp;
+        assert_eq!(
+            read("2026-03-01T12:00:00.123456+02:00"),
+            Some(ts("2026-03-01T10:00:00.123456Z"))
+        );
+        // A time that cannot be read is no time; the request still counts.
+        assert_eq!(read("yesterday"), None);
+        assert_eq!(read("2026-03-01T12:00:00"), None);
+    }
+
+    #[test]
     fn dedupe_last_write_wins_keeps_first_position() {
         let raw = lines(&[
             r#"{"type":"assistant","requestId":"req-A","message":{"model":"m","usage":{"input_tokens":100,"output_tokens":10}}}"#,

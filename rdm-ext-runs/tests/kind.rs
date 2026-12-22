@@ -48,6 +48,104 @@ fn a_canonical_run_is_written_back_byte_for_byte() {
     );
 }
 
+/// A run file whose four times are the ones given.
+fn timed_run(started: &str, ended: &str, unit_started: &str, unit_ended: &str) -> String {
+    format!(
+        "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nstatus: closed\nstarted: {started}\nended: {ended}\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: {unit_started}\n  ended: {unit_ended}\n  outcome: s\n---\n"
+    )
+}
+
+/// A time is written with 0, 3, 6 or 9 fractional digits, whichever is the
+/// fewest that loses nothing, trailing zeros included.
+#[test]
+fn a_runs_times_are_written_back_with_every_digit_they_had() {
+    let times = [
+        "2026-07-01T14:30:05.120Z",
+        "2026-07-01T14:30:05.123400Z",
+        "2026-07-01T14:30:05.123456700Z",
+        "2026-07-01T14:30:05Z",
+    ];
+    // Each time in each field, so no field is only seen with one width.
+    for shift in 0..times.len() {
+        let at = |field: usize| times[(field + shift) % times.len()];
+        let text = timed_run(at(0), at(1), at(2), at(3));
+        assert_eq!(parse(&text).render().unwrap(), text);
+    }
+}
+
+#[test]
+fn a_hand_written_time_is_read_and_rewritten_in_rdms_form() {
+    let run_started = |started: &str| {
+        let text = timed_run(
+            started,
+            "2026-07-02T00:00:00Z",
+            "2026-07-02T00:00:00Z",
+            "2026-07-02T00:00:00Z",
+        );
+        Document::<Run>::parse(&text).map(|doc| {
+            let written = doc.render().unwrap();
+            let line = written.lines().find(|line| line.starts_with("started: "));
+            line.unwrap()["started: ".len()..].to_string()
+        })
+    };
+
+    for (hand_written, rewritten) in [
+        // The separators and the offset.
+        ("2026-07-01t14:30:05.120z", "2026-07-01T14:30:05.120Z"),
+        ("2026-07-01 14:30:05.120Z", "2026-07-01T14:30:05.120Z"),
+        ("2026-07-01T14:30:05.120-00:00", "2026-07-01T14:30:05.120Z"),
+        ("2026-07-01T14:30:05.120+02:00", "2026-07-01T12:30:05.120Z"),
+        ("2026-07-01T14:30:05.120+0200", "2026-07-01T12:30:05.120Z"),
+        ("2026-07-01T22:30:05-05:30", "2026-07-02T04:00:05Z"),
+        ("2026-07-01T14:30:05\u{2212}02:00", "2026-07-01T16:30:05Z"),
+        ("2026-07-01 14:30:05 UTC", "2026-07-01T14:30:05Z"),
+        ("2026-07-01 14:30:05 +02:00", "2026-07-01T12:30:05Z"),
+        // Numbers without their leading zeros, and spaces around parts.
+        ("2026-7-1T4:3:5Z", "2026-07-01T04:03:05Z"),
+        ("\" 2026 - 07 - 01 14 : 30 : 05 Z\"", "2026-07-01T14:30:05Z"),
+        // The fraction.
+        ("2026-07-01T14:30:05.000Z", "2026-07-01T14:30:05Z"),
+        ("2026-07-01T14:30:05.1Z", "2026-07-01T14:30:05.100Z"),
+        ("2026-07-01T14:30:05.1234Z", "2026-07-01T14:30:05.123400Z"),
+        (
+            "2026-07-01T14:30:05.1234567Z",
+            "2026-07-01T14:30:05.123456700Z",
+        ),
+        (
+            "2026-07-01T14:30:05.1234567899Z",
+            "2026-07-01T14:30:05.123456789Z",
+        ),
+    ] {
+        match run_started(hand_written) {
+            Ok(written) => assert_eq!(written, rewritten, "{hand_written}"),
+            Err(err) => panic!("{hand_written}: {err}"),
+        }
+    }
+
+    for refused in [
+        "yesterday",
+        "2026-07-01",
+        // No offset, or half of one, or one too large.
+        "2026-07-01T14:30:05",
+        "2026-07-01T14:30:05+02",
+        "2026-07-01T14:30:05+24:00",
+        // A part missing, out of range or of another form.
+        "2026-07-01T14:30Z",
+        "2026-02-30T14:30:05Z",
+        "2026-07-01T24:00:00Z",
+        "2026-07-01T14:30:61Z",
+        "20260701T143005Z",
+        "2026-07-01T14:30:05,12Z",
+        "2026-07-01T14:30:05.Z",
+        "2026-07-01T14:30:05Z[UTC]",
+        "2026-07-01T14:30:05Z tomorrow",
+    ] {
+        if let Ok(written) = run_started(refused) {
+            panic!("{refused:?} was read as {written}");
+        }
+    }
+}
+
 #[test]
 fn a_rewrite_keeps_every_field_the_tags_and_undeclared_keys() {
     let text = format!("---\n{FULL}{UNDECLARED}---\n\nBody.\n");

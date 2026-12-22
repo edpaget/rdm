@@ -674,6 +674,24 @@ mod tests {
         );
     }
 
+    /// A lease's creation stamp is UTC with a numeric offset.
+    #[test]
+    fn a_lease_is_stamped_in_utc_with_a_numeric_offset() {
+        let stamp = |p: &SessionPaths| read_lease(p, 20).unwrap().created_utc;
+        let table = MapProcessTableAlias::chain(10, &[(20, "s20")]);
+        let created = TempDir::new().unwrap();
+        create_at_parent(&paths(&created), &table).unwrap();
+        let repointed = TempDir::new().unwrap();
+        let id = SessionId::new("s-orphanedchangeset").unwrap();
+        assert!(repoint_parent_lease(&paths(&repointed), &table, &id).unwrap());
+        for dir in [&created, &repointed] {
+            let stamp = stamp(&paths(dir));
+            let (date, time) = stamp.split_once('T').unwrap();
+            assert_eq!(date.len(), 10, "{stamp}");
+            assert!(time.ends_with("+00:00"), "{stamp}");
+        }
+    }
+
     // Local alias so the tests read against the trait-object call sites above.
     use super::super::process::MapProcessTable as MapProcessTableAlias;
 }
