@@ -1,7 +1,7 @@
 //! What `agent-config.emit` writes into a consumer's repo, or the user's
 //! config directory: the skill files, the plugin tree, the instruction
 //! guide and the model-specific agent definitions, followed by the
-//! superseded-workflow cleanup.
+//! superseded-workflow cleanup, or the starter guidance documents.
 //!
 //! These are the operation's only filesystem writes (principles §1): the
 //! operation is local, so it runs in the adapter's process and a relative
@@ -9,6 +9,7 @@
 //! Each function records what it wrote in an [`Emission`]; nothing here
 //! prints.
 
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -16,8 +17,8 @@ use serde::Serialize;
 use crate::{
     AgentConfigOptions, CommandReference, ModelAgentFile, Platform, SkillOptions,
     SupersededOutcome, SupersededWorkflow, generate_agent_config, generate_agents,
-    generate_codex_runtime, generate_codex_skills, generate_plugin_files, generate_skills,
-    generate_workflows, resolve_superseded_workflows,
+    generate_codex_runtime, generate_codex_skills, generate_guidance_starters,
+    generate_plugin_files, generate_skills, generate_workflows, resolve_superseded_workflows,
 };
 
 /// Why an emission stopped.
@@ -30,13 +31,17 @@ pub(crate) enum EmitError {
     Failed(String),
 }
 
-/// What an emission did: the files it wrote, in write order, the
-/// superseded-workflow cleanup's outcomes, and — when it resolved no
-/// destination — the instruction guide itself.
+/// What an emission did: the files it wrote, in write order, those it left
+/// as they were, the superseded-workflow cleanup's outcomes, and — when it
+/// resolved no destination — the instruction guide itself.
 #[derive(Debug, Default, Serialize)]
 pub(crate) struct Emission {
     /// Every file written, in write order.
     pub(crate) written: Vec<String>,
+    /// Every path it would have written that already existed, left as it
+    /// was.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) kept: Vec<String>,
     /// The superseded-workflow cleanup's outcomes, in order.
     pub(crate) cleanup: Vec<Cleanup>,
     /// The instruction guide, when it was not written to a file.
@@ -60,17 +65,33 @@ impl Emission {
     /// Creates `path`'s parent directories and writes `contents`, recording
     /// the path.
     fn write(&mut self, path: &Path, contents: &[u8]) -> Result<(), EmitError> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                EmitError::Failed(format!(
-                    "failed to create directory {}: {e}",
-                    parent.display()
-                ))
-            })?;
-        }
-        std::fs::write(path, contents)
-            .map_err(|e| EmitError::Failed(format!("failed to write {}: {e}", path.display())))?;
+        create_parent(path)?;
+        std::fs::write(path, contents).map_err(|e| write_failed(path, &e))?;
         self.written.push(path.display().to_string());
+        Ok(())
+    }
+
+    /// As [`Emission::write`], but whatever is already at `path` — a file, a
+    /// directory or a symlink, dangling or not — is left alone and recorded
+    /// as kept. The file is created by the same call that finds the path
+    /// free, so one that appears meanwhile is kept too.
+    fn write_new(&mut self, path: &Path, contents: &[u8]) -> Result<(), EmitError> {
+        create_parent(path)?;
+        let created = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path);
+        match created {
+            Ok(mut file) => {
+                file.write_all(contents)
+                    .map_err(|e| write_failed(path, &e))?;
+                self.written.push(path.display().to_string());
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                self.kept.push(path.display().to_string());
+            }
+            Err(e) => return Err(write_failed(path, &e)),
+        }
         Ok(())
     }
 
@@ -110,6 +131,39 @@ impl Emission {
             });
         }
     }
+}
+
+/// Creates the directory `path` is in, and its parents.
+fn create_parent(path: &Path) -> Result<(), EmitError> {
+    let Some(parent) = path.parent() else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(parent).map_err(|e| {
+        EmitError::Failed(format!(
+            "failed to create directory {}: {e}",
+            parent.display()
+        ))
+    })
+}
+
+fn write_failed(path: &Path, error: &std::io::Error) -> EmitError {
+    EmitError::Failed(format!("failed to write {}: {error}", path.display()))
+}
+
+/// Writes each starter guidance document ([`generate_guidance_starters`])
+/// under `dir`, leaving alone any whose path is taken.
+///
+/// # Errors
+///
+/// [`EmitError::Failed`] when a file cannot be written.
+pub(crate) fn write_guidance_starters(
+    emission: &mut Emission,
+    dir: &Path,
+) -> Result<(), EmitError> {
+    for starter in generate_guidance_starters() {
+        emission.write_new(&dir.join(starter.file_name), starter.content.as_bytes())?;
+    }
+    Ok(())
 }
 
 /// Writes each model-specific agent definition under `agents_dir`.
@@ -319,6 +373,30 @@ mod tests {
         emission.write(&path, b"first").unwrap();
         emission.write(&path, b"second").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_new_leaves_a_symlink_and_a_directory_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere.md");
+        let link = dir.path().join("link.md");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let taken = dir.path().join("directory.md");
+        std::fs::create_dir(&taken).unwrap();
+
+        let mut emission = Emission::default();
+        emission.write_new(&link, b"starter").unwrap();
+        emission.write_new(&taken, b"starter").unwrap();
+
+        assert!(!target.exists(), "nothing is written through the link");
+        assert_eq!(std::fs::read_link(&link).unwrap(), target);
+        assert!(taken.is_dir());
+        assert!(emission.written.is_empty());
+        assert_eq!(
+            emission.kept,
+            [link.display().to_string(), taken.display().to_string()]
+        );
     }
 
     /// A `Failed` superseded-workflow cleanup outcome (e.g. a permission

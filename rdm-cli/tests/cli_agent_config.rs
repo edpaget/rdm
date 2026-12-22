@@ -1410,3 +1410,91 @@ fn agent_config_command_reference_includes_a_trusted_extensions_commands() {
         "{reference:?}"
     );
 }
+
+// --guidance
+
+/// `rdm agent-config <args> --guidance --out <out>` with no plan repo in
+/// reach, so that nothing on this machine says where the project keeps its
+/// guidance.
+fn starters(args: &[&str], out: &std::path::Path) -> assert_cmd::assert::Assert {
+    let no_plan_repo = TempDir::new().unwrap();
+    rdm()
+        .env("RDM_ROOT", no_plan_repo.path())
+        .env_remove("RDM_PROJECT")
+        .env_remove("RDM_GUIDANCE_DOCUMENTS")
+        .arg("agent-config")
+        .args(args)
+        .arg("--guidance")
+        .arg("--out")
+        .arg(out)
+        .assert()
+        .success()
+}
+
+/// The path, relative to `out`, and bytes of every file under it.
+fn written(out: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut pending = vec![out.to_path_buf()];
+    while let Some(at) = pending.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let rel = path.strip_prefix(out).unwrap().to_str().unwrap();
+                found.insert(rel.to_string(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    found
+}
+
+const STARTERS: [&str; 2] = [
+    "docs/guidance/practices.md",
+    "docs/guidance/threat-model.md",
+];
+
+#[test]
+fn starter_documents_never_overwrite_a_file() {
+    let fresh = TempDir::new().unwrap();
+    starters(&[], fresh.path());
+    let fresh = written(fresh.path());
+    let mine = b"the project's own \xff rules\n";
+    for (kept, other) in [(STARTERS[0], STARTERS[1]), (STARTERS[1], STARTERS[0])] {
+        let out = TempDir::new().unwrap();
+        let path = out.path().join(kept);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, mine).unwrap();
+
+        starters(&[], out.path())
+            .stdout(predicate::str::contains(format!(
+                "Kept {} (already exists)\n",
+                path.display()
+            )))
+            .stdout(predicate::str::contains(format!(
+                "Wrote {}\n",
+                out.path().join(other).display()
+            )));
+
+        let after = written(out.path());
+        assert_eq!(after[kept], mine, "{kept}");
+        assert_eq!(after[other], fresh[other], "{other}");
+        assert_eq!(after.len(), 2, "{kept}");
+    }
+}
+
+#[test]
+fn starter_documents_are_the_same_for_every_platform() {
+    let trees: Vec<_> = ["claude", "agents-md", "codex", "cursor", "copilot", "pi"]
+        .into_iter()
+        .map(|platform| {
+            let out = TempDir::new().unwrap();
+            starters(&[platform], out.path());
+            (platform, written(out.path()))
+        })
+        .collect();
+    for (platform, tree) in &trees {
+        assert_eq!(tree.keys().collect::<Vec<_>>(), STARTERS, "{platform}");
+        assert_eq!(tree, &trees[0].1, "{platform}");
+    }
+}

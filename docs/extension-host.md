@@ -1174,11 +1174,11 @@ rows, run on two copies of one seeded repo).
   branches, or spawn the verification command, in the directory the
   command was run in; `verify.run`'s `status` is its exit status (its
   `exits_with` hint). `agent-config.emit` is a local operation too: it
-  writes the instruction guide, skill files, plugin tree or model-specific
-  agent definitions into a consumer's repo or the user's config directory,
-  and its command hint asks for the command reference the guide ends with
-  (`adapter.commands`). `config set --global` is
-  `config.set` with `global`, a local operation: it writes the user's
+  writes the instruction guide, skill files, plugin tree, model-specific
+  agent definitions or starter guidance documents into a consumer's repo or
+  the user's config directory, and its command hint asks for the command
+  reference the guide ends with (`adapter.commands`). `config set --global`
+  is `config.set` with `global`, a local operation: it writes the user's
   global config file, outside the plan repo and the changeset, and refuses
   a repo-only key.
 - **Inputs** are the command's flags in snake_case, the CLI's string
@@ -1303,7 +1303,7 @@ rows, run on two copies of one seeded repo).
 | guidance list | JSON read; source | `guidance.list` | guidance |
 | guidance show | JSON read; source | `guidance.show` | guidance |
 | describe | JSON read | `describe.show` | projects |
-| agent-config | local: writes the guide, skills, plugin tree or agents into a consumer's repo; needs no plan repo | `agent-config.emit` | agent-config |
+| agent-config | local: writes the guide, skills, plugin tree, agents or starter guidance into a consumer's repo; needs no plan repo | `agent-config.emit` | agent-config |
 | status | JSON read (bare) | `repo.status` | rdm-host |
 | commit | git commit (bare JSON) | `repo.commit` | rdm-host |
 | discard | git discard (bare JSON) | `repo.discard` | rdm-host |

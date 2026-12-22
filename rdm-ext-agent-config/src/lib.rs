@@ -7,8 +7,9 @@
 //! ([`generate_skills`], [`generate_codex_skills`]), the Workflow-tool
 //! scripts ([`generate_workflows`]), the custom agent definitions
 //! ([`generate_agents`], [`render_model_agents`]), the Codex runtime
-//! ([`generate_codex_runtime`]) and the Claude Code plugin tree
-//! ([`generate_plugin_files`]), together with every template they embed.
+//! ([`generate_codex_runtime`]), the Claude Code plugin tree
+//! ([`generate_plugin_files`]) and the starter guidance documents
+//! ([`generate_guidance_starters`]), together with every template they embed.
 //! The guide's `## Command reference` section lists the operations
 //! registered with the running rdm beside the commands that run them
 //! ([`CommandReference`]); the adapter knows that pairing and hands it to
@@ -29,8 +30,10 @@
 mod emit;
 mod extension;
 mod reference;
+mod starters;
 mod write;
 
 pub use emit::*;
 pub use extension::AgentConfigExtension;
 pub use reference::{CommandReference, ReferenceEntry};
+pub use starters::{GuidanceStarter, generate_guidance_starters, starter_directory};

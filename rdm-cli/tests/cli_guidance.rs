@@ -73,6 +73,17 @@ impl Repos {
 
     /// `rdm <args>` run in `cwd`: its exit code, stdout and stderr.
     fn run_in(&self, cwd: &Path, args: &[&str]) -> (Option<i32>, String, String) {
+        self.run_with(cwd, &[], args)
+    }
+
+    /// `rdm <args>` run in `cwd` with `env` set: its exit code, stdout and
+    /// stderr.
+    fn run_with(
+        &self,
+        cwd: &Path,
+        env: &[(&str, &str)],
+        args: &[&str],
+    ) -> (Option<i32>, String, String) {
         let mut cmd = Command::cargo_bin("rdm").unwrap();
         let out = cmd
             .env_remove("RDM_ROOT")
@@ -83,6 +94,7 @@ impl Repos {
             .env("RDM_SESSION", "cli-guidance-test")
             .env("XDG_CONFIG_HOME", self.config.path())
             .env("XDG_STATE_HOME", self.config.path())
+            .envs(env.iter().copied())
             .current_dir(cwd)
             .arg("--root")
             .arg(self.plan.path())
@@ -944,4 +956,157 @@ fn base_without_head_is_a_usage_error() {
             assert_eq!(code, Some(2), "{verb} {args:?}: {stderr}");
         }
     }
+}
+
+/// Every file under `dir`, by its path relative to `dir`, sorted.
+fn files_under(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(at) = pending.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let rel = path.strip_prefix(dir).unwrap();
+                found.push(rel.to_str().unwrap().to_string());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn starter_documents_are_guidance_the_project_lists() {
+    let repos = Repos::new();
+    repos.ok(&[
+        "agent-config",
+        "--guidance",
+        "--project",
+        "demo",
+        "--out",
+        repos.source.to_str().unwrap(),
+    ]);
+    repos.commit_all();
+
+    let (code, stdout, stderr) = repos.run(&guidance_args(&["list", "--at", "HEAD"], "json"));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(!stderr.contains("warning"), "{stderr}");
+    let listed = json_of(&stdout);
+    assert_eq!(listed["fallback"], json!(false));
+    let documents: Vec<Value> = listed["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|document| {
+            let anchors: Vec<&str> = document["anchors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|anchor| anchor["id"].as_str().unwrap())
+                .collect();
+            json!([document["path"], document["kind"], anchors])
+        })
+        .collect();
+    assert_eq!(
+        documents,
+        [
+            json!([
+                "docs/guidance/practices.md",
+                "practice",
+                ["PRACTICE-1", "PRACTICE-2"]
+            ]),
+            json!([
+                "docs/guidance/threat-model.md",
+                "premise",
+                ["TRUST-1", "TRUST-2"]
+            ]),
+        ]
+    );
+}
+
+#[test]
+fn starter_documents_go_where_the_project_keeps_guidance() {
+    let repos = Repos::new();
+    repos.ok(&["project", "create", "other"]);
+    repos.ok(&[
+        "config",
+        "set",
+        "guidance.documents",
+        "rules/**/*.md",
+        "--project",
+        "demo",
+    ]);
+    let in_rules = ["rules/practices.md", "rules/threat-model.md"];
+    let in_default = [
+        "docs/guidance/practices.md",
+        "docs/guidance/threat-model.md",
+    ];
+    // What `agent-config --guidance <args>` writes into an empty directory.
+    let starters = |env: &[(&str, &str)], args: &[&str]| {
+        let out = TempDir::new().unwrap();
+        let mut all = vec!["agent-config", "--guidance", "--out"];
+        all.push(out.path().to_str().unwrap());
+        all.extend(args);
+        let (code, _, stderr) = repos.run_with(repos.config.path(), env, &all);
+        assert_eq!(code, Some(0), "{env:?} {args:?}: {stderr}");
+        files_under(out.path())
+    };
+    let demo: &[(&str, &str)] = &[("RDM_PROJECT", "demo")];
+    // Where `rdm guidance list` looks when it too is given no project.
+    let location = || {
+        let args = ["guidance", "list", "--format", "json"];
+        json_of(&repos.ok(&args))["location"].clone()
+    };
+
+    assert_eq!(starters(&[], &[]), in_default);
+    assert_eq!(starters(&[], &["--project", "demo"]), in_rules);
+    assert_eq!(starters(demo, &[]), in_rules);
+    assert_eq!(starters(demo, &["--project", "other"]), in_default);
+
+    // The user's own default project counts, as it does for `rdm guidance`,
+    // and the plan repo's wins over it.
+    repos.ok(&["config", "set", "default_project", "demo", "--global"]);
+    assert_eq!(location(), json!("rules/**/*.md"));
+    assert_eq!(starters(&[], &[]), in_rules);
+    repos.ok(&["config", "set", "default_project", "other"]);
+    assert_eq!(starters(&[], &[]), in_default);
+    assert_eq!(starters(demo, &[]), in_rules);
+    repos.ok(&["config", "set", "default_project", "demo"]);
+    assert_eq!(starters(&[], &[]), in_rules);
+
+    repos.ok(&[
+        "agent-config",
+        "--guidance",
+        "--out",
+        repos.source.to_str().unwrap(),
+    ]);
+    repos.commit_all();
+    assert_eq!(paths(&repos.guidance(&["list"])), in_rules);
+}
+
+#[test]
+fn starter_documents_need_a_directory_rdm_can_name() {
+    let repos = Repos::new();
+    repos.ok(&[
+        "config",
+        "set",
+        "guidance.documents",
+        "docs/*/rules.md",
+        "--project",
+        "demo",
+    ]);
+    let out = TempDir::new().unwrap();
+    let (code, stdout, stderr) = repos.run(&[
+        "agent-config",
+        "--guidance",
+        "--project",
+        "demo",
+        "--out",
+        out.path().to_str().unwrap(),
+    ]);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stderr.contains("docs/*/rules.md"), "{stderr}");
+    assert!(files_under(out.path()).is_empty());
 }

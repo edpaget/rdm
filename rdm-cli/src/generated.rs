@@ -3946,6 +3946,10 @@ mod tests {
         &["agent-config", "--agents", "--skills"],
         &["agent-config", "--agents", "--plugin"],
         &["agent-config", "--agents", "--user"],
+        &["agent-config", "--guidance", "--skills"],
+        &["agent-config", "--guidance", "--plugin"],
+        &["agent-config", "--guidance", "--agents"],
+        &["agent-config", "--guidance", "--user"],
         &["agent-config", "pi", "--plugin", "--out", "d"],
     ];
 
@@ -3954,14 +3958,19 @@ mod tests {
     const AGENT_CONFIG_INTERFACE: &[&str] = &[
         "#1 takes 1 default agents-md",
         "--agents",
+        "--guidance",
         "--out takes 1",
         "--plugin",
         "--project takes 1",
         "--skills",
         "--user",
+        "--agents × --guidance",
         "--agents × --plugin",
         "--agents × --skills",
         "--agents × --user",
+        "--guidance × --plugin",
+        "--guidance × --skills",
+        "--guidance × --user",
         "--out × --user",
         "--plugin × --skills",
     ];
@@ -3987,6 +3996,10 @@ mod tests {
             probe(&surface.augment(Cli::command()), AGENT_CONFIG_PROBES),
             [
                 given(&[]),
+                Err(ArgumentConflict),
+                Err(ArgumentConflict),
+                Err(ArgumentConflict),
+                Err(ArgumentConflict),
                 Err(ArgumentConflict),
                 Err(ArgumentConflict),
                 Err(ArgumentConflict),

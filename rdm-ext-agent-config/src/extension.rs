@@ -3,30 +3,33 @@
 
 use std::path::PathBuf;
 
+use rdm_core::config::resolve_guidance_documents;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{boolean, described, object, string};
+use rdm_extkit::status::{global_config, repo_config};
 use rdm_host::adapter::COMMANDS_CONTEXT;
 use rdm_host::{
-    AdapterHints, CommandHint, Extension, ExtensionError, Host, Manifest, OperationSpec, View,
-    ViewRequest,
+    AdapterHints, CommandHint, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec,
+    View, ViewRequest,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::write::{
-    Emission, EmitError, write_instruction, write_model_agents, write_plugin, write_skills,
+    Emission, EmitError, write_guidance_starters, write_instruction, write_model_agents,
+    write_plugin, write_skills,
 };
 use crate::{
     CODEX_SUPPORT_NOTE, CommandReference, ModelAgent, ModelAgentFile, Platform, ReferenceEntry,
-    SUPERSEDED_WORKFLOWS, SkillOptions, render_model_agents,
+    SUPERSEDED_WORKFLOWS, SkillOptions, render_model_agents, starter_directory,
 };
 
 /// The built-in `agent-config` extension.
 ///
 /// It offers `agent-config.emit`, a local operation: it writes the
-/// instruction guide, skill files, plugin tree or model-specific agent
-/// definitions into a consumer's repo (or the user's config directory),
-/// not the plan repo, from the adapter's process. Its guide's
+/// instruction guide, skill files, plugin tree, model-specific agent
+/// definitions or starter guidance documents into a consumer's repo (or the
+/// user's config directory), not the plan repo, from the adapter's process. Its guide's
 /// `## Command reference` is the adapter's: the operation reads it from
 /// the call context ([`COMMANDS_CONTEXT`]).
 #[derive(Debug, Default)]
@@ -84,6 +87,14 @@ fn operations() -> Vec<OperationSpec> {
                      `[models]` policy needs, into `<out>/.claude/agents/` (Claude only; \
                      requires --out). For a plugin-channel install, which never runs \
                      --skills; re-run after changing `[models]`"
+                ),
+                "guidance": described(
+                    boolean(),
+                    "Write starter guidance documents, practices.md and threat-model.md, for \
+                     the project to edit, where its `guidance.documents` config key looks \
+                     (docs/guidance/ by default) under --out, which it requires. A file that \
+                     exists is kept. Once the project has a guidance document, `rdm guidance` \
+                     no longer hands out its docs/principles.md, CLAUDE.md or AGENTS.md"
                 )
             }),
         ),
@@ -92,6 +103,7 @@ fn operations() -> Vec<OperationSpec> {
             "required": ["written", "cleanup"],
             "properties": {
                 "written": { "type": "array", "items": string() },
+                "kept": { "type": "array", "items": string() },
                 "cleanup": {
                     "type": "array",
                     "items": {
@@ -117,6 +129,10 @@ fn operations() -> Vec<OperationSpec> {
             .conflict("agents", "skills")
             .conflict("agents", "plugin")
             .conflict("agents", "user")
+            .conflict("guidance", "skills")
+            .conflict("guidance", "plugin")
+            .conflict("guidance", "agents")
+            .conflict("guidance", "user")
             .command(
                 CommandHint::default()
                     .path(&["agent-config"])
@@ -146,6 +162,8 @@ struct EmitInput {
     plugin: bool,
     #[serde(default)]
     agents: bool,
+    #[serde(default)]
+    guidance: bool,
 }
 
 fn agents_md() -> String {
@@ -185,22 +203,28 @@ impl Extension for AgentConfigExtension {
 
 /// The flag pairs that cannot be given together, as the command's flags
 /// conflict.
-const CONFLICTS: [(&str, &str); 5] = [
+const CONFLICTS: [(&str, &str); 9] = [
     ("skills", "plugin"),
     ("user", "out"),
     ("agents", "skills"),
     ("agents", "plugin"),
     ("agents", "user"),
+    ("guidance", "skills"),
+    ("guidance", "plugin"),
+    ("guidance", "agents"),
+    ("guidance", "user"),
 ];
 
 /// Runs `agent-config.emit`: refuses what no platform supports, then writes
-/// the model-specific agents (`agents`), the plugin tree (`plugin`), the
-/// skill files (`skills`) or the instruction guide.
+/// the starter guidance documents (`guidance`), the model-specific agents
+/// (`agents`), the plugin tree (`plugin`), the skill files (`skills`) or the
+/// instruction guide.
 fn emit(input: EmitInput, host: &mut dyn Host) -> Result<Emission, ExtensionError> {
     let given = |name: &str| match name {
         "skills" => input.skills,
         "plugin" => input.plugin,
         "agents" => input.agents,
+        "guidance" => input.guidance,
         "user" => input.user,
         "out" => input.out.is_some(),
         _ => false,
@@ -234,7 +258,19 @@ fn emit(input: EmitInput, host: &mut dyn Host) -> Result<Emission, ExtensionErro
         project: input.project.clone(),
     };
     let mut emission = Emission::default();
-    let written = if input.agents {
+    let written = if input.guidance {
+        let dir = out
+            .as_deref()
+            .ok_or_else(|| KIT.invalid_input("--guidance requires --out"))?;
+        let location = guidance_location(input.project, host)?;
+        let directory = starter_directory(&location).ok_or_else(|| {
+            KIT.invalid_input(format!(
+                "`guidance.documents` is `{location}`, and rdm cannot tell in which directory a \
+                 new document would go; write one by hand at a path it matches"
+            ))
+        })?;
+        write_guidance_starters(&mut emission, &dir.join(directory))
+    } else if input.agents {
         if platform != Platform::Claude {
             return Err(KIT.invalid_input("--agents is only supported for the claude platform"));
         }
@@ -289,6 +325,27 @@ fn emit(input: EmitInput, host: &mut dyn Host) -> Result<Emission, ExtensionErro
     }
 }
 
+/// The glob the project's guidance documents are at (`guidance.documents`),
+/// for the project `rdm guidance` would read: `project`, else `RDM_PROJECT`,
+/// else the default project of the plan repo's config, else of the user's.
+/// With none of them, or without a plan repo, it is the glob that applies to
+/// every project, `docs/guidance/*.md` unless configured.
+fn guidance_location(
+    project: Option<String>,
+    host: &mut dyn Host,
+) -> Result<String, ExtensionError> {
+    let repo = repo_config(&HostStore::new(host));
+    let global = global_config();
+    let project = project
+        .or_else(|| std::env::var("RDM_PROJECT").ok())
+        .or_else(|| repo.with_global_defaults(&global).default_project);
+    resolve_guidance_documents(project.as_deref(), &repo, &global, |key| {
+        std::env::var(key).ok()
+    })
+    .map(|resolved| resolved.value)
+    .map_err(|e| KIT.core(e))
+}
+
 /// The model-specific agent definitions the plan repo's `[models]` policy
 /// needs, from the models extension's `model.agents` over the call's
 /// store, rendered ([`render_model_agents`]). Its warnings (an unknown
@@ -319,8 +376,9 @@ fn reference(host: &dyn Host) -> Result<CommandReference, ExtensionError> {
 }
 
 /// The view of an emission: the instruction guide itself, when it was not
-/// written to a file, else one `Wrote <path>` line per file written and one
-/// line per superseded-workflow cleanup outcome.
+/// written to a file, else one `Wrote <path>` line per file written, one
+/// `Kept <path>` line per file that already existed and one line per
+/// superseded-workflow cleanup outcome.
 fn view(output: &Value) -> Result<View, serde_json::Error> {
     #[derive(Deserialize)]
     struct Cleaned {
@@ -331,6 +389,8 @@ fn view(output: &Value) -> Result<View, serde_json::Error> {
     #[derive(Deserialize)]
     struct Emitted {
         written: Vec<String>,
+        #[serde(default)]
+        kept: Vec<String>,
         cleanup: Vec<Cleaned>,
         content: Option<String>,
     }
@@ -343,6 +403,12 @@ fn view(output: &Value) -> Result<View, serde_json::Error> {
         .iter()
         .map(|path| format!("Wrote {path}"))
         .collect();
+    lines.extend(
+        emitted
+            .kept
+            .iter()
+            .map(|path| format!("Kept {path} (already exists)")),
+    );
     lines.extend(emitted.cleanup.iter().map(|c| match c.outcome.as_str() {
         "removed" => format!("Removed {}", c.path),
         "skipped-modified" => format!(
@@ -447,6 +513,11 @@ mod tests {
             json!({ "platform": "cursor", "agents": true, "out": "d" }),
             json!({ "platform": "claude", "agents": true }),
             json!({ "platform": "claude", "plugin": true }),
+            json!({ "platform": "claude", "guidance": true }),
+            json!({ "platform": "claude", "guidance": true, "out": "d", "skills": true }),
+            json!({ "platform": "claude", "guidance": true, "out": "d", "plugin": true }),
+            json!({ "platform": "claude", "guidance": true, "out": "d", "agents": true }),
+            json!({ "platform": "claude", "guidance": true, "user": true }),
         ] {
             let err = emit(input.clone(), &context).unwrap_err();
             assert_eq!(
@@ -468,12 +539,13 @@ mod tests {
                 { "path": "d/w/mine.js", "outcome": "skipped-modified" },
                 { "path": "d/w/locked.js", "outcome": "failed", "error": "denied" },
                 { "path": "../x.js", "outcome": "invalid-name" }
-            ]
+            ],
+            "kept": ["d/mine.md"]
         }))
         .unwrap();
         assert_eq!(
             wrote.text(&NoSpell),
-            "Wrote d/a.md\nWrote d/b.md\nRemoved d/w/old.js\n\
+            "Wrote d/a.md\nWrote d/b.md\nKept d/mine.md (already exists)\nRemoved d/w/old.js\n\
              Skipped d/w/mine.js (content modified since emission; left in place)\n\
              Failed to remove d/w/locked.js: denied\n\
              Skipped ../x.js (invalid superseded-workflow table entry name; not a bare filename)\n"

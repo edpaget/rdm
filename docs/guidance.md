@@ -9,6 +9,23 @@ rdm guidance show --stage review --reviewer tests \
     --base "$BASE" --head "$HEAD" --project web                    # what the tests reviewer of a change should read
 ```
 
+## Starting a project's guidance
+
+```bash
+rdm agent-config --guidance --project web --out ~/src/web
+```
+
+This writes two documents into the source repository at `--out`, for the project to edit and commit:
+
+| File | Kind | Holds |
+|---|---|---|
+| `practices.md` | `practice` | Two common rules about how work is done, each under an [anchor](#anchors) |
+| `threat-model.md` | `premise` | Who is trusted: plan-repo writers are, outside contributors to the source repository are not |
+
+They go in the directory [`guidance.documents`](#where-documents-are) names for the project, `docs/guidance/` by default, so `rules/**/*.md` puts them in `rules/`. A glob that names no one directory, such as `docs/*/rules.md`, is refused, because rdm cannot tell where a new document would go. A file that already exists is never overwritten: the command says it kept it, and still writes the other.
+
+**Move your existing rules too.** Once one document exists at the location, `rdm guidance` no longer hands out the project's `docs/principles.md`, `CLAUDE.md` or `AGENTS.md` ([Without guidance documents](#without-guidance-documents)), so rules that live there must be moved into guidance documents.
+
 ## Writing a document
 
 A document is a markdown file at the project's guidance location, `docs/guidance/*.md` unless [configured otherwise](#where-documents-are):

@@ -137,6 +137,9 @@ rdm agent-config claude --skills --project fbm --out ~/Projects/fbm
 
 # Or generate AGENTS.md + skills for the Pi coding agent
 rdm agent-config pi --skills --project fbm --out ~/Projects/fbm
+
+# Write starter guidance documents (practices and a threat model) for the project to edit
+rdm agent-config --guidance --project fbm --out ~/Projects/fbm
 ```
 
 The raw skills emission (`--skills --out <dir>`) is a fallback for environments without plugin marketplace access. It emits the same 11 skills and 1 workflow engine to a target directory, but as 13 loose file copies with no collision protection and no namespace prefixing, and you manage workflow discovery yourself. The emitted shims bake in the `--project` you passed and invoke a bare `rdm`, so they assume rdm is on `PATH`; unlike the plugin shims they carry no `--rdm-bin`/`RDM_BIN` resolution section.
