@@ -2345,6 +2345,59 @@ fn a_survivorless_rework_lands_one_gate_comment() {
     });
 }
 
+/// A repeat's comment names the settled comment it repeats, as a link rdm
+/// checks and follows, and still reads back like any other.
+#[test]
+fn a_repeat_persists_the_comment_it_repeats() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let repo = seeded()?;
+        let found = |extra: Value| {
+            let mut f = json!({ "id": "f", "concern": "tests", "severity": "blocking",
+                                "confidence": 90, "what_fails": "it is untested" });
+            for (k, v) in extra.as_object().into_iter().flatten() {
+                f[k] = v.clone();
+            }
+            json!([f])
+        };
+        let mut record = |survivors: Value, session: &str| -> Result<Value, Failure> {
+            let script = ladder(
+                &mut js,
+                "plan",
+                "reviewed",
+                survivors,
+                "task/persist-target",
+            )?;
+            repo.review(PROJECT, &land(&repo, &script, session)?)
+        };
+        let first = record(found(json!({})), "first")?;
+        let id = first["id"].as_str().unwrap_or_default().to_owned();
+        let plain = comments(&first)[0]["body"].clone();
+        check!(
+            !plain.as_str().unwrap_or_default().contains("Repeats:"),
+            "nothing is claimed for a finding that repeats none: {plain}"
+        );
+
+        let again = record(
+            found(json!({ "repeats": format!("rdm:review/{id}#c1") })),
+            "again",
+        )?;
+        let body = comments(&again)[0]["body"].clone();
+        let line = format!("Repeats: [review/{id}#c1](rdm:review/{id}#c1) (non-gating)");
+        check!(
+            body.as_str().unwrap_or_default().lines().any(|l| l == line),
+            "{line:?} in {body}"
+        );
+        let header = |js: &mut Js, body: &Value| js.call("parseCommentHeader", vec![body.clone()]);
+        check_eq!(
+            header(&mut js, &body)?["severity"],
+            json!("blocking"),
+            "the header still parses, with the reported severity"
+        );
+        Ok(())
+    });
+}
+
 /// A cited finding's comment says who was assumed to attack and which premise
 /// downgraded it, and still reads back like any other.
 #[test]
@@ -2391,8 +2444,9 @@ fn a_downgraded_finding_persists_its_attacker_and_its_premise() {
     });
 }
 
-/// An unmet criterion beside findings that only a premise-cited defect
-/// survived: the review still says what triage has to rework.
+/// An unmet criterion beside findings none of which gates, because a premise
+/// or a settled comment downgraded each: the review still says what triage has
+/// to rework.
 #[test]
 fn a_rework_whose_only_findings_are_downgraded_names_the_unmet_criterion() {
     run_real(|lib| {
@@ -2401,6 +2455,9 @@ fn a_rework_whose_only_findings_are_downgraded_names_the_unmet_criterion() {
         let cited = json!({ "id": "cited", "concern": "security", "severity": "blocking",
                             "confidence": 90, "what_fails": "a local user can read it",
                             "premise": { "document": "docs/guidance/trust.md", "anchor": "TRUST-1" } });
+        let repeat = json!({ "id": "again", "concern": "tests", "severity": "blocking",
+                             "confidence": 90, "what_fails": "it is untested",
+                             "repeats": "rdm:review/2026-01-01-1200-ab12#c3" });
         let fail = json!({ "criterion": "AC2: it is documented", "status": "FAIL",
                            "evidence": "no entry in CHANGELOG.md" });
         let result = |survivors: Value| {
@@ -2410,7 +2467,7 @@ fn a_rework_whose_only_findings_are_downgraded_names_the_unmet_criterion() {
         let cmds = js.call(
             "persistReviewCommands",
             vec![
-                result(json!([cited])),
+                result(json!([cited, repeat])),
                 json!("task/persist-target"),
                 json!({ "rdmBin": rdm_bin(), "project": PROJECT }),
             ],
@@ -2419,8 +2476,8 @@ fn a_rework_whose_only_findings_are_downgraded_names_the_unmet_criterion() {
         let review = repo.review(PROJECT, &land(&repo, &script, "downgraded")?)?;
         check_eq!(review["verdict"], json!("request-changes"), "the verdict");
         let cs = comments(&review);
-        check_eq!(cs.len(), 2, "the finding and the gate comment: {review}");
-        let gate = cs[1]["body"].as_str().unwrap_or_default();
+        check_eq!(cs.len(), 3, "both findings and the gate comment: {review}");
+        let gate = cs[2]["body"].as_str().unwrap_or_default();
         check!(
             gate.contains("AC2: it is documented") && gate.contains("no entry in CHANGELOG.md"),
             "the unmet criterion and its evidence: {gate}"
@@ -2431,7 +2488,10 @@ fn a_rework_whose_only_findings_are_downgraded_names_the_unmet_criterion() {
         gates["id"] = json!("gates");
         gates["premise"] = Value::Null;
         check_eq!(
-            js.call("persistGateFinding", vec![result(json!([cited, gates]))])?,
+            js.call(
+                "persistGateFinding",
+                vec![result(json!([cited, repeat, gates]))]
+            )?,
             Value::Null,
             "no gate comment beside a finding that gates"
         );

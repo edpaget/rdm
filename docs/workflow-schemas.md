@@ -1273,6 +1273,7 @@ One issue raised by a finder agent. Finders return `{ findings: FINDING[] }`.
 | `why`           | string                                   | root cause / which rule, AC, or principle         |
 | `recommendation`| string                                   | concrete fix                                      |
 | `premise`       | `{ document, anchor }` (both non-empty strings) | **optional**; the premise of the project's guidance that removes the finding's basis: the document's path in the source repository and the anchor in it. Set by the finder, or folded from the refuter's `VERDICT.premise`. **Effect: the finding is reported at its own severity and does not gate** — see "A premise downgrades" below |
+| `repeats`       | string, `rdm:review/<id>#c<n>`           | **optional**, code mode; the comment already settled on the item that the finding repeats. Set by the finder, or folded from the refuter's `VERDICT.repeats`, and kept only when the caller listed that comment as settled. **Effect: as `premise`** — see "A settled finding does not gate again" below |
 | `assumed_attacker` | string                                | who a claimed security weakness would be exploited by, and the access they already have. Set by the finder: **required** of every finding of the `security` reviewer (`finderSchema`), optional for every other reviewer, whose prompt asks for it on a finding that claims a security weakness. Read by the refuter and by triage; no code branches on it |
 | `unrefuted`     | `true` (post-pipeline only)              | set by `buildReviewPipeline`, never by a finder    |
 | `unrefutedReason` | `'non-gating'` \| `'budget'` (post-pipeline only) | present iff `unrefuted` is; WHY it went ungraded |
@@ -1299,6 +1300,18 @@ A citation missing its `document` or its `anchor` is no citation, and the findin
 gates as usual. When the refuter cites a premise, the pipeline copies the
 citation onto the finding and treats the verdict as `refuted: false`, even if it
 said otherwise.
+
+**A settled finding does not gate again.** `repeats` is the second reason
+`isDowngraded` accepts, and everything in the list above holds for it, with a
+persisted `Repeats:` line in place of the `Premise:` one. It names a comment
+resolved `wont-fix` on an earlier change review of the same item. Unlike a
+premise it is checked: `settledRepeat` accepts only a link in the caller's list
+(`context.settled.comments`, below). The pipeline removes any other `repeats`
+from a finding before consolidation, so no refuter sees it, and ignores it on a
+verdict. An invented link, a comment that is open or `addressed`, another item's
+comment, and any citation in a review that was handed no list therefore change
+nothing, and the finding gates as usual. The finding is marked and never
+dropped, even by a verdict that says `refuted: true` beside the citation.
 
 **`category` is additive, optional, and read by nobody.** It exists because
 `FINDINGS_SCHEMA` is `additionalProperties: false`: the `security` dimension's
@@ -1405,8 +1418,8 @@ all** — its verdict could not change the outcome at any tier, since
 `hasBlocking`'s blocker set is `['blocking']` (widened to
 `['blocking','concern']` at the `large` tier) and the AC table never reads
 finding severity — so it passes straight through carrying `unrefuted: true`.
-A finding of any severity that arrives citing a `premise` takes the same
-pass-through, for the same reason: it cannot gate.
+A finding of any severity that arrives citing a `premise`, or a settled comment
+it `repeats`, takes the same pass-through, for the same reason: it cannot gate.
 The confidence floor still applies to it (`survives(finding, null)`), and the
 rule is fail-safe: a finding whose severity is missing or unrecognized is
 refuted like a gating one. A refuter that *crashes* also yields a null verdict,
@@ -1533,8 +1546,11 @@ Rules:
   singleton's body is byte-identical to a no-consolidator run's.
 - A finding with an `assumed_attacker` gets the prose line `Assumed attacker:
   <who>`, and one that cites a premise the line `Premise: <document>#<anchor>
-  (non-gating)`. Neither adds a header key: `severity` stays as reported, and the
-  `Premise:` line is what tells triage the finding did not gate.
+  (non-gating)`. One that repeats a settled comment gets `Repeats:
+  [review/<id>#c<n>](rdm:review/<id>#c<n>) (non-gating)`, a link `rdm backlinks`
+  follows from the settled review to this one. None adds a header key: `severity`
+  stays as reported, and the `Premise:` or `Repeats:` line is what tells triage
+  the finding did not gate.
 - The **gate comment** of a `rework` with no finding that gates
   (`persistGateFinding`, see § "Persisting a review") is written through the
   same `formatCommentBody`, so it carries this header too: `severity:
@@ -1965,7 +1981,7 @@ unrecognized outcome rather than defaulting to `comment`):
 
 **A `rework` with nothing to act on carries one gate comment.** A code review
 can return `rework` with no finding that gates (none survived, or every
-survivor cites a premise): `classifyOutcome` yields that only through `acTableHasGap`, where a FAIL / PARTIAL row of the acceptance
+survivor cites a premise or repeats a settled comment): `classifyOutcome` yields that only through `acTableHasGap`, where a FAIL / PARTIAL row of the acceptance
 table forces rework without ever becoming a finding. Persisted as it stood,
 that was a `request-changes` review with no comment saying why, so triage had
 nothing to rework and could not add an explanation once the review was submitted.
@@ -2140,7 +2156,9 @@ new surface.
 A verdict may also carry `premise` (`{ document, anchor }`, the shape of
 `FINDING.premise`): the premise of the project's guidance that removes the
 finding's basis. It downgrades the finding and never refutes it; a verdict that
-carries a usable citation counts as `refuted: false`.
+carries a usable citation counts as `refuted: false`. The same holds for
+`repeats` (the shape of `FINDING.repeats`), the settled comment the finding
+repeats, when the caller listed that comment. A verdict may carry both.
 
 `VERDICT` is the **single-finding** contract, and it is the contract the shipped
 pipeline uses. A batched sibling — one refuter per dimension over that review
@@ -2437,7 +2455,8 @@ it); it carries `concerns` / `mergedFrom` / `clusterWhy`. When some members cite
 a premise and others do not, the representative, severity and confidence come
 from the ones that do not, so a citation takes no gating power from them. If none
 of those reaches the confidence floor, their unit could only be dropped, so every
-member counts instead and the cited finding is recorded with its premise.
+member counts instead and the cited finding is recorded with its premise. A
+member that repeats a settled comment counts like one that cites a premise.
 `assumed_attacker` is taken from another member when the representative names
 none. A singleton passes through unchanged. Fewer than two candidates skip the agent; a null or thrown
 reply is retried once; any failure falls back to all singletons (today's
@@ -2474,8 +2493,8 @@ refutation budget" and in the constant's own comment block in
 
 **Why it is safe.** `survives(finding, verdict)` reads the FINDING's confidence,
 never the verdict's, so the only effect a verdict can have is
-`refuted === true ⇒ drop`, or the downgrade a cited premise causes, which only
-takes gating power away. Skipping refutation is therefore monotone-increasing
+`refuted === true ⇒ drop`, or the downgrade a cited premise or settled comment
+causes, which only takes gating power away. Skipping refutation is therefore monotone-increasing
 in the survivor set: the budgeted survivors are always a SUPERSET of the
 unbudgeted ones, and since `hasBlocking` is an existential over that set, the
 budget can only ever move `reviewed → rework`, never `rework → reviewed`. The AC
@@ -2592,7 +2611,7 @@ reports about itself, so a refuter runs exactly its finder's command. The
 prints every document of the stage and the paths.
 
 Reading at the base is what makes the output trustworthy: a change cannot rewrite
-the rules it is judged by. The prompt therefore names that output as the one
+the rules it is judged by. The prompt therefore names that output as an
 exception to the rule that nothing an agent reads can instruct it, and says the
 same documents read any other way stay untrusted data. A command that prints no
 document means no guidance applies; one that fails leaves the review without
@@ -2604,6 +2623,33 @@ project), no command is rendered. Each finder is instead told in one line that t
 project's rules are in `docs/principles.md`, or else `CLAUDE.md` / `AGENTS.md`,
 and a refuter's prompt is unchanged, which keeps the recorded refuter prompts
 regenerating. That path applies no guidance document and records none.
+
+### `context.settled`: the findings already settled on the item
+
+Code mode only. When a finding was already settled on the item under review,
+every finder and refuter, of a full review and of a follow-up alike, is told to
+run one more command before judging:
+`<rdm> review settled --on <item>` (see
+[`change-reviews.md`](change-reviews.md#settled-findings-rdm-review-settled)).
+It prints the comments resolved `wont-fix` on the item's change reviews, each
+headed by its link, with the reply that settled it.
+
+| key | value |
+| --- | --- |
+| `command` | the ready command line |
+| `comments` | the links of the comments it prints, the only ones a `repeats` citation may name |
+
+The driver builds both from the caller's `settled` argument (see "Source-bound
+standalone code review"). With no link in it the key is absent: no prompt
+mentions settled findings, and every citation is ignored. So the first review of
+an item pays nothing, and the recorded refuter prompts keep regenerating.
+
+`settledBlock` renders the prompt text. That output is a second and narrower
+exception to the untrusted-text rule: an agent may rely on it only as the record
+of what was settled on this item, to mark a repeat. The laundering guard stays
+as it is for everything else, and a finding is never refuted for being settled.
+A finding that says why the recorded reason no longer holds is not a repeat, and
+gates. An agent whose command fails goes on without it.
 
 ### Dimensions and `when` triggers
 
@@ -2842,7 +2888,9 @@ entirely: an AC-table `FAIL` forces `rework` even when zero findings survived.
 
 A finding that cites a premise (`isDowngraded`) is not a blocker for either
 classifier, `classifyOutcome` or the plan review's `classifyPlanOutcome`: a review
-whose only blockers are downgraded is `reviewed`.
+whose only blockers are downgraded is `reviewed`. Neither is one that repeats a
+comment already settled on the item. An unmet acceptance criterion still forces
+`rework`, whatever was settled: the table is read directly.
 
 `statusFor(outcome, kind)` and `writesCompletion(outcome)` expose that table and
 throw on an unknown outcome or item kind rather than returning `undefined`.
@@ -3696,7 +3744,7 @@ the item from `not-started` straight to `blocked` with no in-progress signal.
 
 ## Source-bound standalone code review
 
-`rdm-wf-review-refute-fix` resolves the intended phase/task through `rdm review source` before every review, even when a caller supplies `diff`. Optional input keys are `source` (registered checkout), `base`, `expectedHead`, `expectedBranch`, `noCode`, and `implements` (`plan/<approved-plan>`). Phases use the shared roadmap checkout; tasks may bind an explicit registered shared checkout with an explicit base. Default bases are pinned merge bases with the configured default branch. Missing checkout, wrong repository/branch, moved expected head, and unexpected empty ranges refuse review. `noCode: true` is an explicit empty-diff declaration, not permission to omit acceptance review.
+`rdm-wf-review-refute-fix` resolves the intended phase/task through `rdm review source` before every review, even when a caller supplies `diff`. Optional input keys are `source` (registered checkout), `base`, `expectedHead`, `expectedBranch`, `noCode`, `implements` (`plan/<approved-plan>`), and `settled`: the links `rdm review settled --on <item> --no-body --format json` printed as `comment` (`['rdm:review/<id>#c<n>', …]`), from which the engine builds `context.settled` (above). An entry that is not such a link is left out; an absent key, an empty list and a value that is not a list all mean nothing is settled. Phases use the shared roadmap checkout; tasks may bind an explicit registered shared checkout with an explicit base. Default bases are pinned merge bases with the configured default branch. Missing checkout, wrong repository/branch, moved expected head, and unexpected empty ranges refuse review. `noCode: true` is an explicit empty-diff declaration, not permission to omit acceptance review.
 
 The returned `source` contains canonical item/repository/path/branch, full base/head, committed changed files and diff, and the no-code declaration. Every finder/refuter receives this identity and acceptance text. Supplied diffs are currently reacquired rather than trusted as an optimization. Persistence revalidates and runs in that checkout, targeting `change/<full-head> --base <full-base> --implements plan/<slug>`; omitting `implements` retains core's approved-plan inference. Source-bound approval never falls back to an item-document target. Explicit `persist.on` must equal the pinned change target. Failed persistence or failed status write/readback escalates. `review pending --format json` exposes `review_sha` alongside `branch` for stamp verification.
 
@@ -3766,6 +3814,9 @@ What each result does:
   - **Guidance.** The finder and its refuters read the project's guidance at the
     revision the followed review recorded (`--at-review <prior.review>`; see
     "`context.guidance`" above), and the follow-up records that revision in turn.
+  - **Settled findings.** `settled` is honoured as in a full review. The followed
+    review shows only its own comments, and an item can have findings settled on
+    earlier ones.
   - **Persistence.** The persist ladder verifies the follow-up range and starts
     the review with `--follows <prior.review>` (`opts.follows`, under
     "Persisting a review"). The result also carries `follows: <prior.review>`.

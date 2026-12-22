@@ -817,6 +817,34 @@ fn a_refuters_citation_joins_the_finding_and_never_refutes_it() {
     });
 }
 
+/// A verdict may cite a premise and a settled comment, and the finding then
+/// carries both.
+#[test]
+fn a_verdict_can_cite_a_premise_and_a_settled_comment() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let premise = json!({ "document": TRUST, "anchor": "TRUST-1" });
+        let link = "rdm:review/2026-01-01-1200-ab12#c3";
+        let agent = Agent::planted(
+            plant(&[("security", json!([security_finding(json!({}))]))]),
+            plant(&[(
+                "s",
+                json!({ "refuted": true, "confidence": 90, "premise": premise, "repeats": link }),
+            )]),
+        );
+        let mut context = ctx();
+        context["settled"] = json!({ "command": "true", "comments": [link] });
+        let out = js.review_ok("code", &agent, context)?;
+        let s = find(&out, "survivors", "s").cloned().unwrap_or_default();
+        check_eq!(
+            (&s["premise"], &s["repeats"]),
+            (&premise, &json!(link)),
+            "{out}"
+        );
+        Ok(())
+    });
+}
+
 /// The `security` reviewer's findings must name their attacker, on every
 /// dispatch of it; no other reviewer's must.
 #[test]

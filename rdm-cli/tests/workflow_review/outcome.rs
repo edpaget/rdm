@@ -538,6 +538,62 @@ fn follow_up_evidence_needs_no_ac_table() {
     });
 }
 
+/// A finding that repeats a settled comment keeps its severity and gates
+/// nothing, at any tier, and is ranked and summarized as one that does not.
+#[test]
+fn a_repeat_of_a_settled_comment_denies_a_finding_its_gating_power() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let finding = |id: &str, severity: &str, repeats: &Value| {
+            let mut f = json!({ "id": id, "severity": severity, "concern": "correctness",
+                                "confidence": 90, "what_fails": format!("{id} fails") });
+            if !repeats.is_null() {
+                f["repeats"] = repeats.clone();
+            }
+            f
+        };
+        let link = json!("rdm:review/2026-01-01-1200-ab12#c3");
+        for (repeats, downgraded) in [(link.clone(), true), (Value::Null, false)] {
+            for (tier, severity, unfixed) in [
+                ("small", "blocking", "rework"),
+                ("medium", "blocking", "rework"),
+                ("large", "blocking", "rework"),
+                ("large", "concern", "rework"),
+                ("medium", "concern", "reviewed"),
+            ] {
+                let f = finding("s", severity, &repeats);
+                check_eq!(
+                    classify(&mut js, json!({ "tier": tier, "codeReviews": [[f]] }))?,
+                    json!(if downgraded { "reviewed" } else { unfixed }),
+                    "{tier}, {severity}, {repeats}"
+                );
+            }
+        }
+        let again = finding("again", "blocking", &link);
+        let gates = finding("gates", "blocking", &Value::Null);
+        check_eq!(
+            classify(&mut js, json!({ "codeReviews": [[again, gates]] }))?,
+            json!("rework"),
+            "a repeat does not hide a finding that gates"
+        );
+        let minor = finding("minor", "suggestion", &Value::Null);
+        let ranked = js.call("rankFindings", vec![json!([again, minor, gates])])?;
+        check_eq!(
+            [&ranked[0]["id"], &ranked[1]["id"], &ranked[2]["id"]],
+            [&json!("gates"), &json!("minor"), &json!("again")],
+            "the ranking"
+        );
+        let summary = js.call("summarizeFindings", vec![json!([again])])?;
+        check!(
+            summary
+                .as_str()
+                .is_some_and(|s| s.contains("[blocking, non-gating] again fails")),
+            "a downgraded top finding says so: {summary}"
+        );
+        Ok(())
+    });
+}
+
 /// A finding that cites a premise keeps its severity and gates nothing, at
 /// any tier and in either mode; a citation with no anchor changes nothing.
 #[test]

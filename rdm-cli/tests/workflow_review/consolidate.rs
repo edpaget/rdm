@@ -1302,29 +1302,82 @@ fn consolidation_summary_clause_names_collapse_and_fail_open() {
     run_real(summary_clause);
 }
 
-// --- A cluster with a member a premise downgraded ----------------------------------
+// --- A cluster with a downgraded member --------------------------------------------
+
+/// Why a finding does not gate, and the review it can happen in.
+#[derive(Clone, Copy, Debug)]
+enum Reason {
+    /// It cites a premise.
+    Premise(&'static str),
+    /// It repeats a settled comment. Only a code review is told of any.
+    Repeat,
+}
+
+const REASONS: [Reason; 3] = [
+    Reason::Premise("code"),
+    Reason::Premise("plan"),
+    Reason::Repeat,
+];
+
+impl Reason {
+    fn mode(self) -> &'static str {
+        match self {
+            Reason::Premise(mode) => mode,
+            Reason::Repeat => "code",
+        }
+    }
+
+    /// The key of a finding that carries the citation.
+    fn key(self) -> &'static str {
+        match self {
+            Reason::Premise(_) => "premise",
+            Reason::Repeat => "repeats",
+        }
+    }
+
+    /// The `n`-th of three citations.
+    fn citation(self, n: u8) -> Value {
+        match self {
+            Reason::Premise(_) => {
+                json!({ "document": "docs/guidance/trust.md", "anchor": format!("TRUST-{n}") })
+            }
+            Reason::Repeat => json!(format!("rdm:review/2026-01-01-1200-ab12#c{n}")),
+        }
+    }
+
+    /// A finding's extra keys: the `n`-th citation.
+    fn cited(self, n: u8) -> Value {
+        json!({ self.key(): self.citation(n) })
+    }
+
+    /// The review context that lets a finding carry the citation.
+    fn context(self) -> Value {
+        match self {
+            Reason::Premise(_) => json!({}),
+            Reason::Repeat => json!({ "settled": {
+                "command": "rdm review settled --on task/t",
+                "comments": [self.citation(1), self.citation(2), self.citation(3)],
+            } }),
+        }
+    }
+}
 
 /// One defect seen by all three reviewers, one cluster.
-fn premise_cluster(lib: &Lib, mode: &'static str) -> Outcome {
+fn cited_cluster(lib: &Lib, reason: Reason) -> Outcome {
+    let mode = reason.mode();
     let mut js = Js::open(lib)?;
-    let premise =
-        |n: u8| json!({ "document": "docs/guidance/trust.md", "anchor": format!("TRUST-{n}") });
     let all =
         Consolidator::Reply(json!({ "clusters": [{ "ids": ["c0", "c1", "c2"], "why": WHY }] }));
     // The cited member is both the most severe and the most confident.
-    let cited = f(
-        "cited",
-        "blocking",
-        95,
-        json!({ "premise": premise(1), "assumed_attacker": "a trusted caller" }),
-    );
+    let mut cited = f("cited", "blocking", 95, reason.cited(1));
+    cited["assumed_attacker"] = json!("a trusted caller");
     let mixed = [
         vec![cited.clone()],
         vec![f("minor", "concern", 75, json!({}))],
         vec![f("minor-too", "suggestion", 80, json!({}))],
     ];
     let agent = fleet(mode, mixed, all.clone(), &[], &[]);
-    let out = run(&mut js, mode, &agent, json!({}))?;
+    let out = run(&mut js, mode, &agent, reason.context())?;
     check_eq!(
         ids(&out, "survivors"),
         vec!["minor-too"],
@@ -1332,7 +1385,7 @@ fn premise_cluster(lib: &Lib, mode: &'static str) -> Outcome {
     );
     let unit = survivor(&out, "minor-too")?;
     check!(
-        unit.get("premise").is_none(),
+        unit.get(reason.key()).is_none(),
         "{mode}: one member's citation does not speak for the others: {unit}"
     );
     check_eq!(
@@ -1366,16 +1419,16 @@ fn premise_cluster(lib: &Lib, mode: &'static str) -> Outcome {
 
     let every = [
         vec![cited],
-        vec![f("also", "concern", 75, json!({ "premise": premise(2) }))],
-        vec![f("third", "blocking", 80, json!({ "premise": premise(3) }))],
+        vec![f("also", "concern", 75, reason.cited(2))],
+        vec![f("third", "blocking", 80, reason.cited(3))],
     ];
     let agent = fleet(mode, every, all, &[], &[]);
-    let out = run(&mut js, mode, &agent, json!({}))?;
+    let out = run(&mut js, mode, &agent, reason.context())?;
     let unit = survivor(&out, "cited")?;
     check_eq!(
-        unit["premise"],
-        premise(1),
-        "{mode}: cited by every member, the unit cites the representative's premise"
+        unit[reason.key()],
+        reason.citation(1),
+        "{mode}: cited by every member, the unit carries the representative's citation"
     );
     check!(
         agent.refuted_ids().is_empty(),
@@ -1386,50 +1439,47 @@ fn premise_cluster(lib: &Lib, mode: &'static str) -> Outcome {
 
 #[test]
 fn a_cited_member_has_no_say_while_another_member_can_gate() {
-    for mode in MODES {
-        run_real(|lib| premise_cluster(lib, mode));
+    for reason in REASONS {
+        run_real(|lib| cited_cluster(lib, reason));
     }
-}
-
-fn premise() -> Value {
-    json!({ "document": "docs/guidance/trust.md", "anchor": "TRUST-1" })
 }
 
 /// `findings`, each from a reviewer of its own, as one cluster: the run and
 /// its agent.
 fn clustered(
     js: &mut Js,
-    mode: &'static str,
+    reason: Reason,
     findings: [Option<Value>; 3],
 ) -> Result<(Value, Agent), Failure> {
     let ids: Vec<String> = (0..findings.iter().flatten().count())
         .map(|n| format!("c{n}"))
         .collect();
     let agent = fleet(
-        mode,
+        reason.mode(),
         findings.map(|f| f.into_iter().collect()),
         Consolidator::Reply(json!({ "clusters": [{ "ids": ids, "why": WHY }] })),
         &[],
         &[],
     );
-    let out = run(js, mode, &agent, json!({}))?;
+    let out = run(js, reason.mode(), &agent, reason.context())?;
     Ok((out, agent))
 }
 
 /// The confidence floor reads the finding's own confidence, so a duplicate
 /// below it is dropped whatever its refuter answers (90, in this fleet).
-fn cited_survives(lib: &Lib, mode: &'static str) -> Outcome {
+fn cited_survives(lib: &Lib, reason: Reason) -> Outcome {
+    let mode = reason.mode();
     let mut js = Js::open(lib)?;
-    let cited = f("cited", "blocking", 95, json!({ "premise": premise() }));
+    let cited = f("cited", "blocking", 95, reason.cited(1));
     for severity in ["suggestion", "concern", "blocking", "unheard-of"] {
         let weak = f("weak", severity, 55, json!({}));
-        let (alone, _) = clustered(&mut js, mode, [None, Some(weak.clone()), None])?;
+        let (alone, _) = clustered(&mut js, reason, [None, Some(weak.clone()), None])?;
         check_eq!(
             alone["survivors"],
             json!([]),
             "{mode}: the {severity} alone does not survive"
         );
-        let (out, _) = clustered(&mut js, mode, [Some(cited.clone()), Some(weak), None])?;
+        let (out, _) = clustered(&mut js, reason, [Some(cited.clone()), Some(weak), None])?;
         check_eq!(
             ids(&out, "survivors"),
             vec!["cited"],
@@ -1438,12 +1488,17 @@ fn cited_survives(lib: &Lib, mode: &'static str) -> Outcome {
         let unit = survivor(&out, "cited")?;
         check_eq!(
             (
-                unit["premise"].clone(),
+                unit[reason.key()].clone(),
                 unit["severity"].clone(),
                 unit["confidence"].clone(),
                 unit["mergedFrom"].clone()
             ),
-            (premise(), json!("blocking"), json!(95), json!(["c0", "c1"])),
+            (
+                reason.citation(1),
+                json!("blocking"),
+                json!(95),
+                json!(["c0", "c1"])
+            ),
             "{mode}: with its citation, naming the {severity} member"
         );
         check_eq!(
@@ -1460,22 +1515,23 @@ fn cited_survives(lib: &Lib, mode: &'static str) -> Outcome {
 
 #[test]
 fn a_cited_finding_outlives_a_duplicate_that_could_not_survive() {
-    for mode in MODES {
-        run_real(|lib| cited_survives(lib, mode));
+    for reason in REASONS {
+        run_real(|lib| cited_survives(lib, reason));
     }
 }
 
 /// The two uncited members gate only together: the blocker is below the
 /// confidence floor and the member that reaches it is a suggestion.
-fn gate_kept(lib: &Lib, mode: &'static str) -> Outcome {
+fn gate_kept(lib: &Lib, reason: Reason) -> Outcome {
+    let mode = reason.mode();
     let mut js = Js::open(lib)?;
-    let cited = f("cited", "blocking", 95, json!({ "premise": premise() }));
+    let cited = f("cited", "blocking", 95, reason.cited(1));
     let blocker = f("blocker", "blocking", 55, json!({}));
     let sure = f("sure", "suggestion", 80, json!({}));
     for (what, first) in [("without", None), ("with", Some(cited))] {
         let (out, agent) = clustered(
             &mut js,
-            mode,
+            reason,
             [first, Some(blocker.clone()), Some(sure.clone())],
         )?;
         let unit = survivor(&out, "sure")?;
@@ -1483,7 +1539,7 @@ fn gate_kept(lib: &Lib, mode: &'static str) -> Outcome {
             (
                 unit["severity"].clone(),
                 unit["confidence"].clone(),
-                unit.get("premise").is_none()
+                unit.get(reason.key()).is_none()
             ),
             (json!("blocking"), json!(80), true),
             "{mode}: {what} a cited duplicate, the unit of the uncited members"
@@ -1507,7 +1563,7 @@ fn gate_kept(lib: &Lib, mode: &'static str) -> Outcome {
 
 #[test]
 fn a_cited_duplicate_takes_no_gating_power_from_the_others() {
-    for mode in MODES {
-        run_real(|lib| gate_kept(lib, mode));
+    for reason in REASONS {
+        run_real(|lib| gate_kept(lib, reason));
     }
 }

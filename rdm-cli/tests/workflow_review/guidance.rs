@@ -93,7 +93,7 @@ fn markers(text: &str) -> BTreeSet<&'static str> {
 
 /// A review whose `dim` finder reports `found` and whose other finders report
 /// nothing; the refuter answers `verdict`.
-fn planted(dim: &'static str, found: Value, verdict: Value) -> Agent {
+pub(crate) fn planted(dim: &'static str, found: Value, verdict: Value) -> Agent {
     Agent::scripted(move |call| {
         let label = call.label.as_str();
         if label.starts_with("find:") && label.ends_with(&format!(":{dim}")) {
@@ -109,7 +109,7 @@ fn planted(dim: &'static str, found: Value, verdict: Value) -> Agent {
     })
 }
 
-fn upheld() -> Value {
+pub(crate) fn upheld() -> Value {
     json!({ "refuted": false, "confidence": 95 })
 }
 
@@ -123,7 +123,7 @@ fn land_as(repo: &PlanRepo, run: &Run, script: &str) -> Result<Value, Failure> {
 }
 
 /// The code engine under `agent`.
-fn drive_as(lib: &Lib, args: Value, agent: &Agent) -> Result<Value, Failure> {
+pub(crate) fn drive_as(lib: &Lib, args: Value, agent: &Agent) -> Result<Value, Failure> {
     run_driver(lib, REVIEW_ENGINE, args, agent)?.map_err(Failure::Js)
 }
 

@@ -287,6 +287,44 @@ fn every_cross_finding_is_refuted() {
     });
 }
 
+/// A cross-provider finding's citation of a settled comment is checked like any
+/// other's: one of a listed comment downgrades it, any other is dropped.
+#[test]
+fn a_cross_findings_citation_is_checked() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let link = "rdm:review/2026-01-01-1200-ab12#c3";
+        for (cited, kept) in [(link, true), ("rdm:review/ghost#c1", false)] {
+            let agent = Agent::scripted(move |call| {
+                let mut f = blocking("again", "it fails");
+                f["repeats"] = json!(cited);
+                match call.label.as_str() {
+                    "find-cross:code:correctness" => Reply::Value(json!({ "findings": [f] })),
+                    "refute:code:cross:again" => {
+                        Reply::Value(json!({ "refuted": false, "confidence": 95 }))
+                    }
+                    _ => Reply::Value(json!({ "findings": [], "ac": ac_rows() })),
+                }
+            });
+            let out = js.review_ok(
+                "code",
+                &agent,
+                json!({ "target": "t", "crossFindModel": "other",
+                        "settled": { "command": "true", "comments": [link] } }),
+            )?;
+            let s = &out["survivors"][0];
+            check_eq!(s["id"], json!("again"), "{cited}: it survives");
+            check_eq!(s.get("repeats").is_some(), kept, "{cited}: {s}");
+            check_eq!(
+                agent.calls_with("refute:").len(),
+                usize::from(!kept),
+                "{cited}: refuters"
+            );
+        }
+        Ok(())
+    });
+}
+
 #[test]
 fn cross_unset_dispatches_todays_fleet() {
     run_real(|lib| {
