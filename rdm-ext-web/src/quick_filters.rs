@@ -1,7 +1,7 @@
 //! The quick-filter chips of the list pages: links applying one tag each.
 
 use rdm_core::config::QuickFilter;
-use rdm_host::HostStore;
+use rdm_host::{HostStore, http};
 
 /// The quick filters the plan repo configures (`[server] quick_filters`);
 /// none when `rdm.toml` is missing or does not read.
@@ -23,23 +23,6 @@ pub(crate) struct QuickFilterView {
     pub(crate) is_active: bool,
 }
 
-/// Percent-encode a tag value for safe inclusion in a `?tag=` query string.
-///
-/// Encodes everything outside the unreserved set (alphanumerics, `-`, `.`,
-/// `_`, `~`) per RFC 3986. Tag values in practice are alphanumeric+dashes,
-/// but we encode defensively so chips don't break on stray characters.
-pub(crate) fn encode_tag_value(tag: &str) -> String {
-    let mut out = String::with_capacity(tag.len());
-    for b in tag.bytes() {
-        if b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_' || b == b'~' {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 /// Build a [`QuickFilterView`] list for a given page path and active tag.
 pub(crate) fn quick_filter_views(
     quick_filters: &[QuickFilter],
@@ -50,7 +33,7 @@ pub(crate) fn quick_filter_views(
         .iter()
         .map(|qf| QuickFilterView {
             label: qf.label.clone(),
-            href: format!("{page_path}?tag={}", encode_tag_value(&qf.tag)),
+            href: format!("{page_path}?tag={}", http::encode(&qf.tag)),
             is_active: active_tag == Some(qf.tag.as_str()),
         })
         .collect()
@@ -59,20 +42,6 @@ pub(crate) fn quick_filter_views(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn encode_tag_value_passes_through_alphanumerics() {
-        assert_eq!(encode_tag_value("bug"), "bug");
-        assert_eq!(encode_tag_value("ui-work"), "ui-work");
-        assert_eq!(encode_tag_value("v1.2_alpha~beta"), "v1.2_alpha~beta");
-    }
-
-    #[test]
-    fn encode_tag_value_percent_encodes_specials() {
-        assert_eq!(encode_tag_value("a b"), "a%20b");
-        assert_eq!(encode_tag_value("a&b"), "a%26b");
-        assert_eq!(encode_tag_value("a/b"), "a%2Fb");
-    }
 
     #[test]
     fn quick_filter_views_marks_active_chip() {

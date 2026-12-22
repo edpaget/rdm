@@ -1357,6 +1357,22 @@ mod tests {
     }
 
     #[test]
+    fn encoding_keeps_the_unreserved_characters_only() {
+        for kept in ["bug", "ui-work", "v1.2_alpha~beta", "AZaz09"] {
+            assert_eq!(encode(kept), kept);
+        }
+        for (text, encoded) in [
+            ("a b", "a%20b"),
+            ("a&b", "a%26b"),
+            ("a/b", "a%2Fb"),
+            ("a+b=c?d#e%f", "a%2Bb%3Dc%3Fd%23e%25f"),
+            ("caf\u{e9}", "caf%C3%A9"),
+        ] {
+            assert_eq!(encode(text), encoded);
+        }
+    }
+
+    #[test]
     fn a_pattern_parses_into_its_segments() {
         assert_eq!(RoutePattern::new("/").segments(), []);
         assert_eq!(

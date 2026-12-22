@@ -1,12 +1,11 @@
 //! The phase list and phase page, and the writes of a phase.
 
-use rdm_host::{ErrorClass, ExtensionError};
+use rdm_host::{ErrorClass, ExtensionError, http};
 use rdm_html::hal::{HalLink, HalResource};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{conflicting_tags, strings, text};
-use crate::quick_filters::encode_tag_value;
 use crate::reads::Reads;
 use crate::request::{Format, Request};
 use crate::respond::{self, Answer};
@@ -108,7 +107,7 @@ pub(crate) fn list_phases(reads: &mut Reads<'_>, request: &Request) -> Answer {
             // ?tag=<tag> filter applied.
             let mut redirect = format!("/projects/{project}/roadmaps/{roadmap}");
             if let Some(tag) = &tag {
-                redirect.push_str(&format!("?tag={}", encode_tag_value(tag)));
+                redirect.push_str(&format!("?tag={}", http::encode(tag)));
             }
             Ok(respond::redirect(&redirect))
         }
