@@ -12,12 +12,9 @@ rdm-cli/        # binary: CLI porcelain over rdm-core
 rdm-server/     # binary: REST API over rdm-core
 ```
 
-See [`docs/principles.md`](docs/principles.md) §1–2 for architecture principles.
-
 ### Key Concepts
 
 - **Plan repo**: a git-managed directory (`RDM_ROOT`) containing markdown files for roadmaps and tasks
-- See [`docs/principles.md`](docs/principles.md) §6 for data storage and indexing.
 - **Roadmaps** contain ordered **phases** (not-started | in-progress | needs-review | reviewed | done | blocked | wont-fix)
 - **Tasks** are standalone work items (open | in-progress | needs-review | reviewed | done | wont-fix)
 - Agent integration: `rdm agent-config` generates config for AI agents to interact via CLI
@@ -25,29 +22,9 @@ See [`docs/principles.md`](docs/principles.md) §1–2 for architecture principl
 
 ## Development Practices
 
-### Commits
-
-See [`docs/principles.md`](docs/principles.md) §13 for commit and changelog rules.
-
 ### TDD
 
-See [`docs/principles.md`](docs/principles.md) §4 for testing principles. Run tests with `cargo nextest run`. Run specific crate tests with `cargo nextest run -p rdm-core`, etc. Use `cargo watch -x 'nextest run'` for continuous testing during development.
-
-### Public API Docs
-
-See [`docs/principles.md`](docs/principles.md) §8.
-
-### Unsafe Policy
-
-See [`docs/principles.md`](docs/principles.md) §10.
-
-### Error Handling
-
-See [`docs/principles.md`](docs/principles.md) §5.
-
-### Feature Flags
-
-See [`docs/principles.md`](docs/principles.md) §12.
+Run tests with `cargo nextest run`. Run specific crate tests with `cargo nextest run -p rdm-core`, etc. Use `cargo watch -x 'nextest run'` for continuous testing during development.
 
 ### Edition & MSRV
 

@@ -268,7 +268,7 @@ rdm serve --port 8400
 
 - [File Formats](docs/file-formats.md) — plan repo structure, YAML frontmatter reference, and field descriptions
 - [Architecture](docs/architecture.md) — crate layout, Store trait, and design overview
-- [Architectural Principles](docs/principles.md) — the full set of design principles governing the codebase
+- [Guidance documents](docs/guidance/) — the rules, practices and premises that govern the codebase, one document per topic
 - [REST API](docs/rest-api.md) — endpoint reference, content negotiation, and error format
 - [Bootstrap & Init](docs/bootstrap-init.md) — detailed guide to initializing and configuring a plan repo
 - [Emacs package](docs/emacs.md) — installing and using the in-repo Emacs integration

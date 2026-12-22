@@ -1,0 +1,35 @@
+---
+title: Plan documents and statuses
+kind: architecture
+stages: [plan, implement, review]
+scope: ["rdm-{kernel,core,extkit,cli,server}/**", "rdm-ext-*/**"]
+reviewers: [correctness, architecture, architectural-fit]
+---
+
+### PRINCIPLE-6 — Documents Are YAML Frontmatter + Markdown Body
+
+Every persistent item — roadmaps, phases, tasks, projects — is stored as a markdown file with YAML frontmatter. The `Document<T>` generic wrapper enforces this structure.
+
+- **Frontmatter is typed.** Each item type (`Roadmap`, `Phase`, `Task`) is a struct with `Serialize` and `Deserialize` derives. The YAML frontmatter deserializes into the struct; the markdown body is a separate `String` field.
+- **Parse and render are symmetric.** `Document::parse(content)` splits frontmatter from body; `doc.render()` joins them back. Round-tripping preserves content.
+- **Every document is read into a generic `Doc`.** `rdm_kernel::doc::Doc` holds the frontmatter as its top-level entries in file order, each kept as its source text, plus the markdown body; it knows no kind and parses no value, and renders a document in rdm's on-disk format back byte for byte.
+- **`Document<T>` is a typed view of a `Doc`.** It is parsed from one (`Document::parse`, `Document::from_doc`) and rendered into one (`Document::to_doc`, `Document::render`); the entries `T` does not declare ride along in `Document::unknown`.
+- **No derived index exists.** rdm no longer generates `INDEX.md` at all — the `rdm index` command and the per-mutation regeneration it superseded have both been removed (see [`docs/index-removal.md`](../index-removal.md)). `rdm list --format markdown` produces a browsable snapshot on demand instead.
+- **File layout is declared per kind.** `projects/<name>/roadmaps/<slug>/roadmap.md`, `projects/<name>/tasks/<slug>.md` — the path encodes the hierarchy. Each kind's layouts are declared in the kind registry, `rdm_kernel::kind`: each extension declares its kinds' layouts, and the host assembles the registry; core functions resolve, enumerate and classify paths through it, and consumers never construct paths manually.
+- **Identity never encodes order.** A document's stem is its identity; a phase's number lives only in its `phase:` field, and nothing derives a number from a stem (the phase kind's legacy alias strips a `phase-<n>-` prefix only to find a bare file).
+
+#### Why
+
+Markdown with YAML frontmatter is human-readable, diff-friendly, and git-native. Typed frontmatter catches schema errors at parse time rather than at use time. A conventional file layout means the filesystem *is* the database — no separate index to keep in sync (INDEX.md was a convenience view, not a source of truth; that framing is what motivated removing it as a generated artifact entirely — see [`docs/index-removal.md`](../index-removal.md)).
+
+### PRINCIPLE-7 — Status Enums Encode Valid Transitions
+
+Status types (`PhaseStatus`, `TaskStatus`) are enums with `Display` and `FromStr` implementations. Valid transitions are enforced — terminal states cannot be exited.
+
+- **Kebab-case serialization.** Statuses serialize as `"not-started"`, `"in-progress"`, `"done"` — matching the YAML frontmatter convention. Use `#[serde(rename_all = "kebab-case")]` for consistency.
+- **Terminal states are documented.** `done` and `wont-fix` are terminal for tasks; `done` and `wont-fix` are terminal for phases. The roadmaps extension (`rdm-ext-roadmaps`) enforces these constraints for phases, and the tasks extension (`rdm-ext-tasks`) for tasks; each owns its kind's status and transition logic.
+- **FromStr errors are actionable.** An invalid status string produces an error message listing all valid options, not just "parse error."
+
+#### Why
+
+Encoding status rules in the type system prevents invalid states from being representable. A phase cannot be "done" and then moved back to "in-progress" without the system explicitly allowing it. This is cheaper to enforce at the type level than with runtime checks scattered across the codebase.

@@ -1486,7 +1486,7 @@ request's host speaks to the same child:
   once, without waiting for its deadline, and the other requests go on.
 - **Locks are taken in one order.** A request's turns come first; a flush, a
   commit or a discard then takes the plan repo's locks
-  ([principles § 3](principles.md#3-io-lives-behind-the-store-trait)) and has
+  ([PRINCIPLE-3](guidance/layering.md)) and has
   given them back before the next extension is called. No request waits for a
   turn while it holds one of those.
 - **Lazy start, shared manifest.** The first successful read of the
