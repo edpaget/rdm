@@ -250,6 +250,13 @@ pub enum Error {
         /// Why it was refused.
         reason: String,
     },
+    /// Another process has held the plan repo for as long as this one waits
+    /// for it, so a flush, a commit or a discard was refused before it
+    /// changed anything.
+    PlanRepoBusy {
+        /// How long this process waited, in seconds.
+        waited_secs: u64,
+    },
     /// The plan repo root could not be determined from any source in the
     /// priority chain (explicit override, global config `root`, XDG data dir).
     RootNotDetermined,
@@ -473,6 +480,11 @@ impl std::fmt::Display for Error {
                 "refused to write {path} before it was staged: {reason}. Nothing was staged — \
                  address the refusal and re-run the command"
             ),
+            Error::PlanRepoBusy { waited_secs } => write!(
+                f,
+                "the plan repo is busy: another rdm process has held it for {waited_secs} s. \
+                 Nothing was written — re-run the command"
+            ),
             Error::RootNotDetermined => {
                 write!(
                     f,
@@ -547,6 +559,7 @@ impl From<rdm_kernel::Error> for Error {
             }
             K::InvalidRevisionInput(value) => Error::InvalidChangeRevisionInput(value),
             K::WriteRefused { path, reason } => Error::WriteRefused { path, reason },
+            K::PlanRepoBusy { waited_secs } => Error::PlanRepoBusy { waited_secs },
             K::FrontmatterParse(e) => Error::FrontmatterParse(e),
             K::FrontmatterMissing => Error::FrontmatterMissing,
             K::InvalidTag(tag) => Error::InvalidTag(tag),
@@ -692,6 +705,9 @@ mod tests {
                 },
                 |e| matches!(e, Error::WriteRefused { .. }),
             ),
+            (K::PlanRepoBusy { waited_secs: 30 }, |e| {
+                matches!(e, Error::PlanRepoBusy { waited_secs: 30 })
+            }),
             (K::InvalidTag(" ".to_string()), |e| {
                 matches!(e, Error::InvalidTag(_))
             }),

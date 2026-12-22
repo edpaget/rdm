@@ -674,7 +674,8 @@ before anything runs), `kernel {kernel}`.
         "io", "invalid-path", "git", "body-at-revision-missing", "revision-unknown",
         "history-unavailable", "stale-write", "changeset-path-overwritten",
         "changeset-delete-path-recreated", "frontmatter-parse", "frontmatter-missing",
-        "invalid-tag", "view-refused", "invalid-revision-input", "write-refused"
+        "invalid-tag", "view-refused", "invalid-revision-input", "write-refused",
+        "plan-repo-busy"
       ]
     },
     "message": { "type": "string" },
@@ -688,7 +689,8 @@ before anything runs), `kernel {kernel}`.
     "column": { "type": "integer", "minimum": 1 },
     "tag": { "type": "string" },
     "value": { "type": "string" },
-    "reason": { "type": "string" }
+    "reason": { "type": "string" },
+    "waited_secs": { "type": "integer", "minimum": 0 }
   }
 }
 ```
@@ -700,9 +702,11 @@ Its fields by `error`: `io {message}`, `invalid-path {message}`,
 `changeset-delete-path-recreated {item, path}`,
 `frontmatter-parse {document?, revision?, problem, line?, column?}`,
 `frontmatter-missing`, `invalid-tag {tag}`, `view-refused {message}`,
-`invalid-revision-input {value}`, `write-refused {path, reason}`. Two keep
-only their message: an I/O error's kind and a kind's view-check error do not
-cross.
+`invalid-revision-input {value}`, `write-refused {path, reason}`,
+`plan-repo-busy {waited_secs}`. Two keep only their message: an I/O error's
+kind and a kind's view-check error do not cross. `plan-repo-busy` is raised
+while a flush, a commit or a discard waits for the plan repo, which no
+`host/*` request does, so a child never receives it.
 
 **ListedDoc** — one document `host/list` returns:
 

@@ -383,9 +383,9 @@ Making truncation an append closes it structurally rather than narrowing it:
 two single-line `O_APPEND` writes cannot destroy each other, so the window is
 gone, not smaller. A lock would only have narrowed it — rdm's `AdvisoryLock`
 is best-effort by construction (`acquire` returns an *unheld* guard on timeout
-and the caller proceeds anyway), and every other user is safe only because a
+and the caller proceeds anyway), and its user is safe only because a
 real correctness mechanism sits underneath it (HEAD compare-and-swap for
-commits, the content-digest precondition for flushes). Truncation has no such
+commits). Truncation has no such
 underlayer, so a lock alone could not deliver "never lost". Locking `record`
 instead would forfeit its documented lock-free, best-effort contract.
 
@@ -640,7 +640,9 @@ the documented harness-variable family, and it follows
 `RDM_HARNESS_SESSION_ID`'s contract exactly: inert when unset, and bounded when
 set, so it can never wedge a real run.
 
-It names a file. When set, `FsStore::commit` blocks at the top of the flush
+It names a file. When set, a flush (`FsStore::begin_flush`) blocks at its top,
+before it takes the tree lock, so that other processes flush and commit
+meanwhile,
 until that file exists, or 60 seconds pass — whichever comes first. It exists
 because the read → write window inside one `rdm` invocation is sub-millisecond,
 so two racing processes cannot be made to interleave at it by timing alone, and
@@ -688,7 +690,11 @@ append's side. Same contract again: inert when unset or empty, bounded by the
 same 60-second ceiling when set.
 
 It names a file. When set, an append blocks between *opening* the journal and
-*writing* its line, holding the journal lock shared the whole time — the
+*writing* its line, holding the journal lock shared the whole time — and the
+tree lock, which a flush keeps until its record is written, so every other
+flush, commit and discard of the plan repo waits meanwhile
+(`journal_race::a_writer_and_a_commit_wait_out_a_flush_not_yet_journaled`).
+That is the
 window in which a concurrent `compact` would have to `rename` over or
 `remove_file` the inode the open descriptor names. That window is one
 `write_all`'s worth of work, far below anything a harness could hit by timing,

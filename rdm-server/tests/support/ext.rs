@@ -687,13 +687,13 @@ impl Latch {
 /// The `gate` extension, whose operations stop at its latch.
 ///
 /// - `gate.put-then-fail` stages a note, stops, and then fails.
-/// - `gate.update` reads a note, stops, and then writes its body.
+/// - `gate.update` reads a note, stops, and then adds a line to its body.
 pub struct Gate(pub Arc<Latch>);
 
 impl Extension for Gate {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         let string = || json!({ "type": "string" });
-        let note = json!({ "project": string(), "slug": string(), "body": string() });
+        let note = json!({ "project": string(), "slug": string(), "line": string() });
         let required = &["project", "slug"];
         Ok(Manifest {
             operations: vec![
@@ -723,7 +723,8 @@ impl Extension for Gate {
             ("title", text(&before, "title")),
             ("status", text(&before, "status")),
         ];
-        let doc = document(&fields, text(&input, "body"))?;
+        let body = format!("{}{}\n", text(&before, "body"), text(&input, "line"));
+        let doc = document(&fields, &body)?;
         host.put(project, &DocRef::new("note", slug), &doc)?;
         Ok(json!({ "was": before["body"] }))
     }

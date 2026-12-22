@@ -236,7 +236,8 @@ impl Error {
                 | rdm_kernel::Error::BodyAtRevisionMissing { .. } => ErrorClass::NotFound,
                 rdm_kernel::Error::StaleWrite { .. }
                 | rdm_kernel::Error::ChangesetPathOverwritten { .. }
-                | rdm_kernel::Error::ChangesetDeletePathRecreated { .. } => ErrorClass::Conflict,
+                | rdm_kernel::Error::ChangesetDeletePathRecreated { .. }
+                | rdm_kernel::Error::PlanRepoBusy { .. } => ErrorClass::Conflict,
                 rdm_kernel::Error::InvalidPath(_)
                 | rdm_kernel::Error::InvalidTag(_)
                 | rdm_kernel::Error::InvalidRevisionInput(_) => ErrorClass::InvalidInput,

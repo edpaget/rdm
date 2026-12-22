@@ -305,7 +305,7 @@ Two residuals were deliberately left to **phase 6**:
 - **Still open.** A concurrent committer can land between a successful compare-and-swap and this process's post-commit index sync.
 - **Closed by phase 6.** Attribution was **path-level, not content-level**: if another session overwrote a path this changeset journaled, the scoped commit committed the other session's bytes for that path. Phase 6 added base-blob identity to the journal (`JournalEntry::digest`) and a matching check in the scoped tree builder, which now refuses with `Error::ChangesetPathOverwritten` rather than committing another session's content. That is the commit-time half of a two-part mechanism; the flush-time half prevents the overwrite happening at all. The evaluation that selected it is [`docs/lost-update-evaluation.md`](lost-update-evaluation.md).
 
-The advisory lock described above is now `rdm_kernel::lock::AdvisoryLock`, shared with the filesystem store's flush lock so the two cannot diverge. Its durations still live at each call site, because the commit path shortens them under `cfg(test)` and the flush path does not.
+The advisory lock described above is now `rdm_kernel::lock::AdvisoryLock`. rdm's own commits no longer meet at it: a commit, a discard and every flush hold the working tree's `tree.lock` (`rdm_kernel::lock::FileLock`), which excludes rather than narrows, and the advisory lock and the compare-and-swap below it are there for other programs' commits ([`docs/lost-update-evaluation.md`](lost-update-evaluation.md)).
 
 ## Appendix A: Measured Data
 

@@ -223,10 +223,10 @@ fn fire_pre_ref_update() {}
 /// avoid a wasted rebuild.
 ///
 /// The wait/staleness state machine itself lives in
-/// [`rdm_kernel::lock::AdvisoryLock`], shared with the filesystem store's flush
-/// precondition so the repo cannot carry two divergent lock implementations.
-/// The *durations* stay here, because this path shortens them under
-/// `cfg(test)` and that one does not.
+/// [`rdm_kernel::lock::AdvisoryLock`]. The *durations* stay here, because this
+/// path shortens them under `cfg(test)`. What keeps rdm's own commits,
+/// discards and flushes apart is the tree lock the store holds around this
+/// one (`FsStore::lock_tree`).
 fn acquire_commit_lock(git_dir: &Path) -> AdvisoryLock {
     AdvisoryLock::acquire(
         commit_lock_path(git_dir),
@@ -1115,7 +1115,8 @@ impl GitRepo {
                             ))
                         })?;
                     }
-                    std::fs::write(&file_path, content)
+                    // In one step: a reader finds the old file or this one.
+                    rdm_store_fs::replace_file(&file_path, content)
                         .map_err(|e| Error::Git(format!("failed to write {}: {e}", fs.path)))?;
                 }
             }
@@ -1187,6 +1188,8 @@ impl GitRepo {
                 continue;
             }
 
+            #[cfg(test)]
+            crate::run_seam(&crate::BEFORE_RESTORE_SEAM);
             Self::restore_one_to_head(root, &head_files, fs)?;
             restored.push(fs.path.clone());
         }

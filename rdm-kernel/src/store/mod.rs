@@ -261,9 +261,10 @@ pub trait Store {
     /// # Errors
     ///
     /// Returns [`Error::StaleWrite`] if a staged path changed on disk since
-    /// this process first observed it — nothing is written in that case, and
-    /// the staged changes remain staged. Otherwise returns an error if the
-    /// commit fails.
+    /// this process first observed it, and [`Error::PlanRepoBusy`] if another
+    /// process kept the committed state locked for too long — nothing is
+    /// written in either case, and the staged changes remain staged.
+    /// Otherwise returns an error if the commit fails.
     fn commit(&mut self) -> Result<()>;
 
     /// Discards all staged changes without committing.

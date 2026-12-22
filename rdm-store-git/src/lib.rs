@@ -44,7 +44,7 @@ use rdm_kernel::error::{Error, Result};
 use rdm_kernel::session::journal::{JournalEntry, JournalKind};
 use rdm_kernel::session::{self, ResolvedSession, SessionPaths};
 use rdm_kernel::store::{DirEntry, RelPath, Store, VersionedStore};
-use rdm_store_fs::FsStore;
+use rdm_store_fs::{FsStore, TreeLock};
 
 pub mod error;
 
@@ -107,6 +107,11 @@ thread_local! {
     /// restore and before the retirement, so a unit test can append a
     /// sibling's record there and prove the retirement spares it.
     static BEFORE_DISCARD_RETIRE_SEAM: SeamSlot = const { std::cell::RefCell::new(None) };
+
+    /// Test-only seam inside a scoped restore, after a path is found to hold
+    /// what this changeset wrote and before it is put back, so a unit test
+    /// can bring another session's write of it there.
+    static BEFORE_RESTORE_SEAM: SeamSlot = const { std::cell::RefCell::new(None) };
 }
 
 /// Runs the seam installed in `slot`, if any.
@@ -282,7 +287,9 @@ impl GitStore {
     fn compose(inner: FsStore, git: GitRepo) -> Self {
         let session_paths = Some(SessionPaths::for_git_dir(git.git_dir()));
         Self {
-            inner,
+            // The real git directory, which in a linked worktree is not
+            // `.git` below the root.
+            inner: inner.with_lock_dir(git.git_dir().join("rdm")),
             git,
             session: OnceLock::new(),
             session_paths,
@@ -388,6 +395,22 @@ impl GitStore {
         let _ = session::journal::record(paths, &resolved.id, &entries);
     }
 
+    /// Flushes what is staged and journals it, under the tree lock `tree`.
+    ///
+    /// The batch's membership is snapshotted *before* the flush (which
+    /// drains the staging overlay) and journaled *after* it succeeds, so
+    /// the journal can be neither a superset of what landed nor a claim
+    /// about a batch that failed. Both happen under one hold of the lock:
+    /// the last record of a path then always describes what is on disk, and
+    /// no commit finds one of these files without its record. Journaling
+    /// writes only inside `<git-dir>/rdm/` and is best-effort.
+    fn flush_locked(&mut self, tree: &TreeLock) -> Result<()> {
+        let touched = self.inner.staged_paths();
+        self.inner.flush_locked(tree)?;
+        self.record_journal(&touched);
+        Ok(())
+    }
+
     /// Returns the root path of this store.
     pub fn root(&self) -> &Path {
         self.git.root()
@@ -444,8 +467,10 @@ impl GitStore {
     /// truncated by the next scoped commit anyway.
     ///
     /// # Errors
-    /// Returns [`Error::Git`] if the commit cannot be created.
+    /// Returns [`Error::Git`] if the commit cannot be created, and
+    /// [`Error::PlanRepoBusy`] if another process holds the plan repo.
     pub fn commit_whole_tree(&self, message: &str) -> Result<CommitReport> {
+        let tree = self.inner.lock_tree()?;
         // Read first, snapshot second: see the ordering argument above.
         let claimed: Vec<(session::SessionId, Vec<JournalEntry>)> = self
             .session_paths
@@ -463,6 +488,7 @@ impl GitStore {
             })
             .unwrap_or_default();
         let report = self.git.git_commit(message)?;
+        drop(tree);
         #[cfg(test)]
         run_seam(&AFTER_WHOLE_TREE_SNAPSHOT_SEAM);
         if let Some(paths) = self.session_paths.as_ref() {
@@ -508,7 +534,8 @@ impl GitStore {
     /// # Errors
     ///
     /// Returns [`Error::Git`] if the tree cannot be built or HEAD moves
-    /// twice under the commit.
+    /// twice under the commit, and [`Error::PlanRepoBusy`] if another
+    /// process holds the plan repo.
     pub fn commit_changeset(
         &self,
         message: Option<&str>,
@@ -534,6 +561,10 @@ impl GitStore {
         message: Option<&str>,
         extra_paths: &[String],
     ) -> Result<ScopedCommit> {
+        // Until the commit exists, no flush may change a journaled path, and
+        // none may be on disk without its journal record. The truncation
+        // below needs neither: it names the exact entries that landed.
+        let tree = self.inner.lock_tree()?;
         let journal = self.read_changeset(id)?;
         let owned = Self::owned_paths(&journal, extra_paths);
         let all_owned = self.all_owned_paths();
@@ -576,6 +607,7 @@ impl GitStore {
             // file.
             .unwrap_or_else(|| GitRepo::default_commit_message(&report.changeset()));
         let outcome = self.git.git_commit_changeset(&message, &scope)?;
+        drop(tree);
 
         // Truncate against `settled`, not `committed`, and unconditionally —
         // not gated on `outcome.sha.is_some()`. `settled` covers every path
@@ -683,8 +715,12 @@ impl GitStore {
     /// # Errors
     ///
     /// Returns [`Error::Git`] if the HEAD tree cannot be read or files cannot
-    /// be written.
+    /// be written, and [`Error::PlanRepoBusy`] if another process holds the
+    /// plan repo.
     pub fn discard_changeset(&mut self) -> Result<ScopedDiscard> {
+        // Held through the retirement: a write that put the same bytes back
+        // in between would lose its claim to it while its path is dirty.
+        let tree = self.inner.lock_tree()?;
         // ONE journal read feeds both the restore set (through the report)
         // and the retirement below; see `status_report_for`.
         let id = self.session().map(|s| s.id.clone());
@@ -735,7 +771,7 @@ impl GitStore {
         // `INDEX.md` among them. Regenerating would re-dirty a path the
         // discard just cleaned, and an `INDEX.md` another session dirtied
         // belongs to that session's changeset anyway.
-        Store::commit(self)?;
+        self.flush_locked(&tree)?;
 
         Ok(ScopedDiscard {
             report,
@@ -754,8 +790,10 @@ impl GitStore {
     /// # Errors
     ///
     /// Returns [`Error::Git`] if the HEAD tree cannot be read or files cannot
-    /// be written.
+    /// be written, and [`Error::PlanRepoBusy`] if another process holds the
+    /// plan repo.
     pub fn discard_whole_tree(&self) -> Result<()> {
+        let _tree = self.inner.lock_tree()?;
         self.git.git_discard()
     }
 
@@ -841,15 +879,8 @@ impl Store for GitStore {
         // a git commit. `commit_changeset` lands exactly this journal;
         // `commit_whole_tree` is the named machine-global escape hatch.
         //
-        // The batch's membership is snapshotted *before* the flush (which
-        // drains the staging overlay) and journaled *after* it succeeds, so
-        // the journal can be neither a superset of what landed nor a claim
-        // about a batch that failed. Journaling writes only inside
-        // `<git-dir>/rdm/` and is best-effort — commit behavior is unchanged.
-        let touched = self.inner.staged_paths();
-        self.inner.commit()?;
-        self.record_journal(&touched);
-        Ok(())
+        let tree = self.inner.begin_flush()?;
+        self.flush_locked(&tree)
     }
 
     fn discard(&mut self) {
@@ -2859,6 +2890,74 @@ mod tests {
             .unwrap();
         assert!(landed.sha.is_some(), "the survivor must be committable");
         assert!(landed.committed.iter().any(|p| p == "b.md"));
+    }
+
+    /// How long a write that must wait is watched before it is believed to.
+    const STILL_WAITING: std::time::Duration = std::time::Duration::from_millis(500);
+
+    /// How long a write that must finish may take.
+    const WATCHDOG: std::time::Duration = std::time::Duration::from_secs(60);
+
+    /// Another session's write of `text` to `path`, on a thread of its own.
+    fn write_elsewhere(
+        root: &Path,
+        path: &str,
+        text: &str,
+    ) -> std::sync::mpsc::Receiver<Result<()>> {
+        let (done, wait) = std::sync::mpsc::channel();
+        let (root, path, text) = (root.to_path_buf(), path.to_string(), text.to_string());
+        std::thread::spawn(move || {
+            let mut other = GitStore::new(root)
+                .unwrap()
+                .with_session_id(session::SessionId::new("other").unwrap());
+            let path = RelPath::new(&path).unwrap();
+            let written = other.write(&path, text).and_then(|()| other.commit());
+            done.send(written).unwrap();
+        });
+        wait
+    }
+
+    /// Between a discard's look at a document and its putting back what HEAD
+    /// holds, no other write of it can succeed, or it would be destroyed.
+    #[test]
+    fn a_discard_does_not_destroy_a_write_it_raced() {
+        let dir = TempDir::new().unwrap();
+        let mut store = store_on_fresh_repo(&dir);
+        let path = RelPath::new("a.md").unwrap();
+        for text in ["at HEAD", "mine"] {
+            store.write(&path, text.to_string()).unwrap();
+            store.commit().unwrap();
+            if text == "at HEAD" {
+                store.commit_changeset(Some("seed"), &[]).unwrap();
+            }
+        }
+
+        let racing = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let early = std::rc::Rc::new(std::cell::RefCell::new(None));
+        {
+            let (racing, early) = (racing.clone(), early.clone());
+            let root = dir.path().to_path_buf();
+            let _seam = with_seam(&BEFORE_RESTORE_SEAM, move || {
+                let write = write_elsewhere(&root, "a.md", "theirs");
+                *early.borrow_mut() = write.recv_timeout(STILL_WAITING).ok();
+                *racing.borrow_mut() = Some(write);
+            });
+            store.discard_changeset().unwrap();
+        }
+
+        let early = early.borrow_mut().take();
+        let waited = early.is_none();
+        let answer = early.unwrap_or_else(|| {
+            let racing = racing.borrow_mut().take().unwrap();
+            racing.recv_timeout(WATCHDOG).unwrap()
+        });
+        let text = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+        match answer {
+            Ok(()) => assert_eq!(text, "theirs", "a write that succeeded is gone"),
+            Err(Error::StaleWrite { .. }) => assert_eq!(text, "at HEAD"),
+            Err(err) => panic!("{err}"),
+        }
+        assert!(waited, "a write finished inside a discard");
     }
 
     /// The whole-tree commit tombstones every journal from a read taken

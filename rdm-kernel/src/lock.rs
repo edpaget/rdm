@@ -1,20 +1,28 @@
-//! A best-effort, age-bounded advisory file lock.
+//! Two file locks, for two kinds of critical section.
 //!
-//! Two places in rdm want the same narrow guarantee: *most of the time*,
-//! keep two concurrent processes out of a short critical section, and **never**
-//! block indefinitely if the holder was killed. The scoped-commit path wants
-//! it around read-HEAD → build-tree → update-ref; the filesystem store's
-//! flush wants it around verify-baselines → rename.
+//! - [`FileLock`] is the kernel's own exclusive lock on a file, held for as
+//!   long as the guard lives. It **excludes**: whoever cannot have it within
+//!   the wait does not have it, and must not go on. Its one caller is the
+//!   filesystem store's tree lock (`<git-dir>/rdm/tree.lock`), which a flush
+//!   holds from its content check until its journal record, and a commit or
+//!   a discard of the git store for as long as it needs the working tree to
+//!   hold still. Nothing sits underneath to catch a second writer there, so
+//!   the store refuses the write
+//!   ([`Error::PlanRepoBusy`](crate::Error::PlanRepoBusy)) rather than
+//!   proceed without it.
+//! - [`AdvisoryLock`] is a best-effort, age-bounded lock file. Its one
+//!   caller is the scoped-commit path, around read-HEAD → build-tree →
+//!   update-ref, against another program's commits: rdm's own are already
+//!   apart, by the tree lock. It is advisory by construction: failing to
+//!   take it proceeds anyway rather than erroring, because the
+//!   compare-and-swap on HEAD underneath is the correctness mechanism and
+//!   the lock only narrows the window in the common case.
 //!
-//! Both are *advisory by construction*: failing to take the lock proceeds
-//! anyway rather than erroring, because in each case a real correctness
-//! mechanism sits underneath (the compare-and-swap on HEAD; the content-digest
-//! precondition). The lock only narrows the window in the common case. That is
-//! also why the session journal does **not** use it: a journal rewrite has no
-//! such underlayer, so `journal::compact` needs exclusion the kernel enforces
-//! rather than a bound on how long a stale file may stand, and it takes a
-//! `File::lock` on a lock file of its own instead (see
-//! `crate::session::journal`).
+//! The session journal takes a kernel lock too, shared for an append and
+//! exclusive for a compaction, on a lock file and in a function of its own
+//! (see `crate::session::journal`).
+//!
+//! # Taking a stale advisory lock over
 //!
 //! Age-bounded takeover has one consequence a guard has to account for on
 //! its own: a holder whose critical section outruns `stale_after` can be
@@ -22,11 +30,11 @@
 //! records an ownership token in its lock file and, on release, deletes the
 //! file only while it still carries that token — releasing a dispossessed
 //! guard must never hand the lock to a third party while the successor
-//! believes it holds it.
+//! believes it holds it. [`FileLock`] has no takeover to account for: the
+//! kernel releases it when its holder ends, however it ends.
 //!
-//! Living here rather than in each backend means the wait/staleness state
-//! machine exists once. The *durations* stay with the caller, since the commit
-//! path shortens them under `cfg(test)` and the flush path does not.
+//! The *durations* stay with the caller in both cases, since the callers
+//! shorten them under `cfg(test)`.
 //!
 //! # Why this touches the filesystem directly
 //!
@@ -35,13 +43,68 @@
 //! mechanism, not plan data: it knows no domain type, holds no
 //! [`Store`](crate::store::Store), and its lock files live outside the plan
 //! tree and are never committed. It cannot route through a `Store` even in
-//! principle, because one of its two callers is the filesystem store's own
-//! flush — a lock taken through the flush it guards would be circular.
+//! principle: [`FileLock`]'s caller is the filesystem store's own flush,
+//! and a lock taken through the flush it guards would be circular.
 
-use std::io::Write;
+use std::fs::{File, TryLockError};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
+
+/// How often a contended [`FileLock`] is tried again.
+const FILE_LOCK_POLL: Duration = Duration::from_millis(10);
+
+/// An exclusive lock on a file, released on drop — and by the kernel when
+/// the process that holds it ends, however it ends.
+///
+/// It excludes every other holder of a lock on the same path: in another
+/// process, on another thread, or taken twice by one thread, which would
+/// then wait for itself. The lock file is created when it is missing and
+/// never removed: a process that locked a removed file would hold a lock
+/// that excludes nobody.
+#[derive(Debug)]
+pub struct FileLock {
+    /// The lock is this open file's, and ends when it is closed.
+    _file: File,
+}
+
+impl FileLock {
+    /// Takes the lock at `path`, creating the file and its directory when
+    /// they are missing, and waiting up to `wait` for another holder.
+    /// `None` when that wait ran out: the caller does not have the lock.
+    ///
+    /// On a filesystem that has no locks the guard excludes nobody.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error when the lock file cannot be created or opened.
+    pub fn acquire(path: &Path, wait: Duration) -> std::io::Result<Option<FileLock>> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
+        let deadline = Instant::now() + wait;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(FileLock { _file: file })),
+                Err(TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        return Ok(None);
+                    }
+                    std::thread::sleep(FILE_LOCK_POLL);
+                }
+                Err(TryLockError::Error(err)) if err.kind() == ErrorKind::Interrupted => {}
+                Err(TryLockError::Error(_)) => return Ok(Some(FileLock { _file: file })),
+            }
+        }
+    }
+}
 
 /// A held (or deliberately unheld) advisory lock, released on drop.
 ///
@@ -199,6 +262,39 @@ mod tests {
 
     fn lock_path(dir: &TempDir) -> PathBuf {
         dir.path().join("sub").join("x.lock")
+    }
+
+    #[test]
+    fn a_file_lock_excludes_another_holder_until_dropped() {
+        let dir = TempDir::new().unwrap();
+        let path = lock_path(&dir);
+        let held = FileLock::acquire(&path, WAIT).unwrap().expect("it is free");
+
+        let (acquired, waiter) = std::sync::mpsc::channel();
+        let waiting = path.clone();
+        std::thread::spawn(move || {
+            let lock = FileLock::acquire(&waiting, Duration::from_secs(60)).unwrap();
+            acquired.send(lock.is_some()).unwrap();
+        });
+        assert!(
+            waiter.recv_timeout(Duration::from_millis(200)).is_err(),
+            "a second holder took a lock that is held"
+        );
+
+        drop(held);
+        assert!(waiter.recv_timeout(Duration::from_secs(30)).unwrap());
+        assert!(path.exists(), "the lock file is never removed");
+    }
+
+    #[test]
+    fn a_contended_file_lock_gives_up_after_its_wait() {
+        let dir = TempDir::new().unwrap();
+        let path = lock_path(&dir);
+        let _held = FileLock::acquire(&path, WAIT).unwrap().expect("it is free");
+
+        let started = Instant::now();
+        assert!(FileLock::acquire(&path, WAIT).unwrap().is_none());
+        assert!(started.elapsed() >= WAIT);
     }
 
     #[test]

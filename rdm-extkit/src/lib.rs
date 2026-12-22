@@ -231,7 +231,8 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::DuplicateSlug(_)
         | E::StaleWrite { .. }
         | E::ChangesetPathOverwritten { .. }
-        | E::ChangesetDeletePathRecreated { .. } => ErrorClass::Conflict,
+        | E::ChangesetDeletePathRecreated { .. }
+        | E::PlanRepoBusy { .. } => ErrorClass::Conflict,
         E::RepoRequiresNewerRdm { .. }
         | E::BodyClobberRefused
         | E::MinRdmVersionTooNew { .. }

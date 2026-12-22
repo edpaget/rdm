@@ -300,12 +300,23 @@ Nothing replaced it: there is no store-bypassing writer left.
 set` now routes through `rdm_core::io::save_config`, which writes through the
 `Store` and is journaled like everything else.)
 
-**The check→act window is narrowed, not eliminated.** Between the digest
-comparison and the rename there remains an interval of microseconds in which
-another process could write. A best-effort advisory flush lock
-(`<git-dir>/rdm/flush.lock`, 5 s wait / 30 s staleness takeover, shared with
-the scoped-commit lock via `rdm_core::lock::AdvisoryLock`) narrows it further.
-The honest claim is a bound, not closure.
+**The check→act window is closed between rdm processes.** A flush holds the
+tree lock (`<git-dir>/rdm/tree.lock`, `rdm_kernel::lock::FileLock`, one per
+working tree, linked ones included) from before the digest comparison until
+its changeset journal record is written, and a commit and a discard hold it
+for as long as they need the tree to hold still. It is the kernel's file lock,
+so it excludes for as long as its holder lives and ends with it. A process
+that cannot have it within thirty seconds is refused (`PlanRepoBusy`, HTTP
+`409`) with nothing written; none goes on without it. What is left:
+
+- a program that is not rdm — an editor, a plain `git` command — takes no rdm
+  lock, so the interval of microseconds between the comparison and the rename
+  stays open to it, as `rdm remote pull` and a merge, which move the tree
+  without the tree lock, stay open to a flush;
+- on a root without git there is nowhere to keep the lock: the stores of one
+  process, a server's requests among them, still exclude each other, two
+  processes do not. The same holds where `<git-dir>/rdm/` cannot be written or
+  the filesystem has no locks.
 
 **Phase 5's residual #1 stays open.** A concurrent committer can still land
 between a successful compare-and-swap and this process's post-commit index

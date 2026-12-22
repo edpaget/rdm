@@ -436,6 +436,15 @@ impl AppState {
                     .as_deref()
                     .and_then(rdm_kernel::session::SessionId::new);
                 match store.commit_changeset_id(id.as_ref(), None, &[]) {
+                    // Another request's commit landed this one's write
+                    // along with its own.
+                    Ok(commit)
+                        if commit.sha.is_none()
+                            && commit.skipped_missing.is_empty()
+                            && commit.report.unattributed.is_empty() =>
+                    {
+                        Vec::new()
+                    }
                     // A changeset that landed nothing is the "fails
                     // loudly" half of the acceptance criterion: the write
                     // is on disk, attributed to nobody the commit could

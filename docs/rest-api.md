@@ -481,6 +481,27 @@ plan repo do not sweep up each other's uncommitted work. Two writers racing on
 the *same file* are a different matter, and are refused rather than silently
 resolved — see the `409` rows below.
 
+Requests are served concurrently, and writes, `repo.commit` and `repo.discard`
+exclude each other while they touch the plan repo, across the server's requests
+and every other rdm process:
+
+- **A write is all or nothing.** A mutating request that fails — refused by a
+  rule, out of date, or stopped by the disk — changes no document, and no
+  request of the same server ever sees one of its documents. When the disk
+  fails between two renames, another process can see one until it is undone.
+- **A write that answered 2xx can be committed.** Its documents and its
+  changeset's claim to them appear together, so a commit or a discard that
+  overlaps it lands or undoes all of it or none.
+- **A request is not a snapshot.** Each read returns a whole document, old or
+  new; a request that reads several can see some from before another request's
+  write and some from after. Only the documents a request *writes* are checked
+  for having changed since it read them.
+- **A request waits up to thirty seconds** for another process that holds the
+  plan repo, and is then refused with a `409` (`PlanRepoBusy`, below).
+
+A plain `git` command, an editor, `rdm remote pull` and a merge do not take part
+in this.
+
 ## Content Negotiation
 
 The server uses the `Accept` header to determine the response format:
@@ -523,14 +544,15 @@ The few store errors a route maps itself follow an exhaustive mapping over
 ### Lost-update refusals (`409 Conflict`)
 
 Two writers racing on the same document are refused rather than silently
-resolved. Both refusals carry the core error's own message verbatim as `detail`,
-and both state that **nothing was written or committed** — so a `409` is always
+resolved. Each refusal carries the core error's own message verbatim as `detail`,
+and each states that **nothing was written or committed** — so a `409` is always
 safe to retry after re-reading:
 
 | Core error | When | What to do |
 |------------|------|------------|
 | `StaleWrite` | The document changed on disk between this request reading it and writing it back — another session wrote it concurrently. | Re-issue the request so the change applies on top of the current content. |
 | `ChangesetPathOverwritten` | At commit time, another session had overwritten a path this changeset wrote, so committing would land their content under your message. | Re-run the request that produced your change, then commit. |
+| `PlanRepoBusy` | Another rdm process has held the plan repo for thirty seconds. | Send the request again. |
 
 ### `reviewed` gate refusals (`409 Conflict`)
 

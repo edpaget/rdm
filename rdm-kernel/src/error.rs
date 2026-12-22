@@ -264,6 +264,14 @@ pub enum Error {
         /// Why it was refused.
         reason: String,
     },
+    /// Another process has held the plan repo for as long as this one waits
+    /// for it, so a flush, a commit or a discard was refused before it
+    /// changed anything. What was staged stays staged, and the same request
+    /// can be made again.
+    PlanRepoBusy {
+        /// How long this process waited, in seconds.
+        waited_secs: u64,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -335,6 +343,11 @@ impl std::fmt::Display for Error {
                 f,
                 "refused to write {path} before it was staged: {reason}. Nothing was staged — \
                  address the refusal and re-run the command"
+            ),
+            Error::PlanRepoBusy { waited_secs } => write!(
+                f,
+                "the plan repo is busy: another rdm process has held it for {waited_secs} s. \
+                 Nothing was written — re-run the command"
             ),
         }
     }

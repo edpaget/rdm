@@ -53,22 +53,20 @@ use std::time::Duration;
 
 use rdm_kernel::error::{Error, Result};
 use rdm_kernel::kind::KindRegistry;
-use rdm_kernel::lock::AdvisoryLock;
+use rdm_kernel::lock::FileLock;
 use rdm_kernel::session::journal::JournalKind;
 use rdm_kernel::store::{
     Baseline, DirEntry, DirEntryKind, RelPath, Revision, StagedEntry, StagedOverlay, Store,
     VersionedStore, content_digest,
 };
 
-/// How long a flush waits for the advisory lock before proceeding unlocked.
-///
-/// Sized like the scoped-commit lock and for the same reason: the lock is an
-/// optimization — the content check is the correctness mechanism — so a
-/// short bounded wait is safe and no committer ever blocks on it.
-const FLUSH_LOCK_WAIT: Duration = Duration::from_secs(5);
-
-/// How stale a flush lock must be before another process takes it over.
-const FLUSH_LOCK_STALE_AFTER: Duration = Duration::from_secs(30);
+/// How long a flush, a commit or a discard waits for the tree lock before it
+/// is refused. A holder that dies releases it at once, so the wait only has
+/// to outlast the ones that are at work.
+#[cfg(not(test))]
+const TREE_LOCK_WAIT: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const TREE_LOCK_WAIT: Duration = Duration::from_millis(200);
 
 /// The environment variable naming a harness barrier file.
 ///
@@ -108,6 +106,16 @@ fn run_seam(
     slot.with(|seam| seam.borrow_mut().as_mut().map_or(Ok(()), |seam| seam()))
 }
 
+/// The tree lock of one working tree, held until this is dropped: no other
+/// rdm process, and no other store of this one, flushes, commits or discards
+/// there meanwhile. See [`FsStore::lock_tree`].
+#[derive(Debug)]
+#[must_use = "the lock is released when this is dropped"]
+pub struct TreeLock {
+    /// `None` where there is nothing to lock.
+    _file: Option<FileLock>,
+}
+
 /// A [`Store`] backed by the local filesystem with in-memory staging.
 ///
 /// Writes and deletes are buffered in memory. Reads see staged changes first
@@ -131,6 +139,8 @@ pub struct FsStore {
     kinds: Option<&'static KindRegistry>,
     /// This process's lock on the root, looked up on first use.
     gate: OnceLock<flush::Gate>,
+    /// Where the tree lock is, when the caller said.
+    lock_dir: Option<PathBuf>,
 }
 
 impl Clone for FsStore {
@@ -147,6 +157,7 @@ impl Clone for FsStore {
             baselines: Mutex::new(self.snapshot_baselines()),
             kinds: self.kinds,
             gate: self.gate.clone(),
+            lock_dir: self.lock_dir.clone(),
         }
     }
 }
@@ -163,6 +174,7 @@ impl FsStore {
             baselines: Mutex::new(BTreeMap::new()),
             kinds: None,
             gate: OnceLock::new(),
+            lock_dir: None,
         }
     }
 
@@ -177,9 +189,118 @@ impl FsStore {
         self
     }
 
+    /// Keeps the tree lock in `dir`, which must be outside the documents: a
+    /// git store passes the state directory in the git directory of its
+    /// working tree. Without this it is `.git/rdm` below the root when
+    /// `.git` is a directory; a root without one has no tree lock, and only
+    /// the stores of this process exclude each other there.
+    #[must_use]
+    pub fn with_lock_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.lock_dir = Some(dir.into());
+        self
+    }
+
     /// Returns the root path of this store.
     pub fn root(&self) -> &std::path::Path {
         &self.root
+    }
+
+    /// Takes the tree lock, which every flush, commit and discard of one
+    /// working tree holds for as long as it needs the tree to hold still.
+    ///
+    /// It is not re-entrant: while it is held, flush with
+    /// [`FsStore::flush_locked`], not [`Store::commit`]. It comes before
+    /// every other lock of a store, and no extension may be called while it
+    /// is held.
+    ///
+    /// Where the lock file cannot be created — a state directory that is not
+    /// writable must not fail a write — nothing is locked, and only the
+    /// stores of this process exclude each other.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::PlanRepoBusy`] when another holder kept it for the whole
+    /// wait, thirty seconds. Nothing has changed then.
+    pub fn lock_tree(&self) -> Result<TreeLock> {
+        let default = || {
+            let git_dir = self.root.join(".git");
+            git_dir.is_dir().then(|| git_dir.join("rdm"))
+        };
+        let Some(dir) = self.lock_dir.clone().or_else(default) else {
+            return Ok(TreeLock { _file: None });
+        };
+        match FileLock::acquire(&dir.join("tree.lock"), TREE_LOCK_WAIT) {
+            Ok(Some(file)) => Ok(TreeLock { _file: Some(file) }),
+            Ok(None) => Err(Error::PlanRepoBusy {
+                waited_secs: TREE_LOCK_WAIT.as_secs(),
+            }),
+            Err(_) => Ok(TreeLock { _file: None }),
+        }
+    }
+
+    /// Begins a flush: parks at the harness barrier when a test asked for
+    /// it, then takes the tree lock, unless nothing is staged.
+    ///
+    /// # Errors
+    ///
+    /// As [`FsStore::lock_tree`].
+    pub fn begin_flush(&self) -> Result<TreeLock> {
+        // Test seam, inert unless the harness variable is set.
+        Self::harness_barrier();
+        if self.staged.iter().next().is_none() {
+            return Ok(TreeLock { _file: None });
+        }
+        self.lock_tree()
+    }
+
+    /// Flushes every staged change to disk, or none of them, under the tree
+    /// lock the caller holds.
+    ///
+    /// Once the baselines hold, everything that can fail without changing a
+    /// document is done first; only then are files renamed into place and
+    /// unlinked. When one of those fails, the ones already done are undone.
+    /// Either way the staged changes stay staged, so the caller can retry or
+    /// discard them. A reader in this process sees all of a flush or none
+    /// of it at each read; one in another process can see a document of a
+    /// failing flush until it is undone.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::commit`]; [`Error::Io`] when the disk refuses the flush,
+    /// naming the paths left changed when undoing it failed too.
+    pub fn flush_locked(&mut self, _lock: &TreeLock) -> Result<()> {
+        // From the check to the last rename, or to the last one undone, this
+        // process reads nothing and flushes nothing else here. The code below
+        // uses the filesystem directly, never this store's reads, which take
+        // the same lock.
+        let gate = self.gate().clone();
+        let _exclusive = gate.write().unwrap_or_else(PoisonError::into_inner);
+
+        // Verify BEFORE writing anything: a rejection must leave the overlay
+        // intact and zero files touched, so the caller can retry or discard.
+        self.verify_baselines()?;
+        #[cfg(test)]
+        run_seam(&AFTER_VERIFY_SEAM)?;
+
+        flush::Flush::prepare(&self.root, &self.staged)?.apply()?;
+        self.staged.discard();
+
+        // A flush ends the cycle those baselines described, so drop all of
+        // them — the same thing `discard` does, for the same reason. The next
+        // touch of any path re-observes disk, which is what makes a session's
+        // own sequential writes unable to trip the check (no session id is
+        // consulted anywhere) *and* what keeps a store that outlives one
+        // flush honest. Re-seeding only the flushed subset would instead pin
+        // every previously written path to what this store last wrote: after
+        // another session edited such a path, every later write to it — read
+        // from disk, correctly derived, and retried exactly as the error
+        // message advises — would be refused forever, because a plain read
+        // never re-seeds an already-recorded baseline. That wedges any
+        // long-lived store — a host process holding one across many calls.
+        if let Ok(mut baselines) = self.baselines.lock() {
+            baselines.clear();
+        }
+        Ok(())
     }
 
     /// Snapshots the pending (staged, not yet flushed) paths, what will happen
@@ -518,69 +639,15 @@ impl Store for FsStore {
         self.staged.delete(path.as_str(), || full.exists())
     }
 
-    /// Flushes every staged change to disk, or none of them.
-    ///
-    /// Once the baselines hold, everything that can fail without changing a
-    /// document is done first; only then are files renamed into place and
-    /// unlinked. When one of those fails, the ones already done are undone.
-    /// Either way the staged changes stay staged, so the caller can retry or
-    /// discard them. A reader in this process sees all of a flush or none
-    /// of it at each read; one in another process can see a document of a
-    /// failing flush until it is undone.
+    /// Flushes every staged change to disk, or none of them: takes the tree
+    /// lock, then [`FsStore::flush_locked`].
     ///
     /// # Errors
     ///
-    /// As [`Store::commit`]; [`Error::Io`] when the disk refuses the flush,
-    /// naming the paths left changed when undoing it failed too.
+    /// Theirs.
     fn commit(&mut self) -> Result<()> {
-        // Test seam, inert unless the harness variable is set.
-        Self::harness_barrier();
-
-        // Best-effort and age-bounded: the content check below is what makes
-        // this correct; the lock only narrows the residual window between the
-        // check and the rename. Skipped when there is no `.git` to put it
-        // under, since that is the one directory the tree walkers ignore.
-        let git_dir = self.root.join(".git");
-        let _lock = git_dir.is_dir().then(|| {
-            AdvisoryLock::acquire(
-                git_dir.join("rdm").join("flush.lock"),
-                FLUSH_LOCK_WAIT,
-                FLUSH_LOCK_STALE_AFTER,
-            )
-        });
-
-        // From the check to the last rename, or to the last one undone, this
-        // process reads nothing and flushes nothing else here. The code below
-        // uses the filesystem directly, never this store's reads, which take
-        // the same lock.
-        let gate = self.gate().clone();
-        let _exclusive = gate.write().unwrap_or_else(PoisonError::into_inner);
-
-        // Verify BEFORE writing anything: a rejection must leave the overlay
-        // intact and zero files touched, so the caller can retry or discard.
-        self.verify_baselines()?;
-        #[cfg(test)]
-        run_seam(&AFTER_VERIFY_SEAM)?;
-
-        flush::Flush::prepare(&self.root, &self.staged)?.apply()?;
-        self.staged.discard();
-
-        // A flush ends the cycle those baselines described, so drop all of
-        // them — the same thing `discard` does, for the same reason. The next
-        // touch of any path re-observes disk, which is what makes a session's
-        // own sequential writes unable to trip the check (no session id is
-        // consulted anywhere) *and* what keeps a store that outlives one
-        // flush honest. Re-seeding only the flushed subset would instead pin
-        // every previously written path to what this store last wrote: after
-        // another session edited such a path, every later write to it — read
-        // from disk, correctly derived, and retried exactly as the error
-        // message advises — would be refused forever, because a plain read
-        // never re-seeds an already-recorded baseline. That wedges any
-        // long-lived store — a host process holding one across many calls.
-        if let Ok(mut baselines) = self.baselines.lock() {
-            baselines.clear();
-        }
-        Ok(())
+        let lock = self.begin_flush()?;
+        self.flush_locked(&lock)
     }
 
     fn discard(&mut self) {
@@ -1227,6 +1294,36 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("doc.md")).unwrap(),
             "first"
+        );
+    }
+
+    #[test]
+    fn a_flush_that_cannot_get_the_lock_is_refused_and_writes_nothing() {
+        let (dir, _) = setup();
+        let state = TempDir::new().unwrap();
+        write_disk(&dir, "doc.md", "old");
+        let mut store = FsStore::new(dir.path()).with_lock_dir(state.path());
+        let other = FsStore::new(dir.path()).with_lock_dir(state.path());
+        let path = RelPath::new("doc.md").unwrap();
+        store.write(&path, "new".to_string()).unwrap();
+
+        let held = other.lock_tree().unwrap();
+        assert!(matches!(store.commit(), Err(Error::PlanRepoBusy { .. })));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("doc.md")).unwrap(),
+            "old"
+        );
+
+        // What was staged still is, and nothing staged needs no lock.
+        FsStore::new(dir.path())
+            .with_lock_dir(state.path())
+            .commit()
+            .unwrap();
+        drop(held);
+        store.commit().unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("doc.md")).unwrap(),
+            "new"
         );
     }
 

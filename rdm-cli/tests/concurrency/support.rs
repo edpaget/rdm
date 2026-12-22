@@ -313,6 +313,16 @@ impl Plan {
         Self::seeded(bin, "demo", &[])
     }
 
+    /// This plan repo's linked worktree, on a branch of its own: from here on
+    /// every command runs there, where `.git` is a file and not a directory.
+    pub fn in_linked_worktree(mut self) -> Self {
+        let linked = self.dir.path().join("linked");
+        let path = linked.to_str().expect("a UTF-8 temp dir");
+        self.git(&["worktree", "add", "--quiet", "-b", "linked", path]);
+        self.root = linked;
+        self
+    }
+
     /// A fresh path under the temp dir, unique within this plan.
     pub fn scratch(&self, name: &str) -> PathBuf {
         let n = self.seq.fetch_add(1, Ordering::SeqCst);

@@ -1160,6 +1160,9 @@ pub enum WireKernelError {
         path: String,
         reason: String,
     },
+    PlanRepoBusy {
+        waited_secs: u64,
+    },
 }
 
 impl From<&rdm_kernel::Error> for WireKernelError {
@@ -1216,6 +1219,9 @@ impl From<&rdm_kernel::Error> for WireKernelError {
                 path: path.clone(),
                 reason: reason.clone(),
             },
+            K::PlanRepoBusy { waited_secs } => WireKernelError::PlanRepoBusy {
+                waited_secs: *waited_secs,
+            },
         }
     }
 }
@@ -1260,6 +1266,7 @@ impl From<WireKernelError> for rdm_kernel::Error {
             WireKernelError::ViewRefused { message } => K::ViewRefused(ViewError::new(message)),
             WireKernelError::InvalidRevisionInput { value } => K::InvalidRevisionInput(value),
             WireKernelError::WriteRefused { path, reason } => K::WriteRefused { path, reason },
+            WireKernelError::PlanRepoBusy { waited_secs } => K::PlanRepoBusy { waited_secs },
         }
     }
 }

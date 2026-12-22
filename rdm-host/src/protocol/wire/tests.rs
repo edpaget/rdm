@@ -596,6 +596,7 @@ fn kernel_errors() -> Vec<rdm_kernel::Error> {
             path: path(),
             reason: "no".to_string(),
         },
+        K::PlanRepoBusy { waited_secs: 30 },
     ]
 }
 

@@ -9,7 +9,7 @@
 //! primitive that moves a document between layouts as one changeset
 //! ([`relocate`]), the storage traits
 //! and their in-memory backends, the per-session changeset journal and
-//! lease machinery, and the advisory file lock. It names no domain kind and
+//! lease machinery, and the file locks. It names no domain kind and
 //! depends on no other rdm crate; the kinds rdm ships, and every rule about
 //! them, live in `rdm-core`, which registers its kinds on this crate's
 //! registry.
@@ -37,8 +37,8 @@ pub mod kind;
 /// The `rdm:` link scheme: parsing document references over a kind
 /// registry and code references, and extracting them from markdown bodies.
 pub mod link;
-/// A best-effort, age-bounded advisory file lock, shared by the store's flush
-/// precondition and the scoped-commit path.
+/// The two file locks: one that excludes, which the store's flush, commit and
+/// discard hold, and a best-effort one, for the scoped commit.
 pub mod lock;
 /// Markdown frontmatter splitting and joining utilities.
 pub mod markdown;

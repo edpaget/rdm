@@ -331,6 +331,57 @@ pub struct DiscardDuringAppend {
     pub plan: Plan,
 }
 
+/// How long a process that must wait is watched before it is believed to.
+const STILL_WAITING: Duration = Duration::from_millis(500);
+
+/// `task update item <change>` in the shared changeset.
+fn update_item(plan: &Plan, change: &[&str]) -> Command {
+    let mut args = vec!["task", "update", "item", "--no-edit", "--project", "alpha"];
+    args.extend(change);
+    plan.cmd(Some(SHARED), &args)
+}
+
+/// A writer parked between its flush and its journal record, while `rivals`
+/// run beside it.
+struct Unjournaled {
+    /// The parked writer.
+    writer: Finished,
+    /// Each rival, and whether it finished while the writer was parked.
+    rivals: Vec<(Finished, bool)>,
+    /// A commit of the shared changeset once all have ended.
+    settled: Finished,
+}
+
+/// Parks an update of `item`, which is staged and not committed, once its
+/// flush is on disk and before that is journaled, starts `rivals`, and then
+/// lets it go on.
+fn flush_not_yet_journaled(plan: &Plan, rivals: Vec<(&str, Command)>) -> Unjournaled {
+    assert!(plan.output(create(plan, "item", "alpha")).success());
+    let update = update_item(plan, &["--status", "in-progress"]);
+    let writer = must(plan.park(APPEND_BARRIER, "writer", update));
+    let mut rivals: Vec<Proc> = rivals
+        .into_iter()
+        .map(|(label, cmd)| must(plan.spawn(label, cmd)))
+        .collect();
+    let until = std::time::Instant::now() + STILL_WAITING;
+    let mut early = vec![false; rivals.len()];
+    while std::time::Instant::now() < until {
+        for (rival, early) in rivals.iter_mut().zip(&mut early) {
+            *early |= must(rival.try_status()).is_some();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let writer = must(writer.release_and_finish());
+    let rivals = finish_all(rivals, EXIT_DEADLINE).into_iter().zip(early);
+    let rivals = rivals.collect();
+    let settled = plan.run(Some(SHARED), &["commit", "-m", "land what is left"]);
+    Unjournaled {
+        writer,
+        rivals,
+        settled,
+    }
+}
+
 /// Runs section 7's scenario against `bin`.
 pub fn discard_during_append(bin: &Path) -> DiscardDuringAppend {
     let plan = seed(bin);
@@ -542,4 +593,54 @@ fn discard_keeps_a_concurrent_append() {
             .tree("HEAD")
             .contains("projects/beta/tasks/b-item.md")
     );
+}
+
+/// A second writer of a document whose first write is on disk and not yet
+/// journaled, and a commit, both wait until it is: were the second write's
+/// record to come first, the journal's last word on the document would be
+/// the bytes the second write replaced, and no commit would ever be
+/// accepted again.
+#[test]
+fn a_writer_and_a_commit_wait_out_a_flush_not_yet_journaled() {
+    for plan in [
+        seed(&real_bin()),
+        // The lock must be in this worktree's own git directory, which
+        // `.git` only names.
+        seed(&real_bin()).in_linked_worktree(),
+    ] {
+        let second = update_item(&plan, &["--priority", "high"]);
+        let commit = plan.cmd(Some(SHARED), &["commit", "-m", "in the middle"]);
+        let seen = flush_not_yet_journaled(&plan, vec![("second", second), ("commit", commit)]);
+
+        assert!(seen.writer.success(), "{}", seen.writer.describe());
+        assert!(
+            seen.settled.success(),
+            "the changeset cannot be committed: {}",
+            seen.settled.describe()
+        );
+        for (rival, early) in &seen.rivals {
+            assert!(rival.success(), "{}", rival.describe());
+            assert!(!early, "it did not wait: {}", rival.describe());
+        }
+        assert_eq!(plan.porcelain(), "");
+        let landed = plan.show("HEAD", "projects/alpha/tasks/item.md").unwrap();
+        for value in ["status: in-progress", "priority: high"] {
+            assert!(landed.contains(value), "{value} is lost: {landed}");
+        }
+    }
+}
+
+/// A commit alone: between a flush and its record it would find the
+/// changeset's own write and take it for another session's.
+#[test]
+fn a_commit_is_not_refused_for_its_own_write_not_yet_journaled() {
+    let plan = seed(&real_bin());
+    let commit = plan.cmd(Some(SHARED), &["commit", "-m", "in the middle"]);
+    let seen = flush_not_yet_journaled(&plan, vec![("commit", commit)]);
+
+    let (commit, early) = &seen.rivals[0];
+    assert!(commit.success(), "{}", commit.describe());
+    assert!(!early, "it did not wait: {}", commit.describe());
+    assert!(seen.settled.success(), "{}", seen.settled.describe());
+    assert_eq!(plan.porcelain(), "");
 }
