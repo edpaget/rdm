@@ -46,6 +46,10 @@ name = "concurrent_writes"
 required-features = ["git"]
 
 [[test]]
+name = "edge_cache"
+required-features = ["git"]
+
+[[test]]
 name = "generic_ops"
 required-features = ["git"]
 

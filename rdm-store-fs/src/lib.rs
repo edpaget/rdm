@@ -56,7 +56,7 @@ use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::lock::FileLock;
 use rdm_kernel::session::journal::JournalKind;
 use rdm_kernel::store::{
-    Baseline, DirEntry, DirEntryKind, RelPath, Revision, StagedEntry, StagedOverlay, Store,
+    Baseline, DirEntry, DirEntryKind, RelPath, Revision, StagedEntry, StagedOverlay, Stamp, Store,
     VersionedStore, content_digest,
 };
 
@@ -667,6 +667,76 @@ impl Store for FsStore {
             Err(e) => Err(Error::Io(e)),
         }
     }
+
+    /// The file's metadata, when both its times are at least two seconds
+    /// old; otherwise, and on a platform without inodes and change times,
+    /// its content.
+    ///
+    /// Any later change gives such a file a later change time, which no
+    /// program can set back, short of setting the system clock: one written
+    /// over in place, one renamed over, one whose modification time is
+    /// restored. A younger file could be changed again within the same tick
+    /// of its filesystem's clock, which on every filesystem rdm supports is
+    /// at most two seconds, so it is told by its content. What remains is a
+    /// network filesystem whose server's clock is more than two seconds
+    /// behind this machine's.
+    fn stamp(&self, path: &RelPath) -> Result<Option<Stamp>> {
+        match self.staged.get(path.as_str()) {
+            Some(StagedEntry::Write(text)) => return Ok(Some(Stamp::of(text))),
+            Some(StagedEntry::Delete) => return Ok(None),
+            None => {}
+        }
+        #[cfg(unix)]
+        {
+            let now = std::time::SystemTime::now();
+            let found = {
+                let _reading = self.reading();
+                fs::metadata(self.resolve(path))
+            };
+            match found {
+                Ok(metadata) => {
+                    if let Some(stamp) = settled(&metadata, now) {
+                        return Ok(Some(stamp));
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(Error::Io(e)),
+            }
+        }
+        match self.read(path) {
+            Ok(text) => Ok(Some(Stamp::of(&text))),
+            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// How long ago a file must last have changed for its metadata to tell any
+/// later change.
+#[cfg(unix)]
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The metadata of a file as a stamp, when at `now` it had not changed for
+/// [`SETTLED`].
+#[cfg(unix)]
+fn settled(metadata: &fs::Metadata, now: std::time::SystemTime) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let latest = now
+        .checked_sub(SETTLED)?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    let latest = (
+        i64::try_from(latest.as_secs()).ok()?,
+        i64::from(latest.subsec_nanos()),
+    );
+    let modified = (metadata.mtime(), metadata.mtime_nsec());
+    let changed = (metadata.ctime(), metadata.ctime_nsec());
+    (modified <= latest && changed <= latest).then_some(Stamp::Metadata {
+        len: metadata.len(),
+        modified,
+        changed,
+        inode: metadata.ino(),
+    })
 }
 
 /// `FsStore` has no notion of committed history, so every method reports
@@ -722,6 +792,66 @@ impl FsStore {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// The stamp of `path` once its file is old enough to be told by its
+    /// metadata.
+    #[cfg(unix)]
+    fn old_stamp(store: &FsStore, path: &RelPath) -> Stamp {
+        let started = std::time::Instant::now();
+        loop {
+            match store.stamp(path).unwrap().unwrap() {
+                stamp @ Stamp::Metadata { .. } => return stamp,
+                Stamp::Content(_) => {
+                    assert!(started.elapsed() < Duration::from_secs(20), "never old");
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_young_file_is_stamped_by_its_content_and_an_old_one_by_its_metadata() {
+        let dir = TempDir::new().unwrap();
+        let store = FsStore::new(dir.path());
+        let path = RelPath::new("a.md").unwrap();
+        assert_eq!(store.stamp(&path).unwrap(), None);
+        let file = dir.path().join("a.md");
+        fs::write(&file, "one").unwrap();
+        assert_eq!(store.stamp(&path).unwrap(), Some(Stamp::of("one")));
+        let old = old_stamp(&store, &path);
+        assert_eq!(store.stamp(&path).unwrap(), Some(old.clone()));
+
+        // The same length and the same modification time.
+        let modified = fs::metadata(&file).unwrap().modified().unwrap();
+        fs::write(&file, "two").unwrap();
+        let open = fs::File::options().append(true).open(&file).unwrap();
+        open.set_modified(modified).unwrap();
+        drop(open);
+        assert_eq!(store.stamp(&path).unwrap(), Some(Stamp::of("two")));
+        assert_ne!(old_stamp(&store, &path), old);
+
+        // One dated in the future is never old.
+        let open = fs::File::options().append(true).open(&file).unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(3600);
+        open.set_modified(later).unwrap();
+        drop(open);
+        assert_eq!(store.stamp(&path).unwrap(), Some(Stamp::of("two")));
+    }
+
+    #[test]
+    fn a_stamp_is_of_what_is_staged() {
+        let dir = TempDir::new().unwrap();
+        let mut store = FsStore::new(dir.path());
+        let path = RelPath::new("a.md").unwrap();
+        store.write(&path, "one".to_string()).unwrap();
+        assert_eq!(store.stamp(&path).unwrap(), Some(Stamp::of("one")));
+        store.commit().unwrap();
+        store.write(&path, "two".to_string()).unwrap();
+        assert_eq!(store.stamp(&path).unwrap(), Some(Stamp::of("two")));
+        store.delete(&path).unwrap();
+        assert_eq!(store.stamp(&path).unwrap(), None);
+    }
 
     /// Core's base registry, with `task`, `roadmap` and `phase` kinds on the
     /// file-format layouts and no view check: what these tests label a

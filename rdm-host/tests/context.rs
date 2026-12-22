@@ -57,6 +57,7 @@ fn context_entry_is_visible_to_every_operation_and_subscriber() {
             store: &mut store,
             workspace: Default::default(),
             context: support::context(),
+            edge_cache: None,
         },
         "alpha.outer",
         json!({}),

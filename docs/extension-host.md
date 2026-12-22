@@ -358,7 +358,9 @@ An extension's `call(op, input, host)` reaches everything through
   is located across its kind's layouts in declaration order, so an archived
   one is found where it is.
 - **Edges.** `edges(project, &EdgeQuery)`: the kernel's `EdgeFilter`, plus
-  optionally only those from or to one document.
+  optionally only those from or to one document. The table is built for the
+  call, or kept between calls when the adapter says so
+  ([below](#edges-kept-between-calls)).
 - **Tags.** `tag_counts(project, kinds)`.
 - **Workspace ports.** The repositories the caller attached, by role — see
   [Workspace ports](#workspace-ports): `repo_rev_parse`, `repo_read`,
@@ -409,6 +411,40 @@ rdm-server maps the class to an HTTP status in one place
 (`ProblemDetail`'s `From<&ExtensionError>`): `invalid-input` 400,
 `not-found` 404, `conflict` and `refused` 409, `internal` 500 with no
 detail. The gates extension's refusals are its first user.
+
+### Edges kept between calls
+
+Reading a project's edges reads and parses every document in it. An adapter
+that serves many calls over one plan repo keeps an `EdgeCache` and hands it to
+each with `Ports::with_edge_cache(&cache)`. `rdm serve` does, one per server
+(`AppState::edge_cache`), so `edge.list`, `link.backlinks`, `link.annotations`
+and every page that lists what refers to it use it; an extension cannot tell.
+The CLI hands over none and builds the table each time.
+
+- **Checked on every read.** A read lists the project's documents and asks the
+  store for each one's stamp (`Store::stamp`). A document whose stamp is the
+  one its edges were read under is left alone. Any other is read, and parsed
+  only when its text differs. So a write of another request or process, an
+  editor's, a `git checkout` and a deletion all show in the next read, and no
+  write has to say what it changed.
+- **What a stamp is.** `FsStore` and `GitStore` give a file's length,
+  modification time, change time and inode when both times are at least two
+  seconds old, and the digest of its content when they are not. A later change
+  always gives an old file a new change time, which no program can set back.
+  The case that is left is a network filesystem whose clock runs more than two
+  seconds behind the machine's: a change there can go unseen until the next
+  one. Every other store gives the digest of the content.
+- **Committed state only.** From its first write on, a call reads its edges
+  past the cache: it sees what it staged, no other call does, and the cache
+  never holds it.
+- **Bounded.** At most 250,000 documents and edges are kept over all projects;
+  the projects read longest ago go first. A project's table is replaced when a
+  call has other kinds than it was read over.
+- **Not a snapshot, as before.** A table read while documents change can hold
+  one's edges from before the change and another's from after; the next read
+  has both. A document whose edges were read is not one the call has read:
+  only the documents a call reads or writes itself are checked for having
+  changed when it writes them.
 
 ## Workspace ports
 

@@ -14,6 +14,7 @@ fn ports(store: &mut MemoryStore) -> Ports<'_, MemoryStore> {
         store,
         workspace: Default::default(),
         context: support::context(),
+        edge_cache: None,
     }
 }
 

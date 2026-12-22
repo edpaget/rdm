@@ -161,6 +161,55 @@ pub struct KindSpec {
     pub parts: Option<Parts>,
 }
 
+/// Whether two optional function pointers are the same function, or both
+/// absent. The compiler may give one function two addresses, so `false` is
+/// no proof.
+macro_rules! same_fn {
+    ($a:expr, $b:expr) => {
+        match ($a, $b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => std::ptr::fn_addr_eq(a, b),
+            _ => false,
+        }
+    };
+}
+
+impl KindSpec {
+    /// Whether `other` declares the same kind.
+    fn same_declaration(&self, other: &KindSpec) -> bool {
+        // Every field is named, so a new one has to be compared too.
+        let KindSpec {
+            name,
+            id,
+            layouts,
+            aliases,
+            roles,
+            references,
+            view_check,
+            hooks:
+                KindHooks {
+                    missing,
+                    commit_refs,
+                    describe,
+                    declared_keys,
+                },
+            parts,
+        } = *self;
+        name == other.name
+            && id == other.id
+            && layouts == other.layouts
+            && aliases == other.aliases
+            && roles == other.roles
+            && references == other.references
+            && parts == other.parts
+            && same_fn!(view_check, other.view_check)
+            && same_fn!(missing, other.hooks.missing)
+            && same_fn!(commit_refs, other.hooks.commit_refs)
+            && same_fn!(describe, other.hooks.describe)
+            && same_fn!(declared_keys, other.hooks.declared_keys)
+    }
+}
+
 /// A top-level list field whose items are numbered sub-documents, each item
 /// a mapping whose `number` key holds a `u32` and whose `body` key holds
 /// markdown.
@@ -1453,6 +1502,46 @@ impl KindRegistry {
         }
         self.reserved.push((name, note));
         Ok(())
+    }
+
+    /// Whether `other` has the same kinds, registered in the same order from
+    /// the same declarations, and the same reserved names: whether what was
+    /// read over one registry can stand for a read over the other.
+    ///
+    /// Declarations are compared by value, and the functions they carry by
+    /// address, so two registries built by the same code are the same. It
+    /// can be `false` for two that behave alike, never `true` for two that
+    /// do not.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+    ///
+    /// let registry = |name| {
+    ///     let mut kinds = KindRegistry::new();
+    ///     kinds.register(KindSpec {
+    ///         name,
+    ///         id: "{item}",
+    ///         layouts: &[Layout { name: "active", template: "projects/{project}/items/{item}.md" }],
+    ///         aliases: &[],
+    ///         roles: Roles::default(),
+    ///         references: &[],
+    ///         view_check: None,
+    ///         hooks: KindHooks::NONE,
+    ///         parts: None,
+    ///     }).unwrap();
+    ///     kinds
+    /// };
+    /// assert!(registry("widget").same_declarations(&registry("widget")));
+    /// assert!(!registry("widget").same_declarations(&registry("gadget")));
+    /// ```
+    #[must_use]
+    pub fn same_declarations(&self, other: &KindRegistry) -> bool {
+        self.reserved == other.reserved
+            && self.kinds.len() == other.kinds.len()
+            && (self.kinds.iter().zip(&other.kinds))
+                .all(|(a, b)| a.spec().same_declaration(b.spec()))
     }
 
     /// The note `name` was [`reserve`](Self::reserve)d with, or `None` when

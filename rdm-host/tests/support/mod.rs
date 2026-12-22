@@ -6,6 +6,7 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use rdm_host::{
@@ -13,7 +14,7 @@ use rdm_host::{
     Manifest, OperationSpec, RenderFormat, RenderRequest, Subscription, Verdict,
 };
 use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
-use rdm_kernel::store::{DirEntry, RelPath, Revision};
+use rdm_kernel::store::{DirEntry, RelPath, Revision, Stamp};
 use rdm_kernel::{Doc, Store, VersionedStore};
 use semver::{Version, VersionReq};
 use serde_json::{Value, json};
@@ -230,9 +231,11 @@ impl Extension for ScriptedExtension {
     }
 }
 
-/// A store that counts its commits and records the paths each one flushed.
+/// A store that counts its commits and records the paths each one flushed,
+/// and counts the documents read. A stamp is not a read of the caller's.
 pub struct CountingStore<S> {
     pub inner: S,
+    reads: AtomicUsize,
     pub commits: usize,
     pub flushes: Vec<Vec<String>>,
     pub discards: usize,
@@ -243,17 +246,28 @@ impl<S> CountingStore<S> {
     pub fn new(inner: S) -> Self {
         CountingStore {
             inner,
+            reads: AtomicUsize::new(0),
             commits: 0,
             flushes: Vec::new(),
             discards: 0,
             pending: Vec::new(),
         }
     }
+
+    /// How many times a document was read.
+    pub fn reads(&self) -> usize {
+        self.reads.load(Ordering::Relaxed)
+    }
 }
 
 impl<S: Store> Store for CountingStore<S> {
     fn read(&self, path: &RelPath) -> rdm_kernel::Result<String> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
         self.inner.read(path)
+    }
+
+    fn stamp(&self, path: &RelPath) -> rdm_kernel::Result<Option<Stamp>> {
+        self.inner.stamp(path)
     }
 
     fn exists(&self, path: &RelPath) -> bool {

@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use rdm_core::vocabulary::base_registry;
 use rdm_host::{
-    CallContext, CallOutcome, ErrorClass, ExtensionError, ExtensionHost, ExtensionHostBuilder,
-    HttpMounts, Ports, Resolved, RouteOutcome, RouteRequest, RouteSpec,
+    CallContext, CallOutcome, EdgeCache, ErrorClass, ExtensionError, ExtensionHost,
+    ExtensionHostBuilder, HttpMounts, Ports, Resolved, RouteOutcome, RouteRequest, RouteSpec,
 };
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::store::VersionedStore;
@@ -243,6 +243,7 @@ pub struct Session {
     store: Box<dyn VersionedStore + Send + Sync>,
     context: CallContext,
     workspace: WorkspaceOwner,
+    edge_cache: Arc<EdgeCache>,
     mutated: bool,
 }
 
@@ -275,6 +276,7 @@ impl Session {
             store,
             context,
             workspace,
+            edge_cache: state.edge_cache.clone(),
             mutated: false,
         }
     }
@@ -299,8 +301,9 @@ impl Session {
             ));
         };
         let mutates = spec.mutates;
-        let ports =
-            Ports::new(&mut self.store, &self.context).with_workspace(self.workspace.ports());
+        let ports = Ports::new(&mut self.store, &self.context)
+            .with_workspace(self.workspace.ports())
+            .with_edge_cache(&self.edge_cache);
         let outcome = self
             .host
             .call(ports, op, input)
@@ -325,8 +328,9 @@ impl Session {
         route: &RouteSpec,
         request: &RouteRequest,
     ) -> Result<RouteOutcome, ExtensionError> {
-        let ports =
-            Ports::new(&mut self.store, &self.context).with_workspace(self.workspace.ports());
+        let ports = Ports::new(&mut self.store, &self.context)
+            .with_workspace(self.workspace.ports())
+            .with_edge_cache(&self.edge_cache);
         let outcome = self
             .host
             .serve_route(ports, route, request)

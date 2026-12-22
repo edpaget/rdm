@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rdm_host::ExtensionHost;
+use rdm_host::{EdgeCache, ExtensionHost};
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::session::SessionId;
 use rdm_kernel::store::VersionedStore;
@@ -86,6 +86,11 @@ pub struct AppState {
     /// compiled built-in then the trusted executables. Defaults to
     /// [`ServerHost::kernel_only`].
     pub host: ServerHost,
+    /// The edge tables of the plan repo's projects, kept between requests.
+    ///
+    /// Every clone of the state shares it, so every request of a server
+    /// does. Defaults to an empty one.
+    pub edge_cache: Arc<EdgeCache>,
 }
 
 /// What the server does with a mutation's writes once they are on disk.
@@ -230,6 +235,7 @@ impl Default for AppState {
             changeset: None,
             loopback_only: true,
             host: ServerHost::kernel_only(),
+            edge_cache: Arc::default(),
         }
     }
 }
@@ -259,10 +265,12 @@ impl AppState {
         self.host.kinds()
     }
 
-    /// Serves every request with `host`.
+    /// Serves every request with `host`, and an [`edge_cache`](Self::edge_cache)
+    /// of its own.
     #[must_use]
     pub fn with_host(mut self, host: ServerHost) -> Self {
         self.host = host;
+        self.edge_cache = Arc::default();
         self
     }
 

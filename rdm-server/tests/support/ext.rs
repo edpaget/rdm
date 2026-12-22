@@ -688,17 +688,22 @@ impl Latch {
 ///
 /// - `gate.put-then-fail` stages a note, stops, and then fails.
 /// - `gate.update` reads a note, stops, and then adds a line to its body.
+/// - `gate.put-then-edges` stages a note that follows another, reads the
+///   project's edges, stops, and then returns the edges it read.
 pub struct Gate(pub Arc<Latch>);
 
 impl Extension for Gate {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         let string = || json!({ "type": "string" });
-        let note = json!({ "project": string(), "slug": string(), "line": string() });
+        let note = json!({
+            "project": string(), "slug": string(), "line": string(), "follows": string(),
+        });
         let required = &["project", "slug"];
         Ok(Manifest {
             operations: vec![
                 operation("gate.put-then-fail", true, note.clone(), required),
-                operation("gate.update", true, note, required),
+                operation("gate.update", true, note.clone(), required),
+                operation("gate.put-then-edges", true, note, required),
             ],
             ..manifest("gate")
         })
@@ -716,6 +721,18 @@ impl Extension for Gate {
             host.put(project, &DocRef::new("note", slug), &doc)?;
             self.0.park();
             return Err(invalid("it fails after it wrote"));
+        }
+        if op == "gate.put-then-edges" {
+            let fields = [
+                ("title", slug),
+                ("status", "open"),
+                ("follows", text(&input, "follows")),
+            ];
+            let doc = document(&fields, "")?;
+            host.put(project, &DocRef::new("note", slug), &doc)?;
+            let edges = host.call("edge.list", json!({ "project": project }))?;
+            self.0.park();
+            return Ok(edges);
         }
         let before = show(project, slug, host)?;
         self.0.park();

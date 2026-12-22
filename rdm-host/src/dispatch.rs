@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rdm_kernel::edge::{Edge, EdgeTable};
@@ -19,6 +20,7 @@ use rdm_kernel::{Doc, VersionedStore};
 use serde_json::Value;
 
 use crate::context::CallContext;
+use crate::edge_cache::EdgeCache;
 use crate::error::{Error, Result};
 use crate::event::{
     Change, CommitInfo, Delta, Event, EventDetail, EventFailure, EventName, SubscriberFailure,
@@ -44,6 +46,9 @@ pub struct Ports<'a, S> {
     /// The call's context, which every operation and subscriber of the
     /// call reads.
     pub context: &'a CallContext,
+    /// Where the edge tables of the store's projects are kept between
+    /// calls; `None`, the default, when none are.
+    pub edge_cache: Option<&'a EdgeCache>,
 }
 
 impl<'a, S> Ports<'a, S> {
@@ -53,6 +58,7 @@ impl<'a, S> Ports<'a, S> {
             store,
             workspace: Workspace::default(),
             context,
+            edge_cache: None,
         }
     }
 
@@ -60,6 +66,14 @@ impl<'a, S> Ports<'a, S> {
     #[must_use]
     pub fn with_workspace(mut self, workspace: Workspace<'a>) -> Ports<'a, S> {
         self.workspace = workspace;
+        self
+    }
+
+    /// These ports with `cache`, which must be kept for `store`'s plan repo
+    /// alone: edges are then read through it until the call stages a write.
+    #[must_use]
+    pub fn with_edge_cache(mut self, cache: &'a EdgeCache) -> Ports<'a, S> {
+        self.edge_cache = Some(cache);
         self
     }
 }
@@ -271,6 +285,7 @@ impl ExtensionHost<'_> {
             store,
             workspace,
             context,
+            edge_cache,
         } = ports;
         let mut state = CallState::new(Some(op));
         let ExtensionHost {
@@ -292,6 +307,7 @@ impl ExtensionHost<'_> {
             store: &mut *store,
             workspace: &workspace,
             context,
+            edge_cache,
             event_deadline: *event_deadline,
             call_deadline: *call_deadline,
             call_guard: call_guard.as_ref(),
@@ -383,6 +399,7 @@ impl ExtensionHost<'_> {
             store,
             workspace,
             context,
+            edge_cache,
         } = ports;
         let Some(entry) = self.ops.get(op) else {
             return Err(Error::UnknownOperation { op: op.to_string() });
@@ -419,6 +436,7 @@ impl ExtensionHost<'_> {
                     store,
                     workspace,
                     context,
+                    edge_cache,
                 },
                 commit,
             ),
@@ -599,6 +617,7 @@ impl ExtensionHost<'_> {
             store,
             workspace,
             context,
+            edge_cache,
         } = ports;
         let mut changes: Vec<Change> = commit
             .paths
@@ -634,6 +653,7 @@ impl ExtensionHost<'_> {
             store,
             workspace: &workspace,
             context,
+            edge_cache,
             event_deadline: *event_deadline,
             call_deadline: *call_deadline,
             call_guard: call_guard.as_ref(),
@@ -732,6 +752,8 @@ struct CallScope<'a, S> {
     store: &'a mut S,
     workspace: &'a Workspace<'a>,
     context: &'a CallContext,
+    /// Read through while nothing is staged.
+    edge_cache: Option<&'a EdgeCache>,
     /// How long a subscriber may take to answer one event.
     event_deadline: Duration,
     /// How long an operation call may take.
@@ -760,6 +782,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             store: &mut *self.store,
             workspace: self.workspace,
             context: self.context,
+            edge_cache: self.edge_cache,
             event_deadline: self.event_deadline,
             call_deadline: self.call_deadline,
             call_guard: self.call_guard,
@@ -1288,7 +1311,15 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
     }
 
     fn edges(&self, project: &str, query: &EdgeQuery) -> Result<Vec<Edge>> {
-        let table = EdgeTable::build(self.kinds, &*self.store, project)?;
+        let table = match self.edge_cache {
+            // Every write and delete the call staged is in the list, whoever
+            // staged it, so what the cache is read and kept from is only
+            // what is committed.
+            Some(cache) if self.state.writes.is_empty() => {
+                cache.read(self.kinds, &*self.store, project)?
+            }
+            _ => Arc::new(EdgeTable::build(self.kinds, &*self.store, project)?),
+        };
         Ok(table
             .edges()
             .iter()

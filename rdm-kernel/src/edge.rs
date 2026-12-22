@@ -32,7 +32,7 @@ use crate::frontmatter;
 use crate::kind::{DocRef, Kind, KindRegistry, Parts, ReferenceField, SRC};
 use crate::link::{self, Link};
 use crate::markdown::{self, lines_before};
-use crate::store::{Store, read_listed};
+use crate::store::{RelPath, Store, read_listed};
 
 /// The relation of a link written in a markdown body, a document's or a
 /// part's.
@@ -456,18 +456,14 @@ impl EdgeTable {
     /// project `project` of `store`. A name no kind is registered under
     /// reads nothing.
     ///
-    /// A kind's documents are those [`KindRegistry::enumerate`] finds in its
-    /// first-declared layout — its primary one — with `{project}` bound to
-    /// `project`, read in ID order. Each document's text is checked with
-    /// its kind's [`view_check`](crate::kind::KindSpec::view_check), when it
-    /// declares one, before its edges are read. A document deleted while the
-    /// table is read has no edges.
+    /// It reads the documents [`DocumentEdges::list`] lists, each as
+    /// [`DocumentEdges::read`] does. A document deleted while the table is
+    /// read has no edges.
     ///
     /// # Errors
     ///
-    /// Returns what [`KindRegistry::enumerate`] or [`Store::read`] returns,
-    /// the first error a view check returns, or what [`document_edges`]
-    /// returns, a [`Error::FrontmatterParse`] naming the document's path.
+    /// Returns what [`DocumentEdges::list`] or [`Store::read`] returns, or
+    /// the first error [`DocumentEdges::read`] returns.
     pub fn build_for(
         registry: &KindRegistry,
         store: &impl Store,
@@ -475,33 +471,9 @@ impl EdgeTable {
         kinds: &[&str],
     ) -> Result<EdgeTable> {
         let mut edges = Vec::new();
-        for name in kinds {
-            let Some(kind) = registry.kind(name) else {
-                continue;
-            };
-            let Some(layout) = kind.layouts().first() else {
-                continue;
-            };
-            let mut found =
-                registry.enumerate(store, name, Some(layout.name), &[("project", project)])?;
-            found.sort_by(|a, b| a.at.id().cmp(b.at.id()));
-            for doc in found {
-                let Some(text) = read_listed(store, &doc.path)? else {
-                    continue;
-                };
-                if let Some(check) = kind.view_check() {
-                    check(&doc.path, &text)?;
-                }
-                let read =
-                    document_edges(registry, &doc.at.doc_ref(), &text).map_err(
-                        |err| match err {
-                            Error::FrontmatterParse(problem) => {
-                                Error::FrontmatterParse(problem.in_document(doc.path.as_str()))
-                            }
-                            other => other,
-                        },
-                    )?;
-                edges.extend(read);
+        for document in DocumentEdges::list(registry, store, project, kinds)? {
+            if let Some(text) = document.text(store)? {
+                edges.extend(document.read(registry, &text)?);
             }
         }
         Ok(EdgeTable { edges })
@@ -520,6 +492,86 @@ impl EdgeTable {
     #[must_use]
     pub fn edges(&self) -> &[Edge] {
         &self.edges
+    }
+}
+
+/// One document an [`EdgeTable`] is read from: the unit a table is put
+/// together from, and a caller that keeps one reads again when the document
+/// changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentEdges {
+    path: RelPath,
+    source: DocRef,
+}
+
+impl DocumentEdges {
+    /// The documents of `kinds`, in the order given, in project `project` of
+    /// `store`: those [`KindRegistry::enumerate`] finds in each kind's
+    /// first-declared layout — its primary one — with `{project}` bound to
+    /// `project`, in ID order. A name no kind is registered under lists
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`KindRegistry::enumerate`] returns.
+    pub fn list(
+        registry: &KindRegistry,
+        store: &impl Store,
+        project: &str,
+        kinds: &[&str],
+    ) -> Result<Vec<DocumentEdges>> {
+        let mut documents = Vec::new();
+        for name in kinds {
+            let Some(layout) = registry.kind(name).and_then(|kind| kind.layouts().first()) else {
+                continue;
+            };
+            let mut found =
+                registry.enumerate(store, name, Some(layout.name), &[("project", project)])?;
+            found.sort_by(|a, b| a.at.id().cmp(b.at.id()));
+            documents.extend(found.into_iter().map(|doc| DocumentEdges {
+                source: doc.at.doc_ref(),
+                path: doc.path,
+            }));
+        }
+        Ok(documents)
+    }
+
+    /// Where the document is.
+    #[must_use]
+    pub fn path(&self) -> &RelPath {
+        &self.path
+    }
+
+    /// The document's text in `store`, or `None` when it has been deleted
+    /// since it was listed.
+    ///
+    /// # Errors
+    ///
+    /// What [`Store::read`] returns for any other reason.
+    pub fn text(&self, store: &impl Store) -> Result<Option<String>> {
+        read_listed(store, &self.path)
+    }
+
+    /// The edges of the document, whose text is `text`, as
+    /// [`document_edges`] reads them, once its kind's
+    /// [`view_check`](crate::kind::KindSpec::view_check), when it declares
+    /// one, accepts the text.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error the view check returns, or what [`document_edges`]
+    /// returns, a [`Error::FrontmatterParse`] naming the document's path.
+    pub fn read(&self, registry: &KindRegistry, text: &str) -> Result<Vec<Edge>> {
+        let kind = registry.kind(self.source.kind());
+        if let Some(check) = kind.and_then(Kind::view_check) {
+            check(&self.path, text)?;
+        }
+        document_edges(registry, &self.source, text).map_err(|err| match err {
+            Error::FrontmatterParse(problem) => {
+                Error::FrontmatterParse(problem.in_document(self.path.as_str()))
+            }
+            other => other,
+        })
     }
 }
 

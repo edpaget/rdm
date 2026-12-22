@@ -49,6 +49,8 @@ pub mod adapter;
 pub mod context;
 /// The dispatcher: one top-level call, one changeset.
 pub mod dispatch;
+/// Each project's edge table, kept between calls.
+pub mod edge_cache;
 /// The host's error type.
 pub mod error;
 /// Write-path events, subscriptions and verdicts.
@@ -94,6 +96,7 @@ pub use adapter::{
 };
 pub use context::{CallContext, ContextError};
 pub use dispatch::{CallOutcome, Ports, RouteOutcome};
+pub use edge_cache::EdgeCache;
 pub use error::{Error, Result};
 pub use event::{
     Change, ChangeAction, CommitInfo, DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, Delta, Event,

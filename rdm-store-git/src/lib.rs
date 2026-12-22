@@ -43,7 +43,7 @@ use rdm_kernel::KindRegistry;
 use rdm_kernel::error::{Error, Result};
 use rdm_kernel::session::journal::{JournalEntry, JournalKind};
 use rdm_kernel::session::{self, ResolvedSession, SessionPaths};
-use rdm_kernel::store::{DirEntry, RelPath, Store, VersionedStore};
+use rdm_kernel::store::{DirEntry, RelPath, Stamp, Store, VersionedStore};
 use rdm_store_fs::{FsStore, TreeLock};
 
 pub mod error;
@@ -872,6 +872,10 @@ impl Store for GitStore {
 
     fn delete(&mut self, path: &RelPath) -> Result<()> {
         self.inner.delete(path)
+    }
+
+    fn stamp(&self, path: &RelPath) -> Result<Option<Stamp>> {
+        self.inner.stamp(path)
     }
 
     fn commit(&mut self) -> Result<()> {

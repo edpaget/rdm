@@ -284,6 +284,69 @@ pub trait Store {
     fn modified(&self, _path: &RelPath) -> Result<Option<std::time::SystemTime>> {
         Ok(None)
     }
+
+    /// What tells the file at `path`, staged or committed, from the same
+    /// path with other content: while two calls return equal stamps, the
+    /// content did not change between them. `None` when there is no file.
+    ///
+    /// The converse does not hold: a stamp may differ over the same content.
+    ///
+    /// The default reads the file and returns its [`Stamp::Content`].
+    /// Filesystem-backed stores override it where the file's metadata can
+    /// be trusted to tell, which is cheaper.
+    ///
+    /// # Errors
+    ///
+    /// What [`read`](Self::read) returns for any reason but the file's
+    /// absence.
+    fn stamp(&self, path: &RelPath) -> Result<Option<Stamp>> {
+        Ok(present(self.read(path))?.map(|text| Stamp::of(&text)))
+    }
+}
+
+/// What [`Store::stamp`] tells one state of a file from another by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stamp {
+    /// The [`content_digest`] of its text.
+    Content(String),
+    /// Its metadata, where a change of the file cannot leave all of it as it
+    /// was. The times are seconds and nanoseconds since the Unix epoch.
+    Metadata {
+        /// Its length in bytes.
+        len: u64,
+        /// When its content was last modified, as the file says; a program
+        /// can set it.
+        modified: (i64, i64),
+        /// When the file or its metadata last changed, as the filesystem
+        /// says; no program can set it.
+        changed: (i64, i64),
+        /// The file's inode.
+        inode: u64,
+    },
+}
+
+impl Stamp {
+    /// The stamp of a file whose text is `text`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::store::{Stamp, content_digest};
+    ///
+    /// assert!(Stamp::of("a").is_content(&content_digest("a")));
+    /// assert_ne!(Stamp::of("a"), Stamp::of("b"));
+    /// ```
+    #[must_use]
+    pub fn of(text: &str) -> Stamp {
+        Stamp::Content(content_digest(text))
+    }
+
+    /// Whether it says that the content has [`content_digest`] `digest`.
+    /// Metadata does not say what the content is.
+    #[must_use]
+    pub fn is_content(&self, digest: &str) -> bool {
+        matches!(self, Stamp::Content(own) if own == digest)
+    }
 }
 
 /// Reads the document a listing of `store` found at `path`, or `None` when
@@ -295,7 +358,12 @@ pub trait Store {
 ///
 /// What [`Store::read`] returns for any other reason.
 pub(crate) fn read_listed(store: &impl Store, path: &RelPath) -> Result<Option<String>> {
-    match store.read(path) {
+    present(store.read(path))
+}
+
+/// The text `read` returned, or `None` when there is no file to read.
+fn present(read: Result<String>) -> Result<Option<String>> {
+    match read {
         Ok(text) => Ok(Some(text)),
         Err(Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err),
@@ -424,6 +492,10 @@ impl Store for Box<dyn VersionedStore + Send + Sync> {
 
     fn modified(&self, path: &RelPath) -> Result<Option<std::time::SystemTime>> {
         (**self).modified(path)
+    }
+
+    fn stamp(&self, path: &RelPath) -> Result<Option<Stamp>> {
+        (**self).stamp(path)
     }
 }
 

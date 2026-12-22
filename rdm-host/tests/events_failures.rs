@@ -23,6 +23,7 @@ fn ports(store: &mut CountingStore<MemoryStore>) -> Ports<'_, CountingStore<Memo
         store,
         workspace: Default::default(),
         context: support::context(),
+        edge_cache: None,
     }
 }
 

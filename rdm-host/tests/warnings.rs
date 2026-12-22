@@ -18,6 +18,7 @@ fn call(host: &mut ExtensionHost<'_>, op: &str) -> Result<CallOutcome, Error> {
             store: &mut store,
             workspace: Default::default(),
             context: support::context(),
+            edge_cache: None,
         },
         op,
         json!({}),
