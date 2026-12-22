@@ -350,7 +350,8 @@ A review that recorded the project [guidance](guidance.md) it was judged by
 reports it on every review response as
 `guidance: { "revision": "<sha>", "documents": ["<path>", …] }`; the key is
 absent when none was recorded. It is recorded with
-`rdm review start --guidance`, not over the REST API.
+`rdm review start --guidance` or the `guidance` input of `POST /ops/review.start`;
+`POST /projects/:project/reviews` does not take it.
 
 ## Follow-up reviews
 

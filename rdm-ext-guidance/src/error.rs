@@ -37,6 +37,9 @@ pub enum Error {
         /// Why there is none.
         reason: String,
     },
+    /// A range asked of a host that attaches no way to compare two revisions
+    /// of the source repository, as `rdm serve`'s does not.
+    RangeUnavailable,
     /// A revision the source repository does not hold.
     RevisionMissing {
         /// The revision as given.
@@ -88,22 +91,26 @@ impl fmt::Display for Error {
                 "guidance is read from the project's source repository, and there is none to \
                  read: {reason}"
             ),
+            Error::RangeUnavailable => f.write_str(
+                "the files changed between `base` and `head` cannot be listed here — name them \
+                 with `paths`, and the revision to read the documents at with `at`",
+            ),
             Error::RevisionMissing {
                 rev,
                 role,
                 location,
             } => {
                 let (what, next) = match role {
-                    RevisionRole::At => ("the `--at` revision", "fetch it, or name another"),
+                    RevisionRole::At => ("the `at` revision", "fetch it, or name another"),
                     RevisionRole::AtReview => (
-                        "the revision the `--at-review` review was judged by",
-                        "fetch it, or name another with `--at`",
+                        "the revision the `at_review` review was judged by",
+                        "fetch it, or name another with `at`",
                     ),
-                    RevisionRole::Base => ("the `--base` revision", "fetch it, or name another"),
-                    RevisionRole::Head => ("the `--head` revision", "fetch it, or name another"),
+                    RevisionRole::Base => ("the `base` revision", "fetch it, or name another"),
+                    RevisionRole::Head => ("the `head` revision", "fetch it, or name another"),
                     RevisionRole::DefaultBranch => (
                         "the project's default branch",
-                        "pass `--at <rev>`, or set the project's source branch with `rdm project \
+                        "name one with `at`, or set the project's source branch with `rdm project \
                          update <project> --source-branch <branch>`",
                     ),
                 };
@@ -125,8 +132,8 @@ impl fmt::Display for Error {
             ),
             Error::InvalidItem { reference } => write!(
                 f,
-                "`{reference}` is a change, which cites no source paths — pass its range as \
-                 `--base <rev> --head <rev>`"
+                "`{reference}` is a change, which cites no source paths — name its \
+                 range with `base` and `head`"
             ),
             Error::ReviewNotFound { id } => write!(
                 f,
@@ -165,6 +172,7 @@ impl From<Error> for ExtensionError {
         let (code, class) = match err {
             Error::Core(err) => return KIT.core(err),
             Error::NoSourceRepo { .. } => ("no-source-repo", ErrorClass::Refused),
+            Error::RangeUnavailable => ("range-unavailable", ErrorClass::Refused),
             Error::RevisionMissing { .. } => ("revision-missing", ErrorClass::NotFound),
             Error::InvalidDocuments(_) => ("invalid-document", ErrorClass::InvalidInput),
             Error::InvalidLocation { .. } => ("invalid-location", ErrorClass::InvalidInput),
@@ -197,22 +205,28 @@ mod tests {
                 &["nothing configured"][..],
             ),
             (
+                Error::RangeUnavailable,
+                "guidance.range-unavailable",
+                ErrorClass::Refused,
+                &["`base`", "`head`", "`paths`", "`at`"],
+            ),
+            (
                 missing(RevisionRole::Base),
                 "guidance.revision-missing",
                 ErrorClass::NotFound,
-                &["`--base`", "`v9`", "/src/demo"],
+                &["`base`", "`v9`", "/src/demo"],
             ),
             (
                 missing(RevisionRole::AtReview),
                 "guidance.revision-missing",
                 ErrorClass::NotFound,
-                &["`--at-review`", "`v9`", "/src/demo", "`--at`"],
+                &["`at_review`", "`v9`", "/src/demo", "`at`"],
             ),
             (
                 missing(RevisionRole::DefaultBranch),
                 "guidance.revision-missing",
                 ErrorClass::NotFound,
-                &["default branch", "`v9`", "/src/demo", "--at"],
+                &["default branch", "`v9`", "/src/demo", "`at`"],
             ),
             (
                 Error::InvalidDocuments(vec![
@@ -247,7 +261,7 @@ mod tests {
                 },
                 "guidance.invalid-item",
                 ErrorClass::InvalidInput,
-                &["`change/abc`", "--base"],
+                &["`change/abc`", "`base`"],
             ),
             (
                 Error::ReviewNotFound {

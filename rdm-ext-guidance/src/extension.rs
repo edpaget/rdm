@@ -505,6 +505,9 @@ fn changed_paths(host: &dyn Host, base: &str, head: &str) -> Result<Vec<String>,
             });
         }
     };
+    if !host.repo_attached(RepoRole::Source, RepoFacet::Worktrees) {
+        return Err(Error::RangeUnavailable);
+    }
     Ok(HostWorktreeRepo::new(host, RepoRole::Source).changed_paths(
         Path::new(&location),
         base,

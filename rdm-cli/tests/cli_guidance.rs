@@ -838,14 +838,14 @@ fn at_review_is_refused_when_it_names_no_review_or_with_at() {
 fn a_missing_revision_is_refused_by_name() {
     let repos = Repos::new();
     let head = repos.head();
-    for (args, flag) in [
-        (vec!["list", "--at", "nope"], "--at"),
-        (vec!["list", "--base", "nope", "--head", &head], "--base"),
-        (vec!["list", "--base", &head, "--head", "nope"], "--head"),
+    for (args, input) in [
+        (vec!["list", "--at", "nope"], "`at`"),
+        (vec!["list", "--base", "nope", "--head", &head], "`base`"),
+        (vec!["list", "--base", &head, "--head", "nope"], "`head`"),
     ] {
         let stderr = repos.refused(&args);
         assert!(
-            stderr.contains(flag) && stderr.contains("nope"),
+            stderr.contains(input) && stderr.contains("nope"),
             "{args:?}: {stderr}"
         );
     }
@@ -909,7 +909,7 @@ fn a_path_or_item_that_can_select_nothing_is_refused() {
         repos.refused(&["list", "--path", path]);
     }
     let stderr = repos.refused(&["list", "--on", "change/abc1234"]);
-    assert!(stderr.contains("--base"), "{stderr}");
+    assert!(stderr.contains("`base`"), "{stderr}");
     let stderr = repos.refused(&["list", "--on", "task/nope"]);
     assert!(stderr.contains("nope"), "{stderr}");
     let stderr = repos.refused(&["list", "--on", "plan/nope"]);

@@ -129,6 +129,30 @@ fn every_builtin_extension_answers_over_ops() {
 }
 
 #[test]
+fn guidance_for_a_range_is_refused_naming_the_inputs_that_work() {
+    let fx = Fixture::new();
+    attach_source(&fx);
+    let served = Served::start(&fx, &[]);
+    for op in ["guidance.list", "guidance.show"] {
+        let resp = served.post(
+            &format!("/ops/{op}"),
+            &json!({ "project": "p", "base": "main", "head": "main" }),
+        );
+        assert_eq!(resp.status, 409, "{op}: {}", resp.body);
+        let detail = resp.json()["detail"].as_str().unwrap().to_string();
+        assert!(detail.contains("`paths`"), "{op}: {detail}");
+
+        let resp = served.post(
+            &format!("/ops/{op}"),
+            &json!({ "project": "p", "paths": ["src/lib.rs"], "at": "main" }),
+        );
+        assert_eq!(resp.status, 200, "{op}: {}", resp.body);
+        let documents = resp.json()["output"]["documents"].clone();
+        assert_eq!(documents.as_array().unwrap().len(), 1, "{op}: {documents}");
+    }
+}
+
+#[test]
 fn every_local_operation_is_forbidden_naming_a_command() {
     let fx = Fixture::new();
     let served = Served::start(&fx, &[]);
