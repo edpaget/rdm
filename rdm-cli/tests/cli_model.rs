@@ -1,16 +1,9 @@
-use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    // Isolate from an operator's ambient preset selection; tests that need
-    // it set it after this.
-    cmd.env_remove("RDM_MODEL_PRESET");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::rdm;
 
 fn write_review_floor_override(dir: &TempDir) {
     std::fs::write(

@@ -19,25 +19,12 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 const S1: &str = "11111111-2222-4333-8444-555555555555";
 const S2: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const BLESS: &str = "cargo nextest run -p rdm-cli --test cli_cost_report --run-ignored only -E 'test(=bless_cost_report_goldens)'";
-
-/// Variables that would point the store at a different repository or inject
-/// git configuration.
-const GIT_REDIRECT_VARS: &[&str] = &[
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_PREFIX",
-    "GIT_NAMESPACE",
-    "GIT_CONFIG",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
-];
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -88,18 +75,11 @@ impl PlanRepo {
         self.dir.path().join("plan")
     }
 
-    /// `rdm` with an isolated environment and no `--root`.
+    /// `rdm` pointed at the transcript fixture, with no `--root`.
     fn bare(&self) -> Command {
-        let mut cmd = Command::cargo_bin("rdm").expect("rdm binary");
-        for var in GIT_REDIRECT_VARS {
-            cmd.env_remove(var);
-        }
-        cmd.env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env("RDM_SESSION", "cli-cost-report-test")
+        let mut cmd = sandbox::rdm();
+        cmd.env("RDM_SESSION", "cli-cost-report-test")
             .env("XDG_STATE_HOME", self.state.path())
-            .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
             .env("HOME", fixtures().join("cost-session/home"))
             .env("CLAUDE_CONFIG_DIR", config_dir());
         cmd

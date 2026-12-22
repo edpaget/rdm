@@ -1,14 +1,10 @@
-use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::rdm;
 
 fn init_repo(dir: &TempDir) {
     rdm()
@@ -72,7 +68,6 @@ fn config_fallback() {
 
     // Should use default_project from config (clear env var to isolate)
     rdm()
-        .env_remove("RDM_PROJECT")
         .arg("--root")
         .arg(dir.path())
         .args(["list"])
@@ -178,7 +173,6 @@ fn no_project_error() {
     init_repo(&dir);
 
     rdm()
-        .env_remove("RDM_PROJECT")
         .arg("--root")
         .arg(dir.path())
         .args(["list"])

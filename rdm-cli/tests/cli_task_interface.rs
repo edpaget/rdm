@@ -9,13 +9,12 @@ use serde_json::Value;
 use std::fs;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 fn rdm(dir: &TempDir) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env("RDM_REVIEW_AUTHOR", "tester")
+    let mut cmd = sandbox::rdm();
+    cmd.env("RDM_REVIEW_AUTHOR", "tester")
         .arg("--root")
         .arg(dir.path());
     cmd

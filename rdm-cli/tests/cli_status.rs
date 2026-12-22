@@ -8,12 +8,10 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::{git, git_command};
+use sandbox::rdm;
 
 /// Initialize a plan repo with a project and an initial git commit, so the
 /// tests below start from a committed HEAD and a clean tree.
@@ -55,17 +53,6 @@ fn init_repo(dir: &TempDir) {
         .success();
 }
 
-fn git(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new("git")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap()
-}
-
 fn last_commit_files(dir: &std::path::Path) -> Vec<String> {
     let output = git(dir, &["log", "--name-only", "-1", "--pretty=format:"]);
     String::from_utf8_lossy(&output.stdout)
@@ -87,13 +74,11 @@ fn seed_legacy_merge_driver(dir: &std::path::Path) {
         "INDEX.md merge=rdm-index\n**/INDEX.md merge=rdm-index\n",
     )
     .unwrap();
-    let out = git(dir, &["add", ".gitattributes"]);
-    assert!(out.status.success(), "git add failed: {out:?}");
-    let out = git(
+    git(dir, &["add", ".gitattributes"]);
+    git(
         dir,
         &["commit", "--quiet", "-m", "chore: legacy merge driver"],
     );
-    assert!(out.status.success(), "git commit failed: {out:?}");
 
     let config_path = dir.join(".git").join("config");
     let mut file = std::fs::OpenOptions::new()
@@ -639,24 +624,19 @@ fn paths_of(list: &serde_json::Value) -> Vec<String> {
 /// Leaves the plan repo mid-merge with `conflict.md` unresolved, using raw git
 /// (a merge conflict cannot be produced through rdm).
 fn start_conflicting_merge(dir: &std::path::Path) {
-    let id = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
-    let run = |args: &[&str]| {
-        let all: Vec<&str> = id.iter().chain(args).copied().collect();
-        git(dir, &all)
-    };
-    let ok = |args: &[&str]| {
-        let out = run(args);
-        assert!(out.status.success(), "git {args:?} failed: {out:?}");
-    };
-    ok(&["checkout", "-q", "-b", "side"]);
+    git(dir, &["checkout", "-q", "-b", "side"]);
     std::fs::write(dir.join("conflict.md"), "side\n").unwrap();
-    ok(&["add", "conflict.md"]);
-    ok(&["commit", "-q", "-m", "side"]);
-    ok(&["checkout", "-q", "-"]);
+    git(dir, &["add", "conflict.md"]);
+    git(dir, &["commit", "-q", "-m", "side"]);
+    git(dir, &["checkout", "-q", "-"]);
     std::fs::write(dir.join("conflict.md"), "main\n").unwrap();
-    ok(&["add", "conflict.md"]);
-    ok(&["commit", "-q", "-m", "main"]);
-    let out = run(&["merge", "side"]);
+    git(dir, &["add", "conflict.md"]);
+    git(dir, &["commit", "-q", "-m", "main"]);
+    let out = git_command()
+        .args(["merge", "side"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
     assert!(
         !out.status.success(),
         "the merge was expected to conflict: {out:?}"

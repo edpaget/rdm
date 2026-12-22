@@ -13,17 +13,13 @@ use std::collections::BTreeSet;
 use assert_cmd::Command;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support;
+
 fn rdm(dir: &TempDir) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json") and from
-    // any session identity the developer's own shell exports.
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
-        .env_remove("RDM_SESSION")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("CLAUDE_SESSION_ID")
-        .env_remove("RDM_HARNESS_SESSION_ID")
-        .arg("--root")
-        .arg(dir.path());
+    let mut cmd = sandbox::rdm();
+    cmd.arg("--root").arg(dir.path());
     cmd
 }
 
@@ -39,22 +35,9 @@ fn init_repo(dir: &TempDir) {
         .success();
 }
 
-/// Runs git against `dir` with the ambient git environment stripped.
-///
-/// `GIT_DIR` / `GIT_WORK_TREE` / `GIT_INDEX_FILE` are set whenever the suite
-/// itself runs under a git hook (the repo's own pre-commit gate), and an
-/// inherited `GIT_DIR` would silently point this query at the *source* repo
-/// rather than the temp plan repo.
+/// `git <args>` in `dir`; its stdout.
 fn git(dir: &std::path::Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout).to_string()
+    String::from_utf8_lossy(&git_test_support::git(dir, args).stdout).into_owned()
 }
 
 fn stdout(cmd: &mut Command) -> String {

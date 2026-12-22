@@ -1,12 +1,8 @@
-use assert_cmd::Command;
 use predicates::prelude::*;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::rdm;
 
 #[test]
 fn serve_help_mentions_port_and_bind() {
@@ -51,12 +47,12 @@ impl Serving {
             .arg("init")
             .assert()
             .success();
-        let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("rdm"))
+        let mut child = sandbox::Sandbox::detached()
+            .rdm()
             .arg("--root")
             .arg(root.path())
             .args(["serve", "--port", "0"])
             .args(args)
-            .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
             .envs(env.iter().copied())
             .stderr(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())

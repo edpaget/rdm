@@ -13,37 +13,14 @@
 //! - First phase of a roadmap / standalone TASK (no sibling): fall back to the
 //!   default-branch baseline (warn when HEAD has no commits beyond it).
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use std::path::Path;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
-
-fn git(dir: &Path, args: &[&str]) -> std::process::Output {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_AUTHOR_NAME", "test")
-        .env("GIT_AUTHOR_EMAIL", "test@test.com")
-        .env("GIT_COMMITTER_NAME", "test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
+use sandbox::rdm;
 
 /// Initialize a source/code repo on `branch` with a single base commit.
 fn init_source_repo(branch: &str) -> TempDir {

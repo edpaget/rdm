@@ -1,7 +1,7 @@
 //! The harness for tests that run `rdm` with trusted executable extensions:
-//! a seeded plan repo, an isolated `HOME` and XDG config, cache and data
-//! directories, and copies of the `rdm-devtools-ext-fixture` executable,
-//! each with its own scenario and start log.
+//! a seeded plan repo, a [`Sandbox`], and copies of the
+//! `rdm-devtools-ext-fixture` executable, each with its own scenario and start
+//! log.
 
 #![allow(dead_code)]
 
@@ -13,6 +13,8 @@ use assert_cmd::Command;
 use rdm_devtools::ext_fixture::Scenario;
 use serde_json::Value;
 use tempfile::TempDir;
+
+use crate::sandbox::Sandbox;
 
 /// The fixture executable extension, which the workspace build puts next to
 /// `rdm`.
@@ -31,20 +33,30 @@ pub fn fixture_exe() -> PathBuf {
 }
 
 /// A plan repo with project `p`, a roadmap `r` with phase 1 and a task `t`,
-/// all committed, and a directory holding an isolated `home/`, `config/`,
-/// `cache/`, `data/` and `bin/`.
+/// all committed, and a directory holding the sandbox's `home/`, `config/`,
+/// `data/`, `state/` and `cache/`, and a `bin/`.
 pub struct Fixture {
     pub root: TempDir,
     pub base: TempDir,
+    pub sandbox: Sandbox,
 }
 
 impl Fixture {
     pub fn new() -> Fixture {
+        let base = TempDir::new().unwrap();
+        let sandbox = Sandbox {
+            home: base.path().join("home"),
+            xdg_config: base.path().join("config"),
+            xdg_data: base.path().join("data"),
+            xdg_state: base.path().join("state"),
+            xdg_cache: base.path().join("cache"),
+        };
         let fx = Fixture {
             root: TempDir::new().unwrap(),
-            base: TempDir::new().unwrap(),
+            base,
+            sandbox,
         };
-        for dir in ["home", "config", "cache", "data", "bin"] {
+        for dir in ["home", "config", "data", "state", "cache", "bin"] {
             fs::create_dir_all(fx.dir(dir)).unwrap();
         }
         fx.run_ok(&["init"]);
@@ -97,28 +109,15 @@ impl Fixture {
         self.base.path().join(name)
     }
 
-    /// `rdm --root <repo>`, isolated from the real user config and cache.
+    /// `rdm --root <repo>` in the sandbox.
     pub fn rdm(&self) -> Command {
         self.rdm_at(self.root.path())
     }
 
-    /// `rdm --root <root>`, isolated as [`rdm`](Fixture::rdm) is.
+    /// `rdm --root <root>` in the sandbox.
     pub fn rdm_at(&self, root: &Path) -> Command {
-        let mut cmd = Command::cargo_bin("rdm").unwrap();
-        cmd.env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("RDM_FORMAT")
-            .env("HOME", self.dir("home"))
-            .env("XDG_CONFIG_HOME", self.dir("config"))
-            .env("XDG_CACHE_HOME", self.dir("cache"))
-            .env("XDG_DATA_HOME", self.dir("data"))
-            .env("GIT_AUTHOR_NAME", "test")
-            .env("GIT_AUTHOR_EMAIL", "test@test.com")
-            .env("GIT_COMMITTER_NAME", "test")
-            .env("GIT_COMMITTER_EMAIL", "test@test.com")
-            .timeout(Duration::from_secs(60))
-            .arg("--root")
-            .arg(root);
+        let mut cmd = Command::from_std(self.sandbox.rdm());
+        cmd.timeout(Duration::from_secs(60)).arg("--root").arg(root);
         cmd
     }
 

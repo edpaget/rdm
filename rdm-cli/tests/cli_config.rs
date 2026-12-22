@@ -2,12 +2,10 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
+use sandbox::rdm;
 
 /// Helper: create a temp dir with an initialized repo and a project.
 fn setup_repo() -> (TempDir, TempDir) {
@@ -26,9 +24,6 @@ fn setup_repo() -> (TempDir, TempDir) {
     // Init repo
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .arg("init")
         .assert()
         .success();
@@ -36,9 +31,6 @@ fn setup_repo() -> (TempDir, TempDir) {
     // Create a project
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["project", "create", "test"])
         .assert()
         .success();
@@ -52,9 +44,6 @@ fn config_list_shows_defaults() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "list"])
         .assert()
         .success()
@@ -75,9 +64,6 @@ fn config_set_repo_and_get() {
     // Set default_project in repo config
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_project", "my-proj"])
         .assert()
         .success()
@@ -86,9 +72,6 @@ fn config_set_repo_and_get() {
     // Get should show repo config source
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "default_project"])
         .assert()
         .success()
@@ -103,9 +86,6 @@ fn config_set_global_and_get() {
     // Set default_project in global config
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args([
             "config",
             "set",
@@ -120,9 +100,6 @@ fn config_set_global_and_get() {
     // Get should show global config source
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "default_project"])
         .assert()
         .success()
@@ -147,9 +124,6 @@ fn config_set_global_default_format() {
     // Set default_format globally
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_format", "json", "--global"])
         .assert()
         .success();
@@ -167,9 +141,6 @@ fn config_repo_overrides_global() {
     // Set in global
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args([
             "config",
             "set",
@@ -183,9 +154,6 @@ fn config_repo_overrides_global() {
     // Set in repo
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_project", "repo-proj"])
         .assert()
         .success();
@@ -193,9 +161,6 @@ fn config_repo_overrides_global() {
     // Get should show repo value
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "default_project"])
         .assert()
         .success()
@@ -209,9 +174,6 @@ fn config_set_invalid_format_fails() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_format", "xml"])
         .assert()
         .failure()
@@ -224,9 +186,6 @@ fn config_set_root_without_global_fails() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "root", "/some/path"])
         .assert()
         .failure()
@@ -239,9 +198,6 @@ fn config_get_unknown_key_fails() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "nonexistent"])
         .assert()
         .failure()
@@ -255,9 +211,6 @@ fn default_format_in_global_affects_output() {
     // Set default_format = "json" globally
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_format", "json", "--global"])
         .assert()
         .success();
@@ -265,8 +218,6 @@ fn default_format_in_global_affects_output() {
     // roadmap list should output JSON
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_FORMAT")
         .args(["roadmap", "list", "--project", "test"])
         .assert()
         .success()
@@ -280,9 +231,6 @@ fn default_format_in_repo_overrides_global() {
     // Set global to markdown
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_format", "markdown", "--global"])
         .assert()
         .success();
@@ -290,9 +238,6 @@ fn default_format_in_repo_overrides_global() {
     // Set repo to json
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_format", "json"])
         .assert()
         .success();
@@ -300,8 +245,6 @@ fn default_format_in_repo_overrides_global() {
     // roadmap list should output JSON (repo wins)
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_FORMAT")
         .args(["roadmap", "list", "--project", "test"])
         .assert()
         .success()
@@ -315,9 +258,6 @@ fn format_flag_overrides_config() {
     // Set default_format = "json" in repo
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_format", "json"])
         .assert()
         .success();
@@ -325,8 +265,6 @@ fn format_flag_overrides_config() {
     // --format human should override
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_FORMAT")
         .args(["--format", "human", "roadmap", "list", "--project", "test"])
         .assert()
         .success()
@@ -339,18 +277,12 @@ fn config_set_and_get_default_branch() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_branch", "develop"])
         .assert()
         .success();
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "default_branch"])
         .assert()
         .success()
@@ -363,18 +295,12 @@ fn config_set_and_get_global_default_branch() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_branch", "trunk", "--global"])
         .assert()
         .success();
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "default_branch"])
         .assert()
         .success()
@@ -389,9 +315,6 @@ fn config_repo_default_branch_overrides_global() {
     // Set global
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_branch", "trunk", "--global"])
         .assert()
         .success();
@@ -399,9 +322,6 @@ fn config_repo_default_branch_overrides_global() {
     // Set repo
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_branch", "develop"])
         .assert()
         .success();
@@ -409,9 +329,6 @@ fn config_repo_default_branch_overrides_global() {
     // Get should show repo value
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "default_branch"])
         .assert()
         .success()
@@ -441,11 +358,7 @@ fn plan_repo_with_hook_timeout_secs_loads_and_key_is_retired() {
 
     let run = |args: &[&str]| {
         let mut cmd = rdm();
-        cmd.env("XDG_CONFIG_HOME", config_dir.path())
-            .env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("RDM_FORMAT")
-            .args(args);
+        cmd.env("XDG_CONFIG_HOME", config_dir.path()).args(args);
         cmd.assert()
     };
 
@@ -464,15 +377,10 @@ fn plan_repo_with_hook_timeout_secs_loads_and_key_is_retired() {
 
 // -- max_refutations config round-trips --
 
-/// An `rdm` command isolated to this test's config dir, with no ambient
-/// `RDM_MAX_REFUTATIONS` override.
+/// `rdm` with this test's config dir.
 fn rdm_in(config_dir: &TempDir) -> Command {
     let mut cmd = rdm();
-    cmd.env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_MAX_REFUTATIONS");
+    cmd.env("XDG_CONFIG_HOME", config_dir.path());
     cmd
 }
 
@@ -861,10 +769,6 @@ fn config_set_and_get_quick_filters() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args([
             "config",
             "set",
@@ -886,10 +790,6 @@ fn config_set_and_get_quick_filters() {
     // get prints the same Label:tag form.
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args(["config", "get", "server.quick_filters"])
         .assert()
         .success()
@@ -903,10 +803,6 @@ fn config_set_quick_filters_global_rejected() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args([
             "config",
             "set",
@@ -927,9 +823,6 @@ fn config_get_quick_filters_env_override() {
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
         .env("RDM_SERVER_QUICK_FILTERS", "Env:tag")
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "server.quick_filters"])
         .assert()
         .success()
@@ -943,20 +836,12 @@ fn config_list_includes_quick_filters() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args(["config", "set", "server.quick_filters", "Bug:bug"])
         .assert()
         .success();
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args(["config", "list"])
         .assert()
         .success()
@@ -971,30 +856,18 @@ fn config_set_empty_quick_filters_clears() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args(["config", "set", "server.quick_filters", "Bug:bug"])
         .assert()
         .success();
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args(["config", "set", "server.quick_filters", ""])
         .assert()
         .success();
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args(["config", "get", "server.quick_filters"])
         .assert()
         .success()
@@ -1011,10 +884,6 @@ fn config_set_quick_filters_missing_colon_fails() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args(["config", "set", "server.quick_filters", "Bug"])
         .assert()
         .failure()
@@ -1029,10 +898,6 @@ fn config_set_quick_filters_empty_side_fails() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args(["config", "set", "server.quick_filters", "Bug:"])
         .assert()
         .failure()
@@ -1040,10 +905,6 @@ fn config_set_quick_filters_empty_side_fails() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_SERVER_QUICK_FILTERS")
         .args(["config", "set", "server.quick_filters", ":bug"])
         .assert()
         .failure()
@@ -1056,9 +917,6 @@ fn config_get_raw_prints_the_bare_value() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "dispatch.verify", "bash scripts/ci.sh"])
         .assert()
         .success()
@@ -1067,9 +925,6 @@ fn config_get_raw_prints_the_bare_value() {
     // The default form is annotated for humans...
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "dispatch.verify"])
         .assert()
         .success()
@@ -1080,9 +935,6 @@ fn config_get_raw_prints_the_bare_value() {
     // on it for a consumer to have to strip.
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "dispatch.verify", "--raw"])
         .assert()
         .success()
@@ -1096,9 +948,6 @@ fn gates_reviewed_round_trips_and_is_repo_only() {
     // Repo scope: set, then read back both annotated and raw.
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "gates.reviewed", "true"])
         .assert()
         .success()
@@ -1106,9 +955,6 @@ fn gates_reviewed_round_trips_and_is_repo_only() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "gates.reviewed", "--raw"])
         .assert()
         .success()
@@ -1117,9 +963,6 @@ fn gates_reviewed_round_trips_and_is_repo_only() {
     // A non-boolean value is rejected actionably.
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "gates.reviewed", "yes"])
         .assert()
         .failure()
@@ -1129,9 +972,6 @@ fn gates_reviewed_round_trips_and_is_repo_only() {
     // property of the project, never of a user.
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "gates.reviewed", "true", "--global"])
         .assert()
         .failure()
@@ -1142,13 +982,13 @@ fn gates_reviewed_round_trips_and_is_repo_only() {
 fn guidance_documents_round_trips_per_project_and_is_repo_only() {
     let (config_dir, _root_dir) = setup_repo();
     let set = |args: &[&str]| {
-        scoped(&config_dir)
+        rdm_in(&config_dir)
             .args(["config", "set", "guidance.documents"])
             .args(args)
             .assert()
     };
     let get = |args: &[&str]| {
-        let out = scoped(&config_dir)
+        let out = rdm_in(&config_dir)
             .args(["config", "get", "guidance.documents", "--raw"])
             .args(args)
             .assert()
@@ -1172,9 +1012,6 @@ fn gates_reviewed_is_unset_by_default() {
     let (config_dir, _root_dir) = setup_repo();
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "gates.reviewed"])
         .assert()
         .success()
@@ -1187,9 +1024,6 @@ fn config_get_raw_prints_nothing_when_unset() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "dispatch.verify"])
         .assert()
         .success()
@@ -1199,9 +1033,6 @@ fn config_get_raw_prints_nothing_when_unset() {
     // caller to fall back, and "(not set)" would otherwise be run as a command.
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "get", "dispatch.verify", "--raw"])
         .assert()
         .success()
@@ -1214,9 +1045,6 @@ fn config_get_raw_honors_the_env_override() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .env("RDM_DISPATCH_VERIFY", "bash scripts/from-env.sh")
         .args(["config", "get", "dispatch.verify", "--raw"])
         .assert()
@@ -1224,18 +1052,9 @@ fn config_get_raw_honors_the_env_override() {
         .stdout(predicate::eq("bash scripts/from-env.sh\n"));
 }
 
-/// Names of files touched by the most recent commit — clears the outer
-/// repo's git env vars so this doesn't inherit them when run from inside a
-/// git hook (e.g. the pre-commit hook that runs this very test suite).
+/// Names of files touched by the most recent commit.
 fn last_commit_files(dir: &std::path::Path) -> Vec<String> {
-    let output = std::process::Command::new("git")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .args(["show", "--stat", "-1", "--pretty=format:"])
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let output = git(dir, &["show", "--stat", "-1", "--pretty=format:"]);
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|l| {
@@ -1255,9 +1074,6 @@ fn config_set_repo_lands_under_the_callers_changeset() {
     // own changeset — not a raw filesystem write that belongs to nobody.
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_project", "my-proj"])
         .assert()
         .success()
@@ -1268,9 +1084,6 @@ fn config_set_repo_lands_under_the_callers_changeset() {
     // exactly the bug this phase fixes.
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["status"])
         .assert()
         .success()
@@ -1281,9 +1094,6 @@ fn config_set_repo_lands_under_the_callers_changeset() {
     // A SCOPED `rdm commit` (no --all) must land it.
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["commit", "-m", "chore: set default_project"])
         .assert()
         .success();
@@ -1297,9 +1107,6 @@ fn config_set_repo_lands_under_the_callers_changeset() {
     // And the working tree is now clean.
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["status"])
         .assert()
         .success()
@@ -1322,9 +1129,6 @@ fn config_set_against_an_uninitialized_root_fails_actionably() {
 
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_project", "my-proj"])
         .assert()
         .code(1)
@@ -1336,25 +1140,6 @@ fn config_set_against_an_uninitialized_root_fails_actionably() {
 
 // --- [projects.<name>] override layer: `config get|set|list --project` ---
 
-/// An `rdm` command against `setup_repo`'s plan repo with every env override
-/// of a project-scopable key removed, so each test controls the environment.
-fn scoped(config_dir: &TempDir) -> Command {
-    let mut cmd = rdm();
-    cmd.env("XDG_CONFIG_HOME", config_dir.path());
-    for var in [
-        "RDM_ROOT",
-        "RDM_PROJECT",
-        "RDM_FORMAT",
-        "RDM_DISPATCH_VERIFY",
-        "RDM_GATES_REVIEWED",
-        "RDM_REVIEWED_GATE",
-        "RDM_DEFAULT_BRANCH",
-    ] {
-        cmd.env_remove(var);
-    }
-    cmd
-}
-
 fn read_repo_config(root_dir: &TempDir) -> rdm_core::config::Config {
     let text = std::fs::read_to_string(root_dir.path().join("rdm.toml")).unwrap();
     rdm_core::config::Config::from_toml(&text).unwrap()
@@ -1362,11 +1147,11 @@ fn read_repo_config(root_dir: &TempDir) -> rdm_core::config::Config {
 
 /// Sets `dispatch.verify` plan-repo-wide to `repo-cmd` and for project `a` to `X`.
 fn set_repo_and_project_verify(config_dir: &TempDir) {
-    scoped(config_dir)
+    rdm_in(config_dir)
         .args(["config", "set", "dispatch.verify", "repo-cmd"])
         .assert()
         .success();
-    scoped(config_dir)
+    rdm_in(config_dir)
         .args(["config", "set", "dispatch.verify", "X", "--project", "a"])
         .assert()
         .success()
@@ -1391,7 +1176,7 @@ fn config_set_project_writes_the_project_table_and_leaves_repo_value() {
         Some("repo-cmd")
     );
 
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .args(["config", "get", "dispatch.verify"])
         .assert()
         .success()
@@ -1403,17 +1188,17 @@ fn config_get_project_reports_project_then_repo() {
     let (config_dir, _root_dir) = setup_repo();
     set_repo_and_project_verify(&config_dir);
 
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .args(["config", "get", "dispatch.verify", "--project", "a"])
         .assert()
         .success()
         .stdout(predicate::eq("X  (source: project config)\n"));
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .args(["config", "get", "dispatch.verify", "--project", "b"])
         .assert()
         .success()
         .stdout(predicate::eq("repo-cmd  (source: repo config)\n"));
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .args([
             "config",
             "get",
@@ -1432,7 +1217,7 @@ fn config_list_project_lists_exactly_the_scopable_keys() {
     let (config_dir, _root_dir) = setup_repo();
     set_repo_and_project_verify(&config_dir);
 
-    let out = scoped(&config_dir)
+    let out = rdm_in(&config_dir)
         .args(["config", "list", "--project", "a"])
         .assert()
         .success()
@@ -1479,7 +1264,7 @@ fn config_set_non_scopable_key_with_project_is_refused() {
     let (config_dir, root_dir) = setup_repo();
     let before = std::fs::read_to_string(root_dir.path().join("rdm.toml")).unwrap();
 
-    let assert = scoped(&config_dir)
+    let assert = rdm_in(&config_dir)
         .args([
             "config",
             "set",
@@ -1510,7 +1295,7 @@ fn config_set_non_scopable_key_with_project_is_refused() {
 fn config_get_non_scopable_key_with_project_is_refused() {
     let (config_dir, _root_dir) = setup_repo();
 
-    let assert = scoped(&config_dir)
+    let assert = rdm_in(&config_dir)
         .args(["config", "get", "remote.default", "--project", "a"])
         .assert()
         .failure();
@@ -1533,7 +1318,7 @@ fn config_set_project_with_global_is_refused() {
     let global_path = config_dir.path().join("rdm").join("config.toml");
     let before_global = std::fs::read_to_string(&global_path).unwrap();
 
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .args([
             "config",
             "set",
@@ -1561,7 +1346,7 @@ fn config_get_project_env_override_wins() {
     let (config_dir, _root_dir) = setup_repo();
     set_repo_and_project_verify(&config_dir);
 
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .env("RDM_DISPATCH_VERIFY", "E")
         .args(["config", "get", "dispatch.verify", "--project", "a"])
         .assert()
@@ -1573,12 +1358,12 @@ fn config_get_project_env_override_wins() {
 fn config_set_scope_never_comes_from_rdm_project() {
     let (config_dir, root_dir) = setup_repo();
 
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .env("RDM_PROJECT", "b")
         .args(["config", "set", "dispatch.verify", "X", "--project", "a"])
         .assert()
         .success();
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .env("RDM_PROJECT", "a")
         .args(["config", "set", "dispatch.verify", "repo-cmd"])
         .assert()
@@ -1607,13 +1392,13 @@ fn config_set_scope_never_comes_from_rdm_project() {
 fn config_get_gates_reviewed_reports_rdm_reviewed_gate() {
     let (config_dir, _root_dir) = setup_repo();
 
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .env("RDM_REVIEWED_GATE", "true")
         .args(["config", "get", "gates.reviewed"])
         .assert()
         .success()
         .stdout(predicate::eq("true  (source: environment variable)\n"));
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .env("RDM_REVIEWED_GATE", "yes")
         .args(["config", "get", "gates.reviewed"])
         .assert()
@@ -1624,13 +1409,13 @@ fn config_get_gates_reviewed_reports_rdm_reviewed_gate() {
 #[test]
 fn config_list_reports_a_bad_key_inline_and_lists_the_rest() {
     let (config_dir, _root_dir) = setup_repo();
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .args(["config", "set", "dispatch.verify", "repo-cmd"])
         .assert()
         .success();
 
     for extra in [&[][..], &["--project", "a"][..]] {
-        let out = scoped(&config_dir)
+        let out = rdm_in(&config_dir)
             .env("RDM_REVIEWED_GATE", "yes")
             .args(["config", "list"])
             .args(extra)
@@ -1665,7 +1450,7 @@ fn config_set_project_writes_every_scopable_key_to_the_project_table() {
         ("default_branch", "trunk"),
         ("guidance.documents", "rules/*.md"),
     ] {
-        scoped(&config_dir)
+        rdm_in(&config_dir)
             .args(["config", "set", key, value, "--project", "a"])
             .assert()
             .success()
@@ -1698,7 +1483,7 @@ fn config_set_invalid_values_are_refused_and_leave_rdm_toml_unchanged() {
         ("guidance.documents", "/rules/*.md", None),
         ("guidance.documents", "", Some("a")),
     ] {
-        let mut cmd = scoped(&config_dir);
+        let mut cmd = rdm_in(&config_dir);
         cmd.args(["config", "set", key, value]);
         if let Some(p) = project {
             cmd.args(["--project", p]);
@@ -1716,14 +1501,14 @@ fn config_set_invalid_values_are_refused_and_leave_rdm_toml_unchanged() {
 fn config_get_gates_reviewed_prefers_rdm_reviewed_gate_and_validates_the_generic_name() {
     let (config_dir, _root_dir) = setup_repo();
 
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .env("RDM_REVIEWED_GATE", "true")
         .env("RDM_GATES_REVIEWED", "false")
         .args(["config", "get", "gates.reviewed"])
         .assert()
         .success()
         .stdout(predicate::eq("true  (source: environment variable)\n"));
-    scoped(&config_dir)
+    rdm_in(&config_dir)
         .env("RDM_GATES_REVIEWED", "yes")
         .args(["config", "get", "gates.reviewed"])
         .assert()

@@ -4,13 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use assert_cmd::Command;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-#[path = "git_test_support.rs"]
-mod git_test_support;
-use git_test_support::git;
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
 
 /// A plan repo with project `demo`, whose source is a git repo beside it on
 /// branch `main`.
@@ -84,13 +83,8 @@ impl Repos {
         env: &[(&str, &str)],
         args: &[&str],
     ) -> (Option<i32>, String, String) {
-        let mut cmd = Command::cargo_bin("rdm").unwrap();
+        let mut cmd = sandbox::rdm();
         let out = cmd
-            .env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("RDM_FORMAT")
-            .env_remove("RDM_DEFAULT_BRANCH")
-            .env_remove("RDM_GUIDANCE_DOCUMENTS")
             .env("RDM_SESSION", "cli-guidance-test")
             .env("XDG_CONFIG_HOME", self.config.path())
             .env("XDG_STATE_HOME", self.config.path())

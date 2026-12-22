@@ -5,10 +5,12 @@
 use std::fs;
 use std::path::PathBuf;
 
-use assert_cmd::Command;
 use rdm_kernel::store::RelPath;
 use serde_json::Value;
 use tempfile::TempDir;
+
+#[path = "common/sandbox.rs"]
+mod sandbox;
 
 /// Top-level keys no rdm type declares, spelled the ways a YAML writer could
 /// retype: numbers with a significant zero or exponent, a YAML 1.1 boolean, a
@@ -35,14 +37,9 @@ impl Repo {
     }
 
     fn ok(&self, args: &[&str]) -> String {
-        let out = Command::cargo_bin("rdm")
-            .unwrap()
-            .env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("CLAUDE_CODE_SESSION_ID")
+        let out = sandbox::rdm()
             .env("RDM_SESSION", "cli-unknown-frontmatter-test")
             .env("XDG_STATE_HOME", self.state.path())
-            .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
             .arg("--root")
             .arg(self.dir.path())
             .args(args)

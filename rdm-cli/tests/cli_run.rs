@@ -14,6 +14,9 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 /// A seeded, committed plan repo: project `test`, roadmaps `alpha` (phases 1
 /// and 2) and `beta` (phase 1), and task `fix-bug`.
 struct Repo {
@@ -83,19 +86,11 @@ impl Repo {
     }
 
     fn cmd(&self, session: Session<'_>) -> Command {
-        let mut cmd = Command::cargo_bin("rdm").unwrap();
-        cmd.env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env("RDM_SESSION", "cli-run-test")
-            .env("XDG_STATE_HOME", self.state.path())
-            .env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-        match session {
-            Session::Unset => {
-                cmd.env_remove("CLAUDE_CODE_SESSION_ID");
-            }
-            Session::Set(v) => {
-                cmd.env("CLAUDE_CODE_SESSION_ID", v);
-            }
+        let mut cmd = sandbox::rdm();
+        cmd.env("RDM_SESSION", "cli-run-test")
+            .env("XDG_STATE_HOME", self.state.path());
+        if let Session::Set(v) = session {
+            cmd.env("CLAUDE_CODE_SESSION_ID", v);
         }
         cmd.arg("--root").arg(self.dir.path());
         cmd

@@ -8,9 +8,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
+
+#[path = "common/sandbox.rs"]
+mod sandbox;
 
 struct Repo {
     dir: TempDir,
@@ -28,16 +30,12 @@ impl Repo {
         repo
     }
 
-    fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::cargo_bin("rdm").unwrap();
+    fn command(&self, args: &[&str]) -> assert_cmd::Command {
+        let mut command = sandbox::rdm();
         command
-            .env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("CLAUDE_CODE_SESSION_ID")
             .env("RDM_SESSION", "cli-kind-files-test")
             .env("RDM_REVIEW_AUTHOR", "tester")
             .env("XDG_STATE_HOME", self.state.path())
-            .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
             .arg("--root")
             .arg(self.dir.path())
             .args(args);

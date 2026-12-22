@@ -8,14 +8,13 @@ use serde_json::Value;
 use std::fs;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
+
 fn rdm(dir: &TempDir) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .arg("--root")
-        .arg(dir.path());
+    let mut cmd = sandbox::rdm();
+    cmd.arg("--root").arg(dir.path());
     cmd
 }
 
@@ -169,15 +168,7 @@ fn numbered_prints_the_numbered_body_and_is_refused_with_json_or_table() {
     assert_eq!(ok(&dir, numbered), "     1\tone\n     2\ttwo\n");
     // With `--at`, the body as it was at that revision.
     ok(&dir, &["commit", "-m", "seed"]);
-    let head = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir.path())
-        .args(["rev-parse", "HEAD"])
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_WORK_TREE")
-        .output()
-        .unwrap();
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
     let seed = String::from_utf8(head.stdout).unwrap().trim().to_string();
     ok(
         &dir,

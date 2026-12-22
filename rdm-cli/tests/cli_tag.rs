@@ -3,14 +3,9 @@ use predicates::prelude::*;
 use std::path::Path;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    // Isolate from any RDM_PROJECT set in the ambient environment.
-    cmd.env_remove("RDM_PROJECT");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::rdm;
 
 fn init(dir: &TempDir) {
     rdm()

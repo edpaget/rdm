@@ -1,4 +1,3 @@
-use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;
 use std::path::Path;
@@ -6,16 +5,10 @@ use tempfile::TempDir;
 
 #[path = "support/every_status.rs"]
 mod every_status;
-#[path = "git_test_support.rs"]
-mod git_test_support;
-use git_test_support::git;
-
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
+use sandbox::{Sandbox, rdm};
 
 fn create_phase(dir: &TempDir, slug: &str, title: &str) {
     rdm()
@@ -1940,8 +1933,8 @@ fn phase_update_body_flag_no_hang_with_open_stdin_pipe() {
     init_with_roadmap(&dir);
     create_phase(&dir, "core", "Core Valuation");
 
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rdm"))
-        .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
+    let mut child = Sandbox::detached()
+        .rdm()
         .arg("--root")
         .arg(dir.path())
         .args([

@@ -3,13 +3,13 @@
 use assert_cmd::Command;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 fn rdm_in_bare_dir(dir: &TempDir) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
+    let mut cmd = sandbox::rdm();
     cmd.current_dir(dir.path());
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd.env_remove("RDM_ROOT");
-    cmd.env_remove("RDM_PROJECT");
-    cmd.env_remove("RDM_FORMAT");
+
     cmd
 }
 

@@ -16,10 +16,13 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command as StdCommand;
 
 use assert_cmd::Command;
 use tempfile::TempDir;
+
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git_command;
 
 const BLESS: &str = "cargo nextest run -p rdm-cli --test cli_worktree_render --run-ignored only -E 'test(=bless_worktree_render_goldens)'";
 
@@ -1207,12 +1210,14 @@ fn expected_dir() -> PathBuf {
         .join("tests/fixtures/worktree-render/expected")
 }
 
-/// `git` in `dir`, with a fixed identity and dates and no user or system
-/// config.
+/// `git` in `dir`, with a fixed identity and dates.
 fn git(dir: &Path, args: &[&str]) -> String {
-    let mut cmd = StdCommand::new("git");
-    isolate_git(&mut cmd);
-    let out = cmd.args(args).current_dir(dir).output().expect("run git");
+    let out = git_command()
+        .envs(GIT_ENV.iter().copied())
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
     assert!(
         out.status.success(),
         "git {args:?} in {} failed: {}",
@@ -1222,22 +1227,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).expect("git output is UTF-8")
 }
 
-/// Clears the inherited variables that would point git elsewhere, and
-/// fixes git's config, identity and dates.
-fn isolate_git(cmd: &mut StdCommand) {
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            cmd.env_remove(key);
-        }
-    }
-    cmd.envs(GIT_ENV.iter().copied());
-}
-
-/// Git's config, identity and dates in every fixture and `rdm` run.
+/// Git's identity and dates in every fixture and `rdm` run.
 const GIT_ENV: &[(&str, &str)] = &[
-    ("GIT_CONFIG_GLOBAL", "/dev/null"),
-    ("GIT_CONFIG_SYSTEM", "/dev/null"),
-    ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_AUTHOR_NAME", "Fixture"),
     ("GIT_AUTHOR_EMAIL", "fixture@example.com"),
     ("GIT_AUTHOR_DATE", "2026-01-08T00:00:00Z"),
@@ -1246,26 +1237,10 @@ const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_COMMITTER_DATE", "2026-01-08T00:00:00Z"),
 ];
 
-/// `rdm` against `plan`, with the host's plan-repo, session, gate and
-/// verify variables cleared, git isolated, and state and config in temp
-/// dirs.
+/// `rdm` against `plan`, with [`GIT_ENV`], and state and config in temp dirs.
 fn rdm(plan: &Path, config: &Path, state: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").expect("rdm binary");
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            cmd.env_remove(key);
-        }
-    }
-    for (key, value) in GIT_ENV {
-        cmd.env(key, value);
-    }
-    cmd.env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_DISPATCH_VERIFY")
-        .env_remove("RDM_GATES_REVIEWED")
-        .env_remove("RDM_DEFAULT_BRANCH")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
+    let mut cmd = sandbox::rdm();
+    cmd.envs(GIT_ENV.iter().copied())
         .env("TZ", "UTC")
         .env("RDM_REVIEW_AUTHOR", "tester")
         .env("RDM_SESSION", "cli-worktree-render-test")

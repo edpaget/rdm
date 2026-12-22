@@ -15,18 +15,16 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
+
 const FORMATS: [&str; 4] = ["human", "json", "markdown", "table"];
 
-/// `rdm` at `root`, isolated from the environment: no root, project,
-/// format, preset or session from it, and its global config under
-/// `config`.
+/// `rdm` at `root`, with its global config under `config`.
 fn rdm(root: &Path, config: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_MODEL_PRESET")
-        .env("RDM_SESSION", "cli-model-config-interface-test")
+    let mut cmd = sandbox::rdm();
+    cmd.env("RDM_SESSION", "cli-model-config-interface-test")
         .env("XDG_CONFIG_HOME", config)
         .env("XDG_STATE_HOME", config)
         .arg("--root")
@@ -77,15 +75,7 @@ fn stdout_of(cmd: &mut Command, code: i32) -> String {
 /// A git checkout with no `rdm.toml`.
 fn git_root() -> TempDir {
     let dir = TempDir::new().unwrap();
-    let status = std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(dir.path())
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_WORK_TREE")
-        .status()
-        .unwrap();
-    assert!(status.success());
+    git(dir.path(), &["init", "-q"]);
     dir
 }
 

@@ -20,6 +20,9 @@ use rdm_ext_agent_config::{
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 /// A `[models]` policy whose steps use two non-alias ids, so it needs
 /// model-specific agent definitions.
 const TWO_IDS: &str = "\n[models.profiles.claude.medium]\nmodel = \"openai/gpt-x\"\n\
@@ -44,14 +47,10 @@ impl Emit {
         emit
     }
 
-    /// `rdm <args>` at the plan repo, run in the working directory and
-    /// isolated from the environment.
+    /// `rdm <args>` at the plan repo, run in the working directory.
     fn cmd(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::cargo_bin("rdm").unwrap();
-        cmd.env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("RDM_FORMAT")
-            .env("RDM_SESSION", "cli-agent-config-interface-test")
+        let mut cmd = sandbox::rdm();
+        cmd.env("RDM_SESSION", "cli-agent-config-interface-test")
             .env("HOME", self.home.path())
             .env("XDG_CONFIG_HOME", self.home.path().join(".config"))
             .env("XDG_STATE_HOME", self.home.path().join(".state"))

@@ -11,19 +11,14 @@ use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 
-#[path = "git_test_support.rs"]
-mod git_test_support;
-use git_test_support::git;
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
 
 fn rdm(dir: &TempDir) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json"), and
-    // run outside any checkout of the invoking repository.
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
-        .env("RDM_REVIEW_AUTHOR", "tester")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_ROOT")
+    let mut cmd = sandbox::rdm();
+    // Run outside any checkout of the invoking repository.
+    cmd.env("RDM_REVIEW_AUTHOR", "tester")
         .current_dir(dir.path())
         .arg("--root")
         .arg(dir.path());

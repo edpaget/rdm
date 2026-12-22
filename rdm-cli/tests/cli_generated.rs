@@ -14,6 +14,8 @@
 mod every_command;
 #[path = "support/ext_fixture.rs"]
 mod ext_fixture;
+#[path = "common/sandbox.rs"]
+mod sandbox;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,6 +27,7 @@ use serde_json::{Value, json};
 
 use every_command::{listed_subcommands, snapshot};
 use ext_fixture::{Fixture, path_str, starts};
+use sandbox::git_test_support::git;
 
 /// How the refusal of a repo with unmet required extensions begins.
 const HEADING: &str = "this plan repo requires extensions this machine does not provide";
@@ -615,15 +618,7 @@ fn a_value_flag_prints_the_value_alone_in_every_format() {
 /// A fresh git repository with no `rdm.toml`.
 fn git_root() -> tempfile::TempDir {
     let dir = tempfile::TempDir::new().unwrap();
-    let status = std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(dir.path())
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_WORK_TREE")
-        .status()
-        .unwrap();
-    assert!(status.success());
+    git(dir.path(), &["init", "-q"]);
     dir
 }
 

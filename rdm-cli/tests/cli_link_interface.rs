@@ -11,6 +11,10 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support;
+
 const FORMATS: [&str; 4] = ["human", "json", "markdown", "table"];
 
 /// A plan repo, and the state directory its sessions' changesets live in.
@@ -49,14 +53,9 @@ impl Repo {
     }
 
     fn cmd(&self) -> Command {
-        let mut cmd = Command::cargo_bin("rdm").unwrap();
-        cmd.env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("RDM_FORMAT")
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env("RDM_SESSION", "cli-link-interface-test")
+        let mut cmd = sandbox::rdm();
+        cmd.env("RDM_SESSION", "cli-link-interface-test")
             .env("XDG_STATE_HOME", self.state.path())
-            .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
             .arg("--root")
             .arg(self.dir.path());
         cmd
@@ -99,22 +98,7 @@ impl Repo {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_WORK_TREE")
-        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap()
+    String::from_utf8(git_test_support::git(dir, args).stdout).unwrap()
 }
 
 #[test]

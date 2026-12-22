@@ -4,6 +4,8 @@
 
 #[path = "support/every_command.rs"]
 mod every_command;
+#[path = "common/sandbox.rs"]
+mod sandbox;
 
 use std::collections::BTreeSet;
 
@@ -21,11 +23,8 @@ struct Fixture {
 
 impl Fixture {
     fn rdm(&self) -> Command {
-        let mut cmd = Command::cargo_bin("rdm").unwrap();
-        cmd.env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("RDM_FORMAT")
-            .env("XDG_CONFIG_HOME", self.xdg.path())
+        let mut cmd = sandbox::rdm();
+        cmd.env("XDG_CONFIG_HOME", self.xdg.path())
             .env("XDG_DATA_HOME", self.xdg.path())
             .arg("--root")
             .arg(self.root.path());

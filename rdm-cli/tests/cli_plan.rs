@@ -2,18 +2,14 @@
 //! plus the two cross-cutting surfaces it feeds: plan backlinks on
 //! `phase show`/`task show`, and review anchoring into a plan body.
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use serde_json::Value;
 use std::fs;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::rdm;
 
 /// A plan repo with a `fbm` project, one task (`fix-login`), and one roadmap
 /// (`auth`) with a single phase (`design`, phase 1).

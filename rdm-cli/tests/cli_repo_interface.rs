@@ -10,17 +10,10 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
-/// `rdm` isolated from the host's global config, `RDM_*` and session
-/// environment.
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_SESSION")
-        .env_remove("RDM_FORMAT");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
+use sandbox::rdm;
 
 /// `rdm --root <dir> <args>`.
 fn at(dir: &Path, args: &[&str]) -> Command {
@@ -34,21 +27,6 @@ fn as_session(dir: &Path, session: &str, args: &[&str]) -> Command {
     let mut cmd = at(dir, args);
     cmd.env("RDM_SESSION", session);
     cmd
-}
-
-/// A git command at `dir`, its ambient git environment scrubbed (the
-/// pre-commit hook exports `GIT_DIR` and friends).
-fn git(dir: &Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .output()
-        .unwrap()
 }
 
 /// A committed plan repo with project `test`.
@@ -291,7 +269,7 @@ fn a_fetch_with_no_remote_named_or_configured_exits_1_naming_remote_default() {
 fn a_global_default_remote_serves_fetch_and_never_status() {
     let dir = init_repo();
     let bare = TempDir::new().unwrap();
-    assert!(git(bare.path(), &["init", "--bare", "-q"]).status.success());
+    git(bare.path(), &["init", "--bare", "-q"]);
     at(
         dir.path(),
         &["remote", "add", "origin", bare.path().to_str().unwrap()],

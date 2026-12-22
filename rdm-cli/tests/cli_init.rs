@@ -2,12 +2,17 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-/// Creates an rdm command isolated from the host environment.
+#[path = "common/sandbox.rs"]
+mod sandbox;
+#[cfg(feature = "git")]
+use sandbox::git_test_support::git_command;
+
+/// `rdm` with `xdg_dir` as its config dir.
 ///
 /// `xdg_dir` must be a writable temp directory since `rdm init` always
 /// creates the global config file.
 fn rdm(xdg_dir: &TempDir) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
+    let mut cmd = sandbox::rdm();
     cmd.env("XDG_CONFIG_HOME", xdg_dir.path());
     cmd
 }
@@ -235,20 +240,6 @@ fn no_subcommand_shows_usage() {
 
 // -- init --remote tests --
 
-/// Runs a git command with env vars cleared for test isolation.
-#[cfg(feature = "git")]
-fn git_cmd() -> std::process::Command {
-    let mut cmd = std::process::Command::new("git");
-    cmd.env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_AUTHOR_NAME", "test")
-        .env("GIT_AUTHOR_EMAIL", "test@test.com")
-        .env("GIT_COMMITTER_NAME", "test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com");
-    cmd
-}
-
 /// Creates a valid rdm plan repo with a project, then bare-clones it.
 /// Returns (source_dir, bare_dir).
 #[cfg(feature = "git")]
@@ -272,7 +263,7 @@ fn setup_remote_source(xdg: &TempDir) -> (TempDir, TempDir) {
     let bare = TempDir::new().unwrap();
     // bare clone deletes the dir and recreates it, so use a subpath
     let bare_path = bare.path().join("repo.git");
-    git_cmd()
+    git_command()
         .args(["clone", "--bare"])
         .arg(source.path())
         .arg(&bare_path)
@@ -376,18 +367,18 @@ fn init_remote_invalid_rdm_repo() {
     let xdg = TempDir::new().unwrap();
     // Create a plain git repo (no rdm.toml)
     let source = TempDir::new().unwrap();
-    git_cmd()
+    git_command()
         .args(["init"])
         .arg(source.path())
         .output()
         .unwrap();
     std::fs::write(source.path().join("README.md"), "# Hello").unwrap();
-    git_cmd()
+    git_command()
         .args(["add", "."])
         .current_dir(source.path())
         .output()
         .unwrap();
-    git_cmd()
+    git_command()
         .args(["commit", "-m", "init"])
         .current_dir(source.path())
         .output()
@@ -395,7 +386,7 @@ fn init_remote_invalid_rdm_repo() {
 
     let bare = TempDir::new().unwrap();
     let bare_path = bare.path().join("repo.git");
-    git_cmd()
+    git_command()
         .args(["clone", "--bare"])
         .arg(source.path())
         .arg(&bare_path)

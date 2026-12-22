@@ -1,12 +1,12 @@
-//! A running `rdm serve` over a [`Fixture`]'s plan repo, isolated as the
-//! fixture's `rdm` is, and raw HTTP/1.1 requests to it over
-//! [`std::net::TcpStream`]. The server is killed when dropped.
+//! A running `rdm serve` over a [`Fixture`]'s plan repo, in the fixture's
+//! sandbox, and raw HTTP/1.1 requests to it over [`std::net::TcpStream`]. The
+//! server is killed when dropped.
 
 #![allow(dead_code)]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -53,22 +53,9 @@ impl Served {
 
     /// [`start`](Served::start) with the environment variables `env`.
     pub fn start_with_env(fx: &Fixture, args: &[&str], env: &[(&str, &str)]) -> Served {
-        let mut child = Command::new(assert_cmd::cargo::cargo_bin("rdm"))
-            .env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("RDM_FORMAT")
-            .env_remove("RDM_SESSION")
-            .env_remove("RDM_SERVER_AUTOCOMMIT")
-            .env_remove("RDM_SERVER_QUICK_FILTERS")
-            .env_remove("RDM_SERVER_ALLOWED_HOSTS")
-            .env("HOME", fx.dir("home"))
-            .env("XDG_CONFIG_HOME", fx.dir("config"))
-            .env("XDG_CACHE_HOME", fx.dir("cache"))
-            .env("XDG_DATA_HOME", fx.dir("data"))
-            .env("GIT_AUTHOR_NAME", "test")
-            .env("GIT_AUTHOR_EMAIL", "test@test.com")
-            .env("GIT_COMMITTER_NAME", "test")
-            .env("GIT_COMMITTER_EMAIL", "test@test.com")
+        let mut child = fx
+            .sandbox
+            .rdm()
             .envs(env.iter().copied())
             .arg("--root")
             .arg(fx.root.path())

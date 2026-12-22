@@ -7,6 +7,9 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 /// Where a fixture still sets the retired `plan_review` key.
 #[derive(Clone, Copy, Debug, Default)]
 struct Legacy {
@@ -114,11 +117,8 @@ impl Fixture {
     }
 
     fn rdm(&self) -> Command {
-        let mut cmd = Command::cargo_bin("rdm").unwrap();
+        let mut cmd = sandbox::rdm();
         cmd.env("XDG_CONFIG_HOME", self.config.path());
-        for var in ["RDM_ROOT", "RDM_PROJECT", "RDM_FORMAT", "RDM_PLAN_REVIEW"] {
-            cmd.env_remove(var);
-        }
         if let Some(value) = self.env {
             cmd.env("RDM_PLAN_REVIEW", value);
         }

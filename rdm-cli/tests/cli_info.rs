@@ -1,19 +1,9 @@
-use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json") and any
-    // env vars a real dev shell might have set.
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd.env_remove("RDM_ROOT");
-    cmd.env_remove("RDM_PROJECT");
-    cmd.env_remove("RDM_DEFAULT_PROJECT");
-    cmd.env_remove("RDM_FORMAT");
-    cmd.env_remove("RDM_DEFAULT_BRANCH");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::rdm;
 
 /// A bare temp dir with no rdm.toml — `info` must still work here (it is
 /// exempt from the "no plan repo found" guard, like `describe`/`model`).

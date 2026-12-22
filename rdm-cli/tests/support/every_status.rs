@@ -7,7 +7,8 @@
 //! from rdm-core's `PhaseStatus::is_active` and the tasks extension's
 //! `rdm_ext_tasks::ops::is_active`, never from a list copied here.
 //!
-//! Included with `#[path = "support/every_status.rs"] mod every_status;`.
+//! Included with `#[path = "support/every_status.rs"] mod every_status;`
+//! next to `common/sandbox.rs`.
 
 #![allow(dead_code)]
 
@@ -44,14 +45,10 @@ pub const TASK_STATUSES: [TaskStatus; 7] = [
     TaskStatus::WontFix,
 ];
 
-/// An `rdm` command against `root`, isolated from the host's config.
+/// An `rdm` command against `root`.
 pub fn rdm(root: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .arg("--root")
-        .arg(root);
+    let mut cmd = crate::sandbox::rdm();
+    cmd.arg("--root").arg(root);
     cmd
 }
 

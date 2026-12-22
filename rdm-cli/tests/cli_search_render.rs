@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use assert_cmd::Command;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 const BLESS: &str = "cargo nextest run -p rdm-cli --test cli_search_render --run-ignored only -E 'test(=bless_search_render_goldens)'";
 
 /// The plan files, relative to `projects/test/`.
@@ -191,16 +194,11 @@ fn expected_dir() -> PathBuf {
         .join("tests/fixtures/search-render/expected")
 }
 
-/// `rdm` against `root`, with the host's plan-repo and session variables
-/// cleared.
+/// `rdm` against `root`, with state in a temp dir.
 fn rdm(root: &Path, state: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").expect("rdm binary");
-    cmd.env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env("RDM_SESSION", "cli-search-render-test")
+    let mut cmd = sandbox::rdm();
+    cmd.env("RDM_SESSION", "cli-search-render-test")
         .env("XDG_STATE_HOME", state)
-        .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
         .arg("--root")
         .arg(root);
     cmd

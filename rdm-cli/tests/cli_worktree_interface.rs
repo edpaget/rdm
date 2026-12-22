@@ -13,9 +13,9 @@ use assert_cmd::Command;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-#[path = "git_test_support.rs"]
-mod git_test_support;
-use git_test_support::git;
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
 
 const FORMATS: [&str; 4] = ["human", "json", "markdown", "table"];
 
@@ -60,15 +60,10 @@ impl Repos {
         repos
     }
 
-    /// `rdm <args>` against the plan repo, run in the source repo and
-    /// isolated from the environment.
+    /// `rdm <args>` against the plan repo, run in the source repo.
     fn cmd(&self, args: &[&str]) -> Command {
-        let mut cmd = Command::cargo_bin("rdm").unwrap();
-        cmd.env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("RDM_FORMAT")
-            .env_remove("RDM_DISPATCH_VERIFY")
-            .env("RDM_SESSION", "cli-worktree-interface-test")
+        let mut cmd = sandbox::rdm();
+        cmd.env("RDM_SESSION", "cli-worktree-interface-test")
             .env("XDG_CONFIG_HOME", self.config.path())
             .env("XDG_STATE_HOME", self.config.path())
             .current_dir(&self.source)

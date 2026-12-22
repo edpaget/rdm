@@ -12,6 +12,9 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 const FORMATS: [&str; 4] = ["human", "json", "markdown", "table"];
 
 /// A plan repo, and the state directory its sessions' changesets live in.
@@ -67,14 +70,9 @@ impl Repo {
     }
 
     fn cmd(&self) -> Command {
-        let mut cmd = Command::cargo_bin("rdm").unwrap();
-        cmd.env_remove("RDM_ROOT")
-            .env_remove("RDM_PROJECT")
-            .env_remove("RDM_FORMAT")
-            .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env("RDM_SESSION", "cli-search-interface-test")
+        let mut cmd = sandbox::rdm();
+        cmd.env("RDM_SESSION", "cli-search-interface-test")
             .env("XDG_STATE_HOME", self.state.path())
-            .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
             .arg("--root")
             .arg(self.dir.path());
         cmd

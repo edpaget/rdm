@@ -19,6 +19,9 @@ use std::path::{Path, PathBuf};
 use assert_cmd::Command;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 const BLESS: &str = "cargo nextest run -p rdm-cli --test cli_migrate_render --run-ignored only -E 'test(=bless_migrate_render_goldens)'";
 
 /// The plan root's `rdm.toml`, below the links floor.
@@ -243,18 +246,10 @@ fn expected_dir() -> PathBuf {
         .join("tests/fixtures/migrate-render/expected")
 }
 
-/// `rdm` against `root`, with the host's plan-repo and session variables
-/// cleared, and state and config in temp dirs.
+/// `rdm` against `root`, with state and config in temp dirs.
 fn rdm(root: &Path, config: &Path, state: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").expect("rdm binary");
-    cmd.env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("TZ", "UTC")
+    let mut cmd = sandbox::rdm();
+    cmd.env("TZ", "UTC")
         .env("RDM_SESSION", "cli-migrate-render-test")
         .env("XDG_STATE_HOME", state)
         .env("XDG_CONFIG_HOME", config)

@@ -14,6 +14,8 @@
 mod every_command;
 #[path = "support/ext_fixture.rs"]
 mod ext_fixture;
+#[path = "common/sandbox.rs"]
+mod sandbox;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -691,9 +693,7 @@ fn trusting_an_executable_as_agent_config_warns_it_is_a_builtin() {
 /// `rdm ext list --format json`'s entry for `name`, if it lists one.
 fn listed_extension(fx: &Fixture, name: &str) -> Option<Value> {
     let mut cmd = fx.rdm();
-    cmd.env_remove("RDM_REVIEWED_GATE")
-        .env_remove("RDM_GATES_REVIEWED")
-        .args(["ext", "list", "--format", "json"]);
+    cmd.args(["ext", "list", "--format", "json"]);
     let out = cmd.output().unwrap();
     assert!(
         out.status.success(),
@@ -724,10 +724,5 @@ fn a_gates_enabled_repo_requires_the_gates_extension() {
         Some(json!({ "name": "gates", "path": null, "required": "*" }))
     );
     // The compiled-in built-in meets the requirement, so commands run.
-    fx.rdm()
-        .env_remove("RDM_REVIEWED_GATE")
-        .env_remove("RDM_GATES_REVIEWED")
-        .args(["project", "list"])
-        .assert()
-        .success();
+    fx.rdm().args(["project", "list"]).assert().success();
 }

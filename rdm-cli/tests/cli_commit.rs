@@ -2,12 +2,10 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::{git, git_command};
+use sandbox::rdm;
 
 /// Initialize a plan repo with a project and an initial git commit.
 fn init_repo(dir: &TempDir) {
@@ -63,17 +61,7 @@ fn last_commit_message(dir: &std::path::Path) -> String {
 
 /// Names of files touched by the most recent commit.
 fn last_commit_files(dir: &std::path::Path) -> Vec<String> {
-    let output = std::process::Command::new("git")
-        // Clear GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE so this doesn't inherit
-        // the outer repo's git env when run from inside a git hook (e.g. the
-        // pre-commit hook that runs this very test suite).
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .args(["log", "--name-only", "-1", "--pretty=format:"])
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let output = git(dir, &["log", "--name-only", "-1", "--pretty=format:"]);
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter(|l| !l.is_empty())
@@ -85,17 +73,9 @@ fn last_commit_files(dir: &std::path::Path) -> Vec<String> {
 ///
 /// Distinct from [`last_commit_files`] on purpose: assertions about what a
 /// commit *contains* (including paths inherited from HEAD) would pass
-/// vacuously against a changed-files listing. Clears the same git env vars,
-/// for the same reason.
+/// vacuously against a changed-files listing.
 fn committed_tree_paths(dir: &std::path::Path) -> Vec<String> {
-    let output = std::process::Command::new("git")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .args(["ls-tree", "-r", "--name-only", "HEAD"])
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let output = git(dir, &["ls-tree", "-r", "--name-only", "HEAD"]);
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter(|l| !l.is_empty())
@@ -105,14 +85,7 @@ fn committed_tree_paths(dir: &std::path::Path) -> Vec<String> {
 
 /// The contents of a path as of HEAD.
 fn show_at_head(dir: &std::path::Path, path: &str) -> String {
-    let output = std::process::Command::new("git")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .args(["show", &format!("HEAD:{path}")])
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    let output = git(dir, &["show", &format!("HEAD:{path}")]);
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
@@ -1143,10 +1116,7 @@ fn init_remote_still_lands_its_config_commit() {
     init_repo(&src);
     let bare = TempDir::new().unwrap();
     let bare_path = bare.path().join("plan.git");
-    let out = std::process::Command::new("git")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
+    let out = git_command()
         .args(["clone", "--quiet", "--bare"])
         .arg(src.path())
         .arg(&bare_path)
@@ -1221,7 +1191,7 @@ fn a_legacy_repo_commits_only_the_authored_path() {
 ///
 /// Drives the full A-edits, B-edits, A-refused, A-retries-and-commits,
 /// B-nothing-to-commit sequence end to end via two real subprocesses (each
-/// `Command::cargo_bin` call is a genuine separate OS process) scoped by
+/// `rdm()` call is a genuine separate OS process) scoped by
 /// distinct `RDM_SESSION` values: A edits `--tags` and flushes without
 /// committing; B edits a different field (`--status`), also flushes without
 /// committing, on top of A's now-current disk content; A's commit is refused

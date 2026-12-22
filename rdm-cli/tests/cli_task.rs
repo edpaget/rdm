@@ -1,4 +1,3 @@
-use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;
 use std::path::Path;
@@ -6,16 +5,10 @@ use tempfile::TempDir;
 
 #[path = "support/every_status.rs"]
 mod every_status;
-#[path = "git_test_support.rs"]
-mod git_test_support;
-use git_test_support::git;
-
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
+use sandbox::{Sandbox, rdm};
 
 /// A temp source repo whose git root is a **subdirectory** of the `TempDir`.
 ///
@@ -1627,8 +1620,8 @@ fn task_create_body_flag_no_hang_with_open_stdin_pipe() {
     let dir = TempDir::new().unwrap();
     init_with_project(&dir);
 
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rdm"))
-        .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
+    let mut child = Sandbox::detached()
+        .rdm()
         .arg("--root")
         .arg(dir.path())
         .args([

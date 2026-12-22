@@ -14,6 +14,9 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 const FORMATS: [&str; 4] = ["human", "json", "markdown", "table"];
 
 /// A session in the checked-in transcript fixture, with Workflow run `wf_R1`.
@@ -27,17 +30,11 @@ fn claude_dir() -> PathBuf {
         .join("tests/fixtures/cost-session/home/.claude")
 }
 
-/// `rdm`, isolated from the environment: no root, project, format or
-/// session from it, and no global config.
+/// `rdm` pointed at the transcript fixture, with state in `state`.
 fn rdm(state: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env("RDM_SESSION", "cli-run-interface-test")
+    let mut cmd = sandbox::rdm();
+    cmd.env("RDM_SESSION", "cli-run-interface-test")
         .env("XDG_STATE_HOME", state)
-        .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
         .env("CLAUDE_CONFIG_DIR", claude_dir());
     cmd
 }

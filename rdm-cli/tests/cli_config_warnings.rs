@@ -1,15 +1,9 @@
-use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host environment
-    cmd.env_remove("RDM_ROOT");
-    cmd.env_remove("RDM_PROJECT");
-    cmd.env_remove("RDM_FORMAT");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::rdm;
 
 #[test]
 fn warn_on_global_config_parse_error() {

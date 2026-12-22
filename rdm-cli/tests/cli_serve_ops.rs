@@ -9,8 +9,8 @@
 
 #[path = "support/ext_fixture.rs"]
 mod ext_fixture;
-#[path = "git_test_support.rs"]
-mod git_test_support;
+#[path = "common/sandbox.rs"]
+mod sandbox;
 #[path = "support/serve.rs"]
 mod serve;
 
@@ -23,7 +23,7 @@ use rdm_host::{EventDetail, EventName, Pages, Subscription};
 use serde_json::{Value, json};
 
 use ext_fixture::{Fixture, log_of, path_str, starts};
-use git_test_support::git;
+use sandbox::git_test_support::git;
 use serve::Served;
 
 /// One non-local read of each built-in extension, and its input, over the
@@ -498,17 +498,7 @@ fn serve_autocommit_commits_into_the_named_changeset() {
         !status.to_string().contains("tasks/auto.md"),
         "nothing is pending for the task: {status}"
     );
-    let log = std::process::Command::new("git")
-        .args(["log", "--name-only", "--format=%H"])
-        .current_dir(fx.root.path())
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .output()
-        .unwrap();
-    assert!(log.status.success());
+    let log = git(fx.root.path(), &["log", "--name-only", "--format=%H"]);
     let paths: BTreeSet<String> = String::from_utf8(log.stdout)
         .unwrap()
         .lines()

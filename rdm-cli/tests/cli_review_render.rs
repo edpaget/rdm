@@ -16,10 +16,13 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command as StdCommand;
 
 use assert_cmd::Command;
 use tempfile::TempDir;
+
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git_command;
 
 const BLESS: &str = "cargo nextest run -p rdm-cli --test cli_review_render --run-ignored only -E 'test(=bless_review_render_goldens)'";
 
@@ -789,17 +792,12 @@ fn expected_dir() -> PathBuf {
         .join("tests/fixtures/review-render/expected")
 }
 
-/// `git` in `dir`, with a fixed identity and dates and no user or system
-/// config, so a commit's SHA is the same on every machine.
+/// `git` in `dir`, with a fixed identity and dates, so a commit's SHA is the
+/// same on every machine.
 fn git(dir: &Path, args: &[&str]) -> String {
-    let out = StdCommand::new("git")
+    let out = git_command()
         .args(args)
         .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "Fixture")
         .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
         .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
@@ -830,18 +828,11 @@ fn source_repo(dir: &Path) -> (String, String) {
     (first, second)
 }
 
-/// `rdm` against `root`, with the host's plan-repo and session variables
-/// cleared, the review author fixed, and state and config in temp dirs.
+/// `rdm` against `root`, with the review author fixed, and state and config in
+/// temp dirs.
 fn rdm(root: &Path, config: &Path, state: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").expect("rdm binary");
-    cmd.env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("TZ", "UTC")
+    let mut cmd = sandbox::rdm();
+    cmd.env("TZ", "UTC")
         .env("RDM_REVIEW_AUTHOR", "tester")
         .env("RDM_SESSION", "cli-review-render-test")
         .env("XDG_STATE_HOME", state)

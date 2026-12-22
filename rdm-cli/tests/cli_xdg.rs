@@ -1,13 +1,9 @@
-use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::rdm;
 
 #[test]
 fn init_at_xdg_data_dir() {
@@ -15,7 +11,6 @@ fn init_at_xdg_data_dir() {
     // With XDG_DATA_HOME set and no RDM_ROOT, rdm should use $XDG_DATA_HOME/rdm
     rdm()
         .env("XDG_DATA_HOME", data_dir.path())
-        .env_remove("RDM_ROOT")
         .arg("init")
         .assert()
         .success()
@@ -31,7 +26,6 @@ fn commands_work_with_xdg_defaults() {
     // Init at XDG data dir
     rdm()
         .env("XDG_DATA_HOME", data_dir.path())
-        .env_remove("RDM_ROOT")
         .arg("init")
         .assert()
         .success();
@@ -39,7 +33,6 @@ fn commands_work_with_xdg_defaults() {
     // Create a project so we can list roadmaps
     rdm()
         .env("XDG_DATA_HOME", data_dir.path())
-        .env_remove("RDM_ROOT")
         .env("RDM_PROJECT", "test")
         .args(["project", "create", "test"])
         .assert()
@@ -48,7 +41,6 @@ fn commands_work_with_xdg_defaults() {
     // Then listing roadmaps should work without --root
     rdm()
         .env("XDG_DATA_HOME", data_dir.path())
-        .env_remove("RDM_ROOT")
         .env("RDM_PROJECT", "test")
         .args(["roadmap", "list"])
         .assert()
@@ -74,7 +66,6 @@ fn global_config_root_overrides_xdg() {
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
         .env("XDG_DATA_HOME", data_dir.path())
-        .env_remove("RDM_ROOT")
         .arg("init")
         .assert()
         .success();
@@ -102,7 +93,6 @@ fn flag_overrides_global_config() {
     // Use --root to override global config
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
         .arg("--root")
         .arg(flag_root.path())
         .arg("init")
@@ -121,7 +111,6 @@ fn helpful_error_when_no_repo() {
     // No repo initialized, trying to list should give helpful error
     rdm()
         .env("XDG_DATA_HOME", data_dir.path())
-        .env_remove("RDM_ROOT")
         .env("RDM_PROJECT", "test")
         .args(["roadmap", "list"])
         .assert()
@@ -151,8 +140,6 @@ fn global_config_default_project_fallback() {
     // Init the repo
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
         .arg("init")
         .assert()
         .success();
@@ -160,8 +147,6 @@ fn global_config_default_project_fallback() {
     // Create the project
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
         .args(["project", "create", "global-proj"])
         .assert()
         .success();
@@ -169,8 +154,6 @@ fn global_config_default_project_fallback() {
     // Listing roadmaps should work without --project (uses global config default)
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
         .args(["roadmap", "list"])
         .assert()
         .success();
@@ -197,8 +180,6 @@ fn repo_config_overrides_global_for_default_project() {
     // Init the repo
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
         .arg("init")
         .assert()
         .success();
@@ -213,8 +194,6 @@ fn repo_config_overrides_global_for_default_project() {
     // Create the project matching repo config
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
         .args(["project", "create", "repo-proj"])
         .assert()
         .success();
@@ -222,8 +201,6 @@ fn repo_config_overrides_global_for_default_project() {
     // Listing roadmaps should use repo-proj (not global-proj)
     rdm()
         .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
         .args(["roadmap", "list"])
         .assert()
         .success()

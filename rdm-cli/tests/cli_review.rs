@@ -3,39 +3,16 @@
 //! off the source repo discovered from the command's CWD — the way the review
 //! Stop hook invokes it from inside a worktree/branch.
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
-
-fn git(dir: &Path, args: &[&str]) -> std::process::Output {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_AUTHOR_NAME", "test")
-        .env("GIT_AUTHOR_EMAIL", "test@test.com")
-        .env("GIT_COMMITTER_NAME", "test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
+use sandbox::{Sandbox, rdm};
 
 /// A plan repo with a `demo` project, three tasks, and a roadmap with one phase
 /// (`roadmap-z/build`) so phase scoping can be exercised end-to-end too.
@@ -2673,8 +2650,8 @@ Fixture review with an unknown anchor type.
 /// written, never closed) and returns its exit status, panicking if it does
 /// not exit within 5 seconds.
 fn run_with_open_stdin_pipe(plan: &TempDir, args: &[&str]) -> std::process::ExitStatus {
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rdm"))
-        .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
+    let mut child = Sandbox::detached()
+        .rdm()
         .arg("--root")
         .arg(plan.path())
         .args(args)
@@ -2794,9 +2771,8 @@ fn run_with_open_stdin_pipe_env(
     args: &[&str],
     extra_env: &[(&str, &str)],
 ) -> std::process::ExitStatus {
-    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_rdm"));
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
-        .arg("--root")
+    let mut cmd = Sandbox::detached().rdm();
+    cmd.arg("--root")
         .arg(plan.path())
         .args(args)
         .stdin(std::process::Stdio::piped())
@@ -2896,8 +2872,8 @@ fn run_at_a_terminal(plan: &TempDir, args: &[&str], editor: &Path) -> std::proce
     )
     .unwrap();
 
-    std::process::Command::new(env!("CARGO_BIN_EXE_rdm"))
-        .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
+    Sandbox::detached()
+        .rdm()
         .env("EDITOR", editor)
         .env("VISUAL", editor)
         .arg("--root")
@@ -3714,7 +3690,6 @@ fn review_list_json(plan: &TempDir, args: &[&str], env: &[(&str, &str)]) -> Vec<
         .arg(plan.path())
         .args(["review", "list", "--project", "demo", "--format", "json"])
         .args(args)
-        .env_remove("RDM_REVIEW_AUTHOR")
         .env_remove("USER")
         .env_remove("USERNAME");
     for (k, v) in env {
@@ -3809,7 +3784,6 @@ fn review_list_mine_without_a_resolvable_author_errors() {
         .arg("--root")
         .arg(plan.path())
         .args(["review", "list", "--mine", "--project", "demo"])
-        .env_remove("RDM_REVIEW_AUTHOR")
         .env_remove("USER")
         .env_remove("USERNAME")
         .assert()
