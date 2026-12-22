@@ -1,7 +1,34 @@
 use std::str::FromStr;
 
 use axum::extract::FromRequestParts;
+use axum::http::HeaderMap;
 use axum::http::request::Parts;
+
+/// The one of `available`, media types in order of preference, that the
+/// request's `Accept` header asks for: the first on a tie, and when there is
+/// no header, it does not parse or it accepts none of them.
+///
+/// # Panics
+///
+/// When `available` is empty.
+pub(crate) fn negotiate<'a>(headers: &HeaderMap, available: &[&'a str]) -> &'a str {
+    let types: Vec<mediatype::MediaType<'a>> = available
+        .iter()
+        .filter_map(|text| mediatype::MediaType::parse(text).ok())
+        .collect();
+    headers
+        .get(axum::http::header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| headers_accept::Accept::from_str(value).ok())
+        .and_then(|accept| accept.negotiate(&types).cloned())
+        .and_then(|matched| {
+            available
+                .iter()
+                .find(|text| mediatype::MediaType::parse(text).is_ok_and(|given| given == matched))
+        })
+        .copied()
+        .unwrap_or(available[0])
+}
 
 /// The response format negotiated from the `Accept` header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,30 +43,13 @@ impl<S: Send + Sync> FromRequestParts<S> for ResponseFormat {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let accept_header = parts
-            .headers
-            .get(axum::http::header::ACCEPT)
-            .and_then(|v| v.to_str().ok());
-
-        let Some(accept_str) = accept_header else {
-            return Ok(ResponseFormat::Html);
-        };
-
-        let Ok(accept) = headers_accept::Accept::from_str(accept_str) else {
-            return Ok(ResponseFormat::Html);
-        };
-
-        let hal_json: mediatype::MediaType =
-            mediatype::MediaType::parse("application/hal+json").expect("valid media type");
-        let text_html: mediatype::MediaType =
-            mediatype::MediaType::parse("text/html").expect("valid media type");
         // text/html listed first so it wins on wildcard ties (browser-friendly default)
-        let available = [text_html, hal_json.clone()];
-
-        match accept.negotiate(&available) {
-            Some(matched) if *matched == hal_json => Ok(ResponseFormat::HalJson),
-            _ => Ok(ResponseFormat::Html),
-        }
+        Ok(
+            match negotiate(&parts.headers, &["text/html", "application/hal+json"]) {
+                "application/hal+json" => ResponseFormat::HalJson,
+                _ => ResponseFormat::Html,
+            },
+        )
     }
 }
 
@@ -63,22 +73,10 @@ impl<S: Send + Sync> FromRequestParts<S> for Representation {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let Some(accept) = parts
-            .headers
-            .get(axum::http::header::ACCEPT)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| headers_accept::Accept::from_str(v).ok())
-        else {
-            return Ok(Representation::Html);
-        };
-        let parse = |t: &'static str| mediatype::MediaType::parse(t).expect("valid media type");
-        let html = parse("text/html");
-        let hal = parse("application/hal+json");
-        let json = parse("application/json");
-        let available = [html, hal.clone(), json.clone()];
-        Ok(match accept.negotiate(&available) {
-            Some(matched) if *matched == hal => Representation::Hal,
-            Some(matched) if *matched == json => Representation::Json,
+        let available = ["text/html", "application/hal+json", "application/json"];
+        Ok(match negotiate(&parts.headers, &available) {
+            "application/hal+json" => Representation::Hal,
+            "application/json" => Representation::Json,
             _ => Representation::Html,
         })
     }

@@ -30,6 +30,7 @@ mediatype = { workspace = true }
 percent-encoding = { workspace = true }
 askama = { workspace = true }
 chrono = { workspace = true }
+sha2 = { workspace = true }
 
 [features]
 git = ["dep:rdm-store-git", "dep:rdm-git"]

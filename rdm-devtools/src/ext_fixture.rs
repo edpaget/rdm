@@ -100,10 +100,17 @@
 //!   behaves as `<n>.echo`, whatever its group — a `help` verb, or a
 //!   built-in's operation name.
 //!
-//! It requires host API `^0.1.7`, the first that knows every adapter hint
-//! it declares.
+//! With the scenario's `routes`, it also declares, below its mount:
 //!
-//! Its event handler records the event, refuses a widget whose title is
+//! - `GET /echo/{text}`, `<n>.echo-page`, answering `{text, mount, actor}`;
+//! - `POST /tasks`, `<n>.task-page`, which calls `task.create` through the
+//!   host on its JSON body — in the project the query names — and answers
+//!   201 with the task's page as its `Location`;
+//! - the asset `/app.js`, [`APP_JS`].
+//!
+//! It requires host API `^0.1.8`, the first that knows routes.
+//!
+//! Its event handler records the event, refuses a widget or a task whose title is
 //! `forbidden` (read with [`Host::get`] under
 //! [`EventDetail::Refs`](rdm_host::EventDetail::Refs), or from the delta's
 //! new text under `Full`), sleeps for the scenario's `event_sleep_ms`, and
@@ -113,16 +120,17 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rdm_host::http::{request_schema, response_schema};
 use rdm_host::protocol::wire::{
     WireDirEntry, WireEdge, WireLinkedWorktree, WireListedDoc, WireRegistry, WireRevision,
     WireSourceEntry, WireTagUse, encode_doc, encode_path,
 };
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
-    AdapterFlag, AdapterHints, BodyInput, CommandHint, EdgeQuery, ErrorClass, Event, EventName,
-    Extension, ExtensionError, FlagHint, Host, Manifest, NextStep, OperationSpec, Reason,
-    RenderFormat, RenderRequest, RepoFacet, RepoRole, Subscription, TreeItem, Verdict, View,
-    ViewRequest, Warning,
+    AdapterFlag, AdapterHints, AssetSpec, BodyInput, CommandHint, EdgeQuery, ErrorClass, Event,
+    EventName, Extension, ExtensionError, FlagHint, Host, Manifest, NextStep, OperationSpec,
+    Reason, RenderFormat, RenderRequest, RepoFacet, RepoRole, RouteMethod, RouteRequest,
+    RouteResponse, RouteSpec, Subscription, TreeItem, Verdict, View, ViewRequest, Warning,
 };
 use rdm_kernel::kind::DocRef;
 use rdm_kernel::query::{self, DocQuery};
@@ -130,6 +138,9 @@ use rdm_kernel::store::RelPath;
 use rdm_kernel::{Doc, EdgeFilter};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+/// The text of the fixture's asset `/app.js`.
+pub const APP_JS: &str = "console.log(\"fixture\");\n";
 
 /// What a fixture extension does.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +193,9 @@ pub struct Scenario {
     /// built-in ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub misbehave: Option<Misbehave>,
+    /// Whether it declares its routes and its asset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routes: bool,
 }
 
 /// What the fixture binary does instead of answering a request. Every mode
@@ -723,6 +737,20 @@ impl Extension for ScenarioExtension {
             name: name.clone(),
             ..self.op("echo", false, echo_input.clone(), object(&["text"]))
         });
+        let (mut pages, mut routes, mut assets) = (Vec::new(), Vec::new(), Vec::new());
+        if self.scenario.routes {
+            for (verb, mutates, method, path) in [
+                ("echo-page", false, RouteMethod::Get, "/echo/{text}"),
+                ("task-page", true, RouteMethod::Post, "/tasks"),
+            ] {
+                let page = self.op(verb, mutates, request_schema(), response_schema());
+                routes.push(
+                    RouteSpec::new(method, path, page.name.clone()).produces(&["application/json"]),
+                );
+                pages.push(page);
+            }
+            assets.push(AssetSpec::text("/app.js", "text/javascript", APP_JS));
+        }
         let greet_input = json!({
             "type": "object",
             "required": ["name", "project"],
@@ -753,7 +781,7 @@ impl Extension for ScenarioExtension {
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
-            api: VersionReq::parse("^0.1.7").expect("a valid range"),
+            api: VersionReq::parse("^0.1.8").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
                 self.op("echo", false, echo_input.clone(), object(&["text"])),
@@ -1090,10 +1118,11 @@ impl Extension for ScenarioExtension {
             ]
             .into_iter()
             .chain(echoes)
+            .chain(pages)
             .collect(),
             subscriptions: self.scenario.subscriptions.clone(),
-            routes: Vec::new(),
-            assets: Vec::new(),
+            routes,
+            assets,
         })
     }
 
@@ -1121,6 +1150,38 @@ impl Extension for ScenarioExtension {
                     ));
                 }
                 Ok(json!({ "text": input["text"], "actor": host.context().actor() }))
+            }
+            "echo-page" => {
+                let request: RouteRequest = decode(input)?;
+                let seen = json!({
+                    "text": request.params["text"],
+                    "mount": request.mount,
+                    "actor": host.context().actor(),
+                });
+                Ok(json!(
+                    RouteResponse::new(200).body(request.media_type, seen.to_string())
+                ))
+            }
+            "task-page" => {
+                let request: RouteRequest = decode(input)?;
+                let project = request
+                    .query
+                    .iter()
+                    .find(|(name, _)| name == "project")
+                    .map(|(_, project)| project.clone())
+                    .unwrap_or_default();
+                let body = request.body.and_then(|body| body.text).unwrap_or_default();
+                let mut task: Value = serde_json::from_str(&body)
+                    .map_err(|err| self.error("body", err.to_string(), ErrorClass::InvalidInput))?;
+                task["project"] = json!(project);
+                let task = host.call("task.create", task)?;
+                let slug = task["slug"].as_str().unwrap_or_default();
+                let page = request.pages.document(&project, &DocRef::new("task", slug));
+                Ok(json!(
+                    RouteResponse::new(201)
+                        .header("location", page)
+                        .body(request.media_type, task.to_string())
+                ))
             }
             "probe" => Ok(probe(host, &decode::<ProbeInput>(input)?)),
             "write" => {
@@ -1265,13 +1326,13 @@ impl Extension for ScenarioExtension {
         for change in event
             .changes
             .iter()
-            .filter(|change| change.kind == "widget")
+            .filter(|change| ["widget", "task"].contains(&change.kind.as_str()))
         {
             let text = match change.delta.as_ref() {
                 Some(delta) if delta.new.is_some() || delta.old.is_some() => delta.new.clone(),
                 _ => {
                     let project = change.project.as_deref().unwrap_or("p");
-                    host.get(project, &DocRef::new("widget", &change.id), None)?
+                    host.get(project, &DocRef::new(&change.kind, &change.id), None)?
                         .map(|doc| encode_doc(&doc))
                         .transpose()?
                 }
@@ -1281,8 +1342,8 @@ impl Extension for ScenarioExtension {
                 .and_then(|doc| query::scalar(&doc, "title").ok().flatten());
             if title.as_deref() == Some("forbidden") {
                 reasons.push(Reason {
-                    doc: Some(format!("widget/{}", change.id)),
-                    message: "a widget may not be titled `forbidden`".to_string(),
+                    doc: Some(format!("{}/{}", change.kind, change.id)),
+                    message: format!("a {} may not be titled `forbidden`", change.kind),
                 });
             }
         }

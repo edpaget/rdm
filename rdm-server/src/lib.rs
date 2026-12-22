@@ -8,10 +8,16 @@
 //! PATCHes the resource as JSON. Users with JavaScript disabled retain
 //! read-only access to every page.
 
+// The test support shared with the integration suites names this crate.
+#[cfg(test)]
+extern crate self as rdm_server;
+
 /// Code-location annotation views and the shared comment-degradation label.
 pub mod annotation_views;
 /// Content negotiation via the `Accept` header.
 pub mod content_type;
+/// The fallback handler serving the routes and assets extensions declare.
+pub(crate) mod contributed;
 /// Error handling: core errors to RFC 9457 Problem Details responses.
 pub mod error;
 /// HAL+JSON response helpers and content negotiation guards.

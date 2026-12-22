@@ -18,16 +18,18 @@ pub const CHANGESET_HEADER: &str = "x-rdm-changeset";
 /// default: under `--autocommit` the write did reach a commit, so there is
 /// nothing pending to report. A resource route's response is mutating when
 /// its method is unsafe; an `/ops/{name}` response when the operation
-/// `mutates` ([`OpMutates`]) — a read, or a plan-repo operation that lands
-/// or drops what is already staged, stages nothing. Together with
+/// `mutates` — a read, or a plan-repo operation that lands or drops what is
+/// already staged, stages nothing; the response of a route an extension
+/// declares when it wrote something ([`OpMutates`]). Together with
 /// the per-mutation stderr warning this is what makes staging loud per
 /// *mutation* rather than per *process* — a boot line has long scrolled away
 /// by the time a week-old server stages a write.
 pub const STAGED_HEADER: &str = "x-rdm-staged";
 
-/// Marks an `/ops/{name}` response as the answer to a mutating operation's
-/// call, whatever its status: the header layer decides
-/// [`STAGED_HEADER`] from it, not from the method.
+/// Marks the response of an `/ops/{name}` call by whether its operation
+/// mutates, whatever its status, and that of an extension's route by whether
+/// it wrote: the header layer decides [`STAGED_HEADER`] from it, not from the
+/// method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpMutates(pub bool);
 
@@ -48,6 +50,10 @@ fn is_mutating(method: &axum::http::Method) -> bool {
 /// The request-forgery check ([`crate::forgery`]) is the outermost layer,
 /// so a forged request is refused before any other layer or handler sees
 /// it.
+///
+/// A path the server does not route itself is one an extension may have
+/// declared: the fallback handler ([`crate::contributed`]) serves it, behind
+/// the same layers.
 pub fn build_router(state: AppState) -> Router {
     let changeset = state.changeset.clone();
     let staged_notice = state.staged_notice();
@@ -177,6 +183,7 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::static_assets::styles_css),
         )
         .route("/favicon.ico", get(handlers::static_assets::favicon))
+        .fallback(crate::contributed::serve)
         .with_state(state)
         // Surfacing the pending changeset happens in exactly one place, so a
         // handler can never forget it.

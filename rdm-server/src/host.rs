@@ -16,7 +16,7 @@ use std::sync::Arc;
 use rdm_core::vocabulary::base_registry;
 use rdm_host::{
     CallContext, CallOutcome, ErrorClass, ExtensionError, ExtensionHost, ExtensionHostBuilder,
-    OperationSpec, Ports,
+    HttpMounts, OperationSpec, Ports, RouteOutcome, RouteRequest, RouteSpec,
 };
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::store::VersionedStore;
@@ -40,6 +40,11 @@ use crate::state::AppState;
 /// that could be a path on it. So an extension's operation does no more for
 /// an HTTP caller than the caller could ask for by name.
 ///
+/// Every host it builds mounts the routes and assets its extensions declare:
+/// at `/x/<extension>/`, or where [`mount_at`](Self::mount_at) says. The
+/// server's own paths are its own, so an extension that declares one of
+/// them, or one another extension has taken, is refused and listed at `/ops`.
+///
 /// # Examples
 ///
 /// ```
@@ -55,8 +60,31 @@ use crate::state::AppState;
 /// ```
 #[derive(Clone)]
 pub struct ServerHost {
-    build: Arc<dyn Fn() -> ExtensionHost<'static> + Send + Sync>,
+    build: Arc<dyn Fn() -> ExtensionHostBuilder<'static> + Send + Sync>,
+    mounts: HttpMounts,
     kinds: &'static KindRegistry,
+}
+
+/// The paths the server answers itself, which no extension may declare, and
+/// where the extensions' own go.
+fn server_mounts() -> HttpMounts {
+    [
+        "/healthz",
+        "/ops",
+        "/ops/{*rest}",
+        "/projects/{project}/docs",
+        "/projects/{project}/docs/{*rest}",
+        "/",
+        "/projects",
+        "/projects/{*rest}",
+        "/static/{*rest}",
+        "/favicon.ico",
+    ]
+    .into_iter()
+    .fold(
+        HttpMounts::new("/x", "/projects/{project}/docs/{kind}/{id}"),
+        HttpMounts::reserve,
+    )
 }
 
 impl ServerHost {
@@ -64,12 +92,28 @@ impl ServerHost {
     /// kinds, then once per request. A guard it installs
     /// ([`ExtensionHostBuilder::call_guard`]) is replaced by the server's.
     pub fn new(build: impl Fn() -> ExtensionHostBuilder<'static> + Send + Sync + 'static) -> Self {
-        let build = move || build().call_guard(crate::handlers::ops::serves).build();
-        let kinds: &'static KindRegistry = Box::leak(Box::new(build().into_kinds()));
         ServerHost {
             build: Arc::new(build),
-            kinds,
+            mounts: server_mounts(),
+            kinds: base_registry(),
         }
+        .with_kinds()
+    }
+
+    /// Mounts extension `extension`'s routes and assets at `at` — `/` for
+    /// the root — instead of `/x/<extension>`. The host is built once more,
+    /// for the kinds.
+    #[must_use]
+    pub fn mount_at(mut self, extension: &str, at: &str) -> Self {
+        self.mounts = self.mounts.mount(extension, at);
+        self.with_kinds()
+    }
+
+    /// The server host with the kinds its extensions declare, which depend
+    /// on the mounts: an extension refused for a route declares none.
+    fn with_kinds(mut self) -> Self {
+        self.kinds = Box::leak(Box::new(self.host().into_kinds()));
+        self
     }
 
     /// The kernel alone, over the base registry: no extension, so no
@@ -78,7 +122,8 @@ impl ServerHost {
     #[must_use]
     pub fn kernel_only() -> Self {
         ServerHost {
-            build: Arc::new(|| ExtensionHost::builder(base_registry()).build()),
+            build: Arc::new(|| ExtensionHost::builder(base_registry())),
+            mounts: server_mounts(),
             kinds: base_registry(),
         }
     }
@@ -87,6 +132,9 @@ impl ServerHost {
     #[must_use]
     pub fn host(&self) -> ExtensionHost<'static> {
         (self.build)()
+            .call_guard(crate::handlers::ops::serves)
+            .http(self.mounts.clone())
+            .build()
     }
 
     /// The kinds of document the server reads: those the host registers.
@@ -174,6 +222,15 @@ pub struct Session {
 impl Session {
     /// A session over `state`'s host and store for `request`.
     fn new(state: &AppState, request: RequestCall) -> Session {
+        Session::over(state, state.host(), request)
+    }
+
+    /// A session over `host`, one `state` built, and `state`'s store.
+    pub(crate) fn over(
+        state: &AppState,
+        host: ExtensionHost<'static>,
+        request: RequestCall,
+    ) -> Session {
         let store = state.store();
         let remotes = rdm_core::config::ConfiguredRemotes::at(&state.plan_root);
         let mut context = CallContext::new(request.actor);
@@ -186,7 +243,7 @@ impl Session {
         let workspace =
             WorkspaceOwner::for_project(&store, &state.plan_root, request.project.as_deref());
         Session {
-            host: state.host(),
+            host,
             kinds: state.kinds(),
             store,
             context,
@@ -225,6 +282,31 @@ impl Session {
             eprintln!("WARN: {op}: {report}");
         }
         self.mutated |= mutates;
+        Ok(outcome)
+    }
+
+    /// Serves `request` with `route`, which the session's host resolved it
+    /// to, as one top-level call ([`ExtensionHost::serve_route`]), with the
+    /// session's context and workspace. The reports its event subscribers
+    /// raise go to stderr, as [`call`](Self::call)'s do.
+    ///
+    /// # Errors
+    ///
+    /// The call's failure.
+    pub(crate) fn serve_route(
+        &mut self,
+        route: &RouteSpec,
+        request: &RouteRequest,
+    ) -> Result<RouteOutcome, ExtensionError> {
+        let ports =
+            Ports::new(&mut self.store, &self.context).with_workspace(self.workspace.ports());
+        let outcome = self
+            .host
+            .serve_route(ports, route, request)
+            .map_err(ExtensionError::from)?;
+        for report in &outcome.reports {
+            eprintln!("WARN: {}: {report}", route.op);
+        }
         Ok(outcome)
     }
 

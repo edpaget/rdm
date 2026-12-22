@@ -15,7 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rdm_devtools::ext_fixture::Scenario;
+use rdm_devtools::ext_fixture::{APP_JS, Scenario};
+use rdm_host::{EventDetail, EventName, Subscription};
 use serde_json::{Value, json};
 
 use ext_fixture::{Fixture, log_of, path_str, starts};
@@ -246,6 +247,90 @@ fn an_executable_s_nested_calls_are_held_to_the_http_policy() {
         project().json()["output"]["source"]["repo"],
         path_str(&local)
     );
+}
+
+/// A trusted executable's route and asset, declared in its manifest and
+/// answered over the protocol: a read, a write that calls a built-in's
+/// operation, and one an event subscriber refuses.
+#[cfg(unix)]
+#[test]
+fn a_trusted_executable_s_route_and_asset_are_served_under_x() {
+    let fx = Fixture::new();
+    let exe = fx.install(
+        "rdm-ext-fx",
+        Scenario {
+            routes: true,
+            subscriptions: vec![Subscription {
+                event: EventName::Validate,
+                kinds: vec!["task".to_string()],
+                detail: EventDetail::Full,
+            }],
+            ..Scenario::new("fx")
+        },
+    );
+    fx.write_global(&format!(
+        "[extensions.trusted.fx]\npath = {:?}\n",
+        path_str(&exe)
+    ));
+    let served = Served::start(&fx, &[]);
+
+    let echo = served.request("GET", "/x/fx/echo/a%2Fb", &[("X-Rdm-Actor", "ed")], "");
+    assert_eq!(echo.status, 200, "{}", echo.body);
+    assert_eq!(
+        echo.json(),
+        json!({ "text": "a/b", "mount": "/x/fx", "actor": "ed" })
+    );
+    assert_eq!(echo.header("x-rdm-staged"), None);
+
+    let script = served.get("/x/fx/app.js", "*/*");
+    assert_eq!(script.status, 200);
+    assert_eq!(script.body, APP_JS);
+    assert_eq!(script.header("content-type"), Some("text/javascript"));
+
+    let post = |slug: &str, title: &str| {
+        served.post(
+            "/x/fx/tasks?project=p",
+            &json!({ "slug": slug, "title": title }),
+        )
+    };
+    let show = |slug: &str| served.post("/ops/task.show", &json!({ "project": "p", "slug": slug }));
+    let refused = post("no", "forbidden");
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    assert!(
+        refused.body.contains("may not be titled"),
+        "{}",
+        refused.body
+    );
+    assert_eq!(refused.header("x-rdm-staged"), None);
+    assert_eq!(show("no").status, 404);
+
+    let created = post("yes", "Yes");
+    assert_eq!(created.status, 201, "{}", created.body);
+    assert!(created.header("x-rdm-staged").is_some());
+    let page = created.header("location").unwrap();
+    assert_eq!(
+        served.get(page, "application/hal+json").status,
+        200,
+        "{page}"
+    );
+    assert_eq!(show("yes").json()["output"]["title"], "Yes");
+}
+
+/// An extension the server's host has not registered is named once, at start.
+#[test]
+fn serve_names_a_refused_extension_when_it_starts() {
+    let fx = Fixture::new();
+    let missing = fx.dir("bin").join("rdm-ext-gone");
+    fx.write_global(&format!(
+        "[extensions.trusted.gone]\npath = {:?}\n",
+        path_str(&missing)
+    ));
+    let served = Served::start(&fx, &[]);
+    let boot = served.stderr();
+    let named = boot
+        .lines()
+        .filter(|line| line.starts_with("WARN: ") && line.contains("gone"));
+    assert_eq!(named.count(), 1, "{boot}");
 }
 
 #[test]

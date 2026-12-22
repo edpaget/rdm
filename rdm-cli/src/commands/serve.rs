@@ -21,13 +21,16 @@ pub struct ServeOptions {
 /// built-in, then the trusted executables `global` names
 /// ([`crate::extensions::server_host`]).
 ///
-/// The repo's `[extensions.required]` was checked against that host when
-/// the repo was opened, so a repo requiring an absent extension never
-/// starts a server.
+/// The repo's `[extensions.required]` was checked against the CLI's host
+/// when the repo was opened. It is checked again against the server's,
+/// which also refuses an extension for a route or asset it cannot serve, so
+/// a repo requiring an absent one never starts a server. An extension the
+/// server's host refused and the repo does not require is named on stderr.
 ///
 /// # Errors
 ///
-/// Returns an error if the quick filters are invalid, the tokio runtime
+/// Returns an error if the quick filters are invalid, the repo requires an
+/// extension the server's host does not have, the tokio runtime
 /// cannot be created, the listener cannot bind, or the server errors.
 pub fn run(
     root: PathBuf,
@@ -49,6 +52,12 @@ pub fn run(
     // `ServerOptions::resolve`. See `docs/scoping-model-decision.md`.
     let options = ServerOptions::resolve(autocommit, changeset, |key| std::env::var(key).ok());
     let host = crate::extensions::server_host(global);
+    let serving = host.host();
+    crate::extensions::ensure_requirements_in(&root, global, &serving)?;
+    for refusal in serving.refusals() {
+        eprintln!("WARN: {refusal}");
+    }
+    drop(serving);
     let rt = tokio::runtime::Runtime::new().context("failed to create tokio runtime")?;
     rt.block_on(async {
         // The changeset every HTTP mutation journals to, and the one
