@@ -85,13 +85,17 @@ impl Serving {
 
     /// The whole response to `GET path`.
     fn get(&self, path: &str) -> String {
+        self.get_from(path, &self.addr)
+    }
+
+    /// The whole response to `GET path` with `Host: host`.
+    fn get_from(&self, path: &str, host: &str) -> String {
         use std::io::{Read, Write};
 
         let mut stream = std::net::TcpStream::connect(&self.addr).unwrap();
         write!(
             stream,
-            "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-            self.addr
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
         )
         .unwrap();
         let mut response = String::new();
@@ -127,6 +131,57 @@ fn serve_advertises_its_changeset() {
         "the boot warning names it: {}",
         served.boot
     );
+}
+
+/// A host given by the flag, or by the variable, is answered for beside the
+/// loopback ones, and no other is.
+#[cfg(any(feature = "git", not(feature = "ext-web")))]
+#[test]
+fn serve_answers_an_allowed_host() {
+    for (args, env) in [
+        (&["--allowed-host", "rdm.example"][..], &[][..]),
+        (&[], &[("RDM_SERVER_ALLOWED_HOSTS", "rdm.example")]),
+    ] {
+        let served = Serving::start(args, env);
+        for (host, status) in [
+            (served.addr.as_str(), "200"),
+            ("rdm.example", "200"),
+            ("evil.example", "403"),
+        ] {
+            let response = served.get_from("/healthz", host);
+            let answered = response.split(' ').nth(1);
+            assert_eq!(answered, Some(status), "{host}: {response}");
+        }
+    }
+}
+
+/// `rdm serve` exits non-zero naming an allowed host that is no plain
+/// hostname, before it listens.
+#[test]
+fn serve_refuses_an_allowed_host_that_is_no_plain_hostname() {
+    let dir = tempfile::TempDir::new().unwrap();
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .arg("init")
+        .assert()
+        .success();
+    for (args, env) in [
+        (&["--allowed-host", "rdm.example:8443"][..], ""),
+        (&[], "rdm.example:8443"),
+    ] {
+        rdm()
+            .arg("--root")
+            .arg(dir.path())
+            .args(["serve", "--port", "0"])
+            .args(args)
+            .env("RDM_SERVER_ALLOWED_HOSTS", env)
+            .timeout(std::time::Duration::from_secs(60))
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("rdm.example:8443"))
+            .stderr(predicate::str::contains("listening").not());
+    }
 }
 
 /// A build without the web extension answers the operations, the generic

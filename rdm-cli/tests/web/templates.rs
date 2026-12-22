@@ -67,6 +67,7 @@ async fn the_status_vocabulary_is_the_update_operations_status_enum() {
         ),
     ] {
         let request = Request::get(path)
+            .header("host", "localhost")
             .header("accept", "text/html")
             .body(Body::empty())
             .unwrap();

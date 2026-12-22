@@ -60,6 +60,7 @@ impl Served {
             .env_remove("RDM_SESSION")
             .env_remove("RDM_SERVER_AUTOCOMMIT")
             .env_remove("RDM_SERVER_QUICK_FILTERS")
+            .env_remove("RDM_SERVER_ALLOWED_HOSTS")
             .env("HOME", fx.dir("home"))
             .env("XDG_CONFIG_HOME", fx.dir("config"))
             .env("XDG_CACHE_HOME", fx.dir("cache"))

@@ -263,6 +263,7 @@ fn annotations_page(root: &Path, annotations: Vec<Value>) -> String {
         ..Default::default()
     };
     let request = Request::get("/projects/demo/annotations?target=src/src/lib.rs")
+        .header("host", "localhost")
         .header("accept", "text/html")
         .body(Body::empty())
         .unwrap();

@@ -546,7 +546,8 @@ mod tests {
                 .unwrap();
             let building = tokio::spawn(app.clone().oneshot(request));
             latch.parked(1).await;
-            let healthy = Request::get("/healthz").body(Body::empty()).unwrap();
+            let healthy = Request::get("/healthz").header("host", "localhost");
+            let healthy = healthy.body(Body::empty()).unwrap();
             let healthy = app.clone().oneshot(healthy).await.unwrap();
             assert_eq!(healthy.status(), StatusCode::OK);
             assert!(!building.is_finished(), "{method} {path} built no host");

@@ -7,6 +7,7 @@ use rdm_kernel::session::SessionId;
 use rdm_kernel::store::VersionedStore;
 use rdm_store_fs::FsStore;
 
+use crate::forgery::AllowedHost;
 use crate::host::ServerHost;
 
 /// Constructs a fresh [`VersionedStore`] instance rooted at the given path,
@@ -74,12 +75,22 @@ pub struct AppState {
     pub changeset: Option<String>,
     /// Whether the server is bound to loopback only.
     ///
-    /// While it is set, the request-forgery layer refuses (403) a request
-    /// with an unsafe method whose `Host` header is not `localhost`,
-    /// `127.0.0.1` or `[::1]`, on any port, which defeats DNS rebinding. Defaults to `true`; `rdm serve`
-    /// clears it when `--bind` names a non-loopback address, the operator
-    /// opting into network exposure.
+    /// While it is set, the request-forgery layer refuses (403) a request of
+    /// any method whose `Host` header names neither a loopback host
+    /// (`localhost`, `127.0.0.1`, `[::1]`) nor one of
+    /// [`allowed_hosts`](Self::allowed_hosts), on any port, which defeats
+    /// DNS rebinding. Defaults to `true`; `rdm serve` clears it when
+    /// `--bind` names a non-loopback address, the operator opting into
+    /// network exposure.
     pub loopback_only: bool,
+    /// The hostnames a server bound to loopback answers for besides its
+    /// loopback ones, for reads and writes, on any port.
+    ///
+    /// Empty by default; `rdm serve` fills it from `--allowed-host`. It
+    /// lifts the hostname check only: a cross-site form post to an allowed
+    /// host is still refused. It has no effect while
+    /// [`loopback_only`](Self::loopback_only) is unset.
+    pub allowed_hosts: Vec<AllowedHost>,
     /// The host every request is served by, and the kinds it registers.
     ///
     /// Given by the embedder — `rdm serve` hands over the CLI's host, every
@@ -234,6 +245,7 @@ impl Default for AppState {
             mutation_policy: MutationPolicy::default(),
             changeset: None,
             loopback_only: true,
+            allowed_hosts: Vec::new(),
             host: ServerHost::kernel_only(),
             edge_cache: Arc::default(),
         }

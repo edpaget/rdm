@@ -381,12 +381,12 @@ fn plan_repo() -> (TempDir, String, String) {
     (dir, draft, submitted)
 }
 
-/// The server's answer to `request` over the plan repo at `dir`: its status
-/// and headers, and its body.
-async fn answer(dir: &TempDir, request: Request<Body>) -> (Parts, String) {
+/// The answer to `request` of a server over the plan repo at `dir`, bound to
+/// loopback or not: its status and headers, and its body.
+async fn answer(dir: &TempDir, loopback_only: bool, request: Request<Body>) -> (Parts, String) {
     let state = AppState {
         host: crate::test_host(),
-        loopback_only: false,
+        loopback_only,
         plan_root: dir.path().to_path_buf(),
         ..Default::default()
     };
@@ -394,6 +394,26 @@ async fn answer(dir: &TempDir, request: Request<Body>) -> (Parts, String) {
     let (parts, body) = response.into_parts();
     let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
     (parts, String::from_utf8(body.to_vec()).unwrap())
+}
+
+/// A `method` of `path` accepting `accept`, sending `sends`, as made to
+/// `host`.
+fn request(method: &str, path: &str, accept: &str, sends: &Sends, host: &str) -> Request<Body> {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", host)
+        .header("accept", accept);
+    let request = match sends {
+        Nothing => request.body(Body::empty()),
+        Json(body) => request
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string())),
+        Form(body) => request
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(*body)),
+    };
+    request.unwrap()
 }
 
 /// The value of response header `name`; empty when it has none.
@@ -413,20 +433,8 @@ async fn every_route_answers_for_its_resource() {
                 text.replace("{draft}", &draft)
                     .replace("{submitted}", &submitted)
             };
-            let request = Request::builder()
-                .method(method)
-                .uri(named(path))
-                .header("accept", accept);
-            let request = match &sends {
-                Nothing => request.body(Body::empty()),
-                Json(body) => request
-                    .header("content-type", "application/json")
-                    .body(Body::from(body.to_string())),
-                Form(body) => request
-                    .header("content-type", "application/x-www-form-urlencoded")
-                    .body(Body::from(*body)),
-            };
-            let (got, body) = answer(&dir, request.unwrap()).await;
+            let request = request(method, &named(path), accept, &sends, "localhost");
+            let (got, body) = answer(&dir, false, request).await;
             let (typed, location) = (header(&got, "content-type"), header(&got, "location"));
             let at = format!("{method} {path} as {accept}: {body}");
             assert_eq!(got.status, status, "{at}");
@@ -452,12 +460,36 @@ async fn every_route_answers_for_its_resource() {
             let request = Request::builder().uri(path).header("if-none-match", tag);
             request.body(Body::empty()).unwrap()
         };
-        let (got, body) = answer(&dir, ask("\"other\"")).await;
+        let (got, body) = answer(&dir, false, ask("\"other\"")).await;
         assert_eq!(got.status, 200, "{path}");
         assert_eq!(header(&got, "content-type"), media_type, "{path}");
         assert_eq!(header(&got, "cache-control"), caching, "{path}");
         assert!(!body.is_empty(), "{path}");
-        let (kept, body) = answer(&dir, ask(header(&got, "etag"))).await;
+        let (kept, body) = answer(&dir, false, ask(header(&got, "etag"))).await;
         assert_eq!((kept.status.as_u16(), body.as_str()), (304, ""), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn no_route_answers_a_foreign_host_while_bound_to_loopback() {
+    // A refused request writes nothing, so all share one plan repo.
+    let (dir, draft, submitted) = plan_repo();
+    let routes = cases()
+        .into_iter()
+        .map(|((method, path, sends), _)| (method, path, sends));
+    let assets = ASSETS.map(|(path, ..)| ("GET", path, Nothing));
+    for (method, path, sends) in routes.chain(assets) {
+        let path = path
+            .replace("{draft}", &draft)
+            .replace("{submitted}", &submitted);
+        let request = request(method, &path, HTML, &sends, "evil.example");
+        let (got, body) = answer(&dir, true, request).await;
+        let at = format!("{method} {path}: {body}");
+        assert_eq!(got.status, 403, "{at}");
+        assert_eq!(
+            header(&got, "content-type"),
+            "application/problem+json",
+            "{at}"
+        );
     }
 }

@@ -23,8 +23,8 @@ pub mod content_type;
 pub(crate) mod contributed;
 /// Error handling: core errors to RFC 9457 Problem Details responses.
 pub mod error;
-/// The request-forgery check every unsafe request passes.
-pub(crate) mod forgery;
+/// The request-forgery check every request passes.
+pub mod forgery;
 /// HTTP request handlers.
 pub mod handlers;
 /// The extension host the server is given, and handlers read plan items

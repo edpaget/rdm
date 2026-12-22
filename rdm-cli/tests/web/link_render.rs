@@ -72,6 +72,7 @@ fn referencing(store: &FsStore, slug: &str) -> Vec<ReferencedByEntry> {
         ..Default::default()
     };
     let request = axum::http::Request::get(format!("/projects/demo/tasks/{slug}"))
+        .header("host", "localhost")
         .header("accept", "text/html")
         .body(axum::body::Body::empty())
         .unwrap();

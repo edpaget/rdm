@@ -112,6 +112,16 @@ pub(crate) enum Command {
         /// Address to bind to.
         #[arg(long, default_value = "127.0.0.1")]
         bind: String,
+        /// Hostname to answer for besides `localhost` and the loopback
+        /// addresses, while bound to loopback.
+        ///
+        /// A plain hostname, valid on any port (e.g. `rdm.example`), for a
+        /// proxy on this machine that passes its own hostname on. Repeat to
+        /// add more. Overrides the `RDM_SERVER_ALLOWED_HOSTS` env var
+        /// (comma-separated). Without effect on a non-loopback `--bind`,
+        /// which answers for any host.
+        #[arg(long = "allowed-host", value_name = "HOST")]
+        allowed_host: Vec<String>,
         /// Quick-filter chip to render on list pages.
         ///
         /// Format: `Label:tag` (e.g. `Bugs:bug`). Repeat to add more.

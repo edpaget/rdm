@@ -58,6 +58,7 @@ async fn get(host: &ServerHost, root: &Path, path: &str, accept: &str) -> String
         ..Default::default()
     };
     let request = Request::get(path)
+        .header("host", "localhost")
         .header("accept", accept)
         .body(Body::empty())
         .unwrap();

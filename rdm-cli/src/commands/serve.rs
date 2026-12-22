@@ -1,7 +1,12 @@
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use anyhow::{Context, Result};
+use rdm_server::forgery::AllowedHost;
 use rdm_server::state::ServerOptions;
+
+/// The environment variable of the allowed hosts, comma-separated.
+const ALLOWED_HOSTS_ENV: &str = "RDM_SERVER_ALLOWED_HOSTS";
 
 /// What `rdm serve` was asked for on its command line.
 pub struct ServeOptions {
@@ -9,6 +14,8 @@ pub struct ServeOptions {
     pub port: u16,
     /// The address to bind to.
     pub bind: String,
+    /// The `--allowed-host` names.
+    pub allowed_host: Vec<String>,
     /// The `--quick-filter` chips.
     pub quick_filter: Vec<String>,
     /// `--autocommit`.
@@ -29,9 +36,9 @@ pub struct ServeOptions {
 ///
 /// # Errors
 ///
-/// Returns an error if the quick filters are invalid, the repo requires an
-/// extension the server's host does not have, the tokio runtime
-/// cannot be created, the listener cannot bind, or the server errors.
+/// Returns an error if an allowed host or a quick filter is invalid, the
+/// repo requires an extension the server's host does not have, the tokio
+/// runtime cannot be created, the listener cannot bind, or the server errors.
 pub fn run(
     root: PathBuf,
     global: &rdm_core::config::GlobalConfig,
@@ -40,10 +47,17 @@ pub fn run(
     let ServeOptions {
         port,
         bind,
+        allowed_host,
         quick_filter,
         autocommit,
         changeset,
     } = options;
+    let loopback_only = is_loopback(&bind);
+    let env = std::env::var(ALLOWED_HOSTS_ENV).ok();
+    let allowed_hosts = allowed_hosts(&allowed_host, env.as_deref())?;
+    if let Some(notice) = allowed_hosts_notice(loopback_only, &allowed_hosts) {
+        eprintln!("{notice}");
+    }
     let quick_filters = quick_filter_override(&quick_filter).context("invalid quick filter")?;
     if quick_filters.is_some() && cfg!(not(feature = "ext-web")) {
         eprintln!(
@@ -69,7 +83,8 @@ pub fn run(
         // `X-Rdm-Changeset`.
         let state = rdm_server::state::AppState {
             plan_root: root.clone(),
-            loopback_only: is_loopback(&bind),
+            loopback_only,
+            allowed_hosts,
             mutation_policy: options.mutation_policy,
             host,
             ..Default::default()
@@ -125,6 +140,43 @@ async fn shutdown_signal() {
     }
 
     eprintln!("\nShutting down gracefully...");
+}
+
+/// The hostnames the operator allows a loopback server to answer for: the
+/// `--allowed-host` flags, else `env`, the value of
+/// `RDM_SERVER_ALLOWED_HOSTS`; they do not merge. Never the plan repo's
+/// `rdm.toml`, which a pull could change to widen access.
+///
+/// # Errors
+///
+/// A value of either that is no plain hostname, a blank one in the
+/// variable's list included. A blank variable counts as unset.
+fn allowed_hosts(flags: &[String], env: Option<&str>) -> Result<Vec<AllowedHost>> {
+    let (source, values): (_, Vec<&str>) = match env {
+        _ if !flags.is_empty() => ("--allowed-host", flags.iter().map(String::as_str).collect()),
+        Some(list) if !list.trim().is_empty() => {
+            (ALLOWED_HOSTS_ENV, list.split(',').map(str::trim).collect())
+        }
+        _ => return Ok(Vec::new()),
+    };
+    values
+        .into_iter()
+        .map(|value| AllowedHost::from_str(value).with_context(|| format!("invalid {source}")))
+        .collect()
+}
+
+/// The warning that `allowed` does nothing, for a server that is not bound to
+/// loopback and so checks no hostname; `None` when there is nothing to say.
+fn allowed_hosts_notice(loopback_only: bool, allowed: &[AllowedHost]) -> Option<String> {
+    if loopback_only || allowed.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = allowed.iter().map(AllowedHost::to_string).collect();
+    Some(format!(
+        "WARN: the allowed hosts ({}) have no effect: this server is not bound to loopback, so \
+         it answers for any host",
+        names.join(", ")
+    ))
 }
 
 /// The quick filters the operator gave the server, which replace the plan
@@ -189,6 +241,69 @@ mod loopback {
         for bind in ["0.0.0.0", "::", "192.168.1.10", "example.com"] {
             assert!(!is_loopback(bind), "{bind}");
         }
+    }
+}
+
+#[cfg(test)]
+mod allowed_hosts {
+    use super::{allowed_hosts, allowed_hosts_notice};
+
+    fn flags(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    fn resolved(given: &[&str], env: Option<&str>) -> Vec<String> {
+        let hosts = allowed_hosts(&flags(given), env).unwrap();
+        hosts.iter().map(|host| host.to_string()).collect()
+    }
+
+    #[test]
+    fn allowed_host_flags_replace_the_variable() {
+        let none: [&str; 0] = [];
+        assert_eq!(resolved(&[], None), none);
+        assert_eq!(resolved(&[], Some("")), none);
+        assert_eq!(resolved(&[], Some("  ")), none);
+        assert_eq!(
+            resolved(&[], Some(" a.example , b.example")),
+            ["a.example", "b.example"]
+        );
+        assert_eq!(
+            resolved(&["c.example", "d.example"], Some("a.example")),
+            ["c.example", "d.example"]
+        );
+        // The variable is not even read.
+        assert_eq!(resolved(&["c.example"], Some("*")), ["c.example"]);
+    }
+
+    #[test]
+    fn an_invalid_allowed_host_names_its_source_and_value() {
+        for (given, env, source, value) in [
+            (&["ok", "a:1"][..], None, "--allowed-host", "`a:1`"),
+            (&[""], None, "--allowed-host", "``"),
+            (
+                &[],
+                Some("ok, *.ts.net"),
+                "RDM_SERVER_ALLOWED_HOSTS",
+                "`*.ts.net`",
+            ),
+            (&[], Some("a,,b"), "RDM_SERVER_ALLOWED_HOSTS", "``"),
+        ] {
+            let err = allowed_hosts(&flags(given), env).unwrap_err();
+            let said = format!("{err:#}");
+            assert!(said.contains(source), "{said}");
+            assert!(said.contains(value), "{said}");
+        }
+    }
+
+    #[test]
+    fn allowed_hosts_off_loopback_are_said_to_have_no_effect() {
+        let given = allowed_hosts(&flags(&["rdm.example"]), None).unwrap();
+        assert_eq!(allowed_hosts_notice(true, &given), None);
+        assert_eq!(allowed_hosts_notice(true, &[]), None);
+        assert_eq!(allowed_hosts_notice(false, &[]), None);
+        let notice = allowed_hosts_notice(false, &given).unwrap();
+        assert!(notice.starts_with("WARN: "), "{notice}");
+        assert!(notice.contains("rdm.example"), "{notice}");
     }
 }
 

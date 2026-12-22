@@ -57,7 +57,7 @@ fn is_mutating(method: &axum::http::Method) -> bool {
 pub fn build_router(state: AppState) -> Router {
     let changeset = state.changeset.clone();
     let staged_notice = state.staged_notice();
-    let loopback_only = state.loopback_only;
+    let guarded = state.clone();
     Router::new()
         .route("/healthz", get(handlers::health::healthz))
         .route("/projects/{project}/docs", get(handlers::docs::docs_index))
@@ -106,7 +106,7 @@ pub fn build_router(state: AppState) -> Router {
             },
         ))
         .layer(axum::middleware::from_fn_with_state(
-            loopback_only,
+            guarded,
             crate::forgery::guard,
         ))
 }

@@ -7,12 +7,20 @@ rdm includes a REST API server for programmatic integrations beyond the CLI.
 ```bash
 rdm serve --port 8400
 rdm serve --autocommit --changeset web-ui   # commit every mutation, into changeset web-ui
+rdm serve --allowed-host rdm.example        # also answer for the hostname rdm.example
 ```
 
 `rdm serve` is the only way to start the server; there is no separate
 `rdm-server` binary. It binds to `127.0.0.1` by default. Use `--bind` to
 change the bind address. `--autocommit` and `--changeset <ID>` are described
 under [Committing on every mutation](#committing-on-every-mutation).
+
+While bound to loopback, the server answers only for a loopback hostname.
+`--allowed-host <HOST>` adds another; repeat it for more. Or set
+`RDM_SERVER_ALLOWED_HOSTS` to a comma-separated list. Any flag replaces the
+variable; the two do not merge. A value that is not a plain hostname (one with
+a scheme, port, path or wildcard, or an IPv6 address) stops the start. See
+[Request-forgery check](#request-forgery-check).
 
 The server serves the same extensions the CLI runs: every built-in this build
 compiles in, then each executable extension the global config trusts. It
@@ -275,16 +283,20 @@ review or a run record — to its generic page.
 
 ## Request-forgery check
 
-One router layer guards every route, before any handler runs. It acts only on
-an unsafe method (anything but `GET`, `HEAD` and `OPTIONS`):
+One router layer guards every route, before any handler runs. It makes two
+checks, and refuses with `403` problem details, whatever the `Accept` header:
 
-- **Loopback `Host`.** While the server is bound to loopback (the default), a
-  request whose `Host` header is not `localhost`, `127.0.0.1` or `[::1]` (any
-  port) is `403`, which defeats DNS rebinding. Binding `rdm serve --bind` to a
-  non-loopback address is the operator opting into network exposure, under the
-  server's existing model: no authentication, as for every mutating route.
-- **Cross-site requests.** Whatever the bind address, a request that does not
-  declare a JSON body is `403` when it is cross-site: its `Sec-Fetch-Site` is
+- **`Host`.** While the server is bound to loopback (the default), a request of
+  any method to any path, `/healthz` and assets included, is `403` unless every
+  host it names is accepted, which defeats DNS rebinding. Accepted are
+  `localhost`, a loopback address (`127.0.0.0/8` or `[::1]`) and each
+  [allowed host](#allowed-hosts), on any port. A request that names no host is
+  refused too. Binding `rdm serve --bind` to a non-loopback address turns this
+  check off: it is the operator opting into network exposure, under the
+  server's existing model of no authentication.
+- **Cross-site writes.** Whatever the bind address, a request with an unsafe
+  method (anything but `GET`, `HEAD` and `OPTIONS`) that does not declare a
+  JSON body is `403` when it is cross-site: its `Sec-Fetch-Site` is
   present and neither `same-origin` nor `none`, or, without that header, its
   `Origin` is present and names another host than the `Host` header
   (`Origin: null` included). A request with neither header (`curl`, a script)
@@ -294,6 +306,24 @@ an unsafe method (anything but `GET`, `HEAD` and `OPTIONS`):
   preflight. Every other type is refused, because a browser sends many without
   a preflight — a form's, `text/plain`, none at all, a link's `ping` or a
   content security policy's report — and so is one the server cannot read.
+
+### Allowed hosts
+
+A proxy on the same machine may pass on the hostname it is reached by, instead
+of the server's own. Name that hostname when starting the server:
+
+```bash
+rdm serve --port 8400 --allowed-host devbox.example.ts.net   # behind a proxy to 127.0.0.1:8400
+```
+
+- Reads and writes naming the host are then answered, on any port. A subdomain
+  is another host, and there are no wildcards.
+- Only the `Host` check is lifted. A cross-site form post to the host is still
+  refused, one from a page on another allowed host included.
+- It restricts nothing on a non-loopback bind, where the `Host` check does not
+  run; the server warns so at start.
+- Allowed hosts come from `--allowed-host` and `RDM_SERVER_ALLOWED_HOSTS` only,
+  never from the plan repo's `rdm.toml`, where a pull could widen access.
 
 ## Review comments
 

@@ -162,6 +162,7 @@ fn run() -> Result<()> {
         Command::Serve {
             port,
             bind,
+            allowed_host,
             quick_filter,
             autocommit,
             changeset,
@@ -171,6 +172,7 @@ fn run() -> Result<()> {
             commands::serve::ServeOptions {
                 port,
                 bind,
+                allowed_host,
                 quick_filter,
                 autocommit,
                 changeset,
