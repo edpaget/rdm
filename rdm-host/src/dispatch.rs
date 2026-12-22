@@ -202,11 +202,19 @@ impl ExtensionHost<'_> {
     ///
     /// # Errors
     ///
-    /// As [`call`](Self::call); also [`Error::InvalidOutput`] when the
-    /// output is no response, or one with a status outside 200 to 599, a
-    /// header a route may not set
-    /// ([`RESPONSE_HEADERS`](crate::http::RESPONSE_HEADERS)), a cookie the
-    /// route does not declare, or a body without a media type or content.
+    /// As [`call`](Self::call); also [`Error::InvalidOutput`], naming each
+    /// violation, when the output is no response, or one with:
+    ///
+    /// - a status outside 200 to 599;
+    /// - a status of 301, 302, 303, 307 or 308 and no `location` header;
+    /// - a header a route may not set
+    ///   ([`RESPONSE_HEADERS`](crate::http::RESPONSE_HEADERS)), or one whose
+    ///   value is not visible ASCII and spaces;
+    /// - a cookie the route does not declare;
+    /// - a body with no media type, or with a malformed one: not
+    ///   `type/subtype`, or with parameters that are not visible ASCII;
+    /// - a body whose content is not exactly one of text and base64, or is
+    ///   base64 that does not decode.
     pub fn serve_route<S: VersionedStore>(
         &mut self,
         ports: Ports<'_, S>,

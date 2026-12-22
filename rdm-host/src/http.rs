@@ -1029,9 +1029,11 @@ pub const RESPONSE_HEADERS: [&str; 9] = [
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RouteResponse {
-    /// The status, 200 to 599.
+    /// The status, 200 to 599. A 301, 302, 303, 307 or 308 needs a
+    /// `location` among the [`headers`](Self::headers).
     pub status: u16,
-    /// Headers, each one of [`RESPONSE_HEADERS`] in any case.
+    /// Headers, each one of [`RESPONSE_HEADERS`] in any case, its value
+    /// visible ASCII and spaces.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
     /// The cookies it sets.
@@ -1043,7 +1045,8 @@ pub struct RouteResponse {
 }
 
 impl RouteResponse {
-    /// An answer of `status`, with no body.
+    /// An answer of `status`, with no body. For a redirect that is not a
+    /// `303` ([`redirect`](Self::redirect)), add its `location`.
     #[must_use]
     pub fn new(status: u16) -> RouteResponse {
         RouteResponse {

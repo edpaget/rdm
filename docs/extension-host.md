@@ -803,8 +803,9 @@ A route names the operation that answers it:
   literal wins over a parameter, and a parameter over a catch-all.
 - **`op`** is one of the manifest's own operations, and not a `local` one.
 - **`produces`** lists the media types it answers in, best first; the server
-  negotiates over them and gives the operation the winner. The default is
-  `text/html`.
+  negotiates over them and gives the operation the winner. A route that does
+  not say answers in `text/html`, `application/hal+json` and
+  `application/json`, in that order, so its operation must handle all three.
 - **`cookies`** names the cookies the operation reads and may set. No other
   cookie reaches it.
 - **`context`** maps a call-context entry to the property of a JSON body it
@@ -825,15 +826,18 @@ the operation's spec. The host checks the response whatever the operation's
 output schema says, and one that fails is invalid output, which writes
 nothing:
 
-- the status is `200`-`299`, `400`-`599`, or a `301`, `302`, `303`, `307` or
-  `308` with a `location`;
+- the status is from `200` to `599`, and a `301`, `302`, `303`, `307` or
+  `308` has a `location`;
 - the headers are among `cache-control`, `content-disposition`,
-  `content-language`, `content-security-policy`, `etag`, `last-modified`,
-  `location`, `referrer-policy` and `vary` — so no route can send a CORS
-  header, or one of the server's own; the content type is the body's
-  `media_type`;
-- a cookie set is a declared one. The server adds `Path=/`, `SameSite=Lax`
-  and `HttpOnly`.
+  `content-language`, `etag`, `last-modified`, `link`, `location`,
+  `retry-after` and `vary`, in any case — so no route can send a CORS
+  header, or one of the server's own — and each value is visible ASCII and
+  spaces;
+- a cookie set is a declared one. The server percent-encodes its value and
+  adds `Path=<mount>` (`/x/acme`; `/` for an extension mounted at the root),
+  `SameSite=Lax` and `HttpOnly`;
+- a body has a `media_type`, `type/subtype` with any parameters, which is
+  sent as the content type, and exactly one of `text` and `base64`.
 
 **Serving one is one top-level call.** `ExtensionHost::serve_route` runs the
 operation as [`call`](#one-top-level-operation-is-one-changeset) does, with

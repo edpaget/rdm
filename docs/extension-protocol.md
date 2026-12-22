@@ -472,6 +472,11 @@ segments, the extension fills to link a document. A kind that is not in
 }
 ```
 
+The host checks more of a response than this schema says — which statuses,
+headers and cookies it may hold, and that a body has a `media_type` — and
+one that fails is an error that writes nothing: see
+[Routes](extension-host.md#routes).
+
 **HttpBody** — a request's or a response's body: `text`, or `base64` for
 content that is not UTF-8, never both:
 
