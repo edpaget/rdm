@@ -69,7 +69,6 @@ fn setup() -> (TempDir, AppState) {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     (dir, state)
@@ -362,7 +361,7 @@ The widget login needs a second look.
             "phase",
             "/projects/demo/roadmaps/widget-launch/phases/phase-1-design",
         ),
-        ("review", "/projects/demo/reviews/2026-01-09-1000-abcd"),
+        ("review", "/projects/demo/docs/review/2026-01-09-1000-abcd"),
         ("roadmap", "/projects/demo/roadmaps/widget-launch"),
     ] {
         assert!(

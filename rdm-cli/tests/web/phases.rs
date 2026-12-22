@@ -67,7 +67,6 @@ fn setup() -> (TempDir, AppState) {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     (dir, state)
@@ -634,7 +633,6 @@ fn setup_with_phase_tags() -> (TempDir, AppState) {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     (dir, state)

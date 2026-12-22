@@ -264,19 +264,19 @@ async fn every_registered_kind_reads_in_json_hal_and_html() {
         .json("/projects/demo/docs/task/t1", "application/hal+json")
         .await;
     assert!(
-        hrefs(&hal, "rdm:link").contains(&"/projects/demo/docs/roadmap/r".to_string()),
+        hrefs(&hal, "rdm:link").contains(&"/projects/demo/roadmaps/r".to_string()),
         "{hal}"
     );
     let hal = s
         .json("/projects/demo/docs/roadmap/r", "application/hal+json")
         .await;
     assert!(
-        hrefs(&hal, "rdm:backlink").contains(&"/projects/demo/docs/task/t1".to_string()),
+        hrefs(&hal, "rdm:backlink").contains(&"/projects/demo/tasks/t1".to_string()),
         "{hal}"
     );
     let roadmap = s.html("/projects/demo/docs/roadmap/r").await;
     assert!(
-        roadmap.contains(r#"<a href="/projects/demo/docs/task/t1">task/t1</a>"#),
+        roadmap.contains(r#"<a href="/projects/demo/tasks/t1">task/t1</a>"#),
         "the page lists its backlinks: {roadmap}"
     );
 
@@ -327,11 +327,11 @@ async fn unknown_kind_and_missing_document_are_not_found() {
 }
 
 #[tokio::test]
-async fn the_generic_page_links_documents_to_their_docs_urls() {
+async fn the_generic_page_links_documents_to_their_canonical_pages() {
     let s = seeded().await;
     let html = s.html("/projects/demo/docs/task/t1").await;
     assert!(
-        html.contains(r#"href="/projects/demo/docs/roadmap/r""#),
+        html.contains(r#"href="/projects/demo/roadmaps/r""#),
         "{html}"
     );
 }

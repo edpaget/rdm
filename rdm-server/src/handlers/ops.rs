@@ -56,7 +56,7 @@ use serde_json::{Value, json};
 
 use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
-use crate::host::{RequestCall, request_actor, unknown_operation};
+use crate::host::{RequestCall, home, request_actor, unknown_operation};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
 use crate::source_repo::names_a_remote;
@@ -423,6 +423,7 @@ pub async fn list_operations(
             hal_body(&HalResource::new(listing(&host), "/ops").with_links("rdm:operation", links))
         }
         Representation::Html => html_body(&OpsPage {
+            home: home(&host),
             operations: host
                 .operations()
                 .into_iter()
@@ -458,6 +459,7 @@ pub async fn describe_operation(
         Representation::Html => {
             let pretty = |schema: &Value| serde_json::to_string_pretty(schema).unwrap_or_default();
             html_body(&OpDetailPage {
+                home: home(&host),
                 name: spec.name.clone(),
                 extension: extension.to_string(),
                 summary: spec.summary.clone(),

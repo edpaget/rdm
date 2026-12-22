@@ -60,7 +60,7 @@ use rdm_host::{Extension, ExtensionError, Host, Manifest};
 use serde_json::Value;
 
 /// The extension's error codes and manifest.
-const KIT: Kit = Kit::new("web");
+const KIT: Kit = Kit::new(WebExtension::NAME);
 
 /// The `web` extension.
 #[derive(Debug, Default)]
@@ -69,6 +69,9 @@ pub struct WebExtension {
 }
 
 impl WebExtension {
+    /// The extension's name.
+    pub const NAME: &'static str = "web";
+
     /// The extension, whose list pages show the quick filters of the plan
     /// repo's `[server] quick_filters`, read on each request.
     #[must_use]

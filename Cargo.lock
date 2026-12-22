@@ -2251,6 +2251,7 @@ dependencies = [
  "rdm-ext-runs",
  "rdm-ext-search",
  "rdm-ext-tasks",
+ "rdm-ext-web",
  "rdm-ext-worktrees",
  "rdm-extkit",
  "rdm-git",
@@ -2596,7 +2597,6 @@ version = "0.25.0"
 dependencies = [
  "askama",
  "axum",
- "chrono",
  "headers-accept",
  "mediatype",
  "percent-encoding",

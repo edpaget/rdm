@@ -12,24 +12,31 @@
 //! Each answers in JSON (the operation's output as it is), HAL (that, with
 //! `_links`) and HTML ([`Representation`]). An unregistered kind, or a
 //! document that does not exist, is 404 problem details.
+//!
+//! A link to another document, or to a source location, goes to the page an
+//! extension contributes for it ([`Pages`]): the `web` extension's page of a
+//! task, say. A document without one is linked at its page here, and a
+//! source location without one not at all. A document with a contributed page
+//! names it as its canonical one (`_links.canonical`); `self`, the
+//! collections and what they list stay here.
 
 use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use rdm_kernel::kind::KindRegistry;
+use rdm_html::links::resolve_text;
+use rdm_kernel::kind::{DocRef, KindRegistry};
 use rdm_kernel::link::Link;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
-use crate::host::{RequestCall, Session};
+use crate::host::{DOCS_PAGE, RequestCall, Session, home};
 use crate::problem::ProblemDetail;
-use crate::review_views::docs_href;
 use crate::state::AppState;
 use crate::templates::{DocDetailPage, DocEntryView, DocLinkView, DocListPage, DocsIndexPage};
-use rdm_host::ExtensionError;
+use rdm_host::{ExtensionError, Pages};
 use rdm_html::hal::{HalLink, HalResource};
 
 /// The query a document read takes.
@@ -107,6 +114,11 @@ async fn read<T: Send + 'static>(
         .map_err(|err| failed(&err))
 }
 
+/// The generic page of document `<kind>/<id>`.
+fn docs_href(project: &str, kind: &str, id: &str) -> String {
+    Pages::fallback(DOCS_PAGE).document(project, &DocRef::new(kind, id))
+}
+
 /// The title of document `doc` (as `doc.get` gives it): the decoded value
 /// of its kind's title field, else its id.
 fn title_of(kinds: &KindRegistry, doc: &Value) -> String {
@@ -164,6 +176,10 @@ pub async fn docs_index(
     Path(project): Path<String>,
     representation: Representation,
 ) -> Response {
+    let home = match read(&state, &project, |session| Ok(home(session.host()))).await {
+        Ok(home) => home,
+        Err(response) => return response,
+    };
     let kinds: Vec<&str> = state.kinds().kinds().map(|kind| kind.name()).collect();
     let value = json!({ "project": project, "kinds": kinds });
     let collection = |kind: &str| format!("/projects/{project}/docs/{kind}");
@@ -184,6 +200,7 @@ pub async fn docs_index(
             )
         }
         Representation::Html => html_body(&DocsIndexPage {
+            home,
             project: project.clone(),
             kinds: kinds
                 .iter()
@@ -208,12 +225,15 @@ pub async fn list_docs(
         return unknown_kind(kinds, &kind);
     }
     let input = json!({ "project": project, "kinds": [kind] });
-    let listed = match read(&state, &project, move |session| {
-        Ok(session.call("doc.list", input)?.output)
+    let (listed, home) = match read(&state, &project, move |session| {
+        Ok((
+            session.call("doc.list", input)?.output,
+            home(session.host()),
+        ))
     })
     .await
     {
-        Ok(listed) => listed,
+        Ok(read) => read,
         Err(response) => return response,
     };
     let docs = listed.as_array().cloned().unwrap_or_default();
@@ -227,6 +247,7 @@ pub async fn list_docs(
     match representation {
         Representation::Json => json_body(&listed),
         Representation::Html => html_body(&DocListPage {
+            home,
             project: project.clone(),
             kind: kind.clone(),
             docs: docs
@@ -270,21 +291,36 @@ fn edges(
         .unwrap_or_default())
 }
 
-/// The page an edge's target `uri` names: a document's generic page, or a
-/// code location's or commit's annotations page.
-fn target_href(kinds: &KindRegistry, project: &str, uri: &str) -> Option<String> {
+/// The page of an edge's target `uri` in `pages`: a document's, or the one
+/// showing a code location or commit, when there is one.
+fn target_href(kinds: &KindRegistry, pages: &Pages, project: &str, uri: &str) -> Option<String> {
     match rdm_kernel::link::parse_in(kinds, uri).ok()? {
-        Link::Doc(doc) | Link::Part { doc, .. } => Some(docs_href(project, doc.kind(), doc.id())),
+        Link::Doc(doc) | Link::Part { doc, .. } => Some(pages.document(project, &doc)),
         link @ (Link::Code { .. } | Link::Commit { .. }) => {
-            Some(crate::link_render::annotations_href(project, &link))
+            pages.source(project, &link.to_string())
         }
     }
 }
 
-/// The generic page of the document `label` (`<kind>/<id>`) names.
-fn source_href(project: &str, label: &str) -> Option<String> {
+/// The page in `pages` of the document `label` (`<kind>/<id>`) names.
+fn source_href(pages: &Pages, project: &str, label: &str) -> Option<String> {
     let (kind, id) = label.split_once('/')?;
-    Some(docs_href(project, kind, id))
+    Some(pages.document(project, &DocRef::new(kind, id)))
+}
+
+/// One document, and what its page and its HAL resource say about it.
+struct ReadDoc {
+    /// The document, as `doc.get` gives it; null when there is none.
+    doc: Value,
+    /// The edges to it, and those from it.
+    backlinks: Vec<Value>,
+    outgoing: Vec<Value>,
+    /// Its body, rendered.
+    body_html: String,
+    /// The pages its links go to.
+    pages: Pages,
+    /// Where its page links home.
+    home: &'static str,
 }
 
 /// `GET /projects/{project}/docs/{kind}/{*id}` — one document, through
@@ -304,36 +340,40 @@ pub async fn get_doc(
         input["at"] = json!(at);
     }
     let label = format!("{kind}/{id}");
-    let wants_links = representation != Representation::Json;
-    let wants_outgoing = representation == Representation::Hal;
-    let read_project = project.clone();
-    let read_label = label.clone();
-    let wants_body_links = representation == Representation::Html;
+    let (read_project, read_label) = (project.clone(), label.clone());
     let read_doc = read(&state, &project, move |session| {
-        let doc = session.call("doc.get", input)?.output;
-        if doc.is_null() || !wants_links {
-            return Ok((doc, Vec::new(), Vec::new(), Vec::new()));
+        let pages = session.host().pages().clone();
+        let mut read = ReadDoc {
+            doc: session.call("doc.get", input)?.output,
+            backlinks: Vec::new(),
+            outgoing: Vec::new(),
+            body_html: String::new(),
+            pages,
+            home: home(session.host()),
+        };
+        if read.doc.is_null() || representation == Representation::Json {
+            return Ok(read);
         }
-        let backlinks = edges(session, &read_project, "to", &read_label)?;
-        let outgoing = if wants_outgoing {
-            edges(session, &read_project, "from", &read_label)?
+        read.backlinks = edges(session, &read_project, "to", &read_label)?;
+        if representation == Representation::Hal {
+            read.outgoing = edges(session, &read_project, "from", &read_label)?;
         } else {
-            Vec::new()
-        };
-        let body_links = if wants_body_links {
-            crate::link_render::docs_body_links(
-                session,
-                &read_project,
-                doc["body"].as_str().unwrap_or_default(),
-            )?
-        } else {
-            Vec::new()
-        };
-        Ok((doc, backlinks, outgoing, body_links))
+            let body = read.doc["body"].as_str().unwrap_or_default();
+            let links = resolve_text(session, &read_project, body, None, &read.pages)?;
+            read.body_html = rdm_html::markdown::render_markdown_with_links(body, &links);
+        }
+        Ok(read)
     })
     .await;
-    let (doc, backlinks, outgoing, body_links) = match read_doc {
-        Ok((Value::Null, _, _, _)) => {
+    let ReadDoc {
+        doc,
+        backlinks,
+        outgoing,
+        body_html,
+        pages,
+        home,
+    } = match read_doc {
+        Ok(read) if read.doc.is_null() => {
             return not_found(format!(
                 "no {kind} `{id}` in project `{project}`{}",
                 query
@@ -349,6 +389,7 @@ pub async fn get_doc(
     if representation == Representation::Json {
         return json_body(&doc);
     }
+    let canonical = pages.contributed(&project, &DocRef::new(kind.as_str(), id.as_str()));
     let mut sources: Vec<&str> = Vec::new();
     for edge in &backlinks {
         if let Some(source) = edge["source"].as_str()
@@ -363,7 +404,7 @@ pub async fn get_doc(
             .filter_map(|edge| {
                 let uri = edge["target"].as_str()?;
                 Some(HalLink {
-                    href: target_href(kinds, &project, uri)?,
+                    href: target_href(kinds, &pages, &project, uri)?,
                     title: Some(uri.to_string()),
                     templated: None,
                 })
@@ -373,13 +414,13 @@ pub async fn get_doc(
             .iter()
             .filter_map(|source| {
                 Some(HalLink {
-                    href: source_href(&project, source)?,
+                    href: source_href(&pages, &project, source)?,
                     title: Some((*source).to_string()),
                     templated: None,
                 })
             })
             .collect();
-        let resource = HalResource::new(doc, docs_href(&project, &kind, &id))
+        let mut resource = HalResource::new(doc, docs_href(&project, &kind, &id))
             .with_link("project", HalLink::new(format!("/projects/{project}/docs")))
             .with_link(
                 "collection",
@@ -387,15 +428,19 @@ pub async fn get_doc(
             )
             .with_links("rdm:link", links)
             .with_links("rdm:backlink", backlinks);
+        if let Some(canonical) = canonical {
+            resource = resource.with_link("canonical", HalLink::new(canonical));
+        }
         return hal_body(&resource);
     }
-    let body = doc["body"].as_str().unwrap_or_default().to_string();
     let page = DocDetailPage {
+        home,
         project: project.clone(),
         kind: kind.clone(),
         id: id.clone(),
         title: title_of(kinds, &doc),
         at: query.at.clone(),
+        canonical,
         entries: doc["entries"]
             .as_array()
             .map(|entries| {
@@ -408,12 +453,12 @@ pub async fn get_doc(
                     .collect()
             })
             .unwrap_or_default(),
-        body_html: rdm_html::markdown::render_markdown_with_links(&body, &body_links),
+        body_html,
         backlinks: sources
             .iter()
             .filter_map(|source| {
                 Some(DocLinkView {
-                    href: source_href(&project, source)?,
+                    href: source_href(&pages, &project, source)?,
                     label: (*source).to_string(),
                 })
             })

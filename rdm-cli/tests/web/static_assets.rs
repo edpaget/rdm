@@ -12,7 +12,6 @@ fn test_state() -> AppState {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: std::path::PathBuf::from("/tmp/rdm-test"),
-        quick_filters: Vec::new(),
         ..Default::default()
     }
 }
@@ -209,7 +208,8 @@ async fn edit_js_returns_200_with_javascript_content_type() {
             .unwrap()
             .to_str()
             .unwrap(),
-        "no-store"
+        // Asked for again on every page, answered by its `ETag`.
+        "no-cache"
     );
     let body = to_bytes(response.into_body(), 16384).await.unwrap();
     let text = String::from_utf8(body.to_vec()).unwrap();

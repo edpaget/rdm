@@ -18,7 +18,6 @@ mod tests {
             host: crate::test_ext::host(),
             loopback_only: false,
             plan_root: std::path::PathBuf::from("/tmp/rdm-test"),
-            quick_filters: Vec::new(),
             ..Default::default()
         }
     }

@@ -423,3 +423,87 @@ async fn an_unknown_path_is_a_404_in_each_representation() {
     // An undecodable segment is no path at all.
     assert_eq!(s.get("/x/notes/%ff", "*/*").await.status(), 400);
 }
+
+/// A host without the `web` extension — or any other mounted at the root —
+/// serves the generic routes, and nothing where the project pages would be.
+#[tokio::test]
+async fn without_web_the_generic_routes_answer_and_resource_routes_do_not() {
+    let s = Server::start(ext::host()).await;
+    for path in [
+        "/healthz",
+        "/ops",
+        "/ops/note.create",
+        "/projects/demo/docs",
+        "/projects/demo/docs/note",
+        "/x/notes/app.js",
+    ] {
+        assert_eq!(s.get(path, "*/*").await.status(), 200, "{path}");
+    }
+    for path in [
+        "/",
+        "/projects",
+        "/projects/demo/tasks",
+        "/projects/demo/roadmaps",
+        "/projects/demo/reviews",
+        "/static/styles.css",
+        "/favicon.ico",
+    ] {
+        assert_eq!(s.get(path, "text/html").await.status(), 404, "{path}");
+    }
+    let created = json!({ "slug": "t", "title": "T" });
+    let answer = s.post("/projects/demo/tasks", &created).await;
+    assert_eq!(answer.status(), 404);
+    assert_eq!(s.dirty(), Vec::<String>::new());
+}
+
+/// The paths `html` links or loads from the server itself.
+fn same_origin(html: &str) -> Vec<String> {
+    ["href=\"/", "src=\"/"]
+        .into_iter()
+        .flat_map(|attribute| html.split(attribute).skip(1))
+        .map(|rest| format!("/{}", rest.split('"').next().unwrap()))
+        .collect()
+}
+
+/// Every link of the pages the server renders itself is one it answers,
+/// whether or not an extension serves a home page.
+#[tokio::test]
+async fn generic_pages_link_only_served_urls() {
+    let home = || {
+        vec![Box::new(OnePage {
+            name: "home",
+            path: "/",
+        }) as Box<dyn Extension>]
+    };
+    for (host, linked_home) in [
+        (ext::host(), "/ops"),
+        (ext::host_with(home).mount_at("home", "/"), "/"),
+    ] {
+        let s = Server::start(host).await;
+        for note in [
+            json!({ "slug": "n1", "title": "One" }),
+            json!({ "slug": "n2", "title": "Two", "follows": "n1" }),
+        ] {
+            let answer = s.post("/x/notes/projects/demo/notes", &note).await;
+            assert_eq!(answer.status(), 201);
+        }
+        for (path, status) in [
+            ("/ops", 200),
+            ("/ops/note.create", 200),
+            ("/projects/demo/docs", 200),
+            ("/projects/demo/docs/note", 200),
+            ("/projects/demo/docs/note/n1", 200),
+            ("/projects/demo/docs/section/n1/intro", 200),
+            ("/nowhere", 404),
+        ] {
+            let page = s.get(path, "text/html").await;
+            assert_eq!(page.status(), status, "{path}");
+            let links = same_origin(&page.text().await.unwrap());
+            assert!(links.iter().any(|link| link == linked_home), "{links:?}");
+            for link in links {
+                let answer = s.get(&link, "text/html").await;
+                assert_eq!(answer.status(), 200, "{path} links {link}");
+            }
+        }
+    }
+}

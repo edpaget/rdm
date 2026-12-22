@@ -21,7 +21,7 @@ pub fn host() -> ServerHost {
 pub fn host_with(
     extra: impl Fn() -> Vec<Box<dyn Extension>> + Send + Sync + 'static,
 ) -> ServerHost {
-    ServerHost::new(move || {
+    let host = ServerHost::new(move || {
         let builder = ExtensionHost::builder(rdm_core::vocabulary::base_registry());
         #[cfg(feature = "git")]
         let builder = builder.repo_operations();
@@ -41,12 +41,13 @@ pub fn host_with(
         let builder = builder.extension(Box::new(rdm_ext_gates::GatesExtension::new()));
         #[cfg(feature = "ext-worktrees")]
         let builder = builder.extension(Box::new(rdm_ext_worktrees::WorktreesExtension::new()));
-        let mut builder = builder;
+        let mut builder = builder.extension(Box::new(rdm_ext_web::WebExtension::new()));
         for extension in extra() {
             builder = builder.extension(extension);
         }
         builder
-    })
+    });
+    host.mount_at("web", "/")
 }
 
 /// `store` joined to `host`: how a suite seeds through an extension crate's

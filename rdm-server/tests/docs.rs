@@ -102,21 +102,26 @@ async fn every_kind_reads_in_json_hal_and_html() {
 }
 
 #[tokio::test]
-async fn a_document_lists_what_it_links_and_what_links_it() {
+async fn a_document_links_others_at_their_contributed_pages() {
     let s = seeded().await;
-    let (first, second) = (
-        "/projects/demo/docs/note/first",
-        "/projects/demo/docs/note/second",
-    );
-    let hal: Value = get(&s, second, HAL).await.json().await.unwrap();
-    assert_eq!(hrefs(&hal, "rdm:link"), [first]);
-    let hal: Value = get(&s, first, HAL).await.json().await.unwrap();
-    assert_eq!(hrefs(&hal, "rdm:backlink"), [second]);
-    let html = get(&s, first, HTML).await.text().await.unwrap();
-    assert!(
-        html.contains(&format!("<a href=\"{second}\">note/second</a>")),
-        "{html}"
-    );
+    let doc = |id: &str| format!("/projects/demo/docs/note/{id}");
+    let page = |id: &str| format!("/x/notes/projects/demo/notes/{id}");
+    let hal: Value = get(&s, &doc("second"), HAL).await.json().await.unwrap();
+    assert_eq!(hrefs(&hal, "rdm:link"), [page("first")]);
+    assert_eq!(hrefs(&hal, "canonical"), [page("second")]);
+    let hal: Value = get(&s, &doc("first"), HAL).await.json().await.unwrap();
+    assert_eq!(hrefs(&hal, "rdm:backlink"), [page("second")]);
+    let html = get(&s, &doc("first"), HTML).await.text().await.unwrap();
+    for link in [
+        format!("<a href=\"{}\">note/second</a>", page("second")),
+        format!("<a href=\"{}\" rel=\"canonical\">", page("first")),
+    ] {
+        assert!(html.contains(&link), "{link}: {html}");
+    }
+    // No extension contributes a page for a section.
+    let section = "/projects/demo/docs/section/first/intro";
+    let hal: Value = get(&s, section, HAL).await.json().await.unwrap();
+    assert!(hrefs(&hal, "canonical").is_empty(), "{hal}");
 }
 
 #[tokio::test]

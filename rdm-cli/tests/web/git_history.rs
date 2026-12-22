@@ -112,7 +112,6 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
     let state = rdm_server::state::AppState {
         host: support::host(),
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     }
     .with_store_factory(Arc::new(

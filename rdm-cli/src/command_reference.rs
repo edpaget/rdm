@@ -108,7 +108,8 @@ mod tests {
         if let Some((command, _)) = DOCUMENTED_TOP_LEVEL.iter().find(|(_, op)| *op == name) {
             return Some((*command).to_string());
         }
-        if OPERATION_ONLY.contains(&name) {
+        // Every operation of `web` answers an HTTP route.
+        if OPERATION_ONLY.contains(&name) || name.starts_with("web.") {
             return None;
         }
         Some(name.replacen('.', " ", 1))

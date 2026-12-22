@@ -3,13 +3,11 @@
 
 use rdm_host::ExtensionError;
 use rdm_html::markdown::BodyLink;
-use rdm_server::link_render;
-use rdm_server::templates::ReferencedByEntry;
-use serde_json::Value;
 
 use crate::support::TestSession;
 
-/// [`link_render::resolve_body_links`] in `session`.
+/// The links of `body`, a text of `project` stamped with `commit`, to the
+/// pages of the session's host.
 fn resolve_body_links(
     session: &mut TestSession,
     project: &str,
@@ -19,28 +17,16 @@ fn resolve_body_links(
     let (project, body) = (project.to_string(), body.to_string());
     let commit = commit.map(str::to_string);
     session.run(move |session| {
-        link_render::resolve_body_links(session, &project, commit.as_deref(), &body)
+        let pages = session.host().pages().clone();
+        rdm_html::links::resolve_text(session, &project, &body, commit.as_deref(), &pages)
     })
 }
 
-/// [`link_render::backlinks`] in `session`.
-fn backlinks(
-    session: &mut TestSession,
-    project: &str,
-    reference: &str,
-) -> Result<Vec<Value>, ExtensionError> {
-    let (project, reference) = (project.to_string(), reference.to_string());
-    session.run(move |session| link_render::backlinks(session, &project, &reference))
-}
-
-/// [`link_render::referenced_by`] in `session`.
-fn referenced_by(
-    session: &mut TestSession,
-    project: &str,
-    entries: &[Value],
-) -> Result<Vec<ReferencedByEntry>, ExtensionError> {
-    let (project, entries) = (project.to_string(), entries.to_vec());
-    session.run(move |session| link_render::referenced_by(session, &project, &entries))
+/// One entry of a page's "Referenced by" section.
+struct ReferencedByEntry {
+    href: String,
+    title: String,
+    kind_label: String,
 }
 
 use rdm_core::model::Priority;
@@ -48,6 +34,7 @@ use rdm_extkit::test_support::seed::SeedTask;
 use rdm_html::links::{annotations_links, outgoing_link_views};
 use rdm_html::markdown::RenderAction;
 use rdm_store_fs::FsStore;
+use tower::ServiceExt;
 
 /// A session over `store`'s plan repo.
 fn session(store: &FsStore) -> TestSession {
@@ -71,11 +58,43 @@ fn review_with_comment(store: &FsStore, body: &str) -> String {
     id
 }
 
-/// The "Referenced by" entries of `reference`.
-fn referencing(store: &FsStore, reference: &str) -> Vec<ReferencedByEntry> {
-    let mut session = session(store);
-    let backlinks = backlinks(&mut session, "demo", reference).unwrap();
-    referenced_by(&mut session, "demo", &backlinks).unwrap()
+/// One entry of the section, as `_referenced_by.html` renders it.
+const REFERENCED_BY: &str = concat!(
+    r#"badge-referenced-by-kind">(?<kind>[^<]*)</span> "#,
+    r#"<a href="(?<href>[^"]*)">(?<title>[^<]*)</a>"#
+);
+
+/// The "Referenced by" entries of the page of task `slug`.
+fn referencing(store: &FsStore, slug: &str) -> Vec<ReferencedByEntry> {
+    let state = rdm_server::state::AppState {
+        host: crate::test_host(),
+        plan_root: store.root().to_path_buf(),
+        ..Default::default()
+    };
+    let request = axum::http::Request::get(format!("/projects/demo/tasks/{slug}"))
+        .header("accept", "text/html")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let html = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let router = rdm_server::router::build_router(state);
+        let response = router.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let html = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        String::from_utf8(html.unwrap().to_vec()).unwrap()
+    });
+    let Some((_, list)) = html.split_once(r#"<ul class="referenced-by-list">"#) else {
+        return Vec::new();
+    };
+    let list = list.split_once("</ul>").unwrap().0;
+    let entry = regex::Regex::new(REFERENCED_BY).unwrap();
+    entry
+        .captures_iter(list)
+        .map(|found| ReferencedByEntry {
+            href: found["href"].to_string(),
+            title: found["title"].to_string(),
+            kind_label: found["kind"].to_string(),
+        })
+        .collect()
 }
 
 fn tmp_store() -> (tempfile::TempDir, FsStore) {
@@ -431,7 +450,7 @@ fn referenced_by_finds_phase_linking_task() {
         "Design",
         "See [the task](rdm:task/fix-bug).",
     );
-    let entries = referencing(&store, "task/fix-bug");
+    let entries = referencing(&store, "fix-bug");
     assert_eq!(entries.len(), 1);
     assert_eq!(
         entries[0].href,
@@ -452,7 +471,7 @@ fn referenced_by_finds_review_comment_link_with_working_html_href() {
     // as a "Referenced by" entry on `fix-bug`'s page, pointing at a
     // real HTML anchor on the REVIEW'S TARGET's detail page -- never
     // the JSON-only `/reviews/{id}` route.
-    let entries = referencing(&store, "task/fix-bug");
+    let entries = referencing(&store, "fix-bug");
     assert_eq!(entries.len(), 1);
     assert_eq!(
         entries[0].href,
@@ -465,7 +484,7 @@ fn referenced_by_finds_review_comment_link_with_working_html_href() {
 fn referenced_by_empty_when_no_backlinks() {
     let (_dir, mut store) = tmp_store();
     seed_task(&mut store, "lonely", "Lonely");
-    let entries = referencing(&store, "task/lonely");
+    let entries = referencing(&store, "lonely");
     assert!(entries.is_empty());
 }
 
@@ -583,7 +602,7 @@ fn referenced_by_finds_plan_linking_task() {
         "other-task",
         "Depends on [the task](rdm:task/fix-bug).",
     );
-    let entries = referencing(&store, "task/fix-bug");
+    let entries = referencing(&store, "fix-bug");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].kind_label, "Plan");
     assert_eq!(entries[0].title, "Implement fix");

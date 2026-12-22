@@ -7,7 +7,6 @@ use tower::ServiceExt;
 
 use rdm_ext_reviews::model::ReviewState;
 
-use rdm_server::handlers::review_forms::read_author_cookie;
 use rdm_server::router::build_router;
 use rdm_server::state::AppState;
 
@@ -58,7 +57,6 @@ fn setup() -> (TempDir, AppState) {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     (dir, state)
@@ -88,6 +86,13 @@ async fn json_body(response: axum::response::Response) -> serde_json::Value {
         .await
         .unwrap();
     serde_json::from_slice(&body).unwrap()
+}
+
+async fn body_text(response: axum::response::Response) -> String {
+    let body = axum::body::to_bytes(response.into_body(), 262144)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
 }
 
 async fn send(state: &AppState, req: Request<axum::body::Body>) -> axum::response::Response {
@@ -161,11 +166,22 @@ async fn author_cookie_round_trips_through_set_cookie() {
         "{set_cookie}"
     );
     assert!(set_cookie.contains("SameSite=Lax"), "{set_cookie}");
-    // The value read back is the original name.
-    let mut headers = axum::http::HeaderMap::new();
+    // The value read back is the original name: a draft is shown to its own
+    // author only.
     let pair = set_cookie.split(';').next().unwrap();
-    headers.insert(axum::http::header::COOKIE, pair.parse().unwrap());
-    assert_eq!(read_author_cookie(&headers).as_deref(), Some("Ed Paget"));
+    let page = Request::get("/projects/demo/tasks/fix-login")
+        .header("accept", "text/html")
+        .header("cookie", pair)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let html = body_text(send(&state, page).await).await;
+    assert!(
+        html.contains(r#"aria-label="Your pending review""#),
+        "{html}"
+    );
+    let drafts = reviews(&state);
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].1.frontmatter.author, "Ed Paget");
 }
 
 // -- start --
@@ -824,9 +840,9 @@ async fn submit_review_form_whose_plan_cannot_be_read_changes_neither_file() {
         ),
     )
     .await;
-    assert_eq!(response.status(), 303);
-    let location = decoded_location(&response);
-    assert!(location.ends_with("#review-draft"), "{location}");
+    // The submit failed after it had staged the review, which fails the whole
+    // request: there is no redirect to keep.
+    assert_eq!(response.status(), 500);
     assert_eq!(std::fs::read(plan_file(&dir, "p1")).unwrap(), plan_before);
     assert_eq!(
         std::fs::read(review_file(&dir, &id)).unwrap(),

@@ -20,6 +20,8 @@ use std::sync::LazyLock;
 
 use rdm_core::config::GlobalConfig;
 #[cfg(feature = "server")]
+use rdm_core::config::QuickFilter;
+#[cfg(feature = "server")]
 use rdm_host::SharedExecutable;
 use rdm_host::{
     ExecutableExtension, ExtensionHost, ExtensionHostBuilder, ManifestCache, RefusalReason, Unmet,
@@ -34,11 +36,19 @@ use rdm_kernel::kind::KindRegistry;
 /// `ext-projects`, `models` under `ext-models`, `search` under `ext-search`,
 /// `plans` under `ext-plans`, `reviews` under `ext-reviews`, `runs` under
 /// `ext-runs`, `links` under `ext-links`, `agent-config` under
-/// `ext-agent-config`, `gates` under `ext-gates` and `worktrees` under
-/// `ext-worktrees`. The kind registry lists the kinds in the order the
+/// `ext-agent-config`, `gates` under `ext-gates`, `worktrees` under
+/// `ext-worktrees` and `web` under `ext-web`. The kind registry lists the kinds in the order the
 /// extensions declaring them are registered: `roadmap`, `phase`, `task`,
 /// `plan`, `review`, `run`.
 fn builtins() -> ExtensionHostBuilder<'static> {
+    let builder = builtins_but_web();
+    #[cfg(feature = "ext-web")]
+    let builder = builder.extension(Box::new(rdm_ext_web::WebExtension::new()));
+    builder
+}
+
+/// [`builtins`] without `web`, which the server's host configures.
+fn builtins_but_web() -> ExtensionHostBuilder<'static> {
     let builder = ExtensionHost::builder(rdm_core::vocabulary::base_registry());
     // The host's own plan-repo operations, over a git plan repo.
     #[cfg(feature = "git")]
@@ -125,8 +135,15 @@ pub(crate) fn builtin_host() -> ExtensionHost<'static> {
 /// trusted executable wrapped once in a [`SharedExecutable`], so every
 /// request's host speaks to one child process per executable, started
 /// lazily and restarted after a fault.
+///
+/// `web`, in a build that has it, is mounted at `/`, and shows
+/// `quick_filters` instead of the plan repo's when given. Without it the
+/// server answers its generic routes and every extension's under `/x/`.
 #[cfg(feature = "server")]
-pub(crate) fn server_host(global: &GlobalConfig) -> rdm_server::host::ServerHost {
+pub(crate) fn server_host(
+    global: &GlobalConfig,
+    quick_filters: Option<Vec<QuickFilter>>,
+) -> rdm_server::host::ServerHost {
     let cache = rdm_core::root::extension_cache_dir().map(ManifestCache::new);
     let shared: Vec<(String, SharedExecutable)> = global
         .trusted_extensions()
@@ -138,13 +155,27 @@ pub(crate) fn server_host(global: &GlobalConfig) -> rdm_server::host::ServerHost
             (name.to_string(), SharedExecutable::new(extension))
         })
         .collect();
-    rdm_server::host::ServerHost::new(move || {
-        let mut builder = builtins();
+    #[cfg(not(feature = "ext-web"))]
+    let _ = quick_filters;
+    let host = rdm_server::host::ServerHost::new(move || {
+        let builder = builtins_but_web();
+        #[cfg(feature = "ext-web")]
+        let builder = {
+            let web = rdm_ext_web::WebExtension::new();
+            builder.extension(Box::new(match &quick_filters {
+                Some(quick_filters) => web.with_quick_filters(quick_filters.clone()),
+                None => web,
+            }))
+        };
+        let mut builder = builder;
         for (name, extension) in &shared {
             builder = builder.named_extension(name.clone(), extension.handle());
         }
         builder
-    })
+    });
+    #[cfg(feature = "ext-web")]
+    let host = host.mount_at(rdm_ext_web::WebExtension::NAME, "/");
+    host
 }
 
 /// [`host`] without a manifest cache, so registering it starts every
@@ -186,6 +217,8 @@ pub(crate) fn builtin_names() -> BTreeSet<&'static str> {
     names.insert(rdm_ext_gates::GatesExtension::NAME);
     #[cfg(feature = "ext-worktrees")]
     names.insert(rdm_ext_worktrees::WorktreesExtension::NAME);
+    #[cfg(feature = "ext-web")]
+    names.insert(rdm_ext_web::WebExtension::NAME);
     names
 }
 

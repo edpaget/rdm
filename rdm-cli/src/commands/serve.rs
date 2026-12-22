@@ -34,7 +34,6 @@ pub struct ServeOptions {
 /// cannot be created, the listener cannot bind, or the server errors.
 pub fn run(
     root: PathBuf,
-    repo_config: &rdm_core::config::Config,
     global: &rdm_core::config::GlobalConfig,
     options: ServeOptions,
 ) -> Result<()> {
@@ -45,13 +44,17 @@ pub fn run(
         autocommit,
         changeset,
     } = options;
-    let quick_filters =
-        resolve_quick_filters(repo_config, &quick_filter).context("invalid quick filter")?;
+    let quick_filters = quick_filter_override(&quick_filter).context("invalid quick filter")?;
+    if quick_filters.is_some() && cfg!(not(feature = "ext-web")) {
+        eprintln!(
+            "WARN: this rdm is built without its web extension, so no page shows the quick filters"
+        );
+    }
     // The operator decision, wired: staging-only by default, autocommit as
     // an explicit opt-in. The precedence rules live in
     // `ServerOptions::resolve`. See `docs/scoping-model-decision.md`.
     let options = ServerOptions::resolve(autocommit, changeset, |key| std::env::var(key).ok());
-    let host = crate::extensions::server_host(global);
+    let host = crate::extensions::server_host(global, quick_filters);
     let serving = host.host();
     crate::extensions::ensure_requirements_in(&root, global, &serving)?;
     for refusal in serving.refusals() {
@@ -66,7 +69,6 @@ pub fn run(
         // `X-Rdm-Changeset`.
         let state = rdm_server::state::AppState {
             plan_root: root.clone(),
-            quick_filters,
             loopback_only: is_loopback(&bind),
             mutation_policy: options.mutation_policy,
             host,
@@ -125,14 +127,17 @@ async fn shutdown_signal() {
     eprintln!("\nShutting down gracefully...");
 }
 
-/// Resolve the final list of quick filters using the precedence chain:
-/// CLI `--quick-filter` flags > `RDM_SERVER_QUICK_FILTERS` env > `[server.quick_filters]`
-/// in `rdm.toml`. Higher-precedence sources fully replace lower ones; they do
-/// not merge.
-fn resolve_quick_filters(
-    repo_config: &rdm_core::config::Config,
+/// The quick filters the operator gave the server, which replace the plan
+/// repo's `[server.quick_filters]`: the `--quick-filter` flags, else
+/// `RDM_SERVER_QUICK_FILTERS`; they do not merge. `None` when neither is
+/// given, and each page then shows the plan repo's.
+///
+/// # Errors
+///
+/// A flag that is no `Label:tag`, or a variable that does not parse.
+fn quick_filter_override(
     cli_flags: &[String],
-) -> Result<Vec<rdm_core::config::QuickFilter>> {
+) -> Result<Option<Vec<rdm_core::config::QuickFilter>>> {
     use rdm_core::config::{QuickFilter, parse_quick_filters_env};
 
     if !cli_flags.is_empty() {
@@ -151,20 +156,18 @@ fn resolve_quick_filters(
                 tag: tag.to_string(),
             });
         }
-        return Ok(out);
+        return Ok(Some(out));
     }
 
     if let Ok(env_value) = std::env::var("RDM_SERVER_QUICK_FILTERS")
         && !env_value.trim().is_empty()
     {
-        return parse_quick_filters_env(&env_value).context("RDM_SERVER_QUICK_FILTERS");
+        return parse_quick_filters_env(&env_value)
+            .map(Some)
+            .context("RDM_SERVER_QUICK_FILTERS");
     }
 
-    Ok(repo_config
-        .server
-        .as_ref()
-        .map(|s| s.quick_filters.clone())
-        .unwrap_or_default())
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -191,29 +194,9 @@ mod loopback {
 
 #[cfg(test)]
 mod quick_filter_precedence {
-    use super::resolve_quick_filters;
-    use rdm_core::config::{Config, QuickFilter, ServerConfig};
+    use super::quick_filter_override;
 
     const ENV_KEY: &str = "RDM_SERVER_QUICK_FILTERS";
-
-    /// Builds a repo config with two `[server.quick_filters]` entries.
-    fn repo_with_filters() -> Config {
-        Config {
-            server: Some(ServerConfig {
-                quick_filters: vec![
-                    QuickFilter {
-                        label: "TomlA".into(),
-                        tag: "a".into(),
-                    },
-                    QuickFilter {
-                        label: "TomlB".into(),
-                        tag: "b".into(),
-                    },
-                ],
-            }),
-            ..Default::default()
-        }
-    }
 
     // These tests mutate the process env, so they cannot run in parallel
     // safely. We serialize with a static mutex.
@@ -226,13 +209,12 @@ mod quick_filter_precedence {
     }
 
     #[test]
-    fn toml_only_used_when_no_env_no_flags() {
+    fn no_env_and_no_flags_leave_the_plan_repo_s() {
         let _g = env_lock();
         // SAFETY: tests in this mod serialize on env_lock() above.
         unsafe { std::env::remove_var(ENV_KEY) };
-        let resolved = resolve_quick_filters(&repo_with_filters(), &[]).unwrap();
-        assert_eq!(resolved.len(), 2);
-        assert_eq!(resolved[0].label, "TomlA");
+        let resolved = quick_filter_override(&[]).unwrap();
+        assert_eq!(resolved, None);
     }
 
     #[test]
@@ -240,7 +222,7 @@ mod quick_filter_precedence {
         let _g = env_lock();
         // SAFETY: tests in this mod serialize on env_lock() above.
         unsafe { std::env::set_var(ENV_KEY, "EnvA:e1,EnvB:e2") };
-        let resolved = resolve_quick_filters(&repo_with_filters(), &[]).unwrap();
+        let resolved = quick_filter_override(&[]).unwrap().unwrap();
         // SAFETY: tests in this mod serialize on env_lock() above.
         unsafe { std::env::remove_var(ENV_KEY) };
         assert_eq!(resolved.len(), 2);
@@ -254,7 +236,7 @@ mod quick_filter_precedence {
         // SAFETY: tests in this mod serialize on env_lock() above.
         unsafe { std::env::set_var(ENV_KEY, "EnvA:e1") };
         let flags = vec!["FlagA:f1".to_string(), "FlagB:f2".to_string()];
-        let resolved = resolve_quick_filters(&repo_with_filters(), &flags).unwrap();
+        let resolved = quick_filter_override(&flags).unwrap().unwrap();
         // SAFETY: tests in this mod serialize on env_lock() above.
         unsafe { std::env::remove_var(ENV_KEY) };
         assert_eq!(resolved.len(), 2);
@@ -263,28 +245,27 @@ mod quick_filter_precedence {
     }
 
     #[test]
-    fn empty_env_falls_through_to_toml() {
+    fn an_empty_env_leaves_the_plan_repo_s() {
         let _g = env_lock();
         // SAFETY: tests in this mod serialize on env_lock() above.
         unsafe { std::env::set_var(ENV_KEY, "") };
-        let resolved = resolve_quick_filters(&repo_with_filters(), &[]).unwrap();
+        let resolved = quick_filter_override(&[]).unwrap();
         // SAFETY: tests in this mod serialize on env_lock() above.
         unsafe { std::env::remove_var(ENV_KEY) };
-        assert_eq!(resolved.len(), 2);
-        assert_eq!(resolved[0].label, "TomlA");
+        assert_eq!(resolved, None);
     }
 
     #[test]
     fn invalid_cli_flag_returns_error() {
         let _g = env_lock();
-        let result = resolve_quick_filters(&Config::default(), &["BadFlag".to_string()]);
+        let result = quick_filter_override(&["BadFlag".to_string()]);
         assert!(result.is_err());
     }
 
     #[test]
     fn empty_label_in_cli_flag_rejected() {
         let _g = env_lock();
-        let result = resolve_quick_filters(&Config::default(), &[":bug".to_string()]);
+        let result = quick_filter_override(&[":bug".to_string()]);
         assert!(result.is_err());
     }
 }

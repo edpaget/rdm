@@ -28,60 +28,94 @@ fn help_includes_serve_command() {
         .stdout(predicate::str::contains("serve"));
 }
 
+/// A running `rdm serve` over a new plan repo.
+#[cfg(any(feature = "git", not(feature = "ext-web")))]
+struct Serving {
+    _root: tempfile::TempDir,
+    child: std::process::Child,
+    addr: String,
+    /// What it said on stderr before it listened.
+    boot: String,
+}
+
+#[cfg(any(feature = "git", not(feature = "ext-web")))]
+impl Serving {
+    /// Starts `rdm serve` with `args` and `env`, and waits until it listens.
+    fn start(args: &[&str], env: &[(&str, &str)]) -> Serving {
+        use std::io::{BufRead, BufReader};
+
+        let root = tempfile::TempDir::new().unwrap();
+        rdm()
+            .arg("--root")
+            .arg(root.path())
+            .arg("init")
+            .assert()
+            .success();
+        let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("rdm"))
+            .arg("--root")
+            .arg(root.path())
+            .args(["serve", "--port", "0"])
+            .args(args)
+            .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
+            .envs(env.iter().copied())
+            .stderr(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stderr = BufReader::new(child.stderr.take().unwrap());
+        let mut boot = String::new();
+        let addr = loop {
+            let mut line = String::new();
+            if stderr.read_line(&mut line).unwrap() == 0 {
+                let _ = child.kill();
+                panic!("rdm serve exited before listening:\n{boot}");
+            }
+            boot.push_str(&line);
+            if let Some(addr) = line.trim().strip_prefix("rdm serve listening on http://") {
+                break addr.to_string();
+            }
+        };
+        Serving {
+            _root: root,
+            child,
+            addr,
+            boot,
+        }
+    }
+
+    /// The whole response to `GET path`.
+    fn get(&self, path: &str) -> String {
+        use std::io::{Read, Write};
+
+        let mut stream = std::net::TcpStream::connect(&self.addr).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+            self.addr
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+}
+
+#[cfg(any(feature = "git", not(feature = "ext-web")))]
+impl Drop for Serving {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 /// `rdm serve` resolves its changeset at startup and advertises it on every
 /// response as `X-Rdm-Changeset` — the changeset `POST /ops/repo.commit`
 /// lands. Only a `git` build resolves one.
 #[cfg(feature = "git")]
 #[test]
 fn serve_advertises_its_changeset() {
-    use std::io::{BufRead, BufReader, Read, Write};
-
-    let dir = tempfile::TempDir::new().unwrap();
-    rdm()
-        .arg("--root")
-        .arg(dir.path())
-        .arg("init")
-        .assert()
-        .success();
-
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("rdm"))
-        .arg("--root")
-        .arg(dir.path())
-        .args(["serve", "--port", "0"])
-        .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
-        .env("RDM_SESSION", "serve-cs")
-        .stderr(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stderr = BufReader::new(child.stderr.take().unwrap());
-    let mut boot = String::new();
-    let addr = loop {
-        let mut line = String::new();
-        if stderr.read_line(&mut line).unwrap() == 0 {
-            let _ = child.kill();
-            panic!("rdm serve exited before listening:\n{boot}");
-        }
-        boot.push_str(&line);
-        if let Some(addr) = line.trim().strip_prefix("rdm serve listening on http://") {
-            break addr.to_string();
-        }
-    };
-
-    let response = (|| -> std::io::Result<String> {
-        let mut stream = std::net::TcpStream::connect(&addr)?;
-        write!(
-            stream,
-            "GET /healthz HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
-        )?;
-        let mut response = String::new();
-        stream.read_to_string(&mut response)?;
-        Ok(response)
-    })();
-    let _ = child.kill();
-    let _ = child.wait();
-    let response = response.unwrap();
-
+    let served = Serving::start(&[], &[("RDM_SESSION", "serve-cs")]);
+    let response = served.get("/healthz");
     assert!(
         response
             .lines()
@@ -89,9 +123,38 @@ fn serve_advertises_its_changeset() {
         "{response}"
     );
     assert!(
-        boot.contains("serve-cs"),
-        "the boot warning names it: {boot}"
+        served.boot.contains("serve-cs"),
+        "the boot warning names it: {}",
+        served.boot
     );
+}
+
+/// A build without the web extension answers the operations, the generic
+/// document pages and the health check, and nothing where the project pages
+/// would be; a quick filter is accepted, with a warning that no page shows
+/// it.
+#[cfg(not(feature = "ext-web"))]
+#[test]
+fn serve_without_web_serves_the_generic_routes_only() {
+    let served = Serving::start(&["--quick-filter", "Bugs:bug"], &[]);
+    let warned = served
+        .boot
+        .lines()
+        .filter(|line| line.starts_with("WARN: ") && line.contains("web extension"));
+    assert_eq!(warned.count(), 1, "{}", served.boot);
+    for (path, status) in [
+        ("/healthz", "200"),
+        ("/ops", "200"),
+        ("/projects/p/docs", "200"),
+        ("/", "404"),
+        ("/projects", "404"),
+        ("/projects/p/tasks", "404"),
+        ("/static/styles.css", "404"),
+    ] {
+        let response = served.get(path);
+        let answered = response.split(' ').nth(1);
+        assert_eq!(answered, Some(status), "{path}: {response}");
+    }
 }
 
 /// `rdm serve` on a plan repo whose `rdm.toml` requires an extension this

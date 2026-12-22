@@ -48,7 +48,6 @@ async fn spawn(policy: MutationPolicy, changeset: &str) -> (TempDir, SocketAddr,
     let state = AppState {
         host: support::host(),
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         mutation_policy: policy,
         ..Default::default()
     }
@@ -249,7 +248,6 @@ fn autocommit_state(root: &Path, changeset: &str) -> AppState {
     AppState {
         host: support::host(),
         plan_root: root.to_path_buf(),
-        quick_filters: Vec::new(),
         mutation_policy: MutationPolicy::Autocommit,
         ..Default::default()
     }
@@ -364,7 +362,6 @@ async fn staging_only_notices_are_exactly_the_per_mutation_staged_warning() {
     let state = AppState {
         host: support::host(),
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         mutation_policy: MutationPolicy::StagingOnly,
         ..Default::default()
     }

@@ -40,11 +40,15 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::content_type::{ResponseFormat, negotiate};
-use crate::error::{extension_error_response, problem_response};
-use crate::host::{RequestCall, Session, request_actor};
+use crate::error::problem_response;
+use crate::host::{RequestCall, Session, home, request_actor};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
 use crate::state::AppState;
+
+/// Where an error page links home when no host was built for its request: a
+/// page every server has.
+const OPS: &str = "/ops";
 
 /// Serves `request` with what the host's extensions declare at its path, as
 /// the [module](self) says; 404 when nothing is.
@@ -60,7 +64,7 @@ pub(crate) async fn serve(State(state): State<AppState>, request: Request) -> Re
         Ok(body) => body,
         Err(rejection) => {
             let status = rejection.status();
-            return unwritten(problem(status, rejection.body_text(), format));
+            return unwritten(problem(status, rejection.body_text(), format, OPS));
         }
     };
     let answered = tokio::task::spawn_blocking(move || answer(&state, &parts, &body, format)).await;
@@ -69,6 +73,7 @@ pub(crate) async fn serve(State(state): State<AppState>, request: Request) -> Re
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("the call failed: {err}"),
             format,
+            OPS,
         ))
     });
     if head {
@@ -91,6 +96,7 @@ fn http_body_length(body: &Body) -> Option<u64> {
 /// `format` is that of a refusal no route has negotiated for.
 fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat) -> Response {
     let host = state.host();
+    let home = home(&host);
     let path = parts.uri.path();
     let (route, params, mount) = match host.resolve(parts.method.as_str(), path) {
         Resolved::Route {
@@ -106,6 +112,7 @@ fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat)
                 StatusCode::METHOD_NOT_ALLOWED,
                 format!("`{path}` answers {allowed}, not {}", parts.method),
                 format,
+                home,
             );
             if let Ok(value) = HeaderValue::from_str(&allowed) {
                 response.headers_mut().insert(header::ALLOW, value);
@@ -114,11 +121,11 @@ fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat)
         }
         Resolved::NotFound => {
             let detail = format!("nothing is served at `{path}`");
-            return unwritten(problem(StatusCode::NOT_FOUND, detail, format));
+            return unwritten(problem(StatusCode::NOT_FOUND, detail, format, home));
         }
         Resolved::Malformed(segment) => {
             let detail = format!("the path's segment `{segment}` is not percent-encoded UTF-8");
-            return unwritten(problem(StatusCode::BAD_REQUEST, detail, format));
+            return unwritten(problem(StatusCode::BAD_REQUEST, detail, format, home));
         }
     };
     let produces: Vec<&str> = route.produces.iter().map(String::as_str).collect();
@@ -126,7 +133,7 @@ fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat)
     let format = format_of(media_type);
     let query = match query_pairs(&parts.uri) {
         Ok(query) => query,
-        Err(why) => return unwritten(problem(StatusCode::BAD_REQUEST, why, format)),
+        Err(why) => return unwritten(problem(StatusCode::BAD_REQUEST, why, format, home)),
     };
     let content_type = parts
         .headers
@@ -161,7 +168,7 @@ fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat)
             response.extensions_mut().insert(OpMutates(outcome.wrote));
             response
         }
-        Err(err) => unwritten(extension_error_response(err, format)),
+        Err(err) => unwritten(problem_response(ProblemDetail::from(&err), format, home)),
     }
 }
 
@@ -180,8 +187,14 @@ fn format_of(media_type: &str) -> ResponseFormat {
     }
 }
 
-/// A refusal of `status` carrying `detail`, in `format`.
-fn problem(status: StatusCode, detail: String, format: ResponseFormat) -> Response {
+/// A refusal of `status` carrying `detail`, in `format`; its page links home
+/// to `home`.
+fn problem(
+    status: StatusCode,
+    detail: String,
+    format: ResponseFormat,
+    home: &'static str,
+) -> Response {
     let detail = ProblemDetail {
         problem_type: "about:blank".to_string(),
         title: status.canonical_reason().unwrap_or("Error").to_string(),
@@ -189,7 +202,7 @@ fn problem(status: StatusCode, detail: String, format: ResponseFormat) -> Respon
         detail: Some(detail),
         instance: None,
     };
-    problem_response(detail, format)
+    problem_response(detail, format, home)
 }
 
 /// The pairs of `uri`'s query, decoded, in order.

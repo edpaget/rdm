@@ -4,6 +4,7 @@
 
 mod a11y;
 mod annotation_views;
+mod canonical;
 mod change_reviews;
 mod code_annotations;
 #[cfg(feature = "git")]

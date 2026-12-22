@@ -3,9 +3,7 @@
 //! both read from it.
 
 use rdm_host::http::{request_schema, response_schema};
-use rdm_host::{
-    AdapterHints, AssetSpec, CommandHint, OperationSpec, PageOf, RouteMethod, RouteSpec,
-};
+use rdm_host::{AdapterHints, AssetSpec, OperationSpec, PageOf, RouteMethod, RouteSpec};
 
 use crate::pages::{
     annotations, phases, projects, review_forms, reviews, roadmaps, root, search, tasks,
@@ -161,13 +159,6 @@ pub(crate) fn handler(op: &str) -> Option<Handler> {
 /// One operation per route. Each is a request answered with a response, so
 /// none is a command.
 pub(crate) fn operations() -> Vec<OperationSpec> {
-    let hints = AdapterHints {
-        command: Some(CommandHint {
-            path: Some(Vec::new()),
-            ..CommandHint::default()
-        }),
-        ..AdapterHints::default()
-    };
     TABLE
         .iter()
         .map(|route| OperationSpec {
@@ -176,7 +167,7 @@ pub(crate) fn operations() -> Vec<OperationSpec> {
             input: request_schema(),
             output: response_schema(),
             mutates: route.method != RouteMethod::Get,
-            hints: hints.clone(),
+            hints: AdapterHints::default(),
             renders: Vec::new(),
             view: false,
         })

@@ -63,7 +63,6 @@ fn setup() -> (TempDir, AppState) {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     (dir, state)
@@ -482,7 +481,6 @@ fn setup_with_priority() -> (TempDir, AppState) {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     (dir, state)
@@ -683,14 +681,14 @@ fn setup_with_tags() -> (TempDir, AppState) {
     )
     .unwrap();
     rdm_kernel::store::Store::commit(&mut store).unwrap();
+    let config = dir.path().join("rdm.toml");
+    let mut toml = std::fs::read_to_string(&config).unwrap();
+    toml.push_str("\n[[server.quick_filters]]\nlabel = \"Foo\"\ntag = \"foo\"\n");
+    std::fs::write(&config, toml).unwrap();
     let state = AppState {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: vec![rdm_core::config::QuickFilter {
-            label: "Foo".to_string(),
-            tag: "foo".to_string(),
-        }],
         ..Default::default()
     };
     (dir, state)
@@ -1382,7 +1380,7 @@ async fn get_roadmap_html_at_revision_with_fs_store_surfaces_error_page() {
     let html = String::from_utf8(body.to_vec()).unwrap();
     assert!(html.contains("<!DOCTYPE html>"), "{html}");
     assert!(
-        !html.contains("phase-disclosure"),
+        !html.contains(r#"class="phase-disclosure"#),
         "error page, not the detail view: {html}"
     );
     assert!(!html.contains("rdm-src"), "{html}");

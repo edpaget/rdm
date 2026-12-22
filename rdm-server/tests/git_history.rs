@@ -49,7 +49,6 @@ async fn default_store_factory_uses_git_store_for_git_repo() {
     let state = rdm_server::state::AppState {
         host: support::host(),
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
 

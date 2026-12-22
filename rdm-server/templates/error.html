@@ -1,9 +1,10 @@
-{% extends "web_base.html" %}
+{% extends "base.html" %}
+{% block home %}{{ home }}{% endblock %}
 
 {% block title %}{{ title }} - rdm{% endblock %}
 
 {% block breadcrumb %}
-<li><a href="/">Home</a></li>
+<li><a href="{{ home }}">Home</a></li>
 <li><span aria-current="page">Error</span></li>
 {% endblock %}
 
@@ -12,5 +13,5 @@
 {% if let Some(detail) = detail %}
 <p>{{ detail }}</p>
 {% endif %}
-<p><a href="/">Return to home</a></p>
+<p><a href="{{ home }}">Return to home</a></p>
 {% endblock %}

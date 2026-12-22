@@ -69,7 +69,7 @@
       return res.json().then(
         function (body) {
           if (res.ok && body.panel_html) onOk(body);
-          else onErr(body.error || "Error " + res.status);
+          else onErr(body.error || body.detail || "Error " + res.status);
         },
         function () { onErr("Error " + res.status); }
       );

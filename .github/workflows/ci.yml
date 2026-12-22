@@ -74,7 +74,7 @@ jobs:
           mise exec node -- cargo nextest run -p rdm-cli --no-default-features
           mise exec node -- cargo nextest run -p rdm-cli --no-default-features --features server
           mise exec node -- cargo nextest run -p rdm-cli --no-default-features --features git
-          mise exec node -- cargo nextest run -p rdm-cli --test web --no-default-features --features server,ext-tasks,ext-projects,ext-search,ext-plans,ext-runs,ext-links,ext-roadmaps,ext-reviews,ext-models,ext-gates
+          mise exec node -- cargo nextest run -p rdm-cli --test web --no-default-features --features server,ext-tasks,ext-projects,ext-search,ext-plans,ext-runs,ext-links,ext-roadmaps,ext-reviews,ext-models,ext-gates,ext-web
           mise exec node -- cargo nextest run -p rdm-server --no-default-features
           cargo test --doc -p rdm-server --no-default-features
 

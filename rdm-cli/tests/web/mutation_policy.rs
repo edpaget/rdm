@@ -31,7 +31,6 @@ async fn spawn(policy: MutationPolicy, changeset: &str) -> (TempDir, SocketAddr,
     let state = AppState {
         host: support::host(),
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         mutation_policy: policy,
         ..Default::default()
     }

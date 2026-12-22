@@ -16,11 +16,10 @@ use std::sync::Arc;
 use rdm_core::vocabulary::base_registry;
 use rdm_host::{
     CallContext, CallOutcome, ErrorClass, ExtensionError, ExtensionHost, ExtensionHostBuilder,
-    HttpMounts, OperationSpec, Ports, RouteOutcome, RouteRequest, RouteSpec,
+    HttpMounts, Ports, Resolved, RouteOutcome, RouteRequest, RouteSpec,
 };
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::store::VersionedStore;
-use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::source_repo::WorkspaceOwner;
@@ -88,6 +87,19 @@ pub struct ServerHost {
     kinds: &'static KindRegistry,
 }
 
+/// The generic page of a document ([`crate::handlers::docs`]): where every
+/// document without a contributed page is linked.
+pub(crate) const DOCS_PAGE: &str = "/projects/{project}/docs/{kind}/{id}";
+
+/// Where the server's own pages link home on `host`: `/` when an extension
+/// serves it, else the operations page.
+pub(crate) fn home(host: &ExtensionHost<'_>) -> &'static str {
+    match host.resolve("GET", "/") {
+        Resolved::Route { .. } => "/",
+        _ => "/ops",
+    }
+}
+
 /// The paths the server answers itself, which no extension may declare, and
 /// where the extensions' own go.
 fn server_mounts() -> HttpMounts {
@@ -97,17 +109,9 @@ fn server_mounts() -> HttpMounts {
         "/ops/{*rest}",
         "/projects/{project}/docs",
         "/projects/{project}/docs/{*rest}",
-        "/",
-        "/projects",
-        "/projects/{*rest}",
-        "/static/{*rest}",
-        "/favicon.ico",
     ]
     .into_iter()
-    .fold(
-        HttpMounts::new("/x", "/projects/{project}/docs/{kind}/{id}"),
-        HttpMounts::reserve,
-    )
+    .fold(HttpMounts::new("/x", DOCS_PAGE), HttpMounts::reserve)
 }
 
 impl ServerHost {
@@ -333,27 +337,6 @@ impl Session {
         Ok(outcome)
     }
 
-    /// [`call`](Self::call)'s output, deserialized into `T`.
-    ///
-    /// # Errors
-    ///
-    /// The call's failure, or an internal error when its output is not a
-    /// `T`.
-    pub fn read<T: DeserializeOwned>(
-        &mut self,
-        op: &str,
-        input: Value,
-    ) -> Result<T, ExtensionError> {
-        let output = self.call(op, input)?.output;
-        serde_json::from_value(output).map_err(|err| {
-            ExtensionError::new(
-                "server.unexpected-output",
-                format!("operation `{op}` answered output the server cannot read: {err}"),
-                ErrorClass::Internal,
-            )
-        })
-    }
-
     /// [`call`](Self::call)'s output, or `None` when the host does not
     /// register `op`: for a page section an extension the host lacks
     /// leaves out.
@@ -368,18 +351,6 @@ impl Session {
         self.call(op, input).map(|outcome| Some(outcome.output))
     }
 
-    /// Operation `op`'s spec, when the host registers it.
-    #[must_use]
-    pub fn spec(&self, op: &str) -> Option<&OperationSpec> {
-        self.host.operation(op).map(|(_, spec)| spec)
-    }
-
-    /// The extension that registers `op` and its spec.
-    #[must_use]
-    pub fn operation(&self, op: &str) -> Option<(&str, &OperationSpec)> {
-        self.host.operation(op)
-    }
-
     /// The kinds of document the session's host registers.
     #[must_use]
     pub fn kinds(&self) -> &'static KindRegistry {
@@ -390,11 +361,6 @@ impl Session {
     #[must_use]
     pub fn host(&self) -> &ExtensionHost<'static> {
         &self.host
-    }
-
-    /// The session's store.
-    pub fn store(&mut self) -> &mut (dyn VersionedStore + Send + Sync) {
-        &mut *self.store
     }
 
     /// Whether an operation that mutates succeeded in this session.
@@ -411,27 +377,6 @@ impl rdm_html::links::Reads for Session {
 
     fn kinds(&self) -> &KindRegistry {
         self.kinds
-    }
-}
-
-impl AppState {
-    /// [`AppState::session`] for a route answering in `format`: what `f`
-    /// returns, or its error (or a panicked thread's) as the route's error
-    /// response ([`crate::error::extension_error_response`]).
-    ///
-    /// # Errors
-    ///
-    /// The error response.
-    pub async fn run<T: Send + 'static>(
-        &self,
-        format: crate::content_type::ResponseFormat,
-        request: RequestCall,
-        f: impl FnOnce(&mut Session) -> Result<T, ExtensionError> + Send + 'static,
-    ) -> Result<T, axum::response::Response> {
-        self.session(request, f)
-            .await
-            .and_then(|result| result)
-            .map_err(|err| crate::error::extension_error_response(err, format))
     }
 }
 
@@ -563,9 +508,10 @@ mod tests {
             )
             .unwrap();
         assert!(session.mutated());
-        let shown: Value = session
-            .read("note.show", json!({ "project": "demo", "slug": "t" }))
-            .unwrap();
+        let shown = session
+            .call("note.show", json!({ "project": "demo", "slug": "t" }))
+            .unwrap()
+            .output;
         assert_eq!(shown["title"], "T", "{shown}");
     }
 

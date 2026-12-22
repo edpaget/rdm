@@ -4,6 +4,7 @@
 
 use axum::body::Body;
 use axum::http::Request;
+use axum::http::response::Parts;
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, SeedTask, seed_phase, seed_roadmap, seed_task,
 };
@@ -33,9 +34,14 @@ type Case = (
     Vec<(&'static str, u16, &'static str, &'static str)>,
 );
 
-/// The answers of a page: itself, and its resource.
+/// The answers of a page: itself, and its resource, with its links and
+/// without.
 fn page(names: &'static str) -> Vec<(&'static str, u16, &'static str, &'static str)> {
-    vec![(HTML, 200, HTML, names), (HAL, 200, HAL, names)]
+    vec![
+        (HTML, 200, HTML, names),
+        (HAL, 200, HAL, names),
+        (JSON, 200, JSON, names),
+    ]
 }
 
 /// The answers of a write to a page's resource: a redirect to `location`,
@@ -44,7 +50,11 @@ fn write(
     status: u16,
     location: &'static str,
 ) -> Vec<(&'static str, u16, &'static str, &'static str)> {
-    vec![(HTML, 303, "", location), (HAL, status, HAL, location)]
+    vec![
+        (HTML, 303, "", location),
+        (HAL, status, HAL, location),
+        (JSON, status, JSON, "{"),
+    ]
 }
 
 /// The answers of a resource without a page: itself, whatever is asked for.
@@ -52,7 +62,11 @@ fn resource(
     status: u16,
     names: &'static str,
 ) -> Vec<(&'static str, u16, &'static str, &'static str)> {
-    vec![(HTML, status, HAL, names), (HAL, status, HAL, names)]
+    vec![
+        (HTML, status, HAL, names),
+        (HAL, status, HAL, names),
+        (JSON, status, JSON, names),
+    ]
 }
 
 /// The answers of a form post whose panel a script can swap in.
@@ -65,7 +79,15 @@ fn cases() -> Vec<Case> {
     let title = json!({ "title": "New", "slug": "new" });
     let created = |json: &Value| Json(json.clone());
     vec![
-        (("GET", "/", Nothing), page("demo")),
+        (
+            ("GET", "/", Nothing),
+            // The API's root holds links only.
+            vec![
+                (HTML, 200, HTML, "demo"),
+                (HAL, 200, HAL, "demo"),
+                (JSON, 200, JSON, "{}"),
+            ],
+        ),
         (("GET", "/projects", Nothing), page("demo")),
         (
             (
@@ -98,6 +120,7 @@ fn cases() -> Vec<Case> {
             vec![
                 (HTML, 303, "", "/projects/demo/roadmaps/alpha"),
                 (HAL, 200, HAL, "phase-1-one"),
+                (JSON, 200, JSON, "phase-1-one"),
             ],
         ),
         (
@@ -187,7 +210,7 @@ fn cases() -> Vec<Case> {
         ),
         (
             ("DELETE", "/projects/demo/reviews/{draft}", Nothing),
-            vec![(HTML, 204, "", ""), (HAL, 204, "", "")],
+            vec![(HTML, 204, "", ""), (HAL, 204, "", ""), (JSON, 204, "", "")],
         ),
         (
             (
@@ -290,20 +313,20 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-/// The assets, `(path, Content-Type)`.
-const ASSETS: [(&str, &str); 5] = [
-    ("/static/edit.js", "application/javascript; charset=utf-8"),
+/// The assets, `(path, Content-Type, Cache-Control)`.
+const ASSETS: [(&str, &str, &str); 5] = [
+    ("/static/edit.js", SCRIPT, "no-cache"),
+    ("/static/review-highlight.js", SCRIPT, "no-cache"),
+    ("/static/review-anchor.js", SCRIPT, "no-cache"),
+    ("/static/styles.css", "text/css; charset=utf-8", "no-cache"),
     (
-        "/static/review-highlight.js",
-        "application/javascript; charset=utf-8",
+        "/favicon.ico",
+        "image/svg+xml; charset=utf-8",
+        "public, max-age=86400",
     ),
-    (
-        "/static/review-anchor.js",
-        "application/javascript; charset=utf-8",
-    ),
-    ("/static/styles.css", "text/css; charset=utf-8"),
-    ("/favicon.ico", "image/svg+xml; charset=utf-8"),
 ];
+
+const SCRIPT: &str = "application/javascript; charset=utf-8";
 
 /// A plan repo with project `demo`: roadmap `alpha` with one phase, task
 /// `fix-login`, and on the task a draft review with one comment and a
@@ -358,9 +381,9 @@ fn plan_repo() -> (TempDir, String, String) {
     (dir, draft, submitted)
 }
 
-/// `(status, Content-Type without parameters, Location, body)` of the
-/// server's answer to `request`, over the plan repo at `dir`.
-async fn answer(dir: &TempDir, request: Request<Body>) -> (u16, String, String, String) {
+/// The server's answer to `request` over the plan repo at `dir`: its status
+/// and headers, and its body.
+async fn answer(dir: &TempDir, request: Request<Body>) -> (Parts, String) {
     let state = AppState {
         host: crate::test_host(),
         loopback_only: false,
@@ -368,20 +391,15 @@ async fn answer(dir: &TempDir, request: Request<Body>) -> (u16, String, String, 
         ..Default::default()
     };
     let response = build_router(state).oneshot(request).await.unwrap();
-    let header = |name: &str| {
-        let value = response.headers().get(name);
-        value.map_or("", |v| v.to_str().unwrap()).to_string()
-    };
-    let (status, typed, location) = (
-        response.status().as_u16(),
-        header("content-type"),
-        header("location"),
-    );
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let body = String::from_utf8(body.to_vec()).unwrap();
-    (status, typed, location, body)
+    let (parts, body) = response.into_parts();
+    let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    (parts, String::from_utf8(body.to_vec()).unwrap())
+}
+
+/// The value of response header `name`; empty when it has none.
+fn header<'p>(parts: &'p Parts, name: &str) -> &'p str {
+    let value = parts.headers.get(name);
+    value.map_or("", |value| value.to_str().unwrap())
 }
 
 #[tokio::test]
@@ -408,9 +426,10 @@ async fn every_route_answers_for_its_resource() {
                     .header("content-type", "application/x-www-form-urlencoded")
                     .body(Body::from(*body)),
             };
-            let (got, typed, location, body) = answer(&dir, request.unwrap()).await;
+            let (got, body) = answer(&dir, request.unwrap()).await;
+            let (typed, location) = (header(&got, "content-type"), header(&got, "location"));
             let at = format!("{method} {path} as {accept}: {body}");
-            assert_eq!(got, status, "{at}");
+            assert_eq!(got.status, status, "{at}");
             assert_eq!(typed.split(';').next(), Some(media_type), "{at}");
             let names = named(names);
             if status == 303 {
@@ -421,14 +440,24 @@ async fn every_route_answers_for_its_resource() {
             if status == 201 {
                 assert!(!location.is_empty(), "{at}");
             }
+            if accept == JSON {
+                assert!(!body.contains("_links"), "{at}");
+            }
         }
     }
 
     let (dir, _, _) = plan_repo();
-    for (path, media_type) in ASSETS {
-        let request = Request::builder().uri(path).body(Body::empty()).unwrap();
-        let (status, typed, _, body) = answer(&dir, request).await;
-        assert_eq!((status, typed.as_str()), (200, media_type), "{path}");
+    for (path, media_type, caching) in ASSETS {
+        let ask = |tag: &str| {
+            let request = Request::builder().uri(path).header("if-none-match", tag);
+            request.body(Body::empty()).unwrap()
+        };
+        let (got, body) = answer(&dir, ask("\"other\"")).await;
+        assert_eq!(got.status, 200, "{path}");
+        assert_eq!(header(&got, "content-type"), media_type, "{path}");
+        assert_eq!(header(&got, "cache-control"), caching, "{path}");
         assert!(!body.is_empty(), "{path}");
+        let (kept, body) = answer(&dir, ask(header(&got, "etag"))).await;
+        assert_eq!((kept.status.as_u16(), body.as_str()), (304, ""), "{path}");
     }
 }

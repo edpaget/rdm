@@ -221,6 +221,7 @@ fn op_list_registers_every_first_party_extension() {
             "runs",
             "search",
             "tasks",
+            "web",
             "worktrees"
         ]
         .into_iter()

@@ -1,11 +1,17 @@
 //! The annotation views over what the links and reviews extensions answer.
 
-use rdm_host::ExtensionError;
-use rdm_kernel::link::Link;
-use rdm_server::annotation_views::{self, AnnotationView};
-use serde_json::Value;
+use std::path::Path;
 
-use crate::support::TestSession;
+use axum::body::Body;
+use axum::http::Request;
+use rdm_host::{Extension, ExtensionError, ExtensionHost, Host, Manifest};
+use rdm_kernel::link::Link;
+use rdm_server::host::ServerHost;
+use rdm_server::router::build_router;
+use rdm_server::state::AppState;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{AnchorState, ReviewTarget};
 use rdm_ext_plans::model::{Plan, PlanStatus};
@@ -163,13 +169,10 @@ fn every_annotation_links_out_to_the_forge_at_its_pinned_revision() {
         }),
     ];
 
-    let views = annotation_page(
-        &mut crate::test_session_at(dir.path()),
-        "demo",
-        &annotations,
-    )
-    .unwrap();
-    for (annotation, view) in annotations.iter().zip(&views) {
+    let html = annotations_page(dir.path(), annotations.clone());
+    let entries: Vec<&str> = html.split(r#"<li class="annotation">"#).skip(1).collect();
+    assert_eq!(entries.len(), annotations.len(), "{html}");
+    for (annotation, entry) in annotations.iter().zip(&entries) {
         let link = annotation["link"].as_str().unwrap();
         let expected_href = match &rdm_kernel::link::parse_in(crate::test_kinds(), link).unwrap() {
             Link::Code {
@@ -183,45 +186,91 @@ fn every_annotation_links_out_to_the_forge_at_its_pinned_revision() {
             _ => blob.clone(),
         };
         assert!(
-            view.permalink_html.contains(&format!(
+            entry.contains(&format!(
                 r#"class="rdm-link-code" target="_blank" rel="noopener" href="{expected_href}""#
             )),
-            "{}: {}",
-            link,
-            view.permalink_html
+            "{link}: {entry}"
         );
-        assert!(
-            view.permalink_html.contains(&format!(r#"title="{link}""#)),
-            "{}",
-            view.permalink_html
-        );
+        assert!(entry.contains(&format!(r#"title="{link}""#)), "{entry}");
     }
+    let provenance = |of: &str| {
+        let shown = format!(r#"<span class="annotation-provenance">{of}</span>"#);
+        entries.iter().find(|entry| entry.contains(&shown)).unwrap()
+    };
     // The file-level entry is comment 2, degraded with its reason.
-    let file = views.iter().find(|v| v.level == "file").unwrap();
-    assert_eq!(file.provenance, "comment 2");
-    assert_eq!(
-        file.degradation.as_ref().map(|d| d.class),
-        Some("anchor-degraded")
+    let file = provenance("comment 2");
+    assert!(file.contains(r#"<span class="badge badge-level-file">file</span>"#));
+    assert!(
+        file.contains(r#"<p class="anchor-label anchor-degraded">"#),
+        "{file}"
     );
     // The review's annotator links to the implemented task's page.
-    assert_eq!(
-        file.annotator.as_ref().unwrap().href,
-        "/projects/demo/tasks/linker#comment-r1-c2"
+    assert!(
+        file.contains(r#"href="/projects/demo/tasks/linker#comment-r1-c2""#),
+        "{file}"
     );
-    let body = views
-        .iter()
-        .find(|v| v.provenance == "linked in body")
-        .unwrap();
-    assert_eq!(body.annotator.as_ref().unwrap().kind_label, "Task");
-    assert!(body.degradation.is_none());
+    let body = provenance("linked in body");
+    assert!(
+        body.contains(r#"<span class="badge badge-referenced-by-kind">Task</span>"#),
+        "{body}"
+    );
+    assert!(!body.contains("anchor-label"), "{body}");
 }
 
-/// [`annotation_views::annotation_page`] in `session`.
-fn annotation_page(
-    session: &mut TestSession,
-    project: &str,
-    annotations: &[Value],
-) -> Result<Vec<AnnotationView>, ExtensionError> {
-    let (project, annotations) = (project.to_string(), annotations.to_vec());
-    session.run(move |session| annotation_views::annotation_page(session, &project, &annotations))
+/// Stands in for the links extension: `link.annotations` answers the
+/// annotations it is given.
+struct Links(Vec<Value>);
+
+impl Extension for Links {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        Ok(serde_json::from_value(json!({
+            "name": "links",
+            "version": "1.0.0",
+            "api": "^0.1",
+            "operations": [{
+                "name": "link.annotations",
+                "summary": "The annotations it is given",
+                "input": { "type": "object" },
+                "output": {},
+                "mutates": false,
+            }],
+        }))
+        .unwrap())
+    }
+
+    fn call(&mut self, _: &str, input: Value, _: &mut dyn Host) -> Result<Value, ExtensionError> {
+        Ok(json!({ "target": input["reference"], "annotations": self.0 }))
+    }
+}
+
+/// The annotations page of `src/lib.rs` over the plan repo at `root`, when
+/// the links extension answers `annotations`.
+fn annotations_page(root: &Path, annotations: Vec<Value>) -> String {
+    let host = ServerHost::new(move || {
+        ExtensionHost::builder(rdm_core::vocabulary::base_registry())
+            .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+            .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+            .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+            .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
+            .extension(Box::new(Links(annotations.clone())))
+            .extension(Box::new(rdm_ext_web::WebExtension::new()))
+    })
+    .mount_at("web", "/");
+    let state = AppState {
+        host,
+        plan_root: root.to_path_buf(),
+        ..Default::default()
+    };
+    let request = Request::get("/projects/demo/annotations?target=src/src/lib.rs")
+        .header("accept", "text/html")
+        .body(Body::empty())
+        .unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let response = build_router(state).oneshot(request).await.unwrap();
+        let status = response.status();
+        let html = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        let html = String::from_utf8(html.unwrap().to_vec()).unwrap();
+        assert_eq!(status, 200, "{html}");
+        html
+    })
 }

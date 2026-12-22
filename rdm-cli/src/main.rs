@@ -167,7 +167,6 @@ fn run() -> Result<()> {
             changeset,
         } => commands::serve::run(
             root,
-            &repo_config,
             &global_config,
             commands::serve::ServeOptions {
                 port,

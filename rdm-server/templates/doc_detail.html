@@ -1,9 +1,10 @@
-{% extends "web_base.html" %}
+{% extends "base.html" %}
+{% block home %}{{ home }}{% endblock %}
 
 {% block title %}{{ title }} - rdm{% endblock %}
 
 {% block breadcrumb %}
-<li><a href="/">Home</a></li>
+<li><a href="{{ home }}">Home</a></li>
 <li><a href="/projects/{{ project }}/docs">{{ project }} documents</a></li>
 <li><a href="/projects/{{ project }}/docs/{{ kind }}">{{ kind }}</a></li>
 <li><span aria-current="page">{{ id }}</span></li>
@@ -11,6 +12,9 @@
 
 {% block content %}
 <h1>{{ title }}</h1>
+{% if let Some(page) = canonical %}
+<p><a href="{{ page }}" rel="canonical">The page of this {{ kind }}</a></p>
+{% endif %}
 {% if let Some(revision) = at %}
 <p>As of revision <code>{{ revision }}</code>.</p>
 {% endif %}

@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rdm_core::config::QuickFilter;
 use rdm_host::ExtensionHost;
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::session::SessionId;
@@ -9,7 +8,6 @@ use rdm_kernel::store::VersionedStore;
 use rdm_store_fs::FsStore;
 
 use crate::host::ServerHost;
-use crate::templates::{QuickFilterView, quick_filter_views};
 
 /// Constructs a fresh [`VersionedStore`] instance rooted at the given path,
 /// attributing its writes to the given changeset and reading documents
@@ -43,11 +41,6 @@ pub type StoreFactory = Arc<
 pub struct AppState {
     /// Root path of the plan repository.
     pub plan_root: PathBuf,
-    /// Quick-filter chips configured for HTML list views.
-    ///
-    /// Resolved by the CLI from `[server.quick_filters]` in `rdm.toml`,
-    /// `RDM_SERVER_QUICK_FILTERS` env var, and `--quick-filter` CLI flags.
-    pub quick_filters: Vec<QuickFilter>,
     /// Constructs the [`VersionedStore`] backend used by [`AppState::store`].
     ///
     /// Defaults to [`default_store_factory`]: a real git-backed
@@ -224,7 +217,6 @@ impl std::fmt::Debug for AppState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AppState")
             .field("plan_root", &self.plan_root)
-            .field("quick_filters", &self.quick_filters)
             .finish_non_exhaustive()
     }
 }
@@ -233,7 +225,6 @@ impl Default for AppState {
     fn default() -> Self {
         Self {
             plan_root: PathBuf::new(),
-            quick_filters: Vec::new(),
             store_factory: Arc::new(default_store_factory),
             mutation_policy: MutationPolicy::default(),
             changeset: None,
@@ -501,19 +492,6 @@ impl AppState {
                 self.reconcile_command()
             )
         })
-    }
-
-    /// Build the [`QuickFilterView`] list for a given page path.
-    ///
-    /// `page_path` should be the page's path without query string (e.g.
-    /// `/projects/demo/roadmaps`); each chip's href is built by appending
-    /// `?tag=<encoded-tag>`. `active_tag` highlights the matching chip.
-    pub fn quick_filter_views_for_path(
-        &self,
-        page_path: &str,
-        active_tag: Option<&str>,
-    ) -> Vec<QuickFilterView> {
-        quick_filter_views(&self.quick_filters, page_path, active_tag)
     }
 }
 

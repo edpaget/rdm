@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rdm_devtools::ext_fixture::{APP_JS, Scenario};
-use rdm_host::{EventDetail, EventName, Subscription};
+use rdm_host::{EventDetail, EventName, Pages, Subscription};
 use serde_json::{Value, json};
 
 use ext_fixture::{Fixture, log_of, path_str, starts};
@@ -42,11 +42,25 @@ fn reads() -> BTreeMap<&'static str, (&'static str, Value)> {
         ("runs", ("run.list", json!({ "project": "p" }))),
         ("search", ("tag.list", json!({ "project": "p" }))),
         ("tasks", ("task.list", json!({ "project": "p" }))),
+        ("web", ("web.tasks", page_request("/projects/p/tasks"))),
         (
             "worktrees",
             ("worktree.status", json!({ "project": "p", "item": task })),
         ),
     ])
+}
+
+/// The input of `web`'s operation for `GET path`, a page of project `p`.
+fn page_request(path: &str) -> Value {
+    json!({
+        "method": "GET",
+        "path": path,
+        "mount": "",
+        "params": { "project": "p" },
+        "query": [],
+        "media_type": "text/html",
+        "pages": Pages::fallback("/projects/{project}/docs/{kind}/{id}"),
+    })
 }
 
 /// The operations `GET /ops` lists.

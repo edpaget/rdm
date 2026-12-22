@@ -1,9 +1,10 @@
-{% extends "web_base.html" %}
+{% extends "base.html" %}
+{% block home %}{{ home }}{% endblock %}
 
 {% block title %}{{ name }} - rdm{% endblock %}
 
 {% block breadcrumb %}
-<li><a href="/">Home</a></li>
+<li><a href="{{ home }}">Home</a></li>
 <li><a href="/ops">Operations</a></li>
 <li><span aria-current="page">{{ name }}</span></li>
 {% endblock %}

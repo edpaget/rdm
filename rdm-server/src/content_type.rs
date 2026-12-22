@@ -30,27 +30,13 @@ pub(crate) fn negotiate<'a>(headers: &HeaderMap, available: &[&'a str]) -> &'a s
         .unwrap_or(available[0])
 }
 
-/// The response format negotiated from the `Accept` header.
+/// The format of an error response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseFormat {
     /// `application/hal+json`
     HalJson,
     /// `text/html`
     Html,
-}
-
-impl<S: Send + Sync> FromRequestParts<S> for ResponseFormat {
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        // text/html listed first so it wins on wildcard ties (browser-friendly default)
-        Ok(
-            match negotiate(&parts.headers, &["text/html", "application/hal+json"]) {
-                "application/hal+json" => ResponseFormat::HalJson,
-                _ => ResponseFormat::Html,
-            },
-        )
-    }
 }
 
 /// The representation a generic route answers in, negotiated from the
@@ -120,54 +106,51 @@ mod tests {
         );
     }
 
-    async fn negotiate(accept: Option<&str>) -> ResponseFormat {
-        let mut builder = Request::builder().method("GET").uri("/");
-        if let Some(val) = accept {
-            builder = builder.header("accept", val);
+    /// The one of HTML and HAL the `Accept` header `accept` asks for.
+    fn negotiated(accept: Option<&str>) -> &'static str {
+        let mut headers = HeaderMap::new();
+        if let Some(accept) = accept {
+            headers.insert("accept", accept.parse().unwrap());
         }
-        let req = builder.body(()).unwrap();
-        let (mut parts, _) = req.into_parts();
-        ResponseFormat::from_request_parts(&mut parts, &())
-            .await
-            .unwrap()
+        negotiate(&headers, &["text/html", "application/hal+json"])
     }
 
-    #[tokio::test]
-    async fn accept_hal_json() {
+    #[test]
+    fn accept_hal_json() {
         assert_eq!(
-            negotiate(Some("application/hal+json")).await,
-            ResponseFormat::HalJson
+            negotiated(Some("application/hal+json")),
+            "application/hal+json"
         );
     }
 
-    #[tokio::test]
-    async fn accept_text_html() {
-        assert_eq!(negotiate(Some("text/html")).await, ResponseFormat::Html);
+    #[test]
+    fn accept_text_html() {
+        assert_eq!(negotiated(Some("text/html")), "text/html");
     }
 
-    #[tokio::test]
-    async fn accept_missing() {
-        assert_eq!(negotiate(None).await, ResponseFormat::Html);
+    #[test]
+    fn accept_missing() {
+        assert_eq!(negotiated(None), "text/html");
     }
 
-    #[tokio::test]
-    async fn accept_wildcard() {
-        assert_eq!(negotiate(Some("*/*")).await, ResponseFormat::Html);
+    #[test]
+    fn accept_wildcard() {
+        assert_eq!(negotiated(Some("*/*")), "text/html");
     }
 
-    #[tokio::test]
-    async fn accept_hal_json_with_quality() {
+    #[test]
+    fn accept_hal_json_with_quality() {
         assert_eq!(
-            negotiate(Some("application/hal+json;q=1, text/html;q=0.9")).await,
-            ResponseFormat::HalJson
+            negotiated(Some("application/hal+json;q=1, text/html;q=0.9")),
+            "application/hal+json"
         );
     }
 
-    #[tokio::test]
-    async fn accept_html_preferred() {
+    #[test]
+    fn accept_html_preferred() {
         assert_eq!(
-            negotiate(Some("text/html, application/hal+json;q=0.5")).await,
-            ResponseFormat::Html
+            negotiated(Some("text/html, application/hal+json;q=0.5")),
+            "text/html"
         );
     }
 }

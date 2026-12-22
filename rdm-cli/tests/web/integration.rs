@@ -92,7 +92,6 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
     let state = rdm_server::state::AppState {
         host: support::host(),
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     let app = rdm_server::router::build_router(state);
@@ -363,7 +362,6 @@ async fn tasks_default_filter_shows_active_only() {
     let state = rdm_server::state::AppState {
         host: support::host(),
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     let app = rdm_server::router::build_router(state);
@@ -1203,7 +1201,6 @@ async fn spawn_tag_server() -> (TempDir, SocketAddr, Client) {
     let state = rdm_server::state::AppState {
         host: support::host(),
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     let app = rdm_server::router::build_router(state);

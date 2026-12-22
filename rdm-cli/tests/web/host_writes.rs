@@ -233,7 +233,7 @@ async fn a_post_write_subscriber_sees_a_task_patch() {
     assert!(
         seen.contains(&(
             EventName::PostWrite,
-            Some("task.update".to_string()),
+            Some("web.task-update".to_string()),
             "task/t".to_string()
         )),
         "{seen:?}"
@@ -284,7 +284,7 @@ async fn a_validate_refusal_of_a_review_form_post_is_a_409_and_writes_nothing() 
     assert_eq!(resp.status(), 409);
     let body: Value = resp.json().await.unwrap();
     assert!(
-        body["error"]
+        body["detail"]
             .as_str()
             .is_some_and(|e| e.contains("the document holds FORBIDDEN")),
         "{body}"

@@ -30,6 +30,7 @@ rdm-ext-projects = { path = "../rdm-ext-projects", optional = true }
 rdm-ext-models = { path = "../rdm-ext-models", optional = true }
 rdm-ext-gates = { path = "../rdm-ext-gates", optional = true }
 rdm-ext-worktrees = { path = "../rdm-ext-worktrees", optional = true }
+rdm-ext-web = { path = "../rdm-ext-web", optional = true }
 rdm-store-fs = { path = "../rdm-store-fs" }
 rdm-git = { path = "../rdm-git", optional = true }
 rdm-store-git = { path = "../rdm-store-git", optional = true }
@@ -47,7 +48,7 @@ tokio = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 
 [features]
-default = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees"]
+default = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees", "ext-web"]
 # First-party extensions are cargo features of the binary: each compiles
 # one built-in extension crate into `rdm`.
 ext-tasks = ["dep:rdm-ext-tasks"]
@@ -71,6 +72,9 @@ ext-gates = ["dep:rdm-ext-gates"]
 # side of a status write (`--source`, `--start-commit`, the `reviewed` gate's
 # worktree observation). It composes rdm-git, so it needs `git`.
 ext-worktrees = ["dep:rdm-ext-worktrees", "git"]
+# The web extension: the project pages and resource routes `rdm serve`
+# answers at `/`. A build without it serves the generic routes only.
+ext-web = ["dep:rdm-ext-web"]
 git = ["dep:rdm-git", "dep:rdm-store-git", "rdm-server?/git"]
 server = ["dep:rdm-server", "dep:tokio", "dep:axum"]
 
@@ -147,10 +151,10 @@ name = "cli_describe"
 required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews"]
 [[test]]
 name = "cli_ext"
-required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees"]
+required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees", "ext-web"]
 [[test]]
 name = "cli_serve_ops"
-required-features = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees"]
+required-features = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees", "ext-web"]
 [[test]]
 name = "cli_finalize_integrity"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
@@ -162,7 +166,7 @@ name = "cli_gate"
 required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
 [[test]]
 name = "cli_generated"
-required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees"]
+required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees", "ext-web"]
 [[test]]
 name = "cli_history_render"
 required-features = ["git", "ext-tasks", "ext-roadmaps"]
@@ -213,7 +217,7 @@ name = "cli_next"
 required-features = ["ext-projects", "ext-roadmaps"]
 [[test]]
 name = "cli_op"
-required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-roadmaps", "ext-agent-config"]
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-roadmaps", "ext-agent-config", "ext-web"]
 [[test]]
 name = "cli_phase"
 required-features = ["ext-tasks", "ext-projects", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
@@ -363,7 +367,7 @@ required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "e
 # out.
 [[test]]
 name = "web"
-required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-models", "ext-gates"]
+required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-models", "ext-gates", "ext-web"]
 [[test]]
 name = "workflow_passes"
 required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees"]

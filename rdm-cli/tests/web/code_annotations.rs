@@ -287,7 +287,6 @@ async fn spawn(dir: &Path) -> (SocketAddr, Client) {
     let state = rdm_server::state::AppState {
         host: support::host(),
         plan_root: dir.to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     let app = rdm_server::router::build_router(state);

@@ -19,7 +19,6 @@ fn setup() -> (TempDir, AppState) {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     (dir, state)
@@ -66,7 +65,6 @@ async fn list_projects_empty() {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     let app = build_router(state);
@@ -141,7 +139,6 @@ async fn create_project_returns_201() {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     let app = build_router(state);
@@ -202,7 +199,6 @@ async fn create_project_html_returns_303() {
         host: crate::test_host(),
         loopback_only: false,
         plan_root: dir.path().to_path_buf(),
-        quick_filters: Vec::new(),
         ..Default::default()
     };
     let app = build_router(state);
