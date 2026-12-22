@@ -1301,3 +1301,92 @@ fn summary_clause(lib: &Lib) -> Outcome {
 fn consolidation_summary_clause_names_collapse_and_fail_open() {
     run_real(summary_clause);
 }
+
+// --- A cluster with a member a premise downgraded ----------------------------------
+
+/// One defect seen by all three reviewers, one cluster.
+fn premise_cluster(lib: &Lib, mode: &'static str) -> Outcome {
+    let mut js = Js::open(lib)?;
+    let premise =
+        |n: u8| json!({ "document": "docs/guidance/trust.md", "anchor": format!("TRUST-{n}") });
+    let all =
+        Consolidator::Reply(json!({ "clusters": [{ "ids": ["c0", "c1", "c2"], "why": WHY }] }));
+    // The cited member is both the most severe and the most confident.
+    let cited = f(
+        "cited",
+        "blocking",
+        95,
+        json!({ "premise": premise(1), "assumed_attacker": "a trusted caller" }),
+    );
+    let mixed = [
+        vec![cited.clone()],
+        vec![f("minor", "concern", 75, json!({}))],
+        vec![f("minor-too", "suggestion", 80, json!({}))],
+    ];
+    let agent = fleet(mode, mixed, all.clone(), &[], &[]);
+    let out = run(&mut js, mode, &agent, json!({}))?;
+    check_eq!(
+        ids(&out, "survivors"),
+        vec!["minor-too"],
+        "{mode}: one unit"
+    );
+    let unit = survivor(&out, "minor-too")?;
+    check!(
+        unit.get("premise").is_none(),
+        "{mode}: one member's citation does not speak for the others: {unit}"
+    );
+    check_eq!(
+        (unit["severity"].clone(), unit["confidence"].clone()),
+        (json!("concern"), json!(80)),
+        "{mode}: severity and confidence come from the members that gate"
+    );
+    check_eq!(
+        unit["mergedFrom"],
+        json!(["c0", "c1", "c2"]),
+        "{mode}: every member is listed"
+    );
+    check_eq!(
+        unit["assumed_attacker"],
+        json!("a trusted caller"),
+        "{mode}: the one attacker named"
+    );
+    check_eq!(
+        js.call(
+            "hasBlocking",
+            vec![out["survivors"].clone(), json!("large")]
+        )?,
+        json!(true),
+        "{mode}: the unit still gates"
+    );
+    check_eq!(
+        agent.refuted_ids(),
+        vec!["minor-too"],
+        "{mode}: and is graded"
+    );
+
+    let every = [
+        vec![cited],
+        vec![f("also", "concern", 75, json!({ "premise": premise(2) }))],
+        vec![f("third", "blocking", 80, json!({ "premise": premise(3) }))],
+    ];
+    let agent = fleet(mode, every, all, &[], &[]);
+    let out = run(&mut js, mode, &agent, json!({}))?;
+    let unit = survivor(&out, "cited")?;
+    check_eq!(
+        unit["premise"],
+        premise(1),
+        "{mode}: cited by every member, the unit cites the representative's premise"
+    );
+    check!(
+        agent.refuted_ids().is_empty(),
+        "{mode}: and takes no refuter"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cluster_is_downgraded_only_when_every_member_is() {
+    for mode in MODES {
+        run_real(|lib| premise_cluster(lib, mode));
+    }
+}

@@ -696,3 +696,170 @@ fn all_null_finders_reject_without_model() {
         Ok(())
     });
 }
+
+/// A premise for the `security` finding `s`, and everything a verdict on it
+/// may say.
+const TRUST: &str = "docs/guidance/trust.md";
+
+fn security_finding(extra: serde_json::Value) -> serde_json::Value {
+    let mut f = json!({ "id": "s", "concern": "security", "severity": "blocking",
+                        "confidence": 90, "what_fails": "a local user can read it",
+                        "assumed_attacker": "another account on this machine" });
+    for (k, v) in extra.as_object().into_iter().flatten() {
+        f[k] = v.clone();
+    }
+    f
+}
+
+#[test]
+fn a_finding_that_arrives_with_a_citation_gets_no_refuter() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let premise = json!({ "document": TRUST, "anchor": "TRUST-1" });
+        let run = |js: &mut Js, extra: serde_json::Value, budget: serde_json::Value| {
+            let agent = Agent::planted(
+                plant(&[("security", json!([security_finding(extra)]))]),
+                plant(&[("s", json!({ "refuted": true, "confidence": 99 }))]),
+            );
+            let mut context = ctx();
+            context["maxRefutations"] = budget;
+            let out = js.review_ok("code", &agent, context)?;
+            Ok::<_, Failure>((out, agent.refuted_ids()))
+        };
+        // A budget of 0 would pass a gating finding through for cost; this one
+        // consumes none.
+        let (out, refuted) = run(&mut js, json!({ "premise": premise }), json!(0))?;
+        check!(refuted.is_empty(), "no refuter: {refuted:?}");
+        let s = find(&out, "survivors", "s").cloned().unwrap_or_default();
+        check_eq!(s["severity"], json!("blocking"), "the reported severity");
+        check_eq!(s["premise"], premise, "the citation");
+        check_eq!(
+            s["assumed_attacker"],
+            json!("another account on this machine"),
+            "the attacker"
+        );
+        check_eq!(s["unrefutedReason"], json!("non-gating"), "why ungraded");
+        check_eq!(out["budget"]["gating"], json!(0), "it consumes no budget");
+
+        // Still subject to the confidence floor.
+        let low = json!({ "premise": premise, "confidence": 60 });
+        let (out, _) = run(&mut js, low, json!(5))?;
+        check_eq!(out["survivors"], json!([]), "below the floor");
+
+        // A citation with no anchor is none: the finding is graded, and here
+        // refuted.
+        let (out, refuted) = run(
+            &mut js,
+            json!({ "premise": { "document": TRUST } }),
+            json!(5),
+        )?;
+        check_eq!(refuted, vec!["s"], "graded like any other");
+        check_eq!(out["survivors"], json!([]), "and refuted");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_refuters_citation_joins_the_finding_and_never_refutes_it() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let premise = json!({ "document": TRUST, "anchor": "TRUST-1" });
+        for (verdict, survives, cites) in [
+            (
+                json!({ "refuted": false, "confidence": 90, "premise": premise }),
+                true,
+                true,
+            ),
+            (
+                json!({ "refuted": true, "confidence": 90, "premise": premise }),
+                true,
+                true,
+            ),
+            (
+                json!({ "refuted": true, "confidence": 90, "premise": { "document": TRUST, "anchor": "" } }),
+                false,
+                false,
+            ),
+            (
+                json!({ "refuted": false, "confidence": 90, "premise": { "document": TRUST } }),
+                true,
+                false,
+            ),
+        ] {
+            let agent = Agent::planted(
+                plant(&[("security", json!([security_finding(json!({}))]))]),
+                plant(&[("s", verdict.clone())]),
+            );
+            let out = js.review_ok("code", &agent, ctx())?;
+            check_eq!(agent.refuted_ids(), vec!["s"], "{verdict}: graded once");
+            let s = find(&out, "survivors", "s").cloned();
+            check_eq!(s.is_some(), survives, "{verdict}: kept");
+            let s = s.unwrap_or_default();
+            if cites {
+                check_eq!(s["premise"], premise, "{verdict}: carries the citation");
+                check!(
+                    s.get("unrefuted").is_none(),
+                    "{verdict}: it was graded: {s}"
+                );
+            } else {
+                check!(s.get("premise").is_none(), "{verdict}: cites nothing: {s}");
+            }
+            check_eq!(
+                js.call(
+                    "hasBlocking",
+                    vec![out["survivors"].clone(), json!("large")]
+                )?,
+                json!(survives && !cites),
+                "{verdict}: gates"
+            );
+        }
+        Ok(())
+    });
+}
+
+/// The `security` reviewer's findings must name their attacker, on every
+/// dispatch of it; no other reviewer's must.
+#[test]
+fn only_the_security_finder_is_required_to_name_an_attacker() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        // The first dispatch answers null, so the retry runs too.
+        let agent = Agent::scripted(|call| {
+            if call.label == "find:code:security" {
+                Reply::Null
+            } else {
+                Reply::Value(json!({ "findings": [], "ac": [] }))
+            }
+        });
+        let mut context = ctx();
+        context["crossFindModel"] = json!("other-provider");
+        js.review_ok("code", &agent, context)?;
+        let requires = |label: &str| -> Result<bool, Failure> {
+            let calls = agent.calls_with(label);
+            let call = calls
+                .iter()
+                .find(|c| c.label == label)
+                .ok_or_else(|| Failure::Check(format!("no call {label}")))?;
+            let item = &call.opts["schema"]["properties"]["findings"]["items"];
+            check!(
+                item["properties"]["assumed_attacker"].is_object()
+                    && item["properties"]["premise"].is_object(),
+                "{label} accepts both fields: {item}"
+            );
+            Ok(item["required"]
+                .as_array()
+                .is_some_and(|r| r.contains(&json!("assumed_attacker"))))
+        };
+        for label in [
+            "find:code:security",
+            "find:code:security:retry",
+            "find-cross:code:security",
+        ] {
+            check!(requires(label)?, "{label} requires an attacker");
+        }
+        for label in ["find:code:correctness", "find:code:ac"] {
+            check!(!requires(label)?, "{label} does not");
+        }
+        Ok(())
+    });
+}

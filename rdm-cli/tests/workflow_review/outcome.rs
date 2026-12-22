@@ -537,3 +537,86 @@ fn follow_up_evidence_needs_no_ac_table() {
         Ok(())
     });
 }
+
+/// A finding that cites a premise keeps its severity and gates nothing, at
+/// any tier and in either mode; a citation with no anchor changes nothing.
+#[test]
+fn a_premise_citation_denies_a_finding_its_gating_power() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let cited = json!({ "document": "docs/guidance/trust.md", "anchor": "TRUST-1" });
+        let finding = |id: &str, severity: &str, concern: &str, premise: &Value| {
+            let mut f = json!({ "id": id, "severity": severity, "concern": concern,
+                                "confidence": 90, "what_fails": format!("{id} fails") });
+            if !premise.is_null() {
+                f["premise"] = premise.clone();
+            }
+            f
+        };
+        for (premise, downgraded) in [
+            (cited.clone(), true),
+            (Value::Null, false),
+            (json!({ "document": "docs/guidance/trust.md" }), false),
+            (
+                json!({ "document": "docs/guidance/trust.md", "anchor": " " }),
+                false,
+            ),
+            (json!({ "anchor": "TRUST-1" }), false),
+            (json!("docs/guidance/trust.md#TRUST-1"), false),
+        ] {
+            let of = |gates: &str| if downgraded { "reviewed" } else { gates }.to_owned();
+            for (tier, severity, unfixed) in [
+                ("medium", "blocking", "rework"),
+                ("large", "blocking", "rework"),
+                ("large", "concern", "rework"),
+                ("medium", "concern", "reviewed"),
+            ] {
+                let f = finding("s", severity, "security", &premise);
+                check_eq!(
+                    classify(&mut js, json!({ "tier": tier, "codeReviews": [[f]] }))?,
+                    json!(of(unfixed)),
+                    "code, {tier}, {severity}, {premise}"
+                );
+            }
+            for (concern, unfixed) in [
+                ("architectural-fit", "escalated"),
+                ("code-change", "rework"),
+            ] {
+                check_eq!(
+                    js.call(
+                        "classifyPlanOutcome",
+                        vec![json!([finding("s", "blocking", concern, &premise)])]
+                    )?,
+                    json!(of(unfixed)),
+                    "plan, {concern}, {premise}"
+                );
+            }
+        }
+
+        // Beside a finding that gates, the cited one neither hides it nor
+        // turns its rework into an escalation.
+        let fit = finding("fit", "blocking", "architectural-fit", &cited);
+        let gates = finding("gates", "blocking", "code-change", &Value::Null);
+        check_eq!(
+            js.call("classifyPlanOutcome", vec![json!([fit, gates])])?,
+            json!("rework"),
+            "only the uncited blocker decides"
+        );
+        // Ranked last, whatever its severity, so the summary names what gates.
+        let minor = finding("minor", "suggestion", "code-change", &Value::Null);
+        let ranked = js.call("rankFindings", vec![json!([fit, minor, gates])])?;
+        check_eq!(
+            [&ranked[0]["id"], &ranked[1]["id"], &ranked[2]["id"]],
+            [&json!("gates"), &json!("minor"), &json!("fit")],
+            "the ranking"
+        );
+        let summary = js.call("summarizeFindings", vec![json!([fit])])?;
+        check!(
+            summary
+                .as_str()
+                .is_some_and(|s| s.contains("[blocking, non-gating] fit fails")),
+            "a downgraded top finding says so: {summary}"
+        );
+        Ok(())
+    });
+}

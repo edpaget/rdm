@@ -1272,6 +1272,8 @@ One issue raised by a finder agent. Finders return `{ findings: FINDING[] }`.
 | `what_fails`    | string (required)                        | the specific problem                              |
 | `why`           | string                                   | root cause / which rule, AC, or principle         |
 | `recommendation`| string                                   | concrete fix                                      |
+| `premise`       | `{ document, anchor }` (both non-empty strings) | **optional**; the premise of the project's guidance that removes the finding's basis: the document's path in the source repository and the anchor in it. Set by the finder, or folded from the refuter's `VERDICT.premise`. **Effect: the finding is reported at its own severity and does not gate** — see "A premise downgrades" below |
+| `assumed_attacker` | string                                | who a claimed security weakness would be exploited by, and the access they already have. Set by the finder: **required** of every finding of the `security` reviewer (`finderSchema`), optional for every other reviewer, whose prompt asks for it on a finding that claims a security weakness. Read by the refuter and by triage; no code branches on it |
 | `unrefuted`     | `true` (post-pipeline only)              | set by `buildReviewPipeline`, never by a finder    |
 | `unrefutedReason` | `'non-gating'` \| `'budget'` (post-pipeline only) | present iff `unrefuted` is; WHY it went ungraded |
 | `refuterError`  | `true` (post-pipeline only)              | a refuter was dispatched and CRASHED; never combined with `unrefuted` |
@@ -1279,6 +1281,24 @@ One issue raised by a finder agent. Finders return `{ findings: FINDING[] }`.
 | `concerns`      | string[] (post-pipeline only)            | present only on a MERGED unit (see § Consolidation): the ordered union of every member's dimension |
 | `mergedFrom`    | string[] (post-pipeline only)            | present only on a merged unit: the member pipeline ids (`c<order>`), in flattened order |
 | `clusterWhy`    | string (post-pipeline only)              | present only on a merged unit: the consolidator's one-line reason for the cluster |
+
+**A premise downgrades; it never refutes.** Every project-stated fact that
+makes a finding moot ("other processes of the same user are trusted") reaches
+the outcome one way: the finding carries `premise`, and `isDowngraded` is the
+one predicate every consumer asks. A downgraded finding
+
+- gets no refuter if it arrives with the citation (`needsRefutation`), so it
+  carries `unrefutedReason: 'non-gating'`;
+- counts in neither `hasBlocking` nor `classifyPlanOutcome`, at any tier;
+- keeps its reported `severity`, sorts after every other survivor, and is
+  persisted with a `Premise:` line;
+- loses its say in a merged unit while any member is not downgraded (see
+  § Consolidation).
+
+A citation missing its `document` or its `anchor` is no citation, and the finding
+gates as usual. When the refuter cites a premise, the pipeline copies the
+citation onto the finding and treats the verdict as `refuted: false`, even if it
+said otherwise.
 
 **`category` is additive, optional, and read by nobody.** It exists because
 `FINDINGS_SCHEMA` is `additionalProperties: false`: the `security` dimension's
@@ -1385,6 +1405,8 @@ all** — its verdict could not change the outcome at any tier, since
 `hasBlocking`'s blocker set is `['blocking']` (widened to
 `['blocking','concern']` at the `large` tier) and the AC table never reads
 finding severity — so it passes straight through carrying `unrefuted: true`.
+A finding of any severity that arrives citing a `premise` takes the same
+pass-through, for the same reason: it cannot gate.
 The confidence floor still applies to it (`survives(finding, null)`), and the
 rule is fail-safe: a finding whose severity is missing or unrecognized is
 refuted like a gating one. A refuter that *crashes* also yields a null verdict,
@@ -1509,7 +1531,11 @@ Rules:
   `Grouped because: <clusterWhy>`. No header key is added, so every header
   shape still parses and `dimension` stays the representative's concern. A
   singleton's body is byte-identical to a no-consolidator run's.
-- The **gate comment** of a `rework` with no surviving finding
+- A finding with an `assumed_attacker` gets the prose line `Assumed attacker:
+  <who>`, and one that cites a premise the line `Premise: <document>#<anchor>
+  (non-gating)`. Neither adds a header key: `severity` stays as reported, and the
+  `Premise:` line is what tells triage the finding did not gate.
+- The **gate comment** of a `rework` with no finding that gates
   (`persistGateFinding`, see § "Persisting a review") is written through the
   same `formatCommentBody`, so it carries this header too: `severity:
   blocking`, `dimension: ac`, `finding-id: review-gate`, `anchor:
@@ -1678,7 +1704,7 @@ merely unimplemented.
 
 **Emitted commands**, in order: `rdm review start --on <target> --body <summary>
 --no-edit --format json` → one `rdm review comment` per survivor (plus the one
-gate comment of a `rework` with no survivor, see below) → `rdm review
+gate comment of a `rework` with no finding that gates, see below) → `rdm review
 submit --verdict <v>` → a session-scoped `rdm commit`. Quotes and bodies are
 captured through `persistCapture`, which assigns them to a shell variable via
 a plain single-quoted `shellQuote` string (never interpolated into a command
@@ -1936,14 +1962,15 @@ unrecognized outcome rather than defaulting to `comment`):
 | `escalated` | `request-changes`, with the mode's `[code]`/`[plan]` escalation prefix on the review body |
 
 **A `rework` with nothing to act on carries one gate comment.** A code review
-can return `rework` with no surviving finding: `classifyOutcome` yields that
-only through `acTableHasGap`, where a FAIL / PARTIAL row of the acceptance
+can return `rework` with no finding that gates (none survived, or every
+survivor cites a premise): `classifyOutcome` yields that only through `acTableHasGap`, where a FAIL / PARTIAL row of the acceptance
 table forces rework without ever becoming a finding. Persisted as it stood,
-that was a `request-changes` review with zero comments, so triage had nothing
-to resolve and could not add an explanation once the review was submitted.
+that was a `request-changes` review with no comment saying why, so triage had
+nothing to rework and could not add an explanation once the review was submitted.
 
 `persistGateFinding(result)` returns a finding-shaped object for that case, and
-`null` unless `result.outcome === 'rework'` and there are no survivors. Its
+`null` unless `result.outcome === 'rework'` and every survivor, if there is one,
+is downgraded (`isDowngraded`). Its
 `what_fails` names every FAIL / PARTIAL row of `result.evidence.acTable` —
 criterion, status and the row's evidence — on one line. With no such row it
 says the review evidence is incomplete when
@@ -2107,6 +2134,11 @@ behaviour the plan did not change; and a real defect whose only adequate fix
 adds new surface outside the plan (a new flag, public API or mechanism).
 Adding a missing test or editing an existing file the change missed is not
 new surface.
+
+A verdict may also carry `premise` (`{ document, anchor }`, the shape of
+`FINDING.premise`): the premise of the project's guidance that removes the
+finding's basis. It downgrades the finding and never refutes it; a verdict that
+carries a usable citation counts as `refuted: false`.
 
 `VERDICT` is the **single-finding** contract, and it is the contract the shipped
 pipeline uses. A batched sibling — one refuter per dimension over that review
@@ -2399,7 +2431,11 @@ the highest-confidence member (ties to the lowest order) is the representative
 and supplies the unit's `concern`, narrative, `quote`/`path`, and the `raw`
 finding its single refuter is prompted with; the unit takes the most severe
 member's severity and the max member confidence (corroboration never raises
-it); it carries `concerns` / `mergedFrom` / `clusterWhy`. A singleton passes
+it); it carries `concerns` / `mergedFrom` / `clusterWhy`. When some members cite
+a premise and others do not, the representative, severity and confidence come
+from the ones that do not, so the unit is downgraded only when every member is;
+`assumed_attacker` is taken from another member when the representative names
+none. A singleton passes
 through unchanged. Fewer than two candidates skip the agent; a null or thrown
 reply is retried once; any failure falls back to all singletons (today's
 behaviour) and is recorded in `budget.clustering`. A refuted unit drops every
@@ -2435,7 +2471,8 @@ refutation budget" and in the constant's own comment block in
 
 **Why it is safe.** `survives(finding, verdict)` reads the FINDING's confidence,
 never the verdict's, so the only effect a verdict can have is
-`refuted === true ⇒ drop`. Skipping refutation is therefore monotone-increasing
+`refuted === true ⇒ drop`, or the downgrade a cited premise causes, which only
+takes gating power away. Skipping refutation is therefore monotone-increasing
 in the survivor set: the budgeted survivors are always a SUPERSET of the
 unbudgeted ones, and since `hasBlocking` is an existential over that set, the
 budget can only ever move `reviewed → rework`, never `rework → reviewed`. The AC
@@ -2768,6 +2805,10 @@ forces `rework`, checked as its own step BEFORE the code-findings check and
 AFTER the plan-gate check — so it can only ever yield `rework`, never
 `escalated`, and it is independent of finding severity or refutation
 entirely: an AC-table `FAIL` forces `rework` even when zero findings survived.
+
+A finding that cites a premise (`isDowngraded`) is not a blocker for either
+classifier, `classifyOutcome` or the plan review's `classifyPlanOutcome`: a review
+whose only blockers are downgraded is `reviewed`.
 
 `statusFor(outcome, kind)` and `writesCompletion(outcome)` expose that table and
 throw on an unknown outcome or item kind rather than returning `undefined`.

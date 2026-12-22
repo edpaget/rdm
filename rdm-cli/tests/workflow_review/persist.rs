@@ -2344,3 +2344,97 @@ fn a_survivorless_rework_lands_one_gate_comment() {
         Ok(())
     });
 }
+
+/// A cited finding's comment says who was assumed to attack and which premise
+/// downgraded it, and still reads back like any other.
+#[test]
+fn a_downgraded_finding_persists_its_attacker_and_its_premise() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let repo = seeded()?;
+        let survivors = json!([
+            { "id": "cited", "concern": "security", "severity": "blocking", "confidence": 90,
+              "what_fails": "a local user can read it", "recommendation": "restrict it",
+              "assumed_attacker": "another account\non this machine",
+              "premise": { "document": "docs/guidance/trust.md", "anchor": "TRUST-1" } },
+            { "id": "uncited", "concern": "security", "severity": "concern", "confidence": 90,
+              "what_fails": "it is logged", "premise": { "document": "docs/guidance/trust.md" } }
+        ]);
+        let script = ladder(
+            &mut js,
+            "plan",
+            "reviewed",
+            survivors,
+            "task/persist-target",
+        )?;
+        let review = repo.review(PROJECT, &land(&repo, &script, "premise")?)?;
+        check_eq!(review["verdict"], json!("approve"), "the verdict");
+        let cs = comments(&review);
+        check_eq!(cs.len(), 2, "one comment per finding: {review}");
+        let body = cs[0]["body"].as_str().unwrap_or_default().to_owned();
+        let lines: Vec<&str> = body.lines().collect();
+        for line in [
+            "Assumed attacker: another account on this machine",
+            "Premise: docs/guidance/trust.md#TRUST-1 (non-gating)",
+        ] {
+            check!(lines.contains(&line), "{line:?} in {body}");
+        }
+        let h = js.call("parseCommentHeader", vec![json!(body)])?;
+        check_eq!(h["findingId"], json!("cited"), "the header still parses");
+        check_eq!(h["severity"], json!("blocking"), "the reported severity");
+        let body = cs[1]["body"].as_str().unwrap_or_default();
+        check!(
+            !body.contains("Premise:") && !body.contains("Assumed attacker:"),
+            "nothing is claimed for a finding without them: {body}"
+        );
+        Ok(())
+    });
+}
+
+/// An unmet criterion beside findings that only a premise-cited defect
+/// survived: the review still says what triage has to rework.
+#[test]
+fn a_rework_whose_only_findings_are_downgraded_names_the_unmet_criterion() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let repo = seeded()?;
+        let cited = json!({ "id": "cited", "concern": "security", "severity": "blocking",
+                            "confidence": 90, "what_fails": "a local user can read it",
+                            "premise": { "document": "docs/guidance/trust.md", "anchor": "TRUST-1" } });
+        let fail = json!({ "criterion": "AC2: it is documented", "status": "FAIL",
+                           "evidence": "no entry in CHANGELOG.md" });
+        let result = |survivors: Value| {
+            json!({ "mode": "code", "outcome": "rework", "survivors": survivors,
+                    "evidence": complete_evidence(json!([fail])) })
+        };
+        let cmds = js.call(
+            "persistReviewCommands",
+            vec![
+                result(json!([cited])),
+                json!("task/persist-target"),
+                json!({ "rdmBin": rdm_bin(), "project": PROJECT }),
+            ],
+        )?;
+        let script = crate::support::strings(&cmds).join("\n");
+        let review = repo.review(PROJECT, &land(&repo, &script, "downgraded")?)?;
+        check_eq!(review["verdict"], json!("request-changes"), "the verdict");
+        let cs = comments(&review);
+        check_eq!(cs.len(), 2, "the finding and the gate comment: {review}");
+        let gate = cs[1]["body"].as_str().unwrap_or_default();
+        check!(
+            gate.contains("AC2: it is documented") && gate.contains("no entry in CHANGELOG.md"),
+            "the unmet criterion and its evidence: {gate}"
+        );
+
+        // A finding that does gate is something to act on, as before.
+        let mut gates = cited.clone();
+        gates["id"] = json!("gates");
+        gates["premise"] = Value::Null;
+        check_eq!(
+            js.call("persistGateFinding", vec![result(json!([cited, gates]))])?,
+            Value::Null,
+            "no gate comment beside a finding that gates"
+        );
+        Ok(())
+    });
+}

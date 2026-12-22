@@ -152,9 +152,34 @@ const NON_GATING_SEVERITIES = ['suggestion'];
 // severity is therefore still refuted — the skip is opt-in per severity, never
 // a default. (Ranking degrades the same way: an unknown severity sorts last via
 // SEVERITY_RANK's `!= null` guard rather than gating.)
+//
+// A DOWNGRADED finding (see `isDowngraded`) gets none either, whatever its
+// severity, for the reason a `suggestion` does: it cannot gate, so no verdict on
+// it could change the outcome.
 function needsRefutation(finding) {
+  if (isDowngraded(finding)) return false;
   const severity = finding && finding.severity;
   return NON_GATING_SEVERITIES.indexOf(severity) === -1;
+}
+
+// citesPremise(value) — does a finding (or a refuter's verdict) cite a premise
+// of the project's guidance as `premise: { document, anchor }`? Both halves have
+// to name something: a citation nobody can look up is no citation, and the
+// finding keeps its gating power. Pure and total.
+function citesPremise(value) {
+  const premise = value && value.premise;
+  const names = (part) => typeof part === 'string' && part.trim() !== '';
+  return !!premise && typeof premise === 'object' && names(premise.document) && names(premise.anchor);
+}
+
+// isDowngraded(finding) — has something other than its severity taken this
+// finding's gating power away? The ONE place such a reason is listed; every
+// consumer (`needsRefutation`, `hasBlocking`, `classifyPlanOutcome`, the ranking,
+// the merge, the gate comment) asks this and never the reason itself. The
+// severity stays as reported, so a reader sees both what was claimed and why it
+// does not gate.
+function isDowngraded(finding) {
+  return citesPremise(finding);
 }
 
 // UNREFUTED_DISPOSITION — how an act step must treat a finding that reached it
@@ -820,7 +845,12 @@ function reviewSourceCommand(item, pin, rdmBin, projFlag, opts) {
 //|   what-fails: <the specific problem>
 //|   why: <root cause / which rule or AC it violates>
 //|   recommendation: <concrete fix>
+//|   assumed-attacker: <for a finding that claims a security weakness: who would exploit it, and what access they already have>
+//|   premise: <document>#<anchor> — only when a premise of the project's guidance removes this finding's basis
 //| ```
+//|
+//| A finding that claims a security weakness always names the attacker it
+//| assumes. Unless a premise says who is trusted, assume nobody is.
 // DOCUMENT_FINDING_PATH — the one sentence both code-mode finder prompts carry
 // about a finding that is not about source at all. A code reviewer (mostly
 // `ac`) raises findings about plan-repo documents — the phase or task document
@@ -831,6 +861,13 @@ function reviewSourceCommand(item, pin, rdmBin, projFlag, opts) {
 // anchor that was lost.
 const DOCUMENT_FINDING_PATH =
   'A finding about a plan-repo document rather than a source file — the item document, the implementation plan, the parent roadmap, a sibling phase, another task — its wording, its acceptance criteria, a stale or missing section, sets `path` to that document\'s ref (`roadmap/<slug>`, `phase/<roadmap>/<stem-or-number>`, `task/<slug>` or `plan/<slug>`) and omits `quote`.';
+
+// ASSUMED_ATTACKER — carried in every finder prompt, both modes: a claim that
+// something is exploitable cannot be judged without knowing by whom. The
+// `security` reviewer's schema requires the field too (see `finderSchema`); for
+// every other reviewer this line is what asks for it.
+const ASSUMED_ATTACKER =
+  'A finding that claims a security weakness names in `assumed_attacker` who would exploit it and what access they already have. Unless a premise says who is trusted, assume nobody is.';
 
 function findPrompt(mode, dim, context) {
   const target = reviewTargetBlock(mode, context);
@@ -850,6 +887,7 @@ function findPrompt(mode, dim, context) {
       diffHint,
       'Your single dimension is ' + dim.title + ' (' + dim.key + '). ' + dim.focus,
       INJECTION_HYGIENE,
+      ASSUMED_ATTACKER,
       'Report only findings you can back with concrete evidence. One strong finding beats five weak ones.',
       'Return JSON matching the AC_REVIEW schema: an `ac` array with ONE entry per acceptance criterion — ' +
         'criterion, status (PASS|FAIL|PARTIAL), and evidence (file:line, test name) — plus an OPTIONAL ' +
@@ -868,7 +906,7 @@ function findPrompt(mode, dim, context) {
     'Your single dimension is ' + dim.title + ' (' + dim.key + '). ' + dim.focus,
   ];
   // Unconditional: both modes, every dimension (see INJECTION_HYGIENE).
-  lines.push(INJECTION_HYGIENE);
+  lines.push(INJECTION_HYGIENE, ASSUMED_ATTACKER);
   if (mode === 'plan') {
     lines.push(planSeverityContract(dim));
   }
@@ -936,6 +974,13 @@ function findPrompt(mode, dim, context) {
 //| finding holds up. The default-to-refuted stance for uncertain findings is
 //| unchanged.
 //|
+//| **A premise downgrades, it never refutes.** When a premise of the project's
+//| guidance removes a finding's basis, for example because the only attacker is
+//| someone the project trusts, the finding survives with `premise` naming the
+//| document and the anchor, and does not gate. A refuter may add the citation to a
+//| finding it grades; a verdict that both refutes and cites a premise counts as
+//| not refuted.
+//|
 //| **Non-gating pass-through.** A `suggestion` gates nothing at any tier — the
 //| verdict consults only `blocking` (and `concern`, at the `large` tier), and the
 //| acceptance-criteria channel never reads a finding's severity at all — so a
@@ -943,7 +988,9 @@ function findPrompt(mode, dim, context) {
 //| dispatched for it. It passes straight through, marked `unrefuted: true`, and
 //| is still subject to the confidence floor. `suggestion` is the ONLY severity
 //| treated this way, and the rule is fail-safe: a finding whose severity is
-//| missing or unrecognized is refuted like a gating one.
+//| missing or unrecognized is refuted like a gating one. A finding that arrives
+//| citing a premise takes the same pass-through whatever its severity, because
+//| the citation already keeps it from gating.
 //|
 //| `concern` is deliberately **not** passed through, even though it does not gate
 //| at the default tier. Measured over the whole recorded refuter corpus (989
@@ -990,6 +1037,9 @@ function findPrompt(mode, dim, context) {
 //| | passed over for budget | `unrefuted: true`, `unrefutedReason: 'budget'` |
 //| | grading crashed | `refuterError: true`, and never `unrefuted` |
 //|
+//| `premise` is not a fifth state: a finding that cites one is either skipped as
+//| non-gating (the reviewer cited it) or graded and survived (the refuter did).
+//|
 //| ### Filter & consolidate
 //|
 //|code| The workflow already applies this before returning; it is recapped here so
@@ -1024,7 +1074,8 @@ function findPrompt(mode, dim, context) {
 //|   floor is not.
 //| - Duplicates were already **consolidated** before refuting (§ Consolidate):
 //|   each survivor is one defect, however many dimensions reported it.
-//| - **Rank** survivors by severity, then confidence, then id.
+//| - **Rank** survivors by severity, then confidence, then id, with the ones a
+//|   premise downgraded after all the others.
 //|code| - The AC table is returned as **structured data**, separate from the
 //|code|   findings list — never folded into a finding. A surviving FAIL/PARTIAL
 //|code|   criterion is checked directly against that table, never through finding
@@ -1140,8 +1191,13 @@ function refutePrompt(mode, dim, finding, context) {
 //| 3. **reviewed** — else. Clean, or clean after small fixes. Surviving
 //|    `concern` and `suggestion` findings are recorded and do **not** gate.
 //|
-//| Never downgrade a surviving `blocking` finding to "reviewed with concerns" —
-//| a blocker always yields `rework` or `escalated`.
+//| A finding that cites a premise of the project's guidance does not count in
+//| rules 1 and 2, whatever its severity: it is recorded with the severity it was
+//| reported at and the citation.
+//|
+//| Never downgrade a surviving `blocking` finding to "reviewed with concerns" on
+//| your own judgment — without a premise citation a blocker always yields `rework`
+//| or `escalated`.
 //|plan|
 //|plan| **Plan-stage reading of the three outcomes.**
 //|plan|
@@ -1266,6 +1322,19 @@ function writesCompletion(outcome) {
   return gateFor('code', outcome).writesCompletion === true;
 }
 
+// PREMISE_SCHEMA — a citation of one premise of the project's guidance: the
+// document's path in the source repository and the anchor of the premise in it.
+// Shared by a finding and a refuter's verdict.
+const PREMISE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['document', 'anchor'],
+  properties: {
+    document: { type: 'string', minLength: 1 },
+    anchor: { type: 'string', minLength: 1 },
+  },
+};
+
 // JSON Schema a finder agent is forced to satisfy (see docs/workflow-schemas.md § FINDING).
 const FINDINGS_SCHEMA = {
   type: 'object',
@@ -1330,6 +1399,13 @@ const FINDINGS_SCHEMA = {
           what_fails: { type: 'string' },
           why: { type: 'string' },
           recommendation: { type: 'string' },
+          // Optional: the premise that removes this finding's basis. A finding
+          // that carries one is reported and does not gate (see `isDowngraded`).
+          premise: PREMISE_SCHEMA,
+          // Who a security finding assumes would exploit it, and with what
+          // access. Optional here; `finderSchema` requires it of the `security`
+          // reviewer.
+          assumed_attacker: { type: 'string', minLength: 1 },
         },
       },
     },
@@ -1364,6 +1440,28 @@ const AC_REVIEW_SCHEMA = {
   },
 };
 
+// SECURITY_FINDINGS_SCHEMA — FINDINGS_SCHEMA with `assumed_attacker` required of
+// every finding.
+const SECURITY_FINDINGS_SCHEMA = {
+  ...FINDINGS_SCHEMA,
+  properties: {
+    findings: {
+      ...FINDINGS_SCHEMA.properties.findings,
+      items: {
+        ...FINDINGS_SCHEMA.properties.findings.items,
+        required: FINDINGS_SCHEMA.properties.findings.items.required.concat('assumed_attacker'),
+      },
+    },
+  },
+};
+
+// finderSchema(mode, dim) — the schema `dim`'s finder has to satisfy, whichever
+// of the first, retry or cross-provider dispatch it is.
+function finderSchema(mode, dim) {
+  if (mode === 'code' && dim.key === 'ac') return AC_REVIEW_SCHEMA;
+  return dim.key === 'security' ? SECURITY_FINDINGS_SCHEMA : FINDINGS_SCHEMA;
+}
+
 // JSON Schema a refuter agent is forced to satisfy (see docs/workflow-schemas.md § VERDICT).
 const VERDICT_SCHEMA = {
   type: 'object',
@@ -1388,6 +1486,10 @@ const VERDICT_SCHEMA = {
     // with an associated plan; absent/true means in scope, and only an explicit
     // `false` marks a finding out of scope (see `hasBlocking`).
     inScope: { type: 'boolean' },
+    // The premise that removes the finding's basis. OPTIONAL. It downgrades the
+    // finding and never refutes it: a verdict that carries a usable citation
+    // counts as `refuted: false` whatever else it says.
+    premise: PREMISE_SCHEMA,
   },
 };
 
@@ -1438,9 +1540,13 @@ function survives(finding, verdict) {
 }
 
 // Pure, deterministic ranking (no Date.now / Math.random): most severe first,
-// then highest confidence, then id as a stable tiebreaker.
+// then highest confidence, then id as a stable tiebreaker. A downgraded finding
+// sorts after every other one, so the top of the list is what gates.
 function rankFindings(findings) {
   return findings.slice().sort((a, b) => {
+    const da = isDowngraded(a) ? 1 : 0;
+    const db = isDowngraded(b) ? 1 : 0;
+    if (da !== db) return da - db;
     const sa = SEVERITY_RANK[a.severity] != null ? SEVERITY_RANK[a.severity] : 99;
     const sb = SEVERITY_RANK[b.severity] != null ? SEVERITY_RANK[b.severity] : 99;
     if (sa !== sb) return sa - sb;
@@ -1722,6 +1828,13 @@ function checkPartition(reply, ids) {
 // evidence; and confidence feeds CONFIDENCE_FLOOR and therefore gating.
 // Revisiting this needs its own measurement.
 //
+// A DOWNGRADED MEMBER HAS NO SAY WHILE ANOTHER MEMBER GATES. If any member is not
+// downgraded (see `isDowngraded`), the representative and the severity are chosen
+// among those members alone, so one member's premise citation can never take the
+// gating power of the others: the unit cites a premise only when every member
+// does. `concerns` and `mergedFrom` still name them all. `assumed_attacker` is
+// taken from another member when the representative names none.
+//
 // The unit takes the `order` of its FIRST member, so ordering stays total and
 // deterministic given the assignment and rankBudgetCandidates is unaffected.
 function mergeCluster(members, why) {
@@ -1731,15 +1844,17 @@ function mergeCluster(members, why) {
     const s = m.finding && m.finding.severity;
     return SEVERITY_RANK[s] != null ? SEVERITY_RANK[s] : 99;
   };
-  let rep = sorted[0];
-  for (let i = 1; i < sorted.length; i++) {
-    if (conf(sorted[i]) > conf(rep)) rep = sorted[i];
+  const weighty = sorted.filter((m) => !isDowngraded(m.finding));
+  const pool = weighty.length > 0 ? weighty : sorted;
+  let rep = pool[0];
+  for (let i = 1; i < pool.length; i++) {
+    if (conf(pool[i]) > conf(rep)) rep = pool[i];
   }
   // Most severe member (min SEVERITY_RANK, unknown ranks last); starts from the
   // representative so an all-unknown cluster keeps its severity untouched.
   let worst = rep;
-  for (let i = 0; i < sorted.length; i++) {
-    if (rank(sorted[i]) < rank(worst)) worst = sorted[i];
+  for (let i = 0; i < pool.length; i++) {
+    if (rank(pool[i]) < rank(worst)) worst = pool[i];
   }
   const concerns = [];
   for (let i = 0; i < sorted.length; i++) {
@@ -1753,6 +1868,10 @@ function mergeCluster(members, why) {
     clusterWhy: why,
   };
   if (worst !== rep) finding.severity = worst.finding.severity;
+  if (!finding.assumed_attacker) {
+    const named = sorted.filter((m) => m.finding && m.finding.assumed_attacker)[0];
+    if (named) finding.assumed_attacker = named.finding.assumed_attacker;
+  }
   return { dim: rep.dim, idx: rep.idx, order: sorted[0].order, raw: rep.raw, finding: finding };
 }
 
@@ -2162,10 +2281,12 @@ function resolveReviewers(mode, reviewers, target) {
 // `inScope` omitted or `true` — every plan-mode finding, every code-mode
 // finding with no associated plan, and anything not graded for scope — gates
 // exactly as before this field existed.
+// A downgraded finding (`isDowngraded`: it cites a premise of the project's
+// guidance) never gates either, at any tier.
 function hasBlocking(findings, tier) {
   const list = Array.isArray(findings) ? findings : [];
   const blockers = tier === 'large' ? ['blocking', 'concern'] : ['blocking'];
-  return list.some((f) => f && blockers.indexOf(f.severity) !== -1 && f.inScope !== false);
+  return list.some((f) => f && blockers.indexOf(f.severity) !== -1 && f.inScope !== false && !isDowngraded(f));
 }
 
 // acTableHasGap(acTable) — does a structured AC table (the `ac` dimension's
@@ -2186,12 +2307,13 @@ function acTableHasGap(acTable) {
 }
 
 // summarizeFindings(findings) — a deterministic one-line label. The array is
-// assumed already ranked (most-severe first), so the top finding is list[0].
+// assumed already ranked (most-severe first), so the top finding is list[0]. A
+// downgraded finding is only on top when every finding is, and its label says so.
 function summarizeFindings(findings) {
   const list = Array.isArray(findings) ? findings : [];
   if (list.length === 0) return 'no surviving findings';
   const top = list[0] || {};
-  const sev = top.severity || 'finding';
+  const sev = (top.severity || 'finding') + (isDowngraded(top) ? ', non-gating' : '');
   const what = top.what_fails || top.concern || top.id || 'unspecified';
   return list.length + ' finding(s); top: [' + sev + '] ' + what;
 }
@@ -2358,6 +2480,11 @@ function formatCommentBody(finding, anchorState) {
   ];
   if (f.why) lines.push('Why: ' + String(f.why));
   if (f.recommendation) lines.push('Recommendation: ' + String(f.recommendation));
+  if (f.assumed_attacker) lines.push('Assumed attacker: ' + persistHeaderValue(f.assumed_attacker));
+  // Triage reads this line: the finding was downgraded, whatever its severity.
+  if (citesPremise(f)) {
+    lines.push('Premise: ' + persistHeaderValue(f.premise.document) + '#' + persistHeaderValue(f.premise.anchor) + ' (non-gating)');
+  }
   // CONSOLIDATION BLOCK. A unit the consolidator merged from 2+ findings names
   // the dimensions that independently reached it, the folded member ids and the
   // consolidator's own reason — the only audit trail for an agent's grouping
@@ -3265,9 +3392,9 @@ function persistReviewCommands(result, target, cfg, opts) {
     cmds.push(cmd);
   }
   // A REWORK WITH NOTHING TO ACT ON still gets one comment (see
-  // persistGateFinding): the acceptance table gated, no finding survived, and a
-  // `request-changes` review with zero comments leaves triage nothing to
-  // resolve. A failure-carrying ESCALATION gets one too, after its survivors,
+  // persistGateFinding): the acceptance table gated, no finding that gates
+  // survived, and a `request-changes` review that names no reason leaves triage
+  // nothing to rework. A failure-carrying ESCALATION gets one too, after its survivors,
   // naming the failure verbatim. It is written like every other persisted comment — headered
   // through formatCommentBody, whole-document on purpose — so it requests no
   // anchor and is not counted below.
@@ -3361,7 +3488,9 @@ function persistRequestsAnchor(finding, target, opts) {
 const PERSIST_GATE_FINDING_ID = 'review-gate';
 
 // persistGateFinding(result) — the finding-shaped object for a `rework` that
-// has NOTHING to act on, or null.
+// has NOTHING to act on, or null. A downgraded finding (`isDowngraded`) is
+// nothing to act on: it is recorded, it did not gate, and triage does not rework
+// it.
 //
 // A code review can return `rework` with no surviving finding: the gate came
 // from the acceptance table (`acTableHasGap` — a FAIL/PARTIAL row forces rework
@@ -3371,7 +3500,8 @@ const PERSIST_GATE_FINDING_ID = 'review-gate';
 // So `persistReviewCommands` writes this as ONE ordinary comment, and every
 // `request-changes` review reads the same way to triage.
 //
-// Returns null unless `result.outcome === 'rework'` and there are no survivors.
+// Returns null unless `result.outcome === 'rework'` and every survivor, if there
+// is one, is downgraded.
 // It names every FAIL / PARTIAL row of `result.evidence.acTable` — criterion,
 // status and the row's evidence. With no such row it says the review evidence
 // is incomplete when `reviewEvidenceComplete(result.evidence)` is false, and
@@ -3394,14 +3524,18 @@ function persistGateFinding(result) {
   if (r.outcome === 'escalated' && typeof r.failure === 'string' && r.failure !== '') {
     return persistEscalationFinding(r);
   }
-  if (r.outcome !== 'rework' || persistReviewSurvivors(r).length > 0) return null;
+  const survivors = persistReviewSurvivors(r);
+  if (r.outcome !== 'rework' || !survivors.every(isDowngraded)) return null;
+  const nothing = survivors.length === 0 ? 'no surviving finding' : 'no finding that gates (every surviving finding cites a project premise)';
   const evidence = r.evidence || null;
   const table = evidence && Array.isArray(evidence.acTable) ? evidence.acTable : [];
   const unmet = table.filter((row) => row && (row.status === 'FAIL' || row.status === 'PARTIAL'));
   let what;
   if (unmet.length > 0) {
     what =
-      'The review returned rework with no surviving finding: ' +
+      'The review returned rework with ' +
+      nothing +
+      ': ' +
       unmet.length +
       ' acceptance criteri' +
       (unmet.length === 1 ? 'on is' : 'a are') +
@@ -3411,9 +3545,14 @@ function persistGateFinding(result) {
         .join('; ');
   } else if (!reviewEvidenceComplete(evidence)) {
     what =
-      'The review returned rework with no surviving finding and no unmet acceptance criterion: the review evidence is incomplete (a complete acceptance-criteria table and reviewer coverage record were not supplied).';
+      'The review returned rework with ' +
+      nothing +
+      ' and no unmet acceptance criterion: the review evidence is incomplete (a complete acceptance-criteria table and reviewer coverage record were not supplied).';
   } else {
-    what = 'The review returned rework, but no finding and no unmet acceptance criterion was supplied.';
+    what =
+      survivors.length === 0
+        ? 'The review returned rework, but no finding and no unmet acceptance criterion was supplied.'
+        : 'The review returned rework with ' + nothing + ', and no unmet acceptance criterion was supplied.';
   }
   return {
     id: PERSIST_GATE_FINDING_ID,
@@ -3483,10 +3622,11 @@ function persistEscalationFinding(r) {
 //                                       blocking `acceptance-criteria` finding,
 //                                       an empty plan as a blocking
 //                                       `code-change` one)
+// A downgraded survivor (`isDowngraded`) counts as blocking in neither row.
 function classifyPlanOutcome(survivors) {
   const list = Array.isArray(survivors) ? survivors : [];
   if (!hasBlocking(list)) return 'reviewed';
-  const blockingArchFit = list.some((f) => f && f.severity === 'blocking' && f.concern === 'architectural-fit');
+  const blockingArchFit = list.some((f) => f && f.severity === 'blocking' && f.concern === 'architectural-fit' && !isDowngraded(f));
   return blockingArchFit ? 'escalated' : 'rework';
 }
 
@@ -3782,7 +3922,7 @@ function buildReviewPipeline(mode, deps) {
         // suffixes `:retry` so the runtime can never collide the two attempts),
         // and so is the options object, so every dispatch carries its own
         // explicit `model:` and stays visible to a labelled-call-site sweep.
-        const findSchema = isAcDimension ? AC_REVIEW_SCHEMA : FINDINGS_SCHEMA;
+        const findSchema = finderSchema(mode, dim);
         let found;
         try {
           found = await _agent(findPrompt(mode, dim, ctx), {
@@ -3878,7 +4018,7 @@ function buildReviewPipeline(mode, deps) {
             found = await _agent(findPrompt(mode, dim, ctx), {
               label: 'find-cross:' + mode + ':' + dim.key,
               phase: 'Find',
-              schema: mode === 'code' && dim.key === 'ac' ? AC_REVIEW_SCHEMA : FINDINGS_SCHEMA,
+              schema: finderSchema(mode, dim),
               model: crossFindModel,
               ...crossFindEffortOpt,
             });
@@ -4034,10 +4174,11 @@ function buildReviewPipeline(mode, deps) {
     //
     // CORRECTNESS OBLIGATION. Consolidation REMOVES candidates, so it does not
     // inherit the budget proof below and needs its own:
-    //   1. The merged unit carries the most severe member's severity and the
-    //      max member confidence, so it gates at least as hard as any member: if
-    //      any member would have passed `survives` and counted toward
-    //      `hasBlocking`, the merged unit does.
+    //   1. The merged unit carries the severity of the most severe member that
+    //      is not downgraded and the max confidence among those members, so it
+    //      gates at least as hard as any member: if any member would have passed
+    //      `survives` and counted toward `hasBlocking`, the merged unit does. It
+    //      is downgraded only when every member is.
     //   2. The real exposure is ONE refuter verdict replacing N. Unconsolidated,
     //      two refuters can disagree and the surviving duplicate keeps the defect
     //      alive; here one `refuted: true` drops the whole cluster. That is sound
@@ -4056,8 +4197,8 @@ function buildReviewPipeline(mode, deps) {
       effortOpt: consolidateEffortOpt,
     });
 
-    // Partition. Only the GATING half consumes budget: a `suggestion` was
-    // already never refuted (see NON_GATING_SEVERITIES / needsRefutation, whose
+    // Partition. Only the GATING half consumes budget: a downgraded finding
+    // cannot gate, and a `suggestion` was already never refuted (see NON_GATING_SEVERITIES / needsRefutation, whose
     // fail-safe rule keeps a missing/unknown severity gating), so it costs
     // nothing to pass through and must not displace a finding that could gate.
     // This is strictly MORE generous than the phase-2 measurement behind
@@ -4072,8 +4213,10 @@ function buildReviewPipeline(mode, deps) {
     // PROOF that the budget can never turn a `rework` outcome into `reviewed`
     // (the blocking correctness question this cap had to answer):
     //   1. `survives(finding, verdict)` reads `finding.confidence`, NEVER
-    //      `verdict.confidence`. The only effect a verdict can have is
-    //      `verdict.refuted === true ⇒ drop`.
+    //      `verdict.confidence`. The only effect a verdict can have on the
+    //      survivor set is `verdict.refuted === true ⇒ drop`. Its other effect,
+    //      the downgrade of a finding whose basis a premise removes, also only
+    //      takes gating power away, so skipping it can only leave more blockers.
     //   2. Therefore, for every finding f and every verdict v,
     //      `survives(f, null) === true` whenever `survives(f, v) === true`.
     //      Skipping refutation is monotone-INCREASING in the survivor set.
@@ -4129,9 +4272,14 @@ function buildReviewPipeline(mode, deps) {
             // associated plan) carries no `inScope` key at all, matching
             // `quote_ok`'s "only graded findings get their key touched" rule.
             const scoped = typeof verdict.inScope === 'boolean' ? { ...spanCleared, inScope: verdict.inScope } : spanCleared;
+            // PREMISE FOLDING. A premise never refutes: a verdict that cites one
+            // hands its citation to the finding, which stops gating, and counts
+            // as `refuted: false` even if it said otherwise. A citation with no
+            // document or no anchor is ignored.
+            if (!citesPremise(verdict)) return { finding: scoped, verdict: verdict };
             return {
-              finding: scoped,
-              verdict: verdict,
+              finding: { ...scoped, premise: { document: verdict.premise.document, anchor: verdict.premise.anchor } },
+              verdict: { ...verdict, refuted: false },
             };
           })
           // A refuter CRASH is not proof of refutation. Keep the finding as
@@ -4146,7 +4294,8 @@ function buildReviewPipeline(mode, deps) {
       )
     );
 
-    // NON-GATING PASS-THROUGH (unchanged path, now with an explicit reason).
+    // NON-GATING PASS-THROUGH: a `suggestion`, or a finding of any severity that
+    // arrived downgraded.
     const skippedNonGating = nonGating.map((c) => ({
       finding: { ...c.finding, unrefuted: true, unrefutedReason: 'non-gating' },
       verdict: null,
@@ -4254,6 +4403,10 @@ function buildReviewPipeline(mode, deps) {
 //|   dispatched for it and CRASHED. That is not proof of refutation and not a
 //|   deliberate skip, so it is never marked `unrefuted`; treat it as still
 //|   ungraded and say so.
+//| - A finding that cites a **premise** (`premise: { document, anchor }`),
+//|   whatever its severity and provenance, is recorded and left alone. Do not fix
+//|   it inline and do not file it: the project's own premise says it does not
+//|   matter here.
 //|code| - A finding that was **graded, not refuted, but marked `inScope: false`** is a
 //|code|   FOURTH case: a *confirmed* defect (a refuter looked and did not refute it) in
 //|code|   behaviour the approved plan did not change, or whose only adequate fix reaches
@@ -4356,6 +4509,8 @@ export {
   SEVERITY_RANK,
   NON_GATING_SEVERITIES,
   needsRefutation,
+  citesPremise,
+  isDowngraded,
   UNREFUTED_DISPOSITION,
   DIMENSIONS,
   resolveReviewers,
@@ -4380,6 +4535,7 @@ export {
   VERDICT_SCHEMA,
   AC_ENTRY_SCHEMA,
   AC_REVIEW_SCHEMA,
+  finderSchema,
   survives,
   stripQuote,
   stripSpan,

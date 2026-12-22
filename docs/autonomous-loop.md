@@ -172,8 +172,8 @@ the orchestrator edits that document's body in the plan repo through the CLI, co
 its own, and resolves the comment `addressed` with that plan-repo SHA; the source head does not
 move. On a review whose own target is a plan-repo document it goes
 through `rdm-revise`, which edits the document body in the plan repo — the reason SOURCE comments
-may not go there: that skill never edits source files. The one comment of a `rework` that had no
-surviving finding (the gate comment, naming the unmet criterion) is handled like a whole-change
+may not go there: that skill never edits source files. The gate comment of a `rework` that had no
+finding that gates (the one naming the unmet criterion) is handled like a whole-change
 source comment. Every route records the commit that made
 the fix: `--applied-commit` accepts a source-repo or a plan-repo SHA and stores which repository
 it resolved in. A finding marked `unrefutedReason: budget` was never

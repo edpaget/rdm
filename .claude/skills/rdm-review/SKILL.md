@@ -331,7 +331,12 @@ Each finding is reported as:
   what-fails: <the specific problem>
   why: <root cause / which rule or AC it violates>
   recommendation: <concrete fix>
+  assumed-attacker: <for a finding that claims a security weakness: who would exploit it, and what access they already have>
+  premise: <document>#<anchor> — only when a premise of the project's guidance removes this finding's basis
 ```
+
+A finding that claims a security weakness always names the attacker it
+assumes. Unless a premise says who is trusted, assume nobody is.
 
 ### Consolidate — group duplicates of one defect before refuting
 
@@ -364,6 +369,13 @@ uncertainty: you cannot verify, from the actual code or plan, that the
 finding holds up. The default-to-refuted stance for uncertain findings is
 unchanged.
 
+**A premise downgrades, it never refutes.** When a premise of the project's
+guidance removes a finding's basis, for example because the only attacker is
+someone the project trusts, the finding survives with `premise` naming the
+document and the anchor, and does not gate. A refuter may add the citation to a
+finding it grades; a verdict that both refutes and cites a premise counts as
+not refuted.
+
 **Non-gating pass-through.** A `suggestion` gates nothing at any tier — the
 verdict consults only `blocking` (and `concern`, at the `large` tier), and the
 acceptance-criteria channel never reads a finding's severity at all — so a
@@ -371,7 +383,9 @@ refuter's verdict on one cannot change the outcome either way. No refuter is
 dispatched for it. It passes straight through, marked `unrefuted: true`, and
 is still subject to the confidence floor. `suggestion` is the ONLY severity
 treated this way, and the rule is fail-safe: a finding whose severity is
-missing or unrecognized is refuted like a gating one.
+missing or unrecognized is refuted like a gating one. A finding that arrives
+citing a premise takes the same pass-through whatever its severity, because
+the citation already keeps it from gating.
 
 `concern` is deliberately **not** passed through, even though it does not gate
 at the default tier. Measured over the whole recorded refuter corpus (989
@@ -418,6 +432,9 @@ one of these, and they are told apart by markers alone:
 | passed over for budget | `unrefuted: true`, `unrefutedReason: 'budget'` |
 | grading crashed | `refuterError: true`, and never `unrefuted` |
 
+`premise` is not a fifth state: a finding that cites one is either skipped as
+non-gating (the reviewer cited it) or graded and survived (the refuter did).
+
 ### Filter & consolidate
 
 The workflow already applies this before returning; it is recapped here so
@@ -452,7 +469,8 @@ you can explain a result.
   floor is not.
 - Duplicates were already **consolidated** before refuting (§ Consolidate):
   each survivor is one defect, however many dimensions reported it.
-- **Rank** survivors by severity, then confidence, then id.
+- **Rank** survivors by severity, then confidence, then id, with the ones a
+  premise downgraded after all the others.
 - The AC table is returned as **structured data**, separate from the
   findings list — never folded into a finding. A surviving FAIL/PARTIAL
   criterion is checked directly against that table, never through finding
@@ -482,8 +500,13 @@ Determine the outcome in this strict order — the first matching rule wins:
 3. **reviewed** — else. Clean, or clean after small fixes. Surviving
    `concern` and `suggestion` findings are recorded and do **not** gate.
 
-Never downgrade a surviving `blocking` finding to "reviewed with concerns" —
-a blocker always yields `rework` or `escalated`.
+A finding that cites a premise of the project's guidance does not count in
+rules 1 and 2, whatever its severity: it is recorded with the severity it was
+reported at and the citation.
+
+Never downgrade a surviving `blocking` finding to "reviewed with concerns" on
+your own judgment — without a premise citation a blocker always yields `rework`
+or `escalated`.
 
 ### Act — verified findings by size, un-refuted ones by disposition
 
@@ -510,6 +533,10 @@ provenances, and they are handled differently:
   dispatched for it and CRASHED. That is not proof of refutation and not a
   deliberate skip, so it is never marked `unrefuted`; treat it as still
   ungraded and say so.
+- A finding that cites a **premise** (`premise: { document, anchor }`),
+  whatever its severity and provenance, is recorded and left alone. Do not fix
+  it inline and do not file it: the project's own premise says it does not
+  matter here.
 - A finding that was **graded, not refuted, but marked `inScope: false`** is a
   FOURTH case: a *confirmed* defect (a refuter looked and did not refute it) in
   behaviour the approved plan did not change, or whose only adequate fix reaches
