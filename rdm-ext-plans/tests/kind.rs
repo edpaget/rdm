@@ -112,6 +112,38 @@ fn a_canonical_plan_is_read_and_written_back_byte_for_byte() {
     assert_eq!(viewed.to_doc().unwrap().render().unwrap(), CANONICAL);
 }
 
+/// The canonical plan with its `created` date spelled `created` and its
+/// `updated` date spelled `updated`.
+fn dated(created: &str, updated: &str) -> String {
+    CANONICAL
+        .replace("created: 2026-03-14\n", &format!("created: {created}\n"))
+        .replace("updated: 2026-03-15\n", &format!("updated: {updated}\n"))
+}
+
+#[test]
+fn a_plan_s_hand_written_dates_are_read_and_written_padded() {
+    for (created, updated) in [("2026-3-4", "2026-03-05"), ("2026-03-04", "2026-3-5")] {
+        let doc = parse(&dated(created, updated));
+        assert_eq!(doc.frontmatter.created, date(2026, 3, 4));
+        assert_eq!(doc.frontmatter.updated, date(2026, 3, 5));
+        assert_eq!(doc.render().unwrap(), dated("2026-03-04", "2026-03-05"));
+    }
+}
+
+#[test]
+fn a_plan_s_date_with_a_time_is_refused() {
+    for (created, updated) in [
+        ("2026-03-14T10:00:00", "2026-03-15"),
+        ("2026-03-14", "2026-03-15T10:00:00"),
+    ] {
+        let text = dated(created, updated);
+        let Err(err) = Document::<Plan>::parse(&text) else {
+            panic!("it was read:\n{text}");
+        };
+        assert!(err.to_string().contains("YYYY-MM-DD"), "{err}\n{text}");
+    }
+}
+
 #[test]
 fn a_plan_without_unknown_keys_is_written_as_before() {
     // Keys out of order, a single-quoted string and a bare item reference.

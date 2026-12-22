@@ -426,6 +426,54 @@ fn a_phase_s_completed_date_is_written_back_byte_for_byte() {
     assert_eq!(doc.render().unwrap(), content);
 }
 
+/// A phase file whose `completed` date is spelled `completed` and whose gate
+/// override's `at` date is spelled `at`.
+fn dated_phase(completed: &str, at: &str) -> String {
+    format!(
+        "---\nphase: 1\ntitle: Core valuation\nstatus: reviewed\ncompleted: {completed}\ngate_override:\n  reason: hotfix\n  actor: ed\n  at: {at}\n---\n\nDetails.\n"
+    )
+}
+
+#[test]
+fn a_phase_s_hand_written_completed_date_is_read_and_written_padded() {
+    let doc: Document<Phase> = Document::parse(&dated_phase("2026-3-4", "2026-03-14")).unwrap();
+    assert_eq!(doc.frontmatter.completed, Some(date(2026, 3, 4)));
+    assert_eq!(
+        doc.render().unwrap(),
+        dated_phase("2026-03-04", "2026-03-14")
+    );
+}
+
+#[test]
+fn a_gate_override_s_hand_written_date_is_read_and_written_padded() {
+    let doc: Document<Phase> = Document::parse(&dated_phase("2026-03-14", "2026-3-4")).unwrap();
+    let recorded = doc.frontmatter.gate_override.as_ref().unwrap();
+    assert_eq!(recorded.at, date(2026, 3, 4));
+    assert_eq!(
+        doc.render().unwrap(),
+        dated_phase("2026-03-14", "2026-03-04")
+    );
+}
+
+/// Asserts that `text`, a phase file holding a date with a time, is refused
+/// for the form of its date.
+fn assert_date_refused(text: &str) {
+    let Err(err) = Document::<Phase>::parse(text) else {
+        panic!("it was read:\n{text}");
+    };
+    assert!(err.to_string().contains("YYYY-MM-DD"), "{err}\n{text}");
+}
+
+#[test]
+fn a_phase_s_completed_date_with_a_time_is_refused() {
+    assert_date_refused(&dated_phase("2026-03-14T10:00:00", "2026-03-14"));
+}
+
+#[test]
+fn a_gate_override_s_date_with_a_time_is_refused() {
+    assert_date_refused(&dated_phase("2026-03-14", "2026-03-14T10:00:00"));
+}
+
 #[test]
 fn render_phase_document() {
     let doc = Document {
