@@ -13,18 +13,10 @@ use serde_json::Value;
 use std::path::Path;
 use tempfile::TempDir;
 
-#[path = "git_test_support.rs"]
-mod git_test_support;
-use git_test_support::git;
-
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd.env_remove("RDM_PROJECT")
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_REVIEWED_GATE");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
+use sandbox::rdm_with_host_git_config as rdm;
 
 /// A temp source repo whose git root is a **subdirectory** of the `TempDir`.
 ///
@@ -1891,11 +1883,10 @@ fn task_started_head_scopes_review_source_to_the_tasks_own_commit() {
 // The gate resolves per project: `[projects.<p>] gates.reviewed`
 // ---------------------------------------------------------------------------
 
-/// Runs `rdm --root <plan>` with every gate env override removed, so only the
-/// config decides.
+/// `rdm --root <plan>`.
 fn rdm_at(plan: &Path) -> Command {
     let mut cmd = rdm();
-    cmd.env_remove("RDM_GATES_REVIEWED").arg("--root").arg(plan);
+    cmd.arg("--root").arg(plan);
     cmd
 }
 

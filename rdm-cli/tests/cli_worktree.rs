@@ -8,19 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
-#[path = "git_test_support.rs"]
-mod git_test_support;
-use git_test_support::git;
-
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    // Keep tests hermetic: don't let an ambient RDM_PROJECT/RDM_ROOT (e.g. from
-    // .mise.toml during local runs) leak in and mask missing flags. CI has
-    // neither set, so tests that rely on them pass locally but fail in CI.
-    cmd.env_remove("RDM_PROJECT").env_remove("RDM_ROOT");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::{self, git};
+use sandbox::rdm_with_host_git_config as rdm;
 
 /// A plan repo with a project, one roadmap and one phase, plus a task.
 fn init_plan_repo() -> TempDir {

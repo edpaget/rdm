@@ -1,24 +1,15 @@
 //! Integration tests for `rdm verify resolve` / `rdm verify run` — the CLI
 //! surface over the repo-only `dispatch.verify` key (`docs/verify-gate.md`).
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use serde_json::Value;
 use std::path::Path;
 use tempfile::TempDir;
 
-#[path = "git_test_support.rs"]
-mod git_test_support;
-use git_test_support::git;
-
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd.env_remove("RDM_PROJECT")
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_DISPATCH_VERIFY");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git;
+use sandbox::rdm_with_host_git_config as rdm;
 
 fn init_plan_repo() -> TempDir {
     let dir = TempDir::new().unwrap();
@@ -1443,7 +1434,6 @@ fn verify_blank_project_override_falls_through_to_the_repo_wide_command() {
     let out = rdm()
         .arg("--root")
         .arg(plan.path())
-        .env_remove("RDM_DISPATCH_VERIFY")
         .args(["verify", "run", "--format", "json", "--project", "a"])
         .current_dir(cwd.path())
         .assert()

@@ -6,20 +6,14 @@
 //! separate temp git source checkout, following `cli_link.rs`'s fixture
 //! pattern.
 
-use assert_cmd::Command;
 use serde_json::Value;
 use std::path::Path;
 use tempfile::TempDir;
 
-#[path = "git_test_support.rs"]
-mod git_test_support;
-use git_test_support::git;
-
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::{self, git};
+use sandbox::rdm_with_host_git_config as rdm;
 
 fn git_out(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&git(dir, args).stdout)
