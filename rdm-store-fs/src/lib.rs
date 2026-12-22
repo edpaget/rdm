@@ -764,7 +764,9 @@ impl VersionedStore for FsStore {
 }
 
 impl FsStore {
-    /// Recursively collects all file keys under a directory for deletion tracking.
+    /// Recursively collects all file keys under a directory for deletion
+    /// tracking, but for the temporary files of a flush
+    /// ([`FLUSH_TEMP_PREFIX`]).
     fn collect_disk_keys(dir: &std::path::Path, prefix: &str, keys: &mut BTreeSet<String>) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;
@@ -774,6 +776,9 @@ impl FsStore {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
+            if name.starts_with(FLUSH_TEMP_PREFIX) {
+                continue;
+            }
             let key = if prefix.is_empty() {
                 name.clone()
             } else {
@@ -1110,6 +1115,27 @@ mod tests {
         let entries = store.list(&RelPath::root()).unwrap();
         let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["b.md"]);
+    }
+
+    /// What a flush that was killed leaves behind is not listed, and nor is a
+    /// directory that holds nothing else: the flush had made it.
+    #[test]
+    fn list_leaves_out_the_leftovers_of_a_flush() {
+        let (dir, store) = setup();
+        write_disk(&dir, "projects/demo/tasks/real.md", "a task");
+        write_disk(&dir, "projects/demo/tasks/.rdm-flush-Xy12Zz", "half a task");
+        let names = |path: &str| -> Vec<String> {
+            let entries = store.list(&RelPath::new(path).unwrap()).unwrap();
+            entries.into_iter().map(|entry| entry.name).collect()
+        };
+        assert_eq!(names("projects/demo/tasks"), ["real.md"]);
+
+        write_disk(
+            &dir,
+            "projects/demo/roadmaps/new/.rdm-flush-Ab34Cd",
+            "half a roadmap",
+        );
+        assert_eq!(names("projects/demo/roadmaps"), Vec::<String>::new());
     }
 
     #[test]

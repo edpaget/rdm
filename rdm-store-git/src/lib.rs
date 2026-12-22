@@ -98,6 +98,12 @@ type SeamSlot = std::cell::RefCell<Option<SeamHook>>;
 
 #[cfg(test)]
 thread_local! {
+    /// Test-only seam inside [`GitStore::commit_whole_tree`] and
+    /// [`GitStore::discard_whole_tree`], once they have the tree lock and
+    /// before they read anything, so a unit test can see when they begin and
+    /// that nobody else can have the lock then.
+    static WHOLE_TREE_BEGINS_SEAM: SeamSlot = const { std::cell::RefCell::new(None) };
+
     /// Test-only seam inside [`GitStore::commit_whole_tree`], after the
     /// snapshot and before the tombstones, so a unit test can append a record
     /// the snapshot did not capture and prove the tombstone spares it.
@@ -471,6 +477,8 @@ impl GitStore {
     /// [`Error::PlanRepoBusy`] if another process holds the plan repo.
     pub fn commit_whole_tree(&self, message: &str) -> Result<CommitReport> {
         let tree = self.inner.lock_tree()?;
+        #[cfg(test)]
+        run_seam(&WHOLE_TREE_BEGINS_SEAM);
         // Read first, snapshot second: see the ordering argument above.
         let claimed: Vec<(session::SessionId, Vec<JournalEntry>)> = self
             .session_paths
@@ -794,6 +802,8 @@ impl GitStore {
     /// plan repo.
     pub fn discard_whole_tree(&self) -> Result<()> {
         let _tree = self.inner.lock_tree()?;
+        #[cfg(test)]
+        run_seam(&WHOLE_TREE_BEGINS_SEAM);
         self.git.git_discard()
     }
 
@@ -2962,6 +2972,115 @@ mod tests {
             Err(err) => panic!("{err}"),
         }
         assert!(waited, "a write finished inside a discard");
+    }
+
+    /// Starts `operation` on a thread of its own while another store holds
+    /// the tree lock, changes `a.md` under that lock, releases it, and
+    /// returns what the operation answered.
+    ///
+    /// The operation must not begin before the release, and must have the
+    /// lock itself when it does. Both are judged where it begins, so an
+    /// operation that takes no lock fails here however late its thread runs.
+    fn run_against_a_held_tree_lock<T: Send + 'static>(
+        dir: &TempDir,
+        operation: impl FnOnce(&GitStore) -> Result<T> + Send + 'static,
+    ) -> T {
+        use std::sync::atomic::AtomicBool;
+        let holder = GitStore::new(dir.path()).unwrap();
+        let held = holder.inner.lock_tree().unwrap();
+        let released = std::sync::Arc::new(AtomicBool::new(false));
+
+        let (starts, started) = std::sync::mpsc::channel();
+        let (begins, begun) = std::sync::mpsc::channel();
+        let (done, answer) = std::sync::mpsc::channel();
+        let (root, seen) = (dir.path().to_path_buf(), released.clone());
+        std::thread::spawn(move || {
+            let store = GitStore::new(root).unwrap();
+            let lock = store.git_dir().join("rdm").join("tree.lock");
+            let _seam = with_seam(&WHOLE_TREE_BEGINS_SEAM, move || {
+                let after_release = seen.load(Ordering::SeqCst);
+                let other = rdm_kernel::lock::FileLock::acquire(&lock, std::time::Duration::ZERO);
+                begins
+                    .send((after_release, other.unwrap().is_none()))
+                    .unwrap();
+            });
+            starts.send(()).unwrap();
+            done.send(operation(&store)).unwrap();
+        });
+
+        started.recv_timeout(WATCHDOG).unwrap();
+        let early = begun.recv_timeout(STILL_WAITING);
+        assert!(early.is_err(), "it began while another held the lock");
+        std::fs::write(dir.path().join("a.md"), "written under the lock").unwrap();
+        released.store(true, Ordering::SeqCst);
+        drop(held);
+
+        let (after_release, has_the_lock) = begun.recv_timeout(WATCHDOG).unwrap();
+        assert!(after_release, "it began while another held the lock");
+        assert!(has_the_lock, "another can lock the tree while it works");
+        answer.recv_timeout(WATCHDOG).unwrap().unwrap()
+    }
+
+    /// A repo whose HEAD holds `a.md`, and nothing else is there.
+    fn repo_with_a_landed_document() -> TempDir {
+        let dir = TempDir::new().unwrap();
+        let mut store = store_on_fresh_repo(&dir);
+        let path = RelPath::new("a.md").unwrap();
+        store.write(&path, "at HEAD".to_string()).unwrap();
+        store.commit().unwrap();
+        store.commit_whole_tree("seed").unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_whole_tree_commit_waits_for_the_tree_lock_and_lands_what_its_holder_wrote() {
+        let dir = repo_with_a_landed_document();
+        let report =
+            run_against_a_held_tree_lock(&dir, |store| store.commit_whole_tree("whole tree"));
+        assert!(report.sha.is_some(), "there was a change to commit");
+        assert_eq!(
+            git_in(&dir, &["show", "HEAD:a.md"]),
+            "written under the lock"
+        );
+    }
+
+    #[test]
+    fn a_whole_tree_discard_waits_for_the_tree_lock_and_undoes_what_its_holder_wrote() {
+        let dir = repo_with_a_landed_document();
+        run_against_a_held_tree_lock(&dir, |store| store.discard_whole_tree());
+        let text = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+        assert_eq!(text, "at HEAD");
+    }
+
+    /// What a flush that was killed leaves behind is nobody's document: it is
+    /// not listed, not a change, and not committed.
+    #[test]
+    fn a_leftover_of_a_flush_is_neither_a_change_nor_committed() {
+        let dir = repo_with_a_landed_document();
+        let tasks = dir.path().join("projects/demo/tasks");
+        std::fs::create_dir_all(&tasks).unwrap();
+        std::fs::write(tasks.join(".rdm-flush-Xy12Zz"), "half a task").unwrap();
+
+        let store = GitStore::new(dir.path()).unwrap();
+        let paths = |report: StatusReport| -> Vec<String> {
+            report.all().into_iter().map(|file| file.path).collect()
+        };
+        let nothing: [&str; 0] = [];
+        assert_eq!(paths(store.git().git_status_report().unwrap()), nothing);
+        assert_eq!(paths(store.status_report_scoped().unwrap()), nothing);
+
+        std::fs::write(tasks.join("real.md"), "a task").unwrap();
+        let real = "projects/demo/tasks/real.md";
+        assert_eq!(paths(store.git().git_status_report().unwrap()), [real]);
+        let listed = store
+            .list(&RelPath::new("projects/demo/tasks").unwrap())
+            .unwrap();
+        let listed: Vec<String> = listed.into_iter().map(|entry| entry.name).collect();
+        assert_eq!(listed, ["real.md"]);
+
+        store.commit_whole_tree("whole tree").unwrap();
+        assert_eq!(head_tree_paths(&dir), ["a.md", real]);
+        assert!(tasks.join(".rdm-flush-Xy12Zz").exists(), "it was there");
     }
 
     /// The whole-tree commit tombstones every journal from a read taken
