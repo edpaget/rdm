@@ -80,6 +80,12 @@ roles inline ("inline-collapse") destroys the independent check the lane is buil
 role on the session's model instead of its resolved one; delegating a Workflow call or a status
 write is simply impossible or unsafe.
 
+**Project guidance.** Each of those four agents runs `rdm guidance show` for its own stage before it
+starts: the planner and the plan reviser at `plan`, the implementer and the rework implementer at
+`implement` for the paths they will touch. They read it at the base of the item's change, the text
+its reviewers judge by. The command goes in the brief; its output never enters the orchestrator's
+context. See [`docs/guidance.md`](guidance.md).
+
 **Per-round routing.** The lane reads `rdm model resolve` for every role, at every round:
 
 - The lane resolves `plan` and `implement` at the worktree/identity step, from the item's `model`

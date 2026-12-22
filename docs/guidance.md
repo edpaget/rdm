@@ -120,6 +120,8 @@ A review that recorded no guidance passes the question on to the review it follo
 
 The source repository is the one rdm resolves for the project everywhere else: the checkout the command runs in when it is the project's source, else the project's configured local `source.repo`.
 
+The dispatch skill has its planner and implementer pass the base of the item's change as `--at`, so they work from the text their reviewers will judge by. The roadmap skill and the Codex skills read the default branch.
+
 ## Where documents are
 
 The `guidance.documents` key of `rdm.toml` is one glob, in the [scope syntax](#scopes), from the source repository's root. It is `docs/guidance/*.md` when unset, and can be set for the whole plan repo or for one project:

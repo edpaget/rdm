@@ -13,9 +13,10 @@ Read the item and its parent roadmap, relevant documentation, and current worktr
 "${RDM_BIN:-rdm}" phase show <phase> --roadmap <roadmap> --format json --project rdm
 "${RDM_BIN:-rdm}" roadmap show <roadmap> --project rdm
 "${RDM_BIN:-rdm}" worktree list --project rdm
+"${RDM_BIN:-rdm}" guidance show --stage plan --on phase/<roadmap>/<phase> --project rdm
 ```
 
-For a task, use `task show <slug>` instead. Confirm user authorization, prerequisites, and independent plan-review evidence: a review recorded on the selected phase/task or on its implementation plan (`"${RDM_BIN:-rdm}" review list --on <ref> --project rdm`). If there is none, or a parent-wide concern applies, stop for independent plan review by a human or working review host. No available review host means a pending gate, never a pass.
+For a task, use `task show <slug>` and `--on task/<slug>` instead. `guidance show` prints the project's rules for the item: read the whole output, follow it, and do not restate it in plan documents. No document printed means none applies; if the command fails, go on without it and say so in the handoff. Confirm user authorization, prerequisites, and independent plan-review evidence: a review recorded on the selected phase/task or on its implementation plan (`"${RDM_BIN:-rdm}" review list --on <ref> --project rdm`). If there is none, or a parent-wide concern applies, stop for independent plan review by a human or working review host. No available review host means a pending gate, never a pass.
 
 Use one shared worktree per roadmap:
 
@@ -26,6 +27,12 @@ Use one shared worktree per roadmap:
 ```
 
 Inspect the returned path, branch, existing changes, and git worktree list before editing. An existing empty phase worktree is not proof that implementation is absent: inspect the shared roadmap worktree and its branch. Do not overwrite or move unrelated work. Use explicit working directories on subsequent calls, and rebuild/rebind the development binary in the selected checkout when applicable.
+
+Before editing, read the rules for the paths you will touch, repeating `--path`, on the same terms:
+
+```bash
+"${RDM_BIN:-rdm}" guidance show --stage implement --path <path> --project rdm
+```
 
 Implement only the selected scope, using repository testing and development policies. Run focused tests and the appropriate broader checks; report failures without claiming completion. Rebuild rdm after changing its source before using it. Record unrelated findings separately only if authorized; do not silently expand the implementation.
 

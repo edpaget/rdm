@@ -38,7 +38,7 @@ Create an rdm roadmap with phases for the topic described in `$ARGUMENTS`.
      `Non-goals`, `Interview`, and an optional `Open` list may be absent. `Goal` and `Done looks like` are what make a section count as captured rather than present-but-empty.
    - An unresolved high-impact question goes under `Open`, never guessed at.
    - If the operator does not engage, or this skill is running with no human in the loop, write `(not captured)` as the whole `## Intent` section rather than inventing intent.
-3. **Design phases** that break the work into independently deliverable increments. Each phase should produce a working, testable result.
+3. **Design phases** that break the work into independently deliverable increments. Each phase should produce a working, testable result. First run `rdm guidance show --stage plan --path <path> {proj_flag}`, with one `--path` for each file or directory the roadmap will touch. Read the whole output, opening the file when the tool saves it to one, and follow it; do not restate it in the roadmap or its phases. No document printed means none applies. If the command fails, go on without it and tell the operator.
 4. **Create the roadmap**, including the `## Intent` section (or the literal `(not captured)`) captured above in the body: `rdm roadmap create <slug> --title "Title" --body "Summary.
 
 ## Intent

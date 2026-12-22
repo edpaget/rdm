@@ -399,6 +399,17 @@ whether a per-call `model` is passed, and:
 
 - the item body (`phase show`/`task show`) and the parent roadmap's `## Intent` section verbatim;
 - the pinned `identity.path` as its working directory;
+- the project's rules, as a command it runs itself before writing the plan, adding `--path <path>` for
+  each path the plan will change that the item does not cite:
+
+  ```bash
+  <rdmBin> guidance show --stage plan --on <item> --at <identity.base><proj-flag>
+  ```
+
+  `--at` names the text this item's reviewers judge by. The brief says to read the whole output,
+  opening the file when the tool saves it to one, to follow it, and not to restate it in the plan. No
+  document printed means none applies. If the command fails, as it does on an rdm too old to have it,
+  the subagent goes on without guidance and says so in its report;
 - an explicit instruction to write the plan through the CLI:
 
   ```bash
@@ -571,8 +582,10 @@ reviser on its own resolved profile. If `planReviseCount < --max-plan-revise`, i
 4. **Declare** it, then dispatch **one** plan-reviser `Agent` subagent on that profile by the
    dispatch rule (step 4), with `identity.path` as its working directory. Its brief: run the
    `revise` skill (`Skill({ skill: 'revise' })`) once per review id, passing the id as its
-   argument; use `<rdmBin>` for every rdm command and `<proj-flag>` on each; edit only plan-repo
-   documents, through the CLI; return each review's final state and the plan-repo commit SHAs.
+   argument; before revising, run step 5's guidance command, on step 5's terms, with `--on
+   plan/<plan-slug>` in place of the item; use `<rdmBin>` for every rdm command and `<proj-flag>` on
+   each; edit only plan-repo documents, through the CLI; return each review's final state and the
+   plan-repo commit SHAs.
 5. **Self-check:** each named review now reads `addressed`. **You MUST NOT** run `revise` in
    this session — that is inline-collapse, and it runs the round on this session's model instead of
    the resolved one.
@@ -622,6 +635,13 @@ write (already recorded, or a resumed pass with prior commits), `identity.base` 
 rule (step 4), with the approved plan body verbatim, the item body, and
 `identity.path` as its working directory. Require it to commit in that worktree and return the
 commit SHA. Follow the `--permission-mode auto` rules below. **You MUST NOT** implement inline.
+
+Brief it to run this itself before editing, with one `--path` for each path it will touch, on step
+5's terms:
+
+```bash
+<rdmBin> guidance show --stage implement --path <path> --at <identity.base><proj-flag>
+```
 
 **Before dispatching, read the approving plan review's open comments** — one read, on the approved
 plan this run implements:
@@ -834,7 +854,7 @@ gate comment) is one code-rework round. Before that pass's **first** implementer
    `<rdmBin> run round <runId> --step implement-rework --model <model> --effort <effort> --round <codeReworkCount> --provider <provider><proj-flag>`,
    omitting `--provider` when it is null.
 4. Every implementer in that pass is a rework implementer, dispatched on this profile by the
-   dispatch rule (step 4).
+   dispatch rule (step 4) and briefed with step 10's guidance command for the files it will touch.
 
 Per comment, run this numbered checklist:
 

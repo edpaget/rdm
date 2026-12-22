@@ -17,6 +17,14 @@ Read related work before writing:
 
 Capture the user's intended outcome, boundaries, dependencies, and observable acceptance criteria. Order phases to deliver a usable vertical slice early. Keep unrelated work separate. Discuss material scope decisions before creating them.
 
+Before writing phases, read the project's rules for the files and directories the roadmap will touch, repeating `--path`:
+
+```bash
+"${RDM_BIN:-rdm}" guidance show --stage plan --path <path> --project rdm
+```
+
+Read the whole output and follow it; do not restate it in the roadmap or its phases. No document printed means none applies; if the command fails, go on without it and say so in the report.
+
 Create through the CLI, with meaningful tags on the roadmap and each phase:
 
 ```bash
