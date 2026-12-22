@@ -3,8 +3,57 @@
 use std::ops::Range;
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html};
+use serde_json::Value;
 
-use crate::link_render::{BodyLink, RenderAction};
+/// The rendering treatment for one `rdm:` link occurrence, decoupled from
+/// the resolution's JSON shape so the renderers here never have to read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderAction {
+    /// A link to a document that exists: an anchor to its page, carrying a
+    /// CSS class (a bare `rdm-link-item`, or `rdm-link-item
+    /// rdm-status-<status>` for a phase or task target).
+    ItemLink {
+        /// Href of the target's page.
+        href: String,
+        /// CSS class(es) for the anchor.
+        class: String,
+    },
+    /// A `rdm:src/...` code reference or `rdm:src@<sha>` commit reference.
+    CodeLink {
+        /// GitHub-style permalink, when the project has a `source`
+        /// configured whose locator is an `http(s)` URL. `None` renders as a
+        /// non-navigable styled span (see
+        /// [`navigable_web_url`](crate::links::navigable_web_url)).
+        web_url: Option<String>,
+        /// Display text for the non-navigable span (`path@rev`, or bare
+        /// `path` when no revision resolved) — unused when `web_url` is
+        /// `Some`, since the original link text is kept in that case.
+        no_link_display: String,
+        /// Href of the page showing the link's code location *as
+        /// resolved* ([`Pages::source`](rdm_host::Pages::source)), rendered
+        /// as a trailing `annotations` anchor. `None` emits no such anchor.
+        annotations_href: Option<String>,
+    },
+    /// A link that must never render as a live `<a>`: a dangling target, or
+    /// a destination that failed to parse.
+    Broken {
+        /// Why the link is broken, surfaced as the span's `title` attribute.
+        reason: String,
+    },
+}
+
+/// One `rdm:` link found in a text, resolved and classified.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BodyLink {
+    /// Byte range of the link within the (pristine) text it was found in.
+    pub range: Range<usize>,
+    /// The raw `rdm:` URI text.
+    pub uri: String,
+    /// The resolution `link.resolve-text` gave: `link resolve`'s JSON.
+    pub resolved: Value,
+    /// The rendering treatment for this occurrence.
+    pub action: RenderAction,
+}
 
 /// First start-sentinel code point: the start marker for span `i` is
 /// `U+E100 + i`. Both markers carry the span's identity through rendering
@@ -63,7 +112,7 @@ fn end_index(c: char) -> Option<usize> {
 /// # Examples
 ///
 /// ```
-/// use rdm_server::markdown::render_markdown;
+/// use rdm_html::markdown::render_markdown;
 /// let html = render_markdown("**bold**");
 /// assert!(html.contains("<strong>bold</strong>"));
 /// ```
@@ -73,7 +122,7 @@ pub fn render_markdown(input: &str) -> String {
 
 /// Renders Markdown to HTML like [`render_markdown`], additionally
 /// rewriting every `rdm:`-scheme link destination per its resolved
-/// [`RenderAction`] (from [`crate::link_render::resolve_body_links`]):
+/// [`RenderAction`] (from [`crate::links::resolve_text`]):
 ///
 /// - [`RenderAction::ItemLink`] — the link becomes `<a class="{class}"
 ///   href="{href}">`, with the original link text passed through unchanged.
@@ -96,7 +145,7 @@ pub fn render_markdown(input: &str) -> String {
 /// `links` must be in document order and cover every `rdm:`-destined link
 /// [`Start(Tag::Link)`](pulldown_cmark::Tag::Link) event this parse
 /// encounters, in the same order — the source
-/// [`crate::link_render::resolve_body_links`] was called against. Matching
+/// [`crate::links::resolve_text`] was called against. Matching
 /// is positional (by occurrence order), not by byte range, so this also
 /// works against a byte-shifted copy of the source (see
 /// [`render_markdown_with_highlights`]). A non-`rdm:` link (`https:`,
@@ -1106,22 +1155,6 @@ mod tests {
         assert!(
             html.contains(&format!("data-so=\"{}\" data-se=\"{}\">", r.start, r.end)),
             "fenced code content must be annotated: {html}"
-        );
-    }
-
-    /// The annotated renderer wraps exactly the runs the reviews
-    /// extension's selection-to-anchor derivation reads, in order.
-    #[test]
-    fn source_runs_match_annotated_offsets() {
-        let src = "# H\n\npara with `code` and **bold** plus AT&amp;T.\n\n- item une\n";
-        let runs = rdm_ext_reviews::selection::source_runs(src);
-        let spans = annotated_ranges(&render_markdown_annotated(src));
-        assert_eq!(
-            runs.iter()
-                .map(|r| (r.range.start, r.range.end))
-                .collect::<Vec<_>>(),
-            spans,
-            "source_runs and the annotated renderer must agree run-for-run"
         );
     }
 

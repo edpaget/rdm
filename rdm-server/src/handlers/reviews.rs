@@ -28,10 +28,10 @@ use crate::error::{
     extension_error_response, json_rejection_response, problem_detail_into_response,
 };
 use crate::extract::{hal_created_response, hal_response};
-use crate::hal::{HalLink, HalResource};
 use crate::host::{RequestCall, request_actor};
 use crate::problem::ProblemDetail;
 use crate::state::AppState;
+use rdm_html::hal::{HalLink, HalResource};
 
 /// Builds a `400 Bad Request` Problem+JSON response with the given detail.
 fn bad_request(detail: String) -> Response {

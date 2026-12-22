@@ -56,13 +56,13 @@ use serde_json::{Value, json};
 
 use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
-use crate::hal::{HalLink, HalResource};
 use crate::host::{RequestCall, request_actor, unknown_operation};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
 use crate::source_repo::names_a_remote;
 use crate::state::AppState;
 use crate::templates::{OpDetailPage, OpRow, OpsPage};
+use rdm_html::hal::{HalLink, HalResource};
 
 /// What the server does with an operation the policy names when it is called
 /// over HTTP.

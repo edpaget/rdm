@@ -6,7 +6,7 @@ use rdm_host::{ErrorClass, ExtensionError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::hal::{HalLink, HalResource};
+use rdm_html::hal::{HalLink, HalResource};
 
 use crate::content_type::ResponseFormat;
 use crate::error::json_rejection_response;
@@ -332,12 +332,12 @@ pub async fn get_roadmap(
                 let phase_links = links.next().unwrap_or_default();
                 let body_html = if filters.at.is_none() && !phase_body.is_empty() {
                     Some(if annotated {
-                        crate::markdown::render_markdown_annotated_with_links(
+                        rdm_html::markdown::render_markdown_annotated_with_links(
                             &phase_body,
                             &phase_links,
                         )
                     } else {
-                        crate::markdown::render_markdown_with_links(&phase_body, &phase_links)
+                        rdm_html::markdown::render_markdown_with_links(&phase_body, &phase_links)
                     })
                 } else {
                     None

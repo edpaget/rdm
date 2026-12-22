@@ -5,7 +5,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::hal::{HalLink, HalResource};
+use rdm_html::hal::{HalLink, HalResource};
 
 use crate::content_type::ResponseFormat;
 use crate::error::json_rejection_response;

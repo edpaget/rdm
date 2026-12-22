@@ -17,17 +17,14 @@
       }
     })();
   </script>
-  <script src="/static/edit.js" defer></script>
-  <script src="/static/review-highlight.js" defer></script>
-  <script src="/static/review-anchor.js" defer></script>
-  <link rel="stylesheet" href="/static/styles.css">
-  <link rel="icon" href="/favicon.ico" type="image/svg+xml">
+  {% block assets %}<style>{{ rdm_html::STYLES_CSS|safe }}</style>
+  <link rel="icon" href="data:,">{% endblock %}
 </head>
 <body>
   <a href="#main-content" class="skip-link">Skip to main content</a>
   <div class="container">
     <header>
-      <a href="/" class="site-title" aria-label="rdm home">
+      <a href="{% block home %}/{% endblock %}" class="site-title" aria-label="rdm home">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120" width="160" height="64" role="img" aria-label="rdm">
           <defs>
             <style>@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@700&amp;display=swap');</style>

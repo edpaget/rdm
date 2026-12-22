@@ -20,13 +20,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::host::Session;
-use crate::link_render::{BodyLink, LinkPages};
-use crate::markdown::{HighlightSpan, render_markdown_with_links};
 use crate::templates::{
     DocLink, DocOption, DraftCommentView, DraftPanelView, DraftReviewView, ReferencedByEntry,
     ReviewCommentView, ReviewView, comment_status_class, comment_status_label, relative_time,
     review_state_class, review_state_label, verdict_class, verdict_label,
 };
+use rdm_html::markdown::{BodyLink, HighlightSpan, render_markdown_with_links};
 
 /// Detail-page path for a review target (the page its reviews render on).
 ///
@@ -283,7 +282,7 @@ pub struct PageReviews {
     pub reviews: Vec<ReviewView>,
     /// Inline highlight spans (byte ranges into the page document's
     /// **current** markdown body) for
-    /// [`render_markdown_with_highlights`](crate::markdown::render_markdown_with_highlights).
+    /// [`render_markdown_with_highlights`](rdm_html::markdown::render_markdown_with_highlights).
     /// Empty when highlighting was disabled.
     pub highlights: Vec<HighlightSpan>,
 }
@@ -294,21 +293,21 @@ impl PageReviews {
     /// The two instrumentation modes are exclusive: with `annotate` set
     /// (the viewer has an open draft, so the select-to-anchor gesture is
     /// live) the body renders through
-    /// [`render_markdown_annotated_with_links`](crate::markdown::render_markdown_annotated_with_links)
+    /// [`render_markdown_annotated_with_links`](rdm_html::markdown::render_markdown_annotated_with_links)
     /// and the collected highlight spans are skipped; otherwise resolved
     /// review anchors highlight inline as before (plain
-    /// [`render_markdown_with_links`](crate::markdown::render_markdown_with_links)
+    /// [`render_markdown_with_links`](rdm_html::markdown::render_markdown_with_links)
     /// when there are none). `links` is the page document's own resolved
     /// `rdm:` links, threaded through in every branch so links render in
     /// every mode.
     #[must_use]
     pub fn render_body(&self, body: &str, annotate: bool, links: &[BodyLink]) -> String {
         if annotate {
-            crate::markdown::render_markdown_annotated_with_links(body, links)
+            rdm_html::markdown::render_markdown_annotated_with_links(body, links)
         } else if self.highlights.is_empty() {
-            crate::markdown::render_markdown_with_links(body, links)
+            rdm_html::markdown::render_markdown_with_links(body, links)
         } else {
-            crate::markdown::render_markdown_with_highlights(body, &self.highlights, links)
+            rdm_html::markdown::render_markdown_with_highlights(body, &self.highlights, links)
         }
     }
 }
@@ -372,13 +371,13 @@ pub fn detail_sections(
 /// backlinks (HAL and raw JSON).
 pub struct HalSections {
     /// `rdm:link`.
-    pub outgoing_hal: Vec<crate::hal::HalLink>,
+    pub outgoing_hal: Vec<rdm_html::hal::HalLink>,
     /// `_embedded.links`.
     pub outgoing_json: Vec<Value>,
     /// `rdm:annotations`.
-    pub annotations_hal: Vec<crate::hal::HalLink>,
+    pub annotations_hal: Vec<rdm_html::hal::HalLink>,
     /// `rdm:backlink`.
-    pub backlink_hal: Vec<crate::hal::HalLink>,
+    pub backlink_hal: Vec<rdm_html::hal::HalLink>,
     /// `_embedded.backlinks`.
     pub backlink_json: Vec<Value>,
 }
@@ -388,8 +387,8 @@ impl HalSections {
     #[must_use]
     pub fn apply<T: serde::Serialize>(
         self,
-        resource: crate::hal::HalResource<T>,
-    ) -> crate::hal::HalResource<T> {
+        resource: rdm_html::hal::HalResource<T>,
+    ) -> rdm_html::hal::HalResource<T> {
         resource
             .with_links("rdm:link", self.outgoing_hal)
             .with_links("rdm:backlink", self.backlink_hal)
@@ -413,8 +412,8 @@ pub fn hal_sections(
     commit: Option<&str>,
 ) -> Result<HalSections, ExtensionError> {
     let body_links = crate::link_render::resolve_body_links(session, project, commit, body)?;
-    let (outgoing_hal, outgoing_json) = crate::link_render::outgoing_link_views(&body_links);
-    let annotations_hal = crate::link_render::annotations_links(&body_links);
+    let (outgoing_hal, outgoing_json) = rdm_html::links::outgoing_link_views(&body_links);
+    let annotations_hal = rdm_html::links::annotations_links(&body_links);
     let backlink_json = crate::link_render::backlinks(session, project, reference)?;
     let backlink_hal = crate::link_render::backlink_hal(session, project, &backlink_json)?;
     Ok(HalSections {
@@ -552,7 +551,7 @@ pub fn page_reviews(
             .collect();
         placed.push((summary, comments));
     }
-    let mut links = crate::link_render::resolve_texts(session, project, &texts, LinkPages::Detail)?;
+    let mut links = crate::link_render::resolve_page_texts(session, project, &texts)?;
     links.resize(texts.len(), Vec::new());
     let rendered = |index: usize| render_markdown_with_links(&texts[index].0, &links[index]);
 

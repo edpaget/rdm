@@ -3,9 +3,9 @@ use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
-use crate::hal::{HalLink, HalResource};
 use crate::problem::ProblemDetail;
 use rdm_core::vocabulary::{PHASE, REVIEW, ROADMAP, TASK};
+use rdm_html::hal::{HalLink, HalResource};
 use serde_json::{Value, json};
 
 use crate::content_type::ResponseFormat;

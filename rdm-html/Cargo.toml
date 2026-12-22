@@ -1,0 +1,19 @@
+[package]
+name = "rdm-html"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The HTML and HAL rendering rdm's server and web extension share"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[dependencies]
+rdm-host = { path = "../rdm-host" }
+rdm-kernel = { path = "../rdm-kernel" }
+pulldown-cmark = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

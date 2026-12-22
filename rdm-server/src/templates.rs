@@ -1098,7 +1098,7 @@ mod tests {
         // The historical-view badge needs a distinctive style. The external
         // stylesheet must define a `.badge-revision` rule so the class on
         // the badge element actually picks up colors.
-        let css = include_str!("../assets/styles.css");
+        let css = rdm_html::STYLES_CSS;
         assert!(
             css.contains(".badge-revision {"),
             "styles.css must define a .badge-revision rule"
@@ -1192,7 +1192,7 @@ mod tests {
         // The reviews section introduces new badge classes (review state,
         // verdict, outdated) and the inline-anchor mark styling; all must
         // exist in the stylesheet, in both theme variable blocks.
-        let css = include_str!("../assets/styles.css");
+        let css = rdm_html::STYLES_CSS;
         for class in [
             ".badge-submitted {",
             ".badge-addressed {",
@@ -1227,7 +1227,7 @@ mod tests {
         // anchor-quote preview, the no-anchor fallback note, and the
         // roadmap page's per-phase disclosures all carry classes that
         // must be styled by the shipped stylesheet.
-        let css = include_str!("../assets/styles.css");
+        let css = rdm_html::STYLES_CSS;
         for class in [
             ".phase-disclosures {",
             ".phase-disclosure {",
@@ -1248,7 +1248,7 @@ mod tests {
         // `.badge-needs-review` / `.badge-reviewed`; the stylesheet must
         // define matching rules (and their CSS variables) so these badges
         // are styled rather than falling back to the bare `.badge` rule.
-        let css = include_str!("../assets/styles.css");
+        let css = rdm_html::STYLES_CSS;
         for class in [".badge-needs-review {", ".badge-reviewed {"] {
             assert!(css.contains(class), "styles.css must define a {class} rule");
         }

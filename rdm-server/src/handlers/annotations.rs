@@ -19,11 +19,11 @@ use serde_json::{Value, json};
 use crate::content_type::ResponseFormat;
 use crate::error::problem_response;
 use crate::extract::hal_response;
-use crate::hal::{HalLink, HalResource};
 use crate::host::{RequestCall, request_actor};
 use crate::problem::ProblemDetail;
 use crate::state::AppState;
 use crate::templates::{AnnotationsPage, ReferencedByEntry, WidenLink};
+use rdm_html::hal::{HalLink, HalResource};
 
 /// Query parameters of the annotations resource.
 #[derive(Debug, Deserialize, Default)]
@@ -135,9 +135,7 @@ pub async fn get_annotations(
                 .flatten()
                 .filter_map(|annotation| {
                     Some(HalLink {
-                        href: crate::link_render::navigable_web_url(
-                            annotation["web_url"].as_str(),
-                        )?,
+                        href: rdm_html::links::navigable_web_url(annotation["web_url"].as_str())?,
                         title: annotation["link"].as_str().map(str::to_string),
                         templated: None,
                     })

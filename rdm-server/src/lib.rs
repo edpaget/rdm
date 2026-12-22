@@ -18,18 +18,13 @@ pub mod error;
 pub mod extract;
 /// The request-forgery check every unsafe request passes.
 pub(crate) mod forgery;
-/// HAL (Hypertext Application Language) response types.
-pub mod hal;
 /// HTTP request handlers.
 pub mod handlers;
 /// The extension host the server is given, and handlers read plan items
 /// through.
 pub mod host;
-/// Classification of resolved `rdm:` links into renderable actions, and
-/// "Referenced by" backlink views.
+/// The links of the server's pages, and "Referenced by" backlink views.
 pub mod link_render;
-/// Markdown-to-HTML rendering.
-pub mod markdown;
 /// RFC 9457 Problem Details for HTTP APIs.
 pub mod problem;
 /// Shared assembly of the detail pages' Reviews sections.

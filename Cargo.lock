@@ -134,10 +134,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "071ee5ebf2138e3ad180e0aacf6940c2cab5e6d8333741d9925c7bee2b153f39"
 dependencies = [
  "askama_parser",
+ "basic-toml",
+ "glob",
  "memchr",
  "proc-macro2",
  "quote",
  "rustc-hash",
+ "serde",
+ "serde_derive",
  "syn 3.0.10",
 ]
 
@@ -157,6 +161,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2c5ae75772275d268b03ab8bdccdd12117b6169ee23256942b34e46c9f476583"
 dependencies = [
  "rustc-hash",
+ "serde",
+ "serde_derive",
  "unicode-ident",
  "winnow",
 ]
@@ -251,6 +257,15 @@ name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+
+[[package]]
+name = "basic-toml"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba62675e8242a4c4e806d12f11d136e626e6c8361d6b829310732241652a178a"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "bitflags"
@@ -1477,6 +1492,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glob"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
 name = "granit-parser"
 version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2524,6 +2545,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rdm-html"
+version = "0.25.0"
+dependencies = [
+ "pulldown-cmark",
+ "rdm-host",
+ "rdm-kernel",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rdm-kernel"
 version = "0.25.0"
 dependencies = [
@@ -2546,7 +2578,6 @@ dependencies = [
  "headers-accept",
  "mediatype",
  "percent-encoding",
- "pulldown-cmark",
  "rdm-core",
  "rdm-ext-gates",
  "rdm-ext-links",
@@ -2560,6 +2591,7 @@ dependencies = [
  "rdm-extkit",
  "rdm-git",
  "rdm-host",
+ "rdm-html",
  "rdm-kernel",
  "rdm-store-fs",
  "rdm-store-git",

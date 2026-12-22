@@ -24,13 +24,13 @@ use serde_json::{Value, json};
 
 use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
-use crate::hal::{HalLink, HalResource};
 use crate::host::{RequestCall, Session};
 use crate::problem::ProblemDetail;
 use crate::review_views::docs_href;
 use crate::state::AppState;
 use crate::templates::{DocDetailPage, DocEntryView, DocLinkView, DocListPage, DocsIndexPage};
 use rdm_host::ExtensionError;
+use rdm_html::hal::{HalLink, HalResource};
 
 /// The query a document read takes.
 #[derive(Debug, Default, Deserialize)]
@@ -408,7 +408,7 @@ pub async fn get_doc(
                     .collect()
             })
             .unwrap_or_default(),
-        body_html: crate::markdown::render_markdown_with_links(&body, &body_links),
+        body_html: rdm_html::markdown::render_markdown_with_links(&body, &body_links),
         backlinks: sources
             .iter()
             .filter_map(|source| {

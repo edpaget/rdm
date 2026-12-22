@@ -4,7 +4,6 @@ use axum::response::IntoResponse;
 const EDIT_JS: &str = include_str!("../../assets/edit.js");
 const REVIEW_HIGHLIGHT_JS: &str = include_str!("../../assets/review-highlight.js");
 const REVIEW_ANCHOR_JS: &str = include_str!("../../assets/review-anchor.js");
-const STYLES_CSS: &str = include_str!("../../assets/styles.css");
 const FAVICON_SVG: &str = include_str!("../../assets/logo.svg");
 
 /// `GET /static/edit.js` — serves the embedded edit-form client script.
@@ -58,7 +57,7 @@ pub async fn styles_css() -> impl IntoResponse {
             (header::CONTENT_TYPE, "text/css; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        STYLES_CSS,
+        rdm_html::STYLES_CSS,
     )
 }
 

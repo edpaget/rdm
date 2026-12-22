@@ -13,11 +13,11 @@ use std::collections::HashMap;
 use rdm_core::kind_links::TargetReason;
 use rdm_core::model::AnchorState;
 use rdm_host::ExtensionError;
+use rdm_html::markdown::BodyLink;
 use rdm_kernel::link::Link;
 use serde_json::{Value, json};
 
 use crate::host::Session;
-use crate::link_render::BodyLink;
 use crate::templates::ReferencedByEntry;
 
 /// How a comment's degraded (or deliberately absent) anchor is shown: a
@@ -223,9 +223,14 @@ pub fn inline_link_html(
         range: 0..markdown.len(),
         uri: link.to_string(),
         resolved: Value::Null,
-        action: crate::link_render::code_action(project, link, web_url),
+        action: rdm_html::links::code_action(
+            project,
+            link,
+            web_url,
+            &crate::link_render::detail_pages(),
+        ),
     }];
-    strip_paragraph(&crate::markdown::render_markdown_with_links(
+    strip_paragraph(&rdm_html::markdown::render_markdown_with_links(
         &markdown, &links,
     ))
 }

@@ -299,6 +299,16 @@ impl Session {
     }
 }
 
+impl rdm_html::links::Reads for Session {
+    fn optional(&mut self, op: &str, input: Value) -> Result<Option<Value>, ExtensionError> {
+        Session::optional(self, op, input)
+    }
+
+    fn kinds(&self) -> &KindRegistry {
+        self.kinds
+    }
+}
+
 impl AppState {
     /// [`AppState::session`] for a route answering in `format`: what `f`
     /// returns, or its error (or a panicked thread's) as the route's error
