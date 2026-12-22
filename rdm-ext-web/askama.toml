@@ -1,3 +1,0 @@
-# Every page extends `base.html`, which rdm-html holds.
-[general]
-dirs = ["templates", "../rdm-html/templates"]

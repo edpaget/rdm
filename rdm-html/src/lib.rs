@@ -6,8 +6,9 @@
 //! It holds the markdown renderer ([`markdown`]), the classification of a
 //! text's `rdm:` links into what a page shows for each ([`links`]), the HAL
 //! resource types ([`hal`]), the stylesheet ([`STYLES_CSS`]) and the page
-//! frame: `templates/base.html`, which a crate extends with askama after
-//! naming this crate's `templates/` in its own `askama.toml`.
+//! frame: `templates/base.html`, which another crate's askama template
+//! extends by its path relative to that template
+//! (`{% extends "../../rdm-html/templates/base.html" %}`).
 //!
 //! It implements no extension and serves nothing, so both of its consumers
 //! can depend on it, and it on neither.
