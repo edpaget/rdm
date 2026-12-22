@@ -2,7 +2,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::document::DeclaredKeys;
@@ -363,7 +363,76 @@ pub struct GateOverride {
     /// Who bypassed it, resolved the same way a review's author is.
     pub actor: String,
     /// The date the bypass was recorded.
-    pub at: NaiveDate,
+    #[serde(deserialize_with = "calendar_date::deserialize")]
+    pub at: Date,
+}
+
+/// Serde shim reading a frontmatter calendar date.
+///
+/// rdm writes dates as `YYYY-MM-DD`, but the files are hand-editable, so a
+/// part may lack its leading zeros or have spaces around it (`2026-3-4`).
+/// Anything else is refused, a date with a time included: reading only its
+/// date would drop the time on the next write. Serialization is
+/// [`jiff::civil::Date`]'s own.
+pub mod calendar_date {
+    use jiff::civil::Date;
+    use serde::{Deserialize, Deserializer};
+
+    /// Reads `raw` as year, month and day, separated by `-`.
+    fn parse(raw: &str) -> Option<Date> {
+        fn number(part: &str, max_digits: usize) -> Option<i16> {
+            let part = part.trim();
+            let digits = (1..=max_digits).contains(&part.len())
+                && part.bytes().all(|byte| byte.is_ascii_digit());
+            digits.then(|| part.parse().ok()).flatten()
+        }
+
+        let mut parts = raw.split('-');
+        let year = number(parts.next()?, 4)?;
+        let month = i8::try_from(number(parts.next()?, 2)?).ok()?;
+        let day = i8::try_from(number(parts.next()?, 2)?).ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        Date::new(year, month, day).ok()
+    }
+
+    fn parse_or_refuse<E: serde::de::Error>(raw: &str) -> Result<Date, E> {
+        parse(raw).ok_or_else(|| {
+            E::custom(format!(
+                "invalid date '{raw}': expected a calendar date written YYYY-MM-DD"
+            ))
+        })
+    }
+
+    /// Deserializes a calendar date.
+    ///
+    /// # Errors
+    ///
+    /// The deserializer's, or a custom one naming the value and the expected
+    /// form when it is not a calendar date.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Date, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        parse_or_refuse(&raw)
+    }
+
+    /// The `Option` flavor, for a date a document may not have.
+    pub mod option {
+        use jiff::civil::Date;
+        use serde::{Deserialize, Deserializer};
+
+        /// Deserializes an optional calendar date.
+        ///
+        /// # Errors
+        ///
+        /// Those of [`calendar_date::deserialize`](super::deserialize).
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<Date>, D::Error> {
+            let raw: Option<String> = Option::deserialize(deserializer)?;
+            raw.map(|raw| super::parse_or_refuse(&raw)).transpose()
+        }
+    }
 }
 
 /// Serde shim serializing an [`ItemRef`] as the canonical `rdm:`-prefixed
@@ -1122,6 +1191,7 @@ pub fn parse_review_target_ref(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::civil::date;
 
     #[test]
     fn change_target_round_trips_through_yaml() {
@@ -1468,10 +1538,76 @@ title: Fantasy Baseball Manager
     }
 
     #[test]
-    fn naive_date_serializes_as_yyyy_mm_dd() {
-        let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
+    fn a_date_serializes_as_yyyy_mm_dd() {
+        let date = date(2026, 3, 14);
         let yaml = rdm_kernel::frontmatter::to_string(&date).unwrap();
         assert_eq!(yaml.trim(), "2026-03-14");
+    }
+
+    /// A frontmatter struct with a required and an optional date.
+    #[derive(Debug, Deserialize)]
+    struct Dated {
+        #[serde(deserialize_with = "calendar_date::deserialize")]
+        on: Date,
+        #[serde(default, deserialize_with = "calendar_date::option::deserialize")]
+        maybe: Option<Date>,
+    }
+
+    #[test]
+    fn a_calendar_date_is_read_with_or_without_padding() {
+        for (raw, expected) in [
+            ("2026-03-14", date(2026, 3, 14)),
+            ("2026-3-4", date(2026, 3, 4)),
+            ("26-03-14", date(26, 3, 14)),
+            ("' 2026 - 03 - 14 '", date(2026, 3, 14)),
+            ("2028-02-29", date(2028, 2, 29)),
+        ] {
+            let read: Dated =
+                rdm_kernel::frontmatter::from_frontmatter(&format!("on: {raw}\nmaybe: {raw}\n"))
+                    .unwrap_or_else(|err| panic!("{raw}: {err}"));
+            assert_eq!(read.on, expected, "{raw}");
+            assert_eq!(read.maybe, Some(expected), "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_calendar_date_in_any_other_form_is_refused_by_value_and_expected_form() {
+        for raw in [
+            "2026-02-30",
+            "2026-13-01",
+            "2026-00-10",
+            "2026-03-14T10:00:00",
+            "2026-03-14-1",
+            "2026-03",
+            "20260314",
+            "2026-003-14",
+            "12026-03-14",
+            "+2026-03-14",
+            "-0001-01-01",
+            "2026/03/14",
+            "today",
+            "",
+        ] {
+            for yaml in [
+                format!("on: '{raw}'\n"),
+                format!("on: 2026-03-14\nmaybe: '{raw}'\n"),
+            ] {
+                let err = rdm_kernel::frontmatter::from_frontmatter::<Dated>(&yaml)
+                    .unwrap_err()
+                    .to_string();
+                let expected =
+                    format!("invalid date '{raw}': expected a calendar date written YYYY-MM-DD");
+                assert!(err.contains(&expected), "{yaml}{err}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_optional_calendar_date_may_be_null_or_absent() {
+        for yaml in ["on: 2026-03-14\n", "on: 2026-03-14\nmaybe: ~\n"] {
+            let read: Dated = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
+            assert_eq!(read.maybe, None, "{yaml}");
+        }
     }
 
     #[test]

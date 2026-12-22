@@ -53,7 +53,7 @@ pub fn write_plan(
     supersedes: Option<ItemRef>,
     body: &str,
 ) {
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 24).unwrap();
+    let day = jiff::civil::date(2026, 9, 24);
     rdm_ext_plans::io::write_plan(
         store,
         project,

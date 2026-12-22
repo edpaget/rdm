@@ -5,7 +5,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rdm_core::document::DeclaredKeys;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Difficulty, GateOverride, ModelTier, ParseError, Priority, StatusNote};
@@ -150,8 +150,12 @@ pub struct Phase {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     /// Date the phase was completed, if applicable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completed: Option<NaiveDate>,
+    #[serde(
+        default,
+        deserialize_with = "rdm_core::model::calendar_date::option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub completed: Option<Date>,
     /// Git commit SHA associated with phase completion, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
@@ -369,6 +373,7 @@ impl DeclaredKeys for Roadmap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::civil::date;
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(ToString::to_string).collect()
@@ -457,10 +462,7 @@ commit: abc123def456
         assert_eq!(phase.phase, 1);
         assert_eq!(phase.title, "Core valuation layer");
         assert_eq!(phase.status, PhaseStatus::Done);
-        assert_eq!(
-            phase.completed,
-            Some(NaiveDate::from_ymd_opt(2026, 3, 13).unwrap())
-        );
+        assert_eq!(phase.completed, Some(date(2026, 3, 13)));
         assert_eq!(phase.commit, Some("abc123def456".to_string()));
     }
 

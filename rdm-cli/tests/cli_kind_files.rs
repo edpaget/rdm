@@ -107,8 +107,11 @@ impl Repo {
 /// calendars, so a test run across midnight still normalises.
 fn todays() -> [String; 2] {
     [
-        chrono::Local::now().date_naive().to_string(),
-        chrono::Utc::now().date_naive().to_string(),
+        jiff::ZonedDateTime::now().date().to_string(),
+        jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date()
+            .to_string(),
     ]
 }
 

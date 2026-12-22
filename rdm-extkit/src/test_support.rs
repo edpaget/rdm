@@ -990,11 +990,11 @@ struct TaskFields {
     title: String,
     status: String,
     priority: rdm_core::model::Priority,
-    created: chrono::NaiveDate,
+    created: jiff::civil::Date,
     #[serde(default)]
     tags: Option<Vec<String>>,
     #[serde(default)]
-    completed: Option<chrono::NaiveDate>,
+    completed: Option<jiff::civil::Date>,
     #[serde(default)]
     commit: Option<String>,
     #[serde(default)]
@@ -1239,7 +1239,7 @@ struct PhaseFields {
     #[serde(default)]
     tags: Option<Vec<String>>,
     #[serde(default)]
-    completed: Option<chrono::NaiveDate>,
+    completed: Option<jiff::civil::Date>,
     #[serde(default)]
     commit: Option<String>,
     #[serde(default)]
@@ -1666,7 +1666,7 @@ impl<S: rdm_kernel::store::Store> StoreItems<'_, S> {
                         ("status", Some(json!("done"))),
                         (
                             "completed",
-                            Some(json!(chrono::Local::now().date_naive().to_string())),
+                            Some(json!(jiff::ZonedDateTime::now().date().to_string())),
                         ),
                         ("commit", None),
                         ("review_sha", None),

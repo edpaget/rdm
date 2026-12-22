@@ -9,8 +9,6 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::Local;
-
 use crate::model::{Task, TaskStatus};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
@@ -238,7 +236,7 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
             title: title.to_string(),
             status: TaskStatus::Open,
             priority,
-            created: Local::now().date_naive(),
+            created: jiff::ZonedDateTime::now().date(),
             tags,
             completed: None,
             commit: None,
@@ -423,7 +421,7 @@ fn update_task_inner(
         } else {
             doc.frontmatter.status = status;
             if status.is_terminal() {
-                doc.frontmatter.completed = Some(Local::now().date_naive());
+                doc.frontmatter.completed = Some(jiff::ZonedDateTime::now().date());
                 doc.frontmatter.commit = commit;
             } else {
                 doc.frontmatter.completed = None;
@@ -701,7 +699,7 @@ pub fn merge_tasks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
+    use jiff::civil::date;
     use rdm_kernel::store::MemoryStore;
 
     /// Test support for keys rdm does not declare: a copy of the few
@@ -888,7 +886,7 @@ mod tests {
             title: "A task".to_string(),
             status,
             priority,
-            created: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            created: date(2026, 1, 1),
             tags: if tags.is_empty() {
                 None
             } else {

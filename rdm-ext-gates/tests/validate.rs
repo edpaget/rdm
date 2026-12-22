@@ -131,7 +131,7 @@ fn seed(gated: bool) -> MemoryStore {
                 title: "Solo".to_string(),
                 status: rdm_ext_tasks::model::TaskStatus::Open,
                 priority: rdm_core::model::Priority::Medium,
-                created: chrono::Local::now().date_naive(),
+                created: jiff::ZonedDateTime::now().date(),
                 tags: None,
                 completed: None,
                 commit: None,
@@ -175,7 +175,9 @@ fn seed(gated: bool) -> MemoryStore {
 /// Adds an approved plan implementing the phase, and an approving change
 /// review implementing that plan.
 fn approve_the_phase(store: &mut MemoryStore) {
-    let day = Utc::now().date_naive();
+    let day = jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date();
     rdm_ext_plans::io::write_plan(
         store,
         PROJECT,

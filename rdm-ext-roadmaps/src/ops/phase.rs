@@ -1,7 +1,5 @@
 //! Phase operations.
 
-use chrono::Local;
-
 use crate::error::{Error, Result};
 use crate::io::{list_phases, resolve_phase_stem};
 use crate::model::{Phase, PhaseStatus};
@@ -554,7 +552,7 @@ fn apply_phase_update(
         } else {
             doc.frontmatter.status = status;
             if status.is_terminal() {
-                doc.frontmatter.completed = Some(Local::now().date_naive());
+                doc.frontmatter.completed = Some(jiff::ZonedDateTime::now().date());
                 doc.frontmatter.commit = commit;
             } else {
                 doc.frontmatter.completed = None;

@@ -56,5 +56,6 @@ tree-sitter = { workspace = true }
 tree-sitter-python = { workspace = true }
 
 [dev-dependencies]
+jiff = { workspace = true }
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 minijinja = { workspace = true }

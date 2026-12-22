@@ -78,7 +78,9 @@ fn every_annotation_links_out_to_the_forge_at_its_pinned_revision() {
         },
     )
     .unwrap();
-    let today = chrono::Utc::now().date_naive();
+    let today = jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date();
     rdm_ext_plans::io::write_plan(
         &mut store,
         "demo",

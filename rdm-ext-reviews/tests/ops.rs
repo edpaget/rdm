@@ -1810,7 +1810,7 @@ fn create_review_rejects_implements_on_every_non_change_target() {
 /// Writes draft plan `slug` of project `fbm`, implementing task
 /// `fix-login`, as the plan kind's typed view.
 fn write_plan(store: &mut MemoryStore, slug: &str) {
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).expect("a valid date");
+    let day = jiff::civil::date(2026, 7, 1);
     rdm_ext_plans::io::write_plan(
         store,
         "fbm",

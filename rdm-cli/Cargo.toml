@@ -84,6 +84,7 @@ git = ["dep:rdm-git", "dep:rdm-store-git", "rdm-server?/git"]
 server = ["dep:rdm-server", "dep:tokio", "dep:axum"]
 
 [dev-dependencies]
+jiff = { workspace = true }
 assert_cmd = "2"
 # Repository-only test tooling (the workflow test binding); path-only, so it is
 # stripped on publish.

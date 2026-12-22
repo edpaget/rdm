@@ -684,7 +684,10 @@ fn capture() -> Vec<(String, String)> {
         git(root.path(), &["add", "-A"]);
         git(root.path(), &["commit", "-q", "-m", "fixture"]);
         let fixture = git(root.path(), &["rev-parse", "HEAD"]).trim().to_string();
-        let today = chrono::Utc::now().date_naive().to_string();
+        let today = jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date()
+            .to_string();
 
         let mut text = String::new();
         for step in &case.steps {

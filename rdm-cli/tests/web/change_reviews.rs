@@ -234,7 +234,9 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
     )
     .unwrap();
 
-    let today = Utc::now().date_naive();
+    let today = jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date();
     rdm_ext_plans::io::write_plan(
         &mut store,
         PROJECT,

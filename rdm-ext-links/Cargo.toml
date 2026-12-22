@@ -18,6 +18,7 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 chrono = { workspace = true }
+jiff = { workspace = true }
 rdm-ext-plans = { path = "../rdm-ext-plans" }
 rdm-ext-reviews = { path = "../rdm-ext-reviews" }
 rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }

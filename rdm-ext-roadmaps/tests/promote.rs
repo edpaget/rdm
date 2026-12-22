@@ -5,7 +5,7 @@
 //! so these exercise promote reading the task through `task.get` and
 //! writing the consolidated one through `task.fold-into`.
 
-use chrono::NaiveDate;
+use jiff::civil::date;
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::Priority;
@@ -53,11 +53,9 @@ fn task(title: &str, status: TaskStatus, tags: Option<Vec<String>>, body: &str) 
             title: title.to_string(),
             status,
             priority: Priority::High,
-            created: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
+            created: date(2026, 3, 15),
             tags,
-            completed: status
-                .is_terminal()
-                .then(|| NaiveDate::from_ymd_opt(2026, 3, 16).unwrap()),
+            completed: status.is_terminal().then(|| date(2026, 3, 16)),
             commit: None,
             review_sha: None,
             review_branch: None,

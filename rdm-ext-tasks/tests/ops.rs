@@ -1668,7 +1668,7 @@ fn write_and_load_task() {
             title: "Fix barrel column".to_string(),
             status: TaskStatus::Open,
             priority: Priority::High,
-            created: chrono::NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
+            created: jiff::civil::date(2026, 3, 14),
             tags: Some(vec!["data".to_string()]),
             completed: None,
             commit: None,

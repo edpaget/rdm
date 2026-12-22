@@ -12,6 +12,7 @@ rdm-host = { path = "../rdm-host" }
 rdm-core = { path = "../rdm-core" }
 rdm-kernel = { path = "../rdm-kernel" }
 chrono = { workspace = true }
+jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

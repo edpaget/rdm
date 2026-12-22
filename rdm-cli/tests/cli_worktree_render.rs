@@ -1380,7 +1380,10 @@ fn fixture(root: &TempDir, config: &Path, state: &Path) -> Places {
 /// The goldens, captured from the binary.
 fn capture() -> Vec<(String, String)> {
     let mut goldens = Vec::new();
-    let today = chrono::Utc::now().date_naive().to_string();
+    let today = jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date()
+        .to_string();
     for case in cases() {
         // Canonical, so the outside dir is in no repo and the source's
         // sibling worktrees land inside the temp dir.

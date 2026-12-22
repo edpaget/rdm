@@ -277,9 +277,9 @@ mod tests {
             title: "Test Task".to_string(),
             status: TaskStatus::Open,
             priority: rdm_core::model::Priority::High,
-            created: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            created: jiff::civil::date(2026, 1, 1),
             tags: Some(vec!["tag1".to_string()]),
-            completed: Some(chrono::NaiveDate::from_ymd_opt(2026, 1, 2).unwrap()),
+            completed: Some(jiff::civil::date(2026, 1, 2)),
             commit: Some("abc123".to_string()),
             review_sha: None,
             review_branch: None,
@@ -288,7 +288,7 @@ mod tests {
             gate_override: Some(rdm_core::model::GateOverride {
                 reason: "operator: hotfix".to_string(),
                 actor: "alice".to_string(),
-                at: chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap(),
+                at: jiff::civil::date(2026, 9, 13),
             }),
         };
         assert_fields_match(&sample);

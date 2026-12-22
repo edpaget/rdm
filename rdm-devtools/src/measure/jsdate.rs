@@ -16,7 +16,7 @@
 //! guessed at. Day-of-month is range-checked to 1–31 and rolls over like V8
 //! (`2026-02-30` is 2 March).
 
-use chrono::{Local, NaiveDate, TimeZone};
+use chrono::{Local, TimeZone};
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     // Howard Hinnant's algorithm; d may exceed the month length (rolls over).
@@ -111,12 +111,7 @@ pub fn parse(input: &str) -> Option<f64> {
     let offset_ms = match s.get(i) {
         None => {
             // No offset on a date-time: local time.
-            let date = NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, 1, 1)?;
-            let base = date.and_hms_opt(0, 0, 0)?;
-            let naive = base
-                + chrono::Duration::milliseconds(
-                    date_ms - days_from_civil(year, 1, 1) * 86_400_000 + time_ms,
-                );
+            let naive = chrono::DateTime::from_timestamp_millis(date_ms + time_ms)?.naive_utc();
             let local = Local.from_local_datetime(&naive).earliest()?;
             #[allow(clippy::cast_precision_loss)]
             return Some(local.timestamp_millis() as f64);

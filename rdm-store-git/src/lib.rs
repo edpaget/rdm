@@ -4043,7 +4043,7 @@ with its new content identity: {after:?}"
     /// Like [`make_task`], but in a named project — the cross-changeset tests
     /// need a project whose `project.md` is *not* in HEAD.
     fn make_task_in(store: &mut GitStore, project: &str, slug: &str) {
-        let created = chrono::Local::now().date_naive();
+        let created = jiff::ZonedDateTime::now().date();
         let text = format!(
             "---\nproject: {project}\ntitle: {slug}\nstatus: open\npriority: medium\ncreated: {created}\n---\n\nbody\n"
         );

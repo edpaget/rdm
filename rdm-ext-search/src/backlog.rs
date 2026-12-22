@@ -7,7 +7,7 @@
 //! never writes, and callers decide what (if anything) to do with the
 //! results.
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use serde::Serialize;
 
 use rdm_core::error::Result;
@@ -69,7 +69,7 @@ pub struct StaleTask {
     /// Current status, as stored (always `open` or `in-progress`).
     pub status: String,
     /// Date the task was created.
-    pub created: NaiveDate,
+    pub created: Date,
     /// Age of the task in days, as of today.
     pub age_days: i64,
     /// Tags carried by the task, if any.
@@ -229,7 +229,7 @@ pub fn report<S: Store + Calls>(
 
 /// Computes the stale-tasks section, sorted by age descending.
 fn stale_tasks(tasks: &[TaskRecord], older_than_days: i64) -> Vec<StaleTask> {
-    let today = chrono::Local::now().date_naive();
+    let today = jiff::ZonedDateTime::now().date();
     let mut out: Vec<StaleTask> = tasks
         .iter()
         .filter_map(|t| {
@@ -237,7 +237,7 @@ fn stale_tasks(tasks: &[TaskRecord], older_than_days: i64) -> Vec<StaleTask> {
             if !matches!(t.lifecycle, Lifecycle::Pending | Lifecycle::InProgress) {
                 return None;
             }
-            let age_days = today.signed_duration_since(t.created).num_days();
+            let age_days = i64::from((today - t.created).get_days());
             if age_days < older_than_days {
                 return None;
             }
@@ -482,7 +482,7 @@ mod tests {
         .unwrap();
         let mut doc = rdm_ext_tasks::io::load_task(store, "acme", slug).unwrap();
         doc.frontmatter.created =
-            chrono::Local::now().date_naive() - chrono::Duration::days(days_ago);
+            jiff::ZonedDateTime::now().date() - jiff::Span::new().days(days_ago);
         rdm_ext_tasks::io::write_task(store, "acme", slug, &doc).unwrap();
     }
 

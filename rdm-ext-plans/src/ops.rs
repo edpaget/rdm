@@ -7,8 +7,6 @@
 //! through `plan.apply-verdict` ([`apply_verdict`]), and from a later plan's
 //! `supersedes`, which [`create_plan`] writes.
 
-use chrono::Local;
-
 use crate::error::{Error, Result};
 use crate::model::{Plan, PlanStatus};
 use rdm_core::document::Document;
@@ -154,7 +152,7 @@ pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Resu
         Some(other) => return Err(Error::PlanSupersedesInvalidKind(other.label())),
     };
 
-    let today = Local::now().date_naive();
+    let today = jiff::ZonedDateTime::now().date();
     let doc = Document {
         frontmatter: Plan {
             project: project.to_string(),
@@ -183,7 +181,7 @@ pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Resu
 fn mark_superseded(store: &mut impl Store, project: &str, slug: &str) -> Result<()> {
     let mut doc = crate::io::load_plan(store, project, slug)?;
     doc.frontmatter.status = PlanStatus::Superseded;
-    doc.frontmatter.updated = Local::now().date_naive();
+    doc.frontmatter.updated = jiff::ZonedDateTime::now().date();
     crate::io::write_plan(store, project, slug, &doc)?;
     Ok(())
 }
@@ -341,7 +339,7 @@ pub fn update_plan(
     let mut doc = crate::io::load_plan(store, project, slug)?;
     title.apply(&mut doc.frontmatter.title)?;
     body.apply(&mut doc.body)?;
-    doc.frontmatter.updated = Local::now().date_naive();
+    doc.frontmatter.updated = jiff::ZonedDateTime::now().date();
     crate::io::write_plan(store, project, slug, &doc)?;
     Ok(doc)
 }
@@ -376,7 +374,7 @@ pub fn set_plan_status(
         return Ok(doc);
     }
     doc.frontmatter.status = status;
-    doc.frontmatter.updated = Local::now().date_naive();
+    doc.frontmatter.updated = jiff::ZonedDateTime::now().date();
     crate::io::write_plan(store, project, slug, &doc)?;
     Ok(doc)
 }

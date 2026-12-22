@@ -54,7 +54,7 @@ struct SeededTask<'a> {
     title: &'a str,
     status: &'a str,
     priority: Priority,
-    created: chrono::NaiveDate,
+    created: jiff::civil::Date,
     #[serde(skip_serializing_if = "Option::is_none")]
     tags: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -76,7 +76,7 @@ pub fn seed_task(store: &mut impl Store, req: SeedTask<'_>) -> Result<RelPath> {
         title: req.title,
         status: "open",
         priority: req.priority,
-        created: chrono::Local::now().date_naive(),
+        created: jiff::ZonedDateTime::now().date(),
         tags: rdm_kernel::tags::normalize_optional_tags(req.tags),
         close_reason: req.close_reason,
     };
@@ -130,7 +130,7 @@ pub fn set_task_status(
 
 /// Today's date, as a frontmatter value.
 fn today() -> serde_json::Value {
-    serde_json::json!(chrono::Local::now().date_naive().to_string())
+    serde_json::json!(jiff::ZonedDateTime::now().date().to_string())
 }
 
 /// A roadmap [`seed_roadmap`] writes; every optional field defaults to

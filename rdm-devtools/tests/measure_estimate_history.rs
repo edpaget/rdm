@@ -54,7 +54,7 @@ fn set_phase(store: &mut GitStore, stem: &str, status: PhaseStatus, body: BodyUp
     phase.status = status;
     phase.completed = status
         .is_terminal()
-        .then(|| chrono::Local::now().date_naive());
+        .then(|| jiff::ZonedDateTime::now().date());
     phase.commit = None;
     phase.review_sha = None;
     phase.review_branch = None;

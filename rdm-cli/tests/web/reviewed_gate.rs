@@ -128,7 +128,9 @@ fn task_item() -> ItemRef {
 /// Writes an `approved` plan implementing `item` — precondition (a).
 fn add_approved_plan(dir: &Path, slug: &str, item: &ItemRef) {
     let mut store = store_at(dir);
-    let today = Utc::now().date_naive();
+    let today = jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date();
     rdm_ext_plans::io::write_plan(
         &mut store,
         PROJECT,

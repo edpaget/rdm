@@ -1295,7 +1295,7 @@ Details.
         assert_eq!(second, first, "{path}: written a second time");
     }
 
-    fn day(date: &str) -> chrono::NaiveDate {
+    fn day(date: &str) -> jiff::civil::Date {
         date.parse().unwrap()
     }
 

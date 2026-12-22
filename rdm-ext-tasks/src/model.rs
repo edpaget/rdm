@@ -5,7 +5,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rdm_core::document::DeclaredKeys;
 use rdm_core::model::{GateOverride, ParseError, Priority, StatusNote};
 use rdm_kernel::kind::{Lifecycle, StatusValue};
@@ -148,13 +148,18 @@ pub struct Task {
     /// Priority level.
     pub priority: Priority,
     /// Date the task was created.
-    pub created: NaiveDate,
+    #[serde(deserialize_with = "rdm_core::model::calendar_date::deserialize")]
+    pub created: Date,
     /// Optional tags for categorization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     /// Date the task was completed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub completed: Option<NaiveDate>,
+    #[serde(
+        default,
+        deserialize_with = "rdm_core::model::calendar_date::option::deserialize",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub completed: Option<Date>,
     /// Git commit SHA that completed this task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
@@ -202,6 +207,7 @@ impl DeclaredKeys for Task {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::civil::date;
     use rdm_kernel::frontmatter::{from_frontmatter as from_str, to_string};
 
     #[test]
@@ -271,7 +277,7 @@ tags: [data, statcast]
         assert_eq!(task.project, "fbm");
         assert_eq!(task.status, TaskStatus::Open);
         assert_eq!(task.priority, Priority::High);
-        assert_eq!(task.created, NaiveDate::from_ymd_opt(2026, 3, 14).unwrap());
+        assert_eq!(task.created, date(2026, 3, 14));
         assert_eq!(
             task.tags,
             Some(vec!["data".to_string(), "statcast".to_string()])
@@ -311,7 +317,7 @@ created: 2026-01-01
             title: "In-progress task".to_string(),
             status: TaskStatus::InProgress,
             priority: Priority::Low,
-            created: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            created: date(2026, 1, 1),
             tags: None,
             completed: None,
             commit: None,
@@ -335,7 +341,7 @@ created: 2026-01-01
             title: "Retired task".to_string(),
             status: TaskStatus::WontFix,
             priority: Priority::Low,
-            created: NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            created: date(2026, 1, 1),
             tags: None,
             completed: None,
             commit: None,

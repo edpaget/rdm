@@ -2378,7 +2378,7 @@ pub(crate) mod test_plan {
         supersedes: Option<ItemRef>,
         status: PlanStatus,
     ) {
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).expect("a valid date");
+        let day = jiff::civil::date(2026, 7, 1);
         rdm_ext_plans::io::write_plan(
             store,
             project,

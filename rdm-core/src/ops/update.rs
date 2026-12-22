@@ -720,7 +720,7 @@ mod tests {
         GateOverride {
             reason: "operator: hotfix".to_string(),
             actor: "alice".to_string(),
-            at: chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap(),
+            at: jiff::civil::date(2026, 9, 13),
         }
     }
 

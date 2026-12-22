@@ -30,6 +30,9 @@ mediatype = "0.21"
 percent-encoding = "2"
 tempfile = "3"
 is-terminal = "0.4"
+# `tzdb-zoneinfo` is what looks up a zone `TZ` names; without it such a zone
+# silently reads as UTC, and "today" with it.
+jiff = { version = "1.1", default-features = false, features = ["std", "serde", "tz-system", "tzdb-zoneinfo"] }
 nucleo-matcher = "0.3"
 globset = { version = "0.4", default-features = false }
 askama = { version = "0.16", default-features = false, features = ["derive", "std", "urlencode"] }

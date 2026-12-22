@@ -4,7 +4,7 @@
 //! layout, every field, the keys rdm does not declare, and the item
 //! references it holds.
 
-use chrono::NaiveDate;
+use jiff::civil::date;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::vocabulary::{IMPLEMENTS, base_registry};
@@ -138,8 +138,8 @@ fn parse_render_plan_round_trip() {
                 slug: "impl-auth-v1".to_string(),
             }),
             status: PlanStatus::ChangesRequested,
-            created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
-            updated: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
+            created: date(2026, 3, 14),
+            updated: date(2026, 3, 15),
         },
         body: "## Approach\n\nDetails.\n".to_string(),
         unknown: UnknownKeys::default(),
@@ -253,7 +253,7 @@ fn references_that_name_no_item_are_refused_in_plan_frontmatter() {
 
 /// A plan with every field set to `s` (and its dates to 2026-03-14).
 fn full_plan() -> Plan {
-    let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
+    let date = date(2026, 3, 14);
     let s = || "s".to_string();
     Plan {
         project: "p".to_string(),
@@ -524,8 +524,8 @@ fn a_plan_is_read_back_whole_and_written_the_same_twice() {
                     slug: "old".to_string(),
                 }),
                 status: PlanStatus::Approved,
-                created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
-                updated: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
+                created: date(2026, 3, 14),
+                updated: date(2026, 3, 15),
             },
             body: "Body.\n".to_string(),
             unknown: UnknownKeys::default(),

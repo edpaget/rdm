@@ -6,7 +6,7 @@
 //! stay in `rdm-core`.
 
 use crate::model::{Phase, PhaseStatus, Roadmap};
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rdm_core::document::Document;
 use rdm_core::item_ref::{ItemKind, ItemRef};
 use rdm_core::json::{PlanRefJson, refs};
@@ -81,7 +81,7 @@ pub struct PhaseJson {
     pub tags: Option<Vec<String>>,
     /// Completion date, if done.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub completed: Option<NaiveDate>,
+    pub completed: Option<Date>,
     /// Git commit SHA associated with phase completion, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
@@ -383,6 +383,7 @@ pub fn phase_summary_to_json(roadmap: &str, stem: &str, doc: &Document<Phase>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::civil::date;
 
     fn make_phase_doc(num: u32, title: &str, status: PhaseStatus) -> Document<Phase> {
         Document {
@@ -392,7 +393,7 @@ mod tests {
                 status,
                 tags: None,
                 completed: if status == PhaseStatus::Done {
-                    Some(NaiveDate::from_ymd_opt(2026, 3, 14).unwrap())
+                    Some(date(2026, 3, 14))
                 } else {
                     None
                 },

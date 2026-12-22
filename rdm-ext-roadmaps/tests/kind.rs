@@ -7,7 +7,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::LazyLock;
 
-use chrono::NaiveDate;
+use jiff::civil::date;
 use rdm_core::document::{DeclaredKeys, Document};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Difficulty, GateOverride, ModelTier, Priority, ReviewTarget};
@@ -414,10 +414,7 @@ fn parse_phase_document() {
     assert_eq!(doc.frontmatter.phase, 1);
     assert_eq!(doc.frontmatter.title, "Core valuation");
     assert_eq!(doc.frontmatter.status, PhaseStatus::Done);
-    assert_eq!(
-        doc.frontmatter.completed,
-        Some(NaiveDate::from_ymd_opt(2026, 3, 13).unwrap())
-    );
+    assert_eq!(doc.frontmatter.completed, Some(date(2026, 3, 13)));
     assert_eq!(doc.body, "## Context\n\nSome details.\n");
 }
 
@@ -425,10 +422,7 @@ fn parse_phase_document() {
 fn a_phase_s_completed_date_is_written_back_byte_for_byte() {
     let content = "---\nphase: 1\ntitle: Core valuation\nstatus: done\ncompleted: 2026-03-04\n---\n\nDetails.\n";
     let doc: Document<Phase> = Document::parse(content).unwrap();
-    assert_eq!(
-        doc.frontmatter.completed,
-        Some(NaiveDate::from_ymd_opt(2026, 3, 4).unwrap())
-    );
+    assert_eq!(doc.frontmatter.completed, Some(date(2026, 3, 4)));
     assert_eq!(doc.render().unwrap(), content);
 }
 
@@ -440,7 +434,7 @@ fn render_phase_document() {
             title: "Core valuation".to_string(),
             status: PhaseStatus::Done,
             tags: None,
-            completed: Some(NaiveDate::from_ymd_opt(2026, 3, 13).unwrap()),
+            completed: Some(date(2026, 3, 13)),
             commit: None,
             review_sha: None,
             review_branch: None,
@@ -467,7 +461,7 @@ struct FullFixtures {
 }
 
 fn full_fixtures() -> FullFixtures {
-    let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
+    let date = date(2026, 3, 14);
     let s = || "s".to_string();
     let roadmap = Roadmap {
         project: "p".to_string(),
@@ -881,7 +875,7 @@ fn a_phase_is_read_back_whole_and_written_the_same_twice() {
             title: s.clone(),
             status: PhaseStatus::Blocked,
             tags: Some(vec![s.clone(), "z".to_string()]),
-            completed: Some(NaiveDate::from_ymd_opt(2026, 3, 13).unwrap()),
+            completed: Some(date(2026, 3, 13)),
             commit: Some(s.clone()),
             review_sha: Some(s.clone()),
             review_branch: Some(s.clone()),
@@ -895,7 +889,7 @@ fn a_phase_is_read_back_whole_and_written_the_same_twice() {
             gate_override: Some(GateOverride {
                 reason: s.clone(),
                 actor: s.clone(),
-                at: NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),
+                at: date(2026, 1, 2),
             }),
             ..phase.clone()
         };

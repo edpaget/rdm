@@ -6,7 +6,8 @@
 //! ([`rdm_core::json::PlanRefJson`]) is phase and task output and stays
 //! there.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
+use jiff::civil::Date;
 use serde::Serialize;
 
 use crate::model::{Plan, PlanStatus};
@@ -31,9 +32,9 @@ pub struct PlanJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supersedes: Option<String>,
     /// Creation date.
-    pub created: NaiveDate,
+    pub created: Date,
     /// Last-modified date.
-    pub updated: NaiveDate,
+    pub updated: Date,
     /// Markdown body content.
     pub body: String,
     /// Reviews targeting this plan, in id order. Omitted when empty.
@@ -82,9 +83,9 @@ pub struct PlanSummaryJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supersedes: Option<String>,
     /// Creation date.
-    pub created: NaiveDate,
+    pub created: Date,
     /// Last-modified date.
-    pub updated: NaiveDate,
+    pub updated: Date,
 }
 
 /// A back-reference to a review, embedded in the plan it targets.

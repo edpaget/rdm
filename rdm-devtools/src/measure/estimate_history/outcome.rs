@@ -177,7 +177,7 @@ mod tests {
                 title: slug.to_string(),
                 status: TaskStatus::Open,
                 priority: rdm_core::model::Priority::Low,
-                created: chrono::Local::now().date_naive(),
+                created: jiff::ZonedDateTime::now().date(),
                 tags: None,
                 completed: None,
                 commit: None,

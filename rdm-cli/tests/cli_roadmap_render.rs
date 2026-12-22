@@ -2345,7 +2345,10 @@ fn capture() -> Vec<(String, String)> {
         git(root.path(), &["commit", "-q", "-m", "fixture"]);
         let fixture = git(root.path(), &["rev-parse", "HEAD"]).trim().to_string();
         let source_head = source_checkout(&source);
-        let today = chrono::Utc::now().date_naive().to_string();
+        let today = jiff::Timestamp::now()
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .date()
+            .to_string();
         let snapshot = snapshot(root.path(), config.path(), state.path(), outside.path());
 
         let mut text = String::new();

@@ -2493,7 +2493,7 @@ const TASK_TEXT: &str =
 /// plan kind's typed view: the plan operations live in the plans
 /// extension, outside rdm-core.
 fn write_plan(store: &mut MemoryStore, project: &str, slug: &str, title: &str, task: &str) {
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 24).unwrap();
+    let day = jiff::civil::date(2026, 9, 24);
     rdm_ext_plans::io::write_plan(
         store,
         project,
@@ -2522,7 +2522,7 @@ fn write_plan(store: &mut MemoryStore, project: &str, slug: &str, title: &str, t
 /// created today and, at a terminal status, completed today: the task
 /// operations live in the tasks extension, outside rdm-core.
 fn seed_task(store: &mut MemoryStore, project: &str, slug: &str, title: &str, status: TaskStatus) {
-    let today = chrono::Local::now().date_naive();
+    let today = jiff::ZonedDateTime::now().date();
     rdm_ext_tasks::io::write_task(
         store,
         project,
@@ -5980,7 +5980,7 @@ fn write_and_load_phase() {
             title: "Core valuation layer".to_string(),
             status: PhaseStatus::Done,
             tags: None,
-            completed: Some(chrono::NaiveDate::from_ymd_opt(2026, 3, 13).unwrap()),
+            completed: Some(jiff::civil::date(2026, 3, 13)),
             commit: None,
             review_sha: None,
             review_branch: None,

@@ -17,7 +17,8 @@
 //! `review.records`, so every evaluation runs joined to a host of the real
 //! plans and reviews extensions ([`gate_host`]) over the test's store.
 
-use chrono::{NaiveDate, Utc};
+use chrono::Utc;
+use jiff::civil::{Date, date};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
@@ -258,7 +259,7 @@ fn write_phase_status(
         phase.status = status;
         phase.completed = status
             .is_terminal()
-            .then(|| chrono::Local::now().date_naive());
+            .then(|| jiff::ZonedDateTime::now().date());
         phase.commit = None;
         phase.review_sha = None;
         phase.review_branch = None;
@@ -321,7 +322,7 @@ fn write_task_status(
         doc.frontmatter.status = status;
         doc.frontmatter.completed = status
             .is_terminal()
-            .then(|| chrono::Local::now().date_naive());
+            .then(|| jiff::ZonedDateTime::now().date());
     }
     if let Some(tags) = tags {
         doc.frontmatter.tags = Some(tags);
@@ -334,8 +335,8 @@ const PROJECT: &str = "demo";
 const ROADMAP: &str = "gates";
 const STEM: &str = "phase-1-enforce";
 
-fn day() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 9, 13).unwrap()
+fn day() -> Date {
+    date(2026, 9, 13)
 }
 
 fn phase_item() -> ItemRef {
@@ -2528,7 +2529,7 @@ fn an_override_reaches_the_gate_through_the_call_context() {
         Some(GateOverride {
             reason: "hotfix".to_string(),
             actor: "alice".to_string(),
-            at: chrono::Local::now().date_naive(),
+            at: jiff::ZonedDateTime::now().date(),
         })
     );
 }

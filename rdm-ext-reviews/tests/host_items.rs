@@ -519,7 +519,7 @@ fn a_plan_review_submits_in_a_host_without_plan_operations() {
     for verdict in [Verdict::Approve, Verdict::RequestChanges, Verdict::Comment] {
         let mut host = ExtensionHost::builder(kinds()).build();
         let mut store = store();
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap();
+        let day = jiff::civil::date(2026, 9, 13);
         rdm_ext_plans::io::write_plan(
             &mut store,
             PROJECT,

@@ -6,7 +6,7 @@
 //! `rdm_core::json`, because phase output embeds it too.
 
 use crate::model::{Task, TaskStatus};
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rdm_core::document::Document;
 use rdm_core::item_ref::{ItemKind, ItemRef};
 use rdm_core::json::{PlanRefJson, refs};
@@ -37,13 +37,13 @@ pub struct TaskJson {
     /// Priority level.
     pub priority: Priority,
     /// Creation date.
-    pub created: NaiveDate,
+    pub created: Date,
     /// Tags for categorization.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     /// Date the task was completed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub completed: Option<NaiveDate>,
+    pub completed: Option<Date>,
     /// Git commit SHA that completed this task.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
@@ -104,7 +104,7 @@ pub struct TaskSummaryJson {
     /// Priority level.
     pub priority: Priority,
     /// Creation date.
-    pub created: NaiveDate,
+    pub created: Date,
     /// Tags for categorization.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
@@ -191,6 +191,7 @@ pub fn task_record_to_json(slug: &str, doc: &Document<Task>) -> TaskRecordJson {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::civil::date;
 
     fn make_task_doc(slug: &str, project: &str) -> Document<Task> {
         Document {
@@ -199,7 +200,7 @@ mod tests {
                 title: format!("Task {slug}"),
                 status: TaskStatus::Open,
                 priority: Priority::Medium,
-                created: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
+                created: date(2026, 3, 15),
                 tags: None,
                 completed: None,
                 commit: None,

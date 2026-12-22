@@ -271,7 +271,7 @@ fn set_phase_status_writes_what_a_typed_write_writes() {
         let status: PhaseStatus = status.parse().unwrap();
         doc.frontmatter.status = status;
         if status.is_terminal() {
-            doc.frontmatter.completed = Some(chrono::Local::now().date_naive());
+            doc.frontmatter.completed = Some(jiff::ZonedDateTime::now().date());
         } else {
             doc.frontmatter.completed = None;
             doc.frontmatter.commit = None;

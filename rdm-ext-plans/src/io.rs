@@ -183,8 +183,8 @@ mod tests {
                 },
                 supersedes: None,
                 status: crate::model::PlanStatus::Draft,
-                created: chrono::NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
-                updated: chrono::NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
+                created: jiff::civil::date(2026, 5, 1),
+                updated: jiff::civil::date(2026, 5, 1),
             },
             body: body.to_string(),
             unknown: rdm_kernel::frontmatter::UnknownKeys::default(),
@@ -361,7 +361,7 @@ Details.
 
     /// Writes draft plan `slug` implementing `implements`, as stored.
     fn create(store: &mut MemoryStore, slug: &str, implements: ItemRef) -> Result<()> {
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
+        let day = jiff::civil::date(2026, 7, 1);
         write_plan(
             store,
             "test",

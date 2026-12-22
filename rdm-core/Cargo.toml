@@ -11,6 +11,7 @@ description = "rdm's shared domain library: the kind registry's base, the refere
 rdm-kernel = { path = "../rdm-kernel" }
 serde = { workspace = true }
 chrono = { workspace = true }
+jiff = { workspace = true }
 toml = { workspace = true }
 semver = { workspace = true }
 serde_json = { workspace = true }

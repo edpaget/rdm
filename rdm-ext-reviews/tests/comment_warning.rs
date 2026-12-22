@@ -30,7 +30,7 @@ fn host() -> ExtensionHost<'static> {
 fn seeded() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap();
+    let day = jiff::civil::date(2026, 9, 13);
     rdm_ext_plans::io::write_plan(
         &mut store,
         PROJECT,

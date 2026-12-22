@@ -14,9 +14,10 @@ rdm-kernel = { path = "../rdm-kernel" }
 rdm-extkit = { path = "../rdm-extkit" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 
 [dev-dependencies]
+chrono = { workspace = true }
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 # The gate reads plans through `plan.list` and reviews through
 # `review.records`; its tests run against the real extensions serving them.

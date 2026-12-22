@@ -471,7 +471,7 @@ mod tests {
                 title: slug.to_string(),
                 status: TaskStatus::Open,
                 priority: rdm_core::model::Priority::Low,
-                created: chrono::Local::now().date_naive(),
+                created: jiff::ZonedDateTime::now().date(),
                 tags: None,
                 completed: None,
                 commit: None,
@@ -495,7 +495,7 @@ mod tests {
         doc.frontmatter.status = status;
         doc.frontmatter.completed = status
             .is_terminal()
-            .then(|| chrono::Local::now().date_naive());
+            .then(|| jiff::ZonedDateTime::now().date());
         rdm_ext_tasks::io::write_task(s, "p", slug, &doc).unwrap();
     }
 
@@ -542,7 +542,7 @@ mod tests {
         let mut doc = rdm_ext_roadmaps::io::load_phase(s, "p", "r", stem).unwrap();
         let phase = &mut doc.frontmatter;
         phase.status = st;
-        phase.completed = st.is_terminal().then(|| chrono::Local::now().date_naive());
+        phase.completed = st.is_terminal().then(|| jiff::ZonedDateTime::now().date());
         phase.commit = None;
         phase.review_sha = None;
         phase.review_branch = None;

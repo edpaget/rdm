@@ -880,7 +880,7 @@ dependencies = [
  "bstr",
  "gix-error",
  "itoa",
- "jiff",
+ "jiff 0.2.28",
 ]
 
 [[package]]
@@ -1862,13 +1862,37 @@ version = "0.2.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4603d3033e49e2b0e31229fcab20a5d40089c607d975cd9c80551dc69eed9102"
 dependencies = [
- "jiff-static",
+ "jiff-static 0.2.28",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "windows-link",
+]
+
+[[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core",
+ "jiff-static 1.1.1",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
 ]
 
 [[package]]
@@ -1880,6 +1904,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -2227,6 +2263,7 @@ dependencies = [
  "clap",
  "gix",
  "is-terminal",
+ "jiff 1.1.1",
  "percent-encoding",
  "predicates",
  "rdm-core",
@@ -2271,6 +2308,7 @@ name = "rdm-core"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "rdm-kernel",
  "semver",
  "serde",
@@ -2286,6 +2324,7 @@ dependencies = [
  "chrono",
  "clap",
  "flate2",
+ "jiff 1.1.1",
  "minijinja",
  "rdm-core",
  "rdm-ext-models",
@@ -2333,6 +2372,7 @@ name = "rdm-ext-gates"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "rdm-core",
  "rdm-ext-plans",
  "rdm-ext-reviews",
@@ -2364,6 +2404,7 @@ name = "rdm-ext-links"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "rdm-core",
  "rdm-ext-plans",
  "rdm-ext-reviews",
@@ -2397,6 +2438,7 @@ name = "rdm-ext-plans"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "rdm-core",
  "rdm-ext-roadmaps",
  "rdm-ext-tasks",
@@ -2424,6 +2466,7 @@ name = "rdm-ext-reviews"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "pulldown-cmark",
  "rdm-core",
  "rdm-ext-links",
@@ -2443,6 +2486,7 @@ name = "rdm-ext-roadmaps"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "rdm-core",
  "rdm-ext-links",
  "rdm-ext-plans",
@@ -2478,6 +2522,7 @@ name = "rdm-ext-search"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "nucleo-matcher",
  "rdm-core",
  "rdm-ext-plans",
@@ -2496,6 +2541,7 @@ name = "rdm-ext-tasks"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "rdm-core",
  "rdm-ext-plans",
  "rdm-extkit",
@@ -2543,6 +2589,7 @@ name = "rdm-extkit"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "jiff 1.1.1",
  "rdm-core",
  "rdm-extkit",
  "rdm-host",
@@ -2641,6 +2688,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "gix",
+ "jiff 1.1.1",
  "rdm-core",
  "rdm-git",
  "rdm-kernel",

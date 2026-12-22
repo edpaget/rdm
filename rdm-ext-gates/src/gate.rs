@@ -687,7 +687,7 @@ pub fn check_reviewed_gate(
         (Some(req), _) => GateDecision::Overridden(GateOverride {
             reason: req.reason.clone(),
             actor: req.actor.clone(),
-            at: chrono::Local::now().date_naive(),
+            at: jiff::ZonedDateTime::now().date(),
         }),
         (None, Some((plan, review_id))) => GateDecision::Satisfied { plan, review_id },
         // Unreachable: `over` is None exactly when `satisfied` is Some.

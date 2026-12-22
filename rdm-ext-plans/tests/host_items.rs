@@ -133,7 +133,7 @@ fn a_plan_implements_a_phase_only_the_host_knows() {
 fn store_with_a_plan() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap();
+    let day = jiff::civil::date(2026, 9, 13);
     rdm_ext_plans::io::write_plan(
         &mut store,
         "demo",

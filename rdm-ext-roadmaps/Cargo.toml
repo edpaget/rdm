@@ -13,6 +13,7 @@ rdm-core = { path = "../rdm-core" }
 rdm-kernel = { path = "../rdm-kernel" }
 rdm-extkit = { path = "../rdm-extkit" }
 chrono = { workspace = true }
+jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

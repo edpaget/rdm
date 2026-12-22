@@ -37,7 +37,7 @@
 //! first write: inside an operation `S` is the operation's [`HostStore`];
 //! a direct caller hands it a [`Hosted`].
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::json::PlanRefJson;
 use rdm_core::model::{Difficulty, ModelTier, Priority, ReviewGuidance, ReviewTarget};
@@ -327,7 +327,7 @@ pub struct TaskRecord {
     /// Its priority.
     pub priority: Priority,
     /// When it was created.
-    pub created: NaiveDate,
+    pub created: Date,
     /// Its tags, if any.
     #[serde(default)]
     pub tags: Option<Vec<String>>,
@@ -348,7 +348,7 @@ pub struct TaskRecord {
     pub close_reason: Option<String>,
     /// When it was completed.
     #[serde(default)]
-    pub completed: Option<NaiveDate>,
+    pub completed: Option<Date>,
     /// The commit that completed it.
     #[serde(default)]
     pub commit: Option<String>,
@@ -428,7 +428,7 @@ pub struct PhaseRecord {
     pub commit: Option<String>,
     /// When it was completed.
     #[serde(default)]
-    pub completed: Option<NaiveDate>,
+    pub completed: Option<Date>,
     /// The commit its worktree was at when its own work began, if recorded.
     #[serde(default)]
     pub started_head: Option<String>,

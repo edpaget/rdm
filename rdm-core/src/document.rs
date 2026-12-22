@@ -239,7 +239,7 @@ mod tests {
     use super::*;
     use crate::model::Priority;
     use crate::test_fixture::{Step, StepStatus, Ticket, TicketStatus};
-    use chrono::NaiveDate;
+    use jiff::civil::date;
 
     #[test]
     fn parse_render_round_trip() {
@@ -396,7 +396,7 @@ mod tests {
                     title: s.clone(),
                     status: TicketStatus::Open,
                     priority: Priority::High,
-                    created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
+                    created: date(2026, 3, 14),
                     tags: Some(vec![s.clone(), "z".to_string()]),
                     completed: None,
                     commit: Some("abc123".to_string()),
@@ -496,7 +496,7 @@ mod tests {
                 title: s.clone(),
                 status: TicketStatus::WontFix,
                 priority: Priority::High,
-                created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
+                created: date(2026, 3, 14),
                 tags: Some(vec![s.clone()]),
                 completed: None,
                 commit: Some(s.clone()),
@@ -603,7 +603,7 @@ mod tests {
                 title: "Fix bug".to_string(),
                 status: TicketStatus::Open,
                 priority: Priority::High,
-                created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
+                created: date(2026, 3, 14),
                 tags: Some(vec!["data".to_string()]),
                 completed: None,
                 commit: None,

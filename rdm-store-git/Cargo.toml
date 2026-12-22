@@ -15,5 +15,6 @@ gix = { version = "0.87", default-features = false, features = ["basic", "index"
 static_assertions = "1.1"
 
 [dev-dependencies]
+jiff = { workspace = true }
 rdm-core = { path = "../rdm-core" }
 tempfile = { workspace = true }

@@ -4,7 +4,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rdm_core::document::DeclaredKeys;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ParseError;
@@ -108,9 +108,11 @@ pub struct Plan {
     /// Current status, derived from reviews rather than set directly.
     pub status: PlanStatus,
     /// Date the plan was created.
-    pub created: NaiveDate,
+    #[serde(deserialize_with = "rdm_core::model::calendar_date::deserialize")]
+    pub created: Date,
     /// Date the plan was last modified.
-    pub updated: NaiveDate,
+    #[serde(deserialize_with = "rdm_core::model::calendar_date::deserialize")]
+    pub updated: Date,
 }
 
 impl DeclaredKeys for Plan {

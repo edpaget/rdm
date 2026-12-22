@@ -3,7 +3,7 @@
 //! file's text — the canonical layout, every field, the keys rdm does not
 //! declare, and tags as the kernel reads and writes them.
 
-use chrono::NaiveDate;
+use jiff::civil::date;
 use rdm_core::document::Document;
 use rdm_core::model::{GateOverride, Priority};
 use rdm_core::ops::update::TagsUpdate;
@@ -84,14 +84,8 @@ fn a_canonical_task_is_read_and_written_back_byte_for_byte() {
 fn a_task_s_created_and_completed_dates_are_written_back_byte_for_byte() {
     const DATED: &str = "---\nproject: p\ntitle: Fix bug\nstatus: done\npriority: high\ncreated: 2026-03-04\ncompleted: 2026-11-15\n---\n\nDetails.\n";
     let doc = parse(DATED);
-    assert_eq!(
-        doc.frontmatter.created,
-        NaiveDate::from_ymd_opt(2026, 3, 4).unwrap()
-    );
-    assert_eq!(
-        doc.frontmatter.completed,
-        Some(NaiveDate::from_ymd_opt(2026, 11, 15).unwrap())
-    );
+    assert_eq!(doc.frontmatter.created, date(2026, 3, 4));
+    assert_eq!(doc.frontmatter.completed, Some(date(2026, 11, 15)));
     assert_eq!(doc.render().unwrap(), DATED);
 }
 
@@ -130,8 +124,10 @@ fn a_value_that_is_not_a_calendar_date_is_refused() {
         "''",
     ] {
         for text in [dated(spelled, "2026-03-14"), dated("2026-03-14", spelled)] {
-            let read = Document::<Task>::parse(&text);
-            assert!(read.is_err(), "{spelled} was read:\n{text}");
+            let Err(err) = Document::<Task>::parse(&text) else {
+                panic!("{spelled} was read:\n{text}");
+            };
+            assert!(err.to_string().contains("YYYY-MM-DD"), "{spelled}: {err}");
         }
     }
 }
@@ -149,7 +145,7 @@ fn a_task_without_unknown_keys_is_written_as_before() {
 
 /// A task with every field set to `s` (and its dates to 2026-03-14).
 fn full_task() -> Task {
-    let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
+    let date = date(2026, 3, 14);
     let s = || "s".to_string();
     Task {
         project: "p".to_string(),
@@ -385,7 +381,7 @@ fn awkward_strings() -> Vec<String> {
 /// A task with every string-valued field, its tags and its gate override's
 /// reason and actor set to `s`.
 fn task_of(s: &str, status: TaskStatus) -> Task {
-    let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
+    let date = date(2026, 3, 14);
     Task {
         project: s.to_string(),
         title: s.to_string(),
