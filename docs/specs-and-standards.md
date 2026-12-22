@@ -9,16 +9,16 @@ describe:
 
 - **Specs** ("what to build"): one living document per capability describing the behavior the
   system has now, with stable requirement IDs that phases cite.
-- **Standards** ("how to build"): several documents describing architecture constraints and
-  process practices (TDD, mutation testing, commit conventions), each declaring which lifecycle
-  stages and paths it governs.
+- **Guidance documents** ("how to build"): several documents holding architecture rules, process
+  practices (TDD, mutation testing, commit conventions) and the facts a reviewer takes as given,
+  each declaring which lifecycle stages, paths and reviewers it is for.
 
 rdm does not own either kind. The plan repo keeps holding changes; roadmaps, phases, and reviews
-*reference* specs and standards at a source-repo revision, and the dispatch lane loads, checks,
+*reference* specs and guidance at a source-repo revision, and the dispatch lane loads, checks,
 and reconciles them at the stages they declare.
 
-The work is split into two roadmaps that share one prerequisite (listing source-repo files at a
-revision): **specs** and **standards**.
+The two halves share one prerequisite, listing source-repo files at a revision. Guidance is built
+([Guidance: how to build](#guidance-how-to-build)); specs are still a proposal.
 
 Research behind this proposal (tool survey, pre-LLM precedent, academic evidence) is summarised in
 [Research basis](#research-basis) below.
@@ -31,14 +31,14 @@ Research behind this proposal (tool survey, pre-LLM precedent, academic evidence
   next roadmap re-derives it from code.
 - **Tasks have no intent source.** Plan review's `intent-alignment` dimension reads the parent
   roadmap's `## Intent`; a task has no parent roadmap, so it gets no alignment check.
-- **"How to build" guidance is one hardcoded file.** Review prompts in
+- **"How to build" guidance was one hardcoded file.** Review prompts in
   `.claude/workflows/lib/review.mjs` read "`docs/principles.md` if present, otherwise `CLAUDE.md` /
-  `AGENTS.md`". There is no way to split standards across documents, scope a standard to part of
-  the tree, bind a practice to a lifecycle stage, or tell which version of a standard a plan was
-  reviewed against.
-- **Practices are not bound to a stage.** "Use TDD" (principles §4) is prose every agent pays for
-  and a reviewer may or may not apply; nothing tells the planner it applies at planning time or
-  scopes it to the paths it governs.
+  `AGENTS.md`". There was no way to split the rules across documents, scope a rule to part of the
+  tree, bind a practice to a lifecycle stage, or tell which version of a rule a plan was reviewed
+  against.
+- **Practices were not bound to a stage.** "Use TDD" (`PRINCIPLE-4`) was prose every agent paid for
+  and a reviewer might or might not apply; nothing told the planner it applied at planning time or
+  scoped it to the paths it governs.
 
 ## Design principles
 
@@ -48,16 +48,16 @@ These follow from the research and from rdm's own principles.
    frozen change document with a living reference (PEP + Language Reference, Rust RFC + Reference,
    TC39 proposal + ecma262, OpenSpec `changes/` + `specs/`) and joins them with a gate at
    completion. rdm already has the change half; this adds the current-truth half.
-2. **Durable docs live with the code.** Spec and standard changes must be atomic with the code
+2. **Durable docs live with the code.** Spec and guidance changes must be atomic with the code
    that realises them, reviewable in the same diff, and discarded with an abandoned branch.
    OpenSpec, Kiro, Spec Kit, the Rust Reference, and WHATWG all do this.
 3. **Reconcile at land, mechanically.** Specs stay current only when something in the release path
    forces it. Discipline alone produces spec "exhaust" nobody reads.
 4. **Load narrowly.** Standing context files measurably add cost without reliably improving agent
-   success. Agents receive the requirements a phase cites and the standards that apply to the
+   success. Agents receive the requirements a phase cites and the guidance that applies to the
    current stage and paths — never whole documents by default.
 5. **Enforcement and guidance stay separate.** Executed checks remain project config
-   (`dispatch.verify`, [`verify-gate.md`](verify-gate.md)); standards are prose guidance and never
+   (`dispatch.verify`, [`verify-gate.md`](verify-gate.md)); guidance documents are prose and never
    carry commands. This keeps the decision recorded by the `dispatch-dev-discipline` roadmap.
 6. **Optional and small.** No roadmap or task is required to cite a spec. Templates are short.
 
@@ -139,98 +139,72 @@ Because specs live in the source repo, a roadmap's worktree branch carries its s
 - **Backlog grooming.** Signals: active specs no roadmap cites, suspect links, specs untouched while
   roadmaps citing them landed.
 
-## Standards: how to build
+## Guidance: how to build
 
-### Two kinds
+This half is built. A project states how it wants to be built in **guidance documents**: markdown
+files in its source repo, picked out for each agent by stage, path and reviewer.
+[`guidance.md`](guidance.md) is the reference for the format and the commands; this section says what
+the design settled on.
 
-| | Architecture standards | Practice standards |
+### Three kinds
+
+| Kind | Holds | Effect on a finding |
 |---|---|---|
-| Examples | "Core is the source of truth", "no derived index", error-handling layering | "Use TDD", "mutation testing on core", "conventional commits", "ACs must be artifact-satisfiable" |
-| Governs | The code that results | How the work is done |
-| Applies at | Plan review and code review | Specific lifecycle stages |
-| Conformance | Reviewer judgment against the text | Reviewer judgment against the text and artifacts; mechanical enforcement, if any, lives in `dispatch.verify` |
+| `architecture` | Rules about the resulting code: "core is the source of truth", "no derived index" | A finding may cite the rule the change breaks |
+| `practice` | Rules about how the work is done: "use TDD", "conventional commits" | A finding may cite the rule the change breaks |
+| `premise` | Facts about the project, such as who is trusted | A finding may be downgraded to non-blocking by citing the premise; never refuted by it |
 
-### Location and shape
-
-Standards are several documents in the source repo, discovered through a project config key
-(default `docs/standards/*.md`, falling back to today's `docs/principles.md` / `CLAUDE.md` /
-`AGENTS.md` chain so existing projects keep working). Each carries light frontmatter:
+### Shape and location
 
 ```markdown
 ---
 title: Test-driven development
-kind: practice             # architecture | practice
-stages: [plan, review]     # plan | implement | verify | review | land
-scope: [rdm-core/**]       # optional path globs; omitted = whole repo
+kind: practice             # architecture | practice | premise
+stages: [plan, review]     # any of plan | implement | review
+scope: ["rdm-core/**"]     # optional path globs; omitted = whole repo
+reviewers: [tests]         # optional; omitted = the kind's default reviewers
 ---
 
-## TDD-1 — Failing test first
-A plan SHALL list the failing test before the implementation step that makes it pass.
+### TDD-1 — Failing test first
+
+A plan lists the failing test before the implementation step that makes it pass.
 ```
 
-- **Stable anchors** (`TDD-1`, or today's `§4`) let review findings cite the rule they apply.
-- **`stages`** tells the lane where the standard is loaded: a `plan` standard is given to the planner
-  and plan review; an `implement` standard to the implementer; a `review` standard becomes review
-  context.
-- **`scope`** narrows by path, so a standard only loads for phases touching those paths.
-- **Standards are prose only.** A practice such as mutation testing that should be *enforced* is
-  enforced by the project adding the command to `dispatch.verify`; the standard explains the
-  practice and reviewers judge conformance.
-- **No double loading.** Standards must not also be auto-loaded through `CLAUDE.md` imports or
-  `.claude/rules/`, or every agent pays for them twice — the reason `dispatch-dev-discipline`
-  phase 3 was closed `wont-fix`. Stage- and path-scoped loading is the capability that phase found
-  missing from harness auto-load, so its value should be measured, not assumed.
+- **Anchors** (`TDD-1`) are unique in the project, so a review finding can cite the rule it applies.
+- **`stages`**, **`scope`** and **`reviewers`** decide who receives a document: only the agents of
+  those stages, for work on those paths, and in a review only those reviewers.
+- **The location is one glob**, the project config key `guidance.documents`, by default
+  `docs/guidance/*.md`. A project with no document there gets its `docs/principles.md`, `CLAUDE.md`
+  or `AGENTS.md` as the one document instead, so existing projects keep working.
+- **No commands.** A practice such as mutation testing that should be *enforced* is enforced by the
+  project adding the command to `dispatch.verify`; the document explains the practice, and reviewers
+  judge conformance.
+- **No double loading.** Guidance is not also loaded through `CLAUDE.md` or `.claude/rules/`, or
+  every agent would pay for it twice.
 
-### Change tracking
+rdm's own documents are in [`docs/guidance/`](guidance/). `rdm agent-config --guidance` writes two
+starters for another project.
 
-- **History:** standards change by decision, not by feature. Each change lands in the source repo
-  alongside a short decision record (ADR-style: context, decision, consequences) so the *why* is
-  kept, not just the diff.
-- **Version pinning:** phases, tasks, and reviews record the standards revision (source SHA) and
-  the list of standard paths they loaded, like `review_sha`. Pinning is record-only: a read-time
-  flag for in-flight items whose pinned standards have since changed is deferred until drift proves
-  to be a real problem. Recording the loaded paths is what makes that flag decidable later.
+### Two commands
 
-### Migrating rdm's own principles
+- `rdm guidance list` names the documents that apply; `rdm guidance show` prints them.
+- Both select by `--stage`, `--reviewer` and paths. The paths are given (`--path`), the ones that
+  differ in a range (`--base`/`--head`), or the ones a plan item cites (`--on`).
 
-`docs/principles.md` splits into standards documents, each section keeping its text and gaining
-kind, stages, and scope:
+### Which revision a review reads
 
-| Sections | Kind | Stages | Scope |
-|---|---|---|---|
-| §1 core source of truth, §2 thin adapters | architecture | plan, review | unscoped |
-| §3 Store, §5 errors, §6 frontmatter, §7 status enums, §8 API docs, §9 re-exports | architecture | plan, review | `rdm-core/**` |
-| §10 unsafe, §12 workspace dependencies | architecture | review | unscoped |
-| §11 content negotiation | architecture | plan, review | `rdm-server/**` |
-| §4 testing, §13 commits, §14 no guards, §15 artifact-satisfiable ACs, §16 nothing built for rdm alone | practice | plan, implement, review | unscoped |
-
-The fallback chain keeps the single-file form valid for projects that don't split.
-
-### How the lane uses standards, and how that is verified
-
-- **Workflows (deterministic).** The review workflows (code review and plan review) build a
-  structured `standardsCommand` per review unit from `{stage, paths}`, alongside the `itemCommand`
-  and `roadmapCommand` they already hand units, and each agent runs it. This is tested in the
-  mocked-agent harness (`rdm-cli/tests/workflow_review/`): the real driver runs with a scripted fake
-  `agent()`, and the command each agent was handed is executed against a fixture source repo,
-  asserting on the returned standards set, never on prompt text.
-- **Skills (prose).** The dispatch planner and implementer, `rdm-do`, the review and plan-review
-  skills, and `rdm-roadmap` are directed to run `rdm standards list` for their stage and paths.
-  These directions ship in the templates and plugin tree. Instructions in prose skills get no tests
-  or acceptance criteria: dogfooding exercises them, and later prompt testing will. A phase that edits
-  them is accepted on its deterministic code and its regenerated artifacts.
-- **`rdm agent-config --principles-file` is retired.** The fallback chain already resolves
-  `docs/principles.md`, then `CLAUDE.md` / `AGENTS.md`; a project whose standards live elsewhere sets
-  the standards location with `rdm config set`. agent-config stays a pure artifact emitter, and every
-  emitted skill carries the same stage-neutral pointer to `rdm standards list`, so standards are
-  never delivered twice.
+- A review reads guidance at the **base** of the change, so a branch cannot rewrite the rules it is
+  judged by. A change to a rule and its code together is judged by the old rule.
+- A follow-up review reads it at the revision recorded by the review it follows (`--at-review`).
+- Each review records the revision and the documents' paths. Phases and tasks do not.
 
 ## Sweeping for existing deviations
 
-Standards also make pre-existing debt discoverable. The research (2026-09-27 survey, summarised
+Guidance documents also make pre-existing debt discoverable. The research (2026-09-27 survey, summarised
 under [Research basis](#research-basis)) points to three channels, in order of payoff:
 
-1. **Diff-time, touched-file advisories.** Code review already receives scoped standards.
+1. **Diff-time, touched-file advisories.** Code review already receives the
+   guidance documents scoped to the changed paths.
    Deviations on changed lines are ordinary findings; pre-existing deviations elsewhere in touched
    files are advisory, never gating. Facebook's Infer saw a ~70% fix rate for diff-time findings
    against ~0% for the same findings delivered in batch.
@@ -238,7 +212,7 @@ under [Research basis](#research-basis)) points to three channels, in order of p
    dependency direction), an agent writes the detector — a clippy `disallowed-*` config, a dylint
    lint, a dependency check — and it runs as a project check in `dispatch.verify`, keeping
    enforcement in config. Grep scripts are not detectors, and there is no shrink-only baseline file
-   (a guard of the kind principles §14 rules out): a newly mechanised rule's existing violations
+   (a guard of the kind `PRINCIPLE-14` rules out): a newly mechanised rule's existing violations
    are fixed with it, or the rule starts advisory.
 3. **A periodic judgment sweep** reusing the review pipeline, for rules that need judgment:
    units are (rule × module), hotspots first (churn × size, TODO/FIXME density); cheap deterministic
@@ -254,30 +228,30 @@ Practice rules such as TDD have no reliable detector and stay advisory at diff t
 
 | Lives in | Holds |
 |---|---|
-| Source repo | Specs, standards, decision records, code |
-| Plan repo | Roadmaps (with `specs:` and pinned SHAs), phases (with requirement citations and standards SHA), tasks, reviews, plans |
-| Project config | Spec directory, standards glob |
+| Source repo | Specs, guidance documents, code |
+| Plan repo | Roadmaps (with `specs:` and pinned SHAs), phases (with requirement citations), tasks, reviews (with the guidance revision and paths), plans |
+| Project config | Spec directory, guidance glob |
 
-Core reads specs and standards from the source repo **at a revision** (default branch head, or a
-pinned SHA). This is a new read path: `Store` abstracts plan-repo documents only
-([principles §1](principles.md)), so source-repo reads need their own seam in an I/O crate,
-following how `rdm:src/` links and `change/` reviews already resolve against the source repo.
+Specs and guidance documents are read from the source repo **at a revision** (a review's base, the
+default branch head, or a pinned SHA). `Store` abstracts plan-repo documents only
+([`PRINCIPLE-3`](guidance/layering.md)), so guidance is read through the separate read-only source
+port that `rdm:src/` links and `change/` reviews also use; specs would be read the same way.
 
 ## Non-goals
 
-- A spec or standards entity stored in the plan repo.
+- A spec or guidance entity stored in the plan repo.
 - A separate change-proposal entity or delta-merge format (the roadmap is the proposal; the branch
   diff is the delta).
 - Traceability matrices maintained by hand.
 - Generating code from specs (spec-as-source).
-- Tool-specific prompt dialects inside specs or standards.
-- Commands inside standards; enforcement stays in `dispatch.verify`.
+- Tool-specific prompt dialects inside specs or guidance documents.
+- Commands inside guidance documents; enforcement stays in `dispatch.verify`.
 
 ## Open questions
 
 - **Multi-repo projects.** A project whose capability spans several source repos has no single home
   for its spec. Out of scope until a real case appears.
-- **Standards review severity.** When a reviewer judges a practice standard violated, is that a
+- **Guidance review severity.** When a reviewer judges a practice document violated, is that a
   gating finding or advisory? Today's review severity contract decides; revisit after dogfooding.
 
 ## Research basis
