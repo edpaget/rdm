@@ -1,34 +1,16 @@
-use assert_cmd::Command;
 use predicates::prelude::*;
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
-
-/// Runs a git command with GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE cleared
-/// to avoid inheriting env vars from parent git hooks. Sets author/committer
-/// identity so commits work on CI without global gitconfig.
-fn git_cmd() -> std::process::Command {
-    let mut cmd = std::process::Command::new("git");
-    cmd.env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_AUTHOR_NAME", "test")
-        .env("GIT_AUTHOR_EMAIL", "test@test.com")
-        .env("GIT_COMMITTER_NAME", "test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git_command;
+use sandbox::rdm;
 
 /// Create a separate git repo to act as the project (code) repo.
 fn init_project_repo(dir: &TempDir) {
-    let out = git_cmd()
+    let out = git_command()
         .args(["init", "-b", "main"])
         .current_dir(dir.path())
         .output()
@@ -36,13 +18,13 @@ fn init_project_repo(dir: &TempDir) {
     assert!(out.status.success(), "git init failed");
     // Need an initial commit so HEAD exists.
     fs::write(dir.path().join("README.md"), "# project").unwrap();
-    let out = git_cmd()
+    let out = git_command()
         .args(["add", "."])
         .current_dir(dir.path())
         .output()
         .unwrap();
     assert!(out.status.success(), "git add failed");
-    let out = git_cmd()
+    let out = git_command()
         .args(["commit", "-m", "initial commit"])
         .current_dir(dir.path())
         .output()
@@ -111,7 +93,7 @@ fn hook_uninstall_respects_hooks_path() {
     init_project_repo(&project_dir);
 
     // Set core.hooksPath and put the legacy shims there.
-    let out = git_cmd()
+    let out = git_command()
         .args(["config", "core.hooksPath", ".githooks"])
         .current_dir(project_dir.path())
         .output()

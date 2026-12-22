@@ -1,26 +1,10 @@
-use assert_cmd::Command;
 use predicates::prelude::*;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_ROOT");
-    cmd
-}
-
-fn git_cmd() -> std::process::Command {
-    let mut cmd = std::process::Command::new("git");
-    cmd.env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_AUTHOR_NAME", "test")
-        .env("GIT_AUTHOR_EMAIL", "test@test.com")
-        .env("GIT_COMMITTER_NAME", "test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::git_test_support::git_command;
+use sandbox::rdm;
 
 /// Points a freshly-initialized, still-unborn `HEAD` at `refs/heads/main`.
 ///
@@ -30,7 +14,7 @@ fn git_cmd() -> std::process::Command {
 /// a stock CI runner, while `bootstrap`'s fast-forward path and rdm's own
 /// `default_branch` both name `main`.
 fn pin_branch_to_main(root: &std::path::Path) {
-    let status = git_cmd()
+    let status = git_command()
         .args(["-C"])
         .arg(root)
         .args(["symbolic-ref", "HEAD", "refs/heads/main"])
@@ -58,7 +42,7 @@ fn make_plan_repo_with_bare() -> (TempDir, TempDir) {
         .success();
 
     let bare = TempDir::new().unwrap();
-    let status = git_cmd()
+    let status = git_command()
         .args(["clone", "--bare"])
         .arg(source.path())
         .arg(bare.path())
@@ -74,25 +58,25 @@ fn make_empty_bare_repo() -> TempDir {
     let source = TempDir::new().unwrap();
     let bare = TempDir::new().unwrap();
     // Init the source and add a single commit so bare clone has a branch.
-    git_cmd()
+    git_command()
         .args(["init"])
         .arg(source.path())
         .status()
         .unwrap();
     std::fs::write(source.path().join("README.md"), "hi").unwrap();
-    git_cmd()
+    git_command()
         .args(["-C"])
         .arg(source.path())
         .args(["add", "README.md"])
         .status()
         .unwrap();
-    git_cmd()
+    git_command()
         .args(["-C"])
         .arg(source.path())
         .args(["commit", "-m", "init"])
         .status()
         .unwrap();
-    git_cmd()
+    git_command()
         .args(["clone", "--bare"])
         .arg(source.path())
         .arg(bare.path())
@@ -180,14 +164,14 @@ fn bootstrap_fast_forwards_new_commits() {
         .args(["commit", "-m", "feat: add demo project"])
         .assert()
         .success();
-    let status = git_cmd()
+    let status = git_command()
         .args(["-C"])
         .arg(source.path())
         .args(["push", "origin", "HEAD"])
         .status();
     // Source repo from `rdm init` has no "origin" by default; push via the bare url directly.
     if !status.map(|s| s.success()).unwrap_or(false) {
-        let s = git_cmd()
+        let s = git_command()
             .args(["-C"])
             .arg(source.path())
             .args(["push"])
@@ -271,7 +255,7 @@ fn bootstrap_with_branch_checks_out_that_branch() {
     let (source, bare) = make_plan_repo_with_bare();
 
     // Add a feature branch to the source and push it to the bare.
-    let s = git_cmd()
+    let s = git_command()
         .args(["-C"])
         .arg(source.path())
         .args(["checkout", "-b", "feature-x"])
@@ -279,21 +263,21 @@ fn bootstrap_with_branch_checks_out_that_branch() {
         .unwrap();
     assert!(s.success());
     std::fs::write(source.path().join("feature.txt"), "x").unwrap();
-    let s = git_cmd()
+    let s = git_command()
         .args(["-C"])
         .arg(source.path())
         .args(["add", "feature.txt"])
         .status()
         .unwrap();
     assert!(s.success());
-    let s = git_cmd()
+    let s = git_command()
         .args(["-C"])
         .arg(source.path())
         .args(["commit", "-m", "feature"])
         .status()
         .unwrap();
     assert!(s.success());
-    let s = git_cmd()
+    let s = git_command()
         .args(["-C"])
         .arg(source.path())
         .args(["push"])
@@ -420,12 +404,9 @@ fn bootstrap_ssh_url_with_token_warns_and_proceeds() {
 #[test]
 fn doctor_reports_missing_plan_repo_url() {
     let xdg = TempDir::new().unwrap();
-    let output = Command::cargo_bin("rdm")
-        .unwrap()
+    let output = rdm()
         .env("XDG_CONFIG_HOME", xdg.path())
-        .env("HOME", xdg.path()) // avoid picking up developer's real config
-        .env_remove("RDM_PLAN_REPO")
-        .env_remove("RDM_PLAN_REPO_TOKEN")
+        .env("HOME", xdg.path())
         .arg("bootstrap")
         .arg("doctor")
         .output()
@@ -446,12 +427,10 @@ fn doctor_reports_missing_plan_repo_url() {
 #[test]
 fn doctor_reports_missing_token_for_github_https_url() {
     let xdg = TempDir::new().unwrap();
-    let output = Command::cargo_bin("rdm")
-        .unwrap()
+    let output = rdm()
         .env("XDG_CONFIG_HOME", xdg.path())
         .env("HOME", xdg.path())
         .env("RDM_PLAN_REPO", "https://github.com/example/private.git")
-        .env_remove("RDM_PLAN_REPO_TOKEN")
         .arg("bootstrap")
         .arg("doctor")
         .output()
@@ -476,12 +455,10 @@ fn doctor_reports_missing_token_for_github_https_url() {
 #[test]
 fn doctor_ssh_url_reports_no_token_needed() {
     let xdg = TempDir::new().unwrap();
-    let output = Command::cargo_bin("rdm")
-        .unwrap()
+    let output = rdm()
         .env("XDG_CONFIG_HOME", xdg.path())
         .env("HOME", xdg.path())
         .env("RDM_PLAN_REPO", "git@github.com:example/private.git")
-        .env_remove("RDM_PLAN_REPO_TOKEN")
         .arg("bootstrap")
         .arg("doctor")
         .output()
@@ -569,13 +546,13 @@ fn bootstrap_print_root_fast_forward_reports_only_path() {
         .args(["commit", "-m", "feat: add demo project"])
         .assert()
         .success();
-    let status = git_cmd()
+    let status = git_command()
         .args(["-C"])
         .arg(source.path())
         .args(["push", "origin", "HEAD"])
         .status();
     if !status.map(|s| s.success()).unwrap_or(false) {
-        let s = git_cmd()
+        let s = git_command()
             .args(["-C"])
             .arg(source.path())
             .args(["push"])
@@ -688,13 +665,13 @@ fn bootstrap_format_json_reports_fast_forwarded_with_commits_merged() {
         .args(["commit", "-m", "feat: add demo project"])
         .assert()
         .success();
-    let status = git_cmd()
+    let status = git_command()
         .args(["-C"])
         .arg(source.path())
         .args(["push", "origin", "HEAD"])
         .status();
     if !status.map(|s| s.success()).unwrap_or(false) {
-        let s = git_cmd()
+        let s = git_command()
             .args(["-C"])
             .arg(source.path())
             .args(["push"])
@@ -843,25 +820,19 @@ fn bootstrap_ambient_global_default_format_table_does_not_reject_unflagged_run()
     let target = target_parent.path().join("plan");
 
     // Write default_format = "table" into global config via `config set --global`.
-    Command::cargo_bin("rdm")
-        .unwrap()
+    rdm()
         .env("HOME", xdg.path())
         .env("XDG_CONFIG_HOME", xdg.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_FORMAT")
         .args(["config", "set", "default_format", "table", "--global"])
         .assert()
         .success();
 
     // Unflagged bootstrap invocation — no --format on the command line, no
-    // --root — the ambient root falls back to this xdg's default data dir,
+    // --root — the ambient root falls back to the sandbox's default data dir,
     // unrelated to --path/target. Must NOT trigger the table/markdown rejection.
-    Command::cargo_bin("rdm")
-        .unwrap()
+    rdm()
         .env("HOME", xdg.path())
         .env("XDG_CONFIG_HOME", xdg.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_FORMAT")
         .arg("bootstrap")
         .arg("--plan-repo")
         .arg(bare.path())
@@ -879,11 +850,9 @@ fn bootstrap_ambient_env_rdm_format_table_does_not_reject_unflagged_run() {
     let target_parent = TempDir::new().unwrap();
     let target = target_parent.path().join("plan");
 
-    Command::cargo_bin("rdm")
-        .unwrap()
+    rdm()
         .env("HOME", xdg.path())
         .env("XDG_CONFIG_HOME", xdg.path())
-        .env_remove("RDM_ROOT")
         .env("RDM_FORMAT", "table")
         .arg("bootstrap")
         .arg("--plan-repo")
@@ -950,9 +919,6 @@ fn bootstrap_doctor_ignores_print_root_and_format_flags() {
         .env("XDG_CONFIG_HOME", xdg.path())
         .env("XDG_DATA_HOME", xdg.path())
         .env("HOME", xdg.path())
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_PLAN_REPO")
-        .env_remove("RDM_PLAN_REPO_TOKEN")
         .arg("bootstrap")
         .arg("--print-root")
         .arg("--format")
@@ -990,11 +956,9 @@ fn bootstrap_init_commits_with_no_ambient_git_identity() {
     let target = target_parent.path().join("plan");
 
     let mut cmd = rdm();
-    // Cut off every source of a git identity: both config files and the
-    // environment overrides that would otherwise supply one.
-    cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env_remove("GIT_AUTHOR_NAME")
+    // The sandbox already hides both git config files; its identity is the
+    // only other source of one.
+    cmd.env_remove("GIT_AUTHOR_NAME")
         .env_remove("GIT_AUTHOR_EMAIL")
         .env_remove("GIT_COMMITTER_NAME")
         .env_remove("GIT_COMMITTER_EMAIL");

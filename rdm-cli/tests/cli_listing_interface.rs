@@ -11,19 +11,17 @@ use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "common/sandbox.rs"]
+mod sandbox;
+
 const FORMATS: [&str; 4] = ["human", "json", "markdown", "table"];
 
-/// `rdm`, isolated from the environment: no root, project or format from
-/// it, no global config, and an editor that fails if it is ever opened.
+/// `rdm` in the sandbox, with a state directory and an editor that fails if
+/// it is ever opened.
 fn rdm(state: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    cmd.env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env("RDM_SESSION", "cli-listing-interface-test")
+    let mut cmd = sandbox::rdm();
+    cmd.env("RDM_SESSION", "cli-listing-interface-test")
         .env("XDG_STATE_HOME", state)
-        .env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
         .env("EDITOR", "false")
         .env("VISUAL", "false");
     cmd

@@ -1,9 +1,8 @@
 //! `rdm cost` over the checked-in fixture tree
 //! `tests/fixtures/cost-session/home/.claude/projects/`.
 //!
-//! Every invocation points `HOME` and `CLAUDE_CONFIG_DIR` at the fixture and
-//! clears `CLAUDE_CODE_SESSION_ID`, `RDM_ROOT` and `RDM_PROJECT`, because the
-//! suite itself often runs inside a Claude Code session. The goldens under
+//! Every invocation points `HOME` at the fixture, and all but one
+//! `CLAUDE_CONFIG_DIR` too. The goldens under
 //! `tests/fixtures/cost-session/expected/` are written only by the ignored
 //! [`bless_cost_goldens`] case, which runs the binary; no token figure is
 //! typed into this file.
@@ -13,6 +12,9 @@ use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
 use serde_json::Value;
+
+#[path = "common/sandbox.rs"]
+mod sandbox;
 
 const S1: &str = "11111111-2222-4333-8444-555555555555";
 const S2: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -33,20 +35,9 @@ fn expected_dir() -> PathBuf {
     fixture().join("expected")
 }
 
-/// `rdm` with the host's session and plan-repo variables cleared and no
-/// Claude data directory set.
-fn bare_rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").expect("rdm binary");
-    cmd.env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
-
 /// `rdm` pointed at the fixture.
 fn rdm() -> Command {
-    let mut cmd = bare_rdm();
+    let mut cmd = sandbox::rdm();
     cmd.env("HOME", fixture().join("home"))
         .env("CLAUDE_CONFIG_DIR", config_dir());
     cmd
@@ -311,9 +302,12 @@ fn selectors_conflict_and_bad_ids_are_rejected() {
 
 #[test]
 fn home_is_used_when_claude_config_dir_is_unset() {
-    let r = run(bare_rdm()
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env("HOME", fixture().join("home"))
-        .args(["cost", "--session", S2, "--format", "json"]));
+    let r = run(sandbox::rdm().env("HOME", fixture().join("home")).args([
+        "cost",
+        "--session",
+        S2,
+        "--format",
+        "json",
+    ]));
     assert!(r.ok, "{}", r.stderr);
 }

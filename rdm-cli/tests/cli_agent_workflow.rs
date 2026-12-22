@@ -1,13 +1,9 @@
-use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+#[path = "common/sandbox.rs"]
+mod sandbox;
+use sandbox::rdm;
 
 /// Creates a rich fixture for agent workflow tests:
 /// - Project "acme" with title "Acme Corp"

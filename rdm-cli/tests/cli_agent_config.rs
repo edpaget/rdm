@@ -1,22 +1,17 @@
 #[path = "support/ext_fixture.rs"]
 mod ext_fixture;
+#[path = "common/sandbox.rs"]
+mod sandbox;
 
 use std::collections::BTreeSet;
 
-use assert_cmd::Command;
 use predicates::prelude::*;
 use rdm_devtools::ext_fixture::Scenario;
 use serde_json::Value;
 use tempfile::TempDir;
 
 use ext_fixture::{Fixture, path_str};
-
-fn rdm() -> Command {
-    let mut cmd = Command::cargo_bin("rdm").unwrap();
-    // Isolate from host global config (e.g. default_format = "json").
-    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent");
-    cmd
-}
+use sandbox::rdm;
 
 #[test]
 fn agent_config_defaults_to_agents_md() {
@@ -141,7 +136,6 @@ fn codex_default_user_instruction_path() {
     let dir = TempDir::new().unwrap();
     rdm()
         .env("HOME", dir.path())
-        .env_remove("CODEX_HOME")
         .args(["agent-config", "codex", "--user"])
         .assert()
         .success();
@@ -1420,8 +1414,6 @@ fn starters(args: &[&str], out: &std::path::Path) -> assert_cmd::assert::Assert 
     let no_plan_repo = TempDir::new().unwrap();
     rdm()
         .env("RDM_ROOT", no_plan_repo.path())
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_GUIDANCE_DOCUMENTS")
         .arg("agent-config")
         .args(args)
         .arg("--guidance")
