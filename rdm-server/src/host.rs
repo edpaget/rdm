@@ -381,6 +381,41 @@ impl rdm_html::links::Reads for Session {
 }
 
 impl AppState {
+    /// Runs `f`, which builds a host, reads the store or calls an extension,
+    /// on a blocking thread: any of these can wait — for a child process to
+    /// start, for another request's turn with it, for the disk — and must
+    /// not hold up a worker another request needs.
+    ///
+    /// # Errors
+    ///
+    /// An internal [`ExtensionError`] when `f` panicked.
+    pub(crate) async fn blocking<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&AppState) -> T + Send + 'static,
+    ) -> Result<T, ExtensionError> {
+        let state = self.clone();
+        tokio::task::spawn_blocking(move || f(&state))
+            .await
+            .map_err(|err| {
+                ExtensionError::new(
+                    "server.call-panicked",
+                    format!("the call failed: {err}"),
+                    ErrorClass::Internal,
+                )
+            })
+    }
+
+    /// Runs `f` over `session`; then, when an operation that mutates
+    /// succeeded in it, applies the mutation policy once
+    /// ([`AppState::post_mutate`]).
+    pub(crate) fn run<T>(&self, mut session: Session, f: impl FnOnce(&mut Session) -> T) -> T {
+        let answer = f(&mut session);
+        if session.mutated() {
+            self.post_mutate();
+        }
+        answer
+    }
+
     /// Runs `f` over a [`Session`] for `request` on a blocking thread, so a
     /// request that waits on an executable extension never holds up a
     /// worker another request needs; then, when an operation that mutates
@@ -395,23 +430,8 @@ impl AppState {
         request: RequestCall,
         f: impl FnOnce(&mut Session) -> T + Send + 'static,
     ) -> Result<T, ExtensionError> {
-        let state = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut session = Session::new(&state, request);
-            let answer = f(&mut session);
-            if session.mutated() {
-                state.post_mutate();
-            }
-            answer
-        })
-        .await
-        .map_err(|err| {
-            ExtensionError::new(
-                "server.call-panicked",
-                format!("the call failed: {err}"),
-                ErrorClass::Internal,
-            )
-        })
+        self.blocking(move |state| state.run(Session::new(state, request), f))
+            .await
     }
 }
 

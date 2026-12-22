@@ -649,7 +649,7 @@ pub struct Latch {
 
 impl Latch {
     /// Waits until the latch is next opened.
-    fn park(&self) {
+    pub fn park(&self) {
         let mut state = self.state.lock().unwrap();
         state.0 += 1;
         self.changed.notify_all();

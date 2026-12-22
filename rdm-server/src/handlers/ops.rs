@@ -33,9 +33,9 @@
 //! `X-Rdm-Staged`; a successful one runs the mutation policy
 //! ([`AppState::post_mutate`]) as a mutating resource route does.
 //!
-//! The call runs on a blocking thread ([`AppState::session`]), so
-//! a call waiting on an executable extension's process holds up no request
-//! that does not involve it.
+//! Each of these requests runs whole on a blocking thread, over the one
+//! host it builds, so one that waits for an executable extension's process
+//! holds up no request that does not involve it.
 //!
 //! `GET /ops` lists the registered operations and the extensions refused at
 //! registration, as `rdm op list` lists them, and `GET /ops/{name}` gives
@@ -56,7 +56,7 @@ use serde_json::{Value, json};
 
 use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
-use crate::host::{RequestCall, home, request_actor, unknown_operation};
+use crate::host::{RequestCall, Session, home, request_actor, unknown_operation};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
 use crate::source_repo::names_a_remote;
@@ -233,25 +233,43 @@ pub async fn call_operation(
     headers: HeaderMap,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    let Some((extension, spec)) = state
-        .host()
-        .operation(&name)
-        .map(|(extension, spec)| (extension.to_string(), spec.clone()))
-    else {
-        return unknown(&name);
-    };
     let actor = request_actor(&headers);
-    let mut response = answer(&state, &name, &extension, &spec, actor, payload).await;
-    if spec.mutates {
+    let answered = state.blocking(move |state| {
+        let host = state.host();
+        let Some((extension, spec)) = host
+            .operation(&name)
+            .map(|(extension, spec)| (extension.to_string(), spec.clone()))
+        else {
+            return unknown(&name);
+        };
+        let mut response = answer(state, host, &name, &extension, &spec, actor, payload);
+        if spec.mutates {
+            response.extensions_mut().insert(OpMutates(true));
+        }
+        response
+    });
+    answered.await.unwrap_or_else(|err| {
+        let mut response = problem_detail_into_response(ProblemDetail::from(&err));
+        // It may have written before it panicked.
         response.extensions_mut().insert(OpMutates(true));
-    }
-    response
+        response
+    })
 }
 
-/// The answer to `POST /ops/{name}` for registered operation `spec` of
-/// `extension`.
-async fn answer(
+/// The answer `f` makes on a blocking thread ([`AppState::blocking`]).
+async fn blocking(
     state: &AppState,
+    f: impl FnOnce(&AppState) -> Response + Send + 'static,
+) -> Response {
+    let answered = state.blocking(f).await;
+    answered.unwrap_or_else(|err| problem_detail_into_response(ProblemDetail::from(&err)))
+}
+
+/// The answer to `POST /ops/{name}` for operation `spec` of `extension`,
+/// which `host` registers.
+fn answer(
+    state: &AppState,
+    host: ExtensionHost<'static>,
     name: &str,
     extension: &str,
     spec: &OperationSpec,
@@ -311,12 +329,8 @@ async fn answer(
         actor,
         entries: Vec::new(),
     };
-    let name = name.to_string();
-    match state
-        .session(request, move |session| session.call(&name, input))
-        .await
-        .and_then(|result| result)
-    {
+    let session = Session::over(state, host, request);
+    match state.run(session, |session| session.call(name, input)) {
         Ok(outcome) => (
             StatusCode::OK,
             Json(OpResponse {
@@ -407,9 +421,13 @@ pub async fn list_operations(
     State(state): State<AppState>,
     representation: Representation,
 ) -> Response {
-    let host = state.host();
+    blocking(&state, move |state| list(&state.host(), representation)).await
+}
+
+/// The answer to `GET /ops` of a server whose host is `host`.
+fn list(host: &ExtensionHost<'_>, representation: Representation) -> Response {
     match representation {
-        Representation::Json => json_body(&listing(&host)),
+        Representation::Json => json_body(&listing(host)),
         Representation::Hal => {
             let links = host
                 .operations()
@@ -420,10 +438,10 @@ pub async fn list_operations(
                     templated: None,
                 })
                 .collect();
-            hal_body(&HalResource::new(listing(&host), "/ops").with_links("rdm:operation", links))
+            hal_body(&HalResource::new(listing(host), "/ops").with_links("rdm:operation", links))
         }
         Representation::Html => html_body(&OpsPage {
-            home: home(&host),
+            home: home(host),
             operations: host
                 .operations()
                 .into_iter()
@@ -446,9 +464,16 @@ pub async fn describe_operation(
     Path(name): Path<String>,
     representation: Representation,
 ) -> Response {
-    let host = state.host();
-    let Some((extension, spec)) = host.operation(&name) else {
-        return unknown(&name);
+    blocking(&state, move |state| {
+        describe(&state.host(), &name, representation)
+    })
+    .await
+}
+
+/// The answer to `GET /ops/{name}` of a server whose host is `host`.
+fn describe(host: &ExtensionHost<'_>, name: &str, representation: Representation) -> Response {
+    let Some((extension, spec)) = host.operation(name) else {
+        return unknown(name);
     };
     match representation {
         Representation::Json => json_body(&spec_json(extension, spec)),
@@ -459,7 +484,7 @@ pub async fn describe_operation(
         Representation::Html => {
             let pretty = |schema: &Value| serde_json::to_string_pretty(schema).unwrap_or_default();
             html_body(&OpDetailPage {
-                home: home(&host),
+                home: home(host),
                 name: spec.name.clone(),
                 extension: extension.to_string(),
                 summary: spec.summary.clone(),
@@ -474,7 +499,62 @@ pub async fn describe_operation(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
     use super::*;
+    use crate::test_ext::{self, Latch};
+
+    /// Building a host can wait for an extension's process to start. This
+    /// runtime has one thread, which that wait must not take.
+    #[tokio::test]
+    async fn a_host_being_built_does_not_hold_up_another_request() {
+        let latch = Arc::new(Latch::default());
+        let slow = Arc::new(AtomicBool::new(false));
+        let state = AppState {
+            host: {
+                let (latch, slow) = (latch.clone(), slow.clone());
+                test_ext::host_with(move || {
+                    if slow.load(Ordering::SeqCst) {
+                        latch.park();
+                    }
+                    Vec::new()
+                })
+            },
+            ..Default::default()
+        };
+        let app = crate::router::build_router(state);
+        slow.store(true, Ordering::SeqCst);
+
+        for (method, path) in [
+            ("GET", "/ops"),
+            ("GET", "/ops/note.show"),
+            ("POST", "/ops/note.sign"),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("accept", "application/json")
+                .header("host", "localhost")
+                .header("x-rdm-actor", "tester")
+                .body(Body::from("{}"))
+                .unwrap();
+            let building = tokio::spawn(app.clone().oneshot(request));
+            latch.parked(1).await;
+            let healthy = Request::get("/healthz").body(Body::empty()).unwrap();
+            let healthy = app.clone().oneshot(healthy).await.unwrap();
+            assert_eq!(healthy.status(), StatusCode::OK);
+            assert!(!building.is_finished(), "{method} {path} built no host");
+            latch.open();
+            let built = building.await.unwrap().unwrap();
+            assert_eq!(built.status(), StatusCode::OK, "{method} {path}");
+        }
+    }
 
     #[test]
     fn the_policy_refuses_the_inputs_that_reach_beyond_the_server_s_changeset() {
