@@ -93,7 +93,7 @@ pub use adapter::{
     CommandShape, Conflicting, Generic, InputError, Param, ParamKind, ParamSource, Raw, ShapeError,
 };
 pub use context::{CallContext, ContextError};
-pub use dispatch::{CallOutcome, Ports};
+pub use dispatch::{CallOutcome, Ports, RouteOutcome};
 pub use error::{Error, Result};
 pub use event::{
     Change, ChangeAction, CommitInfo, DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, Delta, Event,
@@ -104,7 +104,10 @@ pub use extension::{
     ErrorClass, Extension, ExtensionError, Fault, RenderRequest, ViewRequest, Warning,
 };
 pub use host_api::{EdgeQuery, Host};
-pub use http::{AssetSpec, PageOf, RouteMethod, RoutePattern, RouteSpec};
+pub use http::{
+    AssetSpec, HttpBody, HttpMounts, PageOf, Pages, Resolved, RouteMethod, RoutePattern,
+    RouteRequest, RouteResponse, RouteSpec, SetCookie,
+};
 pub use kernel_ops::KernelExtension;
 pub use manifest::{
     API_VERSION, AdapterAction, AdapterFlag, AdapterHints, BodyInput, CommandHint, FlagHint,

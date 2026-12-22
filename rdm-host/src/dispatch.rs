@@ -26,8 +26,10 @@ use crate::event::{
 };
 use crate::extension::{Extension, ExtensionError, Fault, RenderRequest, ViewRequest, Warning};
 use crate::host_api::{EdgeQuery, Host};
+use crate::http::{RouteRequest, RouteResponse, RouteSpec};
 use crate::manifest::{Manifest, RenderFormat};
 use crate::registry::{ExtensionHost, OpEntry, Slot};
+use crate::schema::Violation;
 use crate::view::View;
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole, Workspace};
 
@@ -76,6 +78,29 @@ pub struct CallOutcome {
     /// even when its caller handled the failure; warnings recorded while an
     /// event was delivered are not included.
     pub warnings: Vec<Warning>,
+}
+
+/// What serving a route returns.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteOutcome {
+    /// The response, which the adapter can send as it is.
+    pub response: RouteResponse,
+    /// Whether the call staged writes and they were committed.
+    pub wrote: bool,
+    /// The `post-write` subscribers that failed, as
+    /// [`CallOutcome::reports`].
+    pub reports: Vec<EventFailure>,
+    /// The warnings its operations returned, as [`CallOutcome::warnings`].
+    pub warnings: Vec<Warning>,
+}
+
+/// What becomes of the writes a call that succeeded staged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Settle {
+    /// They are validated and committed.
+    Commit,
+    /// They are discarded.
+    Discard,
 }
 
 impl ExtensionHost<'_> {
@@ -158,6 +183,79 @@ impl ExtensionHost<'_> {
         if self.ops.get(op).is_some_and(|entry| entry.host) {
             return self.serve_host_operation(ports, op, input);
         }
+        let (outcome, _) = self.run(ports, op, input, |_| Ok(Settle::Commit))?;
+        Ok(outcome)
+    }
+
+    /// Serves `request`, which [`resolve`](Self::resolve) gave `route` for:
+    /// runs the route's operation on it as one top-level call — one
+    /// changeset, as [`call`](Self::call) does — and takes its output as the
+    /// response.
+    ///
+    /// The response is checked before the writes are validated and
+    /// committed, so one that cannot be sent writes nothing; and a response
+    /// of status 400 or more discards them, so an error page never lands a
+    /// change.
+    ///
+    /// # Errors
+    ///
+    /// As [`call`](Self::call); also [`Error::InvalidOutput`] when the
+    /// output is no response, or one with a status outside 200 to 599, a
+    /// header a route may not set
+    /// ([`RESPONSE_HEADERS`](crate::http::RESPONSE_HEADERS)), a cookie the
+    /// route does not declare, or a body without a media type or content.
+    pub fn serve_route<S: VersionedStore>(
+        &mut self,
+        ports: Ports<'_, S>,
+        route: &RouteSpec,
+        request: &RouteRequest,
+    ) -> Result<RouteOutcome> {
+        let invalid = |violations| Error::InvalidOutput {
+            op: route.op.clone(),
+            violations,
+        };
+        let input = serde_json::json!(request);
+        let mut response = None;
+        let (outcome, wrote) = self.run(ports, &route.op, input, |output| {
+            let answer: RouteResponse = serde_json::from_value(output.clone()).map_err(|err| {
+                invalid(vec![Violation {
+                    pointer: String::new(),
+                    problem: format!("it is no HTTP response: {err}"),
+                }])
+            })?;
+            let violations = answer.violations(route);
+            if !violations.is_empty() {
+                return Err(invalid(violations));
+            }
+            let settle = if answer.status < 400 {
+                Settle::Commit
+            } else {
+                Settle::Discard
+            };
+            response = Some(answer);
+            Ok(settle)
+        })?;
+        Ok(RouteOutcome {
+            response: response.expect("a call that succeeds settles its output"),
+            wrote,
+            reports: outcome.reports,
+            warnings: outcome.warnings,
+        })
+    }
+
+    /// Runs `op`, which is no host operation, as [`call`](Self::call)
+    /// describes, and reports whether writes were staged and committed.
+    ///
+    /// `settle` reads the output of a call that succeeded, before its writes
+    /// are validated, and says what becomes of them; its error fails the
+    /// call.
+    fn run<S: VersionedStore>(
+        &mut self,
+        ports: Ports<'_, S>,
+        op: &str,
+        input: Value,
+        settle: impl FnOnce(&Value) -> Result<Settle>,
+    ) -> Result<(CallOutcome, bool)> {
         let Ports {
             store,
             workspace,
@@ -207,19 +305,28 @@ impl ExtensionHost<'_> {
             }),
             (result, _) => result,
         };
-        let output = match result {
-            Ok(output) => output,
+        let result = result.and_then(|output| {
+            let settled = settle(&output)?;
+            Ok((output, settled))
+        });
+        let (output, settled) = match result {
+            Ok(settled) => settled,
             Err(err) => {
                 scope.store.discard();
                 return Err(err);
             }
         };
-        if !scope.ops.get(op).is_some_and(|entry| entry.mutates) {
-            return Ok(CallOutcome {
+        let mutates = scope.ops.get(op).is_some_and(|entry| entry.mutates);
+        if mutates && settled == Settle::Discard {
+            scope.store.discard();
+        }
+        if !mutates || settled == Settle::Discard {
+            let outcome = CallOutcome {
                 output,
                 reports: Vec::new(),
                 warnings: std::mem::take(&mut scope.state.warnings),
-            });
+            };
+            return Ok((outcome, false));
         }
 
         let changes = scope.changeset();
@@ -243,11 +350,13 @@ impl ExtensionHost<'_> {
         } else {
             scope.deliver(EventName::PostWrite, &changes, None)
         };
-        Ok(CallOutcome {
+        let wrote = !scope.state.writes.is_empty();
+        let outcome = CallOutcome {
             output,
             reports,
             warnings: std::mem::take(&mut scope.state.warnings),
-        })
+        };
+        Ok((outcome, wrote))
     }
 
     /// Serves host operation `op` (see [`call`](Self::call)).

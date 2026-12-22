@@ -14,10 +14,13 @@ use std::fmt;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use rdm_kernel::kind::DocRef;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::manifest::{Manifest, ManifestError, is_kebab_case, is_operation_name};
+use crate::schema::Violation;
 
 /// The method a route answers.
 ///
@@ -761,6 +764,574 @@ pub(crate) fn check(manifest: &Manifest) -> Result<(), ManifestError> {
         }
     }
     Ok(())
+}
+
+/// Everything outside RFC 3986's unreserved set, which a path segment or a
+/// query value is percent-encoded over.
+const ENCODED: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// [`ENCODED`], but for `/`, which a query value may hold as it is.
+const ENCODED_PATH: &AsciiSet = &ENCODED.remove(b'/');
+
+/// `text` percent-encoded as one path segment or query value.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::http::encode;
+///
+/// assert_eq!(encode("a b/c"), "a%20b%2Fc");
+/// ```
+#[must_use]
+pub fn encode(text: &str) -> String {
+    utf8_percent_encode(text, ENCODED).to_string()
+}
+
+/// The canonical pages of a server's documents, by kind: how one page links
+/// a document whoever renders it.
+///
+/// Built from the pages the mounted extensions declare
+/// ([`ExtensionHost::pages`](crate::ExtensionHost::pages)), and part of
+/// every [`RouteRequest`].
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::http::Pages;
+/// use rdm_kernel::kind::DocRef;
+///
+/// let pages = Pages::fallback("/projects/{project}/docs/{kind}/{id}");
+/// assert_eq!(
+///     pages.document("rdm", &DocRef::new("task", "fix")),
+///     "/projects/rdm/docs/task/fix"
+/// );
+/// assert_eq!(pages.source("rdm", "src/lib.rs"), None);
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pages {
+    /// The page contributed for each kind: its whole path template, mount
+    /// included.
+    #[serde(default)]
+    documents: BTreeMap<String, String>,
+    /// The page contributed for a source location.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    /// The page of a document whose kind has none, over `{project}`,
+    /// `{kind}` and `{id}`.
+    fallback: String,
+}
+
+impl Pages {
+    /// No contributed page: every document is at `template`, over
+    /// `{project}`, `{kind}` and `{id}`.
+    #[must_use]
+    pub fn fallback(template: impl Into<String>) -> Pages {
+        Pages {
+            documents: BTreeMap::new(),
+            source: None,
+            fallback: template.into(),
+        }
+    }
+
+    /// The pages with `path`, mount included, as that of `page`, unless it
+    /// has one already.
+    #[must_use]
+    pub fn page(mut self, page: &PageOf, path: impl Into<String>) -> Pages {
+        match page {
+            PageOf::Document(kind) => {
+                self.documents
+                    .entry(kind.clone())
+                    .or_insert_with(|| path.into());
+            }
+            PageOf::Source => {
+                self.source.get_or_insert_with(|| path.into());
+            }
+        }
+        self
+    }
+
+    /// Whether an extension contributes a page for kind `kind`.
+    #[must_use]
+    pub fn contributes(&self, kind: &str) -> bool {
+        self.documents.contains_key(kind)
+    }
+
+    /// The path of document `doc` of project `project`: the page
+    /// contributed for its kind, the page's parameters after `{project}`
+    /// filled from the segments of the document's id in order; or the
+    /// fallback page, when its kind has none or the id has another number
+    /// of segments.
+    #[must_use]
+    pub fn document(&self, project: &str, doc: &DocRef) -> String {
+        self.contributed(project, doc).unwrap_or_else(|| {
+            let id: Vec<String> = doc.id().split('/').map(encode).collect();
+            self.fallback
+                .replace("{project}", &encode(project))
+                .replace("{kind}", &encode(doc.kind()))
+                .replace("{id}", &id.join("/"))
+        })
+    }
+
+    /// The page contributed for document `doc`, when there is one its id
+    /// fits.
+    #[must_use]
+    pub fn contributed(&self, project: &str, doc: &DocRef) -> Option<String> {
+        let pattern = RoutePattern::new(self.documents.get(doc.kind())?.as_str());
+        let id: Vec<&str> = doc.id().split('/').collect();
+        if pattern.params().len() != id.len() + 1 {
+            return None;
+        }
+        let mut id = id.into_iter();
+        let mut path = String::new();
+        for segment in pattern.segments() {
+            path.push('/');
+            match segment {
+                Segment::Literal(literal) => path.push_str(literal),
+                Segment::Param(name) if name == "project" => path.push_str(&encode(project)),
+                Segment::Param(_) | Segment::Rest(_) => path.push_str(&encode(id.next()?)),
+            }
+        }
+        Some(path)
+    }
+
+    /// The path of the page showing source location `target` of project
+    /// `project`, when an extension contributes one.
+    #[must_use]
+    pub fn source(&self, project: &str, target: &str) -> Option<String> {
+        let path = self.source.as_ref()?;
+        Some(format!(
+            "{}?target={}",
+            path.replace("{project}", &encode(project)),
+            utf8_percent_encode(target, ENCODED_PATH)
+        ))
+    }
+}
+
+/// A request's or a response's body: `text` when its bytes are UTF-8, else
+/// `base64`; exactly one of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HttpBody {
+    /// Its media type: a request's as its client sent it, none when it sent
+    /// none; a response's is required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<String>,
+    /// Its content, as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Its content, in base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base64: Option<String>,
+}
+
+impl HttpBody {
+    /// The body `bytes` make.
+    #[must_use]
+    pub fn from_bytes(media_type: Option<&str>, bytes: &[u8]) -> HttpBody {
+        let (text, base64) = match std::str::from_utf8(bytes) {
+            Ok(text) => (Some(text.to_string()), None),
+            Err(_) => (None, Some(BASE64.encode(bytes))),
+        };
+        HttpBody {
+            media_type: media_type.map(str::to_string),
+            text,
+            base64,
+        }
+    }
+
+    /// Its bytes.
+    ///
+    /// # Errors
+    ///
+    /// Why it has none: not exactly one of `text` and `base64` is given, or
+    /// the base64 does not decode.
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        decode_content(self.text.as_deref(), self.base64.as_deref())
+    }
+}
+
+/// A request to one of an extension's routes: the input of the route's
+/// operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteRequest {
+    /// The method (`PATCH`); a `HEAD` is a `GET`.
+    pub method: String,
+    /// The path as the client sent it, mount included.
+    pub path: String,
+    /// Where the extension is mounted, which its own links start with;
+    /// empty at the root.
+    pub mount: String,
+    /// The path's parameters, decoded.
+    pub params: BTreeMap<String, String>,
+    /// The query's pairs, decoded, in order; a repeated name is kept.
+    pub query: Vec<(String, String)>,
+    /// The media type to answer in: one the route produces.
+    pub media_type: String,
+    /// The cookies the route declares that the request has, decoded.
+    #[serde(default)]
+    pub cookies: BTreeMap<String, String>,
+    /// The body, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<HttpBody>,
+    /// The canonical pages to link documents to.
+    pub pages: Pages,
+}
+
+/// A cookie a response sets, for the paths below the extension's mount. It
+/// is sent on same-site requests only, and no script reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetCookie {
+    /// Its name, one the route declares.
+    pub name: String,
+    /// Its value, any text.
+    pub value: String,
+    /// How long it is kept, in seconds; absent, until the browser closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age: Option<u32>,
+}
+
+/// The headers a route may set, in lower case. The rest are the server's:
+/// a route can grant another site no access, claim nothing about staging,
+/// and set a cookie only as a [`SetCookie`].
+pub const RESPONSE_HEADERS: [&str; 9] = [
+    "cache-control",
+    "content-disposition",
+    "content-language",
+    "etag",
+    "last-modified",
+    "link",
+    "location",
+    "retry-after",
+    "vary",
+];
+
+/// The answer to a [`RouteRequest`]: the output of the route's operation.
+///
+/// A status of 400 or more discards every write the operation staged, so an
+/// error page never lands a change.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::http::RouteResponse;
+///
+/// let page = RouteResponse::new(200).body("text/html; charset=utf-8", "<p>Hi</p>");
+/// assert_eq!(
+///     serde_json::to_value(&page).unwrap(),
+///     serde_json::json!({
+///         "status": 200,
+///         "body": { "media_type": "text/html; charset=utf-8", "text": "<p>Hi</p>" },
+///     })
+/// );
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteResponse {
+    /// The status, 200 to 599.
+    pub status: u16,
+    /// Headers, each one of [`RESPONSE_HEADERS`] in any case.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
+    /// The cookies it sets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cookies: Vec<SetCookie>,
+    /// The body, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<HttpBody>,
+}
+
+impl RouteResponse {
+    /// An answer of `status`, with no body.
+    #[must_use]
+    pub fn new(status: u16) -> RouteResponse {
+        RouteResponse {
+            status,
+            headers: BTreeMap::new(),
+            cookies: Vec::new(),
+            body: None,
+        }
+    }
+
+    /// A `303 See Other` to `location`.
+    #[must_use]
+    pub fn redirect(location: impl Into<String>) -> RouteResponse {
+        RouteResponse::new(303).header("location", location)
+    }
+
+    /// The answer with header `name` set to `value`.
+    #[must_use]
+    pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> RouteResponse {
+        self.headers.insert(name.into(), value.into());
+        self
+    }
+
+    /// The answer setting one more cookie.
+    #[must_use]
+    pub fn cookie(mut self, cookie: SetCookie) -> RouteResponse {
+        self.cookies.push(cookie);
+        self
+    }
+
+    /// The answer with body `text` of `media_type`.
+    #[must_use]
+    pub fn body(mut self, media_type: impl Into<String>, text: impl Into<String>) -> RouteResponse {
+        self.body = Some(HttpBody {
+            media_type: Some(media_type.into()),
+            text: Some(text.into()),
+            base64: None,
+        });
+        self
+    }
+
+    /// Every way the answer to a request to `route` cannot be sent.
+    pub(crate) fn violations(&self, route: &RouteSpec) -> Vec<Violation> {
+        let mut found = Vec::new();
+        let mut add = |pointer: String, problem: String| found.push(Violation { pointer, problem });
+        if !(200..600).contains(&self.status) {
+            add(
+                "/status".to_string(),
+                format!("{} is not a status from 200 to 599", self.status),
+            );
+        }
+        for (name, value) in &self.headers {
+            if !RESPONSE_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+                add(
+                    format!("/headers/{name}"),
+                    format!(
+                        "a route may not set this header, only {}",
+                        RESPONSE_HEADERS.join(", ")
+                    ),
+                );
+            } else if !is_visible_ascii(value) {
+                add(
+                    format!("/headers/{name}"),
+                    "a header's value is visible ASCII".to_string(),
+                );
+            }
+        }
+        let has = |wanted: &str| {
+            self.headers
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(wanted))
+        };
+        if matches!(self.status, 301 | 302 | 303 | 307 | 308) && !has("location") {
+            add(
+                "/headers/location".to_string(),
+                format!("a {} says where it redirects to", self.status),
+            );
+        }
+        for (index, cookie) in self.cookies.iter().enumerate() {
+            if !route.cookies.contains(&cookie.name) {
+                add(
+                    format!("/cookies/{index}"),
+                    format!("the route does not declare cookie `{}`", cookie.name),
+                );
+            }
+        }
+        if let Some(body) = &self.body {
+            match &body.media_type {
+                None => add(
+                    "/body/media_type".to_string(),
+                    "a response's body has a media type".to_string(),
+                ),
+                Some(given) if !is_media_type_with_params(given) => add(
+                    "/body/media_type".to_string(),
+                    "it is not a media type `type/subtype`".to_string(),
+                ),
+                Some(_) => {}
+            }
+            if let Err(why) = body.bytes() {
+                add("/body".to_string(), why);
+            }
+        }
+        found
+    }
+}
+
+/// The JSON Schema of a body.
+fn body_schema() -> Value {
+    json!({
+        "type": ["object", "null"],
+        "description": "The body: exactly one of `text` and `base64`.",
+        "properties": {
+            "media_type": { "type": ["string", "null"] },
+            "text": { "type": ["string", "null"] },
+            "base64": { "type": ["string", "null"] },
+        },
+        "additionalProperties": false,
+    })
+}
+
+/// The JSON Schema of a [`RouteRequest`]: the input schema of an operation
+/// that answers a route. An extension may declare a tighter one.
+#[must_use]
+pub fn request_schema() -> Value {
+    let strings = json!({ "type": "object", "additionalProperties": { "type": "string" } });
+    json!({
+        "type": "object",
+        "description": "An HTTP request to one of the extension's routes.",
+        "properties": {
+            "method": { "type": "string" },
+            "path": { "type": "string" },
+            "mount": { "type": "string" },
+            "params": strings,
+            "query": {
+                "type": "array",
+                "items": { "type": "array", "items": { "type": "string" }, "minItems": 2 },
+            },
+            "media_type": { "type": "string" },
+            "cookies": strings,
+            "body": body_schema(),
+            "pages": {
+                "type": "object",
+                "description": "The canonical page of each kind of document.",
+                "properties": {
+                    "documents": strings,
+                    "source": { "type": ["string", "null"] },
+                    "fallback": { "type": "string" },
+                },
+                "required": ["fallback"],
+            },
+        },
+        "required": ["method", "path", "mount", "params", "query", "media_type", "pages"],
+    })
+}
+
+/// The JSON Schema of a [`RouteResponse`]: the output schema of an operation
+/// that answers a route. The host checks the response itself as well,
+/// whatever schema the operation declares.
+#[must_use]
+pub fn response_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "The HTTP response.",
+        "properties": {
+            "status": { "type": "integer" },
+            "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+            "cookies": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": { "type": "string" },
+                        "value": { "type": "string" },
+                        "max_age": { "type": ["integer", "null"] },
+                    },
+                    "required": ["name", "value"],
+                    "additionalProperties": false,
+                },
+            },
+            "body": body_schema(),
+        },
+        "required": ["status"],
+        "additionalProperties": false,
+    })
+}
+
+/// Where an adapter serves the extensions' routes and assets: its own paths,
+/// which no extension may answer, and each extension's mount.
+///
+/// An extension is mounted at `<prefix>/<its name>` unless
+/// [`mount`](Self::mount) says otherwise. Paths belong to whoever claims
+/// them first: the adapter its reserved ones, then the extensions in the
+/// order they were given. An extension declaring a path that could also be
+/// someone else's is refused whole
+/// ([`RefusalReason::RouteConflict`](crate::RefusalReason::RouteConflict)).
+#[derive(Debug, Clone)]
+pub struct HttpMounts {
+    reserved: Vec<RoutePattern>,
+    explicit: BTreeMap<String, String>,
+    prefix: String,
+    fallback: String,
+}
+
+impl HttpMounts {
+    /// Every extension below `prefix` (`/x`), and a document with no
+    /// contributed page at `document_page`, a template over `{project}`,
+    /// `{kind}` and `{id}`.
+    #[must_use]
+    pub fn new(prefix: impl Into<String>, document_page: impl Into<String>) -> HttpMounts {
+        HttpMounts {
+            reserved: Vec::new(),
+            explicit: BTreeMap::new(),
+            prefix: prefix.into(),
+            fallback: document_page.into(),
+        }
+    }
+
+    /// Keeps the paths `pattern` matches for the adapter.
+    #[must_use]
+    pub fn reserve(mut self, pattern: impl Into<RoutePattern>) -> HttpMounts {
+        self.reserved.push(pattern.into());
+        self
+    }
+
+    /// Mounts extension `extension` at `at` (`/` for the root).
+    #[must_use]
+    pub fn mount(mut self, extension: impl Into<String>, at: impl Into<String>) -> HttpMounts {
+        self.explicit.insert(extension.into(), at.into());
+        self
+    }
+
+    /// The mount of `extension`, empty at the root.
+    pub(crate) fn mount_of(&self, extension: &str) -> String {
+        match self.explicit.get(extension) {
+            Some(at) => at.trim_end_matches('/').to_string(),
+            None => format!("{}/{extension}", self.prefix),
+        }
+    }
+
+    /// Whether the adapter keeps some path `pattern` of `extension` matches:
+    /// a reserved one, or, for an extension mounted explicitly, one below
+    /// the prefix.
+    pub(crate) fn keeps(&self, extension: &str, pattern: &RoutePattern) -> bool {
+        self.reserved.iter().any(|kept| kept.overlaps(pattern))
+            || (self.explicit.contains_key(extension)
+                && RoutePattern::new(format!("{}/{{*rest}}", self.prefix)).overlaps(pattern))
+    }
+
+    /// The pages of a host with no contribution.
+    pub(crate) fn pages(&self) -> Pages {
+        Pages::fallback(self.fallback.clone())
+    }
+}
+
+/// `path`, declared by an extension mounted at `mount`, as a whole path.
+pub(crate) fn mounted(mount: &str, path: &RoutePattern) -> RoutePattern {
+    match (mount, path.as_str()) {
+        ("", path) => RoutePattern::new(path),
+        (mount, "/") => RoutePattern::new(mount),
+        (mount, path) => RoutePattern::new(format!("{mount}{path}")),
+    }
+}
+
+/// What a request's method and path name on a host that mounts routes:
+/// [`ExtensionHost::resolve`](crate::ExtensionHost::resolve).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Resolved<'h> {
+    /// A route.
+    Route {
+        /// The extension that declares it.
+        extension: &'h str,
+        /// Its declaration.
+        route: &'h RouteSpec,
+        /// The path's parameters, decoded.
+        params: BTreeMap<String, String>,
+        /// Where the extension is mounted, empty at the root.
+        mount: &'h str,
+    },
+    /// An asset.
+    Asset(&'h AssetSpec),
+    /// The path is served, by other methods: those it answers, `HEAD`
+    /// included where `GET` is.
+    MethodNotAllowed(Vec<&'static str>),
+    /// Nothing is served at the path.
+    NotFound,
+    /// The path is not one: a segment of it, given here, does not decode to
+    /// UTF-8.
+    Malformed(String),
 }
 
 #[cfg(test)]

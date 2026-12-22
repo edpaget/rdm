@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::error::Error;
 use crate::event::{DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, EventName, Subscription};
 use crate::extension::{Extension, ExtensionError};
+use crate::http::{HttpMounts, Pages, Resolved, RouteMethod, RoutePattern, mounted, split_path};
 use crate::kernel_ops::KernelExtension;
 use crate::manifest::{API_VERSION, Manifest, ManifestError, OperationSpec, api_version};
 use crate::repo_ops::RepoExtension;
@@ -90,6 +91,17 @@ pub enum RefusalReason {
         /// The operation.
         op: String,
         /// The extension given first that declares it.
+        owner: String,
+    },
+    /// A path one of its routes or assets answers, on a host that mounts
+    /// them ([`ExtensionHostBuilder::http`]), could also be one the adapter
+    /// keeps for itself or one of an extension given before it, whatever
+    /// the methods and whether or not that extension was itself registered.
+    RouteConflict {
+        /// The route or asset, mount included: `GET /x/acme/list`.
+        route: String,
+        /// The extension given first that declares the other, or
+        /// `the server`.
         owner: String,
     },
     /// Its manifest is invalid.
@@ -171,6 +183,18 @@ impl fmt::Display for RefusalReason {
                 "its operation `{op}` is already declared by extension `{owner}`, given before \
                  it — an operation name belongs to the first extension that declares it"
             ),
+            RefusalReason::RouteConflict { route, owner } => {
+                write!(f, "its `{route}` answers a path that ")?;
+                if owner == SERVER {
+                    write!(f, "{SERVER} keeps for itself")?;
+                } else {
+                    write!(f, "extension `{owner}`, given before it, declares")?;
+                }
+                f.write_str(
+                    " — a path belongs to whoever claims it first: declare a path of its own, or \
+                     mount the extension elsewhere",
+                )
+            }
             RefusalReason::InvalidManifest(err) => write!(f, "its manifest is invalid: {err}"),
             RefusalReason::InvalidSchema { op, error } => {
                 write!(f, "operation `{op}` has an invalid schema: {error}")
@@ -291,6 +315,56 @@ pub struct ExtensionHost<'k> {
     /// How long an operation call may take.
     pub(crate) call_deadline: Duration,
     refusals: Vec<Refusal>,
+    /// Every mounted route and asset; none when nothing is mounted.
+    served: Vec<Served>,
+    /// The pages the mounted routes contribute.
+    pages: Pages,
+}
+
+/// The owner [`RefusalReason::RouteConflict`] names for a path the adapter
+/// keeps.
+const SERVER: &str = "the server";
+
+/// A mounted route or asset.
+struct Served {
+    /// The index of the extension that declares it.
+    extension: usize,
+    /// Where that extension is mounted, empty at the root.
+    mount: String,
+    /// Its whole path.
+    pattern: RoutePattern,
+    item: Item,
+}
+
+/// What a [`Served`] path answers with, by its index in its manifest.
+#[derive(Clone, Copy)]
+enum Item {
+    Route(usize),
+    Asset(usize),
+}
+
+/// The routes, then the assets, `manifest` declares, each with the method
+/// and whole path it has when mounted by `mounts`.
+fn declared_paths(
+    manifest: &Manifest,
+    mounts: &HttpMounts,
+) -> Vec<(Item, RouteMethod, RoutePattern)> {
+    let mount = mounts.mount_of(&manifest.name);
+    let routes = manifest.routes.iter().enumerate().map(|(index, route)| {
+        (
+            Item::Route(index),
+            route.method,
+            mounted(&mount, &route.path),
+        )
+    });
+    let assets = manifest.assets.iter().enumerate().map(|(index, asset)| {
+        (
+            Item::Asset(index),
+            RouteMethod::Get,
+            mounted(&mount, &asset.path),
+        )
+    });
+    routes.chain(assets).collect()
 }
 
 /// Builds an [`ExtensionHost`]: see [`ExtensionHost::builder`].
@@ -303,6 +377,9 @@ pub struct ExtensionHostBuilder<'k> {
     /// Whether the host's own `repo` extension is registered
     /// ([`ExtensionHostBuilder::repo_operations`]).
     repo: bool,
+    /// Where routes and assets are mounted, if anywhere
+    /// ([`ExtensionHostBuilder::http`]).
+    http: Option<HttpMounts>,
 }
 
 /// A candidate whose manifest was read and checked.
@@ -340,6 +417,7 @@ impl<'k> ExtensionHost<'k> {
             event_deadline: DEFAULT_EVENT_DEADLINE,
             call_deadline: DEFAULT_CALL_DEADLINE,
             repo: false,
+            http: None,
         }
     }
 
@@ -471,6 +549,82 @@ impl<'k> ExtensionHost<'k> {
     #[must_use]
     pub fn call_deadline(&self) -> Duration {
         self.call_deadline
+    }
+
+    /// What `method` and `path` — a request's, as sent, without its query —
+    /// name among the routes and assets this host mounts
+    /// ([`ExtensionHostBuilder::http`]).
+    ///
+    /// The most specific of the paths that match wins, whatever its
+    /// methods ([`RoutePattern::by_specificity`]); the method is then
+    /// looked up among the routes and the asset declared at that path.
+    /// `HEAD` names the `GET` route or the asset.
+    #[must_use]
+    pub fn resolve(&self, method: &str, path: &str) -> Resolved<'_> {
+        if self.served.is_empty() {
+            return Resolved::NotFound;
+        }
+        let segments = match split_path(path) {
+            Ok(segments) => segments,
+            Err(segment) => return Resolved::Malformed(segment),
+        };
+        let matching = |served: &&Served| served.pattern.matches(&segments).is_some();
+        let Some(best) = self
+            .served
+            .iter()
+            .filter(matching)
+            .min_by(|a, b| a.pattern.by_specificity(&b.pattern))
+        else {
+            return Resolved::NotFound;
+        };
+        let wanted = match method {
+            "HEAD" => Some(RouteMethod::Get),
+            method => RouteMethod::parse(method),
+        };
+        let mut allowed = Vec::new();
+        for served in self
+            .served
+            .iter()
+            .filter(|served| served.pattern.same_shape(&best.pattern))
+        {
+            let manifest = &self.manifests[served.extension];
+            let answers = match served.item {
+                Item::Route(index) => manifest.routes[index].method,
+                Item::Asset(_) => RouteMethod::Get,
+            };
+            if wanted != Some(answers) {
+                allowed.push(answers);
+                continue;
+            }
+            return match served.item {
+                Item::Route(index) => Resolved::Route {
+                    extension: &manifest.name,
+                    route: &manifest.routes[index],
+                    params: served.pattern.matches(&segments).unwrap_or_default(),
+                    mount: &served.mount,
+                },
+                Item::Asset(index) => Resolved::Asset(&manifest.assets[index]),
+            };
+        }
+        Resolved::MethodNotAllowed(
+            RouteMethod::ALL
+                .iter()
+                .filter(|method| allowed.contains(method))
+                .flat_map(|method| match method {
+                    RouteMethod::Get => vec![method.as_str(), "HEAD"],
+                    _ => vec![method.as_str()],
+                })
+                .collect(),
+        )
+    }
+
+    /// The canonical page of each kind of document, as the mounted routes
+    /// contribute them
+    /// ([`RouteSpec::page`](crate::http::RouteSpec::page)): for a kind two
+    /// extensions contribute one for, that of the extension given first.
+    #[must_use]
+    pub fn pages(&self) -> Pages {
+        self.pages.clone()
     }
 
     /// The extensions of `required` this host does not satisfy, in name
@@ -620,6 +774,33 @@ impl<'k> ExtensionHostBuilder<'k> {
         self
     }
 
+    /// Mounts the extensions' routes and assets where `mounts` says, for an
+    /// adapter that serves them ([`ExtensionHost::resolve`],
+    /// [`ExtensionHost::serve_route`]). Without it nothing is mounted, and a
+    /// manifest's routes are checked but never answered.
+    ///
+    /// An extension declaring a path that could also be the adapter's or an
+    /// earlier extension's is refused
+    /// ([`RefusalReason::RouteConflict`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::ExtensionHost;
+    /// use rdm_host::http::{HttpMounts, Resolved};
+    /// use rdm_kernel::KindRegistry;
+    ///
+    /// let kinds = KindRegistry::new();
+    /// let mounts = HttpMounts::new("/x", "/docs/{project}/{kind}/{id}").reserve("/healthz");
+    /// let host = ExtensionHost::builder(&kinds).http(mounts).build();
+    /// assert_eq!(host.resolve("GET", "/x/acme/list"), Resolved::NotFound);
+    /// ```
+    #[must_use]
+    pub fn http(mut self, mounts: HttpMounts) -> Self {
+        self.http = Some(mounts);
+        self
+    }
+
     /// Registers the host's own `repo` extension, second after `kernel`: the
     /// plan repo's version control as *host operations* —
     /// `repo.{status,commit,discard,conflicts,resolve}`,
@@ -660,15 +841,18 @@ impl<'k> ExtensionHostBuilder<'k> {
     /// an extension of its name was given first (registered or not), it was
     /// given a name its manifest does not give
     /// ([`ExtensionHostBuilder::named_extension`]), a requirement is
-    /// missing, out of range, refused or on a cycle with it, or one of its
-    /// operation names is declared by an extension given before it; see
+    /// missing, out of range, refused or on a cycle with it, one of its
+    /// operation names is declared by an extension given before it, or, when
+    /// routes are mounted ([`http`](Self::http)), one of its paths could
+    /// also be the adapter's or an earlier extension's; see
     /// [`ExtensionHost::refusals`].
     ///
     /// An operation name or a kind belongs to the first extension given that
     /// declares it, decided before requirements are resolved and whether or
     /// not that extension registers: the built-in `kernel` extension is
     /// given first, so a built-in given before an executable always keeps
-    /// its operations, whatever either is called.
+    /// its operations, whatever either is called. A mounted path is claimed
+    /// on the same terms.
     ///
     /// The host's [`kinds`](ExtensionHost::kinds) are the builder's, then
     /// those of the extensions that register, in the order the extensions
@@ -697,6 +881,8 @@ impl<'k> ExtensionHostBuilder<'k> {
         let mut refused: BTreeSet<String> = BTreeSet::new();
         // Each operation name, with the extension that claimed it first.
         let mut claimed: BTreeMap<String, String> = BTreeMap::new();
+        // Each mounted path claimed, with the extension that claimed it.
+        let mut claimed_paths: Vec<(RoutePattern, String)> = Vec::new();
         // The base kinds and every kind claimed so far.
         let mut claimed_kinds = Cow::Borrowed(self.kinds);
         let refuse = |refusals: &mut Vec<Refusal>, name: String, reason| {
@@ -771,6 +957,37 @@ impl<'k> ExtensionHostBuilder<'k> {
                         );
                         continue;
                     }
+                    // So does a mounted path, whatever the method. The
+                    // extension's own paths may overlap: the more specific
+                    // wins.
+                    let paths = self
+                        .http
+                        .as_ref()
+                        .map(|mounts| declared_paths(&manifest, mounts))
+                        .unwrap_or_default();
+                    if let Some((route, owner)) = paths.iter().find_map(|(_, method, pattern)| {
+                        let kept = self
+                            .http
+                            .as_ref()
+                            .is_some_and(|mounts| mounts.keeps(&name, pattern));
+                        let owner = if kept {
+                            SERVER.to_string()
+                        } else {
+                            let (_, owner) = claimed_paths
+                                .iter()
+                                .find(|(claimed, _)| claimed.overlaps(pattern))?;
+                            owner.clone()
+                        };
+                        Some((format!("{method} {pattern}"), owner))
+                    }) {
+                        refused.insert(name.clone());
+                        refuse(
+                            &mut refusals,
+                            name,
+                            RefusalReason::RouteConflict { route, owner },
+                        );
+                        continue;
+                    }
                     // A kind belongs to the first extension given that
                     // declares it, on the same terms; all of an extension's
                     // kinds register or none does.
@@ -787,6 +1004,11 @@ impl<'k> ExtensionHostBuilder<'k> {
                     for op in &manifest.operations {
                         claimed.insert(op.name.clone(), name.clone());
                     }
+                    claimed_paths.extend(
+                        paths
+                            .into_iter()
+                            .map(|(_, _, pattern)| (pattern, name.clone())),
+                    );
                     candidates.insert(
                         name,
                         Candidate {
@@ -852,7 +1074,15 @@ impl<'k> ExtensionHostBuilder<'k> {
             event_deadline: self.event_deadline,
             call_deadline: self.call_deadline,
             refusals: Vec::new(),
+            served: Vec::new(),
+            pages: self
+                .http
+                .as_ref()
+                .map(HttpMounts::pages)
+                .unwrap_or_default(),
         };
+        // Each registered extension's position among those given.
+        let mut positions = Vec::new();
         for name in order {
             let Some(candidate) = candidates.remove(&name) else {
                 continue;
@@ -887,8 +1117,30 @@ impl<'k> ExtensionHostBuilder<'k> {
                     },
                 );
             }
+            if let Some(mounts) = &self.http {
+                let mount = mounts.mount_of(&candidate.manifest.name);
+                host.served
+                    .extend(declared_paths(&candidate.manifest, mounts).into_iter().map(
+                        |(item, _, pattern)| Served {
+                            extension: index,
+                            mount: mount.clone(),
+                            pattern,
+                            item,
+                        },
+                    ));
+            }
+            positions.push(candidate.index);
             host.manifests.push(candidate.manifest);
             host.slots.push(Slot::Ready(candidate.extension));
+        }
+        let mut contributed: Vec<&Served> = host.served.iter().collect();
+        contributed.sort_by_key(|served| positions[served.extension]);
+        for served in contributed {
+            if let Item::Route(route) = served.item
+                && let Some(page) = &host.manifests[served.extension].routes[route].page
+            {
+                host.pages = std::mem::take(&mut host.pages).page(page, served.pattern.as_str());
+            }
         }
         host.refusals = refusals;
         host
