@@ -429,7 +429,7 @@ Points that need care:
 | **Runs / cost** | `run` | — | `run.*`, `cost.report` | — | Reads Claude Code transcripts outside the store. Self-contained; a good first extraction. |
 | **agent-config** | — | — | `agent-config.emit` (local) | — | Writes into a consumer's repo, not the plan repo. Its CLI guide's command reference is the adapter's, which knows which command runs each operation, and is supplied to the operation in the call context. |
 | **Model policy** | — | — | `model.resolve`, `model.show`, `model.agents`, `model.step` | — | Owns the `[models]` config table, which core must still carry opaquely so config rewrites keep it. Runs and agent-config need the policy too and reach it through the host (`model.step`, `model.agents`). The difficulty→tier default and the tier and effort vocabulary stay with the phase and run fields. Landed in `rdm-ext-models` (step 7). |
-| **Guidance** | — | — | `guidance.list`, `guidance.show` | — | Selects a project's guidance documents by stage, reviewer and path. The documents live in the source repository, so they are no kind; they are read at one revision through the source port, which lists files since API `0.1.8`. Landed in `rdm-ext-guidance`; see [`guidance.md`](guidance.md). |
+| **Guidance** | — | — | `guidance.list`, `guidance.show` | — | Selects a project's guidance documents by stage, reviewer and path. The documents live in the source repository, so they are no kind; they are read at one revision through the source port, which lists files since API `0.1.9`. Landed in `rdm-ext-guidance`; see [`guidance.md`](guidance.md). |
 
 The six strain points the brief asked about:
 

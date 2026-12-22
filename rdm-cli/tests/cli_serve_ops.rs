@@ -9,6 +9,8 @@
 
 #[path = "support/ext_fixture.rs"]
 mod ext_fixture;
+#[path = "git_test_support.rs"]
+mod git_test_support;
 #[path = "support/serve.rs"]
 mod serve;
 
@@ -21,6 +23,7 @@ use rdm_host::{EventDetail, EventName, Pages, Subscription};
 use serde_json::{Value, json};
 
 use ext_fixture::{Fixture, log_of, path_str, starts};
+use git_test_support::git;
 use serve::Served;
 
 /// One non-local read of each built-in extension, and its input, over the
@@ -34,6 +37,7 @@ fn reads() -> BTreeMap<&'static str, (&'static str, Value)> {
             "gates",
             ("gate.check", json!({ "project": "p", "item": task })),
         ),
+        ("guidance", ("guidance.list", json!({ "project": "p" }))),
         ("links", ("link.check", json!({ "project": "p" }))),
         ("models", ("model.show", json!({}))),
         ("plans", ("plan.list", json!({ "project": "p" }))),
@@ -64,6 +68,22 @@ fn page_request(path: &str) -> Value {
     })
 }
 
+/// Gives the fixture's project `p` a source repository holding one guidance
+/// document, which `guidance.list` reads.
+fn attach_source(fx: &Fixture) {
+    let source = fx.dir("source");
+    std::fs::create_dir_all(source.join("docs/guidance")).unwrap();
+    std::fs::write(
+        source.join("docs/guidance/rules.md"),
+        "---\ntitle: Rules\nkind: practice\nstages: [review]\n---\n\n### R-1 — One rule\n",
+    )
+    .unwrap();
+    git(&source, &["init", "-b", "main"]);
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "-m", "rules"]);
+    fx.run_ok(&["project", "update", "p", "--source-repo", path_str(&source)]);
+}
+
 /// The operations `GET /ops` lists.
 fn operations(served: &Served) -> Vec<Value> {
     let resp = served.get("/ops", "application/json");
@@ -79,6 +99,7 @@ fn is_local(op: &Value) -> bool {
 #[test]
 fn every_builtin_extension_answers_over_ops() {
     let fx = Fixture::new();
+    attach_source(&fx);
     let served = Served::start(&fx, &[]);
     let reads = reads();
 
