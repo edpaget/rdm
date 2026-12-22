@@ -1292,8 +1292,8 @@ one predicate every consumer asks. A downgraded finding
 - counts in neither `hasBlocking` nor `classifyPlanOutcome`, at any tier;
 - keeps its reported `severity`, sorts after every other survivor, and is
   persisted with a `Premise:` line;
-- loses its say in a merged unit while any member is not downgraded (see
-  § Consolidation).
+- loses its say in a merged unit while a member that is not downgraded reaches
+  the confidence floor (see § Consolidation).
 
 A citation missing its `document` or its `anchor` is no citation, and the finding
 gates as usual. When the refuter cites a premise, the pipeline copies the
@@ -2435,10 +2435,11 @@ finding its single refuter is prompted with; the unit takes the most severe
 member's severity and the max member confidence (corroboration never raises
 it); it carries `concerns` / `mergedFrom` / `clusterWhy`. When some members cite
 a premise and others do not, the representative, severity and confidence come
-from the ones that do not, so the unit is downgraded only when every member is;
+from the ones that do not, so a citation takes no gating power from them. If none
+of those reaches the confidence floor, their unit could only be dropped, so every
+member counts instead and the cited finding is recorded with its premise.
 `assumed_attacker` is taken from another member when the representative names
-none. A singleton passes
-through unchanged. Fewer than two candidates skip the agent; a null or thrown
+none. A singleton passes through unchanged. Fewer than two candidates skip the agent; a null or thrown
 reply is retried once; any failure falls back to all singletons (today's
 behaviour) and is recorded in `budget.clustering`. A refuted unit drops every
 member; a crashed unit refuter keeps it (`refuterError: true`).

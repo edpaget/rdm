@@ -1385,8 +1385,129 @@ fn premise_cluster(lib: &Lib, mode: &'static str) -> Outcome {
 }
 
 #[test]
-fn a_cluster_is_downgraded_only_when_every_member_is() {
+fn a_cited_member_has_no_say_while_another_member_can_gate() {
     for mode in MODES {
         run_real(|lib| premise_cluster(lib, mode));
+    }
+}
+
+fn premise() -> Value {
+    json!({ "document": "docs/guidance/trust.md", "anchor": "TRUST-1" })
+}
+
+/// `findings`, each from a reviewer of its own, as one cluster: the run and
+/// its agent.
+fn clustered(
+    js: &mut Js,
+    mode: &'static str,
+    findings: [Option<Value>; 3],
+) -> Result<(Value, Agent), Failure> {
+    let ids: Vec<String> = (0..findings.iter().flatten().count())
+        .map(|n| format!("c{n}"))
+        .collect();
+    let agent = fleet(
+        mode,
+        findings.map(|f| f.into_iter().collect()),
+        Consolidator::Reply(json!({ "clusters": [{ "ids": ids, "why": WHY }] })),
+        &[],
+        &[],
+    );
+    let out = run(js, mode, &agent, json!({}))?;
+    Ok((out, agent))
+}
+
+/// The confidence floor reads the finding's own confidence, so a duplicate
+/// below it is dropped whatever its refuter answers (90, in this fleet).
+fn cited_survives(lib: &Lib, mode: &'static str) -> Outcome {
+    let mut js = Js::open(lib)?;
+    let cited = f("cited", "blocking", 95, json!({ "premise": premise() }));
+    for severity in ["suggestion", "concern", "blocking", "unheard-of"] {
+        let weak = f("weak", severity, 55, json!({}));
+        let (alone, _) = clustered(&mut js, mode, [None, Some(weak.clone()), None])?;
+        check_eq!(
+            alone["survivors"],
+            json!([]),
+            "{mode}: the {severity} alone does not survive"
+        );
+        let (out, _) = clustered(&mut js, mode, [Some(cited.clone()), Some(weak), None])?;
+        check_eq!(
+            ids(&out, "survivors"),
+            vec!["cited"],
+            "{mode}: merged with a {severity}, the cited finding survives"
+        );
+        let unit = survivor(&out, "cited")?;
+        check_eq!(
+            (
+                unit["premise"].clone(),
+                unit["severity"].clone(),
+                unit["confidence"].clone(),
+                unit["mergedFrom"].clone()
+            ),
+            (premise(), json!("blocking"), json!(95), json!(["c0", "c1"])),
+            "{mode}: with its citation, naming the {severity} member"
+        );
+        check_eq!(
+            js.call(
+                "hasBlocking",
+                vec![out["survivors"].clone(), json!("large")]
+            )?,
+            json!(false),
+            "{mode}: and does not gate"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cited_finding_outlives_a_duplicate_that_could_not_survive() {
+    for mode in MODES {
+        run_real(|lib| cited_survives(lib, mode));
+    }
+}
+
+/// The two uncited members gate only together: the blocker is below the
+/// confidence floor and the member that reaches it is a suggestion.
+fn gate_kept(lib: &Lib, mode: &'static str) -> Outcome {
+    let mut js = Js::open(lib)?;
+    let cited = f("cited", "blocking", 95, json!({ "premise": premise() }));
+    let blocker = f("blocker", "blocking", 55, json!({}));
+    let sure = f("sure", "suggestion", 80, json!({}));
+    for (what, first) in [("without", None), ("with", Some(cited))] {
+        let (out, agent) = clustered(
+            &mut js,
+            mode,
+            [first, Some(blocker.clone()), Some(sure.clone())],
+        )?;
+        let unit = survivor(&out, "sure")?;
+        check_eq!(
+            (
+                unit["severity"].clone(),
+                unit["confidence"].clone(),
+                unit.get("premise").is_none()
+            ),
+            (json!("blocking"), json!(80), true),
+            "{mode}: {what} a cited duplicate, the unit of the uncited members"
+        );
+        check_eq!(
+            agent.refuted_ids(),
+            vec!["sure"],
+            "{mode}: {what} one, it is graded"
+        );
+        check_eq!(
+            js.call(
+                "hasBlocking",
+                vec![out["survivors"].clone(), json!("small")]
+            )?,
+            json!(true),
+            "{mode}: {what} one, it gates"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_cited_duplicate_takes_no_gating_power_from_the_others() {
+    for mode in MODES {
+        run_real(|lib| gate_kept(lib, mode));
     }
 }

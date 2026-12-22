@@ -1041,9 +1041,12 @@ function findPrompt(mode, dim, context) {
 //| takes the most severe member's severity and the highest member confidence,
 //| carries the union of the members' dimensions, and gets **no** confidence
 //| boost for corroboration (the rationale lives with the consolidator's merge
-//| rule, `mergeCluster`). Its persisted comment names the contributing
-//| dimensions, the member finding ids and the reason they were grouped, so a
-//| merge is always reviewable.
+//| rule, `mergeCluster`). When only some members cite a premise, the severity and
+//| the confidence come from the members that do not, so the unit still gates. If
+//| none of those reaches the confidence floor, every member counts, so the cited
+//| finding is recorded and not dropped. The unit's persisted comment names the
+//| contributing dimensions, the member finding ids and the reason they were
+//| grouped, so a merge is always reviewable.
 //|
 //| ### Refute — a FRESH agent per GATING unit, in parallel
 //|
@@ -1901,8 +1904,11 @@ function checkPartition(reply, ids) {
 // mergeCluster(members, why) — assemble ONE unit from a cluster of two or more
 // ORIGINAL candidate records. Pure; never mutates a member.
 //
-// The REPRESENTATIVE is the highest-confidence member (missing → 0), ties to
-// the lowest flattened `order`. It is the single source of the unit's
+// The unit is decided by its DECIDING members: all of them, except in the mixed
+// cluster described below.
+//
+// The REPRESENTATIVE is the highest-confidence deciding member (missing → 0),
+// ties to the lowest flattened `order`. It is the single source of the unit's
 // `concern`, its narrative (`what_fails` / `why` / `recommendation`) and its
 // `quote` / `path`, AND of the `dim` + `raw` handed to refutePrompt — so the
 // refuter grades exactly the text the unit carries, and a `quote_ok: false`
@@ -1910,18 +1916,23 @@ function checkPartition(reply, ids) {
 // representative's untouched finder object: the refuter sees the
 // representative's OWN severity; the cluster maximum applies to the unit only.
 //
-// NO CONFIDENCE BOOST. The unit's confidence is the MAX member confidence —
-// which is the representative's — and corroboration never raises it, however
-// many dimensions agree. Dimensions reading the same diff with overlapping
+// NO CONFIDENCE BOOST. The unit's confidence is the MAX confidence among the
+// deciding members — which is the representative's — and corroboration never
+// raises it, however many dimensions agree. Dimensions reading the same diff with overlapping
 // prose are correlated by construction, so their agreement is not independent
 // evidence; and confidence feeds CONFIDENCE_FLOOR and therefore gating.
 // Revisiting this needs its own measurement.
 //
-// A DOWNGRADED MEMBER HAS NO SAY WHILE ANOTHER MEMBER GATES. If any member is not
-// downgraded (see `isDowngraded`), the representative and the severity are chosen
-// among those members alone, so one member's premise citation can never take the
-// gating power of the others: the unit cites a premise only when every member
-// does. `concerns` and `mergedFrom` still name them all. `assumed_attacker` is
+// A DOWNGRADED MEMBER HAS NO SAY WHILE ANOTHER MEMBER CAN GATE. In a cluster where
+// some members are downgraded (see `isDowngraded`) and others are not, the others
+// alone decide, so one member's premise citation can never take their gating
+// power: the unit is the one they would have formed by themselves. The exception
+// is when none of them reaches CONFIDENCE_FLOOR. `survives` reads the finding's
+// own confidence, never the refuter's, so that unit could only be dropped, and
+// the cited finding with it. Every member then decides, and a cited finding at
+// or above the floor is recorded with its citation, as it would be alone.
+//
+// `concerns` and `mergedFrom` always name every member. `assumed_attacker` is
 // taken from another member when the representative names none.
 //
 // The unit takes the `order` of its FIRST member, so ordering stays total and
@@ -1934,7 +1945,7 @@ function mergeCluster(members, why) {
     return SEVERITY_RANK[s] != null ? SEVERITY_RANK[s] : 99;
   };
   const weighty = sorted.filter((m) => !isDowngraded(m.finding));
-  const pool = weighty.length > 0 ? weighty : sorted;
+  const pool = weighty.some((m) => conf(m) >= CONFIDENCE_FLOOR) ? weighty : sorted;
   let rep = pool[0];
   for (let i = 1; i < pool.length; i++) {
     if (conf(pool[i]) > conf(rep)) rep = pool[i];
@@ -4283,11 +4294,12 @@ function buildReviewPipeline(mode, deps) {
     //
     // CORRECTNESS OBLIGATION. Consolidation REMOVES candidates, so it does not
     // inherit the budget proof below and needs its own:
-    //   1. The merged unit carries the severity of the most severe member that
-    //      is not downgraded and the max confidence among those members, so it
-    //      gates at least as hard as any member: if any member would have passed
-    //      `survives` and counted toward `hasBlocking`, the merged unit does. It
-    //      is downgraded only when every member is.
+    //   1. If any member that is not downgraded reaches the confidence floor, the
+    //      merged unit carries the most severe severity and the max confidence
+    //      among the members that are not downgraded, so it gates at least as
+    //      hard as any member: if any member would have passed `survives` and
+    //      counted toward `hasBlocking`, the merged unit does. If none does, no
+    //      member could have gated, and the unit may be a downgraded one.
     //   2. The real exposure is ONE refuter verdict replacing N. Unconsolidated,
     //      two refuters can disagree and the surviving duplicate keeps the defect
     //      alive; here one `refuted: true` drops the whole cluster. That is sound

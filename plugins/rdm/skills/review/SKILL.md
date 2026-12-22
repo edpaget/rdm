@@ -360,9 +360,12 @@ is refuted once and counts once against the refutation budget. A merged unit
 takes the most severe member's severity and the highest member confidence,
 carries the union of the members' dimensions, and gets **no** confidence
 boost for corroboration (the rationale lives with the consolidator's merge
-rule, `mergeCluster`). Its persisted comment names the contributing
-dimensions, the member finding ids and the reason they were grouped, so a
-merge is always reviewable.
+rule, `mergeCluster`). When only some members cite a premise, the severity and
+the confidence come from the members that do not, so the unit still gates. If
+none of those reaches the confidence floor, every member counts, so the cited
+finding is recorded and not dropped. The unit's persisted comment names the
+contributing dimensions, the member finding ids and the reason they were
+grouped, so a merge is always reviewable.
 
 ### Refute — a FRESH agent per GATING unit, in parallel
 
