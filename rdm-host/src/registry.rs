@@ -205,7 +205,8 @@ impl fmt::Display for RefusalReason {
             RefusalReason::NameMismatch { expected, found } => write!(
                 f,
                 "it was registered as `{expected}`, but its manifest names it `{found}` — \
-                 register it under the name it gives itself"
+                 register it under that name or, when another extension has it, rename it in \
+                 its manifest"
             ),
             RefusalReason::InvalidKind { kind, error } => write!(
                 f,

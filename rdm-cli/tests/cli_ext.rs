@@ -308,6 +308,7 @@ fn doctor_reports_each_manifest_or_failure() {
         "was not found",
         "mismatch  failed",
         "names it `other`",
+        "rename it in its manifest",
     ] {
         assert!(human.contains(line), "{line:?} not in\n{human}");
     }
