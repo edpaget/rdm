@@ -17,7 +17,6 @@ use rdm_devtools::process::{Hooks, ProcessSpec, Session, run_bounded};
 use serde_json::Value;
 
 use crate::seeded_plan::{SESSION, SeededPlan};
-use crate::workflow_support::Failure;
 use crate::{field, items, must, stderr, stdout};
 
 const PROJECT: &str = "plugin-loop";
@@ -234,11 +233,7 @@ fn errors_and_warnings_stay_on_stderr() {
     // needs_review_warning reads the invoking process's cwd: a branched code
     // repo with no new commit triggers it.
     let code = must(fx.code()).to_owned();
-    must(
-        fx.sandbox
-            .git(&code, &["checkout", "--quiet", "-b", "other-branch"])
-            .map_err(Failure::from),
-    );
+    must(fx.git(&code, &["checkout", "--quiet", "-b", "other-branch"]));
     must(fx.ok(&[
         "task",
         "create",

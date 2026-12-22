@@ -9,12 +9,13 @@
 
 use serde_json::Value;
 
-use crate::{Plan, field, items};
+use crate::seeded_plan::SeededPlan;
+use crate::{field, items, must};
 
 const PROJECT: &str = "groom-proj";
 
-fn report(plan: &Plan) -> Value {
-    plan.json(&[
+fn report(plan: &SeededPlan) -> Value {
+    must(plan.json(&[
         "backlog",
         "report",
         "--older-than",
@@ -23,11 +24,11 @@ fn report(plan: &Plan) -> Value {
         "json",
         "--project",
         PROJECT,
-    ])
+    ]))
 }
 
-fn task(plan: &Plan, slug: &str) -> Value {
-    plan.json(&[
+fn task(plan: &SeededPlan, slug: &str) -> Value {
+    must(plan.json(&[
         "task",
         "show",
         slug,
@@ -35,18 +36,24 @@ fn task(plan: &Plan, slug: &str) -> Value {
         "json",
         "--project",
         PROJECT,
-    ])
+    ]))
 }
 
-fn create_task(plan: &Plan, slug: &str, title: &str, extra: &[&str]) {
+fn create_task(plan: &SeededPlan, slug: &str, title: &str, extra: &[&str]) {
     let mut args = vec!["task", "create", slug, "--title", title];
     args.extend_from_slice(extra);
     args.extend_from_slice(&["--no-edit", "--project", PROJECT]);
-    plan.ok(&args);
+    must(plan.ok(&args));
 }
 
-fn create_roadmap(plan: &Plan, slug: &str, title: &str, body: &str, phase: (&str, &str, &str)) {
-    plan.ok(&[
+fn create_roadmap(
+    plan: &SeededPlan,
+    slug: &str,
+    title: &str,
+    body: &str,
+    phase: (&str, &str, &str),
+) {
+    must(plan.ok(&[
         "roadmap",
         "create",
         slug,
@@ -57,8 +64,8 @@ fn create_roadmap(plan: &Plan, slug: &str, title: &str, body: &str, phase: (&str
         "--no-edit",
         "--project",
         PROJECT,
-    ]);
-    plan.ok(&[
+    ]));
+    must(plan.ok(&[
         "phase",
         "create",
         phase.0,
@@ -73,13 +80,13 @@ fn create_roadmap(plan: &Plan, slug: &str, title: &str, body: &str, phase: (&str
         slug,
         "--project",
         PROJECT,
-    ]);
+    ]));
 }
 
 #[test]
 fn groom_loop_end_to_end() {
-    let plan = Plan::empty();
-    plan.ok(&["init", "--default-project", PROJECT]);
+    let plan = must(SeededPlan::unseeded(PROJECT));
+    must(plan.ok(&["init", "--default-project", PROJECT]));
     // A duplicate pair with distinct tags, so the merge's tag union shows.
     create_task(
         &plan,
@@ -127,7 +134,7 @@ fn groom_loop_end_to_end() {
         "A finished roadmap.",
         ("only", "Only", "the only phase"),
     );
-    plan.ok(&[
+    must(plan.ok(&[
         "phase",
         "update",
         "phase-1-only",
@@ -138,8 +145,8 @@ fn groom_loop_end_to_end() {
         "terminal-rm",
         "--project",
         PROJECT,
-    ]);
-    plan.ok(&["commit", "-m", "seed: groom fixtures"]);
+    ]));
+    must(plan.ok(&["commit", "-m", "seed: groom fixtures"]));
 
     // 1. The report surfaces every signal, each under its own key.
     let before = report(&plan);
@@ -163,7 +170,7 @@ fn groom_loop_end_to_end() {
     assert!(field(&before["archivable_roadmaps"], "roadmap").contains(&"terminal-rm".to_owned()));
 
     // 2. Consolidate a task into an existing roadmap as a new phase.
-    let promoted = plan.ok(&[
+    let promoted = must(plan.ok(&[
         "promote",
         "consolidate-me",
         "--into",
@@ -171,13 +178,13 @@ fn groom_loop_end_to_end() {
         "--no-edit",
         "--project",
         PROJECT,
-    ]);
+    ]));
     assert!(
         promoted.lines().any(|l| l
             == "Consolidated task 'consolidate-me' → roadmap 'existing-rm' as phase 'consolidate-me' (task status: done)"),
         "promote --into confirms the consolidation: {promoted}"
     );
-    let existing = plan.json(&[
+    let existing = must(plan.json(&[
         "roadmap",
         "show",
         "existing-rm",
@@ -185,7 +192,7 @@ fn groom_loop_end_to_end() {
         "json",
         "--project",
         PROJECT,
-    ]);
+    ]));
     assert!(
         field(&existing["phases"], "stem").contains(&"consolidate-me".to_owned()),
         "{existing}"
@@ -200,7 +207,7 @@ fn groom_loop_end_to_end() {
     );
 
     // 3. Merge the duplicate into its twin.
-    let merged = plan.ok(&[
+    let merged = must(plan.ok(&[
         "task",
         "merge",
         "dup-a",
@@ -209,7 +216,7 @@ fn groom_loop_end_to_end() {
         "--no-edit",
         "--project",
         PROJECT,
-    ]);
+    ]));
     assert!(
         merged
             .lines()
@@ -240,7 +247,7 @@ fn groom_loop_end_to_end() {
     );
 
     // 4. Retire a stale task with a reason.
-    plan.ok(&[
+    must(plan.ok(&[
         "task",
         "update",
         "stale-one",
@@ -251,20 +258,20 @@ fn groom_loop_end_to_end() {
         "--no-edit",
         "--project",
         PROJECT,
-    ]);
+    ]));
     let stale = task(&plan, "stale-one");
     assert_eq!(stale["status"], "wont-fix");
     assert_eq!(stale["close_reason"], "no longer relevant");
 
     // 5. Archive the terminal roadmap; the next report no longer offers it.
-    let archived = plan.ok(&["roadmap", "archive", "terminal-rm", "--project", PROJECT]);
+    let archived = must(plan.ok(&["roadmap", "archive", "terminal-rm", "--project", PROJECT]));
     assert!(
         archived
             .lines()
             .any(|l| l.starts_with("Archived roadmap 'terminal-rm'")),
         "roadmap archive confirms: {archived}"
     );
-    let archived_list = plan.json(&[
+    let archived_list = must(plan.json(&[
         "roadmap",
         "list",
         "--archived",
@@ -272,9 +279,9 @@ fn groom_loop_end_to_end() {
         "json",
         "--project",
         PROJECT,
-    ]);
+    ]));
     assert!(field(&archived_list, "slug").contains(&"terminal-rm".to_owned()));
-    let active = plan.json(&["roadmap", "list", "--format", "json", "--project", PROJECT]);
+    let active = must(plan.json(&["roadmap", "list", "--format", "json", "--project", PROJECT]));
     assert!(!field(&active, "slug").contains(&"terminal-rm".to_owned()));
     let after = report(&plan);
     assert!(

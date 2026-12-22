@@ -18,8 +18,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use crate::seeded_plan::{SESSION, SeededPlan};
 use crate::workflow_support::repo_root;
-use crate::{Plan, field, stderr, stdout};
+use crate::{field, must, stderr, stdout};
 
 const PROJECT: &str = "verify";
 const ROADMAP: &str = "verify-demo";
@@ -27,12 +28,12 @@ const PHASE: &str = "phase-1-ping";
 
 /// `rdm <args>` with no `--root`, resolved through the sandbox's global
 /// config the way a sandboxed session would; returns stdout.
-fn rdm_global(plan: &Plan, cwd: &Path, args: &[&str]) -> String {
+fn rdm_global(plan: &SeededPlan, cwd: &Path, args: &[&str]) -> String {
     let out = plan
         .sandbox
         .rdm()
         .args(args)
-        .env("RDM_SESSION", "cli-loop")
+        .env("RDM_SESSION", SESSION)
         .current_dir(cwd)
         .output()
         .expect("spawn rdm");
@@ -47,12 +48,12 @@ fn rdm_global(plan: &Plan, cwd: &Path, args: &[&str]) -> String {
 
 #[test]
 fn session_start_bootstraps_and_manual_land_completes_the_phase() {
-    let plan = Plan::empty();
+    let plan = must(SeededPlan::unseeded(PROJECT));
     let tmp = plan.dir.path();
 
     // A seeded plan repo, pushed to a bare remote standing in for GitHub.
-    plan.ok(&["init", "--default-project", PROJECT]);
-    plan.ok(&[
+    must(plan.ok(&["init", "--default-project", PROJECT]));
+    must(plan.ok(&[
         "roadmap",
         "create",
         ROADMAP,
@@ -63,8 +64,8 @@ fn session_start_bootstraps_and_manual_land_completes_the_phase() {
         "--no-edit",
         "--project",
         PROJECT,
-    ]);
-    plan.ok(&[
+    ]));
+    must(plan.ok(&[
         "phase",
         "create",
         "ping",
@@ -79,19 +80,19 @@ fn session_start_bootstraps_and_manual_land_completes_the_phase() {
         ROADMAP,
         "--project",
         PROJECT,
-    ]);
-    plan.ok(&["commit", "-m", "seed: verify-demo/phase-1-ping"]);
+    ]));
+    must(plan.ok(&["commit", "-m", "seed: verify-demo/phase-1-ping"]));
     let origin = tmp.join("plan-origin.git");
-    plan.git(
+    must(plan.git(
         tmp,
         &[
             "clone",
             "--quiet",
             "--bare",
-            &plan.root.to_string_lossy(),
+            &plan.plan.to_string_lossy(),
             &origin.to_string_lossy(),
         ],
-    );
+    ));
 
     // The sandbox: rdm already installed, and a curl that must never run.
     let bin = plan.sandbox.home.join(".local/bin");
@@ -145,7 +146,7 @@ fn session_start_bootstraps_and_manual_land_completes_the_phase() {
     ))
     .expect("roadmap list json");
     assert!(field(&roadmaps, "slug").contains(&ROADMAP.to_owned()));
-    let phase = |plan: &Plan| -> Value {
+    let phase = |plan: &SeededPlan| -> Value {
         serde_json::from_str(&rdm_global(
             plan,
             tmp,
@@ -169,18 +170,18 @@ fn session_start_bootstraps_and_manual_land_completes_the_phase() {
     // A source commit, then the manual-land step marking the phase done.
     let source = tmp.join("source");
     std::fs::create_dir_all(&source).expect("create source repo");
-    plan.git(&source, &["init", "--quiet", "-b", "main"]);
-    plan.git(
+    must(plan.git(&source, &["init", "--quiet", "-b", "main"]));
+    must(plan.git(
         &source,
         &["commit", "--quiet", "--allow-empty", "-m", "chore: initial"],
-    );
+    ));
     std::fs::write(source.join("feature.txt"), "hello\n").expect("write feature");
-    plan.git(&source, &["add", "feature.txt"]);
-    plan.git(
+    must(plan.git(&source, &["add", "feature.txt"]));
+    must(plan.git(
         &source,
         &["commit", "--quiet", "-m", "feat: implement ping"],
-    );
-    let sha = plan.git(&source, &["rev-parse", "HEAD"]);
+    ));
+    let sha = must(plan.git(&source, &["rev-parse", "HEAD"]));
     let land = |args: &[&str]| {
         let out = plan
             .sandbox
@@ -188,7 +189,7 @@ fn session_start_bootstraps_and_manual_land_completes_the_phase() {
             .arg("--root")
             .arg(&clone)
             .args(args)
-            .env("RDM_SESSION", "cli-loop")
+            .env("RDM_SESSION", SESSION)
             .current_dir(&source)
             .output()
             .expect("run rdm");
@@ -214,10 +215,10 @@ fn session_start_bootstraps_and_manual_land_completes_the_phase() {
     assert_eq!(done["commit"], sha.as_str(), "{done}");
 
     // Close the loop: push the plan update back to the remote.
-    plan.git(&clone, &["push", "--quiet", "origin", "HEAD"]);
-    let pushed = plan.git(
+    must(plan.git(&clone, &["push", "--quiet", "origin", "HEAD"]));
+    let pushed = must(plan.git(
         tmp,
         &["--git-dir", &origin.to_string_lossy(), "rev-parse", "HEAD"],
-    );
-    assert_eq!(pushed, plan.git(&clone, &["rev-parse", "HEAD"]));
+    ));
+    assert_eq!(pushed, must(plan.git(&clone, &["rev-parse", "HEAD"])));
 }

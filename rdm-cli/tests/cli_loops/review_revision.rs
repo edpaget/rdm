@@ -11,7 +11,8 @@
 
 use serde_json::Value;
 
-use crate::{Plan, items, stderr};
+use crate::seeded_plan::SeededPlan;
+use crate::{items, must, stderr};
 
 const PROJECT: &str = "revise-proj";
 
@@ -22,8 +23,8 @@ Repro: post a token minted five seconds in the future.
 Cleanup: the retry helper duplicates backoff logic.
 ";
 
-fn show(plan: &Plan, id: &str) -> Value {
-    plan.json(&[
+fn show(plan: &SeededPlan, id: &str) -> Value {
+    must(plan.json(&[
         "review",
         "show",
         id,
@@ -31,7 +32,7 @@ fn show(plan: &Plan, id: &str) -> Value {
         "json",
         "--project",
         PROJECT,
-    ])
+    ]))
 }
 
 fn comments(review: &Value) -> Vec<Value> {
@@ -56,15 +57,15 @@ fn resolutions(review: &Value, state: &str) -> usize {
         .count()
 }
 
-fn request_ids(plan: &Plan) -> Vec<String> {
-    let v = plan.json(&[
+fn request_ids(plan: &SeededPlan) -> Vec<String> {
+    let v = must(plan.json(&[
         "review",
         "requests",
         "--format",
         "json",
         "--project",
         PROJECT,
-    ]);
+    ]));
     items(&v)
         .iter()
         .filter_map(|r| r["id"].as_str().map(str::to_owned))
@@ -72,8 +73,8 @@ fn request_ids(plan: &Plan) -> Vec<String> {
 }
 
 /// Replaces the task body and commits it; returns the edit's commit.
-fn edit(plan: &Plan, body: &str, msg: &str) -> String {
-    plan.ok(&[
+fn edit(plan: &SeededPlan, body: &str, msg: &str) -> String {
+    must(plan.ok(&[
         "task",
         "update",
         "fix-login",
@@ -82,13 +83,13 @@ fn edit(plan: &Plan, body: &str, msg: &str) -> String {
         "--no-edit",
         "--project",
         PROJECT,
-    ]);
-    plan.ok(&["commit", "-m", msg]);
-    plan.head()
+    ]));
+    must(plan.ok(&["commit", "-m", msg]));
+    must(plan.head())
 }
 
-fn address(plan: &Plan, id: &str, n: &str, sha: &str, reply: &str) {
-    plan.ok(&[
+fn address(plan: &SeededPlan, id: &str, n: &str, sha: &str, reply: &str) {
+    must(plan.ok(&[
         "review",
         "update",
         id,
@@ -102,15 +103,15 @@ fn address(plan: &Plan, id: &str, n: &str, sha: &str, reply: &str) {
         reply,
         "--project",
         PROJECT,
-    ]);
+    ]));
 }
 
 #[test]
 fn revision_loop_end_to_end() {
-    let plan = Plan::empty();
-    plan.ok(&["init"]);
-    plan.ok(&["project", "create", PROJECT, "--title", "Revise Project"]);
-    plan.ok(&[
+    let plan = must(SeededPlan::unseeded(PROJECT));
+    must(plan.ok(&["init"]));
+    must(plan.ok(&["project", "create", PROJECT, "--title", "Revise Project"]));
+    must(plan.ok(&[
         "task",
         "create",
         "fix-login",
@@ -121,11 +122,11 @@ fn revision_loop_end_to_end() {
         "--no-edit",
         "--project",
         PROJECT,
-    ]);
+    ]));
     // The review pins created_commit to a revision holding this body.
-    plan.ok(&["commit", "-m", "seed: add fix-login task"]);
+    must(plan.ok(&["commit", "-m", "seed: add fix-login task"]));
 
-    let started = plan.json(&[
+    let started = must(plan.json(&[
         "review",
         "start",
         "--on",
@@ -137,7 +138,7 @@ fn revision_loop_end_to_end() {
         PROJECT,
         "--format",
         "json",
-    ]);
+    ]));
     let id = started["id"].as_str().expect("review id").to_owned();
     let id = id.as_str();
     let add = |quote: Option<&str>, body: &str| {
@@ -146,7 +147,7 @@ fn revision_loop_end_to_end() {
             args.extend(["--quote", q]);
         }
         args.extend(["--body", body, "--no-edit", "--project", PROJECT]);
-        plan.ok(&args);
+        must(plan.ok(&args));
     };
     add(
         Some("rejects valid tokens"),
@@ -161,7 +162,7 @@ fn revision_loop_end_to_end() {
         "Five seconds is too tight — justify the window.",
     );
     add(None, "Also fold the retry-helper cleanup into this task.");
-    plan.ok(&[
+    must(plan.ok(&[
         "review",
         "submit",
         id,
@@ -172,7 +173,7 @@ fn revision_loop_end_to_end() {
         "--no-edit",
         "--project",
         PROJECT,
-    ]);
+    ]));
     assert!(request_ids(&plan).contains(&id.to_owned()));
 
     // Reword only comment 3's span (its context survives): the anchor drifts.
@@ -229,7 +230,7 @@ fn revision_loop_end_to_end() {
     // C. The drifted anchor: a clarification reply leaves it open, and
     // closing the review is refused without changing anything.
     let question = "The quoted span changed since the review — should the window be justified in the repro, or relaxed in the fix itself?";
-    plan.ok(&[
+    must(plan.ok(&[
         "review",
         "update",
         id,
@@ -239,12 +240,12 @@ fn revision_loop_end_to_end() {
         question,
         "--project",
         PROJECT,
-    ]);
+    ]));
     let sc = show(&plan, id);
     assert_eq!(count(&sc, "status", "open"), 2, "{sc}");
     assert_eq!(comment(&sc, 3)["reply"], question);
-    let head = plan.head();
-    let refused = plan.run_in(
+    let head = must(plan.head());
+    let refused = must(plan.run_in(
         plan.dir.path(),
         &[
             "review",
@@ -255,7 +256,7 @@ fn revision_loop_end_to_end() {
             "--project",
             PROJECT,
         ],
-    );
+    ));
     assert!(
         !refused.status.success(),
         "closing with open comments is refused"
@@ -268,10 +269,14 @@ fn revision_loop_end_to_end() {
     let after_refusal = show(&plan, id);
     assert_eq!(after_refusal["state"], "submitted");
     assert_eq!(count(&after_refusal, "status", "open"), 2);
-    assert_eq!(plan.head(), head, "the refusal made no plan-repo commit");
+    assert_eq!(
+        must(plan.head()),
+        head,
+        "the refusal made no plan-repo commit"
+    );
 
     // D. Wont-fix with a reason and no applied commit.
-    plan.ok(&[
+    must(plan.ok(&[
         "review",
         "update",
         id,
@@ -283,7 +288,7 @@ fn revision_loop_end_to_end() {
         "The retry-helper cleanup is unrelated; tracked as its own task.",
         "--project",
         PROJECT,
-    ]);
+    ]));
     let sd = show(&plan, id);
     assert_eq!(count(&sd, "status", "wont-fix"), 1);
     assert!(
@@ -313,7 +318,7 @@ fn revision_loop_end_to_end() {
         &sha_e,
         "Reviewer confirmed: justified the window in the repro. Anchor had drifted; edit applied against the current body.",
     );
-    plan.ok(&[
+    must(plan.ok(&[
         "review",
         "update",
         id,
@@ -321,7 +326,7 @@ fn revision_loop_end_to_end() {
         "addressed",
         "--project",
         PROJECT,
-    ]);
+    ]));
     let se = show(&plan, id);
     assert_eq!(se["state"], "addressed");
     assert_eq!(count(&se, "status", "open"), 0);
