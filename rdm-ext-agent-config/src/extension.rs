@@ -61,11 +61,6 @@ fn operations() -> Vec<OperationSpec> {
                     string(),
                     "Write to platform-conventional path within this directory"
                 ),
-                "principles_file": described(
-                    string(),
-                    "Path to a principles/conventions file to reference in generated \
-                     instructions"
-                ),
                 "skills": described(
                     boolean(),
                     "Generate skill files instead of instructions (Claude, Codex manual lane, \
@@ -143,7 +138,6 @@ struct EmitInput {
     platform: String,
     project: Option<String>,
     out: Option<String>,
-    principles_file: Option<String>,
     #[serde(default)]
     skills: bool,
     #[serde(default)]
@@ -238,7 +232,6 @@ fn emit(input: EmitInput, host: &mut dyn Host) -> Result<Emission, ExtensionErro
     let out: Option<PathBuf> = input.out.map(PathBuf::from);
     let opts = SkillOptions {
         project: input.project.clone(),
-        principles_file: input.principles_file.clone(),
     };
     let mut emission = Emission::default();
     let written = if input.agents {
@@ -284,7 +277,6 @@ fn emit(input: EmitInput, host: &mut dyn Host) -> Result<Emission, ExtensionErro
             &mut emission,
             platform,
             input.project,
-            input.principles_file,
             reference(host)?,
             input.user,
             out.as_deref(),

@@ -41,4 +41,4 @@ Run that status update from the implementation worktree after confirming its HEA
 
 Handoff must name the item, worktree, branch, source SHA, diff base, checks, and any limitations. Implementation ends at `needs-review`. An independent human or working code-review host must review the actual implementation diff before advancing to `reviewed`; self-checks and a missing review runtime are not approval. Landing is a separate, explicitly authorized operation.
 
-{principles}
+

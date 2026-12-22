@@ -260,6 +260,18 @@ rdm run show "$id" --format json {proj_flag}                          # units, a
 
 Only one unit is open at a time; re-dispatching a unit records its next attempt. Runs are not searchable with `rdm search` — use `rdm run list`.
 
+## Project guidance
+
+A project's architecture rules, its practices and the facts it takes as given are documents in its source repository. Read the ones that apply before you plan or change anything, and follow them:
+
+```bash
+rdm guidance show --stage plan --on phase/<roadmap>/<stem> {proj_flag}   # before planning an item
+rdm guidance show --stage implement --path <source-path> {proj_flag}     # before changing these paths; repeat --path
+rdm guidance list {proj_flag}                                            # every document, with what each is for
+```
+
+A project with no guidance documents gets its `docs/principles.md`, `CLAUDE.md` or `AGENTS.md` from the same commands.
+
 ## Planning workflow
 
 ### Before starting work
@@ -348,4 +360,3 @@ below is the intended review lifecycle, offered as guidance.
 - `open` → `wont-fix` — decided not to do before starting
 - `done` and `wont-fix` are terminal
 {command_reference}
-{principles}

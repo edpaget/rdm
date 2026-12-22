@@ -60,7 +60,7 @@ execution; see the support matrix below.
 
 The checked-in `AGENTS.md` is repository guidance, not generated downstream
 CLI documentation. The four local skills are generated from the downstream
-templates, with `--project rdm --principles-file docs/principles.md`:
+templates, with `--project rdm`:
 
 ```sh
 sh scripts/gen-codex-skills.sh

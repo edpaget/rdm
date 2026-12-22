@@ -12,7 +12,7 @@ allowed-tools:
 ---
 
 Review the *plan* of an rdm roadmap, phase, or task — not its implementation. This skill is a thin shim over the **`rdm-wf-plan-review` Workflow** (`.claude/workflows/rdm-wf-plan-review.js`, provisioned automatically by `rdm agent-config claude --skills`), which runs the whole pipeline end to end. Invoke that workflow and report its result; the domain notes below exist so a human reader understands what it does and can drive it interactively when the workflow is unavailable.
-{principles}
+
 
 ## Invoke the workflow
 

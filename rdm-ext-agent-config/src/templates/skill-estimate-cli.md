@@ -7,7 +7,7 @@ allowed-tools:
 ---
 
 Rate the difficulty of an rdm roadmap's phases by invoking the **`rdm-wf-estimate` Workflow** (`.claude/workflows/rdm-wf-estimate.js`, provisioned automatically by `rdm agent-config claude --skills`). This skill is a **thin shim**: it parses the invocation, hands off to the workflow, and prints the summary the workflow returns. All the loop logic — filtering to the unestimated phases, the parallel rating fan-out, and building the difficulty writeback — lives in the workflow, not in this prose.
-{principles}
+
 ## Contract
 
 **Input** (`$ARGUMENTS`): a **required roadmap slug**, optionally followed by a **phase number** to narrow the run to a single phase, and optionally `--rdm-bin <path>` / `--project <name>`. If no slug is given, stop and say so.

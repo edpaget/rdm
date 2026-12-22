@@ -23,9 +23,9 @@ local linters = new Mapping<String, Step> {
     //
     // The glob is every test input, not just Rust: tests execute the workflow
     // sources, templates, plugin tree, fixtures and generator scripts, and read
-    // docs/principles.md and docs/token-baseline.json, so a change to any of
-    // them must re-run the suite. Over-inclusion is harmless; an omitted input
-    // lets a red suite through. Audit: docs/test-migration-inventory.md § 10.
+    // docs/token-baseline.json, so a change to any of them must re-run the
+    // suite. Over-inclusion is harmless; an omitted input lets a red suite
+    // through. Audit: docs/test-migration-inventory.md § 10.
     ["cargo_nextest"] {
         glob = List(
             "**/*.rs",
@@ -41,7 +41,6 @@ local linters = new Mapping<String, Step> {
             "templates/**",
             "scripts/**",
             "tests/**",
-            "docs/principles.md",
             "docs/token-baseline.json"
         )
         check = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX -u GIT_CONFIG_PARAMETERS cargo nextest run"

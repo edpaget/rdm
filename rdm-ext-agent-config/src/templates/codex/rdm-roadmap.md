@@ -30,4 +30,4 @@ Inspect `"${RDM_BIN:-rdm}" status`, then `"${RDM_BIN:-rdm}" commit -m "docs(plan
 
 Hand the plan to an independent human or a working plan-review host. Codex phase-one support does not provide `rdm-plan-review`; author self-checks are not an independent review and do not authorize implementation. Report exact roadmap/phase references and remaining decisions.
 
-{principles}
+

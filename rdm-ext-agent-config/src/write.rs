@@ -265,7 +265,6 @@ pub(crate) fn write_instruction(
     emission: &mut Emission,
     platform: Platform,
     project: Option<String>,
-    principles_file: Option<String>,
     reference: CommandReference,
     user: bool,
     out: Option<&Path>,
@@ -282,7 +281,6 @@ pub(crate) fn write_instruction(
     let content = generate_agent_config(&AgentConfigOptions {
         platform,
         project,
-        principles_file,
         reference,
     });
     match resolved {
@@ -300,7 +298,6 @@ mod tests {
     fn options() -> SkillOptions {
         SkillOptions {
             project: Some("distro-check".to_string()),
-            principles_file: None,
         }
     }
 
@@ -558,7 +555,6 @@ mod tests {
             &mut emission,
             Platform::Claude,
             Some("demo".to_string()),
-            None,
             CommandReference::default(),
             false,
             None,
@@ -571,7 +567,6 @@ mod tests {
                 generate_agent_config(&AgentConfigOptions {
                     platform: Platform::Claude,
                     project: Some("demo".to_string()),
-                    principles_file: None,
                     reference: CommandReference::default(),
                 })
                 .as_str()

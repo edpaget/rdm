@@ -22,8 +22,8 @@
 #   <!-- rdm:review-spec:end -->
 #
 # in each consumer template. Everything outside those markers — the CLI tool
-# narrative, the `{proj_flag}` / `{principles}` placeholders, model resolution
-# prose — stays hand-authored.
+# narrative, the `{proj_flag}` placeholder, model resolution prose — stays
+# hand-authored.
 #
 # Target axis: --target shipped|local (default: shipped).
 #
@@ -183,7 +183,7 @@ fi
 # and this repo's local skill copy, and nothing substitutes placeholders in the
 # latter — so it must be free of surface-specific template placeholders. Reject
 # rather than ship an unrendered `{proj_flag}` into a generated skill.
-if grep -nE '\{proj_flag\}|\{proj_param\}|\{t_[a-z_]+\}|\{principles\}' "$specfile" >&2; then
+if grep -nE '\{proj_flag\}|\{proj_param\}|\{t_[a-z_]+\}' "$specfile" >&2; then
     echo "error: the shared review spec must not contain template placeholders — they cannot render in both the shipped cli template and the local skill" >&2
     exit 1
 fi

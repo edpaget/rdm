@@ -9,7 +9,7 @@ allowed-tools:
 Run a batched **grooming pass** over the backlog by invoking the **`rdm-wf-backlog` Workflow** (`.claude/workflows/rdm-wf-backlog.js`, provisioned automatically by `rdm agent-config claude --skills`). This skill is a **thin shim**: it parses the invocation, hands off to the workflow, and prints the batched plan the workflow returns. All the analysis — the category registry, the per-category grooming rules (retire-vs-consolidate, survivor-pick, existing-roadmap check, archive rationale), and the batch consolidation — lives in the workflow, not in this prose.
 
 **Non-mutation guarantee:** the workflow runs NO Bash at all — it dispatches read-only analyzer agents and nothing else — and every analyzer agent is explicitly instructed to propose text only, never to execute a mutating command. It never runs `create`, `update`, `merge`, `archive`, `promote`, `rdm commit`, or `rdm discard`. Every action is a `{command, rationale}` pair for a human to run later, never executed here. The `allowed-tools` above deliberately omit `Read`/`Write`/`Edit`: this skill's only output is its final chat message.
-{principles}
+
 ## Contract
 
 **Input** (`$ARGUMENTS`): all optional — `[--rdm-bin <path>]`, `[--project <name>]`, `[--older-than <days>]`, `[--tag <tag>]`. There is no positional argument naming an item to change, because this skill changes nothing.

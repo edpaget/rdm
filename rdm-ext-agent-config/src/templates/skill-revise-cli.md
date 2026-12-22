@@ -11,7 +11,7 @@ allowed-tools:
 Act on submitted document reviews with verdict `request-changes`: work through each comment, apply the requested edits through `rdm` update commands, and drive the review to `addressed`. This is not `rdm-review` (which reviews *implementations*) — this skill acts on *document* reviews of roadmaps, phases, and tasks.
 
 `$ARGUMENTS` may name a specific review id; when empty, work every review in the queue.
-{principles}
+
 ## Steps
 
 ### 1. Discover the queue

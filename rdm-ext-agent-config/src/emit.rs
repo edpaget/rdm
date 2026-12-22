@@ -187,11 +187,9 @@ pub struct AgentConfigOptions {
     pub platform: Platform,
     /// Project name to embed in examples. If `None`, uses `<PROJECT>` placeholder.
     pub project: Option<String>,
-    /// Optional path to a principles file to reference in generated output.
-    pub principles_file: Option<String>,
     /// The registered operations and their commands, rendered as the
-    /// guide's `## Command reference` section, before any principles
-    /// section; an empty reference renders no section.
+    /// guide's `## Command reference` section, which ends it; an empty
+    /// reference renders no section.
     pub reference: CommandReference,
 }
 
@@ -210,17 +208,12 @@ pub struct AgentConfigOptions {
 /// let content = generate_agent_config(&AgentConfigOptions {
 ///     platform: Platform::AgentsMd,
 ///     project: Some("myproj".to_string()),
-///     principles_file: None,
 ///     reference: CommandReference::default(),
 /// });
 /// assert!(content.contains("--project myproj"));
 /// ```
 pub fn generate_agent_config(opts: &AgentConfigOptions) -> String {
-    let instructions = agent_instructions(
-        opts.project.as_deref(),
-        opts.principles_file.as_deref(),
-        &opts.reference,
-    );
+    let instructions = agent_instructions(opts.project.as_deref(), &opts.reference);
 
     match opts.platform {
         Platform::Codex => format!(
@@ -247,15 +240,8 @@ fn proj_flag_str(project: Option<&str>) -> String {
 /// A non-empty `reference` renders as a section after a blank line, in
 /// place of `{command_reference}`; an empty one leaves nothing there, so
 /// the guide is the template alone.
-fn agent_instructions(
-    project: Option<&str>,
-    principles_file: Option<&str>,
-    reference: &CommandReference,
-) -> String {
+fn agent_instructions(project: Option<&str>, reference: &CommandReference) -> String {
     let proj_flag = proj_flag_str(project);
-    let principles = principles_file
-        .map(|p| format!("\n\n{}", section_principles(p)))
-        .unwrap_or_default();
     let reference = match reference.render() {
         section if section.is_empty() => section,
         section => format!("\n{section}"),
@@ -263,7 +249,6 @@ fn agent_instructions(
     include_str!("templates/instructions-cli.md")
         .replace("{proj_flag}", &proj_flag)
         .replace("{command_reference}", &reference)
-        .replace("\n{principles}", &principles)
 }
 
 /// A generated skill file with its relative path and content.
@@ -277,7 +262,7 @@ pub struct SkillFile {
 /// A generated Workflow-tool script with its relative path and content.
 ///
 /// Unlike [`SkillFile`], workflow content is emitted verbatim: there is no
-/// project/principles substitution pass, because BOTH environment axes the
+/// project substitution pass, because BOTH environment axes the
 /// scripts depend on are RUNTIME arguments the caller supplies — the rdm
 /// executable (`rdmBin`, required and fail-closed) and the plan project
 /// (`project`, optional and applied only to project-scoped subcommands). The
@@ -297,7 +282,7 @@ pub struct WorkflowFile {
 /// and content.
 ///
 /// Modeled on [`WorkflowFile`]: agent definitions are emitted verbatim, with
-/// no project/principles substitution pass, since a `name`/`tools`
+/// no project substitution pass, since a `name`/`tools`
 /// frontmatter definition has no per-project or per-executable content to
 /// substitute.
 pub struct AgentFile {
@@ -311,8 +296,6 @@ pub struct AgentFile {
 pub struct SkillOptions {
     /// Project name to embed in skill CLI invocations.
     pub project: Option<String>,
-    /// Optional path to a principles file to reference.
-    pub principles_file: Option<String>,
 }
 
 /// Generates Claude Code skill definition files.
@@ -332,26 +315,24 @@ pub struct SkillOptions {
 ///
 /// let skills = generate_skills(&SkillOptions {
 ///     project: Some("myproj".to_string()),
-///     principles_file: None,
 /// });
 /// assert_eq!(skills.len(), 11);
 /// assert!(skills[0].content.contains("--project myproj"));
 /// ```
 pub fn generate_skills(opts: &SkillOptions) -> Vec<SkillFile> {
-    let principles_note = opts.principles_file.as_deref().map(skill_principles_note);
     let proj_flag = proj_flag_str(opts.project.as_deref());
     vec![
-        skill_roadmap(&proj_flag, principles_note.as_deref()),
-        skill_do(&proj_flag, principles_note.as_deref()),
-        skill_review(&proj_flag, principles_note.as_deref()),
-        skill_document(&proj_flag, principles_note.as_deref()),
-        skill_estimate(&proj_flag, principles_note.as_deref()),
-        skill_dispatch_phase(&proj_flag, principles_note.as_deref()),
-        skill_autopilot(&proj_flag, principles_note.as_deref()),
-        skill_land(&proj_flag, principles_note.as_deref()),
-        skill_revise(&proj_flag, principles_note.as_deref()),
-        skill_plan_review(&proj_flag, principles_note.as_deref()),
-        skill_backlog(&proj_flag, principles_note.as_deref()),
+        skill_roadmap(&proj_flag),
+        skill_do(&proj_flag),
+        skill_review(&proj_flag),
+        skill_document(&proj_flag),
+        skill_estimate(&proj_flag),
+        skill_dispatch_phase(&proj_flag),
+        skill_autopilot(&proj_flag),
+        skill_land(&proj_flag),
+        skill_revise(&proj_flag),
+        skill_plan_review(&proj_flag),
+        skill_backlog(&proj_flag),
     ]
 }
 
@@ -361,11 +342,6 @@ pub const CODEX_SUPPORT_NOTE: &str = "Available: rdm-roadmap, rdm-do (manual imp
 /// Generates the supported Codex manual skills, without Claude workflow dependencies.
 pub fn generate_codex_skills(opts: &SkillOptions) -> Vec<SkillFile> {
     let project = proj_flag_str(opts.project.as_deref());
-    let principles = opts
-        .principles_file
-        .as_deref()
-        .map(skill_principles_note)
-        .unwrap_or_default();
     [
         (
             "rdm-roadmap/SKILL.md",
@@ -384,9 +360,7 @@ pub fn generate_codex_skills(opts: &SkillOptions) -> Vec<SkillFile> {
     .into_iter()
     .map(|(relative_path, template)| SkillFile {
         relative_path,
-        content: template
-            .replace("{proj_flag}", &project)
-            .replace("{principles}", &principles),
+        content: template.replace("{proj_flag}", &project),
     })
     .collect()
 }
@@ -502,7 +476,7 @@ const SHIPPED_WORKFLOWS: [(&str, &str); 5] = [
 ///
 /// These are the already-stamped `.claude/workflows/*.js` consumers from this
 /// repo's own dogfood setup, embedded verbatim via `include_str!` and returned
-/// unmodified — there is no project/principles substitution, unlike
+/// unmodified — there is no project substitution, unlike
 /// [`generate_skills`]'s `render_skill` pass. This is a separate emission
 /// surface from `generate_skills`/`SkillFile`, not folded into it: the two
 /// counts (skills vs. workflows) are independent and should not be summed
@@ -597,7 +571,7 @@ const SHIPPED_AGENTS: [(&str, &str); 6] = [
 /// This is a separate emission surface from [`generate_skills`] and
 /// [`generate_workflows`] — its own count should not be summed with either.
 /// Agent definitions are embedded verbatim via `include_str!` and returned
-/// unmodified, with no project/principles substitution, exactly like
+/// unmodified, with no project substitution, exactly like
 /// [`generate_workflows`].
 ///
 /// # Examples
@@ -1406,7 +1380,6 @@ pub fn generate_plugin_manifest() -> String {
 ///
 /// let skills = generate_plugin_skills(&SkillOptions {
 ///     project: Some("myproj".to_string()),
-///     principles_file: None,
 /// });
 /// assert_eq!(skills.len(), 11);
 /// assert_eq!(skills[0].relative_path, "skills/roadmap/SKILL.md");
@@ -1521,7 +1494,6 @@ pub fn generate_plugin_agents() -> Vec<PluginFile> {
 ///
 /// let files = generate_plugin_files(&SkillOptions {
 ///     project: None,
-///     principles_file: None,
 /// });
 /// assert_eq!(files.len(), 22);
 /// assert_eq!(files[0].relative_path, ".claude-plugin/plugin.json");
@@ -1537,162 +1509,129 @@ pub fn generate_plugin_files(opts: &SkillOptions) -> Vec<PluginFile> {
     files
 }
 
-fn skill_principles_note(path: &str) -> String {
-    format!(
-        "\n## Principles\n\nRead `{path}` before starting. It contains project conventions that should guide your work."
-    )
+fn render_skill(template: &str, proj_placeholder: &str, proj_value: &str) -> String {
+    template.replace(proj_placeholder, proj_value)
 }
 
-fn render_skill(
-    template: &str,
-    proj_placeholder: &str,
-    proj_value: &str,
-    principles_note: Option<&str>,
-) -> String {
-    let principles = principles_note.unwrap_or("");
-    template
-        .replace(proj_placeholder, proj_value)
-        .replace("{principles}", principles)
-}
-
-fn skill_roadmap(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_roadmap(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-roadmap/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-roadmap-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
 }
 
-fn skill_do(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_do(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-do/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-do-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
 }
 
-fn skill_document(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_document(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-document/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-document-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
 }
 
-fn skill_review(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_review(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-review/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-review-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
 }
 
-fn skill_estimate(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_estimate(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-estimate/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-estimate-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
 }
 
-fn skill_dispatch_phase(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_dispatch_phase(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-dispatch-phase/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-dispatch-phase-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
 }
 
-fn skill_autopilot(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_autopilot(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-autopilot/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-autopilot-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
 }
 
-fn skill_land(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_land(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-land/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-land-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
 }
 
-fn skill_revise(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_revise(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-revise/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-revise-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
 }
 
-fn skill_backlog(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_backlog(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-backlog/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-backlog-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
 }
 
-fn skill_plan_review(proj_flag: &str, principles_note: Option<&str>) -> SkillFile {
+fn skill_plan_review(proj_flag: &str) -> SkillFile {
     SkillFile {
         relative_path: "rdm-plan-review/SKILL.md",
         content: render_skill(
             include_str!("templates/skill-plan-review-cli.md"),
             "{proj_flag}",
             proj_flag,
-            principles_note,
         ),
     }
-}
-
-fn section_principles(path: &str) -> String {
-    format!(
-        r#"## Principles
-
-Read `{path}` before starting implementation work. It contains project conventions and design principles that should guide your decisions."#
-    )
 }
 
 #[cfg(test)]
@@ -1725,7 +1664,6 @@ mod tests {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         for skill in generate_codex_skills(&SkillOptions {
             project: Some("rdm".into()),
-            principles_file: Some("docs/principles.md".into()),
         }) {
             let local = repo.join(".agents/skills").join(skill.relative_path);
             assert_eq!(
@@ -1747,10 +1685,7 @@ mod tests {
             Some(".agents/skills")
         );
         for project in [None, Some("acme".to_string())] {
-            let skills = generate_codex_skills(&SkillOptions {
-                project,
-                principles_file: Some("docs/principles.md".to_string()),
-            });
+            let skills = generate_codex_skills(&SkillOptions { project });
             assert_eq!(skills.len(), 4);
             for skill in skills {
                 let yaml = skill.content.split("---").nth(1).unwrap();
@@ -1761,14 +1696,7 @@ mod tests {
                     skill.relative_path
                 );
                 assert!(!meta["description"].as_str().unwrap().is_empty());
-                assert!(skill.content.contains("docs/principles.md"));
-                for unresolved in [
-                    "{proj_flag}",
-                    "{principles}",
-                    "Workflow(",
-                    ".claude/",
-                    "$ARGUMENTS",
-                ] {
+                for unresolved in ["{proj_flag}", "Workflow(", ".claude/", "$ARGUMENTS"] {
                     assert!(
                         !skill.content.contains(unresolved),
                         "{}: {unresolved}",
@@ -1889,7 +1817,6 @@ mod tests {
         let content = generate_agent_config(&AgentConfigOptions {
             platform: Platform::AgentsMd,
             project: Some("myproj".to_string()),
-            principles_file: None,
             reference: CommandReference::default(),
         });
         assert!(content.contains("--project myproj"));
@@ -1901,7 +1828,6 @@ mod tests {
         let content = generate_agent_config(&AgentConfigOptions {
             platform: Platform::AgentsMd,
             project: None,
-            principles_file: None,
             reference: CommandReference::default(),
         });
         assert!(content.contains("rdm link check --on <ref> --project <PROJECT>"));
@@ -1921,7 +1847,6 @@ mod tests {
         let content = generate_agent_config(&AgentConfigOptions {
             platform: Platform::AgentsMd,
             project: None,
-            principles_file: None,
             reference: CommandReference::default(),
         });
         assert!(content.contains("--project <PROJECT>"));
@@ -1932,7 +1857,6 @@ mod tests {
         let content = generate_agent_config(&AgentConfigOptions {
             platform: Platform::Cursor,
             project: None,
-            principles_file: None,
             reference: CommandReference::default(),
         });
         assert!(content.starts_with("---\n"));
@@ -1945,7 +1869,6 @@ mod tests {
         let content = generate_agent_config(&AgentConfigOptions {
             platform: Platform::Claude,
             project: None,
-            principles_file: None,
             reference: CommandReference::default(),
         });
         assert!(!content.starts_with("---"));
@@ -1956,43 +1879,16 @@ mod tests {
         let content = generate_agent_config(&AgentConfigOptions {
             platform: Platform::Copilot,
             project: None,
-            principles_file: None,
             reference: CommandReference::default(),
         });
         assert!(!content.starts_with("---"));
-    }
-
-    #[test]
-    fn principles_section_included_when_file_specified() {
-        let content = generate_agent_config(&AgentConfigOptions {
-            platform: Platform::AgentsMd,
-            project: None,
-            principles_file: Some("docs/principles.md".to_string()),
-            reference: CommandReference::default(),
-        });
-        assert!(content.contains("## Principles"));
-        assert!(content.contains("docs/principles.md"));
-    }
-
-    #[test]
-    fn principles_section_excluded_when_no_file() {
-        let content = generate_agent_config(&AgentConfigOptions {
-            platform: Platform::AgentsMd,
-            project: None,
-            principles_file: None,
-            reference: CommandReference::default(),
-        });
-        assert!(!content.contains("## Principles"));
     }
 
     // --- Skill generation tests ---
 
     #[test]
     fn generate_skills_returns_eleven_files() {
-        let skills = generate_skills(&SkillOptions {
-            project: None,
-            principles_file: None,
-        });
+        let skills = generate_skills(&SkillOptions { project: None });
         // Workflows are a separate emission surface (see `generate_workflows`)
         // and are not counted here — this assertion should not grow when the
         // workflow lane gains or loses files.
@@ -2001,10 +1897,7 @@ mod tests {
 
     #[test]
     fn generate_skills_correct_paths() {
-        let skills = generate_skills(&SkillOptions {
-            project: None,
-            principles_file: None,
-        });
+        let skills = generate_skills(&SkillOptions { project: None });
         assert_eq!(skills[0].relative_path, "rdm-roadmap/SKILL.md");
         assert_eq!(skills[1].relative_path, "rdm-do/SKILL.md");
         assert_eq!(skills[2].relative_path, "rdm-review/SKILL.md");
@@ -2650,14 +2543,13 @@ mod tests {
     fn instructions_leave_no_unsubstituted_placeholders() {
         let reference = sample_reference();
         for content in [
-            agent_instructions(None, None, &CommandReference::default()),
-            agent_instructions(Some("myproj"), None, &CommandReference::default()),
-            agent_instructions(Some("myproj"), Some("docs/principles.md"), &reference),
+            agent_instructions(None, &CommandReference::default()),
+            agent_instructions(Some("myproj"), &CommandReference::default()),
+            agent_instructions(Some("myproj"), &reference),
         ] {
             assert!(!content.contains("{proj_flag}"));
             assert!(!content.contains("{proj_param}"));
             assert!(!content.contains("{command_reference}"));
-            assert!(!content.contains("{principles}"));
         }
     }
 
@@ -2681,42 +2573,36 @@ mod tests {
         let reference = sample_reference();
         let section = reference.render();
         for platform in [Platform::Claude, Platform::Cursor, Platform::Codex] {
-            for principles_file in [None, Some("docs/principles.md".to_string())] {
-                let render = |reference: CommandReference| {
-                    generate_agent_config(&AgentConfigOptions {
-                        platform,
-                        project: Some("myproj".to_string()),
-                        principles_file: principles_file.clone(),
-                        reference,
-                    })
-                };
-                let without = render(CommandReference::default());
-                let with = render(reference.clone());
-                assert_eq!(with.matches(section.as_str()).count(), 1);
-                assert_eq!(
-                    with.replacen(&format!("\n{section}"), "", 1),
-                    without,
-                    "{platform:?}, principles {principles_file:?}"
-                );
-            }
+            let render = |reference: CommandReference| {
+                generate_agent_config(&AgentConfigOptions {
+                    platform,
+                    project: Some("myproj".to_string()),
+                    reference,
+                })
+            };
+            let without = render(CommandReference::default());
+            let with = render(reference.clone());
+            assert_eq!(with.matches(section.as_str()).count(), 1);
+            assert_eq!(
+                with.replacen(&format!("\n{section}"), "", 1),
+                without,
+                "{platform:?}"
+            );
         }
     }
 
     #[test]
-    fn without_principles_the_reference_ends_the_guide_with_one_newline() {
+    fn the_reference_ends_the_guide_with_one_newline() {
         let reference = sample_reference();
-        let without = agent_instructions(None, None, &CommandReference::default());
-        let with = agent_instructions(None, None, &reference);
+        let without = agent_instructions(None, &CommandReference::default());
+        let with = agent_instructions(None, &reference);
         assert_eq!(with, format!("{without}\n{}", reference.render()));
         assert!(with.ends_with("`doc.list`\n") && !with.ends_with("\n\n"));
     }
 
     #[test]
     fn skills_have_yaml_frontmatter() {
-        let skills = generate_skills(&SkillOptions {
-            project: None,
-            principles_file: None,
-        });
+        let skills = generate_skills(&SkillOptions { project: None });
         for skill in &skills {
             assert!(
                 skill.content.starts_with("---\n"),
@@ -2740,7 +2626,6 @@ mod tests {
     fn skills_use_project_flag() {
         let skills = generate_skills(&SkillOptions {
             project: Some("myproj".to_string()),
-            principles_file: None,
         });
         for skill in &skills {
             assert!(
@@ -2758,49 +2643,11 @@ mod tests {
 
     #[test]
     fn skills_use_placeholder_without_project() {
-        let skills = generate_skills(&SkillOptions {
-            project: None,
-            principles_file: None,
-        });
+        let skills = generate_skills(&SkillOptions { project: None });
         for skill in &skills {
             assert!(
                 skill.content.contains("--project <PROJECT>"),
                 "skill {} missing placeholder",
-                skill.relative_path
-            );
-        }
-    }
-
-    #[test]
-    fn skills_include_principles_when_specified() {
-        let skills = generate_skills(&SkillOptions {
-            project: None,
-            principles_file: Some("docs/principles.md".to_string()),
-        });
-        for skill in &skills {
-            assert!(
-                skill.content.contains("## Principles"),
-                "skill {} missing principles",
-                skill.relative_path
-            );
-            assert!(
-                skill.content.contains("docs/principles.md"),
-                "skill {} missing principles path",
-                skill.relative_path
-            );
-        }
-    }
-
-    #[test]
-    fn skills_exclude_principles_when_not_specified() {
-        let skills = generate_skills(&SkillOptions {
-            project: None,
-            principles_file: None,
-        });
-        for skill in &skills {
-            assert!(
-                !skill.content.contains("## Principles"),
-                "skill {} has unexpected principles",
                 skill.relative_path
             );
         }
@@ -2817,22 +2664,15 @@ mod tests {
 
     /// The two canonical [`SkillOptions`] combinations the raw-emission
     /// baseline covers, each paired with the key prefix it contributes to the
-    /// fixture map: the CLI surface with and without a project name and a
-    /// principles file (the only two axes `generate_skills` substitutes on).
+    /// fixture map: the CLI surface with and without a project name (the only
+    /// axis `generate_skills` substitutes on).
     fn raw_baseline_combos() -> Vec<(&'static str, SkillOptions)> {
         vec![
-            (
-                "cli-bare",
-                SkillOptions {
-                    project: None,
-                    principles_file: None,
-                },
-            ),
+            ("cli-bare", SkillOptions { project: None }),
             (
                 "cli-full",
                 SkillOptions {
                     project: Some("demo".to_string()),
-                    principles_file: Some("PRINCIPLES.md".to_string()),
                 },
             ),
         ]
@@ -2861,7 +2701,6 @@ mod tests {
             let agent_config = generate_agent_config(&AgentConfigOptions {
                 platform: Platform::Claude,
                 project: opts.project.clone(),
-                principles_file: opts.principles_file.clone(),
                 reference: CommandReference::default(),
             });
             map.insert(
@@ -2960,7 +2799,6 @@ mod tests {
     fn plugin_test_opts() -> SkillOptions {
         SkillOptions {
             project: Some("demo".to_string()),
-            principles_file: None,
         }
     }
 
@@ -3129,115 +2967,111 @@ mod tests {
             })
             .collect();
 
-        for principles in [None, Some("PRINCIPLES.md".to_string())] {
-            let opts = SkillOptions {
-                project: Some("demo".to_string()),
-                principles_file: principles.clone(),
-            };
-            let skills = generate_plugin_skills(&opts);
-            let joined: String = skills
-                .iter()
-                .map(|s| s.content.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
+        let opts = SkillOptions {
+            project: Some("demo".to_string()),
+        };
+        let skills = generate_plugin_skills(&opts);
+        let joined: String = skills
+            .iter()
+            .map(|s| s.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
 
+        assert_eq!(
+            joined.matches(".claude/workflows/").count(),
+            0,
+            "a plugin skill body still carries a `.claude/workflows/` path"
+        );
+        assert_eq!(
+            joined.matches("${CLAUDE_PLUGIN_ROOT}").count(),
+            0,
+            "the scriptPath branch was not the Phase-1 decision"
+        );
+        assert_eq!(joined.matches("scriptPath").count(), 0);
+        assert_eq!(
+            joined.matches("provisioned automatically by").count(),
+            0,
+            "plugin shims are not provisioned by `agent-config --skills`"
+        );
+
+        // EVERY mention of a shipped engine is namespaced, not just
+        // the ones that happened to sit inside a `.claude/workflows/`
+        // path literal. A plugin-installed shim reaches its engine
+        // only through the `rdm:` namespace, so a bare stem left in an
+        // operative "invoke the Workflow with …" instruction would not
+        // resolve at runtime.
+        let plugin_tokens = rdm_tokens(&joined);
+        for stem in &engine_stems {
+            let total = count_of(&plugin_tokens, stem.as_str());
+            let namespaced = joined.matches(&format!("{PLUGIN_NAME}:{stem}")).count();
             assert_eq!(
-                joined.matches(".claude/workflows/").count(),
+                total - namespaced,
                 0,
-                "a plugin skill body still carries a `.claude/workflows/` path"
+                "{total} mentions of {stem} but only {namespaced} namespaced — \
+                 a bare engine reference survives in a plugin skill body"
             );
-            assert_eq!(
-                joined.matches("${CLAUDE_PLUGIN_ROOT}").count(),
-                0,
-                "the scriptPath branch was not the Phase-1 decision"
-            );
-            assert_eq!(joined.matches("scriptPath").count(), 0);
-            assert_eq!(
-                joined.matches("provisioned automatically by").count(),
-                0,
-                "plugin shims are not provisioned by `agent-config --skills`"
-            );
+        }
 
-            // EVERY mention of a shipped engine is namespaced, not just
-            // the ones that happened to sit inside a `.claude/workflows/`
-            // path literal. A plugin-installed shim reaches its engine
-            // only through the `rdm:` namespace, so a bare stem left in an
-            // operative "invoke the Workflow with …" instruction would not
-            // resolve at runtime.
-            let plugin_tokens = rdm_tokens(&joined);
-            for stem in &engine_stems {
-                let total = count_of(&plugin_tokens, stem.as_str());
-                let namespaced = joined.matches(&format!("{PLUGIN_NAME}:{stem}")).count();
-                assert_eq!(
-                    total - namespaced,
-                    0,
-                    "{total} mentions of {stem} but only {namespaced} namespaced — \
-                     a bare engine reference survives in a plugin skill body"
-                );
-            }
+        // Non-vacuity: the shim engine really is referenced, and by
+        // every mention the raw surface makes of it.
+        let raw_joined: String = generate_skills(&opts)
+            .iter()
+            .map(|s| s.content.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        // Anchored on the CODE-REVIEW engine, not the dispatch one: since the
+        // prose orchestrator replaced the per-phase engine, no emitted skill
+        // mentions `rdm-wf-dispatch-phase` at all, which would make a
+        // non-vacuity check on it vacuous in the opposite direction.
+        let raw_review = count_of(&rdm_tokens(&raw_joined), "rdm-wf-review-refute-fix");
+        assert!(raw_review > 0, "the check would be vacuous");
+        assert_eq!(
+            joined.matches("rdm:rdm-wf-review-refute-fix").count(),
+            raw_review,
+            "expected all {raw_review} raw engine mentions to be namespaced"
+        );
 
-            // Non-vacuity: the shim engine really is referenced, and by
-            // every mention the raw surface makes of it.
-            let raw_joined: String = generate_skills(&opts)
-                .iter()
-                .map(|s| s.content.clone())
-                .collect::<Vec<_>>()
-                .join("\n");
-            // Anchored on the CODE-REVIEW engine, not the dispatch one: since the
-            // prose orchestrator replaced the per-phase engine, no emitted skill
-            // mentions `rdm-wf-dispatch-phase` at all, which would make a
-            // non-vacuity check on it vacuous in the opposite direction.
-            let raw_review = count_of(&rdm_tokens(&raw_joined), "rdm-wf-review-refute-fix");
-            assert!(raw_review > 0, "the check would be vacuous");
-            assert_eq!(
-                joined.matches("rdm:rdm-wf-review-refute-fix").count(),
-                raw_review,
-                "expected all {raw_review} raw engine mentions to be namespaced"
+        // Every namespaced reference the rewrite emits names a real
+        // emitted engine — no `rdm:` prefix is ever attached to a
+        // stem the plugin does not ship. Scoped to the invocation form
+        // the rewrite produces; the templates also carry unrelated
+        // pre-existing `<!-- rdm:review-spec:… -->` generator markers,
+        // which are HTML comments rather than engine references, and
+        // the document-linking roadmap's `rdm:` URI scheme
+        // (`rdm:roadmap/…`, `rdm:phase/…`, `rdm:task/…`,
+        // `rdm:review/…`, `rdm:src/…`) taught in the Linking-aware
+        // skill templates — a distinct namespace that happens to share
+        // the `rdm:` prefix syntax with engine invocation but is never
+        // rewritten (it names plan-repo items and source files, not
+        // shipped engines).
+        // Plugin-scoped AGENT names (`rdm:rdm-effort-<level>`) are the
+        // third legitimate `rdm:` form: they must name an agent the plugin
+        // emits, or be the `rdm:rdm-effort-<…>` placeholder a skill fills
+        // in with a resolved effort.
+        const LINK_SCHEME_KINDS: [&str; 5] = ["roadmap", "phase", "task", "review", "src"];
+        let agent_stems: Vec<String> = generate_plugin_agents()
+            .iter()
+            .map(|f| {
+                f.relative_path
+                    .trim_start_matches("agents/")
+                    .trim_end_matches(".md")
+                    .to_string()
+            })
+            .collect();
+        for (idx, _) in joined.match_indices("`rdm:") {
+            let rest = &joined[idx + "`rdm:".len()..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                .unwrap_or(rest.len());
+            let named = &rest[..end];
+            let effort_placeholder = named == EFFORT_AGENT_PREFIX && rest[end..].starts_with('<');
+            assert!(
+                engine_stems.iter().any(|s| s == named)
+                    || agent_stems.iter().any(|s| s == named)
+                    || effort_placeholder
+                    || LINK_SCHEME_KINDS.contains(&named),
+                "`rdm:{named}` names no emitted engine, no emitted agent and no known link-scheme kind"
             );
-
-            // Every namespaced reference the rewrite emits names a real
-            // emitted engine — no `rdm:` prefix is ever attached to a
-            // stem the plugin does not ship. Scoped to the invocation form
-            // the rewrite produces; the templates also carry unrelated
-            // pre-existing `<!-- rdm:review-spec:… -->` generator markers,
-            // which are HTML comments rather than engine references, and
-            // the document-linking roadmap's `rdm:` URI scheme
-            // (`rdm:roadmap/…`, `rdm:phase/…`, `rdm:task/…`,
-            // `rdm:review/…`, `rdm:src/…`) taught in the Linking-aware
-            // skill templates — a distinct namespace that happens to share
-            // the `rdm:` prefix syntax with engine invocation but is never
-            // rewritten (it names plan-repo items and source files, not
-            // shipped engines).
-            // Plugin-scoped AGENT names (`rdm:rdm-effort-<level>`) are the
-            // third legitimate `rdm:` form: they must name an agent the plugin
-            // emits, or be the `rdm:rdm-effort-<…>` placeholder a skill fills
-            // in with a resolved effort.
-            const LINK_SCHEME_KINDS: [&str; 5] = ["roadmap", "phase", "task", "review", "src"];
-            let agent_stems: Vec<String> = generate_plugin_agents()
-                .iter()
-                .map(|f| {
-                    f.relative_path
-                        .trim_start_matches("agents/")
-                        .trim_end_matches(".md")
-                        .to_string()
-                })
-                .collect();
-            for (idx, _) in joined.match_indices("`rdm:") {
-                let rest = &joined[idx + "`rdm:".len()..];
-                let end = rest
-                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-                    .unwrap_or(rest.len());
-                let named = &rest[..end];
-                let effort_placeholder =
-                    named == EFFORT_AGENT_PREFIX && rest[end..].starts_with('<');
-                assert!(
-                    engine_stems.iter().any(|s| s == named)
-                        || agent_stems.iter().any(|s| s == named)
-                        || effort_placeholder
-                        || LINK_SCHEME_KINDS.contains(&named),
-                    "`rdm:{named}` names no emitted engine, no emitted agent and no known link-scheme kind"
-                );
-            }
         }
     }
 

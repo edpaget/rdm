@@ -89,7 +89,6 @@ fn codex_project_emits_instructions_and_supported_skills() {
         );
         assert!(content.contains("--project acme"));
         assert!(!content.contains("{proj_flag}"));
-        assert!(!content.contains("{principles}"));
         assert!(!content.contains(".claude/"));
         assert!(!content.contains("Workflow("));
     }
@@ -393,24 +392,14 @@ fn agent_config_contains_status_transitions() {
 }
 
 #[test]
-fn agent_config_principles_file_included() {
+fn agent_config_principles_file_is_an_unknown_argument() {
     rdm()
-        .arg("agent-config")
-        .arg("--principles-file")
-        .arg("docs/principles.md")
+        .args(["agent-config", "claude", "--principles-file", "x"])
         .assert()
-        .success()
-        .stdout(predicate::str::contains("## Principles"))
-        .stdout(predicate::str::contains("docs/principles.md"));
-}
-
-#[test]
-fn agent_config_no_principles_without_flag() {
-    rdm()
-        .arg("agent-config")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("## Principles").not());
+        .code(2)
+        .stderr(predicate::str::contains(
+            "unexpected argument '--principles-file'",
+        ));
 }
 
 #[test]
@@ -710,26 +699,6 @@ fn agent_config_skills_embed_project_flag() {
 }
 
 #[test]
-fn agent_config_skills_include_principles() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("claude")
-        .arg("--skills")
-        .arg("--principles-file")
-        .arg("docs/principles.md")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .success();
-
-    let content =
-        std::fs::read_to_string(dir.path().join(".claude/skills/rdm-do/SKILL.md")).unwrap();
-    assert!(content.contains("## Principles"));
-    assert!(content.contains("docs/principles.md"));
-}
-
-#[test]
 fn agent_config_do_skill_routes_plan_approval_through_a_plan_review() {
     let dir = TempDir::new().unwrap();
     rdm()
@@ -764,28 +733,6 @@ fn agent_config_skills_does_not_require_plan_repo() {
         .arg(out.path())
         .assert()
         .success();
-}
-
-#[test]
-fn agent_config_principles_with_project_and_out() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("claude")
-        .arg("--project")
-        .arg("myproj")
-        .arg("--principles-file")
-        .arg("PRINCIPLES.md")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .success();
-
-    let path = dir.path().join("CLAUDE.md");
-    let content = std::fs::read_to_string(path).unwrap();
-    assert!(content.contains("--project myproj"));
-    assert!(content.contains("## Principles"));
-    assert!(content.contains("PRINCIPLES.md"));
 }
 
 // --user flag tests

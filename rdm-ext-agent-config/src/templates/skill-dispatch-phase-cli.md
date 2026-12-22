@@ -21,7 +21,7 @@ persisted `change/<sha>` review, and one `addressed`/`wont-fix` resolution — e
 reply — for every comment on it. That trail is the archeology. A Workflow journal lives outside the
 plan repo and disappears; these records do not, and a human reads and writes them through exactly
 the same commands the orchestrator does.
-{principles}
+
 ## How this skill must be entered
 
 **You MUST be running this in the session that loaded it with the `Skill` tool** — the main session,

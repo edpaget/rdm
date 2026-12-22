@@ -10,7 +10,7 @@ allowed-tools:
 ---
 
 Create an rdm roadmap with phases for the topic described in `$ARGUMENTS`.
-{principles}
+
 ## Steps
 
 1. **Explore the codebase** to understand the current state relevant to `$ARGUMENTS`. Read key files, search for related code, and build context. Also run `rdm search <topic> {proj_flag}` for related existing plan items — an overlapping roadmap, phase, or task you should link to or build on rather than duplicate.

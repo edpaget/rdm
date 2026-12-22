@@ -101,7 +101,6 @@ impl Emit {
 fn options() -> SkillOptions {
     SkillOptions {
         project: Some("demo".to_string()),
-        principles_file: None,
     }
 }
 
@@ -299,7 +298,6 @@ fn each_platforms_guide_is_the_generators_with_the_command_reference() {
         let generated = generate_agent_config(&AgentConfigOptions {
             platform,
             project: Some("demo".to_string()),
-            principles_file: None,
             reference: CommandReference::default(),
         });
         let stdout = emit.ok(&["agent-config", name, "--project", "demo"]);

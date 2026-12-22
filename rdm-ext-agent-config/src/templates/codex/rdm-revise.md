@@ -30,4 +30,4 @@ Every addressed comment needs an actual change and its explicit applied commit: 
 
 If intent or drift is ambiguous, post a clarification reply without a status change; leave the comment open. If a change should not be made, use `--status wont-fix --reply "Reason"`, within the user's scope. Close with `review update <review-id> --state addressed` only when no comments remain open, then commit the bookkeeping. Otherwise leave the review submitted and report outstanding questions. These are document resolution states, not independent implementation-review approval.
 
-{principles}
+

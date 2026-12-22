@@ -3956,7 +3956,6 @@ mod tests {
         "--agents",
         "--out takes 1",
         "--plugin",
-        "--principles-file takes 1",
         "--project takes 1",
         "--skills",
         "--user",

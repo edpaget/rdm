@@ -16,7 +16,7 @@ the whole run to the **`rdm-dispatch-phase`** orchestrator, which is the single 
 both modes — plan → plan review → implement → verify → code review → triage → the gated terminal
 write, with the plan and every review persisted in the plan repo as the record of why the run ended
 where it did.
-{principles}
+
 The only difference between the two modes is **who submits the approve review on the plan** — a
 human or the plan-review workflow — and whether each triage decision pauses for confirmation. The
 orchestrator waits for that approval record either way, so the commands and the resulting records are

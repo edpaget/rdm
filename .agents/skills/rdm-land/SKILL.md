@@ -30,6 +30,3 @@ Advance the default branch only with `git -C <default-worktree> merge --ff-only 
 Report the landing and completion state. Remove the exact worktree/branch only when cleanup is authorized, everything it contains is landed, and no remaining roadmap phase needs it. Never broadly prune other worktrees. No force-push, destructive reset, automatic next-item dispatch, or implicit landing is part of this skill.
 
 
-## Principles
-
-Read `docs/principles.md` before starting. It contains project conventions that should guide your work.

@@ -282,12 +282,6 @@ impl FakeCargo {
 fn local_skills_match_gen_codex_skills_output() {
     let tmp = tempfile::TempDir::new().expect("tempdir");
     let scratch = tmp.path().join("scratch");
-    std::fs::create_dir_all(scratch.join("docs")).expect("mkdir docs");
-    std::fs::copy(
-        repo_root().join("docs/principles.md"),
-        scratch.join("docs/principles.md"),
-    )
-    .expect("copy principles into scratch");
     // gen-codex-skills.sh first runs gen-codex-runtime.mjs, which packages
     // scripts/ and .claude/workflows/lib/ modules into rdm-ext-agent-config's templates.
     for rel in ["scripts", ".claude/workflows/lib"] {
@@ -330,7 +324,6 @@ fn local_skills_match_gen_codex_skills_output() {
         BTreeSet::from([
             ".agents".to_owned(),
             ".claude".to_owned(),
-            "docs".to_owned(),
             "rdm-ext-agent-config".to_owned(),
             "scripts".to_owned()
         ]),
