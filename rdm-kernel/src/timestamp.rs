@@ -38,6 +38,10 @@ pub struct Timestamp(jiff::Timestamp);
 
 impl Timestamp {
     /// The current time.
+    ///
+    /// # Panics
+    ///
+    /// When the system clock is set outside the range of [`jiff::Timestamp`].
     #[must_use]
     pub fn now() -> Timestamp {
         Timestamp(jiff::Timestamp::now())
