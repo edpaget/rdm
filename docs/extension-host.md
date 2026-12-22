@@ -1263,6 +1263,7 @@ rows, run on two copies of one seeded repo).
 | review submit | mutating, body from input | `review.submit` | reviews |
 | review list | JSON read | `review.list` | reviews |
 | review requests | JSON read | `review.requests` | reviews |
+| review settled | JSON read | `review.settled` | reviews |
 | review show | JSON read | `review.show` | reviews |
 | review update | mutating (+json); workspace for `--applied-commit` | `review.update` | reviews |
 | review delete | mutating | `review.delete` | reviews |

@@ -3189,6 +3189,10 @@ mod tests {
         ("requests", &["--project takes 1"]),
         ("restamp", &["--project takes 1"]),
         (
+            "settled",
+            &["--no-body", "--on required takes 1", "--project takes 1"],
+        ),
+        (
             "show",
             &["#1 required takes 1", "--no-body", "--project takes 1"],
         ),

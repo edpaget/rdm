@@ -385,6 +385,229 @@ fn review_start_refuses_guidance_that_is_not_a_selection_and_starts_nothing() {
     );
 }
 
+/// A submitted review of `target` (a frontmatter mapping, indented by two)
+/// created at `created`, recording `implements`, whose comments are
+/// `(status, body, reply)`.
+fn raw_review(
+    plan: &Path,
+    id: &str,
+    created: &str,
+    target: &str,
+    implements: Option<&str>,
+    comments: &[(&str, &str, &str)],
+) {
+    let implements = implements.map_or(String::new(), |slug| {
+        format!("implements: rdm:plan/{slug}\n")
+    });
+    let comments: String = comments
+        .iter()
+        .enumerate()
+        .map(|(i, (status, body, reply))| {
+            format!(
+                "- id: {}\n  status: {status}\n  body: {body}\n  reply: {reply}\n",
+                i + 1
+            )
+        })
+        .collect();
+    write_raw_review(
+        plan,
+        id,
+        &format!(
+            "---\nid: {id}\nauthor: ed\ntarget:\n{target}state: submitted\n\
+             verdict: request-changes\ncreated: {created}\nsubmitted: {created}\n{implements}\
+             comments:\n{comments}---\nSummary.\n"
+        ),
+    );
+}
+
+/// The settled findings of an item: every `wont-fix` comment of the change
+/// reviews of any of its plans, oldest review first, and nothing else.
+#[test]
+fn review_settled_lists_an_items_wont_fix_comments_oldest_first() {
+    let src = init_source_repo();
+    let plan = init_plan_repo(src.path());
+    let demo = |args: &[&str]| {
+        let (ok, stdout, stderr) = run_rdm(plan.path(), src.path(), args);
+        assert!(ok, "rdm {args:?}: {stderr}");
+        stdout
+    };
+    create_plan(plan.path(), "design-plan", true);
+    for (slug, item, extra) in [
+        (
+            "design-plan-2",
+            "phase/auth/1",
+            &["--supersedes", "plan/design-plan"][..],
+        ),
+        ("other-plan", "task/other", &[]),
+    ] {
+        if item == "task/other" {
+            demo(&["task", "create", "other", "--title", "Other", "--no-edit"]);
+        }
+        let mut args = vec!["plan", "create", slug, "--title", "P", "--implements", item];
+        args.extend(["--body", "Body.", "--no-edit"]);
+        args.extend(extra);
+        demo(&args);
+    }
+    let old_head = git_out(src.path(), &["rev-parse", "main"]);
+    let new_head = git_out(src.path(), &["rev-parse", "topic"]);
+    let change = |head: &str| format!("  kind: change\n  head: {head}\n");
+    // Two reviews of one minute: the later one's id sorts first.
+    let (first, second) = ("2026-07-01-1430-bbbb", "2026-07-01-1430-aaaa");
+    raw_review(
+        plan.path(),
+        second,
+        "2026-07-01T14:30:40Z",
+        &change(&new_head),
+        Some("design-plan-2"),
+        &[("wont-fix", "Later finding.", "Settled later.")],
+    );
+    raw_review(
+        plan.path(),
+        first,
+        "2026-07-01T14:30:10Z",
+        &change(&old_head),
+        Some("design-plan"),
+        &[
+            ("wont-fix", "First finding.", "Settled first."),
+            ("addressed", "Fixed finding.", "Fixed."),
+            ("open", "Open finding.", "Not yet."),
+            ("wont-fix", "Second finding.", "Settled second."),
+        ],
+    );
+    // Not of this item: another item's change, a change recording no plan, and
+    // a review of the plan document itself.
+    raw_review(
+        plan.path(),
+        "2026-07-01-1431-cccc",
+        "2026-07-01T14:31:00Z",
+        &change(&new_head),
+        Some("other-plan"),
+        &[("wont-fix", "Elsewhere.", "Settled elsewhere.")],
+    );
+    raw_review(
+        plan.path(),
+        "2026-07-01-1432-dddd",
+        "2026-07-01T14:32:00Z",
+        &change(&new_head),
+        None,
+        &[("wont-fix", "Planless.", "Settled planless.")],
+    );
+    raw_review(
+        plan.path(),
+        "2026-07-01-1433-eeee",
+        "2026-07-01T14:33:00Z",
+        "  kind: plan\n  slug: design-plan\n",
+        None,
+        &[("wont-fix", "About the plan.", "Settled on the plan.")],
+    );
+
+    let entry = |review: &str, comment: u32, head: &str, body: &str, reply: &str| {
+        serde_json::json!({
+            "comment": format!("rdm:review/{review}#c{comment}"),
+            "change": format!("change/{head}"),
+            "body": body,
+            "reply": reply,
+        })
+    };
+    let expected = serde_json::json!([
+        entry(first, 1, &old_head, "First finding.", "Settled first."),
+        entry(first, 4, &old_head, "Second finding.", "Settled second."),
+        entry(second, 1, &new_head, "Later finding.", "Settled later."),
+    ]);
+    // The phase by stem, by its file's name and by number.
+    for item in [
+        "phase/auth/design",
+        "phase/auth/phase-1-design",
+        "phase/auth/1",
+    ] {
+        assert_eq!(
+            rdm_json(
+                plan.path(),
+                src.path(),
+                &["review", "settled", "--on", item]
+            ),
+            expected,
+            "{item}"
+        );
+    }
+    let item = "phase/auth/phase-1-design";
+    let bare = rdm_json(
+        plan.path(),
+        src.path(),
+        &["review", "settled", "--on", item, "--no-body"],
+    );
+    assert_eq!(
+        bare,
+        serde_json::json!([
+            { "comment": format!("rdm:review/{first}#c1"), "change": format!("change/{old_head}") },
+            { "comment": format!("rdm:review/{first}#c4"), "change": format!("change/{old_head}") },
+            { "comment": format!("rdm:review/{second}#c1"), "change": format!("change/{new_head}") },
+        ])
+    );
+
+    // As text each comment is headed by its link alone.
+    let text = demo(&["review", "settled", "--on", item]);
+    let at = |needle: &str| {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("no {needle:?} in {text}"))
+    };
+    let order = [
+        format!("rdm:review/{first}#c1\n"),
+        "First finding.".to_string(),
+        "Settled first.".to_string(),
+        format!("rdm:review/{first}#c4\n"),
+        format!("rdm:review/{second}#c1\n"),
+        format!("change/{new_head}"),
+        "Later finding.".to_string(),
+        "Settled later.".to_string(),
+    ];
+    let places: Vec<usize> = order.iter().map(|needle| at(needle)).collect();
+    assert!(places.is_sorted(), "{places:?}: {text}");
+    let text = demo(&["review", "settled", "--on", item, "--no-body"]);
+    assert!(text.contains(&format!("rdm:review/{first}#c4")), "{text}");
+    assert!(!text.contains("finding."), "{text}");
+    assert!(!text.contains("Settled"), "{text}");
+}
+
+/// Nothing settled prints an empty list, for an item without plans and for
+/// one that does not exist, however it is named; what is no phase or task is
+/// refused.
+#[test]
+fn review_settled_reports_nothing_settled_and_refuses_what_is_no_item() {
+    let src = init_source_repo();
+    let plan = init_plan_repo(src.path());
+    for item in [
+        "phase/auth/1",
+        "phase/auth/99",
+        "phase/auth/phase-9-ghost",
+        "phase/ghost/1",
+        "task/ghost",
+    ] {
+        let args = ["review", "settled", "--on", item];
+        assert_eq!(
+            rdm_json(plan.path(), src.path(), &args),
+            serde_json::json!([]),
+            "{item}"
+        );
+        let (ok, stdout, stderr) = run_rdm(plan.path(), src.path(), &args);
+        assert!(ok, "{item}: {stderr}");
+        assert_eq!(stdout.trim(), "No settled findings.", "{item}");
+    }
+    for on in [
+        "plan/design-plan",
+        "roadmap/auth",
+        "change/abc123",
+        "phase/auth",
+        "nonsense",
+    ] {
+        let (ok, stdout, stderr) =
+            run_rdm(plan.path(), src.path(), &["review", "settled", "--on", on]);
+        assert!(!ok, "{on}: {stdout}");
+        assert!(stderr.contains(on), "{on}: {stderr}");
+        assert!(stderr.contains("task/<slug>"), "{on}: {stderr}");
+    }
+}
+
 #[test]
 fn change_review_start_rejects_an_unknown_rev() {
     let src = init_source_repo();

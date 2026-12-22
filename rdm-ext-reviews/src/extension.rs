@@ -5,17 +5,18 @@
 //! Each command is generated from its operation's spec and printed through
 //! its view ([`crate::display::view`]). `review.show`, `review.list` and
 //! `review.requests` return the reviews as `review show --format json`
-//! prints them, `review.start`, `review.submit` and `review.update` the
-//! review they wrote, `review.delete` names what it deleted, and
-//! `review.comment` returns the comment it added, warning when the anchor
-//! it was asked for was refused and the comment stored whole-document.
-//! `review.annotations` and `review.records` are no command: other
-//! extensions call them. Nor are the operations an adapter's pages and
-//! forms call: `review.add-comment` (a stored anchor or a line range, the
-//! review returned), `review.edit-comment`, `review.remove-comment`,
-//! `review.anchor-selection` (a verified selection's anchor),
-//! `review.counts` and `review.on-document` (the reviews a document's page
-//! shows).
+//! prints them, `review.settled` the comments resolved `wont-fix` on a phase
+//! or task's change reviews, `review.start`, `review.submit` and
+//! `review.update` the review they wrote, `review.delete` names what it
+//! deleted, and `review.comment` returns the comment it added, warning when
+//! the anchor it was asked for was refused and the comment stored
+//! whole-document. `review.annotations` and `review.records` are no
+//! command: other extensions call them. Nor are the operations an adapter's
+//! pages and forms call: `review.add-comment` (a stored anchor or a line
+//! range, the review returned), `review.edit-comment`,
+//! `review.remove-comment`, `review.anchor-selection` (a verified
+//! selection's anchor), `review.counts` and `review.on-document` (the
+//! reviews a document's page shows).
 //!
 //! Documents are read and written through a [`HostStore`]. A `change/`
 //! review's anchors are read through the source the caller attached
@@ -196,6 +197,11 @@ const UPDATE_ABOUT: &str = "Transitions are validated by the review lifecycle: `
 closes a draft or submitted review without acting on it; `addressed` requires a submitted \
 review whose comments are all resolved.";
 
+const SETTLED_ABOUT: &str = "Each comment is headed by its link \
+(`rdm:review/<id>#c<n>`), oldest review first, with the reply that settled it. A change review \
+belongs to the item whose implementation plan it records, and every plan of the item counts, \
+superseded ones included. An item with nothing settled, or one that does not exist, prints none.";
+
 /// The help of `--on` where it names the item under review.
 const ON_HELP: &str = "The item under review: `roadmap/<slug>`, \
 `phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`, `plan/<slug>`, or `change/<sha-or-rev>` \
@@ -269,6 +275,26 @@ fn operations() -> Vec<OperationSpec> {
                      request-changes`).",
                 ),
             ),
+        },
+        Op {
+            name: "review.settled",
+            summary: "The findings settled on a phase or task: the comments resolved \
+                      `wont-fix` on its change reviews",
+            required: &["project", "on"],
+            properties: json!({
+                "project": project_of("Project the item belongs to"),
+                "on": described(
+                    slug(),
+                    "The phase or task: `phase/<roadmap-slug>/<stem-or-number>` or `task/<slug>`"
+                ),
+                "no_body": described(
+                    boolean(),
+                    "Suppress each comment's body and reply (its link and change only)"
+                )
+            }),
+            output: array_of(object_with(&["comment", "change"])),
+            mutates: false,
+            hints: command(&[], Some(SETTLED_ABOUT)),
         },
         Op {
             name: "review.show",
@@ -740,6 +766,28 @@ struct RecordsInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SettledInput {
+    project: String,
+    on: String,
+    #[serde(default)]
+    no_body: bool,
+}
+
+/// The phase or task `reference` names. A phase number is left as it is: the
+/// item is only compared, as `plan.list` compares it, so one that does not
+/// exist is no error.
+fn settled_item(reference: &str) -> Result<ItemRef, ExtensionError> {
+    match reference.parse() {
+        Ok(ReviewTarget::Item(item @ (ItemRef::Phase { .. } | ItemRef::Task { .. }))) => Ok(item),
+        _ => Err(KIT.invalid_input(format!(
+            "on '{reference}' names no phase or task — pass \
+             phase/<roadmap-slug>/<stem-or-number> or task/<slug>"
+        ))),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ShowInput {
     project: String,
     review_id: String,
@@ -1179,6 +1227,7 @@ impl Extension for ReviewsExtension {
         let built = match request.op {
             "review.show" => view::show(output),
             "review.list" | "review.requests" => view::list(output),
+            "review.settled" => view::settled(output),
             "review.start" => view::start(output),
             "review.comment" => view::comment(output),
             "review.submit" => view::submit(output),
@@ -1271,6 +1320,22 @@ impl Extension for ReviewsExtension {
                 let ProjectInput { project } = KIT.input(raw)?;
                 let filtered = crate::ops::change_requests(&store, &project).map_err(core)?;
                 review_list(&store, &project, &filtered)
+            }
+            "review.settled" => {
+                let SettledInput {
+                    project,
+                    on,
+                    no_body,
+                } = KIT.input(raw)?;
+                let item = settled_item(&on)?;
+                let settled =
+                    crate::ops::settled_comments(&mut store, &project, &item).map_err(core)?;
+                KIT.output(
+                    settled
+                        .into_iter()
+                        .map(|comment| json::settled_comment_to_json(comment, !no_body))
+                        .collect::<Vec<_>>(),
+                )
             }
             "review.show" => {
                 let ShowInput {
@@ -1956,6 +2021,7 @@ mod tests {
             "review.blocked",
             "review.list",
             "review.requests",
+            "review.settled",
             "review.show",
             "review.start",
             "review.comment",

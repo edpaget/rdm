@@ -737,6 +737,41 @@ that approved the current head gets none. The engine side is in
 [`workflow-schemas.md`](workflow-schemas.md) § "Source-bound standalone code
 review".
 
+## Settled findings (`rdm review settled`)
+
+```
+rdm review settled --on phase/<roadmap>/<stem-or-number> --project <p>
+rdm review settled --on task/<slug> --project <p>
+```
+
+Prints the findings already decided on a phase or task: every comment resolved
+`wont-fix` on one of its change reviews, with the reply that settled it. A
+comment that is open or `addressed` is not listed, and the review's own state
+does not matter: the comment's status is the decision.
+
+**Which reviews are the item's.** A change review belongs to the item whose
+implementation plan it records in `implements`. Every plan of the item counts,
+whatever its status, so what was settled under a plan is still listed after
+another plan superseded it. Reviews of another item on the same roadmap branch
+implement other plans and are never included. A follow-up review is included,
+because it inherits its plan. A review of the plan document or of the item
+itself is not a change review, and a change review that records no plan belongs
+to no item; neither is listed.
+
+**The output.** One entry per comment, from the oldest review to the newest and
+in comment order within one. As text, each entry is headed by the comment's link
+(`rdm:review/<id>#c<n>`, which `rdm link resolve` accepts), followed by the
+change it was made on, its body and its reply. With `--format json` it is an
+array of `{ comment, change, body, reply }`, where `change` is `change/<sha>`
+and `reply` is absent when the comment has none. `--no-body` leaves out the body
+and the reply. No anchor is resolved, so no source checkout is needed.
+
+An item with nothing settled prints `No settled findings.` (an empty array in
+JSON). So does an item that does not exist, whether it is named by a slug, a
+stem or a phase number: `--on` is only compared with the items plans implement,
+as `rdm plan list --implements` compares it. A reference to anything but a phase
+or a task is refused.
+
 ## Listing reviews with open comments (`--open-comments`)
 
 `rdm review list --open-comments` keeps only the reviews that hold at least

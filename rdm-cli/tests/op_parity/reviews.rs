@@ -29,6 +29,14 @@ read_rows! {
     review_show_change: ["review", "show", meta("review_change"), "--project", "fbm"]
         => "review.show" { "project": "fbm", "review_id": meta("review_change") };
         Opts::default().cwd(code()),
+    review_settled: [
+        "review", "settled", "--on", "phase/second-roadmap/2", "--project", "fbm"
+    ] => "review.settled" { "project": "fbm", "on": "phase/second-roadmap/2" },
+    review_settled_no_body: [
+        "review", "settled", "--on", "phase/second-roadmap/2", "--no-body", "--project", "fbm"
+    ] => "review.settled" {
+        "project": "fbm", "on": "phase/second-roadmap/2", "no_body": true
+    },
     review_blocked: ["review", "blocked", "--project", "fbm"]
         => "review.blocked" { "project": "fbm" },
 }

@@ -482,6 +482,7 @@ fn every_review_command_takes_every_format() {
             ],
             vec!["review", "list", "--mine"],
             vec!["review", "requests"],
+            vec!["review", "settled", "--on", "task/t"],
             vec!["review", "pending"],
             vec!["review", "restamp"],
             vec!["review", "blocked"],

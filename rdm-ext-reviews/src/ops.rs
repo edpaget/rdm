@@ -1454,6 +1454,87 @@ pub fn query_reviews(
     Ok(reviews)
 }
 
+/// A finding settled on a phase or task: a comment of one of its change
+/// reviews that was resolved `wont-fix`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettledComment {
+    /// The id of the review the comment is on.
+    pub review: String,
+    /// The comment's id within that review.
+    pub comment: u32,
+    /// The commit that review reviewed.
+    pub head: String,
+    /// The comment's text.
+    pub body: String,
+    /// The reply that settled it.
+    pub reply: Option<String>,
+}
+
+/// Lists the findings settled on `item`: every comment resolved `wont-fix`
+/// on a change review of `item`, from the oldest review to the newest (by
+/// `created`, ties broken by id) and in comment order within one.
+///
+/// A change review belongs to the item whose plan it records in
+/// `implements`. Every plan of the item counts, whatever its status, so a
+/// decision outlives the plan it was made under; a review that records no
+/// plan belongs to no item. The review's own state is not asked: the
+/// comment's status is the decision. No anchor is resolved, so no source
+/// repository is needed.
+///
+/// `item` is compared as `plan.list` compares it
+/// ([`PlanItems::plans_implementing`]): a phase may be named by its number,
+/// and an item that does not exist has nothing settled.
+///
+/// # Errors
+///
+/// Returns [`Error::Host`] with `plan.list`'s error, or whatever
+/// [`list_reviews`](crate::io::list_reviews) returns.
+pub fn settled_comments<S: Store + Calls>(
+    store: &mut S,
+    project: &str,
+    item: &ItemRef,
+) -> Result<Vec<SettledComment>> {
+    let plans: Vec<ItemRef> = PlanItems::new(&mut *store)
+        .plans_implementing(project, item, None)?
+        .into_iter()
+        .map(|plan| ItemRef::Plan { slug: plan.slug })
+        .collect();
+    if plans.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut reviews = crate::io::list_reviews(store, project)?;
+    reviews.sort_by(|(a_id, a), (b_id, b)| {
+        (a.frontmatter.created, a_id).cmp(&(b.frontmatter.created, b_id))
+    });
+    let mut settled = Vec::new();
+    for (review, doc) in reviews {
+        let ReviewTarget::Change { head, .. } = doc.frontmatter.target else {
+            continue;
+        };
+        if !doc
+            .frontmatter
+            .implements
+            .is_some_and(|plan| plans.contains(&plan))
+        {
+            continue;
+        }
+        settled.extend(
+            doc.frontmatter
+                .comments
+                .into_iter()
+                .filter(|comment| comment.status == ReviewCommentStatus::WontFix)
+                .map(|comment| SettledComment {
+                    review: review.clone(),
+                    comment: comment.id,
+                    head: head.clone(),
+                    body: comment.body,
+                    reply: comment.reply,
+                }),
+        );
+    }
+    Ok(settled)
+}
+
 /// Open-review / open-comment tallies for a single roadmap or task.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReviewCounts {

@@ -701,6 +701,37 @@ pub fn review_record_to_json(
     }
 }
 
+/// One finding settled on an item, as `rdm review settled --format json`
+/// prints it.
+#[derive(Debug, Clone, Serialize)]
+pub struct SettledCommentJson {
+    /// The comment's link: `rdm:review/<id>#c<n>`.
+    pub comment: String,
+    /// The change its review reviewed: `change/<sha>`.
+    pub change: String,
+    /// The comment's text; absent when bodies were not asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// The reply that settled it; absent when it has none, or when bodies
+    /// were not asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+}
+
+/// `settled` as JSON; with `with_bodies` false, without its body and reply.
+#[must_use]
+pub fn settled_comment_to_json(
+    settled: crate::ops::SettledComment,
+    with_bodies: bool,
+) -> SettledCommentJson {
+    SettledCommentJson {
+        comment: format!("rdm:review/{}#c{}", settled.review, settled.comment),
+        change: format!("change/{}", settled.head),
+        body: with_bodies.then_some(settled.body),
+        reply: settled.reply.filter(|_| with_bodies),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

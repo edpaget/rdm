@@ -309,6 +309,43 @@ pub mod view {
         ))
     }
 
+    /// One comment `review.settled` returns.
+    #[derive(Deserialize)]
+    struct Settled {
+        comment: String,
+        change: String,
+        #[serde(default)]
+        body: Option<String>,
+        #[serde(default)]
+        reply: Option<String>,
+    }
+
+    /// `review.settled`: each settled comment under a heading that is its
+    /// link alone, with the change it was made on, its body and its reply.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a list of settled comments.
+    pub fn settled(output: &Value) -> Result<View, serde_json::Error> {
+        let settled: Vec<Settled> = serde_json::from_value(output.clone())?;
+        if settled.is_empty() {
+            return Ok(View::new().paragraph("No settled findings."));
+        }
+        let mut view = View::new();
+        for comment in settled {
+            view = view
+                .heading(2, comment.comment)
+                .fields(vec![("Reviewed", comment.change)]);
+            if let Some(body) = comment.body {
+                view = view.body(body);
+            }
+            if let Some(reply) = comment.reply {
+                view = view.fields(vec![("Reply", reply)]);
+            }
+        }
+        Ok(view)
+    }
+
     /// `review.start`: the review started, and on what.
     ///
     /// # Errors

@@ -889,9 +889,9 @@ fn start_review(fixture: &SeededPlan, args: &[&str]) -> Result<String, Failure> 
 /// - `review_roadmap_draft`: a draft on `roadmap/second-roadmap`, by
 ///   `fixture-author` (every other review's author is the sandbox's);
 /// - `review_change`: a submitted `change/` review of `feature_sha`, with a
-///   comment anchored in `src/lib.rs`; and a draft review of the same
-///   change with a whole-document comment, a commit-level annotation of
-///   `feature_sha`.
+///   comment anchored in `src/lib.rs`, resolved `wont-fix`; and a draft
+///   review of the same change with a whole-document comment, a commit-level
+///   annotation of `feature_sha`.
 fn reviews(
     fixture: &SeededPlan,
     meta: &mut BTreeMap<String, String>,
@@ -1035,6 +1035,19 @@ fn reviews(
                 "--verdict",
                 "comment",
                 "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "review",
+                "update",
+                &change,
+                "--comment",
+                "1",
+                "--status",
+                "wont-fix",
+                "--reply",
+                "It is the right answer.",
                 "--project",
                 p,
             ],
