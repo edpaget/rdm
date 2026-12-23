@@ -77,9 +77,10 @@ pub(crate) fn run(
         root,
         format,
     } = invocation;
-    // A first-party command opens the repo as a derived command does: its
-    // requirements checked with the full host only when it requires
-    // extensions, so no trusted executable starts otherwise.
+    // A first-party command opens the repo as a derived command does: a full
+    // host is built for the check only when the repo requires extensions. The
+    // host the command runs on may lack the trusted executables, so it cannot
+    // answer for them.
     let checking = (!op.first_party).then_some(&*host);
     let repo = crate::paths::open_repo(root, format, global, checking)?;
     let in_repo = match repo.require_plan_repo() {

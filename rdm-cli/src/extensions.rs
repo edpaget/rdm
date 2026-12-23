@@ -128,20 +128,44 @@ pub(crate) fn host(global: &GlobalConfig) -> ExtensionHost<'static> {
     with_trusted(builtins(), global, cache.as_ref()).build()
 }
 
+/// [`host`], for a first-party command whose changes a trusted executable
+/// may subscribe to: one that writes, or an operation of the host's own
+/// `repo` extension. `None` when `global` trusts none, so that
+/// [`builtin_host`] does as well and no second host is built.
+pub(crate) fn trusted_host(global: &GlobalConfig) -> Option<ExtensionHost<'static>> {
+    global.trusted_extensions().next()?;
+    Some(host(global))
+}
+
+/// Warns on stderr about each executable extension `global` trusts that
+/// `host` refused to register, so none of its subscribers sees what the
+/// command about to run writes.
+pub(crate) fn warn_unregistered(host: &ExtensionHost<'_>, global: &GlobalConfig) {
+    for refusal in host.refusals() {
+        let name = &refusal.extension;
+        if trusted_path(global, name).is_some() {
+            eprintln!(
+                "warning: trusted extension `{name}` does not see this write: {}",
+                refusal.reason
+            );
+        }
+    }
+}
+
 /// The host of this build's built-in extensions alone, with no executable
 /// extension: building it starts nothing. Every command line is parsed
-/// against the first-party commands its operations generate, which run on
-/// it, or on [`fields_host`] when they show or write documents; a derived
-/// command that reads through an operation a built-in serves uses it too.
+/// against the first-party commands its operations generate. They run on it
+/// too, but for one that writes, which runs on [`trusted_host`], and one that
+/// only shows documents' contributed fields, which runs on [`fields_host`].
 pub(crate) fn builtin_host() -> ExtensionHost<'static> {
     builtins().build()
 }
 
 /// [`builtin_host`] with the frontmatter fields the executable extensions
-/// `global` trusts contribute, and nothing else of theirs: what a
-/// first-party command that shows a document's contributed fields, or writes
-/// a document, runs on. `None` when they contribute none, so that
-/// [`builtin_host`] does as well and no second host is built.
+/// `global` trusts contribute, and nothing else of theirs: what a read-only
+/// first-party command that shows a document's contributed fields runs on
+/// (one that writes runs on [`trusted_host`]). `None` when they contribute
+/// none, so that [`builtin_host`] does as well and no second host is built.
 ///
 /// None of their operations or subscriptions is registered, so the command
 /// runs as it does without them, but each is judged on its whole manifest

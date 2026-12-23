@@ -907,6 +907,11 @@ only.
   of `ExtensionHost::committed` for `post-commit`. `rdm op call` and
   the generated commands, `rdm commit` among them, print each as
   `warning: …` on stderr.
+- **A built-in command that writes delivers its events to trusted
+  executables too**: `rdm task update` and the rest run on the full host, as
+  the same write through `rdm op call` does. [Required
+  extensions](#required-extensions) lists the few changes that raise no
+  event.
 - **`post-commit` fires after the git commit**, not after the flush: the
   host operation `repo.commit` delivers it once its commit lands, in all
   three modes and only when a commit was made, wherever it is called:
@@ -1344,8 +1349,8 @@ transition gate: `phase.update` and `task.update` reach it through the
 read-only `gate.check` operation rather than by linking it, and its
 `validate` subscriber on `phase` and `task` checks any host-run changeset
 that moves an item into `reviewed`. `rdm phase update`/`rdm task update` run
-`phase.update`/`task.update` on the built-in host, so they reach the gate the
-same way, as do the web extension's phase and task routes. See
+`phase.update`/`task.update` through the extension host, so they reach the
+gate the same way, as do the web extension's phase and task routes. See
 [`docs/core-enforced-gates.md`](core-enforced-gates.md).
 
 Reviews followed (`extract-review-workflow` phase 2): `rdm review` is
@@ -1866,7 +1871,8 @@ it puts it in HTML.
 
 Every command that builds the extension host registers the trusted
 executables: `rdm op list` and `rdm op call` reach their operations,
-`rdm commit` delivers `post-commit` to their subscribers, and their
+`rdm commit` delivers `post-commit` to their subscribers, every built-in
+command that writes offers its write to them, and their
 [generated commands](#the-generated-cli) — and `rdm --help`, which lists
 them — build it too. One of the CLI's own commands (`rdm info`, `rdm hook
 uninstall` and the rest) never builds it: it reads no manifest and starts
@@ -1934,30 +1940,56 @@ saying the path belongs in your own config via `rdm ext trust`; a malformed
 requirement does, rather than being skipped. A repo that requires nothing
 (declared or implied) takes none of this path: no extension host is built.
 
-The check builds its own extension host, starting a trusted executable only
-when its manifest is not cached, and drops it before the command runs (a
-[generated command](#the-generated-cli) is checked against the host it
-already built); the
-first-party commands still call rdm's library directly (above), so what a
-requirement guarantees today is that the extension is present and in range.
+The check starts a trusted executable only when its manifest is not cached.
+An executable's [generated command](#the-generated-cli) is checked against
+the host it already built; every other command builds a host for the check
+alone and drops it before it runs.
 
-The derived first-party commands (`rdm status …` and the rest) still
-call rdm's library directly rather than through the host, and a generated
-built-in command (`rdm task …`, `rdm roadmap …`, `rdm phase …`,
-`rdm plan …`, `rdm review …`, `rdm link …`, `rdm backlinks`, `rdm migrate
-links`, `rdm search`, `rdm tag list`, `rdm backlog report`, `rdm list`,
-`rdm next`, `rdm tree`, `rdm promote`, `rdm describe`, `rdm worktree …`,
-`rdm verify …` and the rest) runs on the
-built-in host
-alone. One that shows a document's [contributed fields](#contributed-fields)
-(`rdm task show`, `rdm phase show`, …), or that writes, also knows the fields
-each trusted executable contributes, read from its manifest, so it shows and
-checks them: the executable is started only when its manifest is not cached,
-and nothing else of it is used. Its whole manifest is judged as the full host
-judges it (`ExtensionHostBuilder::fields_of`), so one refused there, for an
-operation or a subscription, say, adds no field here either. A trusted
-executable's `pre-write` and `validate` subscribers therefore see writes made
-through `rdm op call`, not writes made by those commands.
+**Which host a command runs on.** One of the
+[CLI's own commands](#the-clis-own-commands) builds none, but for `rdm op`,
+`rdm serve` and `rdm ext doctor`, which build the full host. A generated
+built-in command runs on:
+
+| Command | Host |
+|---|---|
+| One that writes (its operation declares `mutates`): `rdm task update`, `rdm phase create`, `rdm promote`, `rdm plan …`, `rdm review submit`, `rdm run record`, `rdm migrate links` and the rest | The full host, trusted executables included, as `rdm op call` does. |
+| A [host operation](#host-operations): `rdm commit`, `rdm status` and the rest | The full host. |
+| One that only shows a document's [contributed fields](#contributed-fields): `rdm task show`, `rdm phase show`, … | The built-in host with the fields each trusted executable contributes, read from its manifest. Nothing else of it is used, and its whole manifest is judged as the full host judges it (`ExtensionHostBuilder::fields_of`), so one refused there adds no field here. |
+| Any other: `rdm task list`, `rdm search`, … | The built-in host alone. |
+
+A trusted executable's `pre-write`, `validate` and `post-write` subscribers
+therefore see a write made by a built-in command as they see the same write
+made through `rdm op call`: a refusal stops the command and nothing reaches
+disk, and a failed `post-write` is a warning. In the first three rows an
+executable starts when its manifest is not cached; with the manifest cached,
+only when an event it subscribes to is delivered, so a read starts none.
+
+**An executable that cannot be used.** One that is registered but then
+crashes, breaks the protocol or misses its deadline refuses the write
+([How a subscriber fails](#how-a-subscriber-fails)). One that could not be
+registered — missing at its path, its manifest unreadable or refused — does
+not stop the write: without a manifest rdm cannot tell what it subscribes to,
+and one broken trust entry would block writes in every plan repo on the
+machine. A built-in command that writes goes ahead and warns on stderr:
+``warning: trusted extension `acme` does not see this write: <why>``.
+A plan repo that relies on a subscriber's check lists the extension under
+`[extensions.required]`: then every command but `rdm ext` is refused while it
+is not registered, so no built-in command writes past it.
+
+**What a subscriber does not see**, even then:
+
+| Change | Why |
+|---|---|
+| `rdm discard`, `rdm session discard` | Host operations: they restore files in the repository directly and raise no `pre-write` or `validate`. |
+| `rdm resolve`, `rdm remote pull` | Host operations: a merge or a fast-forward brings in documents written elsewhere. |
+| The same host operations through `rdm op call` or `POST /ops/<name>` | They run the same code. |
+| `rdm init`, `rdm bootstrap` | They provision the plan repo, or clone it, before a host exists. |
+| `rdm project create`, `rdm project update`, `rdm config set`, and the `min_rdm_version` that `rdm migrate links` raises | They run on the full host, but a project and `rdm.toml` are no registered kind's document, so there is no event for them. |
+| A file edited by hand, or a `git` command run in the plan repo | rdm is not involved. |
+
+A subscriber that itself runs an `rdm` command that writes raises events of
+its own, and is started again to handle them, so it must not do so
+unconditionally.
 
 ## The `rdm op` entry point
 
@@ -2037,14 +2069,12 @@ the top-level `rdm agent-config`, and the host's own 17 `repo.*`,
 `session.*` and `remote.*` operations make the top-level `rdm status`,
 `rdm commit`, `rdm discard`, `rdm conflicts` and `rdm resolve` and every
 `rdm session …` and `rdm remote …` command (`rdm commit -m` by a flag's
-`short` hint); a
-built-in's
-generated command runs on the built-in host
-alone, so no executable extension is started for it — but for a host
-operation, which runs on the full host so that `repo.commit`'s
-`post-commit` reaches a trusted executable that subscribes to it (an
-executable starts only for an event it subscribes to). A built-in group that
-is generated takes the place of the derived one, and an executable's
+`short` hint). A built-in's generated command that writes runs on the full
+host, so its events reach the trusted executables that subscribe to them, and
+so does a host operation, for `repo.commit`'s `post-commit`. One that only
+reads runs on the built-in host, with the contributed fields when it shows
+them (the table in [Required extensions](#required-extensions)). A built-in
+group that is generated takes the place of the derived one, and an executable's
 operation in that group is skipped (`first-party group`). A built-in
 operation without a `command` hint (the kernel's `doc.*`, the four op-only
 task operations, `roadmap.get`, `roadmap.records`, `phase.get`,
@@ -2224,9 +2254,12 @@ empty). A view or rendering the extension fails is warned
 about on stderr and replaced by the generic one; the command still
 succeeds, since the operation already did.
 
-**When the host is built.** Only when the command line may name a
+**When the host is built.** To parse the command line, only when it may name a
 generated command — no command, `--help`, `help`, or a command the derived
 CLI does not know — and the global config trusts an executable. Then the
 host is built from cached manifests, so an executable starts only on a
 cache miss, and running one generated command starts only its extension.
-One of the CLI's own commands, its help and `--version` never build it.
+One of the CLI's own commands, its help and `--version` never build it. A
+built-in's generated command is parsed without it; one that writes builds it
+to run, when the global config trusts an executable, and starts only the
+executables subscribed to an event it raises.

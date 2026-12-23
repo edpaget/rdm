@@ -126,7 +126,8 @@ pub(crate) struct GeneratedOp {
     /// The extension that offers it.
     pub(crate) extension: String,
     /// Whether that extension is built in: the command is a first-party
-    /// one, run on the built-in host.
+    /// one, parsed against the built-in host and run on the one
+    /// [`Invoked::run`] chooses.
     pub(crate) first_party: bool,
     /// Its spec.
     pub(crate) spec: OperationSpec,
@@ -965,9 +966,9 @@ pub(crate) fn parse(args: &[OsString], global: GlobalConfig) -> crate::Parsed {
     let Some((op, _)) = surface.matched(&matches) else {
         return crate::Parsed::Derived(matches);
     };
-    // A first-party command runs on the built-in host, as a derived command
-    // would: no trusted executable sees it ([`Invoked::run`] gives it the
-    // fields they contribute when it shows or writes a document).
+    // A first-party command is handed the built-in host whichever way it was
+    // parsed; [`Invoked::run`] replaces it when the command writes or shows
+    // the fields trusted executables contribute.
     let host = if op.first_party {
         crate::extensions::builtin_host()
     } else {
@@ -992,8 +993,9 @@ pub(crate) fn first_party() -> (ExtensionHost<'static>, Surface) {
 }
 
 /// The command line `matches`, parsed against `surface`'s augmented CLI:
-/// the first-party command it chose, ready to run on `host` (the built-in
-/// one), or the derived command's matches.
+/// the first-party command it chose, ready to run — on `host` (the built-in
+/// one), unless [`Invoked::run`] chooses another — or the derived command's
+/// matches.
 pub(crate) fn first_party_parsed(
     host: ExtensionHost<'static>,
     surface: Surface,
@@ -1034,19 +1036,26 @@ impl Invoked {
             .expect("parse returns only a matched generated command");
         crate::paths::warn_no_index(matches.get_flag("no_index"));
         let global = global.unwrap_or_else(crate::paths::load_global_config);
-        // A host operation runs on the full host, so `repo.commit`'s
-        // `post-commit` reaches the trusted executables that subscribe to
-        // it; an executable starts only for an event it subscribes to.
-        if op.extension == rdm_host::RepoExtension::NAME {
-            host = crate::extensions::host(&global);
-        } else if op.first_party
-            && (op.spec.mutates || op.shows_contributed_fields())
-            && let Some(with_fields) = crate::extensions::fields_host(&global)
-        {
-            // The fields a trusted executable contributes are checked by
-            // what writes a document and part of what shows one, so either
-            // runs where they are known.
-            host = with_fields;
+        if op.first_party {
+            // A command that writes runs on the full host, so its events reach
+            // the trusted executables that subscribe to them, and the fields
+            // they contribute are checked; so does a host operation, for
+            // `repo.commit`'s `post-commit`. An executable whose manifest is
+            // cached starts only for an event it subscribes to. One that only
+            // shows contributed fields needs no more than those.
+            let other = if op.spec.mutates || op.extension == rdm_host::RepoExtension::NAME {
+                crate::extensions::trusted_host(&global)
+            } else if op.shows_contributed_fields() {
+                crate::extensions::fields_host(&global)
+            } else {
+                None
+            };
+            if let Some(other) = other {
+                if op.spec.mutates {
+                    crate::extensions::warn_unregistered(&other, &global);
+                }
+                host = other;
+            }
         }
         let invocation = crate::commands::generated::Invocation {
             raw: raw_values(&op.shape, verb_matches),

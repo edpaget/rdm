@@ -22,12 +22,12 @@ use std::fs;
 use std::time::{Duration, SystemTime};
 
 use predicates::prelude::*;
-use rdm_devtools::ext_fixture::Scenario;
+use rdm_devtools::ext_fixture::{Misbehave, Scenario};
 use rdm_host::{EventDetail, EventName, Subscription};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use every_command::{listed_subcommands, refusal_table, snapshot};
+use every_command::{listed_subcommands, refusal_table, snapshot, tree};
 use ext_fixture::{
     Fixture, acme, fixture_exe, log_of, path_str, starts, trust_acme, trusted_acme, versioned,
     write_scenario,
@@ -919,7 +919,7 @@ fn a_promoted_tasks_contributed_value_is_checked_as_the_phases() {
 }
 
 #[test]
-fn a_first_party_command_takes_only_the_fields_of_a_trusted_extension() {
+fn a_first_party_command_knows_a_trusted_extensions_fields_without_starting_it() {
     let fx = Fixture::new();
     let exe = trusted_acme(&fx);
     let path = fx.root.path().join("projects/p/tasks/t.md");
@@ -1045,4 +1045,287 @@ fn an_uninstalled_extensions_fields_and_edges_stay() {
     assert_eq!(backlinks[0]["document"], "task/t", "{backlinks}");
     let shown = fx.run_ok(&["task", "show", "t", "--project", "p", "--format", "json"]);
     assert!(!shown.contains("acme"), "{shown}");
+}
+
+/// The events of a document write.
+const WRITE_EVENTS: [EventName; 3] = [
+    EventName::PreWrite,
+    EventName::Validate,
+    EventName::PostWrite,
+];
+
+/// The events whose subscriber can refuse a write, by name.
+const REFUSING_EVENTS: [(EventName, &str); 2] = [
+    (EventName::PreWrite, "pre-write"),
+    (EventName::Validate, "validate"),
+];
+
+/// The scenario of extension `acme-dag` subscribed to `events` for documents
+/// of `kinds`, contributing no field. It refuses a document titled
+/// `forbidden`.
+fn subscribing(events: &[EventName], kinds: &[&str]) -> Scenario {
+    let subscription = |event: &EventName| Subscription {
+        event: *event,
+        kinds: kinds.iter().map(ToString::to_string).collect(),
+        detail: EventDetail::Full,
+    };
+    Scenario {
+        subscriptions: events.iter().map(subscription).collect(),
+        ..Scenario::new("acme-dag")
+    }
+}
+
+/// `args` without an editor, in project `p`.
+fn in_p<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    [args, &["--no-edit", "--project", "p"]].concat()
+}
+
+/// Runs a built-in command that writes, which must fail with every one of
+/// `parts` on stderr and leave the plan repo as it was.
+fn refuses_to_write(fx: &Fixture, args: &[&str], parts: &[&str]) {
+    let before = snapshot(fx.root.path());
+    let out = fx.rdm().args(in_p(args)).output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!out.status.success(), "{args:?} succeeded: {stderr}");
+    for part in parts {
+        assert!(stderr.contains(part), "{args:?}: no {part:?} in {stderr}");
+    }
+    assert!(snapshot(fx.root.path()) == before, "{args:?} wrote");
+}
+
+#[test]
+fn a_subscriber_refuses_a_built_in_commands_task_write() {
+    for (event, name) in REFUSING_EVENTS {
+        let fx = Fixture::new();
+        trust_acme(&fx, subscribing(&[event], &["task"]));
+        let before = task_text(&fx);
+        refuses_to_write(
+            &fx,
+            &["task", "update", "t", "--title", "forbidden"],
+            &["acme-dag", name, "a task may not be titled `forbidden`"],
+        );
+        assert_eq!(task_text(&fx), before, "{name}");
+    }
+}
+
+#[test]
+fn a_subscriber_refuses_built_in_phase_and_roadmap_writes() {
+    let titled = ["--title", "forbidden"];
+    for (event, name) in REFUSING_EVENTS {
+        let fx = Fixture::new();
+        trust_acme(&fx, subscribing(&[event], &["phase", "roadmap"]));
+        let writes: [(&str, &[&str]); 4] = [
+            ("phase", &["phase", "update", "1", "--roadmap", "r"]),
+            (
+                "phase",
+                &["phase", "create", "two", "--body", "B.", "--roadmap", "r"],
+            ),
+            ("roadmap", &["roadmap", "update", "r"]),
+            ("roadmap", &["roadmap", "create", "r2", "--body", "B."]),
+        ];
+        for (kind, write) in writes {
+            let reason = format!("a {kind} may not be titled `forbidden`");
+            refuses_to_write(
+                &fx,
+                &[write, &titled].concat(),
+                &["acme-dag", name, &reason],
+            );
+        }
+    }
+}
+
+#[test]
+fn an_accepting_subscriber_changes_nothing_a_built_in_command_does() {
+    let plain = Fixture::new();
+    let watched = Fixture::new();
+    let kinds = ["task", "phase", "roadmap"];
+    let exe = trust_acme(&watched, subscribing(&WRITE_EVENTS, &kinds));
+    watched.operations();
+    let writes: [&[&str]; 8] = [
+        &["task", "update", "t", "--priority", "high"],
+        &["task", "update", "t", "--title", "T2", "--format", "json"],
+        &["phase", "update", "1", "--roadmap", "r", "--title", "P2"],
+        &[
+            "phase",
+            "update",
+            "1",
+            "--roadmap",
+            "r",
+            "--status",
+            "in-progress",
+            "--format",
+            "json",
+        ],
+        &["roadmap", "update", "r", "--title", "R2"],
+        &[
+            "roadmap",
+            "update",
+            "r",
+            "--priority",
+            "high",
+            "--format",
+            "json",
+        ],
+        &["task", "create", "a", "--title", "A", "--body", "B."],
+        &[
+            "task", "create", "b", "--title", "B", "--body", "B.", "--format", "json",
+        ],
+    ];
+    for write in writes {
+        let before = starts(&exe);
+        let [expected, got] =
+            [&plain, &watched].map(|fx| fx.rdm().args(in_p(write)).output().unwrap());
+        assert!(expected.status.success(), "{write:?}: {expected:?}");
+        assert_eq!(got, expected, "{write:?}");
+        assert_eq!(starts(&exe), before + 1, "{write:?}: it was not asked");
+    }
+    assert!(
+        tree(watched.root.path()) == tree(plain.root.path()),
+        "the documents differ"
+    );
+}
+
+#[test]
+fn a_failed_post_write_warns_and_keeps_a_built_in_commands_write() {
+    let plain = Fixture::new();
+    let fx = Fixture::new();
+    let failing = Scenario {
+        fail_post_write: true,
+        ..subscribing(&[EventName::PostWrite], &["task"])
+    };
+    trust_acme(&fx, failing);
+    let update = in_p(&["task", "update", "t", "--priority", "high"]);
+    let out = fx.rdm().args(&update).output().unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        plain.run_ok(&update)
+    );
+    let warned = stderr.lines().any(|line| {
+        line.starts_with("warning:")
+            && line.contains("acme-dag")
+            && line.contains("the fixture fails post-write on purpose")
+    });
+    assert!(warned, "{stderr}");
+    assert!(task_text(&fx).contains("priority: high\n"));
+}
+
+#[test]
+fn reading_commands_and_unsubscribed_writes_start_no_extension() {
+    let fx = Fixture::new();
+    let exe = trust_acme(&fx, subscribing(&WRITE_EVENTS, &["task"]));
+    let list = ["task", "list", "--project", "p"];
+    fx.run_ok(&list);
+    assert_eq!(starts(&exe), 0, "a list started it with nothing cached");
+
+    fx.operations();
+    let cached = starts(&exe);
+    fx.run_ok(&list);
+    fx.run_ok(&["task", "show", "t", "--project", "p"]);
+    assert_eq!(starts(&exe), cached, "a read started it");
+    let before = task_text(&fx);
+    fx.run_ok(&in_p(&["task", "update", "t", "--title", "T"]));
+    assert_eq!(task_text(&fx), before);
+    assert_eq!(starts(&exe), cached, "an update of nothing started it");
+
+    let unsubscribed = [
+        Scenario::new("acme-dag"),
+        subscribing(&WRITE_EVENTS, &["plan"]),
+        subscribing(&[EventName::PostCommit], &["task"]),
+    ];
+    for scenario in unsubscribed {
+        let fx = Fixture::new();
+        let subscriptions = scenario.subscriptions.clone();
+        let exe = trust_acme(&fx, scenario);
+        fx.operations();
+        let cached = starts(&exe);
+        fx.run_ok(&in_p(&["task", "update", "t", "--priority", "high"]));
+        assert!(task_text(&fx).contains("priority: high\n"));
+        assert_eq!(starts(&exe), cached, "{subscriptions:?}");
+    }
+}
+
+#[test]
+fn a_crashing_subscriber_refuses_a_built_in_commands_write() {
+    for (event, name) in REFUSING_EVENTS {
+        let scenario = subscribing(&[event], &["task"]);
+        let garbled = Scenario {
+            misbehave: Some(Misbehave::Garbage),
+            ..scenario.clone()
+        };
+        let unstartable = Scenario {
+            fail_start: true,
+            ..scenario.clone()
+        };
+        for crashing in [garbled, unstartable] {
+            let fx = Fixture::new();
+            let exe = trust_acme(&fx, scenario.clone());
+            fx.operations();
+            write_scenario(&exe, crashing);
+            refuses_to_write(
+                &fx,
+                &["task", "update", "t", "--priority", "high"],
+                &["acme-dag", name, "crashed"],
+            );
+        }
+    }
+}
+
+/// Asserts that a subscriber to `event` that answers after its deadline
+/// refuses `rdm task update`. It waits the whole deadline.
+fn assert_a_late_answer_refuses(event: EventName, name: &str) {
+    let fx = Fixture::new();
+    let late = Scenario {
+        event_sleep_ms: 30_000,
+        ..subscribing(&[event], &["task"])
+    };
+    trust_acme(&fx, late);
+    refuses_to_write(
+        &fx,
+        &["task", "update", "t", "--priority", "high"],
+        &["acme-dag", name, "deadline"],
+    );
+}
+
+#[test]
+fn a_late_pre_write_subscriber_refuses_a_built_in_commands_write() {
+    assert_a_late_answer_refuses(EventName::PreWrite, "pre-write");
+}
+
+#[test]
+fn a_late_validate_subscriber_refuses_a_built_in_commands_write() {
+    assert_a_late_answer_refuses(EventName::Validate, "validate");
+}
+
+#[test]
+fn an_unregistered_extension_is_warned_about_by_a_writing_command() {
+    let warning = "warning: trusted extension `acme-dag` does not see this write: ";
+    let update = in_p(&["task", "update", "t", "--priority", "high"]);
+    let show = ["task", "show", "t", "--project", "p"];
+
+    let gone = Fixture::new();
+    let exe = trust_acme(&gone, subscribing(&WRITE_EVENTS, &["task"]));
+    gone.operations();
+    fs::remove_file(&exe).unwrap();
+    let unknown = Fixture::new();
+    trust_acme(&unknown, subscribing(&WRITE_EVENTS, &["nope"]));
+    for (fx, reason) in [(&gone, "was not found"), (&unknown, "nope")] {
+        let shown = fx.rdm().args(show).assert().success();
+        shown.stderr(predicate::str::contains("acme-dag").not());
+        let updated = fx.rdm().args(&update).assert().success();
+        updated.stderr(predicate::str::contains(warning).and(predicate::str::contains(reason)));
+        assert!(task_text(fx).contains("priority: high\n"), "{reason}");
+    }
+
+    let required = Fixture::new();
+    let exe = trust_acme(&required, subscribing(&WRITE_EVENTS, &["task"]));
+    required.operations();
+    fs::remove_file(&exe).unwrap();
+    required.set_rdm_toml_extra("[extensions.required]\nacme-dag = \"^1\"\n");
+    refuses_to_write(
+        &required,
+        &["task", "update", "t", "--priority", "high"],
+        &["this plan repo requires extensions", "acme-dag"],
+    );
 }

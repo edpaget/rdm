@@ -27,8 +27,8 @@ three ways:
   rdm-server's `PATCH` handlers call `rdm_ext_gates::decide`, joined to a
   host (the server's `reviewing_host`), because the gate reads its records
   through host operations. `rdm phase update`/`rdm task update` are
-  generated from `phase.update`/`task.update` and run them on the built-in
-  host, so they reach the gate through `gate.check`.
+  generated from `phase.update`/`task.update` and run them through the
+  extension host, so they reach the gate through `gate.check`.
 
 On every path the gate reads plans through the plans extension's `plan.list`
 and reviews through the reviews extension's `review.records`, never through
