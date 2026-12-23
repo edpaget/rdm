@@ -144,8 +144,18 @@ impl Fixture {
     /// The git processes a successful `rdm <args>` in `cwd` starts, as
     /// (directory, arguments).
     fn git_runs(&self, cwd: &Path, args: &[&str]) -> Vec<(PathBuf, String)> {
-        fs::write(self.log(), "").unwrap();
+        self.clear_log();
         self.ok(cwd, args);
+        self.logged()
+    }
+
+    fn clear_log(&self) {
+        fs::write(self.log(), "").unwrap();
+    }
+
+    /// The git processes started since the log was last cleared, as
+    /// (directory, arguments).
+    fn logged(&self) -> Vec<(PathBuf, String)> {
         fs::read_to_string(self.log())
             .unwrap()
             .lines()
@@ -440,6 +450,7 @@ fn a_refusal_names_the_directory_as_its_caller_spelled_it() {
         ],
     );
 
+    fx.clear_log();
     let out = fx.run(
         &real,
         &[
@@ -463,5 +474,9 @@ fn a_refusal_names_the_directory_as_its_caller_spelled_it() {
             configured.display()
         )),
         "{stderr}"
+    );
+    assert_eq!(
+        asked(&fx.logged(), &[TOPLEVEL, IS_BARE]),
+        BTreeMap::from([((real.clone(), TOPLEVEL), 1), ((real, IS_BARE), 1)])
     );
 }
