@@ -594,6 +594,120 @@ fn a_command_asking_for_the_command_reference_receives_it() {
 }
 
 #[test]
+fn an_operation_is_told_the_format_its_output_is_printed_in() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+    let entry =
+        |format: &str| json!({ "operation": "acme.output-format", "format": format }).to_string();
+    for format in ["human", "json", "table", "markdown"] {
+        let printed = stdout(&fx, &["acme", "output-format", "--format", format]);
+        if format == "json" {
+            let printed: Value = serde_json::from_str(&printed).unwrap();
+            assert_eq!(printed["format"].to_string(), entry(format));
+        } else {
+            assert!(printed.contains(&entry(format)), "{format}: {printed}");
+        }
+    }
+    // With no flag, the format the config resolves to.
+    let printed = stdout(&fx, &["acme", "output-format"]);
+    assert!(printed.contains(&entry("human")), "{printed}");
+    fx.write_global("default_format = \"markdown\"\n");
+    fx.run_ok(&[
+        "ext",
+        "trust",
+        "acme",
+        "--path",
+        path_str(&fx.dir("bin").join("acme")),
+    ]);
+    let printed = stdout(&fx, &["acme", "output-format"]);
+    assert!(printed.contains(&entry("markdown")), "{printed}");
+}
+
+/// The outer command's format says nothing about the output of an operation
+/// it calls, so a review listed for another extension has its comments
+/// located however the outer command prints.
+#[test]
+fn a_nested_review_list_is_located_whatever_the_outer_format() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+    let started = fx.run_json(&[
+        "review",
+        "start",
+        "--on",
+        "task/t",
+        "--no-edit",
+        "--project",
+        "p",
+        "--format",
+        "json",
+    ]);
+    let id = started["id"].as_str().unwrap();
+    fx.run_ok(&[
+        "review",
+        "comment",
+        id,
+        "--quote",
+        "Task.",
+        "--body",
+        "Say more.",
+        "--no-edit",
+        "--project",
+        "p",
+    ]);
+    fx.run_ok(&[
+        "review",
+        "submit",
+        id,
+        "--verdict",
+        "request-changes",
+        "--no-edit",
+        "--project",
+        "p",
+    ]);
+
+    let nested = |format: &[&str]| -> Value {
+        let mut argv = vec![
+            "acme",
+            "nested",
+            "--op",
+            "review.requests",
+            "--input",
+            r#"{"project":"p"}"#,
+        ];
+        argv.extend(format);
+        let printed = stdout(&fx, &argv);
+        if format.contains(&"json") {
+            let printed: Value = serde_json::from_str(&printed).unwrap();
+            return printed["ok"].clone();
+        }
+        let printed = printed
+            .strip_prefix("ok: ")
+            .unwrap_or_else(|| panic!("{printed}"));
+        serde_json::from_str(printed).unwrap_or_else(|err| panic!("{err}: {printed}"))
+    };
+    let default = nested(&[]);
+    assert_eq!(
+        default[0]["comments"][0]["resolution"]["state"], "resolved",
+        "{default}"
+    );
+    for format in ["human", "json"] {
+        assert_eq!(nested(&["--format", format]), default, "{format}");
+    }
+
+    let called = fx.run_json(&[
+        "op",
+        "call",
+        "review.requests",
+        "--input",
+        r#"{"project":"p"}"#,
+    ]);
+    assert_eq!(
+        called[0]["comments"][0]["resolution"]["state"], "resolved",
+        "{called}"
+    );
+}
+
+#[test]
 fn a_value_flag_prints_the_value_alone_in_every_format() {
     let fx = Fixture::new();
     trust(&fx, "acme", Scenario::new("acme"));

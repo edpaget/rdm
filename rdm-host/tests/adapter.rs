@@ -7,11 +7,12 @@ mod support;
 use std::collections::BTreeMap;
 
 use rdm_host::adapter::{
-    CommandShape, Conflicting, Generic, InputError, Param, ParamKind, ParamSource, Raw, ShapeError,
+    CommandShape, Conflicting, FORMAT_CONTEXT, Generic, InputError, Param, ParamKind, ParamSource,
+    Raw, ShapeError, printed_format,
 };
 use rdm_host::{
-    AdapterAction, AdapterFlag, AdapterHints, BodyInput, CommandHint, Error, ExtensionHost,
-    FlagHint, OperationSpec,
+    AdapterAction, AdapterFlag, AdapterHints, BodyInput, CallContext, CommandHint, Error,
+    ExtensionHost, FlagHint, OperationSpec, RenderFormat,
 };
 use serde_json::{Value, json};
 use support::ScriptedExtension;
@@ -1304,4 +1305,42 @@ fn scalars_lists_and_nothing() {
         assert_eq!(generic.markdown(), "(none)\n");
         assert!(generic.columns_and_rows().1.is_empty());
     }
+}
+
+#[test]
+fn an_operation_reads_how_its_own_output_is_printed() {
+    let read = |entry: Value| {
+        let context = CallContext::new(None)
+            .with_entry(FORMAT_CONTEXT, entry)
+            .unwrap();
+        printed_format(&context, "acme.list")
+    };
+    for (name, format) in [
+        ("human", RenderFormat::Human),
+        ("table", RenderFormat::Table),
+        ("markdown", RenderFormat::Markdown),
+    ] {
+        assert_eq!(
+            read(json!({ "operation": "acme.list", "format": name })),
+            Some(format)
+        );
+        assert_eq!(
+            read(json!({ "operation": "acme.show", "format": name })),
+            None,
+            "the entry of another operation, {name}"
+        );
+    }
+    for entry in [
+        json!({ "operation": "acme.list", "format": "json" }),
+        json!({ "operation": "acme.list", "format": "yaml" }),
+        json!({ "operation": "acme.list", "format": 1 }),
+        json!({ "operation": "acme.list" }),
+        json!({ "format": "human" }),
+        json!("human"),
+        json!(["acme.list", "human"]),
+        Value::Null,
+    ] {
+        assert_eq!(read(entry.clone()), None, "{entry}");
+    }
+    assert_eq!(printed_format(&CallContext::new(None), "acme.list"), None);
 }

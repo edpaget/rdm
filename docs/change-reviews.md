@@ -813,12 +813,20 @@ for them. There is no write method on either, and there never should be: the
 invariant is enforced by the ports' shape, not by discipline at each call
 site.
 
-`rdm-git`'s `GitSourceRepo` is the production implementation of both and
-spawns only `rev-parse`, `merge-base`, `ls-tree`, `show` and `diff`; that
-allow-list is asserted directly over the argv each method builds.
+`rdm-git`'s `GitSourceRepo` is the production implementation of both. It
+answers `rev_parse` and `read_at` in rdm's own process, from the git object
+database, and keeps each file it has read for the rest of the command, so
+locating a comment starts no `git`. For the rest, and for a revision
+expression or an object it cannot answer itself, it spawns only `rev-parse`,
+`merge-base`, `ls-tree`, `cat-file` and `diff`; that allow-list is asserted
+directly over the argv each method builds.
 `rdm-core`'s own `MemorySourceRepo` is the in-memory implementation the pure
 anchoring logic in `rdm_ext_reviews::change` is unit-tested against, so every
 correctness-critical rule is testable with no process spawned.
+
+`rdm review list` and `rdm review requests` do not locate comments when they
+print text, a table or markdown, which show no positions. Their JSON output,
+`rdm op call`, `rdm serve` and a call from another extension always do.
 
 ## Source discovery
 

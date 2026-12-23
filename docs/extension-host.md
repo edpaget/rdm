@@ -988,6 +988,19 @@ registration order, each beside the command that runs it there, as
 create"`, `"list"`), or `null` for an operation no command runs. An adapter
 that does not set it leaves the operation to judge what to do without it.
 
+An adapter writes `adapter.format` (`rdm_host::adapter::FORMAT_CONTEXT`) to
+say how it prints an operation's output: `{"operation", "format"}`, the
+top-level operation it runs and `human`, `json`, `table` or `markdown`. Every
+generated command sets it, to the format `--format`, the environment and the
+config resolve to; `rdm op call` and `rdm serve` do not. The context is one
+for the whole top-level call, so a nested operation sees the outer command's
+entry too, though its own output goes to its caller. An operation therefore
+reads the entry through `rdm_host::adapter::printed_format(context, op)`,
+which answers the format only when the entry names `op` and the format is
+one of the three that describe the output instead of printing it whole.
+`review.list` and `review.requests` use it to skip locating comments for a
+list that shows no positions.
+
 ## Re-entry is refused
 
 An extension calls another only through `host.call`. A call into an

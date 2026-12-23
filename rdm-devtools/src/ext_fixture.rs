@@ -102,6 +102,8 @@
 //! - `<n>.catalog {}` returns `{commands}`, the call context's
 //!   `adapter.commands` entry (`null` when unset), which its command asks
 //!   the adapter for (`with_command_reference`);
+//! - `<n>.output-format {}` returns `{format}`, the call context's
+//!   `adapter.format` entry (`null` when unset);
 //! - each name in the scenario's `echo_as` is one more operation that
 //!   behaves as `<n>.echo`, whatever its group — a `help` verb, or a
 //!   built-in's operation name.
@@ -1019,7 +1021,16 @@ impl Extension for ScenarioExtension {
                     object(&["project", "doc", "field"]),
                     json!({}),
                 ),
-                self.op("nested", true, object(&["op"]), object(&[])),
+                self.op(
+                    "nested",
+                    true,
+                    json!({
+                        "type": "object",
+                        "required": ["op"],
+                        "properties": { "op": {}, "input": {} }
+                    }),
+                    object(&[]),
+                ),
                 self.op("sleep", true, object(&["ms"]), json!({})),
                 self.op("wait", false, object(&["ms"]), json!({})),
                 self.op(
@@ -1352,6 +1363,12 @@ impl Extension for ScenarioExtension {
                         json!({ "type": "object", "properties": { "commands": {} } }),
                     )
                 },
+                self.op(
+                    "output-format",
+                    false,
+                    json!({ "type": "object", "additionalProperties": false }),
+                    json!({ "type": "object", "properties": { "format": {} } }),
+                ),
             ]
             .into_iter()
             .chain(echoes)
@@ -1553,6 +1570,13 @@ impl Extension for ScenarioExtension {
                 "commands": host
                     .context()
                     .get("adapter.commands")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            })),
+            "output-format" => Ok(json!({
+                "format": host
+                    .context()
+                    .get(rdm_host::adapter::FORMAT_CONTEXT)
                     .cloned()
                     .unwrap_or(Value::Null),
             })),

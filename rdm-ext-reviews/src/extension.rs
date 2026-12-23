@@ -5,7 +5,8 @@
 //! Each command is generated from its operation's spec and printed through
 //! its view ([`crate::display::view`]). `review.show`, `review.list` and
 //! `review.requests` return the reviews as `review show --format json`
-//! prints them, `review.settled` the comments resolved `wont-fix` on a phase
+//! prints them (without locating their comments when the adapter prints the
+//! list in a format that shows no positions), `review.settled` the comments resolved `wont-fix` on a phase
 //! or task's change reviews, `review.start`, `review.submit` and
 //! `review.update` the review they wrote, `review.delete` names what it
 //! deleted, and `review.comment` returns the comment it added, warning when
@@ -44,9 +45,11 @@ use rdm_extkit::schema::{
     array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
     with_contributed,
 };
+use rdm_host::adapter::printed_format;
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
-    HostChangeSource, HostStore, Manifest, OperationSpec, RepoRole, View, ViewRequest,
+    HostChangeSource, HostStore, Manifest, OperationSpec, RenderFormat, RepoRole, View,
+    ViewRequest,
 };
 use rdm_kernel::kind::DocRef;
 use serde::Deserialize;
@@ -1109,28 +1112,34 @@ fn review_now(
 }
 
 /// `reviews` as `review list` prints them.
+///
+/// `printed` is the format the adapter describes this output in, when it does
+/// not use the whole of it ([`printed_format`]). None of those formats shows
+/// where a comment is, so no comment is located for them.
 fn review_list(
     store: &HostStore<'_>,
     project: &str,
     reviews: &[(String, rdm_core::document::Document<crate::model::Review>)],
+    printed: Option<RenderFormat>,
 ) -> Result<Value, ExtensionError> {
     let source = anchor_source(store.host_ref());
+    let read = |review: &crate::model::Review| match printed {
+        Some(format) => crate::ops::unlocated_review(
+            review,
+            format!("anchors were not located: the {format} output shows no positions"),
+        ),
+        None => crate::ops::read_review(
+            store.host_ref().kinds(),
+            store,
+            project,
+            review,
+            source.as_ref().map(Option::as_ref).map_err(Clone::clone),
+        ),
+    };
     KIT.output(
         reviews
             .iter()
-            .map(|(id, doc)| {
-                json::review_reading_to_json(
-                    id,
-                    doc,
-                    crate::ops::read_review(
-                        store.host_ref().kinds(),
-                        store,
-                        project,
-                        &doc.frontmatter,
-                        source.as_ref().map(Option::as_ref).map_err(Clone::clone),
-                    ),
-                )
-            })
+            .map(|(id, doc)| json::review_reading_to_json(id, doc, read(&doc.frontmatter)))
             .collect::<Vec<_>>(),
     )
 }
@@ -1316,12 +1325,14 @@ impl Extension for ReviewsExtension {
                     },
                 )
                 .map_err(core)?;
-                review_list(&store, &project, &filtered)
+                let printed = printed_format(store.host_ref().context(), op);
+                review_list(&store, &project, &filtered, printed)
             }
             "review.requests" => {
                 let ProjectInput { project } = KIT.input(raw)?;
                 let filtered = crate::ops::change_requests(&store, &project).map_err(core)?;
-                review_list(&store, &project, &filtered)
+                let printed = printed_format(store.host_ref().context(), op);
+                review_list(&store, &project, &filtered, printed)
             }
             "review.settled" => {
                 let SettledInput {
@@ -1983,7 +1994,7 @@ impl Extension for ReviewsExtension {
                     ));
                 }
                 let reviews = reviews_on_document(&mut store, &project, &on, drafts)?;
-                review_list(&store, &project, &reviews)
+                review_list(&store, &project, &reviews, None)
             }
             "review.delete" => {
                 let DeleteInput {

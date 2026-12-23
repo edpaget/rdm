@@ -1831,18 +1831,7 @@ pub fn resolve_review(
     }
     let (resolutions, comment_notes, source_note) = match source {
         Some(source) => crate::change::resolve_change_review(source, review),
-        None => (
-            review
-                .comments
-                .iter()
-                .map(|_| crate::anchor::ResolvedComment {
-                    resolution: crate::anchor::Resolution::Unresolved,
-                    quote: None,
-                })
-                .collect(),
-            Vec::new(),
-            None,
-        ),
+        None => (unresolved(review), Vec::new(), None),
     };
     ReviewResolution {
         resolutions,
@@ -1850,6 +1839,77 @@ pub fn resolve_review(
         source_note,
         targets,
     }
+}
+
+/// `review` read without looking anything up: every comment unresolved,
+/// targeted as with no source repository, and `note` saying why nothing was
+/// located.
+///
+/// For a listing whose output shows no positions, where locating every
+/// comment would be the whole cost.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::model::{AnchorState, ReviewTarget};
+/// use rdm_ext_reviews::anchor::Resolution;
+/// use rdm_ext_reviews::model::{Review, ReviewComment, ReviewCommentStatus, ReviewState};
+/// use rdm_ext_reviews::ops::unlocated_review;
+///
+/// let review = Review {
+///     id: "r1".to_string(),
+///     author: "tester".to_string(),
+///     target: ReviewTarget::Change { head: "a".repeat(40), base: None },
+///     state: ReviewState::Draft,
+///     verdict: None,
+///     created: rdm_kernel::Timestamp::now(),
+///     submitted: None,
+///     created_commit: None,
+///     implements: None,
+///     change_branch: None,
+///     follows: None,
+///     guidance: None,
+///     comments: vec![ReviewComment {
+///         id: 1,
+///         doc: None,
+///         status: ReviewCommentStatus::Open,
+///         applied_commit: None,
+///         applied_commit_repo: None,
+///         anchor: None,
+///         anchor_state: Some(AnchorState::WholeDocument),
+///         intended_path: None,
+///         document: None,
+///         body: "a finding".to_string(),
+///         reply: None,
+///     }],
+/// };
+/// let reading = unlocated_review(&review, "not located".to_string());
+/// assert_eq!(reading.resolutions[0].resolution, Resolution::Unresolved);
+/// assert_eq!(reading.source_note.as_deref(), Some("not located"));
+/// ```
+#[must_use]
+pub fn unlocated_review(review: &Review, note: String) -> ReviewResolution {
+    ReviewResolution {
+        resolutions: unresolved(review),
+        comment_notes: Vec::new(),
+        source_note: Some(note),
+        targets: crate::comment_target::comment_targets(
+            None::<&rdm_kernel::source::MemorySourceRepo>,
+            review,
+        ),
+    }
+}
+
+/// Every comment of `review`, unresolved.
+fn unresolved(review: &Review) -> Vec<crate::anchor::ResolvedComment> {
+    review
+        .comments
+        .iter()
+        .map(|_| crate::anchor::ResolvedComment {
+            resolution: crate::anchor::Resolution::Unresolved,
+            quote: None,
+        })
+        .collect()
 }
 
 /// The per-review read `review show` and `review list` report: what

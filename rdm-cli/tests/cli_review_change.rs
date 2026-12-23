@@ -6756,3 +6756,142 @@ fn change_comment_on_a_missing_glob_path_reports_the_path() {
         )
     );
 }
+
+/// A source repo, on `topic`, whose reviewed change adds three files of six
+/// lines, and a plan repo holding a task with six lines: a change review of
+/// it and a review of the task, each with `comments` anchored comments and
+/// submitted requesting changes.
+fn fixture_with_anchored_comments(comments: usize) -> (TempDir, TempDir) {
+    let src = init_source_repo();
+    let lines = |name: &str| -> String { (1..=6).map(|n| format!("{name} {n}\n")).collect() };
+    for name in ["a", "b", "c"] {
+        std::fs::write(src.path().join(format!("src/{name}.txt")), lines(name)).unwrap();
+    }
+    git(src.path(), &["add", "."]);
+    git(src.path(), &["commit", "-m", "add files"]);
+
+    let plan = init_plan_repo(src.path());
+    create_plan(plan.path(), "design-plan", false);
+    create_task_with_body(plan.path(), src.path(), "listed", &lines("item"));
+    commit_plan_repo(plan.path());
+    let change = start_change_review(
+        plan.path(),
+        src.path(),
+        "change/HEAD",
+        &["--implements", "rdm:plan/design-plan"],
+    );
+    let document = start_change_review(plan.path(), src.path(), "task/listed", &[]);
+    for n in 1..=comments {
+        let name = ["a", "b", "c"][n % 3];
+        let (path, quote) = (format!("src/{name}.txt"), format!("{name} {n}"));
+        add_comment_ok(
+            plan.path(),
+            src.path(),
+            &change,
+            &["--path", &path, "--quote", &quote, "--body", "Why?"],
+        );
+        add_comment_ok(
+            plan.path(),
+            src.path(),
+            &document,
+            &["--quote", &format!("item {n}"), "--body", "Why?"],
+        );
+    }
+    for id in [&change, &document] {
+        let (ok, _, stderr) = run_rdm(
+            plan.path(),
+            src.path(),
+            &[
+                "review",
+                "submit",
+                id,
+                "--verdict",
+                "request-changes",
+                "--no-edit",
+            ],
+        );
+        assert!(ok, "{stderr}");
+    }
+    (src, plan)
+}
+
+/// `args`' stdout, and how many `git` processes the command started.
+#[cfg(unix)]
+fn count_git_starts(plan: &Path, cwd: &Path, args: &[&str]) -> (String, usize) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    let bin = TempDir::new().unwrap();
+    let log = bin.path().join("starts.log");
+    let wrapper = bin.path().join("git");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            log.display(),
+            real.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let dirs = std::iter::once(bin.path().to_path_buf()).chain(std::env::split_paths(&path));
+    let out = rdm()
+        .env("PATH", std::env::join_paths(dirs).unwrap())
+        .arg("--root")
+        .arg(plan)
+        .args(args)
+        .args(["--project", "demo"])
+        .current_dir(cwd)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "rdm {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let starts = std::fs::read_to_string(&log).unwrap_or_default();
+    (
+        String::from_utf8(out.stdout).unwrap(),
+        starts.lines().count(),
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn listing_reviews_starts_no_git_per_comment() {
+    let one = fixture_with_anchored_comments(1);
+    let six = fixture_with_anchored_comments(6);
+    for list in ["requests", "list"] {
+        for format in ["json", "human"] {
+            let starts = |(src, plan): &(TempDir, TempDir), comments: usize| {
+                let (stdout, starts) = count_git_starts(
+                    plan.path(),
+                    src.path(),
+                    &["review", list, "--format", format],
+                );
+                if format == "json" {
+                    let reviews: Value = serde_json::from_str(&stdout).unwrap();
+                    let reviews = reviews.as_array().unwrap();
+                    assert_eq!(reviews.len(), 2, "{list}: {stdout}");
+                    for review in reviews {
+                        let listed = review["comments"].as_array().unwrap();
+                        assert_eq!(listed.len(), comments, "{list}: {review}");
+                        for comment in listed {
+                            assert_eq!(
+                                comment["resolution"]["state"], "resolved",
+                                "{list}: {comment}"
+                            );
+                        }
+                    }
+                }
+                starts
+            };
+            let of_one = starts(&one, 1);
+            assert!(of_one > 0, "the wrapper must see the command's git starts");
+            assert_eq!(starts(&six, 6), of_one, "review {list} --format {format}");
+        }
+    }
+}

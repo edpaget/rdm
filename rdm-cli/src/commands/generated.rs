@@ -49,6 +49,10 @@ pub(crate) struct Invocation {
 /// it names, alone on one line, or nothing when it is `null` or absent,
 /// whatever the format.
 ///
+/// Every operation is told how its output is printed, as call-context entry
+/// `adapter.format` ([`rdm_host::adapter::FORMAT_CONTEXT`]): its own name and
+/// the format resolved from `--format`, the environment and the config.
+///
 /// A command whose `command` hint says it runs without a plan repo is not
 /// refused for a root with no `rdm.toml`: it is called, with no workspace,
 /// over the root's store when one opens (a git checkout). At a root whose
@@ -117,6 +121,15 @@ pub(crate) fn run(
 
     let mut context =
         super::op::with_remotes(super::op::call_context(&[])?, &repo.raw_config, global);
+    context = context
+        .with_entry(
+            rdm_host::adapter::FORMAT_CONTEXT,
+            serde_json::json!({
+                "operation": op.spec.name,
+                "format": repo.format.to_string(),
+            }),
+        )
+        .map_err(|err| anyhow!("{err}"))?;
     for flag in &op.shape.adapter_flags {
         if let AdapterAction::Context { key, .. } = &flag.action
             && let Some(Some(value)) = adapter_flags.get(&flag.flag)

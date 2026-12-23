@@ -84,11 +84,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::context::CallContext;
 use crate::contributed::Contributed;
 use crate::manifest::{
-    AdapterAction, AdapterFlag, BodyInput, FlagHint, OperationSpec, is_kebab_case,
+    AdapterAction, AdapterFlag, BodyInput, FlagHint, OperationSpec, RenderFormat, is_kebab_case,
 };
 use crate::view::{NoSpell, View};
 
@@ -105,6 +107,50 @@ pub const NO_EDIT_FLAG: &str = "no-edit";
 /// `[{"operation", "command"}]`, `command` `null` for an operation no
 /// command runs.
 pub const COMMANDS_CONTEXT: &str = "adapter.commands";
+
+/// The call-context entry an adapter sets to say how it prints an
+/// operation's output: `{"operation", "format"}`, the top-level operation it
+/// runs and `human`, `json`, `table` or `markdown`.
+///
+/// The context belongs to the whole top-level call, so an operation called by
+/// another sees the outer command's entry. Read it with [`printed_format`],
+/// which tells the two apart.
+pub const FORMAT_CONTEXT: &str = "adapter.format";
+
+/// The format the adapter describes `op`'s output in for a person, or `None`
+/// when the whole output is used.
+///
+/// An operation passes its own name, and may leave out work whose result its
+/// output's description does not show. It is `None` when the adapter set no
+/// [`FORMAT_CONTEXT`] entry or a malformed one, when it prints the output as
+/// JSON or in a format unknown here, and when the entry names another
+/// operation: a nested call sees the outer command's entry, and its own
+/// output goes to its caller whole.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::adapter::{FORMAT_CONTEXT, printed_format};
+/// use rdm_host::{CallContext, RenderFormat};
+/// use serde_json::json;
+///
+/// let context = CallContext::new(None)
+///     .with_entry(
+///         FORMAT_CONTEXT,
+///         json!({ "operation": "acme.list", "format": "table" }),
+///     )
+///     .unwrap();
+/// assert_eq!(printed_format(&context, "acme.list"), Some(RenderFormat::Table));
+/// assert_eq!(printed_format(&context, "acme.show"), None);
+/// ```
+#[must_use]
+pub fn printed_format(context: &CallContext, op: &str) -> Option<RenderFormat> {
+    let entry = context.get(FORMAT_CONTEXT)?;
+    if entry.get("operation")?.as_str()? != op {
+        return None;
+    }
+    RenderFormat::deserialize(entry.get("format")?).ok()
+}
 
 /// An operation as an adapter-neutral command: `<group> <verb>` and its
 /// parameters, built by [`CommandShape::new`].
