@@ -135,8 +135,8 @@
 //! It requires host API `^0.1.11`, the first that knows every host method it
 //! calls.
 //!
-//! Its event handler records the event, refuses a widget or a task whose title is
-//! `forbidden` (read with [`Host::get`] under
+//! Its event handler records the event, refuses a document of any kind whose
+//! title is `forbidden` (read with [`Host::get`] under
 //! [`EventDetail::Refs`](rdm_host::EventDetail::Refs), or from the delta's
 //! new text under `Full`), sleeps for the scenario's `event_sleep_ms`, and
 //! fails `post-write` when the scenario says so.
@@ -1663,11 +1663,7 @@ impl Extension for ScenarioExtension {
     fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {
         self.events.push(event.clone());
         let mut reasons = Vec::new();
-        for change in event
-            .changes
-            .iter()
-            .filter(|change| ["widget", "task"].contains(&change.kind.as_str()))
-        {
+        for change in &event.changes {
             let text = match change.delta.as_ref() {
                 Some(delta) if delta.new.is_some() || delta.old.is_some() => delta.new.clone(),
                 _ => {
