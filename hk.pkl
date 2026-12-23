@@ -46,9 +46,7 @@ local linters = new Mapping<String, Step> {
         check = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX -u GIT_CONFIG_PARAMETERS cargo nextest run"
         exclusive = true
     }
-    // nextest does not run doctests; same repository-variable scrub. (The
-    // `suite-hygiene` nextest profile is deliberately not a hook step: it takes
-    // minutes. CI requires it; docs/dev-harnesses.md says when to run it.)
+    // nextest does not run doctests; same repository-variable scrub.
     ["cargo_doctest"] {
         glob = "**/*.rs"
         check = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX -u GIT_CONFIG_PARAMETERS cargo test --doc --workspace"

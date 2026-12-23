@@ -15,8 +15,6 @@
 //!
 //! Include it once per crate or test binary and name it through `crate::`
 //! elsewhere; clippy rejects a file loaded twice.
-//! `suite_hygiene::git_config` (`cargo nextest run --profile suite-hygiene`)
-//! exercises it under a hostile git config.
 //!
 //! # Why ambient global/system git config is isolated by default
 //!
@@ -52,7 +50,7 @@
 //! sibling in the system temp directory, where `TempDir::drop` never reaches
 //! it — `c647ab0` fixed this by rooting every repo one level down. This
 //! module does not change that shape, only the isolation of the `git` calls
-//! those fixtures make. See `rdm-cli`'s `suite_hygiene::temp_hygiene` test.
+//! those fixtures make.
 
 #![allow(dead_code)]
 

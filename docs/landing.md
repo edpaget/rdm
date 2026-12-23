@@ -35,7 +35,6 @@ bare `<roadmap>`) and runs:
    cargo clippy --workspace --all-targets -- -D warnings
    cargo nextest run
    cargo test --doc --workspace
-   cargo nextest run --profile suite-hygiene
    ```
 5. **Fast-forward `main`** — advance `main` from the primary worktree where it is
    checked out: `git -C <primary> merge --ff-only <branch>`.

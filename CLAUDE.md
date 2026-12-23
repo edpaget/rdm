@@ -56,7 +56,6 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo nextest run                         # the contributor acceptance command
 cargo test --doc --workspace              # nextest does not run doctests
-cargo nextest run --profile suite-hygiene # nested whole-suite runs (canary, temp/git-config hygiene)
 cargo deny check                          # license & advisory audit
 shellcheck $(git ls-files '*.sh')         # shell lint
 shfmt -d $(git ls-files '*.sh')           # shell format check

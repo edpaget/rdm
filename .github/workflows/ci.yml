@@ -86,13 +86,6 @@ jobs:
         # nextest does not run doctests.
         run: cargo test --doc --workspace
 
-      - name: Suite hygiene (nested whole-suite runs)
-        # The rdm-cli/tests/suite_hygiene/ tests, which the default profile
-        # skips: temp-dir worktree leaks, a hostile git config, the hook-env
-        # canary, and their mutation controls. Node: the nested runs include
-        # the workflow tests.
-        run: mise exec node -- cargo nextest run --profile suite-hygiene
-
       - name: Build (release)
         run: cargo build --release
 

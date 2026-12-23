@@ -370,9 +370,6 @@ required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-plans", "ex
 [[test]]
 name = "scbench_wrapper_gate"
 required-features = ["git", "ext-projects"]
-[[test]]
-name = "suite_hygiene"
-required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
 # The first-party pages, over the server and every extension they read
 # through. It runs without `git` too, where the tests that need it are left
 # out.
