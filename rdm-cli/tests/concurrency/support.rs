@@ -1,7 +1,7 @@
 //! Process, barrier and reader support for the `concurrency` binary.
 //!
 //! - [`Plan`]: a per-test plan repo at `<TempDir>/plan` with its own
-//!   [`Sandbox`], driven by one binary (the real `rdm` or an isolated mutant).
+//!   [`Sandbox`], driven by the binary under test.
 //!   Every invocation pins an explicit session unless the test deliberately
 //!   takes rung 2 from its own process ([`Plan::run_bare`]): a bare call leases
 //!   the test's pid in that repo, and every later driver would ascend to it.

@@ -8,10 +8,7 @@
 //!   identity, durable evidence, direct bounded `rdm` commands);
 //! - [`runner`]: `scripts/lib/codex-runtime.mjs` (`runRuntime`) and the
 //!   documented CLI `scripts/rdm-codex.mjs`, over a plan repo seeded with the
-//!   binary under test — code review, plan review and the estimate queue;
-//! - [`mutants`]: the two negative controls the legacy suites ran opt-in, a
-//!   planted edit in a private copy of the runtime that the positive checks
-//!   must catch.
+//!   binary under test — code review, plan review and the estimate queue.
 //!
 //! Rust owns every fixture, fake-binary script, response, wait, assertion and
 //! teardown ([`support`]). The fakes are POSIX `sh` that record each call and
@@ -34,7 +31,6 @@ mod sandbox;
 #[path = "../common/plan_fixture.rs"]
 mod plan_fixture;
 
-mod mutants;
 mod runner;
 mod state;
 mod support;

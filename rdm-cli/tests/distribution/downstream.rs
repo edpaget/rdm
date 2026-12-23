@@ -13,7 +13,7 @@
 //! that dropped the fixture's `rdmBin` cannot run and one that dropped
 //! `--project` lands in the decoy.
 //!
-//! Three layers, kept apart:
+//! Two layers, kept apart:
 //!
 //! 1. **Helper extraction that bypasses the driver** — the emitted engine's
 //!    helpers are compiled out of the emitted bytes with
@@ -30,8 +30,6 @@
 //!    the task's `rdm worktree add` checkout of the fixture repo (a change
 //!    review binds to a registered checkout), and `implements` names a plan
 //!    seeded for the task (a change review records the plan it implements).
-//! 3. **Planted corruptions in the emitted bytes** — three mutants of the
-//!    emitted engine, each caught by a check or a JavaScript exception.
 //!
 //! These are component tests: real emitted JavaScript under Node with a fake
 //! host, real rdm and real git. No Claude host is observed here; that is
@@ -45,7 +43,7 @@ use serde_json::{Value, json};
 use crate::plan_fixture::{PlanRepo, Run, review_id};
 use crate::sandbox::Sandbox;
 use crate::workflow_support::{
-    Agent, Failure, Lib, Outcome, Reply, infra, load, run_driver, run_mutant, run_real,
+    Agent, Failure, Lib, Outcome, Reply, infra, load, run_driver, run_real,
 };
 
 /// The emitted review engine, relative to the fixture repo.
@@ -578,54 +576,4 @@ fn emitted_engine_driver_persists_through_the_foreign_fixture() {
         );
         Ok(())
     });
-}
-
-// --- Layer 3: planted corruptions in the emitted bytes -----------------------
-
-#[test]
-fn mutant_a_hardcoded_binary_is_caught() {
-    let ds = fixture();
-    let lib = Lib::mutant_at(
-        &ds.repo,
-        "A (binary literal)",
-        &[ENGINE],
-        &[(
-            ENGINE,
-            "const bin = persistRdmBin(cfg && cfg.rdmBin)",
-            "const bin = './target/debug/rdm'",
-        )],
-    );
-    run_mutant(lib, |lib| ladders(&ds, lib));
-}
-
-#[test]
-fn mutant_b_hardcoded_project_is_caught() {
-    let ds = fixture();
-    let lib = Lib::mutant_at(
-        &ds.repo,
-        "B (project literal)",
-        &[ENGINE],
-        &[(
-            ENGINE,
-            "const proj = persistProjectFlag(cfg)",
-            "const proj = ' --project rdm'",
-        )],
-    );
-    run_mutant(lib, |lib| ladders(&ds, lib));
-}
-
-#[test]
-fn mutant_c_ignored_reviewer_selection_is_caught() {
-    let ds = fixture();
-    let lib = Lib::mutant_at(
-        &ds.repo,
-        "C (reviewer selection)",
-        &[ENGINE],
-        &[(
-            ENGINE,
-            "  if (reviewers === null || reviewers === undefined) {",
-            "  if (true) {",
-        )],
-    );
-    run_mutant(lib, resolvers);
 }

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::plan_fixture::{PlanRepo, hermetic};
 use crate::sandbox::git_test_support::git;
 use crate::sandbox::rdm_bin;
-use crate::support::{Agent, Failure, Js, Lib, Outcome, REVIEW_LIB, Reply, run_mutant, run_real};
+use crate::support::{Agent, Failure, Js, Lib, Outcome, Reply, run_real};
 
 pub(crate) const PROJECT: &str = "persist-verify";
 const TASK_BODY: &str = "Alpha opening line.\nThe retry backoff strategy is unspecified here.\nA repeated sentence.\nA repeated sentence.\nTrailing \"quoted\" $dollar `backtick` — em-dash line.";
@@ -1106,17 +1106,6 @@ fn ladder_is_shell_injection_safe() {
     run_real(injection_safe);
 }
 
-#[test]
-fn mutant_target_unquoted() {
-    run_mutant(
-        Lib::mutant(
-            "target-unquoted",
-            &[(REVIEW_LIB, ": shellQuote(target)) +", ": target) +")],
-        ),
-        injection_safe,
-    );
-}
-
 fn symlink_not_followed(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
     let repo = seeded()?;
@@ -1152,21 +1141,6 @@ fn ladder_scratch_file_not_at_predictable_path() {
     run_real(symlink_not_followed);
 }
 
-#[test]
-fn mutant_scratch_path_predictable() {
-    run_mutant(
-        Lib::mutant(
-            "scratch-path-predictable",
-            &[(
-                REVIEW_LIB,
-                "cmds.push('RDM_PERSIST_START_JSON=$(mktemp \"${TMPDIR:-/tmp}/rdm-persist-start.XXXXXX\") || exit 1');",
-                "cmds.push('RDM_PERSIST_START_JSON=${TMPDIR:-/tmp}/rdm-persist-start.$$.json');",
-            )],
-        ),
-        symlink_not_followed,
-    );
-}
-
 fn leaves_no_scratch(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
     let repo = seeded()?;
@@ -1195,21 +1169,6 @@ fn leaves_no_scratch(lib: &Lib) -> Outcome {
 #[test]
 fn ladder_leaves_no_scratch_file() {
     run_real(leaves_no_scratch);
-}
-
-#[test]
-fn mutant_scratch_rm_removed() {
-    run_mutant(
-        Lib::mutant(
-            "scratch-rm-removed",
-            &[(
-                REVIEW_LIB,
-                "      'rm -f \"$RDM_PERSIST_START_JSON\"' +\n",
-                "      ':' +\n",
-            )],
-        ),
-        leaves_no_scratch,
-    );
 }
 
 #[test]

@@ -88,25 +88,6 @@ const READER_GRACE: Duration = Duration::from_secs(2);
 /// Interval between liveness polls of the child.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-/// Teardown policy applied once the child has been spawned.
-///
-/// Only [`Teardown::Correct`] is a real behaviour. The other variants are
-/// deliberately broken implementations of the teardown step, kept so tests can
-/// prove that their lifecycle checks detect a leaked process or a skipped
-/// cleanup through the real spawn/wait path. They are not part of the
-/// supported API.
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Teardown {
-    /// Kill the whole process group and always run cleanup.
-    #[default]
-    Correct,
-    /// Broken: kill only the direct child, leaking the rest of its group.
-    SkipGroupKill,
-    /// Broken: skip the cleanup hook when the run fails.
-    SkipCleanupOnError,
-}
-
 /// How the child's environment is derived from the runner's environment.
 #[derive(Debug, Clone, Default)]
 enum EnvBase {
@@ -132,7 +113,6 @@ pub struct ProcessSpec {
     timeout: Duration,
     stdout_cap: usize,
     output_file: Option<PathBuf>,
-    teardown: Teardown,
 }
 
 impl ProcessSpec {
@@ -149,7 +129,6 @@ impl ProcessSpec {
             timeout: DEFAULT_TIMEOUT,
             stdout_cap: DEFAULT_STDOUT_CAP,
             output_file: None,
-            teardown: Teardown::Correct,
         }
     }
 
@@ -219,13 +198,6 @@ impl ProcessSpec {
     /// [`RunError::OutputFile`] and nothing is spawned.
     pub fn output_file(mut self, path: impl AsRef<Path>) -> Self {
         self.output_file = Some(path.as_ref().to_owned());
-        self
-    }
-
-    /// Selects a teardown policy. Test seam only; see [`Teardown`].
-    #[doc(hidden)]
-    pub fn teardown(mut self, teardown: Teardown) -> Self {
-        self.teardown = teardown;
         self
     }
 
@@ -467,8 +439,8 @@ impl Interrupts {
     }
 
     /// An [`Interrupts`] with no handler, fed only by [`Interrupts::trigger`].
-    /// Test seam only, like [`Teardown`]: it lets the forwarding loop be
-    /// tested without raising a process-wide signal.
+    /// Test seam only: it lets the forwarding loop be tested without raising a
+    /// process-wide signal.
     #[doc(hidden)]
     pub fn manual() -> Self {
         Self {
@@ -560,7 +532,7 @@ pub fn run_forwarding(
     // Sweep the group on every path while the child is unreaped, so its pid
     // still names its own group.
     let exited = exited_unreaped(pid).unwrap_or(false);
-    let kill_err = terminate(&mut child, pid, exited, Teardown::Correct);
+    let kill_err = terminate(&mut child, pid, exited);
     let reaped = child.wait();
     outcome?;
     if let Some(e) = kill_err {
@@ -617,13 +589,12 @@ pub fn run_bounded(spec: &ProcessSpec, hooks: Hooks<'_>) -> Result<RunOutput, Ru
         }
     };
 
-    let skip_cleanup = result.is_err() && spec.teardown == Teardown::SkipCleanupOnError;
     let result = match cleanup {
-        Some(cleanup) if !skip_cleanup => match cleanup() {
+        Some(cleanup) => match cleanup() {
             Ok(()) => result,
             Err(e) => Err(RunError::Cleanup(e)),
         },
-        _ => result,
+        None => result,
     };
     drop(guard);
     result
@@ -682,7 +653,7 @@ fn run_inner(
     {
         // The hook panicked: tear the child down before unwinding further.
         // Errors are ignored because the panic is the outcome being reported.
-        let _ = terminate(&mut child, pid, true, spec.teardown);
+        let _ = terminate(&mut child, pid, true);
         let _ = child.wait();
         panic::resume_unwind(payload);
     }
@@ -709,7 +680,7 @@ fn run_inner(
     // Sweep the group on every path, success included. The child is still
     // unreaped here (its exit, if any, was only observed with WNOWAIT), so
     // its pid names its own process group and cannot have been recycled.
-    let kill_err = terminate(&mut child, pid, outcome.is_ok(), spec.teardown);
+    let kill_err = terminate(&mut child, pid, outcome.is_ok());
     let reaped = child.wait();
     let outcome = match (outcome, kill_err, reaped) {
         (_, Some(k), _) => Err(RunError::Wait(k)),
@@ -763,23 +734,14 @@ fn exited_unreaped(pid: u32) -> io::Result<bool> {
     }
 }
 
-/// Kills the child's process group (or, under the broken
-/// [`Teardown::SkipGroupKill`] policy, only the child). Returns an error only
-/// for failures other than "no such process".
+/// Kills the child's process group. Returns an error only for failures other
+/// than "no such process".
 ///
 /// `child_exited` says the direct child has already exited (it is a zombie
 /// awaiting [`Child::wait`]). Darwin reports `EPERM`, not `ESRCH`, for a
 /// group whose only remaining member is that zombie, so in that case `EPERM`
 /// means "nothing left to kill" and is not an error.
-fn terminate(
-    child: &mut Child,
-    pid: u32,
-    child_exited: bool,
-    teardown: Teardown,
-) -> Option<io::Error> {
-    if teardown == Teardown::SkipGroupKill {
-        return child.kill().err();
-    }
+fn terminate(child: &mut Child, pid: u32, child_exited: bool) -> Option<io::Error> {
     let Some(pgid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
         return child.kill().err();
     };
@@ -1026,7 +988,6 @@ pub struct Session {
     flag: Arc<AtomicUsize>,
     guard: Option<SignalGuard>,
     torn_down: bool,
-    teardown: Teardown,
 }
 
 impl fmt::Debug for Session {
@@ -1113,7 +1074,6 @@ impl Session {
             flag,
             guard: Some(guard),
             torn_down: false,
-            teardown: spec.teardown,
         })
     }
 
@@ -1239,7 +1199,7 @@ impl Session {
                 Err(_) => break,
             }
         }
-        let kill_err = terminate(&mut self.child, self.pid, exited, self.teardown);
+        let kill_err = terminate(&mut self.child, self.pid, exited);
         let reaped = self.child.wait();
         self.torn_down = true;
         let stderr = self.collect_stderr();
@@ -1270,7 +1230,7 @@ impl Session {
             let exited = exited_unreaped(self.pid).unwrap_or(false);
             // Errors are ignored: this runs on paths that are already
             // reporting a failure, and the reap below is what matters.
-            let _ = terminate(&mut self.child, self.pid, exited, self.teardown);
+            let _ = terminate(&mut self.child, self.pid, exited);
             let _ = self.child.wait();
             self.torn_down = true;
             self.guard = None;
@@ -1291,7 +1251,7 @@ impl Drop for Session {
         if !self.torn_down {
             self.stdin = None;
             let exited = exited_unreaped(self.pid).unwrap_or(false);
-            let _ = terminate(&mut self.child, self.pid, exited, self.teardown);
+            let _ = terminate(&mut self.child, self.pid, exited);
             let _ = self.child.wait();
             self.torn_down = true;
         }

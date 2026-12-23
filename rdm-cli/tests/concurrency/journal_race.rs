@@ -3,10 +3,8 @@
 //! the four barrier interleavings — a commit parked inside `truncate`, a
 //! `session gc` arriving while an append is parked, an append arriving while
 //! a compaction is parked, and an append during a parked `session discard`.
-//! Each scenario function returns what it observed, so the fixed test here
-//! and its negative control in [`crate::mutants`] drive identical steps and
-//! differ only in what they assert. Ported from a retired shell harness; the
-//! case map is
+//! Each scenario function returns what it observed, and its test asserts on
+//! that. Ported from a retired shell harness; the case map is
 //! `docs/test-migration-inventory.md` § 9.
 
 use std::collections::BTreeMap;
@@ -235,22 +233,11 @@ pub fn gc_during_append(bin: &Path) -> GcDuringAppend {
     }
 }
 
-/// When section 6's scenario releases the parked compaction.
-#[derive(Clone, Copy)]
-pub enum Release {
-    /// Once B's task file exists (its flush is done, so its append is next)
-    /// and B is still running — it cannot finish while the sweep holds the
-    /// lock exclusively.
-    WhileAppendWaits,
-    /// Once B has exited: without the lock it writes into the doomed inode
-    /// while the sweep is parked, which is the old interleaving made
-    /// deterministic.
-    AfterAppendExits,
-}
-
 /// Section 6's scenario: a pre-sweep empties the changesets directory; two
 /// pre-claims; `session gc` parks after its compare-and-swap; `task create
-/// b-item` arrives; the sweep is released as `release` says.
+/// b-item` arrives; the sweep is released once B's task file exists (its flush
+/// is done, so its append is next) and B is still running, which it must be
+/// while the sweep holds the lock exclusively.
 pub struct AppendDuringCompaction {
     /// The appender.
     pub b: Finished,
@@ -265,7 +252,7 @@ pub struct AppendDuringCompaction {
 }
 
 /// Runs section 6's scenario against `bin`.
-pub fn append_during_compaction(bin: &Path, release: Release) -> AppendDuringCompaction {
+pub fn append_during_compaction(bin: &Path) -> AppendDuringCompaction {
     let plan = seed(bin);
     let pre = plan.run(Some("gc-runner"), &["session", "gc"]);
     assert!(pre.success(), "the pre-sweep failed: {}", pre.describe());
@@ -288,22 +275,13 @@ pub fn append_during_compaction(bin: &Path, release: Release) -> AppendDuringCom
     let g = must(plan.park(COMPACT_BARRIER, "gc-g", gc_cmd));
     let mut b = must(plan.spawn("create-b", create(&plan, "b-item", "beta")));
     let task = plan.path("projects/beta/tasks/b-item.md");
-    match release {
-        Release::WhileAppendWaits => {
-            must(wait_until("b-item.md to be flushed", EXIT_DEADLINE, || {
-                Ok(task.exists())
-            }));
-            assert!(
-                must(b.try_status()).is_none(),
-                "B finished while the sweep held the journal lock exclusively"
-            );
-        }
-        Release::AfterAppendExits => {
-            must(wait_until("B to exit", EXIT_DEADLINE, || {
-                Ok(b.try_status()?.is_some())
-            }));
-        }
-    }
+    must(wait_until("b-item.md to be flushed", EXIT_DEADLINE, || {
+        Ok(task.exists())
+    }));
+    assert!(
+        must(b.try_status()).is_none(),
+        "B finished while the sweep held the journal lock exclusively"
+    );
     let gc = must(g.release_and_finish());
     let b = must(b.wait_bounded(EXIT_DEADLINE));
     let after = plan.journal_lines(SHARED);
@@ -467,7 +445,7 @@ fn stress_fanout_strands_nothing() {
     }
 }
 
-/// Section 1b, fixed half: every record appended while a commit was parked
+/// Section 1b: every record appended while a commit was parked
 /// inside `truncate` survives, so the settling commit leaves the tree clean.
 #[test]
 fn parked_commit_fanout_keeps_every_record() {
@@ -548,7 +526,7 @@ fn gc_is_excluded_by_a_parked_append() {
 /// journal: the compacted line plus its own.
 #[test]
 fn append_waits_out_a_parked_compaction() {
-    let w = append_during_compaction(&real_bin(), Release::WhileAppendWaits);
+    let w = append_during_compaction(&real_bin());
     assert!(w.b.success(), "{}", w.b.describe());
     assert!(w.gc.success(), "{}", w.gc.describe());
     assert_eq!(

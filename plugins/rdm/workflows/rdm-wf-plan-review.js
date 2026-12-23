@@ -3468,10 +3468,7 @@ function persistReviewCommands(result, target, cfg, opts) {
   // no name to guess; `|| exit 1` means a failure to create it stops the ladder
   // instead of letting `review start` write to an unset path.
   //
-  // This line's exact text is load-bearing: `mutant_scratch_path_predictable`
-  // in rdm-cli/tests/workflow_review/persist.rs plants the pre-fix form by
-  // replacing it, and requires the ladder's symlink check to fail. The mktemp
-  // template stays quoted for a TMPDIR containing a space.
+  // The mktemp template stays quoted for a TMPDIR containing a space.
   cmds.push('RDM_PERSIST_START_JSON=$(mktemp "${TMPDIR:-/tmp}/rdm-persist-start.XXXXXX") || exit 1');
   cmds.push(
     persistCapture('RDM_PERSIST_SUMMARY', summary) +

@@ -8,8 +8,7 @@
 //!
 //! Each scenario is split into an observation (`observe_*`: run the runtime
 //! and collect its evidence; only an infrastructure problem fails it) and
-//! checks over that evidence, so [`crate::mutants`] can run the same
-//! observation against a planted edit and require the same check to fail.
+//! checks over that evidence.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;

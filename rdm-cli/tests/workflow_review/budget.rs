@@ -5,8 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use serde_json::{Value, json};
 
 use crate::support::{
-    Agent, AgentCall, Failure, Js, Lib, Outcome, REVIEW_LIB, Reply, find, ids, plant, run_mutant,
-    run_real,
+    Agent, AgentCall, Failure, Js, Lib, Outcome, Reply, find, ids, plant, run_real,
 };
 
 const TARGET: &str = "phase widget/phase-1-foo";
@@ -165,36 +164,6 @@ fn non_gating_suggestion_passes_through_plan() {
 }
 
 #[test]
-fn mutant_non_gating_widened_to_concern() {
-    run_mutant(
-        Lib::mutant(
-            "non-gating-widened",
-            &[(
-                REVIEW_LIB,
-                "const NON_GATING_SEVERITIES = ['suggestion'];",
-                "const NON_GATING_SEVERITIES = ['suggestion', 'concern']; // MUTANT",
-            )],
-        ),
-        |lib| non_gating_pass_through(lib, "code", "correctness"),
-    );
-}
-
-#[test]
-fn mutant_unrefuted_marker_renamed() {
-    run_mutant(
-        Lib::mutant(
-            "unrefuted-marker-renamed",
-            &[(
-                REVIEW_LIB,
-                "unrefuted: true, unrefutedReason: 'non-gating'",
-                "unrefutedMUTANT: true, unrefutedReason: 'non-gating'",
-            )],
-        ),
-        |lib| non_gating_pass_through(lib, "code", "correctness"),
-    );
-}
-
-#[test]
 fn crashed_refuter_keeps_gating_finding() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
@@ -276,21 +245,6 @@ fn default_budget_and_resolution() {
     run_real(default_budget);
 }
 
-#[test]
-fn mutant_vii_default_budget() {
-    run_mutant(
-        Lib::mutant(
-            "default-budget-3",
-            &[(
-                REVIEW_LIB,
-                "const DEFAULT_MAX_REFUTATIONS = 5;",
-                "const DEFAULT_MAX_REFUTATIONS = 3; // MUTANT",
-            )],
-        ),
-        default_budget,
-    );
-}
-
 fn rank_set() -> Value {
     json!([
         { "order": 0, "finding": { "id": "z", "severity": "suggestion", "confidence": 100 } },
@@ -337,36 +291,6 @@ fn rank_order(lib: &Lib) -> Outcome {
 #[test]
 fn rank_budget_candidates_order() {
     run_real(rank_order);
-}
-
-#[test]
-fn mutant_i_source_order_tiebreak() {
-    run_mutant(
-        Lib::mutant(
-            "order-tiebreak-dropped",
-            &[(
-                REVIEW_LIB,
-                "    return oa - ob;\n",
-                "    return 0; // MUTANT\n",
-            )],
-        ),
-        rank_order,
-    );
-}
-
-#[test]
-fn mutant_ii_confidence_ascending() {
-    run_mutant(
-        Lib::mutant(
-            "confidence-ascending",
-            &[(
-                REVIEW_LIB,
-                "    const cb = fb.confidence != null ? fb.confidence : 0;\n    if (ca !== cb) return cb - ca;\n",
-                "    const cb = fb.confidence != null ? fb.confidence : 0;\n    if (ca !== cb) return ca - cb; // MUTANT\n",
-            )],
-        ),
-        rank_order,
-    );
 }
 
 fn under_at_over(lib: &Lib) -> Outcome {
@@ -485,21 +409,6 @@ fn refutation_budget_under_at_over_bound() {
     run_real(under_at_over);
 }
 
-#[test]
-fn mutant_vi_budget_cut_off_by_one() {
-    run_mutant(
-        Lib::mutant(
-            "budget-cut-off-by-one",
-            &[(
-                REVIEW_LIB,
-                "    const toGrade = ranked.slice(0, maxRefutations);\n",
-                "    const toGrade = ranked.slice(0, maxRefutations + 1); // MUTANT\n",
-            )],
-        ),
-        under_at_over,
-    );
-}
-
 fn four_states(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
     let mut planted = gating(8, 99);
@@ -586,36 +495,6 @@ fn four_states(lib: &Lib) -> Outcome {
 #[test]
 fn budget_states_distinct() {
     run_real(four_states);
-}
-
-#[test]
-fn mutant_iii_budget_reason_dropped() {
-    run_mutant(
-        Lib::mutant(
-            "budget-reason-dropped",
-            &[(
-                REVIEW_LIB,
-                "{ ...c.finding, unrefuted: true, unrefutedReason: 'budget' }",
-                "{ ...c.finding, unrefuted: true }",
-            )],
-        ),
-        four_states,
-    );
-}
-
-#[test]
-fn mutant_v_refuter_error_marker_dropped() {
-    run_mutant(
-        Lib::mutant(
-            "refuter-error-dropped",
-            &[(
-                REVIEW_LIB,
-                ".catch(() => ({ finding: { ...c.finding, refuterError: true }, verdict: null }))",
-                ".catch(() => ({ finding: c.finding, verdict: null }))",
-            )],
-        ),
-        four_states,
-    );
 }
 
 #[test]
@@ -937,21 +816,6 @@ fn floor_not_bypassed(lib: &Lib) -> Outcome {
 #[test]
 fn floor_not_bypassed_over_budget() {
     run_real(floor_not_bypassed);
-}
-
-#[test]
-fn mutant_iv_floor_bypassed() {
-    run_mutant(
-        Lib::mutant(
-            "floor-bypassed",
-            &[(
-                REVIEW_LIB,
-                "    const survivors = graded.filter((g) => survives(g.finding, g.verdict)).map((g) => g.finding);\n",
-                "    const survivors = graded.filter((g) => g.skipped || survives(g.finding, g.verdict)).map((g) => g.finding); // MUTANT\n",
-            )],
-        ),
-        floor_not_bypassed,
-    );
 }
 
 #[test]

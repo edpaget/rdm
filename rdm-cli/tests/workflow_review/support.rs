@@ -1,7 +1,7 @@
 //! Review-specific scaffolding for the review workflow tests: where the
 //! review sources live, the review-core host wrapper [`Js`], the planted
 //! finder/refuter agent, label parsing and survivor lookups. The generic
-//! half (failure model, mutant libraries, the recording scripted agent) is
+//! half (failure model, the recording scripted agent) is
 //! `rdm-cli/tests/common/workflow_support.rs`, re-exported here.
 
 #![allow(dead_code)]
@@ -25,18 +25,6 @@ pub const PLAN_ENGINE: &str = ".claude/workflows/rdm-wf-plan-review.js";
 /// The engine's shipped (embedded template) copy.
 pub const REVIEW_ENGINE_TEMPLATE: &str =
     "rdm-ext-agent-config/src/templates/workflows/rdm-wf-review-refute-fix.js";
-
-impl Lib {
-    /// A copy of the review core and the plan-review module with each
-    /// `(file, from, to)` edit applied exactly once.
-    ///
-    /// # Panics
-    ///
-    /// As for [`Lib::mutant_of`].
-    pub fn mutant(name: &str, edits: &[(&str, &str, &str)]) -> Self {
-        Self::mutant_of(name, &[REVIEW_LIB, PLAN_LIB], edits)
-    }
-}
 
 /// A started host with the review core imported.
 pub struct Js {

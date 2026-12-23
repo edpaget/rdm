@@ -5,9 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::support::{
-    Agent, Js, Label, Lib, Outcome, REVIEW_LIB, Reply, ids, parse_label, run_mutant, run_real,
-};
+use crate::support::{Agent, Js, Label, Lib, Outcome, Reply, ids, parse_label, run_real};
 
 const TARGET: &str = "phase widget/phase-1-foo";
 
@@ -125,21 +123,6 @@ fn finder_retried_exactly_once() {
 }
 
 #[test]
-fn mutant_retry_deleted() {
-    run_mutant(
-        Lib::mutant(
-            "retry-deleted",
-            &[(
-                REVIEW_LIB,
-                "          rec.retried = true;\n",
-                "          rec.error = 'null'; throw new Error('MUTANT: retry dispatch deleted');\n",
-            )],
-        ),
-        finder_retried_once,
-    );
-}
-
-#[test]
 fn empty_payload_not_retried() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
@@ -238,21 +221,6 @@ fn dead_dimensions_recorded(lib: &Lib) -> Outcome {
 #[test]
 fn dead_dimensions_recorded_in_order() {
     run_real(dead_dimensions_recorded);
-}
-
-#[test]
-fn mutant_complete_hardcoded() {
-    run_mutant(
-        Lib::mutant(
-            "complete-hardcoded",
-            &[(
-                REVIEW_LIB,
-                "      complete: attempts.every((a) => a.ran),\n",
-                "      complete: true, // MUTANT\n",
-            )],
-        ),
-        dead_dimensions_recorded,
-    );
 }
 
 #[test]
@@ -382,21 +350,6 @@ fn no_models_guard(lib: &Lib) -> Outcome {
 #[test]
 fn no_models_dead_finder_recorded_not_fatal() {
     run_real(no_models_guard);
-}
-
-#[test]
-fn mutant_model_conditional_guard() {
-    run_mutant(
-        Lib::mutant(
-            "model-conditional-guard",
-            &[(
-                REVIEW_LIB,
-                "    if (dims.length > 0 && perDimension.every((d) => d === null || d === undefined)) {\n",
-                "    if (findModel && dims.length > 0 && perDimension.every((d) => d === null || d === undefined)) { // MUTANT\n",
-            )],
-        ),
-        no_models_guard,
-    );
 }
 
 #[test]

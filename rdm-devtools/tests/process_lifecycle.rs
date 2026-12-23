@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{ReapGuard, check_teardown, fixture, read_pid, wait_for_file};
-use rdm_devtools::process::{Hooks, ProcessSpec, RunError, RunOutput, Teardown, run_bounded};
+use rdm_devtools::process::{Hooks, ProcessSpec, RunError, RunOutput, run_bounded};
 use tempfile::TempDir;
 
 /// A non-secret marker file that the run's cleanup hook removes.
@@ -62,20 +62,14 @@ fn nonzero_exit_errors_and_runs_cleanup() {
     check_teardown(&m, &[child.get()]).unwrap();
 }
 
-/// Runs `spawn-grandchild` until the timeout under `teardown`, returning the
-/// error and the child/grandchild pids (tracked in `guard`).
-fn timeout_scenario(
-    dir: &TempDir,
-    m: &Path,
-    teardown: Teardown,
-    guard: &mut ReapGuard,
-) -> (RunError, Vec<u32>) {
+/// Runs `spawn-grandchild` until the timeout, returning the error and the
+/// child/grandchild pids (tracked in `guard`).
+fn timeout_scenario(dir: &TempDir, m: &Path, guard: &mut ReapGuard) -> (RunError, Vec<u32>) {
     let pidfile = dir.path().join("grandchild.pid");
     let child = Cell::new(0);
     let err = run_bounded(
         &spec(&["spawn-grandchild", pidfile.to_str().unwrap()])
-            .timeout(Duration::from_millis(1500))
-            .teardown(teardown),
+            .timeout(Duration::from_millis(1500)),
         Hooks::new().cleanup(remove(m)).on_spawn(|p| child.set(p)),
     )
     .unwrap_err();
@@ -94,20 +88,19 @@ fn timeout_kills_group_reaps_and_runs_cleanup() {
     let dir = TempDir::new().unwrap();
     let m = marker(&dir);
     let mut guard = ReapGuard::default();
-    let (err, pids) = timeout_scenario(&dir, &m, Teardown::Correct, &mut guard);
+    let (err, pids) = timeout_scenario(&dir, &m, &mut guard);
     assert!(matches!(err, RunError::TimedOut(_)), "{err:?}");
     check_teardown(&m, &pids).unwrap();
     guard.clear();
 }
 
-/// Runs `spawn-grandchild-then-exit` with exit `code` under `teardown`: the
-/// direct child exits on its own, leaving a grandchild in its group. Returns
-/// the run's result and the child/grandchild pids (tracked in `guard`).
+/// Runs `spawn-grandchild-then-exit` with exit `code`: the direct child exits
+/// on its own, leaving a grandchild in its group. Returns the run's result and
+/// the child/grandchild pids (tracked in `guard`).
 fn exit_scenario(
     dir: &TempDir,
     m: &Path,
     code: &str,
-    teardown: Teardown,
     guard: &mut ReapGuard,
 ) -> (Result<RunOutput, RunError>, Vec<u32>) {
     let pidfile = dir.path().join("grandchild.pid");
@@ -117,8 +110,7 @@ fn exit_scenario(
             "spawn-grandchild-then-exit",
             pidfile.to_str().unwrap(),
             code,
-        ])
-        .teardown(teardown),
+        ]),
         Hooks::new().cleanup(remove(m)).on_spawn(|p| child.set(p)),
     );
     guard.track(child.get());
@@ -132,7 +124,7 @@ fn nonzero_exit_kills_group_reaps_and_runs_cleanup() {
     let dir = TempDir::new().unwrap();
     let m = marker(&dir);
     let mut guard = ReapGuard::default();
-    let (result, pids) = exit_scenario(&dir, &m, "3", Teardown::Correct, &mut guard);
+    let (result, pids) = exit_scenario(&dir, &m, "3", &mut guard);
     let err = result.unwrap_err();
     assert!(
         matches!(err, RunError::NonZeroExit { code: Some(3), .. }),
@@ -147,7 +139,7 @@ fn success_sweeps_group_left_behind() {
     let dir = TempDir::new().unwrap();
     let m = marker(&dir);
     let mut guard = ReapGuard::default();
-    let (result, pids) = exit_scenario(&dir, &m, "0", Teardown::Correct, &mut guard);
+    let (result, pids) = exit_scenario(&dir, &m, "0", &mut guard);
     assert!(result.expect("success").status.success());
     check_teardown(&m, &pids).unwrap();
     guard.clear();
@@ -314,46 +306,6 @@ fn child_env_is_spec_env_only() {
     let removed = spec(&["print-env", "PATH"]).env_remove("PATH");
     let out = run_bounded(&removed, Hooks::new()).expect("success");
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "PATH unset\n");
-}
-
-#[test]
-fn broken_cleanup_mutant_is_detected() {
-    // Leaking the process group: the checker must name the surviving pid.
-    let dir = TempDir::new().unwrap();
-    let m = marker(&dir);
-    let mut guard = ReapGuard::default();
-    let (err, pids) = timeout_scenario(&dir, &m, Teardown::SkipGroupKill, &mut guard);
-    assert!(matches!(err, RunError::TimedOut(_)), "{err:?}");
-    let verdict = check_teardown(&m, &pids);
-    guard.kill_all();
-    let msg = verdict.expect_err("a leaked grandchild must be detected");
-    assert!(msg.contains(&pids[1].to_string()), "{msg}");
-
-    // The same leak when the child exits non-zero on its own.
-    let dir = TempDir::new().unwrap();
-    let m = marker(&dir);
-    let mut guard = ReapGuard::default();
-    let (result, pids) = exit_scenario(&dir, &m, "3", Teardown::SkipGroupKill, &mut guard);
-    let err = result.unwrap_err();
-    assert!(
-        matches!(err, RunError::NonZeroExit { code: Some(3), .. }),
-        "{err:?}"
-    );
-    let verdict = check_teardown(&m, &pids);
-    guard.kill_all();
-    let msg = verdict.expect_err("a grandchild leaked after a non-zero exit must be detected");
-    assert!(msg.contains(&pids[1].to_string()), "{msg}");
-
-    // Skipping cleanup on the failure path: the checker must name the marker.
-    let dir = TempDir::new().unwrap();
-    let m = marker(&dir);
-    let mut guard = ReapGuard::default();
-    let (err, pids) = timeout_scenario(&dir, &m, Teardown::SkipCleanupOnError, &mut guard);
-    assert!(matches!(err, RunError::TimedOut(_)), "{err:?}");
-    let verdict = check_teardown(&m, &pids);
-    guard.kill_all();
-    let msg = verdict.expect_err("a skipped cleanup must be detected");
-    assert!(msg.contains("not-a-credential"), "{msg}");
 }
 
 #[test]

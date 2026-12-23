@@ -4,9 +4,8 @@
 //! `rdm_devtools::workflow`.
 //!
 //! Rust owns every scenario, scripted fake-agent reply, expected value and
-//! assertion; the JavaScript under test is the real source (or an isolated
-//! mutant copy of it). Persistence and gates run against the real `rdm`
-//! binary. See `docs/test-migration-inventory.md` § "Phase 2" and § "Phase 3"
+//! assertion; the JavaScript under test is the real source. Persistence and
+//! gates run against the real `rdm` binary. See `docs/test-migration-inventory.md` § "Phase 2" and § "Phase 3"
 //! for the mapping from the retired shell suites and JavaScript tests
 //! (`driver` and `plan_driver` are phase 3's; `effort` is phase 7's port of
 //! the retired review-effort Node test).

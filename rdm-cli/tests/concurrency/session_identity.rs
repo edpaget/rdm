@@ -15,7 +15,7 @@ const SESSION_ID: &[&str] = &["session", "id", "--format", "json"];
 
 /// Section J's scenario: one bare invocation from the test process plants an
 /// ancestor lease at the test's pid; two drivers under it, each with its own
-/// `CLAUDE_CODE_SESSION_ID`, then run `session id` `repeats` times.
+/// `CLAUDE_CODE_SESSION_ID`, then run `session id` twice.
 pub struct AncestorLease {
     /// The id the plant invocation resolved.
     pub planted: SessionOut,
@@ -30,7 +30,7 @@ pub struct AncestorLease {
 }
 
 /// Runs section J's scenario against `bin`.
-pub fn ancestor_lease(bin: &Path, repeats: usize) -> AncestorLease {
+pub fn ancestor_lease(bin: &Path) -> AncestorLease {
     let plan = Plan::demo(bin);
     let plant = plan.run_bare(SESSION_ID);
     assert!(
@@ -42,11 +42,13 @@ pub fn ancestor_lease(bin: &Path, repeats: usize) -> AncestorLease {
     let leases_after_plant = plan.leases().len();
 
     let child = |value: &str| {
-        let mut d = ShellDriver::new().env("CLAUDE_CODE_SESSION_ID", value);
-        for _ in 0..repeats {
-            d = d.direct(SESSION_ID);
-        }
-        must(d.spawn(&plan, value))
+        must(
+            ShellDriver::new()
+                .env("CLAUDE_CODE_SESSION_ID", value)
+                .direct(SESSION_ID)
+                .direct(SESSION_ID)
+                .spawn(&plan, value),
+        )
     };
     let (one, two) = (child("child-one"), child("child-two"));
     let (one, two) = (must(one.finish()), must(two.finish()));
@@ -289,7 +291,7 @@ fn whole_tree_commit_never_sweeps_session_state() {
 /// lease; no lease is created for them.
 #[test]
 fn harness_id_beats_an_inherited_ancestor_lease() {
-    let j = ancestor_lease(&real_bin(), 2);
+    let j = ancestor_lease(&real_bin());
     assert_eq!(j.planted.rung, 2, "the plant must land on rung 2");
     assert_eq!(j.leases_after_plant, 1);
     assert_eq!(

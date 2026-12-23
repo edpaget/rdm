@@ -2,9 +2,8 @@
 //! binaries (`workflow_review`, `workflow_passes`, `distribution`; the
 //! `cli_loops` and `golden_json` binaries use only its failure model): where
 //! the real sources live — this checkout, or a tree `rdm agent-config`
-//! emitted ([`Lib::at`]) — how a scenario reports failure, mutant libraries,
-//! loading a workflow driver, and a recording fake agent whose replies are
-//! scripted in Rust.
+//! emitted ([`Lib::at`]) — how a scenario reports failure, loading a workflow
+//! driver, and a recording fake agent whose replies are scripted in Rust.
 //!
 //! Included with `#[macro_use] #[path = "../common/workflow_support.rs"] mod
 //! workflow_support;` from each binary's `main.rs`. It lives under
@@ -12,12 +11,10 @@
 //! `crate::workflow_support`), and cargo builds every top-level `tests/*.rs` as a test target of its own. Nothing
 //! here is specific to one workflow.
 //!
-//! A scenario is a function or closure `(&Lib) -> Outcome`. The normal test runs it against the
-//! real sources and requires `Ok`; a mutant test runs it against an isolated
-//! copy with one planted logic change and requires a *behavioural* failure
-//! (a failed check or a JavaScript exception thrown while the scenario
-//! runs) — an infrastructure failure, or JavaScript that fails to import or
-//! compile, never counts as catching a mutant.
+//! A scenario is a function or closure `(&Lib) -> Outcome`; [`run_real`] runs
+//! it against the real sources and requires `Ok`. [`Failure`] keeps a failed
+//! check apart from a JavaScript exception, from JavaScript that fails to
+//! import or compile, and from an infrastructure failure.
 
 #![allow(dead_code)]
 
@@ -26,7 +23,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use rdm_devtools::workflow::{Host, Invocation, JsError, MutantTree, Outbox, WorkflowError};
+use rdm_devtools::workflow::{Host, Invocation, JsError, Outbox, WorkflowError};
 use serde_json::{Value, json};
 
 /// The workspace root.
@@ -126,31 +123,16 @@ macro_rules! check_eq {
     }};
 }
 
-/// The workflow sources a scenario runs against: the real tree, or an
-/// isolated mutant copy.
+/// The workflow sources a scenario runs against: this checkout, or a tree
+/// `rdm agent-config` emitted.
 pub struct Lib {
     root: PathBuf,
-    _tree: Option<MutantTree>,
 }
 
 impl Lib {
     /// The real sources in this checkout (read only).
     pub fn real() -> Self {
-        Self {
-            root: repo_root(),
-            _tree: None,
-        }
-    }
-
-    /// A copy of `files` with each `(file, from, to)` edit applied exactly
-    /// once.
-    ///
-    /// # Panics
-    ///
-    /// If a file cannot be copied or an anchor does not occur exactly once —
-    /// a mutant that was not planted must fail its test, not pass it.
-    pub fn mutant_of(name: &str, files: &[&str], edits: &[(&str, &str, &str)]) -> Self {
-        Self::mutant_at(&repo_root(), name, files, edits)
+        Self { root: repo_root() }
     }
 
     /// Sources rooted at `root` instead of this checkout — for example a
@@ -159,31 +141,6 @@ impl Lib {
     pub fn at(root: &Path) -> Self {
         Self {
             root: root.to_owned(),
-            _tree: None,
-        }
-    }
-
-    /// Like [`Lib::mutant_of`], copying `files` from `root` instead of this
-    /// checkout, so a mutant can be planted in emitted bytes.
-    ///
-    /// # Panics
-    ///
-    /// As for [`Lib::mutant_of`].
-    pub fn mutant_at(
-        root: &Path,
-        name: &str,
-        files: &[&str],
-        edits: &[(&str, &str, &str)],
-    ) -> Self {
-        let tree = MutantTree::copy(root, files)
-            .unwrap_or_else(|e| panic!("mutant `{name}`: setup failed: {e}"));
-        for (file, from, to) in edits {
-            tree.replace_once(file, name, from, to)
-                .unwrap_or_else(|e| panic!("{e}"));
-        }
-        Self {
-            root: tree.root().to_owned(),
-            _tree: Some(tree),
         }
     }
 
@@ -203,43 +160,6 @@ impl Lib {
 pub fn run_real(scenario: impl FnOnce(&Lib) -> Outcome) {
     if let Err(f) = scenario(&Lib::real()) {
         panic!("{f}");
-    }
-}
-
-/// How a mutant run ended.
-#[derive(Debug)]
-pub enum MutantVerdict {
-    /// The scenario passed against the mutated sources.
-    Survived,
-    /// The run failed before or outside the scenario's logic.
-    NotRun(Failure),
-    /// A check failed or the scenario's JavaScript threw: the mutant is
-    /// caught.
-    Caught(Failure),
-}
-
-/// Runs `scenario` against `lib` and classifies the result: only a failed
-/// check or a throw during the scenario counts as caught; an infrastructure
-/// or load failure (the mutated source did not even import or compile) does
-/// not.
-pub fn mutant_verdict(lib: &Lib, scenario: impl FnOnce(&Lib) -> Outcome) -> MutantVerdict {
-    match scenario(lib) {
-        Ok(()) => MutantVerdict::Survived,
-        Err(f @ (Failure::Infra(_) | Failure::Load(_))) => MutantVerdict::NotRun(f),
-        Err(f @ (Failure::Check(_) | Failure::Js(_))) => MutantVerdict::Caught(f),
-    }
-}
-
-/// Runs `scenario` against a mutant and requires a behavioural failure.
-pub fn run_mutant(lib: Lib, scenario: impl FnOnce(&Lib) -> Outcome) {
-    match mutant_verdict(&lib, scenario) {
-        MutantVerdict::Survived => {
-            panic!("the planted mutant survived: the scenario passed against mutated sources")
-        }
-        MutantVerdict::NotRun(f) => {
-            panic!("the mutant run failed before exercising the planted logic: {f}")
-        }
-        MutantVerdict::Caught(caught) => eprintln!("mutant caught: {caught}"),
     }
 }
 

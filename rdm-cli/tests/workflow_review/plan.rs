@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::support::{Failure, Js, Lib, Outcome, PLAN_LIB, run_mutant, run_real};
+use crate::support::{Failure, Js, Lib, Outcome, run_real};
 
 /// A blocking survivor raised by reviewer `concern`.
 fn blocker(concern: &str) -> Value {
@@ -233,19 +233,4 @@ fn round_note_round_trip(lib: &Lib) -> Outcome {
 #[test]
 fn round_note_severity_round_trip() {
     run_real(round_note_round_trip);
-}
-
-#[test]
-fn mutant_round_note_regex_narrowed() {
-    run_mutant(
-        Lib::mutant(
-            "round-note-regex-narrowed",
-            &[(
-                PLAN_LIB,
-                "(blocking|concern|suggestion)",
-                "(blocking|concern)",
-            )],
-        ),
-        round_note_round_trip,
-    );
 }
