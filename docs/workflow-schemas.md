@@ -1258,6 +1258,15 @@ shapes below are defined as JSON Schema in `lib/review.mjs`
 
 One issue raised by a finder agent. Finders return `{ findings: FINDING[] }`.
 
+The schema also accepts the list nested one level too deep,
+`{ findings: { findings: FINDING[] } }`, because some models return it and a
+rejection makes the agent send everything again. The pipeline flattens it on
+receipt (`unwrapFindings`), so nothing after the finder dispatch sees it. Any
+other object in place of the list is rejected. Workflow run `wf_4fa7447a-529`
+probed the real runtime with this `anyOf`: it accepted both forms on the first
+call and rejected `{"findings":{"items":[…]}}` and a nested finding with a missing
+required field.
+
 | field           | type                                     | notes                                             |
 | --------------- | ---------------------------------------- | ------------------------------------------------- |
 | `id`            | string (required)                        | short stable slug, unique within the finder       |
@@ -1441,7 +1450,9 @@ The `ac` dimension in `code` mode is the **one** dimension that does not return
 the bare `FINDINGS_SCHEMA` shape. Its finder is forced to satisfy
 `AC_REVIEW_SCHEMA` instead: a required per-criterion `ac` table (`AC_ENTRY`
 rows) plus an OPTIONAL `findings` array (same shape as `FINDINGS_SCHEMA`'s) for
-narrative notes that don't reduce to a single criterion's status.
+narrative notes that don't reduce to a single criterion's status. A reply whose
+`findings` is present but malformed fails the `ac` finder, however good its
+table: it is never read as no findings.
 
 `AC_ENTRY`:
 

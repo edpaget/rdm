@@ -26,6 +26,11 @@ function redact(text) {
 }
 function checkSchema(schema) {
   if (!schema || typeof schema !== 'object' || Array.isArray(schema)) throw Error('Unsupported schema');
+  if (Object.hasOwn(schema, 'anyOf')) {
+    if (Object.keys(schema).length !== 1 || !Array.isArray(schema.anyOf) || !schema.anyOf.length) throw Error('Unsupported anyOf schema');
+    schema.anyOf.forEach(checkSchema);
+    return;
+  }
   for (const key of Object.keys(schema)) if (!KEYWORDS.has(key)) throw Error(`Unsupported schema keyword: ${key}`);
   if (!TYPES.has(schema.type)) throw Error('Unsupported schema type');
   if (schema.type === 'object') {
@@ -41,6 +46,14 @@ export function validateSchema(value, schema) {
   checkSchema(schema);
   function validate(value, rule, path) {
     const fail = () => {throw Error(`Response failed schema validation at ${path}`);};
+    if (rule.anyOf) {
+      const satisfies = branch => {
+        try {validate(value, branch, path); return true;}
+        catch {return false;}
+      };
+      if (!rule.anyOf.some(satisfies)) fail();
+      return;
+    }
     const matches = rule.type === 'null' ? value === null
       : rule.type === 'array' ? Array.isArray(value)
       : rule.type === 'object' ? value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -68,6 +81,10 @@ export function validateSchema(value, schema) {
 }
 
 function strictSchema(schema) {
+  // Only the first branch of an anyOf is sent. The others are shapes tolerated
+  // in a reply; decoding is constrained by this schema, so naming them here
+  // would only invite them.
+  if (schema.anyOf) return strictSchema(schema.anyOf[0]);
   const result = {...schema};
   if (schema.type === 'object') {
     result.required = Object.keys(schema.properties);
@@ -79,7 +96,8 @@ function strictSchema(schema) {
   return result;
 }
 function removeOptionalNulls(value, schema) {
-  if (schema.type === 'object' && value && typeof value === 'object' && !Array.isArray(value)) {
+  if (schema.anyOf) schema.anyOf.forEach(branch => removeOptionalNulls(value, branch));
+  else if (schema.type === 'object' && value && typeof value === 'object' && !Array.isArray(value)) {
     for (const [key, child] of Object.entries(schema.properties)) {
       if (value[key] === null && !(schema.required ?? []).includes(key) && child.type !== 'null') delete value[key];
       else if (Object.hasOwn(value, key)) removeOptionalNulls(value[key], child);

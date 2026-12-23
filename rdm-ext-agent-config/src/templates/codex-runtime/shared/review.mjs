@@ -1528,86 +1528,107 @@ const PREMISE_SCHEMA = {
   },
 };
 
+// JSON Schema of one finding (see docs/workflow-schemas.md § FINDING).
+const FINDING_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['id', 'concern', 'severity', 'confidence', 'what_fails'],
+  properties: {
+    id: { type: 'string', minLength: 1 },
+    concern: { type: 'string' },
+    // Optional free-form security-style category slug (the injection /
+    // authorization / memory / crypto / exposure family the `security`
+    // dimension's prose enumerates). Additive and optional — it is NOT in
+    // `required`, and no consumer reads it yet. It exists because
+    // `additionalProperties: false` would otherwise REJECT a finder that
+    // followed the prose and emitted a slug, silently discarding every
+    // security finding. Do NOT fold it into `concern`, which is the
+    // DIMENSION identity three consumers match on. The reference agent's
+    // (file, line, category) dedupe key is deliberately NOT implemented here.
+    category: { type: 'string' },
+    location: { type: 'string' },
+    // Optional STRUCTURED repo-relative source path the finding's `quote`
+    // was taken from — a code-mode-only field, distinct from the free-text
+    // `location` above (which may still carry a line range plus extra
+    // human-readable prose, e.g. "path/to/file.rs:12-18 (mirrored at
+    // ...)"). Unlike `location`, this field is a BARE path with NO line
+    // suffix by prompt convention — but `persistAnchorFor` tolerates one
+    // anyway (stripping it via `stripPathLineSuffix` before validating),
+    // because a finder that pattern-matches the adjacent `location:
+    // <path>:<line>` prompt line sometimes tacks a suffix on regardless.
+    // `persistAnchorFor` below tries THIS field first, ahead of
+    // `pathFromLocation`'s regex-stripping heuristic over `location`,
+    // because prose defeats that heuristic in exactly the cases where an
+    // anchor matters most. NOT in `required`: a whole-document finding, or
+    // one whose producer has not adopted this field yet, legitimately has
+    // none — `pathFromLocation` remains the fallback.
+    path: { type: 'string', minLength: 1 },
+    // Optional VERBATIM excerpt of the reviewed text the finding is about.
+    // Free-form `location` prose cannot be anchored; this can — the persist
+    // writer below turns it into an `rdm review comment --quote` anchor, and
+    // a finding without one becomes a whole-document comment. NOT in
+    // `required`: a whole-document finding legitimately has none.
+    // AC_REVIEW_SCHEMA aliases this same sub-schema, so it is accepted there
+    // too (see docs/workflow-schemas.md § FINDING).
+    quote: { type: 'string', minLength: 1 },
+    // Optional PLAN-MODE line span: the first and last line of the span
+    // the finding is about, copied from the line numbers printed beside
+    // the document under review (`show --numbered`). The persist writer
+    // turns a valid span into an `rdm review comment --line` anchor on a
+    // plan-repo document target, where it beats `quote`; a change target
+    // ignores it. A missing `end_line` means a single line (see
+    // `findingLineSpan`). NOT in `required`.
+    start_line: { type: 'integer', minimum: 1 },
+    end_line: { type: 'integer', minimum: 1 },
+    severity: { type: 'string', enum: ['blocking', 'concern', 'suggestion'] },
+    confidence: { type: 'integer', minimum: 0, maximum: 100 },
+    what_fails: { type: 'string' },
+    why: { type: 'string' },
+    recommendation: { type: 'string' },
+    // Optional: the premise that removes this finding's basis. A finding
+    // that carries one is reported and does not gate (see `isDowngraded`).
+    premise: PREMISE_SCHEMA,
+    // Optional: the link of the settled comment this finding repeats,
+    // `rdm:review/<id>#c<n>`. A finding that carries a checked one is
+    // reported and does not gate. The shape is not constrained here: the
+    // caller's list is the check (see `settledRepeat`).
+    repeats: { type: 'string', minLength: 1 },
+    // Who a security finding assumes would exploit it, and with what
+    // access. Optional here; `finderSchema` requires it of the `security`
+    // reviewer.
+    assumed_attacker: { type: 'string', minLength: 1 },
+  },
+};
+
+// findingsField(item) — the schema of a finder's `findings`: the array of
+// `item`, or that array nested one level too deep, as `{ findings: [...] }`.
+// Some models return the second form; rejecting it makes the agent send
+// everything again. `unwrapFindings` flattens it on receipt.
+function findingsField(item) {
+  const list = { type: 'array', items: item };
+  return {
+    anyOf: [
+      list,
+      { type: 'object', additionalProperties: false, required: ['findings'], properties: { findings: list } },
+    ],
+  };
+}
+
+// unwrapFindings(reply) — a finder's reply with doubly nested `findings` made
+// flat; any other reply, null included, is returned as it is.
+function unwrapFindings(reply) {
+  const inner = reply && reply.findings;
+  return inner && !Array.isArray(inner) && Array.isArray(inner.findings)
+    ? { ...reply, findings: inner.findings }
+    : reply;
+}
+
 // JSON Schema a finder agent is forced to satisfy (see docs/workflow-schemas.md § FINDING).
 const FINDINGS_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   required: ['findings'],
-  properties: {
-    findings: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['id', 'concern', 'severity', 'confidence', 'what_fails'],
-        properties: {
-          id: { type: 'string', minLength: 1 },
-          concern: { type: 'string' },
-          // Optional free-form security-style category slug (the injection /
-          // authorization / memory / crypto / exposure family the `security`
-          // dimension's prose enumerates). Additive and optional — it is NOT in
-          // `required`, and no consumer reads it yet. It exists because
-          // `additionalProperties: false` would otherwise REJECT a finder that
-          // followed the prose and emitted a slug, silently discarding every
-          // security finding. Do NOT fold it into `concern`, which is the
-          // DIMENSION identity three consumers match on. The reference agent's
-          // (file, line, category) dedupe key is deliberately NOT implemented here.
-          category: { type: 'string' },
-          location: { type: 'string' },
-          // Optional STRUCTURED repo-relative source path the finding's `quote`
-          // was taken from — a code-mode-only field, distinct from the free-text
-          // `location` above (which may still carry a line range plus extra
-          // human-readable prose, e.g. "path/to/file.rs:12-18 (mirrored at
-          // ...)"). Unlike `location`, this field is a BARE path with NO line
-          // suffix by prompt convention — but `persistAnchorFor` tolerates one
-          // anyway (stripping it via `stripPathLineSuffix` before validating),
-          // because a finder that pattern-matches the adjacent `location:
-          // <path>:<line>` prompt line sometimes tacks a suffix on regardless.
-          // `persistAnchorFor` below tries THIS field first, ahead of
-          // `pathFromLocation`'s regex-stripping heuristic over `location`,
-          // because prose defeats that heuristic in exactly the cases where an
-          // anchor matters most. NOT in `required`: a whole-document finding, or
-          // one whose producer has not adopted this field yet, legitimately has
-          // none — `pathFromLocation` remains the fallback.
-          path: { type: 'string', minLength: 1 },
-          // Optional VERBATIM excerpt of the reviewed text the finding is about.
-          // Free-form `location` prose cannot be anchored; this can — the persist
-          // writer below turns it into an `rdm review comment --quote` anchor, and
-          // a finding without one becomes a whole-document comment. NOT in
-          // `required`: a whole-document finding legitimately has none.
-          // AC_REVIEW_SCHEMA aliases this same sub-schema, so it is accepted there
-          // too (see docs/workflow-schemas.md § FINDING).
-          quote: { type: 'string', minLength: 1 },
-          // Optional PLAN-MODE line span: the first and last line of the span
-          // the finding is about, copied from the line numbers printed beside
-          // the document under review (`show --numbered`). The persist writer
-          // turns a valid span into an `rdm review comment --line` anchor on a
-          // plan-repo document target, where it beats `quote`; a change target
-          // ignores it. A missing `end_line` means a single line (see
-          // `findingLineSpan`). NOT in `required`.
-          start_line: { type: 'integer', minimum: 1 },
-          end_line: { type: 'integer', minimum: 1 },
-          severity: { type: 'string', enum: ['blocking', 'concern', 'suggestion'] },
-          confidence: { type: 'integer', minimum: 0, maximum: 100 },
-          what_fails: { type: 'string' },
-          why: { type: 'string' },
-          recommendation: { type: 'string' },
-          // Optional: the premise that removes this finding's basis. A finding
-          // that carries one is reported and does not gate (see `isDowngraded`).
-          premise: PREMISE_SCHEMA,
-          // Optional: the link of the settled comment this finding repeats,
-          // `rdm:review/<id>#c<n>`. A finding that carries a checked one is
-          // reported and does not gate. The shape is not constrained here: the
-          // caller's list is the check (see `settledRepeat`).
-          repeats: { type: 'string', minLength: 1 },
-          // Who a security finding assumes would exploit it, and with what
-          // access. Optional here; `finderSchema` requires it of the `security`
-          // reviewer.
-          assumed_attacker: { type: 'string', minLength: 1 },
-        },
-      },
-    },
-  },
+  properties: { findings: findingsField(FINDING_SCHEMA) },
 };
 
 // JSON Schema a single AC-table row must satisfy — one entry per acceptance
@@ -1643,13 +1664,10 @@ const AC_REVIEW_SCHEMA = {
 const SECURITY_FINDINGS_SCHEMA = {
   ...FINDINGS_SCHEMA,
   properties: {
-    findings: {
-      ...FINDINGS_SCHEMA.properties.findings,
-      items: {
-        ...FINDINGS_SCHEMA.properties.findings.items,
-        required: FINDINGS_SCHEMA.properties.findings.items.required.concat('assumed_attacker'),
-      },
-    },
+    findings: findingsField({
+      ...FINDING_SCHEMA,
+      required: FINDING_SCHEMA.required.concat('assumed_attacker'),
+    }),
   },
 };
 
@@ -4079,6 +4097,13 @@ function buildReviewPipeline(mode, deps) {
   if (!_agent || !_pipeline || !_parallel) {
     throw new Error('review-refute-fix: missing agent/pipeline/parallel (pass deps outside the Workflow runtime)');
   }
+  // Every finder dispatch goes through here, so everything below sees only flat
+  // `findings`.
+  const _finder = async (prompt, opts) => unwrapFindings(await _agent(prompt, opts));
+  // Is `found.findings` usable? The code-mode `ac` finder may leave it out; one
+  // that is present and not an array is malformed, never "found nothing".
+  const findingsOk = (found, optional) =>
+    Array.isArray(found.findings) || (optional && found.findings === undefined);
 
   return async function runReview(context) {
     const ctx = context || {};
@@ -4162,7 +4187,7 @@ function buildReviewPipeline(mode, deps) {
         const findSchema = finderSchema(mode, dim);
         let found;
         try {
-          found = await _agent(findPrompt(mode, dim, ctx), {
+          found = await _finder(findPrompt(mode, dim, ctx), {
             label: 'find:' + mode + ':' + dim.key,
             phase: 'Find',
             schema: findSchema,
@@ -4196,7 +4221,7 @@ function buildReviewPipeline(mode, deps) {
           // models are threaded or not.
           rec.retried = true;
           try {
-            found = await _agent(findPrompt(mode, dim, ctx), {
+            found = await _finder(findPrompt(mode, dim, ctx), {
               label: 'find:' + mode + ':' + dim.key + ':retry',
               phase: 'Find',
               schema: findSchema,
@@ -4229,7 +4254,7 @@ function buildReviewPipeline(mode, deps) {
         // `{ ac: [], findings: [] }`) counts as participation: the dimension ran
         // and found nothing. Only null/undefined is non-participation.
         if ((isAcDimension && (!Array.isArray(found.ac) || !found.ac.every((row) => row && typeof row.criterion === 'string' && typeof row.evidence === 'string' && row.evidence.trim().length > 0 && ['PASS', 'FAIL', 'PARTIAL'].includes(row.status)))) ||
-            (!isAcDimension && !Array.isArray(found.findings))) {
+            !findingsOk(found, isAcDimension)) {
           rec.error = 'invalid structured output';
           throw new Error('invalid finder output for ' + dim.key);
         }
@@ -4252,7 +4277,7 @@ function buildReviewPipeline(mode, deps) {
           const rec = crossAttempts[di];
           let found;
           try {
-            found = await _agent(findPrompt(mode, dim, ctx), {
+            found = await _finder(findPrompt(mode, dim, ctx), {
               label: 'find-cross:' + mode + ':' + dim.key,
               phase: 'Find',
               schema: finderSchema(mode, dim),
@@ -4271,7 +4296,7 @@ function buildReviewPipeline(mode, deps) {
           // requires only `ac` (its `findings` is optional), so a code-mode `ac`
           // cross reply with no `findings` is healthy and contributes none.
           const crossAc = mode === 'code' && dim.key === 'ac';
-          if (crossAc ? !Array.isArray(found.ac) : !Array.isArray(found.findings)) {
+          if ((crossAc && !Array.isArray(found.ac)) || !findingsOk(found, crossAc)) {
             rec.error = 'invalid structured output';
             return null;
           }

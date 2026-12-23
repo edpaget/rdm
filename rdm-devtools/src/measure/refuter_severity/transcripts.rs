@@ -127,9 +127,13 @@ pub fn read_finder_transcript(path: &Path) -> FinderTranscript {
             continue;
         }
         for input in structured_outputs(&entry) {
+            // The engine also accepts the list nested one level too deep, as
+            // `{"findings": {"findings": [...]}}`.
+            let findings = input.get("findings");
             out.findings = Some(
-                input
-                    .get("findings")
+                findings
+                    .and_then(|f| f.get("findings"))
+                    .or(findings)
                     .and_then(Value::as_array)
                     .map(|a| a.iter().map(JsValue::from_json).collect())
                     .unwrap_or_default(),
@@ -141,4 +145,31 @@ pub fn read_finder_transcript(path: &Path) -> FinderTranscript {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_nested_findings_payload_is_read_as_its_inner_findings() {
+        let finding = json!({ "id": "bug", "severity": "blocking" });
+        let entry = json!({
+            "type": "assistant",
+            "message": { "content": [{
+                "type": "tool_use",
+                "name": "StructuredOutput",
+                "input": { "findings": { "findings": [finding] } },
+            }] },
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agent.jsonl");
+        std::fs::write(&path, format!("{entry}\n")).unwrap();
+        assert_eq!(
+            read_finder_transcript(&path).findings,
+            Some(vec![JsValue::from_json(&finding)])
+        );
+    }
 }

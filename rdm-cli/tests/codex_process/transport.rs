@@ -245,6 +245,77 @@ fn validate_schema_accepts_the_closed_subset_and_fails_closed() {
     }
 }
 
+/// A list of closed objects, accepted bare or nested under its own name.
+fn either_list() -> Value {
+    let list = json!({"type":"array","items":schema()});
+    json!({"anyOf":[
+        list,
+        {"type":"object","additionalProperties":false,"required":["list"],"properties":{"list":list}},
+    ]})
+}
+
+#[test]
+fn validate_schema_accepts_any_branch_of_an_any_of_node() {
+    let mut t = Transport::new();
+    let validate = t.export("validateSchema");
+    let mut check = |value: Value, schema: Value| t.host.call(&validate, vec![value, schema]);
+    for value in [json!([{"ok": true}]), json!({"list": [{"ok": true}]})] {
+        assert_eq!(js_ok(check(value, either_list()), "a branch"), json!(true));
+    }
+    let mut with_sibling = either_list();
+    with_sibling["description"] = json!("either");
+    for (value, schema, expect) in [
+        (json!("x"), either_list(), "schema validation"),
+        (json!({"list": {}}), either_list(), "schema validation"),
+        (json!([{"ok": "yes"}]), either_list(), "schema validation"),
+        (json!([]), json!({"anyOf": []}), "unsupported"),
+        (json!([]), json!({"anyOf": {}}), "unsupported"),
+        (json!([]), with_sibling, "unsupported"),
+        (
+            json!("x"),
+            json!({"anyOf":[{"type":"string"},{"type":"string","pattern":"x"}]}),
+            "unsupported",
+        ),
+    ] {
+        let e = js_err(check(value.clone(), schema.clone()), "validateSchema");
+        assert!(
+            e.message.to_lowercase().contains(expect),
+            "{value} against {schema}: {e}"
+        );
+    }
+}
+
+#[test]
+fn run_codex_offers_only_the_first_branch_of_an_any_of_node() {
+    let object = |list: Value| {
+        json!({"type":"object","additionalProperties":false,"required":["list"],
+               "properties":{"list":list}})
+    };
+    let response = || Response {
+        output: Some(json!({"list": [{"ok": true, "note": null}]})),
+        ..answer(&[])
+    };
+    let mut t = Transport::new();
+    let mut opts = t.opts("either", response());
+    opts["schema"] = object(either_list());
+    let out = js_ok(t.run(opts), "runCodex with anyOf");
+    assert_eq!(
+        out["value"],
+        json!({"list": [{"ok": true}]}),
+        "the optional null inside the branch is dropped"
+    );
+    let mut opts = t.opts("plain", response());
+    opts["schema"] = object(either_list()["anyOf"][0].clone());
+    js_ok(t.run(opts), "runCodex with the first branch alone");
+    let calls = t.calls();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[0].schema.is_some(), "{calls:?}");
+    assert_eq!(
+        calls[0].schema, calls[1].schema,
+        "Codex is sent the schema it would get without the second branch"
+    );
+}
+
 #[test]
 fn run_codex_uses_strict_nullable_schema_stdin_and_safe_argv() {
     let mut t = Transport::new();

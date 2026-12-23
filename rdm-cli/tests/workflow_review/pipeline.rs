@@ -1,13 +1,27 @@
 //! The find → refute → filter pipeline, in both review modes.
 
-use serde_json::json;
+use rdm_devtools::workflow::JsError;
+use serde_json::{Value, json};
 
-use crate::support::{Agent, Failure, Js, Lib, Outcome, Reply, find, ids, plant, run_real};
+use crate::support::{
+    Agent, Failure, Js, Label, Lib, Outcome, Reply, find, ids, load, parse_label, plant, run_real,
+    split,
+};
 
 const CTX_TARGET: &str = "phase widget/phase-1-foo";
 
 fn ctx() -> serde_json::Value {
     json!({ "target": CTX_TARGET })
+}
+
+/// The FINDING schema inside a finder's schema, once per form of `findings` the
+/// schema accepts: the array itself, then the array nested one level deeper.
+fn finding_schemas(schema: &Value) -> [Value; 2] {
+    let forms = &schema["properties"]["findings"]["anyOf"];
+    [
+        forms[0]["items"].clone(),
+        forms[1]["properties"]["findings"]["items"].clone(),
+    ]
 }
 
 fn code_findings() -> serde_json::Value {
@@ -408,22 +422,23 @@ fn finder_schema_accepts_category() {
                 .map(|c| c.opts["schema"].clone())
                 .unwrap_or_default()
         };
-        let finding = schema_of("find:code:correctness")["properties"]["findings"]["items"].clone();
-        check_eq!(
-            finding["properties"]["category"]["type"],
-            json!("string"),
-            "a FINDING may carry a `category` string"
-        );
-        check_eq!(
-            finding["required"],
-            json!(["id", "concern", "severity", "confidence", "what_fails"]),
-            "`category` is optional: the required set is unchanged"
-        );
-        check_eq!(
-            finding["properties"]["severity"]["enum"],
-            json!(["blocking", "concern", "suggestion"]),
-            "the severity vocabulary is the three-value contract"
-        );
+        for finding in finding_schemas(&schema_of("find:code:correctness")) {
+            check_eq!(
+                finding["properties"]["category"]["type"],
+                json!("string"),
+                "a FINDING may carry a `category` string"
+            );
+            check_eq!(
+                finding["required"],
+                json!(["id", "concern", "severity", "confidence", "what_fails"]),
+                "`category` is optional: the required set is unchanged"
+            );
+            check_eq!(
+                finding["properties"]["severity"]["enum"],
+                json!(["blocking", "concern", "suggestion"]),
+                "the severity vocabulary is the three-value contract"
+            );
+        }
         check_eq!(
             schema_of("find:code:ac")["properties"]["findings"],
             schema_of("find:code:correctness")["properties"]["findings"],
@@ -830,15 +845,21 @@ fn only_the_security_finder_is_required_to_name_an_attacker() {
                 .iter()
                 .find(|c| c.label == label)
                 .ok_or_else(|| Failure::Check(format!("no call {label}")))?;
-            let item = &call.opts["schema"]["properties"]["findings"]["items"];
-            check!(
-                item["properties"]["assumed_attacker"].is_object()
-                    && item["properties"]["premise"].is_object(),
-                "{label} accepts both fields: {item}"
-            );
-            Ok(item["required"]
-                .as_array()
-                .is_some_and(|r| r.contains(&json!("assumed_attacker"))))
+            let mut required = Vec::new();
+            for item in finding_schemas(&call.opts["schema"]) {
+                check!(
+                    item["properties"]["assumed_attacker"].is_object()
+                        && item["properties"]["premise"].is_object(),
+                    "{label} accepts both fields: {item}"
+                );
+                required.push(
+                    item["required"]
+                        .as_array()
+                        .is_some_and(|r| r.contains(&json!("assumed_attacker"))),
+                );
+            }
+            check_eq!(required[0], required[1], "{label}: both forms agree");
+            Ok(required[0])
         };
         for label in [
             "find:code:security",
@@ -849,6 +870,202 @@ fn only_the_security_finder_is_required_to_name_an_attacker() {
         }
         for label in ["find:code:correctness", "find:code:ac"] {
             check!(!requires(label)?, "{label} does not");
+        }
+        Ok(())
+    });
+}
+
+/// Validates `value` against the schema of the finder call labelled `label`,
+/// with the validator the Codex runtime applies to every reply.
+fn validate(
+    js: &mut Js,
+    lib: &Lib,
+    agent: &Agent,
+    label: &str,
+    value: &Value,
+) -> Result<Result<Value, JsError>, Failure> {
+    let calls = agent.calls_with(label);
+    let call = calls
+        .iter()
+        .find(|c| c.label == label)
+        .ok_or_else(|| Failure::Check(format!("no call {label}")))?;
+    let transport = load(js.host.import(&lib.path("scripts/lib/codex-process.mjs")))?;
+    split(js.host.call_export(
+        &transport,
+        "validateSchema",
+        vec![value.clone(), call.opts["schema"].clone()],
+    ))
+}
+
+/// The findings the nesting tests plant, by reviewer.
+fn planted_for(dim: &str) -> Value {
+    match dim {
+        "correctness" => json!([
+            { "id": "bug", "concern": "correctness", "severity": "blocking", "confidence": 90, "what_fails": "off-by-one" }
+        ]),
+        "security" => json!([security_finding(json!({}))]),
+        "ac" => json!([
+            { "id": "note", "concern": "ac", "severity": "concern", "confidence": 85, "what_fails": "one case is untested" }
+        ]),
+        _ => json!([]),
+    }
+}
+
+/// A finder's reply holding `findings`, with the AC table when `dim` is `ac`.
+fn finder_reply(dim: &str, findings: Value) -> Value {
+    let mut reply = json!({ "findings": findings });
+    if dim == "ac" {
+        reply["ac"] = json!([{ "criterion": "it works", "status": "PASS", "evidence": "a test" }]);
+    }
+    reply
+}
+
+/// `findings`, one level too deep when `nested`.
+fn maybe_nested(findings: Value, nested: bool) -> Value {
+    if nested {
+        json!({ "findings": findings })
+    } else {
+        findings
+    }
+}
+
+#[test]
+fn a_doubly_nested_findings_reply_reviews_like_the_flat_one() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let mut results = Vec::new();
+        for nested in [false, true] {
+            let agent = Agent::scripted(move |call| match parse_label(&call.label) {
+                Label::Find { dim, .. } => {
+                    Reply::Value(finder_reply(&dim, maybe_nested(planted_for(&dim), nested)))
+                }
+                Label::Refute { .. } => Reply::Value(json!({ "refuted": false, "confidence": 90 })),
+                _ => Reply::Null,
+            });
+            let out = js.review_ok("code", &agent, ctx())?;
+            for dim in ["correctness", "security", "ac"] {
+                let reply = finder_reply(dim, maybe_nested(planted_for(dim), nested));
+                let verdict = validate(&mut js, lib, &agent, &format!("find:code:{dim}"), &reply)?;
+                check!(
+                    verdict.is_ok(),
+                    "{dim}, nested {nested}: the reply satisfies its schema: {verdict:?}"
+                );
+            }
+            check!(
+                !agent
+                    .calls()
+                    .iter()
+                    .any(|c| matches!(parse_label(&c.label), Label::Find { retry: true, .. })),
+                "nested {nested}: no finder was retried"
+            );
+            results.push(out);
+        }
+        let mut survivors = ids(&results[0], "survivors");
+        survivors.sort();
+        check_eq!(
+            survivors,
+            ["bug", "note", "s"],
+            "the planted findings survive"
+        );
+        for key in ["survivors", "acTable", "coverage", "budget"] {
+            check_eq!(results[1][key], results[0][key], "`{key}` is the same");
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_nested_reply_is_unwrapped_on_the_retry_and_the_cross_pass() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        // Which dispatch of the `correctness` finder reports the finding.
+        for cross in [false, true] {
+            let mut results = Vec::new();
+            for nested in [false, true] {
+                let agent = Agent::scripted(move |call| {
+                    let report =
+                        |dim: &str| finder_reply(dim, maybe_nested(planted_for(dim), nested));
+                    match parse_label(&call.label) {
+                        Label::Find { dim, retry } if dim == "correctness" && !cross => {
+                            if retry {
+                                Reply::Value(report(&dim))
+                            } else {
+                                Reply::Null
+                            }
+                        }
+                        Label::CrossFind { dim } if dim == "correctness" => {
+                            Reply::Value(report(&dim))
+                        }
+                        Label::Find { dim, .. } | Label::CrossFind { dim } => {
+                            Reply::Value(finder_reply(&dim, json!([])))
+                        }
+                        Label::Refute { .. } => {
+                            Reply::Value(json!({ "refuted": false, "confidence": 90 }))
+                        }
+                        _ => Reply::Null,
+                    }
+                });
+                let mut context = ctx();
+                if cross {
+                    context["crossFindModel"] = json!("other-provider");
+                }
+                results.push(js.review_ok("code", &agent, context)?);
+            }
+            check_eq!(
+                results[0]["survivors"].as_array().map(Vec::len),
+                Some(1),
+                "cross {cross}: the planted finding survives"
+            );
+            for key in ["survivors", "coverage"] {
+                check_eq!(
+                    results[1][key],
+                    results[0][key],
+                    "cross {cross}: `{key}` is the same"
+                );
+            }
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_findings_object_without_a_findings_array_is_a_failed_finder() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        for malformed in [json!({}), json!({ "items": [] }), json!({ "findings": {} })] {
+            for bad in ["correctness", "ac"] {
+                let reply = finder_reply(bad, malformed.clone());
+                let handed = reply.clone();
+                let agent = Agent::scripted(move |call| match parse_label(&call.label) {
+                    Label::Find { dim, .. } | Label::CrossFind { dim } => {
+                        Reply::Value(if dim == bad {
+                            handed.clone()
+                        } else {
+                            finder_reply(&dim, json!([]))
+                        })
+                    }
+                    _ => Reply::Null,
+                });
+                let mut context = ctx();
+                context["crossFindModel"] = json!("other-provider");
+                let out = js.review_ok("code", &agent, context)?;
+                let label = format!("find:code:{bad}");
+                let verdict = validate(&mut js, lib, &agent, &label, &reply)?;
+                check!(
+                    verdict
+                        .as_ref()
+                        .is_err_and(|e| e.message.contains("failed schema validation")),
+                    "{reply}: the schema rejects it: {verdict:?}"
+                );
+                let coverage = &out["coverage"];
+                check_eq!(coverage["failed"], json!([bad]), "{reply}: a failed finder");
+                check_eq!(coverage["complete"], json!(false), "{reply}: incomplete");
+                check_eq!(
+                    coverage["cross"]["failed"],
+                    json!([bad]),
+                    "{reply}: a failed cross finder"
+                );
+            }
         }
         Ok(())
     });
