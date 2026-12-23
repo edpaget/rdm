@@ -21,15 +21,15 @@ use serde_json::Value;
 
 use super::methods::{
     CallParams, ContributedParams, DeleteParams, DeletePathParams, EdgesParams, EventParams,
-    GetParams, InitializeResult, ListDirParams, ListParams, NoParams, OpCallParams, OpRenderParams,
-    OpRenderResult, OpViewParams, OpViewResult, PathExistsParams, PathRevisionsParams, PutParams,
-    ReadPathAtParams, ReadPathParams, RelocateParams, RepoAttachedParams, RepoCurrentBranchParams,
-    RepoDiffParams, RepoDistinctErrorParams, RepoItemParams, RepoListParams, RepoLocationParams,
-    RepoMergeBaseParams, RepoReadParams, RepoRevParseParams, ResolveRevisionParams,
-    TagCountsParams, WireResult, WorktreeBranchParams, WorktreeCanonicalPathParams,
-    WorktreeChangedPathsParams, WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams,
-    WorktreeIsAncestorParams, WorktreeListParams, WorktreeMergeBaseParams,
-    WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
+    FragmentsParams, GetParams, InitializeResult, ListDirParams, ListParams, NoParams,
+    OpCallParams, OpRenderParams, OpRenderResult, OpViewParams, OpViewResult, PathExistsParams,
+    PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams, RelocateParams,
+    RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams, RepoDistinctErrorParams,
+    RepoItemParams, RepoListParams, RepoLocationParams, RepoMergeBaseParams, RepoReadParams,
+    RepoRevParseParams, ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
+    WorktreeCanonicalPathParams, WorktreeChangedPathsParams, WorktreeCommonDirParams,
+    WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams, WorktreeListParams,
+    WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
 };
 use super::wire::{
     WireDirEntry, WireEdge, WireError, WireLinkedWorktree, WireListedDoc, WireRegistry,
@@ -42,6 +42,7 @@ use crate::contributed::Contributed;
 use crate::error::{Error, Result};
 use crate::extension::{Extension, ExtensionError, RenderRequest, ViewRequest, Warning};
 use crate::host_api::{EdgeQuery, Host};
+use crate::ui::{Fragment, SlotQuery};
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole};
 
 /// Runs `extension` as the child side of an executable extension, over
@@ -393,8 +394,9 @@ impl Failure {
     }
 }
 
-/// The [`Host`] the extension is handed in the child: every method but
-/// three is a `host/*` request over the pipe.
+/// The [`Host`] the extension is handed in the child: every method is
+/// a `host/*` request over the pipe, but those the request it serves answers:
+/// its context, its deadline and its warnings.
 struct RemoteHost<'c, R, W> {
     conn: &'c RefCell<Conn<R, W>>,
     kinds: &'c OnceCell<&'static KindRegistry>,
@@ -582,6 +584,11 @@ impl<R: BufRead, W: Write> Host for RemoteHost<'_, R, W> {
             },
         )?;
         Ok(used.into_iter().map(WireTagUse::decode).collect())
+    }
+
+    fn fragments(&mut self, query: &SlotQuery) -> Result<Vec<Fragment>> {
+        let query = query.clone();
+        self.host(method::FRAGMENTS, &FragmentsParams { query })
     }
 
     fn contributed(&self, kind: &str, content: &Doc) -> Result<Vec<Contributed>> {

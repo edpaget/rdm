@@ -16,6 +16,7 @@ use crate::context::CallContext;
 use crate::contributed::Contributed;
 use crate::error::Result;
 use crate::extension::Warning;
+use crate::ui::{Fragment, SlotQuery};
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole};
 
 /// Which edges [`Host::edges`] returns: the kernel's [`EdgeFilter`], and
@@ -79,9 +80,24 @@ pub trait Host {
     /// (see [`ExtensionHostBuilder::call_deadline`]). An extension doing
     /// long work can read it to give up in time. `None` by default.
     ///
+    /// The deadline of an operation that fills a slot of a page does not
+    /// move back at all ([`deadline_is_fixed`](Self::deadline_is_fixed)).
+    ///
     /// [`ExtensionHostBuilder::call_deadline`]: crate::registry::ExtensionHostBuilder::call_deadline
     fn deadline(&self) -> Option<Instant> {
         None
+    }
+
+    /// Whether [`deadline`](Self::deadline) is the last instant the request
+    /// may be answered at, whatever it waits for: its nested calls, the
+    /// host's answers to it, and its turn with a process other requests use
+    /// too. So it is while an extension fills a slot of a page
+    /// ([`fragments`](Self::fragments)) — the page waits for it — and in the
+    /// operations it calls then. `false` by default, and always in an
+    /// executable extension's own process, which is told only how long it
+    /// has.
+    fn deadline_is_fixed(&self) -> bool {
+        false
     }
 
     /// The documents `query` selects, as
@@ -111,6 +127,7 @@ pub trait Host {
     /// refusal, [`crate::Error::InvalidField`] when it changes a field an
     /// extension contributes to the kind to a value the field may not hold,
     /// [`crate::Error::WriteInEvent`] while an event is delivered,
+    /// [`crate::Error::WriteInFragment`] while a slot is filled,
     /// or a [`crate::Error::Kernel`] render or store error.
     fn put(&mut self, project: &str, doc: &DocRef, content: &Doc) -> Result<()>;
 
@@ -119,8 +136,9 @@ pub trait Host {
     /// # Errors
     ///
     /// [`crate::Error::InvalidDocRef`], [`crate::Error::DocumentNotFound`],
-    /// [`crate::Error::WriteRefused`], [`crate::Error::WriteInEvent`], or a
-    /// [`crate::Error::Kernel`] store error.
+    /// [`crate::Error::WriteRefused`], [`crate::Error::WriteInEvent`],
+    /// [`crate::Error::WriteInFragment`], or a [`crate::Error::Kernel`]
+    /// store error.
     fn delete(&mut self, project: &str, doc: &DocRef) -> Result<()>;
 
     /// Moves document `doc` from where it is to its kind's layout
@@ -132,8 +150,8 @@ pub trait Host {
     ///
     /// [`crate::Error::InvalidDocRef`], [`crate::Error::UnknownLayout`],
     /// [`crate::Error::DocumentNotFound`], [`crate::Error::WriteRefused`],
-    /// [`crate::Error::WriteInEvent`], or a [`crate::Error::Kernel`] store
-    /// error.
+    /// [`crate::Error::WriteInEvent`], [`crate::Error::WriteInFragment`], or
+    /// a [`crate::Error::Kernel`] store error.
     fn relocate(&mut self, project: &str, doc: &DocRef, to_layout: &str) -> Result<()>;
 
     /// The edges of project `project` that `query` accepts, in edge-table
@@ -168,6 +186,42 @@ pub trait Host {
     /// None in the host process. Over the protocol, [`crate::Error::Kernel`]
     /// when `content` does not render, or a transport failure.
     fn contributed(&self, kind: &str, content: &Doc) -> Result<Vec<Contributed>>;
+
+    /// What the extensions put in slot `query.slot` of the page the running
+    /// operation answers with: one [`Fragment`] for each that has something
+    /// to show or failed to, in the order the extensions were given.
+    ///
+    /// Each extension whose manifest fills the slot
+    /// ([`Manifest::slots`](crate::manifest::Manifest::slots)) has its
+    /// operation called with a [`SlotRequest`](crate::ui::SlotRequest). Only
+    /// a host that mounts pages
+    /// ([`ExtensionHostBuilder::http`](crate::registry::ExtensionHostBuilder::http))
+    /// asks any; elsewhere, and when no extension fills the slot, the answer
+    /// is empty and nothing is called or started.
+    ///
+    /// - **A failure is no error.** An extension that fails, crashes or runs
+    ///   out of time is a fragment that says so
+    ///   ([`FragmentContent::Failed`](crate::ui::FragmentContent::Failed)),
+    ///   and the others are still asked.
+    /// - **It only reads.** A write, or a call to a mutating operation, is
+    ///   refused with [`crate::Error::WriteInFragment`] before anything is
+    ///   staged, so it does not fail the running operation.
+    /// - **One already being called is skipped**: the caller, or an extension
+    ///   waiting for it. Asked while a slot is being filled, or while an
+    ///   event is delivered, the answer is empty.
+    /// - **Its time is bounded** by
+    ///   [`fragment_deadline`](crate::registry::ExtensionHostBuilder::fragment_deadline)
+    ///   and
+    ///   [`fragment_budget`](crate::registry::ExtensionHostBuilder::fragment_budget),
+    ///   and is not the running operation's own.
+    ///
+    /// For slot `search.result` nothing is asked when `query.docs` is empty.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::UnknownSlot`]; over the protocol, also a transport
+    /// failure, as [`crate::Error::Kernel`].
+    fn fragments(&mut self, query: &SlotQuery) -> Result<Vec<Fragment>>;
 
     /// Whether the caller attached role `role`'s `facet`.
     fn repo_attached(&self, role: RepoRole, facet: RepoFacet) -> bool;
@@ -423,8 +477,9 @@ pub trait Host {
     /// [`crate::Error::TopLevelOnly`] for a host operation (`repo.*`,
     /// `session.*`, `remote.*`), which runs only as a top-level call,
     /// or, while an event is delivered, [`crate::Error::WriteInEvent`] for a
-    /// mutating operation, before anything runs; otherwise what
-    /// the operation fails with, or — when its extension is an executable
+    /// mutating operation — or, while a slot is filled,
+    /// [`crate::Error::WriteInFragment`] — before anything runs; otherwise
+    /// what the operation fails with, or — when its extension is an executable
     /// one — [`crate::Error::DeadlineExceeded`] when it did not answer
     /// within its deadline and was stopped, or
     /// [`crate::Error::ExtensionCrashed`] when it exited, closed its output
@@ -452,7 +507,8 @@ pub trait Host {
     ///   its caller handles the failure; a failed top-level call returns
     ///   none.
     /// - **Events:** while an event is delivered (including an operation a
-    ///   handler calls) a warning is not recorded.
+    ///   handler calls) a warning is not recorded, nor while a slot is
+    ///   filled.
     ///
     /// The method is required, not defaulted, so a `Host` cannot drop
     /// warnings silently.

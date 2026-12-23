@@ -22,6 +22,7 @@ use serde_json::Value;
 use crate::context::CallContext;
 use crate::event::Event;
 use crate::manifest::{Manifest, RenderFormat};
+use crate::ui::SlotQuery;
 use crate::view::View;
 use crate::workspace::{RepoFacet, RepoRole};
 
@@ -190,6 +191,13 @@ pub struct TagCountsParams {
     /// The kinds read; every kind when empty.
     #[serde(default)]
     pub kinds: Vec<String>,
+}
+
+/// `host/fragments`. Result: `[`[`Fragment`](crate::ui::Fragment)`]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FragmentsParams {
+    /// The slot, and what the page shows there.
+    pub query: SlotQuery,
 }
 
 /// `host/contributed`. Result: `[`[`Contributed`](crate::contributed::Contributed)`]`.

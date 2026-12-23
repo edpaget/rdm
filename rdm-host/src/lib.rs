@@ -127,7 +127,10 @@ pub use registry::{
 pub use repo_ops::RepoExtension;
 pub use schema::{Schema, SchemaError, Violation};
 pub use store_port::HostStore;
-pub use ui::{SLOTS, SlotSpec};
+pub use ui::{
+    DEFAULT_FRAGMENT_BUDGET, DEFAULT_FRAGMENT_DEADLINE, FailedFragment, FailureKind, Fragment,
+    FragmentContent, FragmentFailure, SLOTS, SlotAnswer, SlotQuery, SlotRequest, SlotSpec,
+};
 pub use view::{Block, Field, NextStep, NoSpell, Spell, TreeItem, View};
 pub use workspace::{
     CallWorkspace, FindWorkspace, RepoFacet, RepoLocation, RepoPorts, RepoRole, Workspace,

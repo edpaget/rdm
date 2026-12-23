@@ -29,10 +29,14 @@ use crate::event::{
 };
 use crate::extension::{Extension, ExtensionError, Fault, RenderRequest, ViewRequest, Warning};
 use crate::host_api::{EdgeQuery, Host};
-use crate::http::{RouteRequest, RouteResponse, RouteSpec};
+use crate::http::{Pages, RouteRequest, RouteResponse, RouteSpec};
 use crate::manifest::{Manifest, RenderFormat};
 use crate::registry::{CallGuard, ExtensionHost, FieldSchemas, OpEntry, Slot};
 use crate::schema::Violation;
+use crate::ui::{
+    self, Contributor, Contributors, FailedFragment, FailureKind, Fragment, FragmentContent,
+    FragmentFailure, SLOTS, SlotQuery, SlotRequest,
+};
 use crate::view::View;
 use crate::workspace::{
     CallWorkspace, FindWorkspace, RepoFacet, RepoLocation, RepoRole, Workspace,
@@ -101,8 +105,12 @@ pub struct CallOutcome {
     /// [`Host::warn`], nested calls included, each once, in the order the
     /// host received them. A nested call that failed contributes none,
     /// even when its caller handled the failure; warnings recorded while an
-    /// event was delivered are not included.
+    /// event was delivered or a slot was filled are not included.
     pub warnings: Vec<Warning>,
+    /// The extensions that failed to fill a slot the call asked for
+    /// ([`Host::fragments`]), in order: what the page says briefly, for the
+    /// operator to read in full.
+    pub fragment_failures: Vec<FailedFragment>,
 }
 
 /// What serving a route returns.
@@ -117,6 +125,9 @@ pub struct RouteOutcome {
     pub reports: Vec<EventFailure>,
     /// The warnings its operations returned, as [`CallOutcome::warnings`].
     pub warnings: Vec<Warning>,
+    /// The slots of its page that extensions failed to fill, as
+    /// [`CallOutcome::fragment_failures`].
+    pub fragment_failures: Vec<FailedFragment>,
 }
 
 /// What becomes of the writes a call that succeeded staged.
@@ -276,6 +287,7 @@ impl ExtensionHost<'_> {
             wrote,
             reports: outcome.reports,
             warnings: outcome.warnings,
+            fragment_failures: outcome.fragment_failures,
         })
     }
 
@@ -308,6 +320,8 @@ impl ExtensionHost<'_> {
             event_deadline,
             call_deadline,
             call_guard,
+            contributors,
+            pages,
             ..
         } = self;
         let mut scope = CallScope {
@@ -324,6 +338,8 @@ impl ExtensionHost<'_> {
             event_deadline: *event_deadline,
             call_deadline: *call_deadline,
             call_guard: call_guard.as_ref(),
+            contributors: &*contributors,
+            pages: &*pages,
             deadline_at: None,
             paused: Duration::ZERO,
             mode: Mode::Operation,
@@ -367,6 +383,7 @@ impl ExtensionHost<'_> {
                 output,
                 reports: Vec::new(),
                 warnings: std::mem::take(&mut scope.state.warnings),
+                fragment_failures: std::mem::take(&mut scope.state.fragment_failures),
             };
             return Ok((outcome, false));
         }
@@ -397,6 +414,7 @@ impl ExtensionHost<'_> {
             output,
             reports,
             warnings: std::mem::take(&mut scope.state.warnings),
+            fragment_failures: std::mem::take(&mut scope.state.fragment_failures),
         };
         Ok((outcome, wrote))
     }
@@ -459,6 +477,7 @@ impl ExtensionHost<'_> {
             output: served.output,
             reports,
             warnings: served.warnings,
+            fragment_failures: Vec::new(),
         })
     }
 
@@ -656,6 +675,8 @@ impl ExtensionHost<'_> {
             event_deadline,
             call_deadline,
             call_guard,
+            contributors,
+            pages,
             ..
         } = self;
         CallScope {
@@ -672,6 +693,8 @@ impl ExtensionHost<'_> {
             event_deadline: *event_deadline,
             call_deadline: *call_deadline,
             call_guard: call_guard.as_ref(),
+            contributors: &*contributors,
+            pages: &*pages,
             deadline_at: None,
             paused: Duration::ZERO,
             mode: Mode::Event(EventName::PostCommit),
@@ -723,6 +746,10 @@ struct CallState {
     /// received them; an operation that fails truncates it back to where
     /// it stood when that operation began.
     warnings: Vec<Warning>,
+    /// How long filling slots has taken so far.
+    filling: Duration,
+    /// The slots extensions failed to fill.
+    fragment_failures: Vec<FailedFragment>,
 }
 
 impl CallState {
@@ -735,23 +762,30 @@ impl CallState {
             originals: Vec::new(),
             refusals: Vec::new(),
             warnings: Vec::new(),
+            filling: Duration::ZERO,
+            fragment_failures: Vec::new(),
         }
     }
 }
 
-/// Whether a scope runs an operation or handles an event.
+/// Whether a scope runs an operation, handles an event or fills a slot.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     /// An operation, which may write.
     Operation,
     /// An event subscriber, or an operation it called: read-only.
     Event(EventName),
+    /// The operation that fills a slot of a page, or one it called:
+    /// read-only, and due at an instant that does not move.
+    Fragment,
 }
 
 /// Why a write was not admitted.
 enum Blocked {
     /// An event is being delivered.
     InEvent(EventName),
+    /// A slot is being filled.
+    InFragment,
     /// A `pre-write` subscriber refused this write or an earlier one.
     Refused,
     /// It would give a contributed field a value the field may not hold.
@@ -779,6 +813,10 @@ struct CallScope<'a, S> {
     call_deadline: Duration,
     /// What the adapter does not serve.
     call_guard: Option<&'a CallGuard>,
+    /// Who fills the slots of the adapter's pages.
+    contributors: &'a Contributors,
+    /// The adapter's pages, which a contributor links to.
+    pages: &'a Pages,
     /// When the request this scope serves must be answered by, before
     /// [`paused`](Self::paused) moves it back.
     deadline_at: Option<Instant>,
@@ -806,6 +844,8 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             event_deadline: self.event_deadline,
             call_deadline: self.call_deadline,
             call_guard: self.call_guard,
+            contributors: self.contributors,
+            pages: self.pages,
             deadline_at,
             paused: Duration::ZERO,
             mode,
@@ -840,6 +880,9 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         {
             return (Err(Error::WriteInEvent { event }), false);
         }
+        if self.mode == Mode::Fragment && entry.mutates {
+            return (Err(Error::WriteInFragment), false);
+        }
         let index = entry.extension;
         // Checked for every call, whatever its depth, and before it runs: a
         // refusal poisons nothing.
@@ -852,6 +895,20 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         {
             let op = op.to_string();
             return (Err(Error::CallNotServed { op, reason }), false);
+        }
+        // A fragment is waited for no longer than its own deadline, so what
+        // it calls is due by then too.
+        let now = Instant::now();
+        let mut due = now + self.call_deadline;
+        if self.mode == Mode::Fragment
+            && let Some(end) = self.deadline_at
+        {
+            if now >= end {
+                let op = op.to_string();
+                let reason = "the time to fill the slot it is called for is spent".to_string();
+                return (Err(Error::CallNotServed { op, reason }), false);
+            }
+            due = due.min(end);
         }
         let name = self.manifests[index].name.clone();
         let mut extension = match std::mem::replace(&mut self.slots[index], Slot::Busy) {
@@ -880,9 +937,8 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         self.state.stack.push(name.clone());
         let start = self.state.writes.len();
         let mode = self.mode;
-        let deadline_at = Instant::now() + self.call_deadline;
         let mark = self.state.warnings.len();
-        let result = extension.call(op, input, &mut self.nested(mode, Some(deadline_at)));
+        let result = extension.call(op, input, &mut self.nested(mode, Some(due)));
         self.state.stack.pop();
         let fault = extension.take_fault();
         let written = &self.state.writes[start..];
@@ -1085,7 +1141,71 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         }
     }
 
-    /// After subscriber `crashed` panicked: every extension a nested call
+    /// Has `contributor` fill the slot `query` names: what it puts there or
+    /// why it failed, or `None` when it has nothing to show or is not asked,
+    /// being on the call stack.
+    ///
+    /// Its operation is called read-only and under a panic guard, with the
+    /// lesser of the fragment deadline and what is left of the budget; not
+    /// at all when that is less than half a deadline, since a child given a
+    /// sliver of time would be stopped for it.
+    fn fill(&mut self, contributor: &Contributor, query: &SlotQuery) -> Option<FragmentContent> {
+        let Contributor {
+            extension: index,
+            op,
+            mount,
+        } = contributor;
+        let left = self.contributors.budget.saturating_sub(self.state.filling);
+        let time = self.contributors.deadline.min(left);
+        let name = self.manifests[*index].name.clone();
+        match &self.slots[*index] {
+            Slot::Busy => return None,
+            Slot::Ready(_) if time.is_zero() || time < self.contributors.deadline / 2 => {
+                let why = format!(
+                    "extension `{name}` was not asked: this page's other fragments took {} ms of \
+                     the {} ms they may",
+                    self.state.filling.as_millis(),
+                    self.contributors.budget.as_millis(),
+                );
+                let failure = FragmentFailure::new(FailureKind::TimeSpent, why);
+                return Some(FragmentContent::Failed(failure));
+            }
+            // `invoke` refuses a crashed one unasked.
+            Slot::Ready(_) | Slot::Crashed { .. } => {}
+        }
+        let request = SlotRequest {
+            query: query.clone(),
+            mount: mount.clone(),
+            pages: self.pages.clone(),
+        };
+        let depth = self.state.stack.len();
+        let started = Instant::now();
+        let answer = {
+            let mut inner = self.nested(Mode::Fragment, Some(started + time));
+            let input = serde_json::json!(request);
+            catch_unwind(AssertUnwindSafe(|| inner.invoke(op, input).0))
+        };
+        self.state.filling += started.elapsed();
+        let answer = answer.unwrap_or_else(|panic| {
+            self.state.stack.truncate(depth);
+            let message = panic_message(&*panic);
+            self.slots[*index] = Slot::Crashed {
+                message: message.clone(),
+            };
+            self.abandon_busy(&name, &message);
+            Err(Error::ExtensionCrashed {
+                extension: name,
+                op: op.clone(),
+                message,
+            })
+        });
+        match answer {
+            Ok(output) => ui::content(query, op, output),
+            Err(err) => Some(FragmentContent::Failed(FragmentFailure::from(&err))),
+        }
+    }
+
+    /// After extension `crashed` panicked: every extension a nested call
     /// left mid-call during the unwind — busy, but no longer on the call
     /// stack — is marked crashed too, since its state can no longer be
     /// trusted.
@@ -1127,8 +1247,8 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
     }
 
     /// Decides whether a write of `new` to `path` (`None`: its deletion)
-    /// may be staged: never while an event is delivered or once the call
-    /// holds a refusal; otherwise, when `path` is a document whose content
+    /// may be staged: never while an event is delivered or a slot is filled,
+    /// or once the call holds a refusal; otherwise, when `path` is a document whose content
     /// would change, only when each contributed field the write changes
     /// holds a valid value, and then when every `pre-write` subscriber of
     /// its kind not on the call stack accepts it. Records `path`'s content
@@ -1136,6 +1256,9 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
     fn admit(&mut self, path: &RelPath, new: Option<&str>) -> std::result::Result<(), Blocked> {
         if let Mode::Event(event) = self.mode {
             return Err(Blocked::InEvent(event));
+        }
+        if self.mode == Mode::Fragment {
+            return Err(Blocked::InFragment);
         }
         if !self.state.refusals.is_empty() {
             return Err(Blocked::Refused);
@@ -1216,6 +1339,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
     fn blocked(&self, blocked: Blocked, path: &RelPath) -> Error {
         match blocked {
             Blocked::InEvent(event) => Error::WriteInEvent { event },
+            Blocked::InFragment => Error::WriteInFragment,
             Blocked::Refused => Error::WriteRefused {
                 path: path.as_str().to_string(),
                 doc: self.kinds.classify(path.as_str()).map(|at| at.label()),
@@ -1244,6 +1368,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
                     "extensions cannot write while handling `{event}`: events read and never write"
                 )
             }
+            Blocked::InFragment => Error::WriteInFragment.to_string(),
             Blocked::Refused => self
                 .state
                 .refusals
@@ -1339,7 +1464,16 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.deadline_at.map(|at| at + self.paused)
+        let paused = if self.deadline_is_fixed() {
+            Duration::ZERO
+        } else {
+            self.paused
+        };
+        self.deadline_at.map(|at| at + paused)
+    }
+
+    fn deadline_is_fixed(&self) -> bool {
+        self.mode == Mode::Fragment
     }
 
     fn list(&self, query: &DocQuery) -> Result<Vec<ListedDoc>> {
@@ -1432,6 +1566,39 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
         Ok(kind.map_or_else(Vec::new, |kind| {
             contributed::present(self.kinds, self.fields, kind, content)
         }))
+    }
+
+    fn fragments(&mut self, query: &SlotQuery) -> Result<Vec<Fragment>> {
+        if !SLOTS.contains(&query.slot.as_str()) {
+            let slot = query.slot.clone();
+            return Err(Error::UnknownSlot { slot });
+        }
+        let contributors = self.contributors;
+        let Some(contributors) = contributors.by_slot.get(&query.slot) else {
+            return Ok(Vec::new());
+        };
+        // Fragments never nest, and an event has no page.
+        if self.mode != Mode::Operation || query.is_moot() {
+            return Ok(Vec::new());
+        }
+        let asked = Instant::now();
+        let mut fragments = Vec::new();
+        for contributor in contributors {
+            let Some(content) = self.fill(contributor, query) else {
+                continue;
+            };
+            let extension = self.manifests[contributor.extension].name.clone();
+            if let FragmentContent::Failed(failure) = &content {
+                self.state.fragment_failures.push(FailedFragment {
+                    extension: extension.clone(),
+                    slot: query.slot.clone(),
+                    failure: failure.clone(),
+                });
+            }
+            fragments.push(Fragment { extension, content });
+        }
+        self.paused += asked.elapsed();
+        Ok(fragments)
     }
 
     fn repo_attached(&self, role: RepoRole, facet: RepoFacet) -> bool {

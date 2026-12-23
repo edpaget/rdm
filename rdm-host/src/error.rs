@@ -5,6 +5,7 @@ use std::fmt;
 use crate::event::{EventFailure, EventName};
 use crate::extension::{ErrorClass, ExtensionError};
 use crate::schema::Violation;
+use crate::ui::SLOTS;
 
 /// Errors the host raises: refusing or failing an operation call, or a
 /// [`Host`](crate::host_api::Host) method.
@@ -126,6 +127,16 @@ pub enum Error {
         /// Every way the value is invalid.
         violations: Vec<Violation>,
     },
+    /// A write, or a call to a mutating operation, while an extension fills a
+    /// slot of a page ([`Host::fragments`](crate::host_api::Host::fragments)):
+    /// showing a page only reads.
+    WriteInFragment,
+    /// [`Host::fragments`](crate::host_api::Host::fragments) was asked for a
+    /// slot that is none of [`SLOTS`](crate::ui::SLOTS).
+    UnknownSlot {
+        /// The slot.
+        slot: String,
+    },
     /// A write, or a call to a mutating operation, while an event is
     /// delivered: events read and never write.
     WriteInEvent {
@@ -180,12 +191,14 @@ pub enum Error {
     },
     /// The adapter does not serve the operation, or not with this input, to
     /// the call it runs in
-    /// ([`ExtensionHostBuilder::call_guard`](crate::ExtensionHostBuilder::call_guard)).
+    /// ([`ExtensionHostBuilder::call_guard`](crate::ExtensionHostBuilder::call_guard));
+    /// or it is called to fill a slot of a page, and the time that may take
+    /// is spent ([`Host::deadline_is_fixed`](crate::host_api::Host::deadline_is_fixed)).
     /// It is refused before it runs, so the caller's call is not poisoned.
     CallNotServed {
         /// The operation.
         op: String,
-        /// Why, as the adapter says it.
+        /// Why.
         reason: String,
     },
     /// The kernel or the store failed.
@@ -213,6 +226,8 @@ impl Error {
             Error::WriteRefused { .. } => "write-refused",
             Error::InvalidField { .. } => "invalid-field",
             Error::WriteInEvent { .. } => "write-in-event",
+            Error::WriteInFragment => "write-in-fragment",
+            Error::UnknownSlot { .. } => "unknown-slot",
             Error::ExtensionUnavailable { .. } => "extension-unavailable",
             Error::DeadlineExceeded { .. } => "deadline-exceeded",
             Error::ExtensionCrashed { .. } => "extension-crashed",
@@ -231,12 +246,14 @@ impl Error {
             Error::InvalidInput { .. }
             | Error::InvalidField { .. }
             | Error::InvalidDocRef { .. }
-            | Error::UnknownLayout { .. } => ErrorClass::InvalidInput,
+            | Error::UnknownLayout { .. }
+            | Error::UnknownSlot { .. } => ErrorClass::InvalidInput,
             Error::Reentrant { .. }
             | Error::NoRepository { .. }
             | Error::Refused { .. }
             | Error::WriteRefused { .. }
             | Error::WriteInEvent { .. }
+            | Error::WriteInFragment
             | Error::ExtensionUnavailable { .. }
             | Error::NoPlanRepo { .. }
             | Error::TopLevelOnly { .. }
@@ -358,6 +375,15 @@ impl fmt::Display for Error {
                 "cannot write `{doc}`: its field `{field}`, which extension `{extension}` adds, \
                  is invalid — {}; the write was not staged. Correct the value, or remove the field",
                 joined(violations)
+            ),
+            Error::WriteInFragment => f.write_str(
+                "extensions cannot write while filling a slot of a page: showing a page only \
+                 reads — write from an operation or a route of your own",
+            ),
+            Error::UnknownSlot { slot } => write!(
+                f,
+                "there is no slot `{slot}` — the slots are {}",
+                SLOTS.map(|slot| format!("`{slot}`")).join(", ")
             ),
             Error::WriteInEvent { event } => write!(
                 f,

@@ -6,15 +6,15 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::methods::{
-    CallParams, ContributedParams, DeleteParams, DeletePathParams, EdgesParams, GetParams,
-    ListDirParams, ListParams, NoParams, PathExistsParams, PathRevisionsParams, PutParams,
-    ReadPathAtParams, ReadPathParams, RelocateParams, RepoAttachedParams, RepoCurrentBranchParams,
-    RepoDiffParams, RepoDistinctErrorParams, RepoItemParams, RepoListParams, RepoLocationParams,
-    RepoMergeBaseParams, RepoReadParams, RepoRevParseParams, ResolveRevisionParams,
-    TagCountsParams, WireResult, WorktreeBranchParams, WorktreeCanonicalPathParams,
-    WorktreeChangedPathsParams, WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams,
-    WorktreeIsAncestorParams, WorktreeListParams, WorktreeMergeBaseParams,
-    WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
+    CallParams, ContributedParams, DeleteParams, DeletePathParams, EdgesParams, FragmentsParams,
+    GetParams, ListDirParams, ListParams, NoParams, PathExistsParams, PathRevisionsParams,
+    PutParams, ReadPathAtParams, ReadPathParams, RelocateParams, RepoAttachedParams,
+    RepoCurrentBranchParams, RepoDiffParams, RepoDistinctErrorParams, RepoItemParams,
+    RepoListParams, RepoLocationParams, RepoMergeBaseParams, RepoReadParams, RepoRevParseParams,
+    ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
+    WorktreeCanonicalPathParams, WorktreeChangedPathsParams, WorktreeCommonDirParams,
+    WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams, WorktreeListParams,
+    WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
 };
 use super::wire::{
     WireDirEntry, WireEdge, WireError, WireLinkedWorktree, WireListedDoc, WireRegistry,
@@ -156,6 +156,10 @@ pub(crate) fn answer(
                 .tag_counts(&project, &kinds)
                 .map_err(|err| host_error(&err))?;
             result(used.iter().map(WireTagUse::encode).collect::<Vec<_>>())
+        }
+        method::FRAGMENTS => {
+            let FragmentsParams { query } = params(raw)?;
+            answered(host.fragments(&query))
         }
         method::CONTRIBUTED => {
             let ContributedParams { kind, content } = params(raw)?;

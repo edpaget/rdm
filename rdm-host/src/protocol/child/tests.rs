@@ -8,6 +8,7 @@ use super::*;
 use crate::event::{Event, EventName, Reason, Verdict};
 use crate::extension::ErrorClass;
 use crate::manifest::{AdapterHints, Manifest, OperationSpec};
+use crate::ui::{FailureKind, FragmentContent, FragmentFailure};
 
 /// An extension that echoes, reads a document through its host, warns,
 /// fails (after warning), and refuses `validate` (after warning).
@@ -33,6 +34,7 @@ impl Extension for Probe {
             operations: vec![
                 op("probe.echo"),
                 op("probe.get"),
+                op("probe.slot"),
                 op("probe.warn"),
                 op("probe.fail"),
             ],
@@ -61,6 +63,19 @@ impl Extension for Probe {
                 Ok(doc) => Ok(json!({ "body": doc.map(|doc| doc.body().to_string()) })),
                 Err(err) => Ok(json!({ "err": ExtensionError::from(&err) })),
             },
+            "probe.slot" => {
+                let query = SlotQuery {
+                    project: Some("p".to_string()),
+                    docs: vec!["task/t".to_string()],
+                    ..SlotQuery::new("search.result")
+                };
+                match host.fragments(&query) {
+                    Ok(found) => Ok(json!(
+                        found.iter().map(|it| format!("{it:?}")).collect::<Vec<_>>()
+                    )),
+                    Err(err) => Ok(json!({ "err": ExtensionError::from(&err) })),
+                }
+            }
             "probe.warn" => {
                 host.warn(Warning::new("probe.first", "the first"));
                 host.warn(Warning::new("probe.second", "the second"));
@@ -153,7 +168,7 @@ fn initialize_returns_the_manifest() {
     assert_eq!(lines.len(), 1);
     let InitializeResult { manifest } = serde_json::from_value(ok(&lines[0]).clone()).unwrap();
     assert_eq!(manifest.name, "probe");
-    assert_eq!(manifest.operations.len(), 4);
+    assert_eq!(manifest.operations.len(), 5);
 }
 
 #[test]
@@ -184,6 +199,40 @@ fn a_host_get_round_trips_through_the_pipe() {
         }
     );
     assert_eq!(ok(&lines[1]), &json!({ "body": "The body.\n" }));
+}
+
+#[test]
+fn a_page_s_fragments_round_trip_through_the_pipe() {
+    let failure = json!({ "kind": "time-spent", "message": "too late" });
+    let (result, lines) = serve_lines(&[
+        op_call(1, "probe.slot"),
+        json!({ "jsonrpc": "2.0", "id": 1, "result": [
+            { "extension": "a", "html": "<p>a</p>" },
+            { "extension": "b", "docs": { "task/t": "<b>t</b>" } },
+            { "extension": "c", "failed": failure },
+        ] }),
+    ]);
+    result.unwrap();
+    let Message::Request { method, params, .. } = &lines[0] else {
+        panic!("{:?}", lines[0]);
+    };
+    assert_eq!(method, "host/fragments");
+    assert_eq!(
+        *params,
+        json!({ "query": { "slot": "search.result", "project": "p", "docs": ["task/t"] } })
+    );
+    let of = |extension: &str, content| Fragment {
+        extension: extension.to_string(),
+        content,
+    };
+    let docs = BTreeMap::from([("task/t".to_string(), "<b>t</b>".to_string())]);
+    let failed = FragmentFailure::new(FailureKind::TimeSpent, "too late");
+    let expected = [
+        of("a", FragmentContent::Html("<p>a</p>".to_string())),
+        of("b", FragmentContent::Docs(docs)),
+        of("c", FragmentContent::Failed(failed)),
+    ];
+    assert_eq!(*ok(&lines[1]), json!(expected.map(|it| format!("{it:?}"))));
 }
 
 #[test]

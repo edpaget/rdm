@@ -19,6 +19,9 @@ use crate::host_api::Host;
 use crate::manifest::Manifest;
 use crate::view::View;
 
+/// The code of the error a request that got no turn is refused with.
+pub(crate) const BUSY: &str = "host.extension-busy";
+
 /// An [`ExecutableExtension`] shared by every host built from its
 /// [`handle`](SharedExecutable::handle)s: one child process, started lazily
 /// as the extension alone would be, and kept for the life of the last
@@ -47,7 +50,10 @@ use crate::view::View;
 ///   are: the thread is what tells one request from another.
 /// - **Waiting is not the child's time.** Its deadline starts with its turn,
 ///   and [`Extension::take_wait`] tells the host what to leave out of the
-///   extension's own.
+///   extension's own. A deadline that is fixed
+///   ([`Host::deadline_is_fixed`]) is the exception: the wait counts, and is
+///   refused at half the time left, so a child that gets its turn has at
+///   least the other half.
 /// - **Restart after a fault.** A child that crashed, or was killed at its
 ///   deadline, is dropped, and the host that saw the fault marks the
 ///   extension unavailable for its own life only; the next host's call
@@ -151,7 +157,7 @@ impl Inner {
                 ),
             };
             ExtensionError::new(
-                "host.extension-busy",
+                BUSY,
                 format!("{why}; nothing was sent to it — try again"),
                 ErrorClass::Refused,
             )
@@ -175,7 +181,9 @@ struct Handle {
 }
 
 impl Handle {
-    /// Waits for a turn with the extension until `deadline`, runs `ask` on
+    /// Waits for a turn with the extension until `deadline` — or, when it is
+    /// `fixed` and the wait is taken from the child's own time, for half the
+    /// time until then, so that the child has the other half — runs `ask` on
     /// it, then keeps the fault it ended in, taken in the same turn, so no
     /// other host's request can take it. When the extension no longer holds
     /// a registered manifest — the child it started describes itself
@@ -184,10 +192,16 @@ impl Handle {
     fn with<T>(
         &mut self,
         deadline: Instant,
+        fixed: bool,
         ask: impl FnOnce(&mut ExecutableExtension) -> Result<T, ExtensionError>,
     ) -> Result<T, ExtensionError> {
         let started = Instant::now();
-        let turn = self.inner.turn(deadline);
+        let until = if fixed {
+            started + deadline.saturating_duration_since(started) / 2
+        } else {
+            deadline
+        };
+        let turn = self.inner.turn(until);
         self.waited = started.elapsed();
         let mut extension = turn?;
         extension.waited = self.waited;
@@ -226,21 +240,25 @@ impl Extension for Handle {
     ) -> Result<Value, ExtensionError> {
         let deadline = host.deadline();
         let deadline = deadline.unwrap_or_else(|| Instant::now() + DEFAULT_CALL_DEADLINE);
-        self.with(deadline, |extension| extension.call(op, input, host))
+        let fixed = host.deadline_is_fixed();
+        self.with(deadline, fixed, |extension| extension.call(op, input, host))
     }
 
     fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {
         let deadline = host.deadline();
         let deadline = deadline.unwrap_or_else(|| Instant::now() + DEFAULT_EVENT_DEADLINE);
-        self.with(deadline, |extension| extension.event(event, host))
+        let fixed = host.deadline_is_fixed();
+        self.with(deadline, fixed, |extension| extension.event(event, host))
     }
 
     fn render(&mut self, request: &RenderRequest<'_>) -> Result<String, ExtensionError> {
-        self.with(request.deadline, |extension| extension.render(request))
+        self.with(request.deadline, false, |extension| {
+            extension.render(request)
+        })
     }
 
     fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
-        self.with(request.deadline, |extension| extension.view(request))
+        self.with(request.deadline, false, |extension| extension.view(request))
     }
 
     fn take_fault(&mut self) -> Option<Fault> {

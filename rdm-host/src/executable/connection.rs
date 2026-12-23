@@ -89,7 +89,8 @@ impl Connection {
     /// time the host spends answering each of its `host/*` requests — a
     /// nested call it makes above all, which runs on its own deadline —
     /// and a [`Fault::DeadlineExceeded`] reports the deadline as set and
-    /// the child's own time, without those answers.
+    /// the child's own time, without those answers. A `fixed` deadline
+    /// ([`Host::deadline_is_fixed`]) does not move, and the answers count.
     ///
     /// # Errors
     ///
@@ -102,6 +103,7 @@ impl Connection {
         params: Value,
         started: Instant,
         deadline: Instant,
+        fixed: bool,
         mut host: Option<&mut dyn Host>,
     ) -> Result<Answer, Fault> {
         let id = self.next_id;
@@ -111,7 +113,8 @@ impl Connection {
             method: method.to_string(),
             params,
         })?;
-        // The time spent answering the child's requests: not its own.
+        // The time spent answering the child's requests, not its own; none
+        // under a fixed deadline.
         let mut paused = Duration::ZERO;
         loop {
             let due = deadline + paused;
@@ -160,7 +163,9 @@ impl Connection {
                     }
                     let asked_at = Instant::now();
                     let outcome = answer(host, &asked, params);
-                    paused += asked_at.elapsed();
+                    if !fixed {
+                        paused += asked_at.elapsed();
+                    }
                     self.send(&Message::Response {
                         id: request,
                         outcome,

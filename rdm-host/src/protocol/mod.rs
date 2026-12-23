@@ -91,6 +91,9 @@ pub mod method {
     /// [`Host::contributed`](crate::host_api::Host::contributed) (protocol
     /// 0.1.10).
     pub const CONTRIBUTED: &str = "host/contributed";
+    /// [`Host::fragments`](crate::host_api::Host::fragments) (protocol
+    /// 0.1.11).
+    pub const FRAGMENTS: &str = "host/fragments";
     /// [`Host::repo_attached`](crate::host_api::Host::repo_attached).
     pub const REPO_ATTACHED: &str = "host/repo-attached";
     /// [`Host::repo_location`](crate::host_api::Host::repo_location).

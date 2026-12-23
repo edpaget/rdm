@@ -1301,7 +1301,7 @@ fn body_schema() -> Value {
 }
 
 /// The JSON Schema of [`Pages`].
-fn pages_schema() -> Value {
+pub(crate) fn pages_schema() -> Value {
     json!({
         "type": "object",
         "description": "The canonical page of each kind of document, and the extensions' own \

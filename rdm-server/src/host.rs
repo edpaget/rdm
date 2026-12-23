@@ -284,8 +284,8 @@ impl Session {
     /// Runs operation `op` on `input` as one top-level call, with the
     /// session's context and workspace.
     ///
-    /// The reports a call's event subscribers raise go to stderr as
-    /// `WARN:` lines.
+    /// The reports a call's event subscribers raise, and the slots of its
+    /// page extensions failed to fill, go to stderr as `WARN:` lines.
     ///
     /// # Errors
     ///
@@ -311,6 +311,9 @@ impl Session {
         for report in &outcome.reports {
             eprintln!("WARN: {op}: {report}");
         }
+        for failure in &outcome.fragment_failures {
+            eprintln!("WARN: {op}: {failure}");
+        }
         self.mutated |= mutates;
         Ok(outcome)
     }
@@ -318,7 +321,8 @@ impl Session {
     /// Serves `request` with `route`, which the session's host resolved it
     /// to, as one top-level call ([`ExtensionHost::serve_route`]), with the
     /// session's context and workspace. The reports its event subscribers
-    /// raise go to stderr, as [`call`](Self::call)'s do.
+    /// raise and the slots extensions failed to fill go to stderr, as
+    /// [`call`](Self::call)'s do.
     ///
     /// # Errors
     ///
@@ -337,6 +341,9 @@ impl Session {
             .map_err(ExtensionError::from)?;
         for report in &outcome.reports {
             eprintln!("WARN: {}: {report}", route.op);
+        }
+        for failure in &outcome.fragment_failures {
+            eprintln!("WARN: {}: {failure}", route.op);
         }
         Ok(outcome)
     }

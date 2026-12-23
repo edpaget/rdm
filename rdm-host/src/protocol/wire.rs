@@ -1204,6 +1204,10 @@ pub enum WireError {
     WriteInEvent {
         event: EventName,
     },
+    WriteInFragment,
+    UnknownSlot {
+        slot: String,
+    },
     ExtensionUnavailable {
         extension: String,
         op: String,
@@ -1488,6 +1492,8 @@ impl From<&Error> for WireError {
                 violations: violations.clone(),
             },
             Error::WriteInEvent { event } => WireError::WriteInEvent { event: *event },
+            Error::WriteInFragment => WireError::WriteInFragment,
+            Error::UnknownSlot { slot } => WireError::UnknownSlot { slot: slot.clone() },
             Error::ExtensionUnavailable { extension, op } => WireError::ExtensionUnavailable {
                 extension: extension.clone(),
                 op: op.clone(),
@@ -1578,6 +1584,8 @@ impl From<WireError> for Error {
                 violations,
             },
             WireError::WriteInEvent { event } => Error::WriteInEvent { event },
+            WireError::WriteInFragment => Error::WriteInFragment,
+            WireError::UnknownSlot { slot } => Error::UnknownSlot { slot },
             WireError::ExtensionUnavailable { extension, op } => {
                 Error::ExtensionUnavailable { extension, op }
             }

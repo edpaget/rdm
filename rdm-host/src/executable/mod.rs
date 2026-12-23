@@ -52,6 +52,7 @@ mod turn;
 
 pub use cache::{ManifestCache, Mtime, Stamp};
 use connection::{Answer, Connection, round_millis};
+pub(crate) use shared::BUSY;
 pub use shared::SharedExecutable;
 
 /// How long a child may take to answer `initialize` when its manifest is
@@ -157,7 +158,7 @@ impl ExecutableExtension {
         })
         .unwrap_or(Value::Null);
         let answer = child
-            .exchange(method::INITIALIZE, params, started, deadline, None)
+            .exchange(method::INITIALIZE, params, started, deadline, false, None)
             .map_err(Start::Fault)?;
         let manifest = match answer.outcome {
             Ok(result) => match serde_json::from_value::<InitializeResult>(result) {
@@ -222,7 +223,8 @@ impl ExecutableExtension {
     /// The deadline is `host`'s, else `default_deadline` from now; with no
     /// `host`, the request takes no `host/*` request — one is a protocol
     /// violation — and its deadline is `given`. A deadline set before the
-    /// request had its turn with the child moves back by the wait.
+    /// request had its turn with the child moves back by the wait, unless it
+    /// is fixed ([`Host::deadline_is_fixed`]).
     fn request(
         &mut self,
         method_name: &str,
@@ -233,6 +235,8 @@ impl ExecutableExtension {
     ) -> Result<Answer, ExtensionError> {
         let started = Instant::now();
         let waited = std::mem::take(&mut self.waited);
+        let fixed = host.as_deref().is_some_and(Host::deadline_is_fixed);
+        let waited = if fixed { Duration::ZERO } else { waited };
         let deadline = host
             .as_deref()
             .and_then(Host::deadline)
@@ -245,6 +249,7 @@ impl ExecutableExtension {
                 params(round_millis(remaining)),
                 started,
                 deadline,
+                fixed,
                 host,
             )
         });

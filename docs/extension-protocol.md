@@ -109,6 +109,10 @@ any should require `"^0.1.10"`.
 `0.1.11` adds UI contributions: the manifest's optional `slots` (see
 [Manifest](extension-host.md#manifest)), a route's optional `title`, and
 `pages.navigation` in a **RouteRequest**, the titled pages of every extension.
+The new method [`host/fragments`](#calls) asks what the extensions put in a
+slot of a page, and two **WireError** codes come with it, `write-in-fragment`
+and `unknown-slot`. An operation that fills a slot is sent as an ordinary
+[`op/call`](#opcall), whose deadline does not move ([Deadlines](#deadlines)).
 Each is absent from the encoding when empty, so the change is additive, but an
 older host ignores a manifest's — so an extension that declares either should
 require `"^0.1.11"`.
@@ -206,6 +210,12 @@ child has to answer, in milliseconds, counted from when the host sent it.
   then makes a `host/call` that takes 50 s, has used 15 s of a 60 s
   deadline. `deadline_ms` is sent once, with the request, so a child that
   times itself from it gives up early, never late.
+- **An operation that fills a slot of a page is the exception: its deadline
+  is fixed**, since the page waits for it. It is short (3 s by default) and
+  does not move back, whatever `host/*` requests the child makes meanwhile;
+  a `host/call` is due by the same instant, and one made after it is refused
+  with `call-not-served`. `deadline_ms` says how long is left when the
+  request is sent. A child that misses it is killed as any other is.
 - A child that misses its deadline is **killed** (and reaped). The call
   fails with `host.deadline-exceeded`
   (`Error::DeadlineExceeded { extension, op, deadline_ms, elapsed_ms }`), or
@@ -279,9 +289,11 @@ the calls that need it fail.
 
 ## Reserved names
 
-`ui/render` and `ui/asset` (host to extension) are reserved for fragments of
-other extensions' pages, which this version does not have; an extension's own
-pages and assets are its manifest's `routes` and `assets`. Every other `ui/*` name and
+`ui/render` and `ui/asset` (host to extension) are reserved and unused. What
+they were kept for needs no method of its own: an extension fills a slot of
+another's page with one of its operations, which the host sends as `op/call`
+(the manifest's `slots`), and its own pages and assets are the manifest's
+`routes` and `assets`. Every other `ui/*` name and
 every other `host/*` name is reserved too.
 
 ## Schemas
@@ -677,9 +689,10 @@ code namespaced by the extension and an actionable message:
         "nested-call-failed", "read-only-operation-wrote", "extension",
         "invalid-doc-ref", "document-not-found", "unknown-layout", "no-repository",
         "refused", "write-refused", "invalid-field", "write-in-event",
+        "write-in-fragment", "unknown-slot",
         "extension-unavailable",
         "deadline-exceeded", "extension-crashed", "no-plan-repo", "top-level-only",
-        "kernel"
+        "call-not-served", "kernel"
       ]
     },
     "op": { "type": "string" },
@@ -705,6 +718,8 @@ code namespaced by the extension and an actionable message:
     "event": { "enum": ["pre-write", "validate", "post-write", "post-commit"] },
     "failures": { "type": "array", "items": { "type": "object" } },
     "path": { "type": "string" },
+    "slot": { "type": "string" },
+    "reason": { "type": "string" },
     "deadline_ms": { "type": "integer", "minimum": 0 },
     "elapsed_ms": { "type": "integer", "minimum": 0 },
     "message": { "type": "string" },
@@ -723,13 +738,15 @@ Each `code` carries exactly the fields of its `rdm_host::Error` variant:
 `refused {op, event, failures}` (each failure an `EventFailure`:
 `{extension, event, failure}`), `write-refused {path, doc}`,
 `invalid-field {doc, field, extension, violations}`,
-`write-in-event {event}`, `extension-unavailable {extension, op}`,
+`write-in-event {event}`,
+`write-in-fragment {}` (a write, or a call to a mutating operation, while the
+child fills a slot of a page), `unknown-slot {slot}`, `extension-unavailable {extension, op}`,
 `deadline-exceeded {extension, op, deadline_ms, elapsed_ms}`,
 `extension-crashed {extension, op, message}`, `no-plan-repo {op}` (a host
 operation called over a store that keeps no version-control state),
 `top-level-only {op}` (a host operation called through `host/call`: the
 host serves them at top level only, so a child that calls one gets this
-before anything runs), `kernel {kernel}`.
+before anything runs), `call-not-served {op, reason}`, `kernel {kernel}`.
 
 **WireKernelError** — a kernel error, tagged by `error`:
 
@@ -1283,8 +1300,8 @@ still succeeds.
 
 Each `host/*` method is one method of the `Host` trait
 ([`extension-host.md`](extension-host.md) § "The `Host` an extension sees"),
-with the same meaning and the same errors, carried as `-32000`. Three `Host`
-methods have no message: `context()` and `deadline()` come from the request
+with the same meaning and the same errors, carried as `-32000`. Four `Host`
+methods have no message: `deadline_is_fixed()` is the host's own, `context()` and `deadline()` come from the request
 being handled (`params.context`, or `params.event.context`, and
 `deadline_ms`), and `kinds()` is fetched once with `host/kinds` and kept.
 
@@ -1473,6 +1490,59 @@ Params:
 Result: the operation's output. A `host/call` response never carries
 `warnings`: the host records the nested operation's warnings itself, so
 the child never receives them and cannot send them on a second time.
+
+`host/fragments` (`0.1.11`) asks the other extensions what they put in a slot
+of the page the child is rendering
+([`extension-host.md`](extension-host.md) § "The `Host` an extension sees").
+Only a host that serves pages asks any; elsewhere the result is empty. An
+extension that is on the call stack, the child itself first, is left out.
+
+Params:
+
+```json
+{
+  "type": "object",
+  "required": ["query"],
+  "properties": { "query": {
+    "type": "object", "required": ["slot"],
+    "properties": {
+      "slot": { "enum": ["task.aside", "phase.aside", "roadmap.header", "nav", "search.result"] },
+      "project": { "type": "string" },
+      "doc": { "$comment": "DocRef: the document the page shows" },
+      "docs": { "type": "array", "items": { "$comment": "DocRef: the hits, for search.result" } },
+      "at": { "type": "string", "description": "the revision shown" } } } }
+}
+```
+
+Result: an array of **Fragment**, in the order the extensions were given; one
+with nothing to show has none.
+
+```json
+{ "$comment": "Fragment: exactly one of html, docs and failed",
+  "type": "object", "required": ["extension"],
+  "properties": {
+    "extension": { "type": "string" },
+    "html": { "type": "string" },
+    "docs": { "type": "object", "additionalProperties": { "type": "string" },
+              "$comment": "search.result: HTML by DocRef" },
+    "failed": { "type": "object", "required": ["kind", "message"],
+      "properties": {
+        "kind": { "enum": ["deadline", "busy", "crashed", "unavailable", "failed", "time-spent"] },
+        "message": { "type": "string" } } } } }
+```
+
+The operation of the extension that is asked gets, as its `op/call` `input`,
+the members of the query beside its `mount` and the canonical `pages`, as a
+**RouteRequest** has them, and answers with a **SlotAnswer**:
+
+```json
+{ "$comment": "SlotAnswer: html for every slot but search.result, docs for that one, {} for nothing",
+  "type": "object", "additionalProperties": false,
+  "properties": {
+    "html": { "type": ["string", "null"] },
+    "docs": { "type": "object", "additionalProperties": { "type": "string" },
+              "$comment": "by DocRef, each one that was sent" } } }
+```
 
 ## A transcript
 

@@ -775,6 +775,10 @@ fn host_errors() -> Vec<Error> {
         Error::WriteInEvent {
             event: EventName::PreWrite,
         },
+        Error::WriteInFragment,
+        Error::UnknownSlot {
+            slot: "footer".to_string(),
+        },
         Error::ExtensionUnavailable {
             extension: "a".to_string(),
             op: "a.b".to_string(),

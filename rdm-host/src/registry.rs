@@ -21,6 +21,9 @@ use crate::manifest::{API_VERSION, Manifest, ManifestError, OperationSpec, api_v
 use crate::protocol::wire::intern;
 use crate::repo_ops::RepoExtension;
 use crate::schema::{Schema, SchemaError};
+use crate::ui::{
+    Contributor, Contributors, DEFAULT_FRAGMENT_BUDGET, DEFAULT_FRAGMENT_DEADLINE, SlotSpec,
+};
 
 /// An extension the host refused to register, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,11 +405,14 @@ pub struct ExtensionHost<'k> {
     pub(crate) call_deadline: Duration,
     /// What the adapter does not serve, if it said.
     pub(crate) call_guard: Option<CallGuard>,
+    /// The extensions that fill the slots of the adapter's pages; none when
+    /// nothing is mounted.
+    pub(crate) contributors: Contributors,
     refusals: Vec<Refusal>,
     /// Every mounted route and asset; none when nothing is mounted.
     served: Vec<Served>,
     /// The pages the mounted routes contribute.
-    pages: Pages,
+    pub(crate) pages: Pages,
 }
 
 /// The owner [`RefusalReason::RouteConflict`] names for a path the adapter
@@ -473,6 +479,8 @@ pub struct ExtensionHostBuilder<'k> {
     /// ([`ExtensionHostBuilder::http`]).
     http: Option<HttpMounts>,
     call_guard: Option<CallGuard>,
+    fragment_deadline: Duration,
+    fragment_budget: Duration,
 }
 
 /// An extension a builder was given.
@@ -552,6 +560,8 @@ impl<'k> ExtensionHost<'k> {
             extensions: Vec::new(),
             event_deadline: DEFAULT_EVENT_DEADLINE,
             call_deadline: DEFAULT_CALL_DEADLINE,
+            fragment_deadline: DEFAULT_FRAGMENT_DEADLINE,
+            fragment_budget: DEFAULT_FRAGMENT_BUDGET,
             repo: false,
             http: None,
             call_guard: None,
@@ -960,6 +970,34 @@ impl<'k> ExtensionHostBuilder<'k> {
         self
     }
 
+    /// Sets how long one extension may take to fill one slot of a page
+    /// ([`Host::fragments`](crate::host_api::Host::fragments));
+    /// [`DEFAULT_FRAGMENT_DEADLINE`] when not set. Never longer than the
+    /// call deadline.
+    ///
+    /// It is fixed ([`Host::deadline_is_fixed`](crate::host_api::Host::deadline_is_fixed)):
+    /// the start of an executable extension, its wait for a process other
+    /// requests are using, and the operations it calls all count. An
+    /// executable extension that misses it is stopped. A built-in cannot be
+    /// preempted, and what it answers late is used.
+    #[must_use]
+    pub fn fragment_deadline(mut self, deadline: Duration) -> Self {
+        self.fragment_deadline = deadline;
+        self
+    }
+
+    /// Sets how long all the slots one top-level call fills may take
+    /// together; [`DEFAULT_FRAGMENT_BUDGET`] when not set. The extensions
+    /// left when less than half a
+    /// [`fragment_deadline`](Self::fragment_deadline) of it remains are not
+    /// asked, and fail as
+    /// [`FailureKind::TimeSpent`](crate::ui::FailureKind::TimeSpent).
+    #[must_use]
+    pub fn fragment_budget(mut self, budget: Duration) -> Self {
+        self.fragment_budget = budget;
+        self
+    }
+
     /// Mounts the extensions' routes and assets where `mounts` says, for an
     /// adapter that serves them ([`ExtensionHost::resolve`],
     /// [`ExtensionHost::serve_route`]). Without it nothing is mounted, and a
@@ -968,6 +1006,9 @@ impl<'k> ExtensionHostBuilder<'k> {
     /// An extension declaring a path that could also be the adapter's or an
     /// earlier extension's is refused
     /// ([`RefusalReason::RouteConflict`]).
+    ///
+    /// Only a host with mounts asks the extensions that fill a slot
+    /// ([`Host::fragments`](crate::host_api::Host::fragments)).
     ///
     /// # Examples
     ///
@@ -1340,6 +1381,11 @@ impl<'k> ExtensionHostBuilder<'k> {
             event_deadline: self.event_deadline,
             call_deadline: self.call_deadline,
             call_guard: self.call_guard,
+            contributors: Contributors {
+                by_slot: BTreeMap::new(),
+                deadline: self.fragment_deadline,
+                budget: self.fragment_budget,
+            },
             refusals: Vec::new(),
             served: Vec::new(),
             pages: self
@@ -1422,6 +1468,21 @@ impl<'k> ExtensionHostBuilder<'k> {
                 pages = pages.page(page, path);
             }
             host.pages = pages;
+        }
+        if let Some(mounts) = &self.http {
+            let mut given: Vec<usize> = (0..host.manifests.len()).collect();
+            given.sort_by_key(|extension| positions[*extension]);
+            for extension in given {
+                let manifest = &host.manifests[extension];
+                for SlotSpec { slot, op } in &manifest.slots {
+                    let fills = host.contributors.by_slot.entry(slot.clone()).or_default();
+                    fills.push(Contributor {
+                        extension,
+                        op: op.clone(),
+                        mount: mounts.mount_of(&manifest.name),
+                    });
+                }
+            }
         }
         host.refusals = refusals;
         host

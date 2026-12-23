@@ -524,6 +524,19 @@ An extension's `call(op, input, host)` reaches everything through
   built-in extension gets no typed shortcut an executable one would lack.
   Its `commit` and `discard` do nothing: the host owns them.
 - **Calls.** `call(op, input)` calls another operation through the host.
+- **Slots of a page.** `fragments(&SlotQuery { slot, project, doc, docs, at
+  })` asks the extensions whose manifests fill `slot` what they put there,
+  for an operation that renders a page. It returns one `Fragment` for each
+  that has something to show or failed: `Html`, `Docs` (for
+  `search.result`, HTML by document) or `Failed { kind, message }`, in the
+  order the extensions were given. The host calls each one's operation with a
+  `SlotRequest` (the query, the extension's `mount` and the canonical
+  `pages`) and takes a `SlotAnswer`, `{ html }` or `{ docs }`; `{}` is
+  nothing to show. Only an unknown slot is an error. A host that mounts no
+  pages asks nobody, and neither does a slot no extension fills. While a slot
+  is filled, `put`, `delete`, `relocate`, the store port's writes and a
+  `call` of a mutating operation are refused before anything is staged
+  (`WriteInFragment`), so the page's own operation is not failed by it.
 - **Warnings.** `warn(Warning { code, message })` records a problem the
   operation worked around — a namespaced code (`models.unknown-key`) and an
   actionable message. A successful top-level call returns every warning
@@ -531,7 +544,7 @@ An extension's `call(op, input, host)` reaches everything through
   failed operation's warnings (and those of the operations it called) are
   dropped, even when its caller handles the failure; and a warning
   recorded while an event is delivered, including by an operation a
-  handler calls, is not recorded. `call` returns a bare output, so a caller
+  handler calls, or while a slot is filled, is not recorded. `call` returns a bare output, so a caller
   never receives a nested call's warnings and cannot pass them on twice.
   The method is required: a `Host` cannot drop warnings silently.
 - **Context.** `context()`: the call's [context](#the-call-context).
@@ -766,13 +779,28 @@ call scope it is handed and readable as `Host::deadline()`:
   from there. A subscriber's wait (`Extension::take_wait()`) is left out when
   its answer is judged by the event deadline. So one request takes at most
   two deadlines, and what its nested calls take.
+- **A slot of a page has a fixed deadline.** The page waits for it, so
+  nothing moves it back: not the calls the extension makes, not the host's
+  answers, not the wait for a shared process, and a lazy start counts too.
+  `Host::deadline_is_fixed()` is true meanwhile. It is due
+  `fragment_deadline` after it is asked (`DEFAULT_FRAGMENT_DEADLINE`, 3 s;
+  `ExtensionHostBuilder::fragment_deadline`), and an operation it calls is
+  due by then too; one called later is refused unsent (`CallNotServed`).
+  Waiting for a shared process ends at half the time left, so a child that
+  gets its turn has at least the other half.
+- **All the slots of one call have a budget**, `fragment_budget`
+  (`DEFAULT_FRAGMENT_BUDGET`, 6 s): each gets the lesser of its deadline and
+  what is left, and once less than half a deadline is left the remaining
+  extensions are not asked and fail as `TimeSpent`. So executables hold a
+  page up for no longer than the budget. The caller's own clock stops
+  meanwhile.
 
 How a deadline is enforced depends on the transport:
 
-| | Operation call | Event |
-|---|---|---|
-| Built-in | advisory: not judged | judged when the answer arrives: `DeadlineExceeded`, the answer discarded |
-| Executable | the child is stopped: `Error::DeadlineExceeded` | the child is stopped: `SubscriberFailure::DeadlineExceeded` |
+| | Operation call | Event | Slot of a page |
+|---|---|---|---|
+| Built-in | advisory: not judged | judged when the answer arrives: `DeadlineExceeded`, the answer discarded | advisory: a late answer is used |
+| Executable | the child is stopped: `Error::DeadlineExceeded` | the child is stopped: `SubscriberFailure::DeadlineExceeded` | the child is stopped: a fragment that failed as `Deadline` |
 
 A built-in runs on the caller's thread and cannot be preempted. Judging its
 operation calls by the call deadline would change what existing first-party
@@ -794,7 +822,10 @@ returned:
   subtree wrote poisons it, as any failing nested call does;
 - on an event it is the subscriber's `SubscriberFailure::DeadlineExceeded`
   or `Crashed`, a refusal for `pre-write` and `validate` and a report for
-  `post-*`.
+  `post-*`;
+- for a slot it is a `Failed` fragment of kind `Deadline` or `Crashed`; the
+  page is answered without it. An extension that overran one slot is not
+  waited for in the call's others: they fail as `Unavailable`.
 
 Either way the extension is unavailable for the rest of the host's life
 (fail closed, as a built-in's panic is): a later call into it fails with
@@ -964,6 +995,13 @@ extension already on the call stack — itself, or one further out — is
 refused with `Reentrant { op, extension, stack }` before anything runs.
 Calling another extension, or the same one again after it returned, is
 allowed.
+
+Filling a slot is no exception, but there the extension is skipped rather
+than refused: `fragments` leaves out one that is on the call stack, being the
+caller or waiting for it. So an extension whose operation calls the one that
+renders a page gets the page without its own fragments. Slots do not nest:
+asked while a slot is being filled, or from an event handler, `fragments`
+returns nothing.
 
 ## HTTP routes and assets
 
@@ -1635,7 +1673,8 @@ request's host speaks to the same child:
   fails with it (`SubscriberFailure::Failed`), which refuses the write for
   `pre-write` and `validate` and is a report for `post-*`. This is not a
   child over its own deadline, which is stopped: `DeadlineExceeded`, class
-  `internal`, HTTP `500`.
+  `internal`, HTTP `500`. A slot of a page waits for at most half the time it
+  has left, and is then a fragment that failed as `Busy`.
 - **Two requests cannot wait for each other.** When one request, in the
   middle of a call to extension A, calls B, while another, in the middle of a
   call to B, calls A, neither could go on. The call that would close such a
