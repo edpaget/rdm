@@ -24,10 +24,11 @@ use rdm_core::config::QuickFilter;
 #[cfg(feature = "server")]
 use rdm_host::SharedExecutable;
 use rdm_host::{
-    ExecutableExtension, ExtensionHost, ExtensionHostBuilder, ManifestCache, RefusalReason, Unmet,
-    UnmetRequirement,
+    ExecutableExtension, Extension, ExtensionError, ExtensionHost, ExtensionHostBuilder, Host,
+    Manifest, ManifestCache, RefusalReason, Unmet, UnmetRequirement,
 };
 use rdm_kernel::kind::KindRegistry;
+use serde_json::Value;
 
 /// A builder over `rdm_core::vocabulary::base_registry()` with every built-in
 /// extension this build compiled in: the `kernel` extension always, then,
@@ -125,11 +126,54 @@ pub(crate) fn host(global: &GlobalConfig) -> ExtensionHost<'static> {
 /// The host of this build's built-in extensions alone, with no executable
 /// extension: building it starts nothing. Every command line is parsed
 /// against the first-party commands its operations generate, which run on
-/// it; a derived command that reads through an operation a built-in serves
-/// (`phase show` reading `plan.list`) uses it too, so neither ever starts a
-/// trusted executable.
+/// it, or on [`fields_host`] when they show or write documents; a derived
+/// command that reads through an operation a built-in serves uses it too.
 pub(crate) fn builtin_host() -> ExtensionHost<'static> {
     builtins().build()
+}
+
+/// [`builtin_host`] with the frontmatter fields the executable extensions
+/// `global` trusts contribute, and nothing else of theirs: what a
+/// first-party command that shows a document's contributed fields, or writes
+/// a document, runs on.
+/// None of their operations or subscriptions is registered, so the command
+/// runs as it does without them. An executable starts only when the manifest
+/// cache does not hold its manifest.
+pub(crate) fn fields_host(global: &GlobalConfig) -> ExtensionHost<'static> {
+    let cache = rdm_core::root::extension_cache_dir().map(ManifestCache::new);
+    let mut builder = builtins();
+    for (name, path) in global.trusted_extensions() {
+        let mut extension = ExecutableExtension::new(path);
+        if let Some(cache) = &cache {
+            extension = extension.with_cache(cache.clone());
+        }
+        builder = builder.named_extension(name, Box::new(FieldsOnly(extension)));
+    }
+    builder.build()
+}
+
+/// An executable extension that offers only the fields it contributes.
+struct FieldsOnly(ExecutableExtension);
+
+impl Extension for FieldsOnly {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        Ok(Manifest {
+            operations: Vec::new(),
+            subscriptions: Vec::new(),
+            routes: Vec::new(),
+            assets: Vec::new(),
+            ..self.0.manifest()?
+        })
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        input: Value,
+        host: &mut dyn Host,
+    ) -> Result<Value, ExtensionError> {
+        self.0.call(op, input, host)
+    }
 }
 
 /// The host `rdm serve` hands the server: [`host`]'s extensions — the

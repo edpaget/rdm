@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use assert_cmd::Command;
 use rdm_devtools::ext_fixture::Scenario;
-use serde_json::Value;
+use rdm_host::{FieldReference, FieldSpec};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::sandbox::Sandbox;
@@ -234,4 +235,36 @@ pub fn versioned(name: &str, version: &str) -> Scenario {
 
 pub fn path_str(path: &Path) -> &str {
     path.to_str().unwrap()
+}
+
+/// Installs the fixture as extension `acme-dag` and trusts it in the global
+/// config. It contributes `acme_blocks` (links, their edges under relation
+/// `blocks`) and `acme_weight` (an integer) to tasks, and `acme_weight` to
+/// phases too.
+pub fn trusted_acme(fx: &Fixture) -> PathBuf {
+    let field = |kind: &str, field: &str, schema: Value, rel: Option<&str>| FieldSpec {
+        kind: kind.to_string(),
+        field: field.to_string(),
+        schema,
+        reference: rel.map(|rel| FieldReference {
+            rel: rel.to_string(),
+        }),
+    };
+    let links = json!({ "type": "array", "items": { "type": "string" } });
+    let exe = fx.install(
+        "acme-dag",
+        Scenario {
+            fields: vec![
+                field("task", "acme_blocks", links, Some("blocks")),
+                field("task", "acme_weight", json!({ "type": "integer" }), None),
+                field("phase", "acme_weight", json!({ "type": "integer" }), None),
+            ],
+            ..Scenario::new("acme-dag")
+        },
+    );
+    fx.write_global(&format!(
+        "[extensions.trusted.acme-dag]\npath = {:?}\n",
+        path_str(&exe)
+    ));
+    exe
 }

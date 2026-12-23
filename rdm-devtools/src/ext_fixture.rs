@@ -23,6 +23,9 @@
 //!   project `p`;
 //! - `<n>.store-write {id}` writes widget `id`'s path and the non-document
 //!   path `notes/<id>.txt` through the store port;
+//! - `<n>.set-field {project, doc, field, value?}` sets the frontmatter
+//!   field `field` of document `doc` (`<kind>/<id>`) to `value`, or removes
+//!   it when there is none;
 //! - `<n>.nested {op, input, strict?, then_ms?}` calls `op` through the host,
 //!   then sleeps for `then_ms`, and returns `{ok}` or `{err}` — or, when
 //!   `strict`, fails as `op` failed;
@@ -112,7 +115,9 @@
 //!   it failed;
 //! - the asset `/app.js`, [`APP_JS`].
 //!
-//! It requires host API `^0.1.9`, the first that knows every host method it
+//! It contributes the scenario's `fields` to the kinds they name.
+//!
+//! It requires host API `^0.1.10`, the first that knows every host method it
 //! calls.
 //!
 //! Its event handler records the event, refuses a widget or a task whose title is
@@ -133,9 +138,10 @@ use rdm_host::protocol::wire::{
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
     AdapterFlag, AdapterHints, AssetSpec, BodyInput, CommandHint, EdgeQuery, ErrorClass, Event,
-    EventName, Extension, ExtensionError, FlagHint, Host, Manifest, NextStep, OperationSpec,
-    Reason, RenderFormat, RenderRequest, RepoFacet, RepoRole, RouteMethod, RouteRequest,
-    RouteResponse, RouteSpec, Subscription, TreeItem, Verdict, View, ViewRequest, Warning,
+    EventName, Extension, ExtensionError, FieldSpec, FlagHint, Host, Manifest, NextStep,
+    OperationSpec, Reason, RenderFormat, RenderRequest, RepoFacet, RepoRole, RouteMethod,
+    RouteRequest, RouteResponse, RouteSpec, Subscription, TreeItem, Verdict, View, ViewRequest,
+    Warning,
 };
 use rdm_kernel::kind::DocRef;
 use rdm_kernel::query::{self, DocQuery};
@@ -198,6 +204,9 @@ pub struct Scenario {
     /// built-in ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub misbehave: Option<Misbehave>,
+    /// The frontmatter fields it contributes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<FieldSpec>,
     /// Whether it declares its routes and its asset.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routes: bool,
@@ -441,6 +450,13 @@ fn widget_kind() -> String {
 }
 
 #[derive(Deserialize)]
+struct SetFieldInput {
+    project: String,
+    doc: String,
+    field: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "action")]
 enum WriteAction {
     Put { title: String },
@@ -535,6 +551,12 @@ fn probe(host: &mut dyn Host, input: &ProbeInput) -> Value {
             json!(used.iter().map(WireTagUse::encode).collect::<Vec<_>>())
         }),
     );
+    if let Ok(Some(content)) = host.get(project, &doc, None) {
+        out.insert(
+            "contributed",
+            reported(host.contributed(kind, &content), |fields| json!(fields)),
+        );
+    }
     let mut repos = BTreeMap::new();
     for role in [RepoRole::Source, RepoRole::Checkout] {
         let mut facts = BTreeMap::new();
@@ -808,13 +830,19 @@ impl Extension for ScenarioExtension {
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
-            api: VersionReq::parse("^0.1.9").expect("a valid range"),
+            api: VersionReq::parse("^0.1.10").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
                 self.op("echo", false, echo_input.clone(), object(&["text"])),
                 self.op("probe", false, object(&[]), object(&[])),
                 self.op("write", true, object(&["action", "id"]), json!({})),
                 self.op("store-write", true, object(&["id"]), json!({})),
+                self.op(
+                    "set-field",
+                    true,
+                    object(&["project", "doc", "field"]),
+                    json!({}),
+                ),
                 self.op("nested", true, object(&["op"]), object(&[])),
                 self.op("sleep", true, object(&["ms"]), json!({})),
                 self.op("wait", false, object(&["ms"]), json!({})),
@@ -1150,7 +1178,7 @@ impl Extension for ScenarioExtension {
             subscriptions: self.scenario.subscriptions.clone(),
             routes,
             assets,
-            fields: Vec::new(),
+            fields: self.scenario.fields.clone(),
         })
     }
 
@@ -1235,6 +1263,28 @@ impl Extension for ScenarioExtension {
                 host.write_path(&doc_path, text)?;
                 let note = RelPath::new(&format!("notes/{id}.txt"))?;
                 host.write_path(&note, format!("a note about {id}\n"))?;
+                Ok(json!({}))
+            }
+            "set-field" => {
+                let value = input.get("value").cloned();
+                let SetFieldInput {
+                    project,
+                    doc,
+                    field,
+                } = decode(input)?;
+                let (kind, id) = doc.split_once('/').unwrap_or((&doc, ""));
+                let reference = DocRef::new(kind, id);
+                let Some(mut content) = host.get(&project, &reference, None)? else {
+                    let message = format!("there is no `{doc}`");
+                    return Err(self.error("no-document", message, ErrorClass::NotFound));
+                };
+                match value {
+                    Some(value) => content.set_field(&field, &value)?,
+                    None => {
+                        content.remove_field(&field);
+                    }
+                }
+                host.put(&project, &reference, &content)?;
                 Ok(json!({}))
             }
             "nested" => {

@@ -1138,10 +1138,10 @@ fn derived_commands_never_build_the_host() {
     let fx = Fixture::new();
     let commands: [&[&str]; 5] = [
         &["task", "list", "--format", "json"],
-        &["roadmap", "show", "r", "--format", "json", "--project", "p"],
+        &["roadmap", "list", "--format", "json", "--project", "p"],
         &["phase", "list", "--roadmap", "r", "--project", "p"],
         &["list", "--project", "p"],
-        &["task", "show", "t", "--project", "p"],
+        &["backlinks", "task/t", "--project", "p"],
     ];
     let run_all = |fx: &Fixture| -> Vec<(Option<i32>, Vec<u8>, Vec<u8>)> {
         commands

@@ -27,7 +27,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use every_command::{listed_subcommands, refusal_table, snapshot};
-use ext_fixture::{Fixture, fixture_exe, log_of, path_str, starts, versioned, write_scenario};
+use ext_fixture::{
+    Fixture, fixture_exe, log_of, path_str, starts, trusted_acme, versioned, write_scenario,
+};
 
 #[test]
 fn an_executable_on_path_never_runs_untrusted() {
@@ -725,4 +727,187 @@ fn a_gates_enabled_repo_requires_the_gates_extension() {
     );
     // The compiled-in built-in meets the requirement, so commands run.
     fx.rdm().args(["project", "list"]).assert().success();
+}
+
+/// The input of `acme-dag.set-field` giving `field` of task `t` the value
+/// `value`.
+fn set_field(field: &str, value: Value) -> String {
+    json!({ "project": "p", "doc": "task/t", "field": field, "value": value }).to_string()
+}
+
+/// Has the trusted `acme-dag` give `field` of task `t` the value `value`.
+fn acme_sets(fx: &Fixture, field: &str, value: Value) {
+    let input = set_field(field, value);
+    fx.run_json(&["op", "call", "acme-dag.set-field", "--input", &input]);
+}
+
+/// The text of task `t`'s file.
+fn task_text(fx: &Fixture) -> String {
+    fs::read_to_string(fx.root.path().join("projects/p/tasks/t.md")).unwrap()
+}
+
+#[test]
+fn an_invalid_contributed_value_is_refused() {
+    let fx = Fixture::new();
+    trusted_acme(&fx);
+    acme_sets(&fx, "acme_weight", json!(3));
+    let before = task_text(&fx);
+    for (field, value, problem) in [
+        ("acme_weight", json!("soon"), "expected integer"),
+        ("acme_blocks", json!(["rdm:task/t", "t2"]), "t2"),
+    ] {
+        fx.rdm()
+            .args(["op", "call", "acme-dag.set-field", "--input"])
+            .arg(set_field(field, value))
+            .assert()
+            .failure()
+            .stderr(
+                predicate::str::contains(field)
+                    .and(predicate::str::contains("acme-dag"))
+                    .and(predicate::str::contains(problem)),
+            );
+        assert_eq!(task_text(&fx), before, "{field}");
+    }
+}
+
+#[test]
+fn task_show_includes_contributed_fields_in_every_format() {
+    let fx = Fixture::new();
+    trusted_acme(&fx);
+    acme_sets(&fx, "acme_blocks", json!(["rdm:task/t", "rdm:phase/r/one"]));
+    acme_sets(&fx, "acme_weight", json!(3));
+    // An undeclared key, written by hand.
+    let path = fx.root.path().join("projects/p/tasks/t.md");
+    let text = task_text(&fx).replacen("---\n", "---\nmystery: enigma\n", 1);
+    fs::write(&path, text).unwrap();
+
+    let show = |format: &str| {
+        let shown = fx.run_ok(&["task", "show", "t", "--project", "p", "--format", format]);
+        assert!(!shown.contains("mystery"), "{format}: {shown}");
+        assert!(!shown.contains("enigma"), "{format}: {shown}");
+        shown
+    };
+    for format in ["human", "table", "markdown"] {
+        let shown = show(format);
+        for part in [
+            "acme_blocks (acme-dag)",
+            "rdm:task/t, rdm:phase/r/one",
+            "acme_weight (acme-dag)",
+        ] {
+            assert!(shown.contains(part), "{format}: {shown}");
+        }
+    }
+    let shown: Value = serde_json::from_str(&show("json")).unwrap();
+    assert_eq!(
+        shown["contributed"],
+        json!([
+            { "extension": "acme-dag", "field": "acme_blocks",
+              "value": ["rdm:task/t", "rdm:phase/r/one"] },
+            { "extension": "acme-dag", "field": "acme_weight", "value": 3 },
+        ])
+    );
+}
+
+#[test]
+fn a_promoted_tasks_contributed_value_is_checked_as_the_phases() {
+    let fx = Fixture::new();
+    trusted_acme(&fx);
+    let path = fx.root.path().join("projects/p/tasks/t.md");
+    let weighing = |weight: &str| {
+        let text = task_text(&fx);
+        let lines = text.lines().filter(|line| !line.starts_with("acme_weight"));
+        let text: String = lines.map(|line| format!("{line}\n")).collect();
+        let entry = format!("---\nacme_weight: {weight}\n");
+        fs::write(&path, text.replacen("---\n", &entry, 1)).unwrap();
+    };
+    let promote = ["promote", "t", "--roadmap-slug", "r2", "--project", "p"];
+    weighing("soon");
+    let refused = fx.rdm().args(promote).assert().failure();
+    refused.stderr(predicate::str::contains("acme_weight"));
+    assert!(path.exists());
+    weighing("3");
+    fx.run_ok(&promote);
+    let phase = ["phase", "show", "1", "--roadmap", "r2", "--project", "p"];
+    let shown = fx.run_ok(&phase);
+    assert!(shown.contains("acme_weight (acme-dag)"), "{shown}");
+}
+
+#[test]
+fn a_first_party_command_takes_only_the_fields_of_a_trusted_extension() {
+    let fx = Fixture::new();
+    let exe = trusted_acme(&fx);
+    let path = fx.root.path().join("projects/p/tasks/t.md");
+    let text = task_text(&fx).replacen("---\n", "---\nacme_weight: 3\n", 1);
+    fs::write(&path, text).unwrap();
+    // The first reads the manifest from the extension, the rest from the
+    // cache.
+    for _ in 0..2 {
+        let shown = fx.run_ok(&["task", "show", "t", "--project", "p"]);
+        assert!(shown.contains("acme_weight (acme-dag)"), "{shown}");
+        assert_eq!(starts(&exe), 1);
+    }
+    let update = ["task", "update", "t", "--priority", "high"];
+    fx.run_ok(&[&update[..], &["--no-edit", "--project", "p"]].concat());
+    assert_eq!(starts(&exe), 1);
+
+    // One that is gone costs its fields, not the command.
+    fs::remove_file(&exe).unwrap();
+    let shown = fx.run_ok(&["task", "show", "t", "--project", "p"]);
+    assert!(!shown.contains("acme"), "{shown}");
+}
+
+/// The relation of each edge from task `t`, as `edge.list` lists them, and
+/// the documents `rdm backlinks` lists for phase `r/one`, each with the
+/// field.
+fn links_of_t(fx: &Fixture) -> (Vec<Value>, Value) {
+    let input = r#"{"project":"p","from":"task/t"}"#;
+    let edges = fx.run_json(&["op", "call", "edge.list", "--input", input]);
+    let rels = edges
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|edge| json!([edge["rel"], edge["target"]]))
+        .collect();
+    let args = ["--project", "p", "--format", "json"];
+    let backlinks = fx.run_json(&[&["backlinks", "phase/r/one"][..], &args].concat());
+    (rels, backlinks)
+}
+
+#[test]
+fn a_contributed_reference_field_names_its_edges() {
+    let fx = Fixture::new();
+    trusted_acme(&fx);
+    acme_sets(&fx, "acme_blocks", json!(["rdm:phase/r/one"]));
+    let (rels, backlinks) = links_of_t(&fx);
+    assert_eq!(rels, [json!(["blocks", "rdm:phase/r/one"])]);
+    assert_eq!(
+        backlinks,
+        json!([{ "document": "task/t", "kind": "task", "slug": "t", "field": "acme_blocks" }])
+    );
+}
+
+#[test]
+fn an_uninstalled_extensions_fields_and_edges_stay() {
+    let fx = Fixture::new();
+    trusted_acme(&fx);
+    acme_sets(&fx, "acme_blocks", json!(["rdm:phase/r/one"]));
+    // As a hand would write it, which rdm never respells.
+    let path = fx.root.path().join("projects/p/tasks/t.md");
+    let entry = "acme_blocks: [ \"rdm:phase/r/one\" ]\n";
+    let text = task_text(&fx).replacen("acme_blocks:\n- rdm:phase/r/one\n", entry, 1);
+    assert!(text.contains(entry), "{text}");
+    fs::write(&path, text).unwrap();
+
+    fx.run_ok(&["ext", "untrust", "acme-dag"]);
+    let update = ["task", "update", "t", "--priority", "high"];
+    fx.run_ok(&[&update[..], &["--no-edit", "--project", "p"]].concat());
+    let text = task_text(&fx);
+    assert!(text.contains("priority: high\n"), "{text}");
+    assert!(text.contains(entry), "{text}");
+
+    let (rels, backlinks) = links_of_t(&fx);
+    assert_eq!(rels, [json!(["refers-to", "rdm:phase/r/one"])]);
+    assert_eq!(backlinks[0]["document"], "task/t", "{backlinks}");
+    let shown = fx.run_ok(&["task", "show", "t", "--project", "p", "--format", "json"]);
+    assert!(!shown.contains("acme"), "{shown}");
 }

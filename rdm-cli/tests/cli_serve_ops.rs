@@ -22,7 +22,7 @@ use rdm_devtools::ext_fixture::{APP_JS, Scenario};
 use rdm_host::{EventDetail, EventName, Pages, Subscription};
 use serde_json::{Value, json};
 
-use ext_fixture::{Fixture, log_of, path_str, starts};
+use ext_fixture::{Fixture, log_of, path_str, starts, trusted_acme};
 use sandbox::git_test_support::git;
 use serve::Served;
 
@@ -379,6 +379,40 @@ fn a_trusted_executable_s_route_and_asset_are_served_under_x() {
         "{page}"
     );
     assert_eq!(show("yes").json()["output"]["title"], "Yes");
+}
+
+#[cfg(unix)]
+#[test]
+fn contributed_fields_are_in_the_task_s_json_at_both_routes() {
+    let fx = Fixture::new();
+    trusted_acme(&fx);
+    let served = Served::start(&fx, &[]);
+    let set = |value: Value| {
+        served.post(
+            "/ops/acme-dag.set-field",
+            &json!({ "project": "p", "doc": "task/t", "field": "acme_weight", "value": value }),
+        )
+    };
+    let shown = |page: &str| {
+        let answer = served.get(page, "application/hal+json");
+        assert_eq!(answer.status, 200, "{page}: {}", answer.body);
+        answer.json()["contributed"].take()
+    };
+    let pages = ["/projects/p/tasks/t", "/projects/p/docs/task/t"];
+    for page in pages {
+        assert_eq!(shown(page), Value::Null, "{page}");
+    }
+    assert_eq!(set(json!(3)).status, 200);
+    let refused = set(json!("soon"));
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    assert!(refused.body.contains("acme_weight"), "{}", refused.body);
+    for page in pages {
+        assert_eq!(
+            shown(page),
+            json!([{ "extension": "acme-dag", "field": "acme_weight", "value": 3 }]),
+            "{page}"
+        );
+    }
 }
 
 /// A trusted executable's route that calls the operation its request names

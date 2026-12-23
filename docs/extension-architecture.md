@@ -162,26 +162,33 @@ frontmatter must look like, and which fields are references.
 
 ### Field contributions
 
-This is the piece the hypothesis did not have, and the DAG extension (migration step 6) needs it first.
+This is the piece the hypothesis did not have, and the DAG extension
+(migration step 6) needed it first. It has landed; see
+[`extension-host.md`](extension-host.md) § "Contributed fields".
 
 ```json
 { "kind": "task", "field": "acme_blocks",
   "schema": { "type": "array", "items": { "type": "string" } },
-  "reference": { "to": "task/{value}", "rel": "blocks" } }
+  "reference": { "rel": "blocks" } }
 ```
 
-- Contributed field names carry the extension's prefix (`acme_…`). The host
-  refuses a contribution that collides with the kind's own fields or with
-  another extension's.
-- A contribution to `"*"` adds a field to every kind. Tags are not one: they
-  are a kernel field (decision 5).
-- **A contributed reference field should hold full `rdm:` URIs.** If the
-  reference-typing lives only in the contributing extension's manifest, then
-  the edge table changes depending on which extensions are installed: remove
-  the DAG extension and its edges silently vanish from every backlink answer.
-  The kernel should extract an edge from any frontmatter string that parses as
-  an `rdm:` URI, declared or not, so edges are a property of the repository.
-  The declaration then only adds the relation name.
+- A contributed field's name begins with the first word of the extension's
+  name (`acme_…` for `acme-dag`). The host refuses to register an extension
+  whose field is the kind's own or an earlier extension's.
+- A contribution names one kind. There is no `"*"`: a field on every kind
+  could collide with any of them, and none has been needed.
+  Tags are not one: they are a kernel field (decision 5).
+- **A value is checked when a write changes it**, never otherwise. A value
+  edited by hand, or left by an older version of the extension, cannot then
+  make a document unwritable; removing the field is always allowed.
+- **A contributed reference field holds full `rdm:` URIs**, so its
+  `reference` has no template for a bare value. If the reference-typing lived
+  only in the contributing extension's manifest, the edge table would change
+  depending on which extensions are installed: remove the DAG extension and
+  its edges would silently vanish from every backlink answer. The kernel
+  extracts an edge from any frontmatter string that is an `rdm:` URI,
+  declared or not, so edges are a property of the repository, and `rdm
+  backlinks` lists them. The declaration only adds the relation name.
 - **Every reference field is written as a full link (decision 4)**, the
   first-party `phases` and `dependencies` included. Bare slugs in existing
   files are still read, through the kind's relative template, and are
@@ -686,6 +693,8 @@ independently revertible. The operator has committed to the whole sequence
    from their schemas and adapter hints; see
    [`extension-host.md`](extension-host.md) § "The generated CLI".
 6. **UI contribution points, field contributions, and the DAG extension.**
+   *Field contributions have landed* (phase 1 of `extension-ui-and-dag`),
+   checked on write, shown with the document and named in the edge table.
    Slots in the existing templates, `/x/<extension>/`, assets, the bulk edge
    read on the host API. The proof is an executable DAG extension built
    outside this workspace against the published protocol, plus a small fixture
@@ -745,8 +754,8 @@ independently revertible. The operator has committed to the whole sequence
    `search.query` operation search the registry their host assembled, so a
    searchable kind an extension declares is searched with
    no change to search. rdm-server's search endpoint depends on
-   `rdm-ext-search` until the server is split (step 8). Field
-   contributions are deferred — a contributed field is not searched
+   `rdm-ext-search` until the server is split (step 8). Searching
+   contributed fields is deferred — a contributed field is not searched
    until its contribution says so, and the generic source reads no field
    beyond the title and status roles and `tags`.
    *Model policy has moved* (phase 4): the policy (hosts, dispatch steps,

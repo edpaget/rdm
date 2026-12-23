@@ -216,6 +216,47 @@ extension that declares any should require host API `^0.1.10`. When the
 extension is gone the fields stay in the documents, and their links are still
 edges, under `refers-to`.
 
+**A worked example.** `acme-dag` records which tasks a task blocks. Its
+manifest declares the field and an operation that sets it:
+
+```json
+{ "name": "acme-dag", "version": "1.0.0", "api": "^0.1.10",
+  "operations": [
+    { "name": "acme-dag.block", "summary": "Record what a task blocks",
+      "input": { "type": "object", "required": ["project", "slug", "blocks"],
+        "properties": { "project": { "type": "string" }, "slug": { "type": "string" },
+          "blocks": { "type": "array", "items": { "type": "string" } } } },
+      "output": { "type": "object" }, "mutates": true }
+  ],
+  "fields": [
+    { "kind": "task", "field": "acme_blocks",
+      "schema": { "type": "array", "items": { "type": "string" } },
+      "reference": { "rel": "blocks" } }
+  ] }
+```
+
+In Rust the operation reads the task, sets the field and puts it back; every
+other line of the file keeps its text:
+
+```rust,ignore
+let task = DocRef::new("task", slug);
+let mut doc = host.get(&project, &task, None)?.ok_or_else(|| no_such_task(slug))?;
+doc.set_field("acme_blocks", &blocks)?; // ["rdm:task/t2", "rdm:task/t3"]
+host.put(&project, &task, &doc)?;       // refused if one is not an `rdm:` link
+```
+
+The field is then part of the task wherever it is read:
+
+```console
+$ rdm op call acme-dag.block --input '{"project":"p","slug":"t1","blocks":["rdm:task/t2"]}'
+$ rdm task show t1
+…
+acme_blocks (acme-dag): rdm:task/t2
+$ rdm op call edge.list --input '{"project":"p","rel":"blocks"}'
+[{"source":"task/t1","target":"rdm:task/t2","rel":"blocks",…}]
+$ rdm backlinks task/t2
+```
+
 **A named extension.** `ExtensionHostBuilder::named_extension(name, extension)`
 adds an extension under the name its configuration gives it — an executable
 extension is named by the name it is trusted as — and holds it to
@@ -1746,7 +1787,11 @@ links`, `rdm search`, `rdm tag list`, `rdm backlog report`, `rdm list`,
 `rdm next`, `rdm tree`, `rdm promote`, `rdm describe`, `rdm worktree …`,
 `rdm verify …` and the rest) runs on the
 built-in host
-alone, so a
+alone. One that shows a document's [contributed fields](#contributed-fields)
+(`rdm task show`, `rdm phase show`, …), or that writes, also knows the fields
+each trusted executable contributes, read from its manifest, so it shows and
+checks them: the executable is started only when its manifest is not cached,
+and nothing else of it is used. So a
 trusted executable's `pre-write` and `validate` subscribers see writes made
 through `rdm op call`, not writes made by those commands.
 

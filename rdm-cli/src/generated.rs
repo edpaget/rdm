@@ -134,6 +134,17 @@ pub(crate) struct GeneratedOp {
     pub(crate) shape: CommandShape,
 }
 
+impl GeneratedOp {
+    /// Whether its output carries the fields extensions contribute to a
+    /// document: its output schema has the property `contributed`.
+    fn shows_contributed_fields(&self) -> bool {
+        self.spec
+            .output
+            .pointer("/properties/contributed")
+            .is_some()
+    }
+}
+
 /// One generated group: `rdm <name> …`.
 struct Group {
     name: String,
@@ -955,7 +966,8 @@ pub(crate) fn parse(args: &[OsString], global: GlobalConfig) -> crate::Parsed {
         return crate::Parsed::Derived(matches);
     };
     // A first-party command runs on the built-in host, as a derived command
-    // would: no trusted executable sees it.
+    // would: no trusted executable sees it ([`Invoked::run`] gives it the
+    // fields they contribute when it shows or writes a document).
     let host = if op.first_party {
         crate::extensions::builtin_host()
     } else {
@@ -1027,6 +1039,11 @@ impl Invoked {
         // it; an executable starts only for an event it subscribes to.
         if op.extension == rdm_host::RepoExtension::NAME {
             host = crate::extensions::host(&global);
+        } else if op.first_party && (op.spec.mutates || op.shows_contributed_fields()) {
+            // The fields a trusted executable contributes are checked by
+            // what writes a document and part of what shows one, so either
+            // runs where they are known.
+            host = crate::extensions::fields_host(&global);
         }
         let invocation = crate::commands::generated::Invocation {
             raw: raw_values(&op.shape, verb_matches),

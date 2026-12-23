@@ -14,7 +14,7 @@ use std::path::Path;
 use rdm_devtools::ext_fixture::{Misbehave, Scenario, ScenarioExtension};
 use rdm_host::{
     CallOutcome, Error, EventDetail, EventName, ExecutableExtension, Extension, ExtensionError,
-    ExtensionHost, ManifestCache, Ports, RenderFormat, Warning,
+    ExtensionHost, FieldReference, FieldSpec, ManifestCache, Ports, RenderFormat, Warning,
 };
 use rdm_kernel::KindRegistry;
 use serde_json::{Value, json};
@@ -203,6 +203,75 @@ fn a_missing_revision_and_a_missing_directory_are_listed_apart() {
         json!({ "ok": { "listing": "not-a-directory" } })
     );
     assert_eq!(source["list_failing"]["err"]["code"], "host.kernel");
+}
+
+/// The conformance scenario `fx`, contributing `fx_blocks` (links under
+/// relation `blocks`) and `fx_weight` (an integer) to widgets.
+fn contributing(log: &Path) -> Scenario {
+    let field = |field: &str, schema: Value, rel: Option<&str>| FieldSpec {
+        kind: "widget".to_string(),
+        field: field.to_string(),
+        schema,
+        reference: rel.map(|rel| FieldReference {
+            rel: rel.to_string(),
+        }),
+    };
+    let links = json!({ "type": "array", "items": { "type": "string" } });
+    Scenario {
+        fields: vec![
+            field("fx_blocks", links, Some("blocks")),
+            field("fx_weight", json!({ "type": "integer" }), None),
+        ],
+        ..scenario("fx", log)
+    }
+}
+
+#[test]
+fn contributed_fields_behave_alike_on_both_transports() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let set = |field: &str, value: Value| {
+        call(
+            "fx.set-field",
+            json!({ "project": "p", "doc": "widget/a", "field": field, "value": value }),
+        )
+    };
+    let outcomes = same(
+        dir.path(),
+        &contributing(&log),
+        none,
+        &[
+            set("fx_blocks", json!(["rdm:widget/b"])),
+            set("fx_weight", json!(3)),
+            set("fx_weight", json!("soon")),
+            set("fx_blocks", json!(["b"])),
+            call("fx.probe", probe_input()),
+            call(
+                "fx.set-field",
+                json!({ "project": "p", "doc": "widget/a", "field": "fx_weight" }),
+            ),
+            call("fx.probe", probe_input()),
+        ],
+        false,
+    );
+    for set in &outcomes[..2] {
+        assert!(set["ok"].is_object(), "{set}");
+    }
+    for refused in &outcomes[2..4] {
+        assert_eq!(err_code(refused), "host.invalid-field");
+    }
+    let blocks = json!({ "extension": "fx", "field": "fx_blocks", "value": ["rdm:widget/b"] });
+    let weight = json!({ "extension": "fx", "field": "fx_weight", "value": 3 });
+    assert_eq!(
+        outcomes[4]["ok"]["contributed"],
+        json!({ "ok": [blocks, weight] })
+    );
+    let edges = outcomes[4]["ok"]["edges"]["ok"].as_array().unwrap();
+    assert!(
+        edges.iter().any(|edge| edge["rel"] == "blocks"),
+        "{edges:?}"
+    );
+    assert_eq!(outcomes[6]["ok"]["contributed"], json!({ "ok": [blocks] }));
 }
 
 fn probe_input() -> Value {
