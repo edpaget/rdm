@@ -1,0 +1,19 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm tree --format human --project test
+status: 0
+--- stdout
+# test
+
+├── alpha
+│   ├── phase-1-one [done]
+│   └── phase-2-two [in-progress]
+├── dropped [wont-fix]
+├── dup [open]
+├── finished [done]
+├── fix-it [in-progress]
+├── other [open]
+└── reviewing [needs-review]
+--- stderr
+--- end

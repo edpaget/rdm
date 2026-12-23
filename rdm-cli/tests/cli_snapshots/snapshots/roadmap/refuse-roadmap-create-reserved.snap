@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap create task --title Task --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: 'task' is a reserved prefix and cannot be used as a roadmap slug
+--- end

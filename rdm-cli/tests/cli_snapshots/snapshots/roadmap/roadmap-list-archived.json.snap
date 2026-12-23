@@ -1,0 +1,20 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap list --archived --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "done_phases": 2,
+    "progress": "complete",
+    "ref": "old",
+    "review_ref": "roadmap/old",
+    "slug": "old",
+    "status": "done",
+    "title": "Old",
+    "total_phases": 2
+  }
+]
+--- stderr
+--- end

@@ -1,0 +1,70 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase remove 4 --roadmap alpha --format human --project test
+status: 0
+--- stdout
+Removed phase 'phase-4-four' from roadmap 'alpha'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+#  Phase  Status       Difficulty  Model  Stem
+1  One    done         -           -      phase-1-one
+2  Two    in-progress  -           -      phase-2-two
+3  Three  not-started  moderate    large  phase-3-three
+--- stderr
+$ rdm roadmap show alpha --format json --no-body --project test
+status: 0
+--- stdout
+{
+  "body": "",
+  "done_phases": 1,
+  "kind": "roadmap",
+  "phases": [
+    {
+      "number": 1,
+      "ref": "alpha/phase-1-one",
+      "review_ref": "phase/alpha/phase-1-one",
+      "status": "done",
+      "stem": "phase-1-one",
+      "title": "One"
+    },
+    {
+      "number": 2,
+      "ref": "alpha/phase-2-two",
+      "review_ref": "phase/alpha/phase-2-two",
+      "status": "in-progress",
+      "stem": "phase-2-two",
+      "tags": [
+        "parser"
+      ],
+      "title": "Two"
+    },
+    {
+      "difficulty": "moderate",
+      "model": "large",
+      "number": 3,
+      "ref": "alpha/phase-3-three",
+      "review_ref": "phase/alpha/phase-3-three",
+      "status": "not-started",
+      "stem": "phase-3-three",
+      "title": "Three"
+    }
+  ],
+  "priority": "high",
+  "progress": "1/3 done",
+  "project": "test",
+  "ref": "alpha",
+  "review_ref": "roadmap/alpha",
+  "slug": "alpha",
+  "status": "in-progress",
+  "tags": [
+    "core"
+  ],
+  "title": "Alpha",
+  "total_phases": 3
+}
+--- stderr
+--- end

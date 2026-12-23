@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task merge fix-it --from fix-it --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: cannot merge task 'fix-it' into itself — remove it from --from
+--- end

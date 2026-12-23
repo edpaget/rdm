@@ -1,5 +1,0 @@
-$ rdm task list --status blocked --format table --project test
-status: 0
---- stdout
-No tasks found.
---- stderr

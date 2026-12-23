@@ -1,0 +1,25 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm list --tag core --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "done_phases": 1,
+    "priority": "high",
+    "progress": "1/4 done",
+    "project": "test",
+    "ref": "alpha",
+    "review_ref": "roadmap/alpha",
+    "slug": "alpha",
+    "status": "in-progress",
+    "tags": [
+      "core"
+    ],
+    "title": "Alpha",
+    "total_phases": 4
+  }
+]
+--- stderr
+--- end

@@ -1,0 +1,20 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task show fix-it --format markdown --project test
+status: 0
+--- stdout
+# Fix it
+
+- **Slug:** fix-it
+- **Status:** in-progress
+- **Priority:** high
+- **Created:** 2026-01-02
+- **Tags:** bug, lexer
+- **Plans:** plan-a (approved)
+
+Fix the bug in the lexer.
+
+It drops the last token.
+--- stderr
+--- end

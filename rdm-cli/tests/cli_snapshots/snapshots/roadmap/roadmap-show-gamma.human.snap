@@ -1,0 +1,22 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap show gamma --format human --project test
+status: 0
+--- stdout
+# Gamma
+
+Project: test
+Slug: gamma
+Tags: cleanup
+Progress: 2/2 phases done
+
+#  Phase   Status
+1  First   done
+2  Second  done
+
+The gamma roadmap.
+
+Next: rdm phase show phase-1-first --project test --roadmap gamma
+--- stderr
+--- end

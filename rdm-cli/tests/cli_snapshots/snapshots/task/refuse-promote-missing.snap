@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm promote nope --roadmap-slug nope-roadmap --project test
+status: 1
+--- stdout
+--- stderr
+error: task not found: nope
+--- end

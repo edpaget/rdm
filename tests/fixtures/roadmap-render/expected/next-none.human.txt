@@ -1,5 +1,0 @@
-$ rdm next --roadmap gamma --format human --project test
-status: 0
---- stdout
-Nothing actionable.
---- stderr

@@ -1,0 +1,12 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task list --active --format markdown --project test
+status: 0
+--- stdout
+| Slug | Title | Status | Priority | Tags |
+| --- | --- | --- | --- | --- |
+| fix-it | Fix it | in-progress | high | bug, lexer |
+| reviewing | Reviewing | needs-review | medium |  |
+--- stderr
+--- end

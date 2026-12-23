@@ -1,0 +1,32 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap split alpha --phases phase-2-two phase-4-four --into delta --title Delta --project test
+status: 0
+--- stdout
+Split 2 phase(s) into new roadmap 'delta'.
+
+Next: rdm roadmap show delta --project test
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+#  Phase  Status       Difficulty  Model  Stem
+1  One    done         -           -      phase-1-one
+2  Three  not-started  moderate    large  phase-3-three
+--- stderr
+$ rdm phase list --roadmap delta --project test
+status: 0
+--- stdout
+#  Phase  Status       Difficulty  Model  Stem
+1  Two    in-progress  -           -      phase-2-two
+2  Four   blocked      -           -      phase-4-four
+--- stderr
+$ rdm roadmap deps --project test
+status: 0
+--- stdout
+Roadmap  Depends on
+beta     alpha
+--- stderr
+--- end

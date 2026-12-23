@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task merge fix-it --from nope --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: task not found: nope
+--- end

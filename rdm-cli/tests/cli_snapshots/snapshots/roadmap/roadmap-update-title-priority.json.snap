@@ -1,0 +1,52 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap update beta --title Beta, renamed --priority critical --no-edit --format json --project test
+status: 0
+--- stdout
+{
+  "body": "The beta roadmap.\n",
+  "dependencies": [
+    "alpha"
+  ],
+  "done_phases": 0,
+  "kind": "roadmap",
+  "phases": [
+    {
+      "number": 1,
+      "ref": "beta/phase-1-start",
+      "review_ref": "phase/beta/phase-1-start",
+      "status": "not-started",
+      "stem": "phase-1-start",
+      "title": "Start"
+    }
+  ],
+  "priority": "critical",
+  "progress": "0/1 done",
+  "project": "test",
+  "ref": "beta",
+  "review_ref": "roadmap/beta",
+  "slug": "beta",
+  "status": "not-started",
+  "title": "Beta, renamed",
+  "total_phases": 1
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap show beta --no-body --project test
+status: 0
+--- stdout
+# Beta, renamed
+
+Project: test
+Slug: beta
+Priority: critical
+Dependencies: alpha
+Progress: 0/1 phases done
+
+#  Phase  Status
+1  Start  not-started
+
+Next: rdm phase show phase-1-start --project test --roadmap beta
+--- stderr
+--- end

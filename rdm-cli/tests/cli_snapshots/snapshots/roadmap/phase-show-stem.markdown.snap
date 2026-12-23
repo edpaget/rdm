@@ -1,0 +1,22 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase show phase-2-two --roadmap alpha --format markdown --project test
+status: 0
+--- stdout
+# Phase 2: Two
+
+- **Stem:** phase-2-two
+- **Status:** in-progress
+- **Tags:** parser
+- **Plans:** plan-a (approved)
+
+Ship it.
+
+Then tell everyone.
+
+> **Prev:** `rdm phase show phase-1-one --project test --roadmap alpha`
+
+> **Next:** `rdm phase show phase-3-three --project test --roadmap alpha`
+--- stderr
+--- end

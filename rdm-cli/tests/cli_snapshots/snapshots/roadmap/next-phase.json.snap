@@ -1,0 +1,15 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm next --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "number": 2,
+  "result": "phase",
+  "roadmap": "alpha",
+  "status": "in-progress",
+  "stem": "phase-2-two"
+}
+--- stderr
+--- end

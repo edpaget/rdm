@@ -1,9 +1,0 @@
-$ rdm task list --format human --project test
-status: 0
---- stdout
-Slug       Title                Status        Priority  Tags
-dup        Duplicate of fix it  open          medium    bug
-fix-it     Fix it               in-progress   high      bug, lexer
-other      Other                open          low
-reviewing  Reviewing            needs-review  medium
---- stderr

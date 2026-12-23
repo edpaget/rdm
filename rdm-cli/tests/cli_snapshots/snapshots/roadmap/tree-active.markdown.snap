@@ -1,0 +1,12 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm tree --active --format markdown --project test
+status: 0
+--- stdout
+# test
+
+- **alpha**
+  - **phase-2-two** `in-progress`
+--- stderr
+--- end

@@ -1,5 +1,0 @@
-$ rdm roadmap create alpha --title Again --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: 'alpha' already exists — choose a different name

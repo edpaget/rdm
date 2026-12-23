@@ -1,5 +1,0 @@
-$ rdm phase create one --title One --roadmap nope --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: roadmap not found: nope — create it with `rdm roadmap create`

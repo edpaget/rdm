@@ -265,9 +265,6 @@ required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
 name = "cli_roadmap_interface"
 required-features = ["git", "ext-projects", "ext-roadmaps"]
 [[test]]
-name = "cli_roadmap_render"
-required-features = ["ext-tasks", "ext-links", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
-[[test]]
 name = "cli_run"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-models"]
 [[test]]
@@ -300,9 +297,6 @@ required-features = ["ext-tasks", "ext-projects", "ext-roadmaps", "ext-reviews",
 [[test]]
 name = "cli_task_interface"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
-[[test]]
-name = "cli_task_render"
-required-features = ["ext-tasks", "ext-roadmaps", "ext-worktrees"]
 [[test]]
 name = "cli_tree"
 required-features = ["ext-tasks", "ext-projects", "ext-roadmaps"]

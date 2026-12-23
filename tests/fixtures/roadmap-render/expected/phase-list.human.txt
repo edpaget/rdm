@@ -1,9 +1,0 @@
-$ rdm phase list --roadmap alpha --format human --project test
-status: 0
---- stdout
-#  Phase  Status       Difficulty  Model  Stem
-1  One    done         -           -      phase-1-one
-2  Two    in-progress  -           -      phase-2-two
-3  Three  not-started  moderate    large  phase-3-three
-4  Four   blocked      -           -      phase-4-four
---- stderr

@@ -1,0 +1,38 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+(in <source>) $ rdm task update fix-it --status needs-review --no-edit --project test
+status: 0
+--- stdout
+Updated task 'fix-it' → status: needs-review, priority: high
+--- stderr
+warning: task 'fix-it' is now needs-review, but HEAD has no commits beyond 'main' — there may be nothing to review. Confirm this task's work was committed before finalizing.
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show fix-it --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Fix the bug in the lexer.\n\nIt drops the last token.\n",
+  "created": "2026-01-02",
+  "kind": "task",
+  "plans": [
+    {
+      "slug": "plan-a",
+      "status": "approved",
+      "title": "Plan A"
+    }
+  ],
+  "priority": "high",
+  "project": "test",
+  "ref": "task/fix-it",
+  "review_ref": "task/fix-it",
+  "slug": "fix-it",
+  "status": "needs-review",
+  "tags": [
+    "bug",
+    "lexer"
+  ],
+  "title": "Fix it"
+}
+--- stderr
+--- end

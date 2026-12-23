@@ -1,0 +1,25 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task show dropped --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Not worth it.\n",
+  "close_reason": "no longer needed",
+  "completed": "2026-01-06",
+  "created": "2026-01-01",
+  "kind": "task",
+  "priority": "low",
+  "project": "test",
+  "ref": "task/dropped",
+  "review_ref": "task/dropped",
+  "slug": "dropped",
+  "status": "wont-fix",
+  "tags": [
+    "cleanup"
+  ],
+  "title": "Dropped"
+}
+--- stderr
+--- end

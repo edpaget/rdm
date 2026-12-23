@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap list --project empty --format markdown
+status: 0
+--- stdout
+No roadmaps found.
+--- stderr
+--- end

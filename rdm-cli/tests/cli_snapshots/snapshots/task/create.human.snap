@@ -1,0 +1,32 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task create new-task --title New task --priority high --tags bug,ui --body The new task. --no-edit --format human --project test
+status: 0
+--- stdout
+Created task 'new-task' in project 'test'.
+
+Next: rdm task show new-task --project test
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show new-task --format json --project test
+status: 0
+--- stdout
+{
+  "body": "The new task.\n",
+  "created": "<today>",
+  "kind": "task",
+  "priority": "high",
+  "project": "test",
+  "ref": "task/new-task",
+  "review_ref": "task/new-task",
+  "slug": "new-task",
+  "status": "open",
+  "tags": [
+    "bug",
+    "ui"
+  ],
+  "title": "New task"
+}
+--- stderr
+--- end

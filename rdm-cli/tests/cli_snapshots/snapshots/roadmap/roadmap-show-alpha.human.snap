@@ -1,0 +1,27 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap show alpha --format human --project test
+status: 0
+--- stdout
+# Alpha
+
+Project: test
+Slug: alpha
+Priority: high
+Tags: core
+Progress: 1/4 phases done
+
+#  Phase  Status
+1  One    done
+2  Two    in-progress
+3  Three  not-started
+4  Four   blocked
+
+The alpha roadmap.
+
+It has four phases.
+
+Next: rdm phase show phase-2-two --project test --roadmap alpha
+--- stderr
+--- end

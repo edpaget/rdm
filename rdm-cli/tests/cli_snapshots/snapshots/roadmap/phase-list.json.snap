@@ -1,0 +1,47 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase list --roadmap alpha --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "number": 1,
+    "ref": "alpha/phase-1-one",
+    "review_ref": "phase/alpha/phase-1-one",
+    "status": "done",
+    "stem": "phase-1-one",
+    "title": "One"
+  },
+  {
+    "number": 2,
+    "ref": "alpha/phase-2-two",
+    "review_ref": "phase/alpha/phase-2-two",
+    "status": "in-progress",
+    "stem": "phase-2-two",
+    "tags": [
+      "parser"
+    ],
+    "title": "Two"
+  },
+  {
+    "difficulty": "moderate",
+    "model": "large",
+    "number": 3,
+    "ref": "alpha/phase-3-three",
+    "review_ref": "phase/alpha/phase-3-three",
+    "status": "not-started",
+    "stem": "phase-3-three",
+    "title": "Three"
+  },
+  {
+    "number": 4,
+    "ref": "alpha/phase-4-four",
+    "review_ref": "phase/alpha/phase-4-four",
+    "status": "blocked",
+    "stem": "phase-4-four",
+    "title": "Four"
+  }
+]
+--- stderr
+--- end

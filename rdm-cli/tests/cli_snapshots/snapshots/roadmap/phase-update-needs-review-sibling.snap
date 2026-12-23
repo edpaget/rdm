@@ -1,0 +1,46 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase update 1 --roadmap alpha --status done --commit <source-head> --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-1-one' → done
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+(in <source>) $ rdm phase update 2 --roadmap alpha --status needs-review --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-2-two' → needs-review
+--- stderr
+warning: phase 'phase-2-two' is now needs-review, but HEAD has no new commit since the previous finalized phase — there may be nothing to review. Confirm this phase's work was committed before finalizing.
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase show 2 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Ship it.\n\nThen tell everyone.\n",
+  "estimate_snapshot": "<digest>",
+  "kind": "phase",
+  "next_phase": "phase-3-three",
+  "phase": 2,
+  "plans": [
+    {
+      "slug": "plan-a",
+      "status": "approved",
+      "title": "Plan A"
+    }
+  ],
+  "prev_phase": "phase-1-one",
+  "project": "test",
+  "ref": "alpha/phase-2-two",
+  "review_ref": "phase/alpha/phase-2-two",
+  "roadmap": "alpha",
+  "status": "needs-review",
+  "stem": "phase-2-two",
+  "tags": [
+    "parser"
+  ],
+  "title": "Two"
+}
+--- stderr
+--- end

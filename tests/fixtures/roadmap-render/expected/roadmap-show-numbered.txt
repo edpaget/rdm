@@ -1,7 +1,0 @@
-$ rdm roadmap show alpha --numbered --project test
-status: 0
---- stdout
-     1	The alpha roadmap.
-     2	
-     3	It has four phases.
---- stderr

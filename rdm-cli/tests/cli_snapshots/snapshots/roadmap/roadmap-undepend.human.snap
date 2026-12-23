@@ -1,0 +1,15 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap undepend beta --on alpha --format human --project test
+status: 0
+--- stdout
+Roadmap 'beta' now depends on no roadmap.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap deps --project test
+status: 0
+--- stdout
+No dependencies found.
+--- stderr
+--- end

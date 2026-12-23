@@ -18,7 +18,7 @@
 
 use std::fs;
 
-use crate::harness::{Case, Suite, World, rdm};
+use crate::harness::{Case, Files, Suite, World, rdm};
 
 const SUITE: Suite = Suite {
     name: "history",
@@ -28,7 +28,7 @@ const SUITE: Suite = Suite {
 };
 
 /// The plan repo, written by hand and committed in the order of [`commits`].
-fn template(world: &mut World) {
+fn template(world: &mut World, _: Files<'_>) {
     let git = |date: &str, args: &[&str]| {
         world.git("{plan}", date, args);
     };

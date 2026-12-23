@@ -1,0 +1,14 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase show roadmap --roadmap alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: phase not found: roadmap
+$ rdm phase show phase-1-roadmap --roadmap alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: phase not found: phase-1-roadmap
+--- end

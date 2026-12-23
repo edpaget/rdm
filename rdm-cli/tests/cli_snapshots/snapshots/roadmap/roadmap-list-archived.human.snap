@@ -1,0 +1,10 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap list --archived --format human --project test
+status: 0
+--- stdout
+Roadmap  Title  Progress
+old      Old    complete
+--- stderr
+--- end

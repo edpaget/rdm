@@ -1,0 +1,11 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm list --tag core --format markdown --project test
+status: 0
+--- stdout
+| Roadmap | Title | Progress | Priority | Tags |
+| --- | --- | --- | --- | --- |
+| alpha | Alpha | 1/4 done | high | core |
+--- stderr
+--- end

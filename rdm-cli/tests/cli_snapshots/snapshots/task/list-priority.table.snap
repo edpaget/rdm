@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task list --priority high --format table --project test
+status: 0
+--- stdout
+╭────────┬────────┬─────────────┬──────────┬────────────╮
+│ Slug   │ Title  │ Status      │ Priority │ Tags       │
+├────────┼────────┼─────────────┼──────────┼────────────┤
+│ fix-it │ Fix it │ in-progress │ high     │ bug, lexer │
+╰────────┴────────┴─────────────┴──────────┴────────────╯
+--- stderr
+--- end

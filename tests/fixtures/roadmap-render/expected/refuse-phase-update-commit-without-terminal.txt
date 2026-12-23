@@ -1,5 +1,0 @@
-$ rdm phase update 2 --roadmap alpha --commit c3c3c3c3 --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: commit can only be used with status done or wont-fix

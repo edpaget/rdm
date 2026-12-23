@@ -1,9 +1,0 @@
-$ rdm phase list --roadmap alpha --active --format table --project test
-status: 0
---- stdout
-╭───┬───────┬─────────────┬────────────┬───────┬─────────────╮
-│ # │ Phase │ Status      │ Difficulty │ Model │ Stem        │
-├───┼───────┼─────────────┼────────────┼───────┼─────────────┤
-│ 2 │ Two   │ in-progress │ -          │ -     │ phase-2-two │
-╰───┴───────┴─────────────┴────────────┴───────┴─────────────╯
---- stderr

@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap delete gamma --project test
+status: 1
+--- stdout
+--- stderr
+error: deleting a roadmap is irreversible — pass force to confirm deletion of 'gamma'
+--- end

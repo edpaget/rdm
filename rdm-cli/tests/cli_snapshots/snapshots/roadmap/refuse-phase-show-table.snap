@@ -1,0 +1,30 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase show 2 --roadmap alpha --format table --project test
+status: 0
+--- stdout
+╭───────────────────┬──────────────────────────────────────────────────────────────────╮
+│ Field             │ Value                                                            │
+├───────────────────┼──────────────────────────────────────────────────────────────────┤
+│ body              │ Ship it.                                                         │
+│                   │                                                                  │
+│                   │ Then tell everyone.                                              │
+│                   │                                                                  │
+│ estimate_snapshot │ <snapshot> │
+│ kind              │ phase                                                            │
+│ next_phase        │ phase-3-three                                                    │
+│ phase             │ 2                                                                │
+│ plans             │ [{"slug":"plan-a","status":"approved","title":"Plan A"}]         │
+│ prev_phase        │ phase-1-one                                                      │
+│ project           │ test                                                             │
+│ ref               │ alpha/phase-2-two                                                │
+│ review_ref        │ phase/alpha/phase-2-two                                          │
+│ roadmap           │ alpha                                                            │
+│ status            │ in-progress                                                      │
+│ stem              │ phase-2-two                                                      │
+│ tags              │ parser                                                           │
+│ title             │ Two                                                              │
+╰───────────────────┴──────────────────────────────────────────────────────────────────╯
+--- stderr
+--- end

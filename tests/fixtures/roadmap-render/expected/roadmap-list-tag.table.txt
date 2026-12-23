@@ -1,9 +1,0 @@
-$ rdm roadmap list --tag core --format table --project test
-status: 0
---- stdout
-╭─────────┬───────┬──────────┬──────────┬──────╮
-│ Roadmap │ Title │ Progress │ Priority │ Tags │
-├─────────┼───────┼──────────┼──────────┼──────┤
-│ alpha   │ Alpha │ 1/4 done │ high     │ core │
-╰─────────┴───────┴──────────┴──────────┴──────╯
---- stderr

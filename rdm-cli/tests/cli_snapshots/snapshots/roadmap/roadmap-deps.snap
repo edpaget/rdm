@@ -1,0 +1,10 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap deps --project test
+status: 0
+--- stdout
+Roadmap  Depends on
+beta     alpha
+--- stderr
+--- end

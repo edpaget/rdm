@@ -1,0 +1,52 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task merge fix-it --from dup --no-edit --format human --project test
+status: 0
+--- stdout
+Merged 1 task(s) into 'fix-it'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show fix-it --project test
+status: 0
+--- stdout
+# Fix it
+
+Slug: fix-it
+Status: in-progress
+Priority: high
+Created: 2026-01-02
+Tags: bug, lexer
+Plans: plan-a (approved)
+
+Fix the bug in the lexer.
+
+It drops the last token.
+
+
+## Merged from task `dup`
+
+The lexer drops a token.
+--- stderr
+$ rdm task show dup --format json --project test
+status: 0
+--- stdout
+{
+  "body": "The lexer drops a token.\n\n\nSuperseded by task `fix-it`.\n",
+  "close_reason": "superseded by task/fix-it",
+  "completed": "<today>",
+  "created": "2026-01-04",
+  "kind": "task",
+  "priority": "medium",
+  "project": "test",
+  "ref": "task/dup",
+  "review_ref": "task/dup",
+  "slug": "dup",
+  "status": "wont-fix",
+  "tags": [
+    "bug"
+  ],
+  "title": "Duplicate of fix it"
+}
+--- stderr
+--- end

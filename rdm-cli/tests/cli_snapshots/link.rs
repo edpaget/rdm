@@ -11,7 +11,7 @@
 
 use std::fs;
 
-use crate::harness::{self, Case, Suite, World, rdm, write};
+use crate::harness::{Case, Files, Suite, World, formats_of, in_project, write};
 
 const SUITE: Suite = Suite {
     name: "link",
@@ -22,7 +22,7 @@ const SUITE: Suite = Suite {
 
 /// The plan repo, uncommitted, and the source repo's two commits, `{first}`
 /// and `{second}`.
-fn template(world: &mut World) {
+fn template(world: &mut World, _: Files<'_>) {
     let date = "2026-01-01T00:00:00Z";
     world.git("{repo}", date, &["init", "-q", "-b", "main"]);
     world.write_repo(&[("src/lib.rs", LIB_V1), ("gone.rs", "fn gone() {}\n")]);
@@ -358,9 +358,7 @@ The [review](rdm:review/2026-01-11-1000-bbbb), its [second comment](rdm:review/2
 
 /// One run of the binary in the directory `cwd`.
 fn case_in(cwd: &str, name: &str, args: &[&str]) -> Case {
-    let mut args = args.to_vec();
-    args.extend_from_slice(&["--project", "test"]);
-    Case::new(name, vec![rdm(cwd, &args).into()])
+    Case::new(name, vec![in_project(cwd, args).into()])
         .after(write("{plan}/projects/test/project.md", PROJECT))
 }
 
@@ -370,7 +368,7 @@ fn case(name: &str, args: &[&str]) -> Case {
 
 /// `case` in `human` and `json`.
 fn both(name: &str, args: &[&str]) -> Vec<Case> {
-    harness::formats(case, name, args, &["human", "json"])
+    formats_of(case, name, args, &["human", "json"])
 }
 
 /// `both`, over a plan repo that also holds the file `extra`, its path

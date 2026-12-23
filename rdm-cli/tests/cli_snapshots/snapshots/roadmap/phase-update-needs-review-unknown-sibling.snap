@@ -1,0 +1,39 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+(in <source>) $ rdm phase update 2 --roadmap alpha --status needs-review --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-2-two' → needs-review
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase show 2 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Ship it.\n\nThen tell everyone.\n",
+  "estimate_snapshot": "<digest>",
+  "kind": "phase",
+  "next_phase": "phase-3-three",
+  "phase": 2,
+  "plans": [
+    {
+      "slug": "plan-a",
+      "status": "approved",
+      "title": "Plan A"
+    }
+  ],
+  "prev_phase": "phase-1-one",
+  "project": "test",
+  "ref": "alpha/phase-2-two",
+  "review_ref": "phase/alpha/phase-2-two",
+  "roadmap": "alpha",
+  "status": "needs-review",
+  "stem": "phase-2-two",
+  "tags": [
+    "parser"
+  ],
+  "title": "Two"
+}
+--- stderr
+--- end

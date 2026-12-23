@@ -8,7 +8,7 @@
 
 use std::fs;
 
-use crate::harness::{self, Case, Masks, Suite, World, rdm, write};
+use crate::harness::{Case, Files, Masks, Suite, World, formats_of, in_project, write};
 
 const SUITE: Suite = Suite {
     name: "review",
@@ -19,7 +19,7 @@ const SUITE: Suite = Suite {
 
 /// The plan repo, uncommitted, and the source repo's two commits, `{first}`
 /// and `{second}`.
-fn template(world: &mut World) {
+fn template(world: &mut World, _: Files<'_>) {
     let date = "2026-01-01T00:00:00Z";
     world.git("{repo}", date, &["init", "-q", "-b", "main"]);
     for (name, text) in [("first", LIB_V1), ("second", LIB_V2)] {
@@ -298,11 +298,7 @@ Fine.
 
 /// The runs `steps` in order, each in the directory `cwd`.
 fn steps_in(cwd: &str, name: &str, steps: &[&[&str]]) -> Case {
-    let run = |args: &&[&str]| {
-        let mut args = args.to_vec();
-        args.extend_from_slice(&["--project", "test"]);
-        rdm(cwd, &args).into()
-    };
+    let run = |args: &&[&str]| in_project(cwd, args).into();
     Case::new(name, steps.iter().map(run).collect())
         .after(write("{plan}/projects/test/project.md", PROJECT))
 }
@@ -317,7 +313,7 @@ fn case(name: &str, args: &[&str]) -> Case {
 
 /// `case` once per format.
 fn formats(name: &str, args: &[&str], formats: &[&str]) -> Vec<Case> {
-    harness::formats(case, name, args, formats)
+    formats_of(case, name, args, formats)
 }
 
 /// `case`, in the source repo's checkout.
@@ -848,13 +844,13 @@ fn delete() {
 #[test]
 fn blocked_pending_and_restamp() {
     let mut cases = formats("blocked", &["review", "blocked"], &["human", "json"]);
-    cases.extend(harness::formats(
+    cases.extend(formats_of(
         case_in_source,
         "pending",
         &["review", "pending"],
         &["human", "json"],
     ));
-    cases.extend(harness::formats(
+    cases.extend(formats_of(
         case_in_source,
         "restamp",
         &["review", "restamp"],

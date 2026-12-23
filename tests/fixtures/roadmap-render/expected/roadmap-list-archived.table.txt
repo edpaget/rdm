@@ -1,9 +1,0 @@
-$ rdm roadmap list --archived --format table --project test
-status: 0
---- stdout
-╭─────────┬───────┬──────────╮
-│ Roadmap │ Title │ Progress │
-├─────────┼───────┼──────────┤
-│ old     │ Old   │ complete │
-╰─────────┴───────┴──────────╯
---- stderr

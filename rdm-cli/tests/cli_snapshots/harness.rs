@@ -24,14 +24,21 @@ const RDM: &str = env!("CARGO_BIN_EXE_rdm");
 /// a line after them an extra one at the end of the output would not show.
 const END: &str = "--- end\n";
 
+/// The date of the fixtures' commits, and of every `git` step.
+pub const DATE: &str = "2026-01-08T00:00:00Z";
+
+/// Plan files: paths relative to a directory of the plan repo, and texts.
+pub type Files<'a> = &'a [(&'static str, &'static str)];
+
 /// One command family's cases: what they run against, and what is masked.
 pub struct Suite {
     /// The directory of its snapshots, and part of its `RDM_SESSION`.
     pub name: &'static str,
     /// Variables its `rdm` runs have set.
     pub env: &'static [(&'static str, &'static str)],
-    /// Fills the world every case gets a copy of.
-    pub template: fn(&mut World),
+    /// Fills the world a case gets a copy of. The files are the case's own
+    /// ([`Case::files`]), for a template that writes them.
+    pub template: fn(&mut World, Files<'_>),
     /// What to replace in a record of this world.
     pub masks: fn(&World) -> Masks,
 }
@@ -44,10 +51,14 @@ impl Suite {
     /// Panics if a record differs from its snapshot, or has none, naming
     /// every such case.
     pub fn check(&self, cases: &[Case]) {
-        let mut template = World::new(self);
-        (self.template)(&mut template);
+        let mut templates = BTreeMap::new();
         let mut differing = Vec::new();
         for case in cases {
+            let template = templates.entry(&case.files).or_insert_with(|| {
+                let mut template = World::new(self);
+                (self.template)(&mut template, &case.files);
+                template
+            });
             let world = template.copy(self);
             let text = world.record(case);
             let masks = (self.masks)(&world);
@@ -91,6 +102,7 @@ fn compare(family: &str, masks: &Masks, texts: &[(&str, String)]) -> Vec<String>
 /// One snapshot: the steps it records, against its own copy of the template.
 pub struct Case {
     name: String,
+    files: Vec<(&'static str, &'static str)>,
     setup: Vec<Step>,
     steps: Vec<Step>,
 }
@@ -100,9 +112,16 @@ impl Case {
     pub fn new(name: &str, steps: Vec<Step>) -> Case {
         Case {
             name: name.to_string(),
+            files: Vec::new(),
             setup: Vec::new(),
             steps,
         }
+    }
+
+    /// Has the template hold `files` too, from before its commit.
+    pub fn files(mut self, files: Files<'_>) -> Case {
+        self.files = files.to_vec();
+        self
     }
 
     /// Does `step` before the case's own steps, after any added before it.
@@ -118,8 +137,27 @@ impl Case {
     }
 }
 
+/// The runs `steps` in order, each [`in_project`] outside any checkout.
+pub fn steps(name: &str, steps: &[&[&str]]) -> Case {
+    let run = |args: &&[&str]| in_project("{outside}", args).into();
+    Case::new(name, steps.iter().map(run).collect())
+}
+
+/// One run, [`in_project`] outside any checkout.
+pub fn case(name: &str, args: &[&str]) -> Case {
+    steps(name, &[args])
+}
+
+/// [`case`] once per format, named `<name>.<format>`.
+pub fn formats(name: &str, args: &[&str], formats: &[&str]) -> Vec<Case> {
+    formats_of(case, name, args, formats)
+}
+
+/// Every output format.
+pub const ALL_FORMATS: &[&str] = &["human", "json", "markdown", "table"];
+
 /// The case `case` makes of `args` once per format, named `<name>.<format>`.
-pub fn formats(
+pub fn formats_of(
     case: fn(&str, &[&str]) -> Case,
     name: &str,
     args: &[&str],
@@ -172,11 +210,20 @@ pub fn tree(label: &str, path: &str) -> Step {
     }
 }
 
-/// One run of `rdm` in a case.
+/// The programs a case runs.
+#[derive(Clone, Copy)]
+enum Program {
+    Rdm,
+    Git,
+}
+
+/// One run of a program in a case.
 pub struct Run {
+    program: Program,
     cwd: String,
     args: Vec<String>,
     env: Vec<(String, String)>,
+    place: &'static str,
     heading: Option<String>,
     only_lines_with: Option<&'static str>,
     recorded: bool,
@@ -184,20 +231,47 @@ pub struct Run {
 
 /// `rdm` in the directory `cwd`, against the world's plan repo.
 pub fn rdm(cwd: &str, args: &[&str]) -> Run {
-    Run {
-        cwd: cwd.to_string(),
-        args: args.iter().map(ToString::to_string).collect(),
-        env: Vec::new(),
-        heading: None,
-        only_lines_with: None,
-        recorded: true,
+    Run::new(Program::Rdm, cwd, args)
+}
+
+/// `rdm` in the directory `cwd` with `--project test` added, unless the
+/// arguments name a project or the command takes none.
+pub fn in_project(cwd: &str, args: &[&str]) -> Run {
+    let mut args = args.to_vec();
+    if !args.contains(&"--project") && !matches!(args[0], "status" | "commit") {
+        args.extend_from_slice(&["--project", "test"]);
     }
+    rdm(cwd, &args)
+}
+
+/// `git` in the directory `cwd`.
+pub fn git(cwd: &str, args: &[&str]) -> Run {
+    Run::new(Program::Git, cwd, args)
 }
 
 impl Run {
+    fn new(program: Program, cwd: &str, args: &[&str]) -> Run {
+        Run {
+            program,
+            cwd: cwd.to_string(),
+            args: args.iter().map(ToString::to_string).collect(),
+            env: Vec::new(),
+            place: "",
+            heading: None,
+            only_lines_with: None,
+            recorded: true,
+        }
+    }
+
     /// Sets an environment variable.
     pub fn env(mut self, key: &str, value: &str) -> Run {
         self.env.push((key.to_string(), value.to_string()));
+        self
+    }
+
+    /// Records `place` before the command line.
+    pub fn place(mut self, place: &'static str) -> Run {
+        self.place = place;
         self
     }
 
@@ -239,10 +313,20 @@ impl Masks {
 
     /// Replaces a timestamp of `today` with `<now>`, then the date itself with
     /// `<today>`.
-    pub fn dates(mut self, today: &str) -> Masks {
+    pub fn dates(self, today: &str) -> Masks {
         let now = format!(r"{today}T\d{{2}}:\d{{2}}:\d{{2}}(\.\d+)?Z");
-        self.0.push((now, "<now>".to_string()));
-        self.text(today, "<today>")
+        self.pattern(&now, "<now>").text(today, "<today>")
+    }
+
+    /// Replaces a commit's SHA, in full or in its first 7 digits.
+    pub fn commit(self, sha: &str, placeholder: &str) -> Masks {
+        self.text(sha, placeholder).text(&sha[..7], placeholder)
+    }
+
+    /// Replaces what the regular expression `pattern` matches.
+    pub fn pattern(mut self, pattern: &str, placeholder: &str) -> Masks {
+        self.0.push((pattern.to_string(), placeholder.to_string()));
+        self
     }
 }
 
@@ -355,9 +439,7 @@ impl World {
     /// the directory is copied.
     pub fn git(&self, cwd: &str, date: &str, args: &[&str]) -> Output {
         succeed(
-            self.command("git")
-                .env("GIT_AUTHOR_DATE", date)
-                .env("GIT_COMMITTER_DATE", date)
+            self.git_command(date)
                 .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
                 .args(args)
                 .current_dir(self.path(cwd)),
@@ -373,12 +455,28 @@ impl World {
     /// The full SHA of the commit checked out in `cwd`.
     pub fn head(&self, cwd: &str) -> String {
         let out = succeed(
-            self.command("git")
+            self.git_command(DATE)
                 .args(["rev-parse", "HEAD"])
                 .current_dir(self.path(cwd)),
         );
         let sha = String::from_utf8(out.stdout).expect("a SHA is UTF-8");
         sha.trim().to_string()
+    }
+
+    /// Commits the plan repo, and makes `{fixture}` stand for its commit.
+    pub fn commit_plan(&mut self) {
+        self.commit("{plan}", DATE, "fixture");
+        self.set("fixture", self.head("{plan}"));
+    }
+
+    /// Makes `{repo}` a source checkout on a `feature` branch cut from `main`
+    /// with no commit of its own, and `{source-head}` stand for its HEAD.
+    pub fn source_checkout(&mut self) {
+        self.git("{repo}", DATE, &["init", "-q", "-b", "main"]);
+        self.write_repo(&[("README", "source\n")]);
+        self.commit("{repo}", DATE, "initial");
+        self.git("{repo}", DATE, &["checkout", "-q", "-b", "feature"]);
+        self.set("source-head", self.head("{repo}"));
     }
 
     fn command(&self, program: &str) -> Command {
@@ -389,6 +487,14 @@ impl World {
             .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
             .env("GIT_COMMITTER_NAME", "Fixture")
             .env("GIT_COMMITTER_EMAIL", "fixture@example.com");
+        command
+    }
+
+    fn git_command(&self, date: &str) -> Command {
+        let mut command = self.command("git");
+        command
+            .env("GIT_AUTHOR_DATE", date)
+            .env("GIT_COMMITTER_DATE", date);
         command
     }
 
@@ -439,7 +545,10 @@ impl World {
 
     fn run(&self, run: &Run, text: &mut String) {
         let args: Vec<String> = run.args.iter().map(|arg| self.expand(arg)).collect();
-        let mut command = self.rdm_command();
+        let (program, mut command) = match run.program {
+            Program::Rdm => ("rdm", self.rdm_command()),
+            Program::Git => ("git", self.git_command(DATE)),
+        };
         command
             .args(&args)
             .current_dir(self.path(&run.cwd))
@@ -455,7 +564,7 @@ impl World {
             .map_or_else(|| "signal".to_string(), |code| code.to_string());
         let heading = match &run.heading {
             Some(heading) => heading.clone(),
-            None => format!("$ rdm {}", args.join(" ")),
+            None => format!("{}$ {program} {}", run.place, args.join(" ")),
         };
         let mut stdout = String::from_utf8(out.stdout).expect("stdout is UTF-8");
         if let Some(needle) = run.only_lines_with {

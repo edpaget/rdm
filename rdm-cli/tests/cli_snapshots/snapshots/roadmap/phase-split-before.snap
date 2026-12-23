@@ -1,0 +1,66 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase split 2 --slug two-a --title Two A --body First half. --source-body Second half. --before --no-edit --roadmap alpha --project test
+status: 0
+--- stdout
+Created phase 'two-a' at 2 in roadmap 'alpha'.
+
+Next: rdm phase show two-a --project test --roadmap alpha
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+#  Phase  Status       Difficulty  Model  Stem
+1  One    done         -           -      phase-1-one
+2  Two A  not-started  -           -      two-a
+3  Two    in-progress  -           -      phase-2-two
+4  Three  not-started  moderate    large  phase-3-three
+5  Four   blocked      -           -      phase-4-four
+--- stderr
+$ rdm phase show two-a --roadmap alpha --project test
+status: 0
+--- stdout
+# Phase 2: Two A
+
+Stem: two-a
+Status: not-started
+Tags: parser
+
+First half.
+
+Prev: rdm phase show phase-1-one --project test --roadmap alpha
+
+Next: rdm phase show phase-2-two --project test --roadmap alpha
+--- stderr
+$ rdm phase show phase-2-two --roadmap alpha --project test
+status: 0
+--- stdout
+# Phase 3: Two
+
+Stem: phase-2-two
+Status: in-progress
+Tags: parser
+Plans: plan-a (approved)
+
+Second half.
+
+Prev: rdm phase show two-a --project test --roadmap alpha
+
+Next: rdm phase show phase-3-three --project test --roadmap alpha
+--- stderr
+$ rdm status
+status: 0
+--- stdout
+Uncommitted changes:
+  modified: projects/test/roadmaps/alpha/phase-2-two.md
+  modified: projects/test/roadmaps/alpha/phase-3-three.md
+  modified: projects/test/roadmaps/alpha/phase-4-four.md
+  modified: projects/test/roadmaps/alpha/roadmap.md
+  added:    projects/test/roadmaps/alpha/two-a.md
+  modified: rdm.toml
+
+6 file(s) changed. Run `rdm commit` to persist or `rdm discard --force` to reset.
+--- stderr
+--- end

@@ -1,0 +1,53 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap depend gamma --on alpha --format json --project test
+status: 0
+--- stdout
+{
+  "body": "The gamma roadmap.\n",
+  "dependencies": [
+    "alpha"
+  ],
+  "done_phases": 2,
+  "kind": "roadmap",
+  "phases": [
+    {
+      "number": 1,
+      "ref": "gamma/phase-1-first",
+      "review_ref": "phase/gamma/phase-1-first",
+      "status": "done",
+      "stem": "phase-1-first",
+      "title": "First"
+    },
+    {
+      "number": 2,
+      "ref": "gamma/phase-2-second",
+      "review_ref": "phase/gamma/phase-2-second",
+      "status": "done",
+      "stem": "phase-2-second",
+      "title": "Second"
+    }
+  ],
+  "progress": "complete",
+  "project": "test",
+  "ref": "gamma",
+  "review_ref": "roadmap/gamma",
+  "slug": "gamma",
+  "status": "done",
+  "tags": [
+    "cleanup"
+  ],
+  "title": "Gamma",
+  "total_phases": 2
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap deps --project test
+status: 0
+--- stdout
+Roadmap  Depends on
+beta     alpha
+gamma    alpha
+--- stderr
+--- end

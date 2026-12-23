@@ -1,8 +1,0 @@
-$ rdm tree --active --format human --project test
-status: 0
---- stdout
-# test
-
-└── alpha
-    └── phase-2-two [in-progress]
---- stderr

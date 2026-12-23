@@ -1,7 +1,0 @@
-$ rdm task show fix-it --numbered --project test
-status: 0
---- stdout
-     1	Fix the bug in the lexer.
-     2	
-     3	It drops the last token.
---- stderr

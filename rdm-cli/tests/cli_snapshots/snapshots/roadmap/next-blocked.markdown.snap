@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm next --roadmap beta --format markdown --project test
+status: 0
+--- stdout
+Blocked on dependencies: alpha
+--- stderr
+--- end

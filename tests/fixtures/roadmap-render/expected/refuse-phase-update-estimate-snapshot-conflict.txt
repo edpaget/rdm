@@ -1,5 +1,0 @@
-$ rdm phase update 2 --roadmap alpha --difficulty easy --expected-estimate-snapshot stale --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: conditional estimate refused for 'phase-2-two': phase changed or difficulty/model is already set; read the phase again before estimating

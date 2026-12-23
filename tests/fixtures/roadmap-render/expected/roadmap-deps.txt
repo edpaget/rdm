@@ -1,6 +1,0 @@
-$ rdm roadmap deps --project test
-status: 0
---- stdout
-Roadmap  Depends on
-beta     alpha
---- stderr

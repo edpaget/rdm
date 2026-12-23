@@ -1,0 +1,23 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap archive gamma --project test
+status: 0
+--- stdout
+Archived roadmap 'gamma'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap create gamma --title Gamma again --no-edit --project test
+status: 0
+--- stdout
+Created roadmap 'gamma' in project 'test'.
+
+Next: rdm roadmap show gamma --project test
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap unarchive gamma --project test
+status: 1
+--- stdout
+--- stderr
+error: 'gamma' already exists — choose a different name
+--- end

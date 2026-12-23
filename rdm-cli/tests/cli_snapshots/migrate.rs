@@ -15,7 +15,7 @@ use crate::harness::{Case, Run, Suite, file, rdm, write};
 const SUITE: Suite = Suite {
     name: "migrate",
     env: &[],
-    template: |world| {
+    template: |world, _| {
         world.rdm(&["init"]);
         world.write_plan("", &[("rdm.toml", CONFIG)]);
         world.write_plan("", FILES);

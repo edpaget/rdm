@@ -1,0 +1,39 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task update fix-it --status done --commit c3c3c3c3 --no-edit --format human --project test
+status: 0
+--- stdout
+Updated task 'fix-it' → status: done, priority: high
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show fix-it --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Fix the bug in the lexer.\n\nIt drops the last token.\n",
+  "commit": "c3c3c3c3",
+  "completed": "<today>",
+  "created": "2026-01-02",
+  "kind": "task",
+  "plans": [
+    {
+      "slug": "plan-a",
+      "status": "approved",
+      "title": "Plan A"
+    }
+  ],
+  "priority": "high",
+  "project": "test",
+  "ref": "task/fix-it",
+  "review_ref": "task/fix-it",
+  "slug": "fix-it",
+  "status": "done",
+  "tags": [
+    "bug",
+    "lexer"
+  ],
+  "title": "Fix it"
+}
+--- stderr
+--- end

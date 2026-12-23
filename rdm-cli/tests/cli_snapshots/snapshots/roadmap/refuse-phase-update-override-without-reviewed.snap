@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase update 2 --roadmap alpha --status done --override-gate because --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: `gate.override` can only be used with status reviewed — it bypasses the `reviewed` transition gate, and no other transition is gated
+--- end

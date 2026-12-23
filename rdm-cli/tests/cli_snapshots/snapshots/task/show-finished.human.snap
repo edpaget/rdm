@@ -1,0 +1,18 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task show finished --format human --project test
+status: 0
+--- stdout
+# Finished
+
+Slug: finished
+Status: done
+Priority: critical
+Created: 2026-01-01
+Completed: 2026-01-05
+Commit: b2b2b2b2
+
+All done.
+--- stderr
+--- end

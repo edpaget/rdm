@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task list --status blocked --format markdown --project test
+status: 0
+--- stdout
+No tasks found.
+--- stderr
+--- end

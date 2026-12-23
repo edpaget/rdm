@@ -1,0 +1,16 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase history phase-5-b --roadmap oldmix --project test
+status: 0
+--- stdout
+Revision  Committed         Status  Difficulty  Summary
+<fixture>5  2026-01-08 00:00  done    -           fixture
+--- stderr
+$ rdm phase history 2 --roadmap oldmix --project test
+status: 0
+--- stdout
+Revision  Committed         Status  Difficulty  Summary
+<fixture>5  2026-01-08 00:00  done    -           fixture
+--- stderr
+--- end

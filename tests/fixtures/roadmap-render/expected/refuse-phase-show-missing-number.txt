@@ -1,5 +1,0 @@
-$ rdm phase show 9 --roadmap alpha --project test
-status: 1
---- stdout
---- stderr
-error: phase not found: 9

@@ -12,7 +12,7 @@ use crate::harness::{Case, Masks, Suite, rdm};
 const SUITE: Suite = Suite {
     name: "search",
     env: &[],
-    template: |world| {
+    template: |world, _| {
         world.rdm(&["init"]);
         world.rdm(&["project", "create", "test", "--title", "Test"]);
         world.write_plan("projects/test", FILES);

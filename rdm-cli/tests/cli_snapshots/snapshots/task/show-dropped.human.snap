@@ -1,0 +1,19 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task show dropped --format human --project test
+status: 0
+--- stdout
+# Dropped
+
+Slug: dropped
+Status: wont-fix
+Priority: low
+Created: 2026-01-01
+Completed: 2026-01-06
+Close reason: no longer needed
+Tags: cleanup
+
+Not worth it.
+--- stderr
+--- end

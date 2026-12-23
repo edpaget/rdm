@@ -1,0 +1,22 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task show finished --format json --project test
+status: 0
+--- stdout
+{
+  "body": "All done.\n",
+  "commit": "b2b2b2b2",
+  "completed": "2026-01-05",
+  "created": "2026-01-01",
+  "kind": "task",
+  "priority": "critical",
+  "project": "test",
+  "ref": "task/finished",
+  "review_ref": "task/finished",
+  "slug": "finished",
+  "status": "done",
+  "title": "Finished"
+}
+--- stderr
+--- end

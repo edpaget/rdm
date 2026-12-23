@@ -1,0 +1,22 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task update fix-it --tags one,two --no-edit --project test
+status: 0
+--- stdout
+Updated task 'fix-it' → status: in-progress, priority: high
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show fix-it --no-body --project test
+status: 0
+--- stdout
+# Fix it
+
+Slug: fix-it
+Status: in-progress
+Priority: high
+Created: 2026-01-02
+Tags: one, two
+Plans: plan-a (approved)
+--- stderr
+--- end

@@ -1,0 +1,32 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task list --active --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "created": "2026-01-02",
+    "priority": "high",
+    "ref": "task/fix-it",
+    "review_ref": "task/fix-it",
+    "slug": "fix-it",
+    "status": "in-progress",
+    "tags": [
+      "bug",
+      "lexer"
+    ],
+    "title": "Fix it"
+  },
+  {
+    "created": "2026-01-04",
+    "priority": "medium",
+    "ref": "task/reviewing",
+    "review_ref": "task/reviewing",
+    "slug": "reviewing",
+    "status": "needs-review",
+    "title": "Reviewing"
+  }
+]
+--- stderr
+--- end

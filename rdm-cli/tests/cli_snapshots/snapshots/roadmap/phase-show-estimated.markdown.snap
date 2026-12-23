@@ -1,0 +1,20 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase show 3 --roadmap alpha --format markdown --project test
+status: 0
+--- stdout
+# Phase 3: Three
+
+- **Stem:** phase-3-three
+- **Status:** not-started
+- **Difficulty:** moderate
+- **Model:** large
+
+Polish.
+
+> **Prev:** `rdm phase show phase-2-two --project test --roadmap alpha`
+
+> **Next:** `rdm phase show phase-4-four --project test --roadmap alpha`
+--- stderr
+--- end

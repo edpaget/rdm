@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase create 7 --title X --roadmap alpha --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: '7' cannot be a phase slug: a number names the phase whose `phase:` field holds it, so choose a slug with a non-digit
+--- end

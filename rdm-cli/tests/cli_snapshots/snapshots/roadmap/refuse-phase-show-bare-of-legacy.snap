@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase show legacy --roadmap mixed --no-body --project test
+status: 1
+--- stdout
+--- stderr
+error: phase not found: legacy
+--- end

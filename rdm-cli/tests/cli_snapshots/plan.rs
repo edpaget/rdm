@@ -5,16 +5,15 @@
 //! ids, committed to the plan repo with a fixed identity and fixed dates,
 //! so `--at` has a revision to read.
 
-use crate::harness::{self, Case, Suite, rdm};
+use crate::harness::{Case, Suite, case, formats, steps};
 
 const SUITE: Suite = Suite {
     name: "plan",
     env: &[("RDM_REVIEW_AUTHOR", "tester")],
-    template: |world| {
+    template: |world, _| {
         world.rdm(&["init"]);
         world.write_plan("projects/test", FILES);
-        world.commit("{plan}", "2026-01-08T00:00:00Z", "fixture");
-        world.set("fixture", world.head("{plan}"));
+        world.commit_plan();
     },
     masks: |world| {
         world
@@ -245,28 +244,6 @@ comments: []
 ",
     ),
 ];
-
-/// The runs `steps` in order. `{fixture}` is the fixture commit. `--project
-/// test` is appended unless the run names a project itself.
-fn steps(name: &str, steps: &[&[&str]]) -> Case {
-    let run = |args: &&[&str]| {
-        let mut args = args.to_vec();
-        if !args.contains(&"--project") {
-            args.extend_from_slice(&["--project", "test"]);
-        }
-        rdm("{outside}", &args).into()
-    };
-    Case::new(name, steps.iter().map(run).collect())
-}
-
-fn case(name: &str, args: &[&str]) -> Case {
-    steps(name, &[args])
-}
-
-/// `case` once per format.
-fn formats(name: &str, args: &[&str], formats: &[&str]) -> Vec<Case> {
-    harness::formats(case, name, args, formats)
-}
 
 #[test]
 fn create() {

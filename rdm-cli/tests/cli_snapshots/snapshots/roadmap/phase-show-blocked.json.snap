@@ -1,0 +1,23 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase show 4 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "blocked_reason": "waiting on upstream",
+  "body": "Wait.\n",
+  "estimate_snapshot": "<digest>",
+  "kind": "phase",
+  "phase": 4,
+  "prev_phase": "phase-3-three",
+  "project": "test",
+  "ref": "alpha/phase-4-four",
+  "review_ref": "phase/alpha/phase-4-four",
+  "roadmap": "alpha",
+  "status": "blocked",
+  "stem": "phase-4-four",
+  "title": "Four"
+}
+--- stderr
+--- end

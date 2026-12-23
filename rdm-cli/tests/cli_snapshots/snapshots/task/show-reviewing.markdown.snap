@@ -1,0 +1,16 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task show reviewing --format markdown --project test
+status: 0
+--- stdout
+# Reviewing
+
+- **Slug:** reviewing
+- **Status:** needs-review
+- **Priority:** medium
+- **Created:** 2026-01-04
+
+Awaiting review.
+--- stderr
+--- end

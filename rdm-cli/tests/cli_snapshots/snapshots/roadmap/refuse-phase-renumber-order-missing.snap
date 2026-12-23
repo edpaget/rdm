@@ -1,0 +1,14 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase renumber --order 1 2 3 --roadmap alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: phase order leaves out 'phase-4-four': it must name every phase of roadmap 'alpha' exactly once; nothing was changed
+$ rdm status
+status: 0
+--- stdout
+No uncommitted changes.
+--- stderr
+--- end
