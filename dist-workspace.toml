@@ -24,7 +24,7 @@ targets = ["aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-apple-da
 # Where to host releases
 hosting = "github"
 # The preferred Rust toolchain to use in CI (rustup toolchain syntax)
-rust-toolchain-version = "1.94.0"
+rust-toolchain-version = "1.100.1"
 # A GitHub repo to push Homebrew formulas to
 tap = "edpaget/homebrew-rdm"
 # Path that installers should place binaries in

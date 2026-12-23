@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "CLI for managing project roadmaps, phases, and tasks"
 
 [[bin]]
@@ -111,7 +110,7 @@ reqwest = { workspace = true }
 tower = { workspace = true }
 # Parsing the scbench wrapper's plan-repo `rdm.toml` (`tests/scbench_wrapper_gate`).
 toml = { workspace = true }
-gix = { version = "0.90", default-features = false, features = ["basic", "sha1"] }
+gix = { workspace = true, features = ["basic", "sha1"] }
 
 # Integration test binaries that drive a feature's commands. Cargo builds a
 # binary only when its required features are on, so every feature

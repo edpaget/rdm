@@ -709,11 +709,10 @@ fn parse_owner_repo(url: &str) -> Option<(String, String, String)> {
         // git@host:owner/repo
         let (host, path) = rest.split_once(':')?;
         (host, path)
-    } else if let Some(rest) = url.strip_prefix("ssh://") {
+    } else {
+        let rest = url.strip_prefix("ssh://")?;
         let rest = rest.split_once('@').map(|(_, r)| r).unwrap_or(rest);
         rest.split_once('/')?
-    } else {
-        return None;
     };
     let path = path.trim_end_matches(".git").trim_end_matches('/');
     let (owner, repo) = path.split_once('/')?;

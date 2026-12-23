@@ -485,7 +485,7 @@ pub(crate) fn search_with(
         }
     }
 
-    results.sort_by(|a, b| b.score.cmp(&a.score));
+    results.sort_by_key(|result| std::cmp::Reverse(result.score));
 
     // Drop results below the relevance cutoff.
     let ratio = filter

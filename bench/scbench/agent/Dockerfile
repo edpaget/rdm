@@ -10,7 +10,7 @@
 
 # The workspace's rust-version. bookworm's glibc is older than the SCBench
 # base image's (trixie), so the dynamically linked binary runs there.
-FROM rust:1.94-bookworm AS build
+FROM rust:1.100-bookworm AS build
 ARG RDM_SHA
 WORKDIR /src
 COPY . .

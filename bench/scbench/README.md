@@ -949,7 +949,7 @@ rdm and builds SCBench's base image. Both take `--manifest`, `--cache-dir` and
 2. provisions the pinned SCBench checkout, and refuses a `plan_root` inside
    the environment's graded directory
 3. builds `agent/Dockerfile` with the checkout as context: a
-   `rust:1.94-bookworm` stage builds `rdm` for the Docker daemon's own
+   `rust:1.100-bookworm` stage builds `rdm` for the Docker daemon's own
    platform, and the result is the payload image
    `rdm-scbench-payload:<HEAD>`, labelled `org.rdm.scbench.rdm-sha=<HEAD>`.
    It holds `/opt/rdm/bin/rdm`, the `claude-rdm` wrapper, a copy of the

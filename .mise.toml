@@ -1,5 +1,5 @@
 [tools]
-rust = "1.94"
+rust = "1.100"
 "cargo:cargo-deny" = "latest"
 "cargo:cargo-nextest" = "latest"
 "cargo:cargo-watch" = "latest"

@@ -381,7 +381,7 @@ pub fn tag_counts(
         .collect();
     // The map yields tags ascending; a stable sort by count descending
     // leaves ties in that order.
-    out.sort_by(|a, b| b.count.cmp(&a.count));
+    out.sort_by_key(|tag| std::cmp::Reverse(tag.count));
     Ok(out)
 }
 

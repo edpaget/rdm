@@ -300,7 +300,7 @@ async fn get_phase_html_textarea_preserves_leading_newline() {
     assert!(
         after.starts_with('\n'),
         "textarea must have a literal newline immediately after the opening tag so leading-newline bodies survive round-trip; got: {:?}",
-        &after.chars().take(10).collect::<String>()
+        after.chars().take(10).collect::<String>()
     );
 }
 

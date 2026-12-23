@@ -91,11 +91,9 @@ impl GitSourceRepo {
         let mut permissions = gix::open::Permissions::all();
         permissions.env.git_prefix = gix::sec::Permission::Deny;
         let options = gix::open::Options::default().permissions(permissions);
-        let trust = gix::sec::trust::Mapping {
-            full: options.clone(),
-            reduced: options,
-        };
-        let repo = gix::ThreadSafeRepository::discover_opts(&self.root, discovery, trust)
+        // The same options whoever owns the repository, in place of gix's
+        // defaults for each trust level.
+        let repo = gix::ThreadSafeRepository::discover_opts(&self.root, discovery, |_, _| options)
             .map_err(|e| Error::Git(with_causes(&e)))?;
         Ok(self.opened.get_or_init(|| repo).to_thread_local())
     }

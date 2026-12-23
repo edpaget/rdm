@@ -21,7 +21,6 @@ rdm-store-git = { path = "../rdm-store-git", optional = true }
 rdm-git = { path = "../rdm-git", optional = true }
 axum = { workspace = true }
 tokio = { workspace = true }
-tower-http = { workspace = true }
 tower = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

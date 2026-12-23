@@ -537,10 +537,8 @@ fn entries_of(text: &Rewritten<'_>) -> Result<Option<Vec<Entry>>, FrontmatterErr
             }
             // A block collection's end can sit at the next key; a flow
             // collection ends at its closing bracket.
-            Event::SequenceEnd | Event::MappingEnd => {
-                if closed == Some(StructureStyle::Flow) {
-                    capture.end = capture.end.max(end);
-                }
+            Event::SequenceEnd | Event::MappingEnd if closed == Some(StructureStyle::Flow) => {
+                capture.end = capture.end.max(end);
             }
             _ => {}
         }

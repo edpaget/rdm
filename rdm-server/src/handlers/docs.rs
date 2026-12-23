@@ -106,12 +106,12 @@ async fn read<T: Send + 'static>(
     state: &AppState,
     project: &str,
     f: impl FnOnce(&mut Session) -> Result<T, ExtensionError> + Send + 'static,
-) -> Result<T, Response> {
+) -> Result<T, Box<Response>> {
     state
         .session(RequestCall::new(project, None), f)
         .await
         .and_then(|result| result)
-        .map_err(|err| failed(&err))
+        .map_err(|err| Box::new(failed(&err)))
 }
 
 /// The generic page of document `<kind>/<id>`.
@@ -178,7 +178,7 @@ pub async fn docs_index(
 ) -> Response {
     let home = match read(&state, &project, |session| Ok(home(session.host()))).await {
         Ok(home) => home,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let kinds: Vec<&str> = state.kinds().kinds().map(|kind| kind.name()).collect();
     let value = json!({ "project": project, "kinds": kinds });
@@ -234,7 +234,7 @@ pub async fn list_docs(
     .await
     {
         Ok(read) => read,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let docs = listed.as_array().cloned().unwrap_or_default();
     let href = |doc: &Value| {
@@ -384,7 +384,7 @@ pub async fn get_doc(
             ));
         }
         Ok(read) => read,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     if representation == Representation::Json {
         return json_body(&doc);
