@@ -148,7 +148,7 @@ fn hook_git_env_reaches_no_repository() {
         changed.is_empty(),
         "a test reached the repository named by the inherited hook environment and \
          changed:\n{}\nEvery git (or rdm) child a test spawns must drop \
-         git_test_support::REPO_REDIRECT_VARS (see rdm-cli/tests/git_test_support.rs).",
+         git_test_support::REPO_REDIRECT_VARS (see rdm-git/src/git_test_support.rs).",
         changed
             .iter()
             .map(|p| format!("  {}", p.display()))

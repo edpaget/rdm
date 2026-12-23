@@ -45,7 +45,7 @@ const TEMPDIR_ROOTED_FIXTURE: &str = r##"    let dir = TempDir::new().unwrap();
     SourceRepo { _dir: dir, root }
 "##;
 
-/// The global/system isolation lines of both `git_test_support` copies.
+/// The global/system isolation lines of `git_test_support`.
 const ISOLATION: &str = r#"        .env("GIT_CONFIG_SYSTEM", "/dev/null");
     match global_override {
         Some(path) => cmd.env("GIT_CONFIG_GLOBAL", path),
@@ -65,13 +65,7 @@ fn edits() -> Vec<Edit> {
         },
         Edit::Replace {
             file: "rdm-git/src/git_test_support.rs",
-            name: "rdm-git fixture git-config isolation stripped",
-            from: ISOLATION,
-            to: NO_ISOLATION,
-        },
-        Edit::Replace {
-            file: "rdm-cli/tests/git_test_support.rs",
-            name: "rdm-cli fixture git-config isolation stripped",
+            name: "fixture git-config isolation stripped",
             from: ISOLATION,
             to: NO_ISOLATION,
         },
@@ -122,9 +116,9 @@ fn tempdir_rooted_fixture_leaks_a_worktree() {
     eprintln!("the planted fixture leaked {} worktree dir(s)", leaks.len());
 }
 
-/// M2 — `git_config`'s control: with both `git_test_support` copies'
-/// isolation stripped, the hostile run's tests fail (exit 100: tests ran and
-/// failed, not a build or setup failure).
+/// M2 — `git_config`'s control: with `git_test_support`'s isolation
+/// stripped, the hostile run's tests fail (exit 100: tests ran and failed,
+/// not a build or setup failure).
 #[test]
 fn stripped_git_config_isolation_fails_the_hostile_run() {
     let dir = TempDir::new().expect("tempdir");

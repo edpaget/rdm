@@ -137,7 +137,7 @@ fn hostile_git_config_changes_no_result() {
         0,
         "the implicated suites did NOT pass under a hostile HOME/GIT_CONFIG_SYSTEM — a \
          fixture or a production guard is reading the ambient git config (see \
-         rdm-git/src/git_test_support.rs and rdm-cli/tests/git_test_support.rs):\n{}",
+         rdm-git/src/git_test_support.rs):\n{}",
         run.tail()
     );
     assert!(

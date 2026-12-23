@@ -19,7 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[path = "../git_test_support.rs"]
+#[path = "../../../rdm-git/src/git_test_support.rs"]
 pub mod git_test_support;
 
 /// The fixed git identity sandboxed processes commit as.

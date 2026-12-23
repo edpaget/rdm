@@ -1,117 +1,110 @@
-//! Shared, isolated `git` test helper for `rdm-git`'s own unit tests
-//! (`source.rs`, `worktree.rs`) and its integration test
-//! (`tests/worktree.rs`, which pulls this file in verbatim via `#[path]`
-//! since a `cfg(test)` module in the library crate is invisible to a
-//! separate integration-test binary).
+//! Isolated `git` for the workspace's tests: [`git`] runs one command and
+//! requires success; [`git_command`] is the same command unrun, for a caller
+//! that checks a failing status itself or sets its own identity.
+//!
+//! Every crate whose tests start `git` uses this one file: `rdm-git`,
+//! `rdm-store-git`, `rdm-server`, `rdm-ext-worktrees`, `rdm-devtools` and
+//! `rdm-cli`. It uses only the standard library, so another crate includes it
+//! by path, under `cfg(test)` or from its `tests/`, and needs no dependency
+//! for it:
+//!
+//! ```ignore
+//! #[path = "../../rdm-git/src/git_test_support.rs"]
+//! mod git_test_support;
+//! ```
+//!
+//! Include it once per crate or test binary and name it through `crate::`
+//! elsewhere; clippy rejects a file loaded twice.
+//! `suite_hygiene::git_config` (`cargo nextest run --profile suite-hygiene`)
+//! exercises it under a hostile git config.
 //!
 //! # Why ambient global/system git config is isolated by default
 //!
-//! Every fixture in this crate spawns real `git` subprocesses. Left alone,
-//! those subprocesses read the *invoking developer's* `~/.gitconfig` and
-//! `/etc/gitconfig` — settings that were never meant to influence a test and
-//! that vary machine to machine. That is not hypothetical: `2c55784` fixed a
-//! path-handling regression (`unified_diff_argv` returning an empty hunk set
-//! when `GitSourceRepo` is rooted at a subdirectory of the checkout) that
-//! passed every existing test locally yet failed for a real user, because
-//! their `~/.gitconfig` carried `diff.relative = true` — "a real config
-//! users set", in that commit's own words. A test suite that never sets
-//! `diff.relative` at all would have caught the original bug but could still
-//! pass while regressing the fix, since it would never actually exercise the
-//! hostile setting.
-//!
-//! [`git`] closes that gap the other direction: it points `GIT_CONFIG_GLOBAL`
-//! and `GIT_CONFIG_SYSTEM` at `/dev/null`, so no fixture can *accidentally*
-//! inherit a real global/system config, hostile or otherwise. Reading
-//! `/dev/null` as a config file yields a valid, empty config — not an error —
-//! so this is silent by design. Only `--local` (the repository's own
-//! `.git/config`) is left untouched, since that is the layer a fixture is
-//! expected to set up itself (e.g. via a plain `git config <key> <value>`
-//! run through [`git`]).
+//! Every fixture here spawns real `git` subprocesses, and left alone those
+//! subprocesses would read the *invoking developer's* `~/.gitconfig` and
+//! `/etc/gitconfig`. That is not hypothetical: `2c55784` fixed a path bug
+//! (`unified_diff_argv` returning an empty hunk set when rooted at a
+//! subdirectory of the checkout) that passed locally yet failed for a real
+//! user because their `~/.gitconfig` carried `diff.relative = true` — "a
+//! real config users set", in that commit's own words. [`git`] closes the
+//! gap the other direction: `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` are
+//! redirected to `/dev/null` (a valid, empty config — not an error), so no
+//! fixture can accidentally inherit a real global/system config. Only
+//! `--local` is left untouched, since that is the layer a fixture sets up
+//! itself.
 //!
 //! # Deliberately injecting a hostile setting
 //!
-//! A scenario that wants to prove a guard survives a setting sourced from the
-//! *global* config layer specifically (rather than the local one) uses
-//! [`write_global_config`] to create a scratch config file inside its own
-//! `TempDir` — never a real `~/.gitconfig` or `/etc/gitconfig`, both of which
-//! this module never opens, let alone writes — and [`git_with_global`] to run
-//! a command with `GIT_CONFIG_GLOBAL` pointed at that file instead of
-//! `/dev/null`. See `rdm-git/src/source.rs`'s
-//! `unified_diff_finds_hunks_from_a_subdirectory_of_the_checkout` test for a
-//! worked example that exercises the `2c55784` regression through both the
-//! local and the global config layer.
+//! A scenario that wants a setting to reach git through the *global* layer
+//! specifically uses [`write_global_config`] to create a scratch file inside
+//! its own `TempDir` — never a real `~/.gitconfig`/`/etc/gitconfig` — and
+//! [`git_with_global`] to run a command with `GIT_CONFIG_GLOBAL` pointed at
+//! it instead of `/dev/null`. See `rdm-git/src/source.rs`'s
+//! `unified_diff_finds_hunks_from_a_subdirectory_of_the_checkout` test and
+//! `cli_review_change.rs`'s
+//! `change_comment_anchors_under_a_hostile_ambient_git_config` test.
 //!
 //! # Why source repos are nested inside their `TempDir`
 //!
-//! `worktree::add` places a new worktree at
-//! `repo_root.parent()/<repo-name>__worktrees/<item>` — a **sibling** of the
-//! repo root, matching real usage (a worktree for `~/Projects/rdm` belongs at
-//! `~/Projects/rdm__worktrees`, not nested inside it). If a fixture's repo
-//! root *were* the bare `TempDir` itself, that sibling directory would land
-//! in the system temp directory, one level above anything `TempDir::drop`
-//! cleans up — leaking a populated git worktree on every run. `c647ab0` fixed
-//! this by rooting every repo one level down (`dir.path().join("repo")`), so
-//! the sibling lands inside the `TempDir` and is swept away with it; this
-//! module does not change that shape, it only isolates the `git` calls those
-//! fixtures already made. See `rdm-cli/tests/suite_hygiene/`
-//! (`temp_hygiene` and `git_config`, run by `cargo nextest run --profile
-//! suite-hygiene`) for the regression tests that pin both.
+//! `rdm worktree add` places a new worktree at
+//! `repo_root.parent()/<repo-name>__worktrees/<item>` — a sibling of the
+//! repo root. A fixture whose repo root IS the bare `TempDir` puts that
+//! sibling in the system temp directory, where `TempDir::drop` never reaches
+//! it — `c647ab0` fixed this by rooting every repo one level down. This
+//! module does not change that shape, only the isolation of the `git` calls
+//! those fixtures make. See `rdm-cli`'s `suite_hygiene::temp_hygiene` test.
 
 #![allow(dead_code)]
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Runs `git` in `dir`, asserting success and returning the raw [`Output`].
-///
-/// Isolated the same way [`crate::process::git_command`] hardens rdm's own
-/// production git subprocesses against interactive prompts, plus:
-///
-/// - `GIT_DIR`/`GIT_WORK_TREE`/`GIT_INDEX_FILE` cleared, so the command
-///   targets `dir` even when the test runs inside a git hook (which exports
-///   these pointing at the invoking repository).
-/// - A fixed author/committer identity, so a commit succeeds even when the
-///   invoking environment has none configured.
-/// - `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` redirected to `/dev/null`, so
-///   the developer's real `~/.gitconfig`/`/etc/gitconfig` can never reach the
-///   child process — see the module doc for why.
-///
-/// Use [`git_with_global`] instead when a scenario deliberately wants a
-/// specific setting to reach git through the global config layer.
-///
-/// # Panics
-///
-/// Panics (via `assert!`) if the command exits non-zero, printing the
-/// argv and stderr.
-pub fn git(dir: &Path, args: &[&str]) -> Output {
-    run(dir, args, None)
+/// The inherited git variables that would redirect a child `git` (or an
+/// `rdm` that shells out to git, or opens a repo through gitoxide) away from
+/// the repo a fixture names: a hook-driven run exports several of these, and
+/// any one of them would point the fixture at the invoking checkout instead.
+/// `GIT_CONFIG_PARAMETERS`/`GIT_CONFIG_COUNT` inject configuration the same
+/// way a hostile `~/.gitconfig` would; [`repo_redirect_removals`] also drops
+/// the numbered `GIT_CONFIG_KEY_<n>`/`GIT_CONFIG_VALUE_<n>` pairs.
+pub const REPO_REDIRECT_VARS: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+    "GIT_NAMESPACE",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+];
+
+/// Every variable a child must not inherit: [`REPO_REDIRECT_VARS`] plus any
+/// inherited numbered `GIT_CONFIG_KEY_<n>`/`GIT_CONFIG_VALUE_<n>`.
+pub fn repo_redirect_removals() -> Vec<OsString> {
+    let mut keys: Vec<OsString> = REPO_REDIRECT_VARS.iter().map(OsString::from).collect();
+    keys.extend(std::env::vars_os().map(|(k, _)| k).filter(|k| {
+        let k = k.to_string_lossy();
+        k.starts_with("GIT_CONFIG_KEY_") || k.starts_with("GIT_CONFIG_VALUE_")
+    }));
+    keys
 }
 
-/// Like [`git`], but overrides `GIT_CONFIG_GLOBAL` with `global_config_path`
-/// instead of `/dev/null` — for a scenario that deliberately wants a
-/// hostile (or otherwise non-default) setting to reach git through the
-/// GLOBAL config layer, the same layer a real `~/.gitconfig` occupies. Pair
-/// with [`write_global_config`] to create that file without ever touching a
-/// real global config.
-///
-/// `GIT_CONFIG_SYSTEM` stays isolated to `/dev/null`, and `--local` (the
-/// repository's own config) is unaffected either way.
-///
-/// # Panics
-///
-/// Panics (via `assert!`) if the command exits non-zero, printing the
-/// argv and stderr.
-pub fn git_with_global(dir: &Path, args: &[&str], global_config_path: &Path) -> Output {
-    run(dir, args, Some(global_config_path))
+/// `git` with no inherited repo-redirecting variable, no user or system
+/// config, and the identity `test <test@test.com>`.
+pub fn git_command() -> Command {
+    command(None)
 }
 
-fn run(dir: &Path, args: &[&str], global_override: Option<&Path>) -> Output {
+fn command(global_override: Option<&Path>) -> Command {
     let mut cmd = Command::new("git");
-    cmd.args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
+    for key in repo_redirect_removals() {
+        cmd.env_remove(key);
+    }
+    // `GIT_CONFIG_GLOBAL` does not cover `$XDG_CONFIG_HOME/git/ignore`.
+    cmd.env("XDG_CONFIG_HOME", "/dev/null/nonexistent")
         .env("GIT_AUTHOR_NAME", "test")
         .env("GIT_AUTHOR_EMAIL", "test@test.com")
         .env("GIT_COMMITTER_NAME", "test")
@@ -121,7 +114,36 @@ fn run(dir: &Path, args: &[&str], global_override: Option<&Path>) -> Output {
         Some(path) => cmd.env("GIT_CONFIG_GLOBAL", path),
         None => cmd.env("GIT_CONFIG_GLOBAL", "/dev/null"),
     };
-    let out = cmd.output().unwrap();
+    cmd
+}
+
+/// Runs `git` in `dir`, asserting success and returning the raw [`Output`].
+///
+/// Isolated from the developer's real global/system git config — see the
+/// module doc. Use [`git_with_global`] to deliberately inject a setting
+/// through the global layer instead.
+///
+/// # Panics
+///
+/// Panics (via `assert!`) if the command exits non-zero, printing the argv
+/// and stderr.
+pub fn git(dir: &Path, args: &[&str]) -> Output {
+    run(git_command(), dir, args)
+}
+
+/// Like [`git`], but overrides `GIT_CONFIG_GLOBAL` with `global_config_path`
+/// instead of `/dev/null`. Pair with [`write_global_config`].
+///
+/// # Panics
+///
+/// Panics (via `assert!`) if the command exits non-zero, printing the argv
+/// and stderr.
+pub fn git_with_global(dir: &Path, args: &[&str], global_config_path: &Path) -> Output {
+    run(command(Some(global_config_path)), dir, args)
+}
+
+fn run(mut cmd: Command, dir: &Path, args: &[&str]) -> Output {
+    let out = cmd.args(args).current_dir(dir).output().unwrap();
     assert!(
         out.status.success(),
         "git {args:?} failed: {}",
@@ -132,16 +154,8 @@ fn run(dir: &Path, args: &[&str], global_override: Option<&Path>) -> Output {
 
 /// Writes a scratch global-config file inside `dir` (a directory the caller
 /// owns, typically its own `TempDir`) with `contents`, and returns its path
-/// for use with [`git_with_global`].
-///
-/// Never opens, reads, or writes a real `~/.gitconfig` or `/etc/gitconfig` —
-/// the file this returns lives entirely inside `dir`.
-///
-/// `#[cfg(test)]` here is restating what is already true of this whole file
-/// (it is only ever reached via a `#[cfg(test)] mod` declaration or a
-/// `#[path]` include from an integration test), so the raw `fs::write` below
-/// reads as test-only from this function alone.
-#[cfg(test)]
+/// for use with [`git_with_global`]. Never opens, reads, or writes a real
+/// `~/.gitconfig` or `/etc/gitconfig`.
 pub fn write_global_config(dir: &Path, contents: &str) -> PathBuf {
     let path = dir.join("hostile.gitconfig");
     std::fs::write(&path, contents).unwrap();
