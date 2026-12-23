@@ -3,12 +3,14 @@
 //! [`ChangeSource`].
 //!
 //! [`SourceRepo::rev_parse`] and [`SourceRepo::read_at`] are answered in this
-//! process with `gix`, so their cost does not include starting `git`. They
-//! fall back to `git` where `gix` cannot answer: a revision expression it does
-//! not know; a commit or another object it does not find, which `git` may
-//! fetch in a partial clone; and a repository it cannot open, such as one
-//! with SHA-256 object names. What `read_at` finds is kept for the life of
-//! the instance (`ReadCache`).
+//! process with `gix`, so their cost does not include starting `git`. For a
+//! revision that covers a full hash, a ref name and a short hash; `git`
+//! resolves every other expression (`HEAD~1`, `main@{yesterday}`,
+//! `HEAD^{/text}`), because `gix` answers some of them differently. They also
+//! fall back to `git` where `gix` cannot answer: a commit or another object it
+//! does not find, which `git` may fetch in a partial clone; and a repository
+//! it cannot open, such as one with SHA-256 object names. What `read_at` finds
+//! is kept for the life of the instance (`ReadCache`).
 //!
 //! Everything else spawns `git`, and every spawn uses a **read-only**
 //! subcommand — `rev-parse`, `merge-base`, `ls-tree`, `cat-file`, or `diff` —
@@ -109,6 +111,66 @@ impl GitSourceRepo {
         Ok(run_ok(&self.root, &rev_parse_argv(rev))?
             .and_then(single_line)
             .filter(|sha| is_full_hash(sha)))
+    }
+
+    /// The commit the full hash `hash` names, itself or as an annotated tag.
+    ///
+    /// Only the object is looked up. A ref may have any 40 digits as its name,
+    /// and must not stand in for a commit that is not here.
+    fn resolve_hash(&self, repo: &gix::Repository, hash: &str) -> Result<Option<String>> {
+        let commit = gix::ObjectId::from_hex(hash.as_bytes())
+            .ok()
+            .and_then(|id| commit_named(repo, id));
+        // In a partial clone `git` fetches the commit a full hash names, as it
+        // does no abbreviation or name.
+        if commit.is_some() || !is_partial_clone(repo) || self.cache().unfetched.contains(hash) {
+            return Ok(commit);
+        }
+        let commit = self.rev_parse_with_git(hash)?;
+        if commit.is_none() {
+            self.cache().unfetched.insert(hash.to_string());
+        }
+        Ok(commit)
+    }
+
+    /// The commit `name`, a ref name or a short hash, names.
+    ///
+    /// The steps are `git`'s, in its order: a ref, what `git describe` prints,
+    /// a short hash. `gix`'s own parser tries the ref last. Whatever is not
+    /// plainly found or plainly absent is left to `git`.
+    fn resolve_name(&self, repo: &gix::Repository, name: &str) -> Result<Option<String>> {
+        let full = name.starts_with("refs/");
+        // `git` first looks for a file of that name beside `HEAD`, which is
+        // how `ORIG_HEAD` resolves, and `head` where case is ignored. `gix`
+        // finds more in another worktree than `git` does.
+        if (name != "HEAD" && !full && repo.git_dir().join(name).is_file())
+            || name.starts_with("main-worktree/")
+            || name.starts_with("worktrees/")
+        {
+            return self.rev_parse_with_git(name);
+        }
+        let id = match repo.try_find_reference(name) {
+            Ok(Some(mut found)) => found.follow_to_object().ok().map(gix::Id::detach),
+            // `refs/x` may still be the branch `refs/heads/refs/x`, which
+            // `gix` does not look for.
+            Ok(None) if full || is_described(name) => None,
+            Ok(None) => {
+                let Ok(prefix) = gix::hash::Prefix::from_hex(name) else {
+                    return Ok(None);
+                };
+                match repo.objects.lookup_prefix(prefix, None) {
+                    Ok(Some(Ok(id))) => Some(id),
+                    Ok(None) => return Ok(None),
+                    // Several objects fit; one of them may be the only commit.
+                    Ok(Some(Err(()))) | Err(_) => None,
+                }
+            }
+            Err(_) => None,
+        };
+        match id.and_then(|id| commit_named(repo, id)) {
+            Some(commit) => Ok(Some(commit)),
+            None => self.rev_parse_with_git(name),
+        }
     }
 
     /// The content of the object `id`, which is of kind `kind`.
@@ -260,6 +322,18 @@ fn after_failed_open(error: Error, opening: &Error) -> Error {
     }
 }
 
+/// The commit `id` names, itself or as an annotated tag, or `None` when it
+/// names another object or the commit is not here.
+fn commit_named(repo: &gix::Repository, id: gix::ObjectId) -> Option<String> {
+    let mut object = repo.try_find_object(id).ok()??;
+    // `gix`'s own peeling panics on a tag it cannot read.
+    while object.kind == Kind::Tag {
+        let target = object.to_tag_ref_iter().target_id().ok()?;
+        object = repo.try_find_object(target).ok()??;
+    }
+    (object.kind == Kind::Commit).then(|| object.id.to_string())
+}
+
 /// Whether `git` fetches a missing object of `repo` from a remote.
 fn is_partial_clone(repo: &gix::Repository) -> bool {
     let config = repo.config_snapshot();
@@ -387,6 +461,19 @@ fn content_len(entry: &SourceEntry) -> usize {
 /// Whether `text` is a full SHA-1 or SHA-256 object hash.
 fn is_full_hash(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Whether `rev` is written in `git`'s revision syntax. A range needs no
+/// mention: no ref name holds a `..`.
+fn is_expression(rev: &str) -> bool {
+    rev.contains(['^', '~', ':']) || rev.contains("@{")
+}
+
+/// Whether `name` ends as what `git describe` prints does, in `-g` and a short
+/// hash.
+fn is_described(name: &str) -> bool {
+    name.rsplit_once("-g")
+        .is_some_and(|(_, hash)| gix::hash::Prefix::from_hex(hash).is_ok())
 }
 
 /// The argv [`GitSourceRepo::rev_parse`] builds for `rev` where `gix` cannot
@@ -654,6 +741,9 @@ fn validate_revision_input(rev: &str) -> Result<()> {
 impl SourceRepo for GitSourceRepo {
     fn rev_parse(&self, rev: &str) -> Result<Option<String>> {
         validate_revision_input(rev)?;
+        if is_expression(rev) {
+            return self.rev_parse_with_git(rev);
+        }
         let repo = match self.open() {
             Ok(repo) => repo,
             Err(opening) => {
@@ -672,36 +762,11 @@ impl SourceRepo for GitSourceRepo {
         {
             return self.rev_parse_with_git(rev);
         }
-        match repo.rev_parse(format!("{rev}^{{commit}}").as_str()) {
-            Ok(spec) => Ok(match spec.detach() {
-                gix::revision::plumbing::Spec::Include(id) => repo
-                    .try_find_header(id)
-                    .ok()
-                    .flatten()
-                    .filter(|header| header.kind() == Kind::Commit)
-                    .map(|_| id.to_string()),
-                // A range or an exclusion names no single commit.
-                _ => None,
-            }),
-            // `gix` was built without part of the revision syntax, so a miss
-            // on an expression is left to `git`. A plain name or hash is not.
-            Err(_) if rev.contains(['^', '~', ':']) || rev.contains("@{") => {
-                self.rev_parse_with_git(rev)
-            }
-            // In a partial clone `git` fetches the commit a full hash names,
-            // as it does no abbreviation or name.
-            Err(_) if is_full_hash(rev) && is_partial_clone(&repo) => {
-                if self.cache().unfetched.contains(rev) {
-                    return Ok(None);
-                }
-                let commit = self.rev_parse_with_git(rev)?;
-                if commit.is_none() {
-                    self.cache().unfetched.insert(rev.to_string());
-                }
-                Ok(commit)
-            }
-            Err(_) => Ok(None),
+        if is_full_hash(rev) && rev.len() == repo.object_hash().len_in_hex() {
+            return self.resolve_hash(&repo, rev);
         }
+        // `@` alone is another spelling of `HEAD`.
+        self.resolve_name(&repo, if rev == "@" { "HEAD" } else { rev })
     }
 
     fn read_at(&self, rev: &str, path: &str) -> Result<SourceEntry> {
@@ -1864,8 +1929,7 @@ mod tests {
         });
     }
 
-    /// Revision expressions `git` and `gix` spell the same way, one `gix` was
-    /// built without, and the shapes that name no single commit.
+    /// Revision expressions, and the shapes that name no single commit.
     #[test]
     fn revision_expressions_name_one_commit_or_none() {
         let dir = seed();
@@ -1890,6 +1954,201 @@ mod tests {
                 "{rev:?}"
             );
         }
+    }
+
+    /// `git` reads a date without a zone in the local one.
+    #[test]
+    fn a_reflog_date_without_a_zone_is_local_time() {
+        let dir = TempDir::new().unwrap();
+        let p = dir.path();
+        git(p, &["init", "-b", "main"]);
+        for hour in ["00", "05", "10"] {
+            let committed = git_test_support::git_command()
+                .args(["commit", "--quiet", "--allow-empty", "-m", hour])
+                .env(
+                    "GIT_COMMITTER_DATE",
+                    format!("2026-12-22T{hour}:00:00 -0500"),
+                )
+                .current_dir(p)
+                .status()
+                .unwrap();
+            assert!(committed.success());
+        }
+        let five = stdout_of(p, &["rev-parse", "HEAD~1"]);
+        with_env(&[("TZ", Some("EST5".as_ref()))], || {
+            let repo = GitSourceRepo::new(p);
+            for rev in [
+                "main@{2026-12-22 06:00:00}",
+                "@{2026-12-22T06:00:00}",
+                "main@{2026-12-22 06:00:00 -0500}",
+                "main@{1}",
+            ] {
+                assert_eq!(repo.rev_parse(rev).unwrap(), Some(five.clone()), "{rev}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_message_search_is_a_regex_even_where_it_matches_literally() {
+        let dir = TempDir::new().unwrap();
+        let p = dir.path();
+        git(p, &["init", "-b", "main"]);
+        for message in ["fix. literal", "fixZ newer", "last"] {
+            git(p, &["commit", "--allow-empty", "-m", message]);
+        }
+        let newer = stdout_of(p, &["rev-parse", "HEAD~1"]);
+        let repo = GitSourceRepo::new(p);
+        assert_eq!(repo.rev_parse("HEAD^{/fix.}").unwrap(), Some(newer));
+    }
+
+    /// A full hash names an object, whatever refs there are.
+    #[test]
+    fn a_full_hash_is_never_a_ref_name() {
+        let dir = seed();
+        let p = dir.path();
+        git(p, &["tag", "-a", "release", "-m", "release", "topic"]);
+        let main = stdout_of(p, &["rev-parse", "main"]);
+        let topic = stdout_of(p, &["rev-parse", "topic"]);
+        let tag = stdout_of(p, &["rev-parse", "release"]);
+        let absent = "a".repeat(40);
+        for name in [&absent, &main] {
+            git(p, &["update-ref", &format!("refs/heads/{name}"), &topic]);
+        }
+        without_git(|| {
+            let repo = GitSourceRepo::new(p);
+            assert_eq!(repo.rev_parse(&absent).unwrap(), None);
+            assert_eq!(
+                repo.read_at(&absent, "a.txt").unwrap(),
+                SourceEntry::RevMissing
+            );
+            assert_eq!(repo.rev_parse(&main).unwrap(), Some(main.clone()));
+            assert_eq!(
+                repo.rev_parse(&main.to_uppercase()).unwrap(),
+                Some(main.clone())
+            );
+            assert_eq!(repo.rev_parse(&tag).unwrap(), Some(topic.clone()));
+        });
+    }
+
+    /// A name is a ref before it is anything else, and a tag before a branch.
+    #[test]
+    fn a_plain_name_is_the_ref_git_takes_it_for() {
+        let dir = seed();
+        let p = dir.path();
+        let main = stdout_of(p, &["rev-parse", "main"]);
+        let topic = stdout_of(p, &["rev-parse", "topic"]);
+        let short = &main[..8];
+        let hyphenated = format!("{short}-fix");
+        let described = format!("v1-0-g{short}");
+        git(p, &["tag", "both", "main"]);
+        for branch in ["both", short, &hyphenated, &described, "RELEASE", "a@b"] {
+            git(p, &["update-ref", &format!("refs/heads/{branch}"), &topic]);
+        }
+        git(p, &["update-ref", "refs/remotes/origin/main", &topic]);
+        git(
+            p,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        without_git(|| {
+            let repo = GitSourceRepo::new(p);
+            for (rev, commit) in [
+                ("both", &main),
+                ("heads/both", &topic),
+                (short, &topic),
+                (&main[..9], &main),
+                (&hyphenated, &topic),
+                (&described, &topic),
+                ("RELEASE", &topic),
+                ("a@b", &topic),
+                ("origin", &topic),
+                ("origin/main", &topic),
+                ("@", &topic),
+            ] {
+                assert_eq!(repo.rev_parse(rev).unwrap().as_ref(), Some(commit), "{rev}");
+            }
+            // Three digits are too few for a hash.
+            for rev in [&main[..3], "gone", "task/gone", &format!("{short}-gone")] {
+                assert_eq!(repo.rev_parse(rev).unwrap(), None, "{rev}");
+            }
+        });
+        // What `git describe` prints names a commit when no ref has the name.
+        let repo = GitSourceRepo::new(p);
+        assert_eq!(
+            repo.rev_parse(&format!("v2-3-g{short}")).unwrap(),
+            Some(main)
+        );
+        // A file beside `HEAD` comes before a branch of its name.
+        git(p, &["update-ref", "refs/heads/ORIG_HEAD", "main"]);
+        git(p, &["update-ref", "ORIG_HEAD", &topic]);
+        assert_eq!(repo.rev_parse("ORIG_HEAD").unwrap(), Some(topic.clone()));
+        git(p, &["update-ref", "refs/heads/refs/odd", &topic]);
+        assert_eq!(repo.rev_parse("refs/odd").unwrap(), Some(topic));
+    }
+
+    /// Of the objects a short hash fits, `git` counts only those that name a
+    /// commit.
+    #[test]
+    fn an_ambiguous_short_hash_names_its_only_commit_or_none() {
+        let dir = TempDir::new().unwrap();
+        let p = dir.path();
+        git(p, &["init", "-b", "main"]);
+        // Enough objects, always the same ones, for four digits to fit two.
+        let mut stream = String::new();
+        for n in 0..1500 {
+            stream.push_str(&format!("blob\ndata 5\n{n:05}\n"));
+            stream.push_str(&format!(
+                "commit refs/heads/main\ncommitter T <t@example.com> {} +0000\ndata 0\n",
+                1_700_000_000 + n
+            ));
+        }
+        let input = dir.path().join("stream");
+        std::fs::write(&input, stream).unwrap();
+        let imported = git_test_support::git_command()
+            .args(["fast-import", "--quiet"])
+            .stdin(std::fs::File::open(&input).unwrap())
+            .current_dir(p)
+            .status()
+            .unwrap();
+        assert!(imported.success());
+        let listed = stdout_of(
+            p,
+            &[
+                "cat-file",
+                "--batch-all-objects",
+                "--batch-check=%(objectname) %(objecttype)",
+            ],
+        );
+        let mut by_prefix: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
+        for line in listed.lines() {
+            let (id, kind) = line.split_once(' ').unwrap();
+            by_prefix.entry(&id[..4]).or_default().push((id, kind));
+        }
+        let commits = |objects: &[(&str, &str)]| -> Vec<String> {
+            objects
+                .iter()
+                .filter(|(_, kind)| *kind == "commit")
+                .map(|(id, _)| id.to_string())
+                .collect()
+        };
+        let repo = GitSourceRepo::new(p);
+        let (short, objects) = by_prefix
+            .iter()
+            .find(|(_, objects)| objects.len() > 1 && commits(objects).len() == 1)
+            .expect("fixture sanity: a commit and another object share four digits");
+        assert_eq!(
+            repo.rev_parse(short).unwrap(),
+            commits(objects).pop(),
+            "{short}"
+        );
+        let (short, _) = by_prefix
+            .iter()
+            .find(|(_, objects)| commits(objects).len() > 1)
+            .expect("fixture sanity: two commits share four digits");
+        assert_eq!(repo.rev_parse(short).unwrap(), None, "{short}");
     }
 
     #[test]
