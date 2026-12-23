@@ -13,7 +13,8 @@ use serde_json::Value;
 
 use crate::error::Error;
 use crate::event::{DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, EventName, Subscription};
-use crate::extension::{Extension, ExtensionError};
+use crate::extension::{ErrorClass, Extension, ExtensionError};
+use crate::host_api::Host;
 use crate::http::{HttpMounts, Pages, Resolved, RouteMethod, RoutePattern, mounted, split_path};
 use crate::kernel_ops::KernelExtension;
 use crate::manifest::{API_VERSION, Manifest, ManifestError, OperationSpec, api_version};
@@ -461,8 +462,8 @@ pub(crate) type CallGuard = Box<dyn Fn(&OperationSpec, &Value) -> Result<(), Str
 /// Builds an [`ExtensionHost`]: see [`ExtensionHost::builder`].
 pub struct ExtensionHostBuilder<'k> {
     kinds: &'k KindRegistry,
-    /// Each extension given, with the name it was given, if any.
-    extensions: Vec<(Option<String>, Box<dyn Extension>)>,
+    /// The extensions given, in order.
+    extensions: Vec<Given>,
     event_deadline: Duration,
     call_deadline: Duration,
     /// Whether the host's own `repo` extension is registered
@@ -474,9 +475,50 @@ pub struct ExtensionHostBuilder<'k> {
     call_guard: Option<CallGuard>,
 }
 
+/// An extension a builder was given.
+struct Given {
+    /// The name it was given, if any.
+    name: Option<String>,
+    /// Whether nothing but the fields it contributes is registered
+    /// ([`ExtensionHostBuilder::fields_of`]).
+    fields_only: bool,
+    extension: Box<dyn Extension>,
+}
+
+impl Given {
+    /// The whole of `extension`, under the name its manifest gives.
+    fn whole(extension: Box<dyn Extension>) -> Given {
+        Given {
+            name: None,
+            fields_only: false,
+            extension,
+        }
+    }
+}
+
+/// An extension that is its manifest alone, none of whose operations is
+/// registered.
+struct FieldsOf(Manifest);
+
+impl Extension for FieldsOf {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        Ok(self.0.clone())
+    }
+
+    fn call(&mut self, op: &str, _: Value, _: &mut dyn Host) -> Result<Value, ExtensionError> {
+        Err(ExtensionError::new(
+            "host.fields-only",
+            format!("`{op}` cannot run: only the extension's fields are registered"),
+            ErrorClass::Internal,
+        ))
+    }
+}
+
 /// A candidate whose manifest was read and checked.
 struct Candidate {
     manifest: Manifest,
+    /// Whether only its fields are registered.
+    fields_only: bool,
     schemas: Vec<(Schema, Schema)>,
     /// The schema of each field its manifest contributes, in its order.
     fields: Vec<Schema>,
@@ -787,7 +829,7 @@ impl<'k> ExtensionHostBuilder<'k> {
     /// Adds `extension`, registered under the name its manifest gives.
     #[must_use]
     pub fn extension(mut self, extension: Box<dyn Extension>) -> Self {
-        self.extensions.push((None, extension));
+        self.extensions.push(Given::whole(extension));
         self
     }
 
@@ -835,7 +877,54 @@ impl<'k> ExtensionHostBuilder<'k> {
         name: impl Into<String>,
         extension: Box<dyn Extension>,
     ) -> Self {
-        self.extensions.push((Some(name.into()), extension));
+        self.extensions.push(Given {
+            name: Some(name.into()),
+            ..Given::whole(extension)
+        });
+        self
+    }
+
+    /// Adds the frontmatter fields the extension described by `manifest`
+    /// contributes ([`Manifest::fields`]), and nothing else it offers: none
+    /// of its operations, subscriptions, routes or assets is registered, so
+    /// the host never calls it.
+    ///
+    /// The whole manifest is judged, under `name`, as
+    /// [`named_extension`](Self::named_extension) would judge the
+    /// extension's: one it refuses is refused here for the same reason, and
+    /// contributes no field. A host built this way and one the extension
+    /// itself was given to therefore agree on the fields of a document. (A
+    /// manifest names no kind, so this is not for an extension that declares
+    /// its own.)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::{ExtensionHost, Manifest, RefusalReason};
+    /// use rdm_kernel::KindRegistry;
+    /// use serde_json::json;
+    ///
+    /// let manifest: Manifest = serde_json::from_value(json!({
+    ///     "name": "acme",
+    ///     "version": "1.0.0",
+    ///     "api": "^0.1.10",
+    ///     "fields": [{ "kind": "gizmo", "field": "acme_note", "schema": {} }],
+    /// }))
+    /// .unwrap();
+    /// let kinds = KindRegistry::new();
+    /// let host = ExtensionHost::builder(&kinds).fields_of("acme", manifest).build();
+    /// assert!(matches!(
+    ///     host.refusals()[0].reason,
+    ///     RefusalReason::UnknownFieldKind { .. }
+    /// ));
+    /// ```
+    #[must_use]
+    pub fn fields_of(mut self, name: impl Into<String>, manifest: Manifest) -> Self {
+        self.extensions.push(Given {
+            name: Some(name.into()),
+            fields_only: true,
+            extension: Box::new(FieldsOf(manifest)),
+        });
         self
     }
 
@@ -1006,12 +1095,11 @@ impl<'k> ExtensionHostBuilder<'k> {
     pub fn build(self) -> ExtensionHost<'k> {
         let mut refusals = Vec::new();
         let host_api = api_version();
-        let mut given: Vec<(Option<String>, Box<dyn Extension>)> =
-            vec![(None, Box::new(KernelExtension::new()))];
+        let mut given = vec![Given::whole(Box::new(KernelExtension::new()))];
         // The host's own `repo` extension is given second, so it is `#1`
         // and keeps its name and its operations whatever else is given.
         let first: &[&str] = if self.repo {
-            given.push((None, Box::new(RepoExtension::new())));
+            given.push(Given::whole(Box::new(RepoExtension::new())));
             &[KernelExtension::NAME, RepoExtension::NAME]
         } else {
             &[KernelExtension::NAME]
@@ -1036,7 +1124,12 @@ impl<'k> ExtensionHostBuilder<'k> {
                 reason,
             });
         };
-        for (index, (expected, mut extension)) in given.into_iter().enumerate() {
+        for (index, given) in given.into_iter().enumerate() {
+            let Given {
+                name: expected,
+                fields_only,
+                mut extension,
+            } = given;
             // A name given is taken before the manifest is read, so an
             // earlier extension of it — a built-in, say — is never evicted
             // by a later one that fails, and the later one is not started.
@@ -1175,6 +1268,7 @@ impl<'k> ExtensionHostBuilder<'k> {
                         name,
                         Candidate {
                             manifest,
+                            fields_only,
                             schemas,
                             fields,
                             kinds,
@@ -1255,7 +1349,7 @@ impl<'k> ExtensionHostBuilder<'k> {
         // Each registered extension's position among those given.
         let mut positions = Vec::new();
         for name in order {
-            let Some(candidate) = candidates.remove(&name) else {
+            let Some(mut candidate) = candidates.remove(&name) else {
                 continue;
             };
             if let Some(required) = candidate
@@ -1272,6 +1366,13 @@ impl<'k> ExtensionHostBuilder<'k> {
                     },
                 );
                 continue;
+            }
+            // Only now, once the whole manifest was judged.
+            if candidate.fields_only {
+                candidate.manifest.operations.clear();
+                candidate.manifest.subscriptions.clear();
+                candidate.manifest.routes.clear();
+                candidate.manifest.assets.clear();
             }
             let index = host.manifests.len();
             let host_ops = self.repo && candidate.index == 1;

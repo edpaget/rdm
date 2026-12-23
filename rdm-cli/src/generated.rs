@@ -1039,11 +1039,14 @@ impl Invoked {
         // it; an executable starts only for an event it subscribes to.
         if op.extension == rdm_host::RepoExtension::NAME {
             host = crate::extensions::host(&global);
-        } else if op.first_party && (op.spec.mutates || op.shows_contributed_fields()) {
+        } else if op.first_party
+            && (op.spec.mutates || op.shows_contributed_fields())
+            && let Some(with_fields) = crate::extensions::fields_host(&global)
+        {
             // The fields a trusted executable contributes are checked by
             // what writes a document and part of what shows one, so either
             // runs where they are known.
-            host = crate::extensions::fields_host(&global);
+            host = with_fields;
         }
         let invocation = crate::commands::generated::Invocation {
             raw: raw_values(&op.shape, verb_matches),

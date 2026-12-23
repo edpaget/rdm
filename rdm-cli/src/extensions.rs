@@ -24,11 +24,10 @@ use rdm_core::config::QuickFilter;
 #[cfg(feature = "server")]
 use rdm_host::SharedExecutable;
 use rdm_host::{
-    ExecutableExtension, Extension, ExtensionError, ExtensionHost, ExtensionHostBuilder, Host,
-    Manifest, ManifestCache, RefusalReason, Unmet, UnmetRequirement,
+    ExecutableExtension, Extension, ExtensionHost, ExtensionHostBuilder, Manifest, ManifestCache,
+    RefusalReason, Unmet, UnmetRequirement,
 };
 use rdm_kernel::kind::KindRegistry;
-use serde_json::Value;
 
 /// A builder over `rdm_core::vocabulary::base_registry()` with every built-in
 /// extension this build compiled in: the `kernel` extension always, then,
@@ -98,6 +97,16 @@ pub(crate) fn kinds() -> &'static KindRegistry {
     &KINDS
 }
 
+/// The executable extension at `path`, its manifest kept in `cache` when
+/// given.
+fn executable(path: &Path, cache: Option<&ManifestCache>) -> ExecutableExtension {
+    let extension = ExecutableExtension::new(path);
+    match cache {
+        Some(cache) => extension.with_cache(cache.clone()),
+        None => extension,
+    }
+}
+
 /// `builder` with each executable extension `global` trusts, in name
 /// order, under its trusted name, its manifest kept in `cache` when given.
 fn with_trusted<'k>(
@@ -106,11 +115,7 @@ fn with_trusted<'k>(
     cache: Option<&ManifestCache>,
 ) -> ExtensionHostBuilder<'k> {
     for (name, path) in global.trusted_extensions() {
-        let mut extension = ExecutableExtension::new(path);
-        if let Some(cache) = cache {
-            extension = extension.with_cache(cache.clone());
-        }
-        builder = builder.named_extension(name, Box::new(extension));
+        builder = builder.named_extension(name, Box::new(executable(path, cache)));
     }
     builder
 }
@@ -135,45 +140,39 @@ pub(crate) fn builtin_host() -> ExtensionHost<'static> {
 /// [`builtin_host`] with the frontmatter fields the executable extensions
 /// `global` trusts contribute, and nothing else of theirs: what a
 /// first-party command that shows a document's contributed fields, or writes
-/// a document, runs on.
+/// a document, runs on. `None` when they contribute none, so that
+/// [`builtin_host`] does as well and no second host is built.
+///
 /// None of their operations or subscriptions is registered, so the command
-/// runs as it does without them. An executable starts only when the manifest
-/// cache does not hold its manifest.
-pub(crate) fn fields_host(global: &GlobalConfig) -> ExtensionHost<'static> {
+/// runs as it does without them, but each is judged on its whole manifest
+/// ([`ExtensionHostBuilder::fields_of`]): one [`host`] refuses contributes
+/// nothing here either. An executable starts only when the manifest cache
+/// does not hold its manifest.
+pub(crate) fn fields_host(global: &GlobalConfig) -> Option<ExtensionHost<'static>> {
     let cache = rdm_core::root::extension_cache_dir().map(ManifestCache::new);
-    let mut builder = builtins();
-    for (name, path) in global.trusted_extensions() {
-        let mut extension = ExecutableExtension::new(path);
-        if let Some(cache) = &cache {
-            extension = extension.with_cache(cache.clone());
-        }
-        builder = builder.named_extension(name, Box::new(FieldsOnly(extension)));
-    }
-    builder.build()
-}
-
-/// An executable extension that offers only the fields it contributes.
-struct FieldsOnly(ExecutableExtension);
-
-impl Extension for FieldsOnly {
-    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        Ok(Manifest {
-            operations: Vec::new(),
-            subscriptions: Vec::new(),
-            routes: Vec::new(),
-            assets: Vec::new(),
-            ..self.0.manifest()?
+    let builtin = builtin_names();
+    // One trusted under a built-in's name is refused, never started; one
+    // whose manifest cannot be read contributes nothing.
+    let manifests: Vec<(&str, Manifest)> = global
+        .trusted_extensions()
+        .filter(|(name, _)| !builtin.contains(name))
+        .filter_map(|(name, path)| {
+            let manifest = executable(path, cache.as_ref()).manifest().ok()?;
+            Some((name, manifest))
         })
+        .collect();
+    if manifests
+        .iter()
+        .all(|(_, manifest)| manifest.fields.is_empty())
+    {
+        return None;
     }
-
-    fn call(
-        &mut self,
-        op: &str,
-        input: Value,
-        host: &mut dyn Host,
-    ) -> Result<Value, ExtensionError> {
-        self.0.call(op, input, host)
-    }
+    let with_fields = manifests
+        .into_iter()
+        .fold(builtins(), |builder, (name, manifest)| {
+            builder.fields_of(name, manifest)
+        });
+    Some(with_fields.build())
 }
 
 /// The host `rdm serve` hands the server: [`host`]'s extensions — the
@@ -194,10 +193,7 @@ pub(crate) fn server_host(
     let shared: Vec<(String, SharedExecutable)> = global
         .trusted_extensions()
         .map(|(name, path)| {
-            let mut extension = ExecutableExtension::new(path);
-            if let Some(cache) = &cache {
-                extension = extension.with_cache(cache.clone());
-            }
+            let extension = executable(path, cache.as_ref());
             (name.to_string(), SharedExecutable::new(extension))
         })
         .collect();

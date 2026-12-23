@@ -4,10 +4,11 @@
 
 mod support;
 
+use rdm_host::http::{HttpMounts, Resolved};
 use rdm_host::{
-    AdapterFlag, AdapterHints, BodyInput, CommandHint, Error, EventDetail, EventName,
+    AdapterFlag, AdapterHints, AssetSpec, BodyInput, CommandHint, Error, EventDetail, EventName,
     ExtensionHost, FieldOwner, FieldReference, FieldSpec, FlagHint, Manifest, ManifestError,
-    OperationSpec, Ports, RefusalReason,
+    OperationSpec, Ports, RefusalReason, RouteMethod, RouteSpec,
 };
 use rdm_kernel::Store;
 use rdm_kernel::kind::{
@@ -1178,4 +1179,69 @@ fn an_invalid_field_schema_is_reported() {
         RefusalReason::InvalidFieldSchema { kind, field, .. }
             if kind == "widget" && field == "acme_note"
     ));
+}
+
+/// `acme`, with everything a manifest can offer: an operation, a
+/// subscription, a route, an asset and the field `acme_note` of widgets.
+fn offering_everything() -> ScriptedExtension {
+    ext("acme")
+        .subscribe(EventName::PreWrite, &["widget"], EventDetail::Refs)
+        .route(RouteSpec::new(RouteMethod::Get, "/page", "acme.run"))
+        .asset(AssetSpec::text("/app.js", "text/javascript", "let a;"))
+        .field(field("widget", "acme_note"))
+}
+
+#[test]
+fn only_the_fields_are_taken_of_a_manifest_added_for_them() {
+    let kinds = support::kinds();
+    let given = || {
+        let mounts = HttpMounts::new("/x", "/docs/{project}/{kind}/{id}");
+        ExtensionHost::builder(&kinds).http(mounts)
+    };
+    let mut acme = offering_everything().boxed();
+    let manifest = acme.manifest().unwrap();
+    let whole = given().named_extension("acme", acme).build();
+    let host = given().fields_of("acme", manifest).build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    let widget = host.kinds().kind("widget").unwrap();
+    assert_eq!(widget.contributed()[0].field, "acme_note");
+    assert_eq!(names(&host), ["kernel", "acme"]);
+    assert!(host.operation("acme.run").is_none());
+    assert!(host.subscriptions().is_empty());
+    for path in ["/x/acme/page", "/x/acme/app.js"] {
+        assert_ne!(whole.resolve("GET", path), Resolved::NotFound, "{path}");
+        assert_eq!(host.resolve("GET", path), Resolved::NotFound, "{path}");
+    }
+}
+
+/// What a manifest offers beside its fields still decides whether it
+/// registers, so a host of its fields agrees with one of the extension.
+#[test]
+fn a_manifest_added_for_its_fields_is_refused_as_its_extension_is() {
+    let kinds = support::kinds();
+    let acme = || ext("acme").field(field("widget", "acme_note"));
+    let refused_for: [(ScriptedExtension, &str); 4] = [
+        (
+            acme().subscribe(EventName::Validate, &["nope"], EventDetail::Refs),
+            "UnknownKind",
+        ),
+        (
+            acme().op("first.run", false, |_, _| Ok(json!(null))),
+            "OperationConflict",
+        ),
+        (acme().requires("absent", "^1"), "MissingRequirement"),
+        (acme().api("^9"), "ApiUnsupported"),
+    ];
+    for (extension, reason) in refused_for {
+        let mut extension = extension.boxed();
+        let manifest = extension.manifest().unwrap();
+        let given = || ExtensionHost::builder(&kinds).extension(ext("first").boxed());
+        let whole = given().named_extension("acme", extension).build();
+        let fields = given().fields_of("acme", manifest).build();
+        assert_eq!(fields.refusals(), whole.refusals(), "{reason}");
+        let refused = format!("{:?}", fields.refusals());
+        assert!(refused.contains(reason), "{refused}");
+        let widget = fields.kinds().kind("widget").unwrap();
+        assert!(widget.contributed().is_empty(), "{reason}");
+    }
 }

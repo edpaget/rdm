@@ -1791,8 +1791,10 @@ alone. One that shows a document's [contributed fields](#contributed-fields)
 (`rdm task show`, `rdm phase show`, …), or that writes, also knows the fields
 each trusted executable contributes, read from its manifest, so it shows and
 checks them: the executable is started only when its manifest is not cached,
-and nothing else of it is used. So a
-trusted executable's `pre-write` and `validate` subscribers see writes made
+and nothing else of it is used. Its whole manifest is judged as the full host
+judges it (`ExtensionHostBuilder::fields_of`), so one refused there, for an
+operation or a subscription, say, adds no field here either. A trusted
+executable's `pre-write` and `validate` subscribers therefore see writes made
 through `rdm op call`, not writes made by those commands.
 
 ## The `rdm op` entry point

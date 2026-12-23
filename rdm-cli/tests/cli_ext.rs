@@ -23,12 +23,14 @@ use std::time::{Duration, SystemTime};
 
 use predicates::prelude::*;
 use rdm_devtools::ext_fixture::Scenario;
+use rdm_host::{EventDetail, EventName, Subscription};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use every_command::{listed_subcommands, refusal_table, snapshot};
 use ext_fixture::{
-    Fixture, fixture_exe, log_of, path_str, starts, trusted_acme, versioned, write_scenario,
+    Fixture, acme, fixture_exe, log_of, path_str, starts, trust_acme, trusted_acme, versioned,
+    write_scenario,
 };
 
 #[test]
@@ -938,6 +940,55 @@ fn a_first_party_command_takes_only_the_fields_of_a_trusted_extension() {
     fs::remove_file(&exe).unwrap();
     let shown = fx.run_ok(&["task", "show", "t", "--project", "p"]);
     assert!(!shown.contains("acme"), "{shown}");
+}
+
+/// Asserts that a trusted `acme-dag` of `scenario` is refused, for a reason
+/// containing `reason`, and that no command knows its fields then: `rdm task
+/// show` leaves `acme_weight` out, as `task.show` called on the full host
+/// does, and `rdm promote` writes a value its schema would refuse.
+fn assert_refused_with_its_fields(scenario: Scenario, reason: &str) {
+    let fx = Fixture::new();
+    trust_acme(&fx, scenario);
+    let refused = fx.run_json(&["op", "list", "--format", "json"])["refused"].take();
+    assert_eq!(refused[0]["extension"], "acme-dag", "{refused}");
+    assert!(refused.to_string().contains(reason), "{refused}");
+
+    let path = fx.root.path().join("projects/p/tasks/t.md");
+    let text = task_text(&fx).replacen("---\n", "---\nacme_weight: soon\n", 1);
+    fs::write(&path, text).unwrap();
+    for format in ["human", "json"] {
+        let shown = fx.run_ok(&["task", "show", "t", "--project", "p", "--format", format]);
+        assert!(!shown.contains("acme"), "{reason}: {format}: {shown}");
+    }
+    let input = r#"{"project":"p","slug":"t"}"#;
+    let called = fx.run_json(&["op", "call", "task.show", "--input", input]);
+    assert_eq!(called["contributed"], Value::Null, "{reason}");
+
+    // The value is new to the phase, so its schema would be asked.
+    fx.run_ok(&["promote", "t", "--roadmap-slug", "r2", "--project", "p"]);
+    assert!(!path.exists(), "{reason}");
+}
+
+#[test]
+fn an_extension_refused_for_a_subscription_contributes_no_field() {
+    let subscribing = Scenario {
+        subscriptions: vec![Subscription {
+            event: EventName::Validate,
+            kinds: vec!["nope".to_string()],
+            detail: EventDetail::Refs,
+        }],
+        ..acme()
+    };
+    assert_refused_with_its_fields(subscribing, "unknown-kind");
+}
+
+#[test]
+fn an_extension_refused_for_an_operation_contributes_no_field() {
+    let clashing = Scenario {
+        echo_as: vec!["task.show".to_string()],
+        ..acme()
+    };
+    assert_refused_with_its_fields(clashing, "operation-conflict");
 }
 
 /// The relation of each edge from task `t`, as `edge.list` lists them, and

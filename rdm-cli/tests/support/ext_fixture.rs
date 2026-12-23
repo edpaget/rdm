@@ -237,11 +237,10 @@ pub fn path_str(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-/// Installs the fixture as extension `acme-dag` and trusts it in the global
-/// config. It contributes `acme_blocks` (links, their edges under relation
+/// The scenario of extension `acme-dag`. It contributes `acme_blocks` (links, their edges under relation
 /// `blocks`) to tasks, and `acme_weight` (an integer) to tasks, phases,
 /// roadmaps, plans, reviews and runs.
-pub fn trusted_acme(fx: &Fixture) -> PathBuf {
+pub fn acme() -> Scenario {
     let field = |kind: &str, field: &str, schema: Value, rel: Option<&str>| FieldSpec {
         kind: kind.to_string(),
         field: field.to_string(),
@@ -256,13 +255,21 @@ pub fn trusted_acme(fx: &Fixture) -> PathBuf {
         let integer = json!({ "type": "integer" });
         fields.push(field(kind, "acme_weight", integer, None));
     }
-    let exe = fx.install(
-        "acme-dag",
-        Scenario {
-            fields,
-            ..Scenario::new("acme-dag")
-        },
-    );
+    Scenario {
+        fields,
+        ..Scenario::new("acme-dag")
+    }
+}
+
+/// Installs the fixture as extension `acme-dag` ([`acme`]) and trusts it in
+/// the global config.
+pub fn trusted_acme(fx: &Fixture) -> PathBuf {
+    trust_acme(fx, acme())
+}
+
+/// [`trusted_acme`] with `scenario` in place of [`acme`]'s.
+pub fn trust_acme(fx: &Fixture, scenario: Scenario) -> PathBuf {
+    let exe = fx.install("acme-dag", scenario);
     fx.write_global(&format!(
         "[extensions.trusted.acme-dag]\npath = {:?}\n",
         path_str(&exe)
