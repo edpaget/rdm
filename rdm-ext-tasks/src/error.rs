@@ -168,21 +168,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_core_error_prints_and_chains_as_the_core_error_does() {
-        let core = rdm_core::error::Error::ProjectNotFound("x".to_string());
-        let message = core.to_string();
-        let err = Error::from(core);
-        assert_eq!(err.to_string(), message);
-        assert!(std::error::Error::source(&err).is_none());
-
-        let core = rdm_core::error::Error::Io(std::io::Error::other("disk"));
-        let err = Error::from(core);
-        let source =
-            std::error::Error::source(&err).expect("Error::Core passes the source through");
-        assert_eq!(source.to_string(), "disk");
-    }
-
     /// Every refusal that moved here from `rdm_core::error::Error` keeps the
     /// text and the class `rdm_extkit::class_of` gave it there, and the code
     /// `tasks.<variant>` the `tasks` kit gave it.

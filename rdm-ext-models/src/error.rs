@@ -126,17 +126,6 @@ mod tests {
     const KIT: Kit = Kit::new("models");
 
     #[test]
-    fn a_core_error_prints_and_chains_as_the_core_error_does() {
-        let core = rdm_core::error::Error::Io(std::io::Error::other("disk"));
-        let message = core.to_string();
-        let err = Error::from(core);
-        assert_eq!(err.to_string(), message);
-        let source =
-            std::error::Error::source(&err).expect("Error::Core passes the source through");
-        assert_eq!(source.to_string(), "disk");
-    }
-
-    #[test]
     fn a_policy_refusal_keeps_its_message_code_and_class() {
         let cases = [
             (

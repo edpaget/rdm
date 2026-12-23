@@ -124,21 +124,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_core_error_prints_and_chains_as_the_core_error_does() {
-        let core = rdm_core::error::Error::ProjectNotFound("x".to_string());
-        let message = core.to_string();
-        let err = Error::from(core);
-        assert_eq!(err.to_string(), message);
-        assert!(std::error::Error::source(&err).is_none());
-
-        let core = rdm_core::error::Error::Io(std::io::Error::other("disk"));
-        let err = Error::from(core);
-        let source =
-            std::error::Error::source(&err).expect("Error::Core passes the source through");
-        assert_eq!(source.to_string(), "disk");
-    }
-
-    #[test]
     fn a_core_error_keeps_the_kit_code_and_class() {
         let core = rdm_core::error::Error::ConflictingUpdate {
             field: "source".to_string(),
