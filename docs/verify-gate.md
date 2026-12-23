@@ -155,7 +155,10 @@ The verify column is this repo's current value of the key.
 | Feature-matrix tests, release build | no | no | not in its list | yes |
 | `cargo deny check` | no | yes | not in its list | yes |
 
-CI also runs the Emacs package suite in a separate job.
+CI splits its column over three jobs that run in parallel: `lint` (formatting, clippy, the
+shell checks, the feature matrix and `cargo deny check`), `test` (the full suite and
+doctests) and `release-build`. Each job keeps its own dependency cache, because the cache
+key includes the job id. The Emacs package suite runs in a separate job, `emacs`.
 
 ## 5. Reconciliation: `rework` here, `blocked` upstream
 

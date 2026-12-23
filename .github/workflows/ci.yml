@@ -10,8 +10,8 @@ env:
   RUSTFLAGS: "-D warnings"
 
 jobs:
-  ci:
-    name: Lint, Test & Build
+  lint:
+    name: Lint & Feature Matrix
     runs-on: ubuntu-latest
 
     steps:
@@ -53,10 +53,11 @@ jobs:
 
       - name: Feature-matrix check (optional features off)
         # `git` and `server` are optional features of rdm-cli, so a build with
-        # either disabled is a configuration the crate claims to support. The
-        # steps above only ever exercise the default feature set, which is how
-        # an unguarded `rdm_git::` call or a `#[cfg(feature = "git")]` helper
-        # invoked from a feature-agnostic call site reaches `main` unnoticed.
+        # either disabled is a configuration the crate claims to support.
+        # Clippy above and the `test` and `release-build` jobs only ever
+        # exercise the default feature set, which is how an unguarded
+        # `rdm_git::` call or a `#[cfg(feature = "git")]` helper invoked from
+        # a feature-agnostic call site reaches `main` unnoticed.
         run: |
           cargo check -p rdm-cli --no-default-features
           cargo check -p rdm-cli --no-default-features --features server
@@ -68,8 +69,8 @@ jobs:
         # that drives a feature's commands declares `required-features` in
         # rdm-cli/Cargo.toml, so a combination without them skips it; a
         # feature-bound test inside a binary that runs everywhere is gated by
-        # `#[cfg(feature = ...)]`. The job-wide `-D warnings` applies, so dead
-        # test code in a non-default build fails here too.
+        # `#[cfg(feature = ...)]`. The workflow-wide `-D warnings` applies, so
+        # dead test code in a non-default build fails here too.
         run: |
           mise exec node -- cargo nextest run -p rdm-cli --no-default-features
           mise exec node -- cargo nextest run -p rdm-cli --no-default-features --features server
@@ -77,6 +78,30 @@ jobs:
           mise exec node -- cargo nextest run -p rdm-cli --test web --no-default-features --features server,ext-tasks,ext-projects,ext-search,ext-plans,ext-runs,ext-links,ext-roadmaps,ext-reviews,ext-models,ext-gates,ext-web
           mise exec node -- cargo nextest run -p rdm-server --no-default-features
           cargo test --doc -p rdm-server --no-default-features
+
+      - name: Audit dependencies
+        run: cargo deny check
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      - name: Set up mise
+        uses: jdx/mise-action@v5
+        with:
+          install: false
 
       - name: Test
         # Rust owns Codex fixtures/assertions; Node only executes production JS.
@@ -86,11 +111,21 @@ jobs:
         # nextest does not run doctests.
         run: cargo test --doc --workspace
 
+  release-build:
+    name: Release Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94"
+
+      - uses: Swatinem/rust-cache@v2
+
       - name: Build (release)
         run: cargo build --release
-
-      - name: Audit dependencies
-        run: cargo deny check
 
   emacs:
     name: Emacs package suite (${{ matrix.emacs }})
