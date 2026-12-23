@@ -7,5 +7,3 @@ task    task/broken                            body
 review  review/2026-01-10-1000-aaaa            body
 review  review/2026-01-11-1000-bbbb#comment-1  body
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

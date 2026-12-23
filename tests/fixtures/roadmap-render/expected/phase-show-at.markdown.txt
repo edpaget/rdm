@@ -23,8 +23,6 @@ Then tell everyone.
 
 > **Next:** `rdm phase show phase-3-three --project test --roadmap alpha`
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase show 2 --roadmap alpha --format markdown --project test
 status: 0
 --- stdout
@@ -41,5 +39,3 @@ A rewritten phase.
 
 > **Next:** `rdm phase show phase-3-three --project test --roadmap alpha`
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

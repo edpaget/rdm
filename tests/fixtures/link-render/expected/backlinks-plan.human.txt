@@ -7,5 +7,3 @@ plan    plan/plan-b                            implements
 review  review/2026-01-10-1000-aaaa            implements
 review  review/2026-01-11-1000-bbbb#comment-2  body
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

@@ -112,5 +112,3 @@ Add a test.
 
 Reply: Added.
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

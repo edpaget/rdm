@@ -71,5 +71,3 @@ status: 0
   "verdict": "comment"
 }
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

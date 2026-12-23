@@ -17,8 +17,6 @@ status: 0
 
 Another task.
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ rdm task show other --format markdown --project test
 status: 0
 --- stdout
@@ -31,5 +29,3 @@ status: 0
 
 A rewritten task.
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

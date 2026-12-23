@@ -27,8 +27,6 @@ Kind: item
 Path: projects/test/roadmaps/alpha/phase-3-three.md
 Exists: yes
 --- stderr
-
-  (7 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/delta/phase-2-two --project test
 status: 0
 --- stdout
@@ -36,8 +34,6 @@ Kind: item
 Path: projects/test/roadmaps/delta/phase-2-two.md
 Exists: yes
 --- stderr
-
-  (7 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/alpha/phase-2-two --project test
 status: 0
 --- stdout
@@ -45,8 +41,6 @@ Kind: item
 Path: projects/test/roadmaps/alpha/phase-2-two.md
 Exists: no
 --- stderr
-
-  (7 uncommitted change(s) — run `rdm status` for details)
 $ rdm link check --project test
 status: 1
 --- stdout
@@ -61,16 +55,12 @@ task/refers  rdm:phase/alpha/phase-2-two  phase/alpha/phase-2-two
 
 Note: path verification skipped: not inside a source-repo checkout
 --- stderr
-
-  (7 uncommitted change(s) — run `rdm status` for details)
 $ rdm review list --on phase/alpha/phase-3-three --project test
 status: 0
 --- stdout
 Id                    Target                     State      Verdict  Author  Comments
 2026-01-11-1000-aaaa  phase/alpha/phase-3-three  submitted  comment  tester  0/0 open
 --- stderr
-
-  (7 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
@@ -79,5 +69,3 @@ status: 0
 2  Three  not-started  moderate    large  phase-3-three
 3  Four   blocked      -           -      phase-4-four
 --- stderr
-
-  (7 uncommitted change(s) — run `rdm status` for details)

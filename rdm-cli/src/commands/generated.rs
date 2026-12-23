@@ -47,20 +47,19 @@ pub(crate) struct Invocation {
 /// the output property it names, numbered, and is refused with an explicit
 /// `--format json` or `table`. A value flag prints only the output property
 /// it names, alone on one line, or nothing when it is `null` or absent,
-/// whatever the format. After a read-only operation the uncommitted hint is
-/// printed, as every read command prints it.
+/// whatever the format.
 ///
 /// A command whose `command` hint says it runs without a plan repo is not
 /// refused for a root with no `rdm.toml`: it is called, with no workspace,
-/// over the root's store when one opens (a git checkout), and prints no
-/// uncommitted hint. At a root whose store does not open, with or without
-/// an `rdm.toml`, it is called over the root's files read-only, and a write
-/// fails the command, as nothing can be written there. One whose hint names a
-/// `fails_when` output property exits with status 1, once everything is
-/// printed, when its output has that property `true`; one whose hint names
-/// an `exits_with` property exits, once everything is printed, with that
-/// property's value when it is nonzero. One whose hint asks for the command
-/// reference is called with it as call-context entry `adapter.commands`.
+/// over the root's store when one opens (a git checkout). At a root whose
+/// store does not open, with or without an `rdm.toml`, it is called over the
+/// root's files read-only, and a write fails the command, as nothing can be
+/// written there. One whose hint names a `fails_when` output property exits
+/// with status 1, once everything is printed, when its output has that
+/// property `true`; one whose hint names an `exits_with` property exits, once
+/// everything is printed, with that property's value when it is nonzero. One
+/// whose hint asks for the command reference is called with it as
+/// call-context entry `adapter.commands`.
 pub(crate) fn run(
     host: &mut ExtensionHost<'_>,
     op: &GeneratedOp,
@@ -187,11 +186,6 @@ pub(crate) fn run(
             repo.format,
             spell,
         )?;
-    }
-    // A host operation reports the plan repo's state itself.
-    let host_operation = op.extension == RepoExtension::NAME;
-    if !op.spec.mutates && in_repo && store_opens && !host_operation {
-        super::maybe_print_uncommitted_hint(&super::make_store(&repo.root)?);
     }
     super::op::report(&outcome, staged);
     let status = match (&op.shape.fails_when, &op.shape.exits_with) {

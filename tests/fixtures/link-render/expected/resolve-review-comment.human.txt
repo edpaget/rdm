@@ -7,5 +7,3 @@ Exists: yes
 Reviews: task/stamped
 Comment: 2: unresolved
 --- stderr
-
-  (18 uncommitted change(s) — run `rdm status` for details)

@@ -28,8 +28,6 @@ beta     Beta   0/1 done  low
 gamma    Gamma  complete            cleanup
 old      Old    complete
 --- stderr
-
-  (6 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase list --roadmap old --project test
 status: 0
 --- stdout
@@ -37,5 +35,3 @@ status: 0
 1  First   done    -           -      phase-1-first
 2  Second  done    -           -      phase-2-second
 --- stderr
-
-  (6 uncommitted change(s) — run `rdm status` for details)

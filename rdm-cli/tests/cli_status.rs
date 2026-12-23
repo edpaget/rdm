@@ -123,11 +123,11 @@ fn create_one_roadmap(dir: &TempDir, slug: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// AC2 — all seven `git_status()` consumers agree on what counts as a change
+// AC2 — status and commit agree on what counts as a change
 // ---------------------------------------------------------------------------
 
 #[test]
-fn status_commit_hint_and_discard_agree_on_the_user_change_count() {
+fn status_and_commit_agree_on_the_user_change_count() {
     let dir = TempDir::new().unwrap();
     init_repo(&dir);
 
@@ -166,23 +166,7 @@ fn status_commit_hint_and_discard_agree_on_the_user_change_count() {
          never come back, got: {out}"
     );
 
-    // 2. The post-command hint on a read-only command (stderr).
-    let hint = rdm()
-        .arg("--root")
-        .arg(dir.path())
-        .args(["roadmap", "list", "--project", "test"])
-        .assert()
-        .success()
-        .get_output()
-        .stderr
-        .clone();
-    let hint = String::from_utf8(hint).unwrap();
-    assert!(
-        hint.contains("1 uncommitted change(s)"),
-        "the hint must agree with status, got: {hint}"
-    );
-
-    // 3. `rdm commit` — the commit contains exactly the authored file.
+    // 2. `rdm commit` — the commit contains exactly the authored file.
     rdm()
         .arg("--root")
         .arg(dir.path())
@@ -197,6 +181,60 @@ fn status_commit_hint_and_discard_agree_on_the_user_change_count() {
         files,
         vec!["projects/test/roadmaps/only-roadmap/roadmap.md".to_string()],
         "the commit must contain exactly the authored path, got: {files:?}"
+    );
+}
+
+#[test]
+fn a_read_only_command_prints_no_uncommitted_changes_notice() {
+    let dir = TempDir::new().unwrap();
+    init_repo(&dir);
+
+    // The mutating command says its change is staged.
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args([
+            "roadmap",
+            "create",
+            "only-roadmap",
+            "--title",
+            "A Roadmap",
+            "--no-edit",
+            "--project",
+            "test",
+        ])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "staged in this session's changeset",
+        ));
+
+    // Reading over the uncommitted change says nothing about it.
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["roadmap", "list", "--project", "test"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("only-roadmap"))
+        .stdout(predicate::str::contains("uncommitted").not())
+        .stderr(predicate::str::is_empty());
+
+    // `rdm status` still lists it.
+    let out = rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .arg("status")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let listed = listed_changes(&String::from_utf8(out).unwrap());
+    assert_eq!(listed.len(), 1, "got: {listed:?}");
+    assert!(
+        listed[0].contains("projects/test/roadmaps/only-roadmap/roadmap.md"),
+        "got: {listed:?}"
     );
 }
 

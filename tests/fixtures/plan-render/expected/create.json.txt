@@ -27,5 +27,3 @@ status: 0
   "updated": "<today>"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

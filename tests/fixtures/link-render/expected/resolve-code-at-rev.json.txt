@@ -10,5 +10,3 @@ status: 0
   "web_url": "<source>/blob/fecbcc45ba003595deba02c80490165c1ca177c3/src/lib.rs#L3-L5"
 }
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

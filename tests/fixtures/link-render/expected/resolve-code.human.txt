@@ -6,5 +6,3 @@ Path: src/lib.rs
 Lines: L2
 Web URL: <source>/blob/main/src/lib.rs#L2
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

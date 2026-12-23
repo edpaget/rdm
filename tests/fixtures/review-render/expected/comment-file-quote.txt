@@ -55,8 +55,6 @@ status: 0
   }
 }
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)
 $ rdm review show 2026-01-10-1200-cccc --project test
 status: 0
 --- stdout
@@ -79,5 +77,3 @@ Rename it back.
 
 Source: rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

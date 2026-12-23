@@ -25,5 +25,3 @@ project: 32 link(s) checked (7 code link(s), 4 commit link(s)).
 
 - **Note:** path verification skipped: not inside a source-repo checkout
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

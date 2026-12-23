@@ -170,31 +170,6 @@ pub fn open_editor() -> Result<Option<String>> {
     }
 }
 
-/// Prints a hint about uncommitted changes.
-///
-/// Called after read-only commands (list, show, search) so the user is aware
-/// that the data they see includes uncommitted staged mutations.
-///
-/// Counts `report.user`. rdm has no generated-path class, so in the
-/// whole-tree view that is every dirty path — a stale tracked `INDEX.md` left
-/// over from a plan repo that predates the removal of `rdm index` now counts
-/// toward the hint like any other uncommitted file, and `rdm status` lists it
-/// by name.
-#[cfg(feature = "git")]
-pub fn maybe_print_uncommitted_hint(store: &AppStore) {
-    if let Ok(report) = store.git().git_status_report()
-        && !report.user.is_empty()
-    {
-        eprintln!(
-            "\n  ({} uncommitted change(s) — run `rdm status` for details)",
-            report.user.len()
-        );
-    }
-}
-
-#[cfg(not(feature = "git"))]
-pub fn maybe_print_uncommitted_hint(_store: &AppStore) {}
-
 #[cfg(test)]
 mod resolve_body_tests {
     use super::*;

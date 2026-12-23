@@ -11,5 +11,3 @@ Roadmap  Depends on
 beta     alpha
 gamma    alpha
 --- stderr
-
-  (2 uncommitted change(s) — run `rdm status` for details)

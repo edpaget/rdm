@@ -7,5 +7,3 @@ status: 0
   "path": "projects/test/roadmaps/orphan/phase-3-three.md"
 }
 --- stderr
-
-  (18 uncommitted change(s) — run `rdm status` for details)

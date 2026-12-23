@@ -30,5 +30,3 @@ Looks right otherwise.
 
 Applied commit: e86de0e6534c180068b653769108876d01138b9d (source repo)
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

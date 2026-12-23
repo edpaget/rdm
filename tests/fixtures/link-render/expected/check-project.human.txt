@@ -23,5 +23,3 @@ task/broken  rdm:foo/bar  unknown link kind 'foo' in 'rdm:foo/bar' — expected 
 
 Note: path verification skipped: not inside a source-repo checkout
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

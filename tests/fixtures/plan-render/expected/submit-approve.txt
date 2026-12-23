@@ -49,8 +49,6 @@ status: 0
   "updated": "<today>"
 }
 --- stderr
-
-  (2 uncommitted change(s) — run `rdm status` for details)
 $ rdm plan show plan-b --project test
 status: 0
 --- stdout
@@ -69,5 +67,3 @@ Parse with a hand-written lexer.
 
 Then test the parser.
 --- stderr
-
-  (2 uncommitted change(s) — run `rdm status` for details)

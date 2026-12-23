@@ -7,5 +7,3 @@ status: 0
   "web_url": "<source>/commit/02e5ccc709debb289c2e58be6b4016176cd9ac96"
 }
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

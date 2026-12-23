@@ -9,5 +9,3 @@ plan     plan/plan-a                            implements
 review   review/2026-01-10-1000-aaaa            implements via rdm:plan/plan-a
 review   review/2026-01-10-1000-aaaa#comment-1  body
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

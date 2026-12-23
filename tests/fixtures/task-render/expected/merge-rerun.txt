@@ -31,5 +31,3 @@ It drops the last token.
 
 The lexer drops a token.
 --- stderr
-
-  (2 uncommitted change(s) — run `rdm status` for details)

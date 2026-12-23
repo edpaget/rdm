@@ -11,8 +11,6 @@ Roadmap  Title  Progress  Priority  Tags
 alpha    Alpha  1/4 done  high      core
 beta     Beta   0/1 done  low
 --- stderr
-
-  (4 uncommitted change(s) — run `rdm status` for details)
 $ rdm status
 status: 0
 --- stdout

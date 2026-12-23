@@ -5,5 +5,3 @@ Kind: item
 Path: projects/test/tasks/stamped.md
 Exists: yes
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

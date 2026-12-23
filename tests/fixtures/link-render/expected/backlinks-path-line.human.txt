@@ -8,5 +8,3 @@ task/stamped                           body    rdm:src/src/lib.rs@fecbcc45ba0035
 review/2026-01-10-1000-aaaa#comment-1  body    rdm:src/src/lib.rs#L4                                              range
 review/2026-01-10-1000-aaaa#comment-2  anchor  rdm:src/src/lib.rs@02e5ccc709debb289c2e58be6b4016176cd9ac96#L4     range
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

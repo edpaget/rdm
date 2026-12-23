@@ -22,8 +22,6 @@ Promoted from task `other` (priority: low, created: 2026-01-03)
 
 Next: rdm phase show other --project test --roadmap other-roadmap
 --- stderr
-
-  (4 uncommitted change(s) — run `rdm status` for details)
 $ rdm task list --status all --project test
 status: 0
 --- stdout
@@ -34,5 +32,3 @@ finished   Finished             done          critical
 fix-it     Fix it               in-progress   high      bug, lexer
 reviewing  Reviewing            needs-review  medium
 --- stderr
-
-  (4 uncommitted change(s) — run `rdm status` for details)

@@ -14,8 +14,6 @@ status: 0
 2  Two    in-progress  -           -      phase-2-two
 3  Three  not-started  moderate    large  phase-3-three
 --- stderr
-
-  (3 uncommitted change(s) — run `rdm status` for details)
 $ rdm roadmap show alpha --format json --no-body --project test
 status: 0
 --- stdout
@@ -68,5 +66,3 @@ status: 0
   "total_phases": 3
 }
 --- stderr
-
-  (3 uncommitted change(s) — run `rdm status` for details)

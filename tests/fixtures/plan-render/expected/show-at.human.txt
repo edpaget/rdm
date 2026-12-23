@@ -23,8 +23,6 @@ Parse with a hand-written lexer.
 
 Then test the parser.
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ rdm plan show plan-b --format human --project test
 status: 0
 --- stdout
@@ -41,5 +39,3 @@ Change reviews: 2026-01-09-1100-dddd (submitted/approve), 2026-01-09-1200-eeee (
 
 A rewritten plan.
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

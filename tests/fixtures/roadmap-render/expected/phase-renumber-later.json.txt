@@ -51,8 +51,6 @@ status: 0
 3  One    done         -           -      phase-1-one
 4  Four   blocked      -           -      phase-4-four
 --- stderr
-
-  (5 uncommitted change(s) — run `rdm status` for details)
 $ rdm status
 status: 0
 --- stdout

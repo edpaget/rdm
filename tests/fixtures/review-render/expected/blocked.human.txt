@@ -4,5 +4,3 @@ status: 0
 Phase              Title  Reason
 alpha/phase-2-two  Two    Waiting on the vendor.
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

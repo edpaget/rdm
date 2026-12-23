@@ -29,8 +29,6 @@ index 0000000..ebb104c
 @@ -0,0 +1 @@
 +fn parse() {}
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ (in {repo}) rdm review source --on phase/alpha/phase-1-one --base {head:repo} --project test
 status: 0
 --- stdout
@@ -59,5 +57,3 @@ index 0000000..ebb104c
 @@ -0,0 +1 @@
 +fn parse() {}
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

@@ -38,5 +38,3 @@ status: 0
   "verdict": "approve"
 }
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

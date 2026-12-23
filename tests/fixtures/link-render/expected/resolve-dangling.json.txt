@@ -7,5 +7,3 @@ status: 0
   "path": "projects/test/tasks/nope.md"
 }
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

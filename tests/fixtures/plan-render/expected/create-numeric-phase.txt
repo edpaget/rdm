@@ -19,5 +19,3 @@ status: 0
 Slug      Title     Status  Implements
 plan-new  plan-new  draft   rdm:phase/alpha/phase-2-two
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

@@ -13,5 +13,3 @@ status: 0
 1  Start  not-started  -           -      phase-1-start
 9  Nine   not-started  -           -      nine
 --- stderr
-
-  (3 uncommitted change(s) — run `rdm status` for details)

@@ -8,5 +8,3 @@ status: 0
   "reviewed": "task/stamped"
 }
 --- stderr
-
-  (18 uncommitted change(s) — run `rdm status` for details)

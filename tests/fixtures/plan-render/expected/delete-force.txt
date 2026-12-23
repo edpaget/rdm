@@ -11,5 +11,3 @@ Slug      Title     Status      Implements
 plan-b    Plan B    draft       rdm:phase/alpha/phase-1-one
 plan-old  Old plan  superseded  rdm:phase/alpha/phase-1-one
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

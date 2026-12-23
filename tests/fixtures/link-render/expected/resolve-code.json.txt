@@ -8,5 +8,3 @@ status: 0
   "web_url": "<source>/blob/main/src/lib.rs#L2"
 }
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

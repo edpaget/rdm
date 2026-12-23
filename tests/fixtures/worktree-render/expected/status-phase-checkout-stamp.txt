@@ -27,8 +27,6 @@ status: 0
   "title": "One"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ (in {repo}) RDM_DISPATCH_VERIFY="cat {plan}/projects/test/roadmaps/alpha/phase-1-one.md" rdm verify run --project test
 status: 0
 --- stdout
@@ -44,5 +42,3 @@ Build the parser.
 
 verify: passed (cat <plan>/projects/test/roadmaps/alpha/phase-1-one.md)
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

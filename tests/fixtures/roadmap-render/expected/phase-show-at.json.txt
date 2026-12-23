@@ -33,8 +33,6 @@ status: 0
   "title": "Two"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase show 2 --roadmap alpha --format json --project test
 status: 0
 --- stdout
@@ -64,5 +62,3 @@ status: 0
   "title": "Two"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

@@ -52,8 +52,6 @@ status: 0
   }
 }
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)
 $ rdm review show 2026-01-10-1000-aaaa --project test
 status: 0
 --- stdout
@@ -72,5 +70,3 @@ Created: 2026-01-10T10:00:00Z
 
 Which tokens?
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

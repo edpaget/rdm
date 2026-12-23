@@ -21,8 +21,6 @@ Prev: rdm phase show phase-2-two --project test --roadmap alpha
 
 Next: rdm phase show phase-4-four --project test --roadmap alpha
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase update 3 --roadmap alpha --clear-reason --no-edit --project test
 status: 0
 --- stdout
@@ -50,5 +48,3 @@ status: 0
   "title": "Three"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

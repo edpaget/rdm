@@ -27,8 +27,6 @@ status: 0
   "updated": "2026-01-06"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ rdm plan show plan-old --project test
 status: 0
 --- stdout
@@ -43,5 +41,3 @@ Reviews: 2026-01-10-1100-bbbb (submitted/approve)
 
 The first attempt.
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

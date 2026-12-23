@@ -58,8 +58,6 @@ Kind: item
 Path: projects/test/roadmaps/alpha/phase-2-two.md
 Exists: yes
 --- stderr
-
-  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/alpha/phase-3-three --project test
 status: 0
 --- stdout
@@ -67,8 +65,6 @@ Kind: item
 Path: projects/test/roadmaps/alpha/phase-3-three.md
 Exists: yes
 --- stderr
-
-  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/mixed/phase-1-legacy --project test
 status: 0
 --- stdout
@@ -76,8 +72,6 @@ Kind: item
 Path: projects/test/roadmaps/mixed/phase-1-legacy.md
 Exists: yes
 --- stderr
-
-  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/mixed/bare --project test
 status: 0
 --- stdout
@@ -85,8 +79,6 @@ Kind: item
 Path: projects/test/roadmaps/mixed/bare.md
 Exists: yes
 --- stderr
-
-  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm link resolve rdm:phase/mixed/phase-5-bare --project test
 status: 0
 --- stdout
@@ -94,8 +86,6 @@ Kind: item
 Path: projects/test/roadmaps/mixed/bare.md
 Exists: yes
 --- stderr
-
-  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm link check --project test
 status: 0
 --- stdout
@@ -105,16 +95,12 @@ All links resolve cleanly.
 
 Note: path verification skipped: not inside a source-repo checkout
 --- stderr
-
-  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm review list --on phase/alpha/phase-3-three --project test
 status: 0
 --- stdout
 Id                    Target                     State      Verdict  Author  Comments
 2026-01-11-1000-aaaa  phase/alpha/phase-3-three  submitted  comment  tester  0/0 open
 --- stderr
-
-  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
@@ -124,8 +110,6 @@ status: 0
 3  Four   blocked      -           -      phase-4-four
 4  One    done         -           -      phase-1-one
 --- stderr
-
-  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase list --roadmap mixed --project test
 status: 0
 --- stdout
@@ -133,8 +117,6 @@ status: 0
 1  Bare    not-started  -           -      bare
 2  Legacy  done         -           -      phase-1-legacy
 --- stderr
-
-  (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm status
 status: 0
 --- stdout

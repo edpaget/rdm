@@ -65,8 +65,6 @@ status: 0
   "total_phases": 4
 }
 --- stderr
-
-  (2 uncommitted change(s) — run `rdm status` for details)
 $ rdm roadmap show alpha --format json --project test
 status: 0
 --- stdout
@@ -127,5 +125,3 @@ status: 0
   "total_phases": 4
 }
 --- stderr
-
-  (2 uncommitted change(s) — run `rdm status` for details)

@@ -70,5 +70,3 @@ check the id, or set CLAUDE_CONFIG_DIR if Claude Code keeps its data somewhere o
 11111111-2222-4333-8444-555555555555: agent a1 (Survey the parser module): dropped 1 request(s) already counted by main transcript
 11111111-2222-4333-8444-555555555555: workflow-nested agents unverified: an agent spawned below a Workflow agent has never been observed on disk, so any spend it made is not located or counted
 --- stderr ---
-
-  (8 uncommitted change(s) — run `rdm status` for details)

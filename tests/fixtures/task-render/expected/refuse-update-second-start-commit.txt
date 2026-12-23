@@ -26,8 +26,6 @@ status: 0
   "title": "Other"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 (in <source>) $ rdm task update other --start-commit <source-head> --no-edit --project test
 status: 1
 --- stdout

@@ -32,8 +32,6 @@ Roadmap  Title  Progress  Priority  Tags
 alpha    Alpha  1/4 done  high      core
 old      Old    complete
 --- stderr
-
-  (12 uncommitted change(s) — run `rdm status` for details)
 $ rdm commit -m archive alpha
 status: 0
 --- stdout

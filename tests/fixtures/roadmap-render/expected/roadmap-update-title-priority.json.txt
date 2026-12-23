@@ -46,5 +46,3 @@ Progress: 0/1 phases done
 
 Next: rdm phase show phase-1-start --project test --roadmap beta
 --- stderr
-
-  (2 uncommitted change(s) — run `rdm status` for details)

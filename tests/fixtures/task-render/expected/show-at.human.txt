@@ -17,8 +17,6 @@ Created: 2026-01-03
 
 Another task.
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ rdm task show other --format human --project test
 status: 0
 --- stdout
@@ -31,5 +29,3 @@ Created: 2026-01-03
 
 A rewritten task.
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

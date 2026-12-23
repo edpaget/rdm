@@ -39,5 +39,3 @@ status: 0
   "title": "New task"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

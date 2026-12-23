@@ -49,8 +49,6 @@ status: 0
   }
 }
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)
 $ rdm review show 2026-01-10-1200-cccc --project test
 status: 0
 --- stdout
@@ -70,5 +68,3 @@ Anchors degraded: 1
 
 Falls back.
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

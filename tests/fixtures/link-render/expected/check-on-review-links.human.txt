@@ -18,5 +18,3 @@ task/review-links  rdm:review/2026-01-11-1000-bbbb#cX  invalid fragment '#cX' in
 
 Note: path verification skipped: not inside a source-repo checkout
 --- stderr
-
-  (18 uncommitted change(s) — run `rdm status` for details)

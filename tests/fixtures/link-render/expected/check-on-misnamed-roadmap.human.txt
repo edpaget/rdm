@@ -12,5 +12,3 @@ roadmap/delta  rdm:task/nope  task/nope
 
 Note: path verification skipped: not inside a source-repo checkout
 --- stderr
-
-  (18 uncommitted change(s) — run `rdm status` for details)

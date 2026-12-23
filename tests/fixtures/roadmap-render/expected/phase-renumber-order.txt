@@ -17,8 +17,6 @@ status: 0
 3  Two    in-progress  -           -      phase-2-two
 4  One    done         -           -      phase-1-one
 --- stderr
-
-  (6 uncommitted change(s) — run `rdm status` for details)
 $ rdm status
 status: 0
 --- stdout

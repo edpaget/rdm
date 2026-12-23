@@ -39,8 +39,6 @@ status: 0
 2  Two    in-progress  -           -      phase-2-two
 3  Other  not-started  -           -      other
 --- stderr
-
-  (4 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase show 3 --roadmap alpha --project test
 status: 0
 --- stdout
@@ -55,8 +53,6 @@ Another task.
 
 Prev: rdm phase show phase-2-two --project test --roadmap alpha
 --- stderr
-
-  (4 uncommitted change(s) — run `rdm status` for details)
 $ rdm task show other --format json --project test
 status: 0
 --- stdout
@@ -74,5 +70,3 @@ status: 0
   "title": "Other"
 }
 --- stderr
-
-  (4 uncommitted change(s) — run `rdm status` for details)

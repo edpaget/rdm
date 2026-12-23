@@ -21,8 +21,6 @@ status: 0
   "title": "Other"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ rdm task show other --format json --project test
 status: 0
 --- stdout
@@ -39,5 +37,3 @@ status: 0
   "title": "Other"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

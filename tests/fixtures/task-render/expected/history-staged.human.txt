@@ -10,5 +10,3 @@ $ rdm task history staged --format human --project test
 status: 0
 --- stdout
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

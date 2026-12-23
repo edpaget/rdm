@@ -26,8 +26,6 @@ status: 0
   "title": "Fix it"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 $ (in {repo}) RDM_DISPATCH_VERIFY="cat {plan}/projects/test/tasks/fix-it.md" rdm verify run --project test
 status: 0
 --- stdout
@@ -44,5 +42,3 @@ Fix the bug in the lexer.
 
 verify: passed (cat <plan>/projects/test/tasks/fix-it.md)
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

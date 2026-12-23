@@ -16,8 +16,6 @@ status: 0
 4  Three  not-started  moderate    large  phase-3-three
 5  Four   blocked      -           -      phase-4-four
 --- stderr
-
-  (6 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase show two-a --roadmap alpha --project test
 status: 0
 --- stdout
@@ -33,8 +31,6 @@ Prev: rdm phase show phase-1-one --project test --roadmap alpha
 
 Next: rdm phase show phase-2-two --project test --roadmap alpha
 --- stderr
-
-  (6 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase show phase-2-two --roadmap alpha --project test
 status: 0
 --- stdout
@@ -51,8 +47,6 @@ Prev: rdm phase show two-a --project test --roadmap alpha
 
 Next: rdm phase show phase-3-three --project test --roadmap alpha
 --- stderr
-
-  (6 uncommitted change(s) — run `rdm status` for details)
 $ rdm status
 status: 0
 --- stdout

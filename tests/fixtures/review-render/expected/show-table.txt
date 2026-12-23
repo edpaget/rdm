@@ -17,5 +17,3 @@ status: 0
 │ verdict          │ request-changes                                                                                   │
 ╰──────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────╯
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

@@ -8,5 +8,3 @@ rdm:src/gone.rs@02e5ccc709debb289c2e58be6b4016176cd9ac96           code         
 rdm:task/nope                                                      item    no      projects/test/tasks/nope.md
 rdm:task/stamped                                                   item    yes     projects/test/tasks/stamped.md
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

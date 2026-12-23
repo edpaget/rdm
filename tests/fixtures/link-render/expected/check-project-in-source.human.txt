@@ -26,5 +26,3 @@ task/pinned  gone.rs  02e5ccc709debb289c2e58be6b4016176cd9ac96
 
 9 problem(s) found.
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

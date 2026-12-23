@@ -18,5 +18,3 @@ Close reason: superseded elsewhere
 
 Another task.
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

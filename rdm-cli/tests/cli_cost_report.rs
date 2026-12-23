@@ -120,12 +120,9 @@ const REPORT: [&str; 6] = [
 fn report_json(repo: &PlanRepo) -> Value {
     let r = run(repo.rdm().args(REPORT).args(["--format", "json"]));
     assert!(r.ok, "rdm cost report failed: {}", r.stderr);
-    // The report's warnings are inside the JSON: stderr holds only the hint
-    // about the fixture's uncommitted files.
+    // The report's warnings are inside the JSON.
     assert!(
-        r.stderr
-            .lines()
-            .all(|line| line.is_empty() || line.contains("uncommitted change")),
+        r.stderr.is_empty(),
         "json stderr holds no warning: {}",
         r.stderr
     );

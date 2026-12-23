@@ -16,5 +16,3 @@ Created: 2026-01-02
 Tags: one, two
 Plans: plan-a (approved)
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

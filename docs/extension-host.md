@@ -1878,12 +1878,10 @@ other: refused by a repo too new for this rdm, by unmet required
 extensions and without an `rdm.toml`; it runs as one top-level call with
 the review author as actor, prints the staged notice for a mutating
 operation, and warns of each `post-write` failure, as `rdm op call` does.
-After a read-only operation it prints the uncommitted-changes hint every
-read command prints. A command whose `command` hint sets
-`without_plan_repo` is the exception to the `rdm.toml` refusal (a repo too
-new is still refused): at a root with no `rdm.toml` its operation is called
-with no workspace attached over the root's own store when one opens (a git
-checkout), and no uncommitted hint is printed. At a root whose store does
+A command whose `command` hint sets `without_plan_repo` is the exception to
+the `rdm.toml` refusal (a repo too new is still refused): at a root with no
+`rdm.toml` its operation is called with no workspace attached over the
+root's own store when one opens (a git checkout). At a root whose store does
 not open — not a git checkout, with or without an `rdm.toml` — it is
 called over the root's files read-only, and an operation that writes there
 fails the command (exit 1, `no plan repo at <root>: nothing was written`).

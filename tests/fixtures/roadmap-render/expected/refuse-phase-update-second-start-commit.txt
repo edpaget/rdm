@@ -39,8 +39,6 @@ status: 0
   "title": "Two"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)
 (in <source>) $ rdm phase update 2 --roadmap alpha --start-commit <source-head> --no-edit --project test
 status: 1
 --- stdout

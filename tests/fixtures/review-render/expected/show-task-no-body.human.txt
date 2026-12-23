@@ -18,5 +18,3 @@ Submitted: 2026-01-11T10:05:00Z
 
 ### Comment 2 — open (unresolved)
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

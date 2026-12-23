@@ -45,5 +45,3 @@ status: 0
   "total_phases": 0
 }
 --- stderr
-
-  (2 uncommitted change(s) — run `rdm status` for details)

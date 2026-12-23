@@ -12,5 +12,3 @@ phase/alpha/phase-10-ten  rdm:phase/alpha/phase-9-gone  phase/alpha/phase-9-gone
 
 Note: path verification skipped: not inside a source-repo checkout
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

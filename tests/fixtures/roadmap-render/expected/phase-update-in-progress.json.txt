@@ -40,5 +40,3 @@ status: 0
   "title": "Three"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

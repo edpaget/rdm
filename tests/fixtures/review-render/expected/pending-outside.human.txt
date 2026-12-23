@@ -5,5 +5,3 @@ Kind   Item               Title
 phase  alpha/phase-1-one  One
 task   fix-it             Fix it
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

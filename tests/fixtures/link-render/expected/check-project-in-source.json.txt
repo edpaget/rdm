@@ -99,5 +99,3 @@ status: 1
   "unresolved_commits": []
 }
 --- stderr
-
-  (17 uncommitted change(s) — run `rdm status` for details)

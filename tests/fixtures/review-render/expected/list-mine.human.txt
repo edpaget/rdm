@@ -8,5 +8,3 @@ Id                    Target                                           State    
 2026-01-10-1100-bbbb  roadmap/alpha                                    draft                       tester  0/0 open
 2026-01-10-1000-aaaa  task/fix-it                                      draft                       tester  0/0 open
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)

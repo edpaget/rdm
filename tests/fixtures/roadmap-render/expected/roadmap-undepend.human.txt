@@ -9,5 +9,3 @@ status: 0
 --- stdout
 No dependencies found.
 --- stderr
-
-  (2 uncommitted change(s) — run `rdm status` for details)

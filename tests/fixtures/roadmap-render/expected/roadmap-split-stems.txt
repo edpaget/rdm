@@ -13,8 +13,6 @@ status: 0
 1  One    done         -           -      phase-1-one
 2  Three  not-started  moderate    large  phase-3-three
 --- stderr
-
-  (8 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase list --roadmap delta --project test
 status: 0
 --- stdout
@@ -22,13 +20,9 @@ status: 0
 1  Two    in-progress  -           -      phase-2-two
 2  Four   blocked      -           -      phase-4-four
 --- stderr
-
-  (8 uncommitted change(s) — run `rdm status` for details)
 $ rdm roadmap deps --project test
 status: 0
 --- stdout
 Roadmap  Depends on
 beta     alpha
 --- stderr
-
-  (8 uncommitted change(s) — run `rdm status` for details)

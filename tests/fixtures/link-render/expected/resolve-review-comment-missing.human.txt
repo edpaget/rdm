@@ -6,5 +6,3 @@ Path: projects/test/reviews/2026-01-11-1000-bbbb.md
 Exists: no
 Reviews: task/stamped
 --- stderr
-
-  (18 uncommitted change(s) — run `rdm status` for details)

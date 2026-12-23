@@ -13,5 +13,3 @@ fix-it     Fix it               in-progress   high      bug, lexer
 other      Other, renamed       open          critical
 reviewing  Reviewing            needs-review  medium
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

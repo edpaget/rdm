@@ -20,5 +20,3 @@ status: 0
   "title": "Finished"
 }
 --- stderr
-
-  (1 uncommitted change(s) — run `rdm status` for details)

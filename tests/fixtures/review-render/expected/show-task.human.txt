@@ -24,5 +24,3 @@ Which bug?
 
 Add a test.
 --- stderr
-
-  (14 uncommitted change(s) — run `rdm status` for details)
