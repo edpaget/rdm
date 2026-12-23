@@ -239,8 +239,8 @@ pub fn path_str(path: &Path) -> &str {
 
 /// Installs the fixture as extension `acme-dag` and trusts it in the global
 /// config. It contributes `acme_blocks` (links, their edges under relation
-/// `blocks`) and `acme_weight` (an integer) to tasks, and `acme_weight` to
-/// phases too.
+/// `blocks`) to tasks, and `acme_weight` (an integer) to tasks, phases,
+/// roadmaps, plans, reviews and runs.
 pub fn trusted_acme(fx: &Fixture) -> PathBuf {
     let field = |kind: &str, field: &str, schema: Value, rel: Option<&str>| FieldSpec {
         kind: kind.to_string(),
@@ -251,14 +251,15 @@ pub fn trusted_acme(fx: &Fixture) -> PathBuf {
         }),
     };
     let links = json!({ "type": "array", "items": { "type": "string" } });
+    let mut fields = vec![field("task", "acme_blocks", links, Some("blocks"))];
+    for kind in ["task", "phase", "roadmap", "plan", "review", "run"] {
+        let integer = json!({ "type": "integer" });
+        fields.push(field(kind, "acme_weight", integer, None));
+    }
     let exe = fx.install(
         "acme-dag",
         Scenario {
-            fields: vec![
-                field("task", "acme_blocks", links, Some("blocks")),
-                field("task", "acme_weight", json!({ "type": "integer" }), None),
-                field("phase", "acme_weight", json!({ "type": "integer" }), None),
-            ],
+            fields,
             ..Scenario::new("acme-dag")
         },
     );

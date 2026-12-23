@@ -732,12 +732,22 @@ fn a_gates_enabled_repo_requires_the_gates_extension() {
 /// The input of `acme-dag.set-field` giving `field` of task `t` the value
 /// `value`.
 fn set_field(field: &str, value: Value) -> String {
-    json!({ "project": "p", "doc": "task/t", "field": field, "value": value }).to_string()
+    set_field_of("task/t", field, value)
+}
+
+/// [`set_field`], of document `doc`.
+fn set_field_of(doc: &str, field: &str, value: Value) -> String {
+    json!({ "project": "p", "doc": doc, "field": field, "value": value }).to_string()
 }
 
 /// Has the trusted `acme-dag` give `field` of task `t` the value `value`.
 fn acme_sets(fx: &Fixture, field: &str, value: Value) {
-    let input = set_field(field, value);
+    acme_sets_of(fx, "task/t", field, value);
+}
+
+/// [`acme_sets`], of document `doc`.
+fn acme_sets_of(fx: &Fixture, doc: &str, field: &str, value: Value) {
+    let input = set_field_of(doc, field, value);
     fx.run_json(&["op", "call", "acme-dag.set-field", "--input", &input]);
 }
 
@@ -806,6 +816,80 @@ fn task_show_includes_contributed_fields_in_every_format() {
             { "extension": "acme-dag", "field": "acme_weight", "value": 3 },
         ])
     );
+}
+
+/// Task `slug` of project `p`, created with nothing in it.
+fn create_task(fx: &Fixture, slug: &str) {
+    let create = ["task", "create", slug, "--title", slug, "--body", "Task."];
+    fx.run_ok(&[&create[..], &["--no-edit", "--project", "p"]].concat());
+}
+
+#[test]
+fn each_show_command_includes_its_documents_contributed_field() {
+    let fx = Fixture::new();
+    trusted_acme(&fx);
+    let json = |args: &[&str]| {
+        let scope = ["--project", "p", "--format", "json"];
+        fx.run_json(&[args, &scope].concat())
+    };
+    let plan = ["plan", "create", "how", "--implements", "phase/r/one"];
+    json(&[&plan[..], &["--title", "How", "--body", "So.", "--no-edit"]].concat());
+    let start = ["review", "start", "--on", "task/t", "--author", "ann"];
+    let review = json(&[&start[..], &["--no-edit"]].concat())["id"].take();
+    let review = review.as_str().unwrap();
+    let record = ["run", "record", "--driver", "autopilot", "--task", "t"];
+    let run = json(&record)["id"].take();
+    let run = run.as_str().unwrap();
+
+    let shows: [(String, &[&str]); 6] = [
+        ("task/t".to_string(), &["task", "show", "t"]),
+        ("roadmap/r".to_string(), &["roadmap", "show", "r"]),
+        (
+            "phase/r/one".to_string(),
+            &["phase", "show", "1", "--roadmap", "r"],
+        ),
+        ("plan/how".to_string(), &["plan", "show", "how"]),
+        (format!("review/{review}"), &["review", "show", review]),
+        (format!("run/{run}"), &["run", "show", run]),
+    ];
+    // A weight of its own for each, so none can show another's.
+    for (weight, (doc, _)) in shows.iter().enumerate() {
+        acme_sets_of(&fx, doc, "acme_weight", json!(weight));
+    }
+    let shown: Vec<(&str, Value)> = shows
+        .iter()
+        .map(|(doc, show)| (doc.as_str(), json(show)["contributed"].take()))
+        .collect();
+    let expected: Vec<(&str, Value)> = shows
+        .iter()
+        .enumerate()
+        .map(|(weight, (doc, _))| {
+            let field = json!({ "extension": "acme-dag", "field": "acme_weight", "value": weight });
+            (doc.as_str(), json!([field]))
+        })
+        .collect();
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn a_changed_tasks_output_includes_its_contributed_field() {
+    let fx = Fixture::new();
+    trusted_acme(&fx);
+    create_task(&fx, "twin");
+    acme_sets(&fx, "acme_weight", json!(3));
+    acme_sets_of(&fx, "task/twin", "acme_weight", json!(5));
+    let call =
+        |op: &str, input: Value| fx.run_json(&["op", "call", op, "--input", &input.to_string()]);
+    let weighs =
+        |weight: u32| json!([{ "extension": "acme-dag", "field": "acme_weight", "value": weight }]);
+
+    let update = json!({ "project": "p", "slug": "t", "priority": "high" });
+    let updated = call("task.update", update);
+    assert_eq!(updated["task"]["contributed"], weighs(3), "{updated}");
+    // The survivor's own value, not the merged task's.
+    let merge = json!({ "project": "p", "survivor": "t", "from": ["twin"] });
+    let merged = call("task.merge", merge);
+    assert_eq!(merged["survivor"]["contributed"], weighs(3), "{merged}");
 }
 
 #[test]
