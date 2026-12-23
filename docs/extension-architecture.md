@@ -817,7 +817,8 @@ independently revertible. The operator has committed to the whole sequence
    D6), so the accepted forms and every error text are unchanged; that
    parser stays as the shared item-reference grammar, in
    `rdm_core::model`, when reviews move. Byte-for-byte goldens pin every command's
-   output (`cli_link_render`, `cli_history_render`, `cli_migrate_render`).
+   output (the `link`, `history` and `migrate` families of rdm-cli's
+   `cli_snapshots` test).
    Three accepted deviations: run records are now read by `link check` and
    backlinks like every other kind (a run body's link is a backlink, and a
    malformed run file fails both commands); a numeric phase reference

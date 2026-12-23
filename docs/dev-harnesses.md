@@ -24,6 +24,23 @@ These harnesses were ported to Rust by the `rust-test-suite-consolidation` roadm
 | `verify-session-identity.sh`, `verify-scoped-commit.sh`, `verify-lost-update.sh`, `verify-journal-truncation-race.sh` | `cargo nextest run -p rdm-cli --test concurrency` |
 | `verify-worktree-temp-hygiene.sh`, `verify-git-config-isolation.sh` | nothing: their nextest replacement was deleted too, and no test took its place |
 
+## Accepting a change in CLI output
+
+`rdm-cli/tests/cli_snapshots/` runs `rdm` against throwaway plan repos and compares what it records with one stored file per case, `snapshots/<family>/<case>.snap`. A file holds the case's commands, each with its exit status, stdout and stderr, and any files the case reads back, with paths, dates and other values that change from run to run masked. The families are command families, one module each.
+
+A test run never writes a snapshot (`.config/insta.yaml`), in CI or on your machine. A case whose record differs from its file, or that has no file, fails, and the failure names every such case in its test. When the change is intended:
+
+```bash
+cargo insta test -p rdm-cli --test cli_snapshots --review   # look at each difference, accept or reject it
+cargo insta test -p rdm-cli --test cli_snapshots --accept   # accept them all, then read `git diff`
+```
+
+`mise install` provides `cargo insta`. Commit the changed `.snap` files with the change that caused them. `cargo insta pending-snapshots` lists what an interrupted run left behind, and `cargo insta reject` removes it.
+
+To add a case, add one entry to a list in its family's module and accept its snapshot. A `#[test]` runs a named group of cases, so `cargo nextest run -p rdm-cli --test cli_snapshots roadmap::phase_remove` runs one group. Keep a group to at most ten runs of `rdm`, and split it by topic when it grows past that: under load a larger group becomes one of the slowest tests of a full run. A single case that needs more runs is a group of its own.
+
+After removing or renaming a case, find the snapshots nothing uses with `cargo insta test -p rdm-cli --test cli_snapshots --unreferenced=warn`, or delete them with `--unreferenced=delete`. Nothing does this for you.
+
 ## Exceptions to `cargo nextest run`
 
 `cargo nextest run` is the contributor acceptance command. The small set of checks it does not run — each justified in `docs/test-migration-inventory.md` § 10 — is:
