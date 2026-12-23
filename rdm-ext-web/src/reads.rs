@@ -2,7 +2,7 @@
 //! extensions, called through the host.
 
 use rdm_core::config::QuickFilter;
-use rdm_host::{Error, ExtensionError, Host, HostStore, Pages};
+use rdm_host::{Error, ExtensionError, Fragment, Host, HostStore, Pages, SlotQuery};
 use rdm_kernel::kind::KindRegistry;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -72,6 +72,17 @@ impl<'h> Reads<'h> {
             Err(Error::UnknownOperation { op: missing }) if missing == op => Ok(None),
             Err(err) => Err(err.into()),
         }
+    }
+
+    /// What the extensions put in the slot `query` names
+    /// ([`Host::fragments`]).
+    ///
+    /// # Errors
+    ///
+    /// The host's, when it could not be asked: an extension that fails is a
+    /// fragment that says so.
+    pub(crate) fn fragments(&mut self, query: &SlotQuery) -> Result<Vec<Fragment>, ExtensionError> {
+        self.host.fragments(query).map_err(ExtensionError::from)
     }
 
     /// The kinds of document the host registers.

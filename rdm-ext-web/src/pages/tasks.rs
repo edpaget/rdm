@@ -123,6 +123,7 @@ pub(crate) fn list_tasks(reads: &mut Reads<'_>, request: &Request) -> Answer {
             let task_list_path = format!("/projects/{project}/tasks");
             let quick_filters = reads.quick_filter_views(&task_list_path, filters.tag.as_deref());
             let page = TaskListPage {
+                chrome: reads.chrome(Some(&project))?,
                 project,
                 tasks: rows,
                 show_completed,
@@ -184,7 +185,11 @@ pub(crate) fn get_task(reads: &mut Reads<'_>, request: &Request) -> Answer {
             let body_html = page_reviews.render_body(&body, annotated, &body_links);
             let status = text(&task, "status");
             let priority = text(&task, "priority");
+            let doc = format!("task/{task_slug}");
+            let aside = reads.document_slot("task.aside", &project, doc, filters.at.as_deref())?;
             let page = TaskDetailPage {
+                chrome: reads.chrome(Some(&project))?,
+                aside,
                 project,
                 slug: task_slug,
                 title: text(&task, "title"),

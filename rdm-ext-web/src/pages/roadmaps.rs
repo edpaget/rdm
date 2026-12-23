@@ -124,6 +124,7 @@ pub(crate) fn list_roadmaps(reads: &mut Reads<'_>, request: &Request) -> Answer 
                 filters.tag.as_deref(),
             );
             let page = RoadmapsPage {
+                chrome: reads.chrome(Some(&project))?,
                 project,
                 roadmaps: views,
                 show_completed,
@@ -310,9 +311,15 @@ pub(crate) fn get_roadmap(reads: &mut Reads<'_>, request: &Request) -> Answer {
                     body_html,
                 });
             }
+            let slug = text(&detail, "slug");
+            let doc = format!("roadmap/{slug}");
+            let header =
+                reads.document_slot("roadmap.header", &project, doc, filters.at.as_deref())?;
             let page = RoadmapDetailPage {
+                chrome: reads.chrome(Some(&project))?,
+                header,
                 project,
-                slug: text(&detail, "slug"),
+                slug,
                 title: text(&detail, "title"),
                 status_class: status.clone(),
                 status,

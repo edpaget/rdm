@@ -2,6 +2,7 @@
 
 use askama::Template;
 
+use crate::chrome::{Chrome, Fragments};
 use crate::quick_filters::QuickFilterView;
 
 /// The CSS badge class of phase status `status`: the status itself, which
@@ -303,6 +304,8 @@ pub(crate) struct ProjectView {
 #[derive(Template)]
 #[template(path = "index.html")]
 pub(crate) struct IndexPage {
+    /// What the extensions add to every page.
+    pub(crate) chrome: Chrome,
     /// All projects.
     pub(crate) projects: Vec<ProjectView>,
 }
@@ -336,6 +339,8 @@ pub(crate) struct RoadmapSummaryView {
 #[derive(Template)]
 #[template(path = "roadmaps.html")]
 pub(crate) struct RoadmapsPage {
+    /// What the extensions add to every page.
+    pub(crate) chrome: Chrome,
     /// Project name.
     pub(crate) project: String,
     /// All roadmaps with progress.
@@ -384,6 +389,10 @@ pub(crate) struct PhaseRow {
 #[derive(Template)]
 #[template(path = "roadmap_detail.html")]
 pub(crate) struct RoadmapDetailPage {
+    /// What the extensions add to every page.
+    pub(crate) chrome: Chrome,
+    /// What the extensions put under its title.
+    pub(crate) header: Fragments,
     /// Project name.
     pub(crate) project: String,
     /// Roadmap slug.
@@ -432,6 +441,10 @@ pub(crate) struct RoadmapDetailPage {
 #[derive(Template)]
 #[template(path = "phase_detail.html")]
 pub(crate) struct PhaseDetailPage {
+    /// What the extensions add to every page.
+    pub(crate) chrome: Chrome,
+    /// What the extensions put beside it.
+    pub(crate) aside: Fragments,
     /// Project name.
     pub(crate) project: String,
     /// Roadmap slug.
@@ -502,6 +515,8 @@ pub(crate) struct TaskRow {
 #[derive(Template)]
 #[template(path = "task_list.html")]
 pub(crate) struct TaskListPage {
+    /// What the extensions add to every page.
+    pub(crate) chrome: Chrome,
     /// Project name.
     pub(crate) project: String,
     /// Filtered tasks.
@@ -518,6 +533,10 @@ pub(crate) struct TaskListPage {
 #[derive(Template)]
 #[template(path = "task_detail.html")]
 pub(crate) struct TaskDetailPage {
+    /// What the extensions add to every page.
+    pub(crate) chrome: Chrome,
+    /// What the extensions put beside it.
+    pub(crate) aside: Fragments,
     /// Project name.
     pub(crate) project: String,
     /// Task slug.
@@ -561,6 +580,8 @@ pub(crate) struct TaskDetailPage {
 
 /// A single search result row for the search results page.
 pub(crate) struct SearchResultRow {
+    /// What the extensions put with it.
+    pub(crate) fragments: Fragments,
     /// Item kind ("roadmap", "phase", or "task").
     pub(crate) kind: String,
     /// Human-readable title.
@@ -575,6 +596,10 @@ pub(crate) struct SearchResultRow {
 #[derive(Template)]
 #[template(path = "search_results.html")]
 pub(crate) struct SearchResultsPage {
+    /// What the extensions add to every page.
+    pub(crate) chrome: Chrome,
+    /// The notices of the extensions that failed to add to the hits.
+    pub(crate) notices: Fragments,
     /// Project name.
     pub(crate) project: String,
     /// The search query.
@@ -597,6 +622,8 @@ pub(crate) struct WidenLink {
 #[derive(Template)]
 #[template(path = "annotations.html")]
 pub(crate) struct AnnotationsPage {
+    /// What the extensions add to every page.
+    pub(crate) chrome: Chrome,
     /// Project name.
     pub(crate) project: String,
     /// The queried location (`src/<path>…` or `src@<sha>`).
@@ -645,6 +672,8 @@ mod tests {
 
     fn revision_page_html(revision: Option<String>) -> String {
         let page = TaskDetailPage {
+            chrome: Chrome::default(),
+            aside: Fragments::default(),
             project: "demo".to_string(),
             slug: "fix-bug".to_string(),
             title: "Fix the bug".to_string(),
@@ -699,6 +728,8 @@ mod tests {
 
     fn roadmap_detail_html(revision: Option<String>) -> String {
         let page = RoadmapDetailPage {
+            chrome: Chrome::default(),
+            header: Fragments::default(),
             project: "demo".to_string(),
             slug: "alpha".to_string(),
             title: "Alpha Roadmap".to_string(),
@@ -729,6 +760,8 @@ mod tests {
     #[test]
     fn roadmap_detail_pinned_revision_renders_summary_only_disclosures() {
         let page = RoadmapDetailPage {
+            chrome: Chrome::default(),
+            header: Fragments::default(),
             project: "demo".to_string(),
             slug: "alpha".to_string(),
             title: "Alpha Roadmap".to_string(),
@@ -787,6 +820,8 @@ mod tests {
 
     fn phase_detail_html(revision: Option<String>) -> String {
         let page = PhaseDetailPage {
+            chrome: Chrome::default(),
+            aside: Fragments::default(),
             project: "demo".to_string(),
             roadmap: "alpha".to_string(),
             stem: "phase-1-core".to_string(),

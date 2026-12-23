@@ -72,7 +72,7 @@ An extension describes itself with a `Manifest`, read once, at registration:
   operations answer and the static files it serves; see
   [HTTP routes and assets](#http-routes-and-assets).
 - **`slots`** names the places in the server's own pages the extension
-  fills, each with one of its operations. There are five:
+  fills, each with one of its operations ([Slots](#slots)). There are five:
   `task.aside`, `phase.aside`, `roadmap.header`, `nav` and `search.result`.
   An extension fills a slot at most once, with an operation that is read-only
   and not `local`. One that declares any should require `^0.1.11`.
@@ -1125,6 +1125,52 @@ has no parameter and, on a page of a project, those whose only parameter is
 `{project}`, filled. A titled route with any other parameter is not listed,
 since nothing could fill its link, nor one that is a `page`, which documents
 link to already.
+
+### Slots
+
+A slot is a place on `web`'s project pages that other extensions may fill.
+An extension names it in its manifest's [`slots`](#manifest) with the
+operation that fills it, which the host calls with a `SlotRequest` when the
+page is asked for as HTML ([`fragments`](#the-host-an-extension-sees)); a JSON
+or HAL answer asks nobody.
+
+| Slot | Where | Sent, besides `slot`, `mount` and `pages` |
+|---|---|---|
+| `task.aside` | a task's page, before "Referenced by" | `project`, `doc` (`task/<slug>`), `at` when an earlier revision is shown |
+| `phase.aside` | a phase's page, likewise | `project`, `doc` (`phase/<roadmap>/<stem>`), `at` |
+| `roadmap.header` | a roadmap's page, under its facts | `project`, `doc` (`roadmap/<slug>`), `at` |
+| `nav` | every page, under the breadcrumbs, after the links to the extensions' [pages](#routes) | `project`, when the page has one |
+| `search.result` | each hit of a search, with its snippet | `project`, and every hit in `docs` |
+
+```json
+{ "slot": "task.aside", "project": "p", "doc": "task/fix-it", "mount": "/x/acme",
+  "pages": { "documents": {}, "fallback": "/projects/{project}/docs/{kind}/{id}" } }
+```
+
+The answer is `{ "html": "<p>…</p>" }`, or `{}` when there is nothing to show:
+the page then holds no trace of the extension. `search.result` is asked once
+for the whole page, not once per hit, and answers `{ "docs": { "task/fix-it":
+"<p>…</p>" } }`, by the labels it was sent.
+
+- **Marked.** Each fragment stands in an element that names its extension
+  (`<section class="ext-fragment" data-ext="acme">`), with the name visible.
+  Fragments keep the order the extensions were given in, the built-ins
+  first.
+- **Not sanitised.** The HTML goes into the page as it is, so it can bring
+  scripts, and nothing escapes for the extension: it must escape what it did
+  not write itself. A script or a stylesheet is an [asset](#assets) of the
+  extension's, linked below its `mount`; one that keeps a fragment fresh
+  fetches a route of its own.
+- **A failure is a notice.** An extension that fails, crashes, is busy or
+  takes too long ([Deadlines](#deadlines-and-transport-faults)) leaves
+  a line in its place that says so, and the page is answered with its own
+  status. The error itself, which may name files, is not shown: `rdm serve`
+  prints it as a `WARN:` line.
+- **It costs the page time.** The page waits for each extension it asks, 3 s
+  at most and 6 s for all. A page asks for its own slot before `nav`. So a
+  slow extension costs every page that asks it 3 s until it is mended or
+  untrusted, and one that needs longer than that to start is stopped each
+  time and never gets going from a page alone.
 
 ## Guarding calls
 

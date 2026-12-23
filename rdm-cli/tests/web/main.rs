@@ -9,6 +9,7 @@ mod change_reviews;
 mod code_annotations;
 #[cfg(feature = "git")]
 mod docs;
+mod extension_ui;
 mod git_history;
 #[cfg(feature = "git")]
 mod host_writes;

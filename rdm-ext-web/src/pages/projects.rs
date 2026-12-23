@@ -66,6 +66,7 @@ pub(crate) fn list_projects(reads: &mut Reads<'_>, request: &Request) -> Answer 
         Format::Html => {
             let page = IndexPage {
                 projects: project_views(&projects),
+                chrome: reads.chrome(None)?,
             };
             respond::page(&page)
         }

@@ -71,11 +71,10 @@ pub(crate) fn search_items(reads: &mut Reads<'_>, request: &Request) -> Answer {
         input["min_score_ratio"] = json!(ratio);
     }
     let results: Vec<Value> = reads.read("search.query", input)?;
-    // The page of the document a result names.
-    let href = |result: &Value| {
-        let doc = DocRef::new(text(result, "kind"), text(result, "identifier"));
-        reads.pages().document(&project, &doc)
-    };
+    // The document a result names, and its page.
+    let doc = |result: &Value| DocRef::new(text(result, "kind"), text(result, "identifier"));
+    let pages = reads.pages();
+    let href = |result: &Value| pages.document(&project, &doc(result));
 
     match format {
         Format::Data => {
@@ -96,9 +95,12 @@ pub(crate) fn search_items(reads: &mut Reads<'_>, request: &Request) -> Answer {
             respond::data(request, resource)
         }
         Format::Html => {
+            let labels = results.iter().map(|result| doc(result).label()).collect();
+            let mut hits = reads.hits(&project, labels)?;
             let rows: Vec<SearchResultRow> = results
                 .iter()
                 .map(|result| SearchResultRow {
+                    fragments: hits.by_doc.remove(&doc(result).label()).unwrap_or_default(),
                     href: href(result),
                     kind: text(result, "kind"),
                     title: text(result, "title"),
@@ -106,6 +108,8 @@ pub(crate) fn search_items(reads: &mut Reads<'_>, request: &Request) -> Answer {
                 })
                 .collect();
             let page = SearchResultsPage {
+                chrome: reads.chrome(Some(&project))?,
+                notices: hits.notices,
                 project,
                 query,
                 results: rows,

@@ -120,6 +120,7 @@ pub(crate) fn get_annotations(reads: &mut Reads<'_>, request: &Request) -> Answe
                 .map(|link| widen_links(reads.pages(), &project, &link))
                 .unwrap_or_default();
             let page = AnnotationsPage {
+                chrome: reads.chrome(Some(&project))?,
                 target_label: target,
                 widen,
                 source_note,

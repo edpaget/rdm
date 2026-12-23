@@ -1,0 +1,5 @@
+{% for view in views %}<section class="ext-fragment" data-ext="{{ view.extension }}" aria-label="From extension {{ view.extension }}">
+<p class="ext-name">{{ view.extension }}</p>
+{% match view.shown %}{% when Shown::Html with (html) %}{{ html|safe }}{% when Shown::Notice with (notice) %}<p class="ext-notice" role="status">{{ notice }}</p>{% endmatch %}
+</section>
+{% endfor %}

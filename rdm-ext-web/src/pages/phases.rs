@@ -191,7 +191,11 @@ pub(crate) fn get_phase(reads: &mut Reads<'_>, request: &Request) -> Answer {
             let annotated = draft_panel.as_ref().is_some_and(|p| p.draft.is_some());
             let body_html = page_reviews.render_body(&body, annotated, &body_links);
             let status = text(&phase, "status");
+            let doc = format!("phase/{roadmap}/{stem}");
+            let aside = reads.document_slot("phase.aside", &project, doc, filters.at.as_deref())?;
             let page = PhaseDetailPage {
+                chrome: reads.chrome(Some(&project))?,
+                aside,
                 project,
                 roadmap,
                 stem,

@@ -21,6 +21,10 @@
 //! page. The links to the extension's own pages and assets start at the
 //! root: it is written to be mounted at `/`.
 //!
+//! **Other extensions' parts.** An HTML page asks the host what the other
+//! extensions put in its slots ([`rdm_host::ui`]) and shows it, and lists the
+//! pages of their own. A JSON or HAL answer asks nobody.
+//!
 //! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core`, the shared
 //! `rdm-extkit` and `rdm-html`, and on no other extension crate. The `rdm`
 //! binary compiles it in behind its default `ext-web` cargo feature.
@@ -43,6 +47,7 @@
 //! ```
 
 mod annotation_views;
+mod chrome;
 mod documents;
 mod pages;
 mod quick_filters;
@@ -92,8 +97,8 @@ impl WebExtension {
 impl Extension for WebExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), routes::operations())?;
-        manifest.api =
-            VersionReq::parse("^0.1.8").map_err(|err| KIT.internal("manifest", err.to_string()))?;
+        manifest.api = VersionReq::parse("^0.1.11")
+            .map_err(|err| KIT.internal("manifest", err.to_string()))?;
         manifest.routes = routes::routes();
         manifest.assets = routes::assets();
         Ok(manifest)

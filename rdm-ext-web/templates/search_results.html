@@ -22,7 +22,7 @@
 {% if results.is_empty() %}
 <p>No results found.</p>
 {% else %}
-<table>
+{{ notices|safe }}<table>
   <thead>
     <tr>
       <th scope="col">Kind</th>
@@ -35,7 +35,7 @@
     <tr>
       <td>{{ r.kind }}</td>
       <td><a href="{{ r.href }}">{{ r.title }}</a></td>
-      <td>{{ r.snippet }}</td>
+      <td>{{ r.snippet }}{{ r.fragments|safe }}</td>
     </tr>
   {% endfor %}
   </tbody>

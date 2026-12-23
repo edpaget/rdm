@@ -42,7 +42,7 @@
   <dd>{{ tag_list.join(", ") }}</dd>
   {% endif %}{% endif %}
 </dl>
-{% if !body_html.is_empty() %}
+{{ header|safe }}{% if !body_html.is_empty() %}
 <div class="body-content"{% if annotated %} data-rdm-annotated{% endif %}>{{ body_html|safe }}</div>
 {% endif %}
 <details class="body-edit">

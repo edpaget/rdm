@@ -32,6 +32,7 @@ pub(crate) fn index(reads: &mut Reads<'_>, request: &Request) -> Answer {
             let projects = listed_projects(reads)?;
             let page = IndexPage {
                 projects: project_views(&projects),
+                chrome: reads.chrome(None)?,
             };
             respond::page(&page)
         }
