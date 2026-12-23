@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review submit <started> --verdict approve --body  --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: refusing to replace the review's non-empty summary with a blank body
+--- end

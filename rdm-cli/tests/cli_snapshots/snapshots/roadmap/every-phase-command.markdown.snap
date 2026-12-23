@@ -1,0 +1,48 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase create extra --roadmap beta --no-edit --format markdown --project test
+status: 0
+--- stdout
+Created phase 'extra' in roadmap 'beta'.
+
+> **Next:** `rdm phase show extra --project test --roadmap beta`
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase history 1 --roadmap beta --format markdown --project test
+status: 0
+--- stdout
+| Revision | Committed | Status | Difficulty | Summary |
+| --- | --- | --- | --- | --- |
+| <fixture>c | 2026-01-08 00:00 | not-started | - | fixture |
+--- stderr
+$ rdm phase update extra --roadmap beta --status in-progress --no-edit --format markdown --project test
+status: 0
+--- stdout
+Updated 'extra' → in-progress
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase renumber extra --to 1 --roadmap beta --format markdown --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+| --- | --- | --- | --- | --- | --- |
+| 1 | extra | in-progress | - | - | extra |
+| 2 | Start | not-started | - | - | phase-1-start |
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase split extra --slug cut --title Cut --roadmap beta --no-edit --format markdown --project test
+status: 0
+--- stdout
+Created phase 'cut' at 2 in roadmap 'beta'.
+
+> **Next:** `rdm phase show cut --project test --roadmap beta`
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase remove cut --roadmap beta --format markdown --project test
+status: 0
+--- stdout
+Removed phase 'cut' from roadmap 'beta'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

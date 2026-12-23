@@ -1,5 +1,5 @@
-//! Every `rdm roadmap` and `rdm phase` command, `rdm next`, `rdm list` and
-//! the roadmap side of `rdm tree`.
+//! Every `rdm roadmap` and `rdm phase` command, `rdm project list` and
+//! `show`, `rdm next`, `rdm list` and the roadmap side of `rdm tree`.
 //!
 //! The plan items are hand-written files with fixed dates, committed to the
 //! plan repo with a fixed identity and fixed dates, so `--at` has a revision
@@ -9,7 +9,8 @@
 //! `--start-commit`, and a step may run `git` in the plan repo.
 
 use crate::harness::{
-    ALL_FORMATS, Case, Files, Masks, Step, Suite, World, case, formats, git, in_project, steps,
+    ALL_FORMATS, Case, Files, Masks, Step, Suite, World, case, formats, formats_of, git,
+    in_project, rdm, steps,
 };
 
 const SUITE: Suite = Suite {
@@ -498,6 +499,114 @@ The bare phase.
     ),
 ];
 
+/// One phase in each status, under `every`; only the cases that count or
+/// filter by status write it, relative to `projects/`.
+const EVERY_STATUS: &[(&str, &str)] = &[
+    (
+        "test/roadmaps/every/roadmap.md",
+        "---
+project: test
+roadmap: every
+title: Every status
+phases:
+- rdm:phase/every/a-not-started
+- rdm:phase/every/b-in-progress
+- rdm:phase/every/c-needs-review
+- rdm:phase/every/d-reviewed
+- rdm:phase/every/e-done
+- rdm:phase/every/f-blocked
+- rdm:phase/every/g-wont-fix
+---
+
+One phase in each status.
+",
+    ),
+    (
+        "test/roadmaps/every/a-not-started.md",
+        "---\nphase: 1\ntitle: A\nstatus: not-started\n---\n",
+    ),
+    (
+        "test/roadmaps/every/b-in-progress.md",
+        "---\nphase: 2\ntitle: B\nstatus: in-progress\n---\n",
+    ),
+    (
+        "test/roadmaps/every/c-needs-review.md",
+        "---\nphase: 3\ntitle: C\nstatus: needs-review\n---\n",
+    ),
+    (
+        "test/roadmaps/every/d-reviewed.md",
+        "---\nphase: 4\ntitle: D\nstatus: reviewed\n---\n",
+    ),
+    (
+        "test/roadmaps/every/e-done.md",
+        "---\nphase: 5\ntitle: E\nstatus: done\ncompleted: 2026-01-04\n---\n",
+    ),
+    (
+        "test/roadmaps/every/f-blocked.md",
+        "---\nphase: 6\ntitle: F\nstatus: blocked\n---\n",
+    ),
+    (
+        "test/roadmaps/every/g-wont-fix.md",
+        "---\nphase: 7\ntitle: G\nstatus: wont-fix\n---\n",
+    ),
+];
+
+/// A critical roadmap last by slug, with tags `core` and `cleanup`, and an
+/// archived one tagged `core`, relative to `projects/`; only the cases that
+/// sort or filter by them write them.
+const TAGGED: &[(&str, &str)] = &[
+    (
+        "test/roadmaps/zeta/roadmap.md",
+        "---
+project: test
+roadmap: zeta
+title: Zeta
+phases: []
+priority: critical
+tags:
+- core
+- cleanup
+---
+
+The zeta roadmap.
+",
+    ),
+    (
+        "test/archive/roadmaps/older/roadmap.md",
+        "---
+project: test
+roadmap: older
+title: Older
+phases: []
+tags:
+- core
+---
+
+An archived, tagged roadmap.
+",
+    ),
+];
+
+/// A roadmap with neither body nor phases, holding nothing but its title,
+/// and one holding a phase with no body, relative to `projects/`.
+const BARE: &[(&str, &str)] = &[
+    (
+        "test/roadmaps/bare/roadmap.md",
+        "---\nproject: test\nroadmap: bare\ntitle: Bare\nphases: []\n---\n",
+    ),
+    (
+        "test/roadmaps/hollow/roadmap.md",
+        "---\nproject: test\nroadmap: hollow\ntitle: Hollow\nphases:\n- rdm:phase/hollow/core\n---\n",
+    ),
+    (
+        "test/roadmaps/hollow/core.md",
+        "---\nphase: 1\ntitle: Core\nstatus: not-started\n---\n",
+    ),
+];
+
+/// A well-formed revision the plan repo does not hold.
+const UNKNOWN_REVISION: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+
 /// A run outside any checkout.
 fn outside(args: &[&str]) -> Step {
     in_project("{outside}", args).into()
@@ -554,6 +663,24 @@ fn roadmap_create() {
                 "--title",
                 "Again",
                 "--no-edit",
+            ],
+        ),
+        case(
+            "refuse-roadmap-create-unknown-project",
+            &[
+                "roadmap",
+                "create",
+                "delta",
+                "--no-edit",
+                "--project",
+                "nope",
+            ],
+        ),
+        steps(
+            "refuse-roadmap-create-plan-and-src",
+            &[
+                &["roadmap", "create", "plan", "--no-edit"],
+                &["roadmap", "create", "src", "--no-edit"],
             ],
         ),
     ]);
@@ -731,6 +858,23 @@ fn roadmap_update_body_and_refusals() {
             "refuse-roadmap-update-missing",
             &["roadmap", "update", "nope", "--title", "Nope", "--no-edit"],
         ),
+        case(
+            "refuse-roadmap-update-clear-body-conflict",
+            &[
+                "roadmap",
+                "update",
+                "alpha",
+                "--body",
+                "x",
+                "--clear-body",
+                "--no-edit",
+            ],
+        ),
+        case(
+            "roadmap-update-empty-body-when-empty",
+            &["roadmap", "update", "bare", "--body", "", "--no-edit"],
+        )
+        .files(BARE),
     ]);
 }
 
@@ -742,6 +886,13 @@ fn roadmap_list() {
         &["roadmap", "list", "--sort", "priority"],
         ALL_FORMATS,
     ));
+    cases.push(
+        case(
+            "roadmap-list-sort-priority-order",
+            &["roadmap", "list", "--sort", "priority"],
+        )
+        .files(TAGGED),
+    );
     SUITE.check(&cases);
 }
 
@@ -757,6 +908,17 @@ fn roadmap_list_filters() {
         &["roadmap", "list", "--tag", "core"],
         ALL_FORMATS,
     ));
+    cases.extend([
+        case(
+            "roadmap-list-two-tags",
+            &["roadmap", "list", "--tag", "core", "--tag", "cleanup"],
+        )
+        .files(TAGGED),
+        case(
+            "roadmap-list-tag-none",
+            &["roadmap", "list", "--tag", "nope"],
+        ),
+    ]);
     SUITE.check(&cases);
 }
 
@@ -776,6 +938,13 @@ fn roadmap_list_archived_and_empty() {
         &["roadmap", "list", "--project", "empty"],
         ALL_FORMATS,
     ));
+    cases.push(
+        case(
+            "roadmap-list-archived-tag",
+            &["roadmap", "list", "--archived", "--tag", "core"],
+        )
+        .files(TAGGED),
+    );
     SUITE.check(&cases);
 }
 
@@ -820,6 +989,10 @@ fn roadmap_deps() {
         case(
             "refuse-roadmap-deps-json",
             &["roadmap", "deps", "--format", "json"],
+        ),
+        case(
+            "roadmap-deps-empty",
+            &["roadmap", "deps", "--project", "empty"],
         ),
     ]);
 }
@@ -1191,6 +1364,7 @@ fn phase_list() {
         "refuse-phase-list-missing",
         &["phase", "list", "--roadmap", "nope"],
     ));
+    cases.push(case("phase-list-empty", &["phase", "list", "--roadmap", "bare"]).files(BARE));
     SUITE.check(&cases);
 }
 
@@ -1692,6 +1866,38 @@ fn phase_update_title_and_tags() {
             ],
         ),
         case(
+            "phase-update-nothing",
+            &["phase", "update", "2", "--roadmap", "alpha", "--no-edit"],
+        ),
+        case(
+            "refuse-phase-update-difficulty-conflict",
+            &[
+                "phase",
+                "update",
+                "2",
+                "--roadmap",
+                "alpha",
+                "--difficulty",
+                "hard",
+                "--clear-difficulty",
+                "--no-edit",
+            ],
+        ),
+        case(
+            "refuse-phase-update-model-conflict",
+            &[
+                "phase",
+                "update",
+                "2",
+                "--roadmap",
+                "alpha",
+                "--model",
+                "large",
+                "--clear-model",
+                "--no-edit",
+            ],
+        ),
+        case(
             "refuse-phase-update-tags-conflict",
             &[
                 "phase",
@@ -1748,6 +1954,34 @@ fn phase_update_body_and_refusals() {
                 ],
             ],
         ),
+        case(
+            "refuse-phase-update-clear-body-conflict",
+            &[
+                "phase",
+                "update",
+                "2",
+                "--roadmap",
+                "alpha",
+                "--body",
+                "x",
+                "--clear-body",
+                "--no-edit",
+            ],
+        ),
+        case(
+            "phase-update-empty-body-when-empty",
+            &[
+                "phase",
+                "update",
+                "1",
+                "--roadmap",
+                "hollow",
+                "--body",
+                "",
+                "--no-edit",
+            ],
+        )
+        .files(BARE),
         case(
             "refuse-phase-update-empty-title",
             &[
@@ -1970,6 +2204,10 @@ fn phase_remove() {
     cases.push(case(
         "refuse-phase-remove-missing",
         &["phase", "remove", "9", "--roadmap", "alpha"],
+    ));
+    cases.push(case(
+        "refuse-phase-remove-missing-stem",
+        &["phase", "remove", "nope", "--roadmap", "alpha"],
     ));
     SUITE.check(&cases);
 }
@@ -2305,11 +2543,192 @@ fn list() {
 
 #[test]
 fn list_by_tag() {
-    SUITE.check(&formats(
-        "list-tag",
-        &["list", "--tag", "core"],
+    let mut cases = formats("list-tag", &["list", "--tag", "core"], ALL_FORMATS);
+    cases.push(case(
+        "refuse-format-unknown",
+        &["--format", "xml", "roadmap", "list"],
+    ));
+    SUITE.check(&cases);
+}
+
+/// `rdm project list` and `rdm project show` in every format.
+#[test]
+fn project() {
+    let bare = |name: &str, args: &[&str]| Case::new(name, vec![rdm("{outside}", args).into()]);
+    let mut cases = formats_of(bare, "project-list", &["project", "list"], ALL_FORMATS);
+    cases.extend(formats_of(
+        bare,
+        "project-show",
+        &["project", "show", "test"],
         ALL_FORMATS,
     ));
+    SUITE.check(&cases);
+}
+
+/// Which statuses count as done, and which as active.
+#[test]
+fn every_status() {
+    SUITE.check(&[
+        case(
+            "roadmap-show-every-status",
+            &["roadmap", "show", "every", "--format", "json"],
+        )
+        .files(EVERY_STATUS),
+        steps(
+            "phase-list-every-status",
+            &[
+                &["phase", "list", "--roadmap", "every"],
+                &["phase", "list", "--roadmap", "every", "--active"],
+            ],
+        )
+        .files(EVERY_STATUS),
+    ]);
+}
+
+#[test]
+fn refuse_show_at() {
+    SUITE.check(&[
+        case(
+            "refuse-roadmap-show-at-unknown-revision",
+            &["roadmap", "show", "alpha", "--at", UNKNOWN_REVISION],
+        ),
+        steps(
+            "refuse-roadmap-show-at-before-created",
+            &[
+                &["roadmap", "create", "later", "--no-edit"],
+                &["roadmap", "show", "later", "--at", "{fixture}"],
+            ],
+        ),
+        case(
+            "refuse-phase-show-at-unknown-revision",
+            &[
+                "phase",
+                "show",
+                "2",
+                "--roadmap",
+                "alpha",
+                "--at",
+                UNKNOWN_REVISION,
+            ],
+        ),
+        steps(
+            "refuse-phase-show-at-before-created",
+            &[
+                &[
+                    "phase",
+                    "create",
+                    "later",
+                    "--roadmap",
+                    "alpha",
+                    "--no-edit",
+                ],
+                &[
+                    "phase",
+                    "show",
+                    "later",
+                    "--roadmap",
+                    "alpha",
+                    "--at",
+                    "{fixture}",
+                ],
+            ],
+        ),
+    ]);
+}
+
+/// The roadmap commands no other case runs with `--format table` or
+/// `markdown`.
+fn check_roadmap_commands(format: &str) {
+    let commands: [&[&str]; 9] = [
+        &["roadmap", "create", "delta", "--no-edit"],
+        &[
+            "roadmap",
+            "update",
+            "delta",
+            "--priority",
+            "high",
+            "--no-edit",
+        ],
+        &["roadmap", "depend", "delta", "--on", "alpha"],
+        &["roadmap", "deps"],
+        &["roadmap", "undepend", "delta", "--on", "alpha"],
+        &[
+            "roadmap", "split", "alpha", "--phases", "3", "--into", "polish", "--title", "Polish",
+        ],
+        &["roadmap", "archive", "polish", "--force"],
+        &["roadmap", "unarchive", "polish"],
+        &["roadmap", "delete", "polish", "--force"],
+    ];
+    let name = format!("every-roadmap-command.{format}");
+    SUITE.check(&[in_format(&name, &commands, format)]);
+}
+
+/// The runs `commands` in order, each with `--format <format>`.
+fn in_format(name: &str, commands: &[&[&str]], format: &str) -> Case {
+    let run = |args: &&[&str]| outside(&[*args, &["--format", format]].concat());
+    Case::new(name, commands.iter().map(run).collect())
+}
+
+#[test]
+fn roadmap_commands_in_table() {
+    check_roadmap_commands("table");
+}
+
+#[test]
+fn roadmap_commands_in_markdown() {
+    check_roadmap_commands("markdown");
+}
+
+/// The phase commands no other case runs with `--format table` or `markdown`.
+fn check_phase_commands(format: &str) {
+    let commands: [&[&str]; 6] = [
+        &["phase", "create", "extra", "--roadmap", "beta", "--no-edit"],
+        &["phase", "history", "1", "--roadmap", "beta"],
+        &[
+            "phase",
+            "update",
+            "extra",
+            "--roadmap",
+            "beta",
+            "--status",
+            "in-progress",
+            "--no-edit",
+        ],
+        &[
+            "phase",
+            "renumber",
+            "extra",
+            "--to",
+            "1",
+            "--roadmap",
+            "beta",
+        ],
+        &[
+            "phase",
+            "split",
+            "extra",
+            "--slug",
+            "cut",
+            "--title",
+            "Cut",
+            "--roadmap",
+            "beta",
+            "--no-edit",
+        ],
+        &["phase", "remove", "cut", "--roadmap", "beta"],
+    ];
+    let name = format!("every-phase-command.{format}");
+    SUITE.check(&[in_format(&name, &commands, format)]);
+}
+
+#[test]
+fn phase_commands_in_table() {
+    check_phase_commands("table");
+}
+
+#[test]
+fn phase_commands_in_markdown() {
+    check_phase_commands("markdown");
 }
 
 #[test]

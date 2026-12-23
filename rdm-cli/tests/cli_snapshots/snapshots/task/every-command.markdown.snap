@@ -1,0 +1,31 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task create new-task --no-edit --format markdown --project test
+status: 0
+--- stdout
+Created task 'new-task' in project 'test'.
+
+> **Next:** `rdm task show new-task --project test`
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task history other --format markdown --project test
+status: 0
+--- stdout
+| Revision | Committed | Status | Summary |
+| --- | --- | --- | --- |
+| <fixture>6 | 2026-01-08 00:00 | open | fixture |
+--- stderr
+$ rdm task update other --priority high --no-edit --format markdown --project test
+status: 0
+--- stdout
+Updated task 'other' → status: open, priority: high
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task merge fix-it --from dup --no-edit --format markdown --project test
+status: 0
+--- stdout
+Merged 1 task(s) into 'fix-it'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

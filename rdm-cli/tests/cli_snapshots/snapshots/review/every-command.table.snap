@@ -1,0 +1,121 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review start --on task/other --no-edit --format table --project test
+status: 0
+--- stdout
+╭──────────────────┬───────────────────────────────────────────────────────────────────────────╮
+│ Field            │ Value                                                                     │
+├──────────────────┼───────────────────────────────────────────────────────────────────────────┤
+│ anchors_degraded │ 0                                                                         │
+│ author           │ tester                                                                    │
+│ body             │                                                                           │
+│ comments         │                                                                           │
+│ created          │ <now> │
+│ id               │ <started>                                                      │
+│ state            │ draft                                                                     │
+│ target           │ {"item_ref":"task/other","kind":"task","ref":"task/other","slug":"other"} │
+╰──────────────────┴───────────────────────────────────────────────────────────────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review comment 2026-01-10-1000-aaaa --body One. --no-edit --format table --project test
+status: 0
+--- stdout
+╭──────────────┬──────────────────────╮
+│ Field        │ Value                │
+├──────────────┼──────────────────────┤
+│ anchor_state │ whole-document       │
+│ anchored     │ false                │
+│ comment_id   │ 1                    │
+│ review_id    │ 2026-01-10-1000-aaaa │
+╰──────────────┴──────────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review requests --format table --project test
+status: 0
+--- stdout
+╭──────────────────────┬─────────────┬───────────┬─────────────────┬────────┬──────────╮
+│ Id                   │ Target      │ State     │ Verdict         │ Author │ Comments │
+├──────────────────────┼─────────────┼───────────┼─────────────────┼────────┼──────────┤
+│ 2026-01-11-1000-dddd │ task/fix-it │ submitted │ request-changes │ tester │ 2/2 open │
+╰──────────────────────┴─────────────┴───────────┴─────────────────┴────────┴──────────╯
+--- stderr
+$ rdm review settled --on task/fix-it --format table --project test
+status: 0
+--- stdout
+(none)
+--- stderr
+$ rdm review pending --format table --project test
+status: 0
+--- stdout
+╭───────┬───────────────────┬────────╮
+│ Kind  │ Item              │ Title  │
+├───────┼───────────────────┼────────┤
+│ phase │ alpha/phase-1-one │ One    │
+│ task  │ fix-it            │ Fix it │
+╰───────┴───────────────────┴────────╯
+--- stderr
+$ rdm review restamp --format table --project test
+status: 0
+--- stdout
+Nothing to restamp.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review blocked --format table --project test
+status: 0
+--- stdout
+╭───────────────────┬───────┬────────────────────────╮
+│ Phase             │ Title │ Reason                 │
+├───────────────────┼───────┼────────────────────────┤
+│ alpha/phase-2-two │ Two   │ Waiting on the vendor. │
+╰───────────────────┴───────┴────────────────────────╯
+--- stderr
+$ rdm review submit 2026-01-10-1000-aaaa --verdict request-changes --no-edit --format table --project test
+status: 0
+--- stdout
+╭──────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Field            │ Value                                                                                             │
+├──────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ anchors_degraded │ 0                                                                                                 │
+│ author           │ tester                                                                                            │
+│ body             │                                                                                                   │
+│ comments         │ [{"anchor_state":"whole-document","body":"One.","closed":false,"id":1,"resolution":{"current":nul │
+│ created          │ 2026-01-10T10:00:00Z                                                                              │
+│ id               │ 2026-01-10-1000-aaaa                                                                              │
+│ state            │ submitted                                                                                         │
+│ submitted        │ <now> │
+│ target           │ {"item_ref":"task/fix-it","kind":"task","ref":"task/fix-it","slug":"fix-it"}                      │
+│ verdict          │ request-changes                                                                                   │
+╰──────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review update 2026-01-10-1000-aaaa --comment 1 --status addressed --format table --project test
+status: 0
+--- stdout
+╭──────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Field            │ Value                                                                                             │
+├──────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ anchors_degraded │ 0                                                                                                 │
+│ author           │ tester                                                                                            │
+│ body             │                                                                                                   │
+│ comments         │ [{"anchor_state":"whole-document","body":"One.","closed":true,"id":1,"resolution":{"current":null │
+│ created          │ 2026-01-10T10:00:00Z                                                                              │
+│ id               │ 2026-01-10-1000-aaaa                                                                              │
+│ state            │ submitted                                                                                         │
+│ submitted        │ <now> │
+│ target           │ {"item_ref":"task/fix-it","kind":"task","ref":"task/fix-it","slug":"fix-it"}                      │
+│ verdict          │ request-changes                                                                                   │
+╰──────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review delete 2026-01-10-1000-aaaa --force --format table --project test
+status: 0
+--- stdout
+╭─────────┬─────────────────────────────╮
+│ Field   │ Value                       │
+├─────────┼─────────────────────────────┤
+│ deleted │ review/2026-01-10-1000-aaaa │
+╰─────────┴─────────────────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

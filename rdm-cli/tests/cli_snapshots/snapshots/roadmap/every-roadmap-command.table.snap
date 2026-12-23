@@ -1,0 +1,153 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap create delta --no-edit --format table --project test
+status: 0
+--- stdout
+╭──────────────┬───────────────╮
+│ Field        │ Value         │
+├──────────────┼───────────────┤
+│ body         │               │
+│ done_phases  │ 0             │
+│ kind         │ roadmap       │
+│ phases       │               │
+│ progress     │ no phases     │
+│ project      │ test          │
+│ ref          │ delta         │
+│ review_ref   │ roadmap/delta │
+│ slug         │ delta         │
+│ status       │ not-started   │
+│ title        │ delta         │
+│ total_phases │ 0             │
+╰──────────────┴───────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap update delta --priority high --no-edit --format table --project test
+status: 0
+--- stdout
+╭──────────────┬───────────────╮
+│ Field        │ Value         │
+├──────────────┼───────────────┤
+│ body         │               │
+│ done_phases  │ 0             │
+│ kind         │ roadmap       │
+│ phases       │               │
+│ priority     │ high          │
+│ progress     │ no phases     │
+│ project      │ test          │
+│ ref          │ delta         │
+│ review_ref   │ roadmap/delta │
+│ slug         │ delta         │
+│ status       │ not-started   │
+│ title        │ delta         │
+│ total_phases │ 0             │
+╰──────────────┴───────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap depend delta --on alpha --format table --project test
+status: 0
+--- stdout
+╭──────────────┬───────────────╮
+│ Field        │ Value         │
+├──────────────┼───────────────┤
+│ body         │               │
+│ dependencies │ alpha         │
+│ done_phases  │ 0             │
+│ kind         │ roadmap       │
+│ phases       │               │
+│ priority     │ high          │
+│ progress     │ no phases     │
+│ project      │ test          │
+│ ref          │ delta         │
+│ review_ref   │ roadmap/delta │
+│ slug         │ delta         │
+│ status       │ not-started   │
+│ title        │ delta         │
+│ total_phases │ 0             │
+╰──────────────┴───────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap deps --format table --project test
+status: 0
+--- stdout
+╭─────────┬────────────╮
+│ Roadmap │ Depends on │
+├─────────┼────────────┤
+│ beta    │ alpha      │
+│ delta   │ alpha      │
+╰─────────┴────────────╯
+--- stderr
+$ rdm roadmap undepend delta --on alpha --format table --project test
+status: 0
+--- stdout
+╭──────────────┬───────────────╮
+│ Field        │ Value         │
+├──────────────┼───────────────┤
+│ body         │               │
+│ done_phases  │ 0             │
+│ kind         │ roadmap       │
+│ phases       │               │
+│ priority     │ high          │
+│ progress     │ no phases     │
+│ project      │ test          │
+│ ref          │ delta         │
+│ review_ref   │ roadmap/delta │
+│ slug         │ delta         │
+│ status       │ not-started   │
+│ title        │ delta         │
+│ total_phases │ 0             │
+╰──────────────┴───────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap split alpha --phases 3 --into polish --title Polish --format table --project test
+status: 0
+--- stdout
+╭──────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Field        │ Value                                                                                                 │
+├──────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ body         │                                                                                                       │
+│ done_phases  │ 0                                                                                                     │
+│ kind         │ roadmap                                                                                               │
+│ phases       │ [{"difficulty":"moderate","model":"large","number":1,"ref":"polish/phase-3-three","review_ref":"phase │
+│ progress     │ 0/1 done                                                                                              │
+│ project      │ test                                                                                                  │
+│ ref          │ polish                                                                                                │
+│ review_ref   │ roadmap/polish                                                                                        │
+│ slug         │ polish                                                                                                │
+│ status       │ not-started                                                                                           │
+│ title        │ Polish                                                                                                │
+│ total_phases │ 1                                                                                                     │
+╰──────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap archive polish --force --format table --project test
+status: 0
+--- stdout
+╭──────────┬────────────────╮
+│ Field    │ Value          │
+├──────────┼────────────────┤
+│ archived │ roadmap/polish │
+╰──────────┴────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap unarchive polish --format table --project test
+status: 0
+--- stdout
+╭────────────┬────────────────╮
+│ Field      │ Value          │
+├────────────┼────────────────┤
+│ unarchived │ roadmap/polish │
+╰────────────┴────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap delete polish --force --format table --project test
+status: 0
+--- stdout
+╭─────────┬────────────────╮
+│ Field   │ Value          │
+├─────────┼────────────────┤
+│ deleted │ roadmap/polish │
+╰─────────┴────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

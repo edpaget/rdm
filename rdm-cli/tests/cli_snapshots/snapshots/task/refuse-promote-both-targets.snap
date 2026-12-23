@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm promote other --roadmap-slug new --into alpha --project test
+status: 2
+--- stdout
+--- stderr
+error: the argument '--roadmap-slug <ROADMAP_SLUG>' cannot be used with '--into <INTO>'
+
+Usage: rdm promote --roadmap-slug <ROADMAP_SLUG> --project <PROJECT> <TASK_SLUG>
+
+For more information, try '--help'.
+--- end

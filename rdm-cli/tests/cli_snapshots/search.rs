@@ -7,7 +7,7 @@
 //! body-only match, so the truncated body snippet does. Stdout is a pipe, so
 //! the table renders at its fixed fallback width.
 
-use crate::harness::{Case, Masks, Suite, rdm};
+use crate::harness::{Case, Masks, Suite, rdm, write};
 
 const SUITE: Suite = Suite {
     name: "search",
@@ -206,6 +206,90 @@ fn filters() {
                 "test",
                 "--min-score-ratio",
                 "0",
+            ],
+        ),
+    ]);
+}
+
+/// The searches `searches` in order, in the default format.
+fn searches(name: &str, searches: &[&[&str]]) -> Case {
+    let run = |args: &&[&str]| rdm("{outside}", &[&["search"], *args].concat()).into();
+    Case::new(name, searches.iter().map(run).collect())
+}
+
+/// A task only the tag `shop` marks.
+const SHOP_ONLY: &str = "---
+project: test
+title: Buy matches
+status: open
+priority: low
+created: 2026-01-10
+tags:
+- shop
+---
+
+A large box.
+";
+
+#[test]
+fn matching() {
+    SUITE.check(&[
+        searches("fuzzy", &[&["lntrn hk"]]),
+        searches("limit", &[&["lantern", "--limit", "1"]]),
+        searches(
+            "type-and-limit",
+            &[&["lantern", "--type", "phase,task", "--limit", "1"]],
+        ),
+        searches(
+            "min-score-ratio",
+            &[&["lantern", "--min-score-ratio", "0.9"]],
+        ),
+        searches("tag-without-query", &[&["", "--tag", "shop"]]),
+        searches("two-tags", &[&["", "--tag", "light", "--tag", "shop"]]).after(write(
+            "{plan}/projects/test/tasks/buy-matches.md",
+            SHOP_ONLY,
+        )),
+        searches("tag-none", &[&["lantern", "--tag", "nope"]]),
+        searches("format-text", &[&["lantern", "--format", "text"]]),
+        searches("project", &[&["lantern", "--project", "other"]])
+            .after(write(
+                "{plan}/projects/other/project.md",
+                "---\nname: other\ntitle: Other\n---\n",
+            ))
+            .after(write(
+                "{plan}/projects/other/tasks/other-lantern.md",
+                "---\nproject: other\ntitle: Another lantern\nstatus: open\npriority: low\ncreated: 2026-01-10\n---\n",
+            )),
+    ]);
+}
+
+#[test]
+fn types_and_statuses() {
+    let all = ["--min-score-ratio", "0"];
+    let with_all = |args: &[&'static str]| [args, &all].concat();
+    SUITE.check(&[
+        searches("type-task", &[&with_all(&["lantern", "--type", "task"])]),
+        searches(
+            "type-list",
+            &[
+                &with_all(&["lantern", "--type", "roadmap,phase"]),
+                &with_all(&["lantern", "--type", "roadmap", "--type", "phase"]),
+            ],
+        ),
+        searches(
+            "status-without-type",
+            &[
+                &["", "--status", "done"],
+                &["", "--status", "done", "--type", "task"],
+                &["", "--status", "done", "--type", "phase"],
+            ],
+        ),
+        searches(
+            "type-review",
+            &[
+                &["Looks fine", "--type", "review"],
+                &["smaller can", "--type", "review"],
+                &["lantern", "--type", "review", "--status", "done"],
             ],
         ),
     ]);

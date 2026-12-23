@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase list --roadmap bare --project test
+status: 0
+--- stdout
+No phases yet.
+--- stderr
+--- end

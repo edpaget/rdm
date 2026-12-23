@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review list --author nobody --format human --project test
+status: 0
+--- stdout
+No reviews found.
+--- stderr
+--- end

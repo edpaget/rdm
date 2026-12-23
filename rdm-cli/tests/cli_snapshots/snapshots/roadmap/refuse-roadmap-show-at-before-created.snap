@@ -1,0 +1,17 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap create later --no-edit --project test
+status: 0
+--- stdout
+Created roadmap 'later' in project 'test'.
+
+Next: rdm roadmap show later --project test
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap show later --at <fixture> --project test
+status: 1
+--- stdout
+--- stderr
+error: path 'projects/test/roadmaps/later/roadmap.md' is not present at revision <fixture>
+--- end

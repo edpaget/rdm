@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task create new-task --no-edit --project nope
+status: 1
+--- stdout
+--- stderr
+error: project not found: nope — create it with `rdm project create`
+--- end

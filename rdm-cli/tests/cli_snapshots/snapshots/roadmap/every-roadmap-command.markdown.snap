@@ -1,0 +1,64 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap create delta --no-edit --format markdown --project test
+status: 0
+--- stdout
+Created roadmap 'delta' in project 'test'.
+
+> **Next:** `rdm roadmap show delta --project test`
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap update delta --priority high --no-edit --format markdown --project test
+status: 0
+--- stdout
+Updated roadmap 'delta'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap depend delta --on alpha --format markdown --project test
+status: 0
+--- stdout
+Roadmap 'delta' now depends on: alpha.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap deps --format markdown --project test
+status: 0
+--- stdout
+| Roadmap | Depends on |
+| --- | --- |
+| beta | alpha |
+| delta | alpha |
+--- stderr
+$ rdm roadmap undepend delta --on alpha --format markdown --project test
+status: 0
+--- stdout
+Roadmap 'delta' now depends on no roadmap.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap split alpha --phases 3 --into polish --title Polish --format markdown --project test
+status: 0
+--- stdout
+Split 1 phase(s) into new roadmap 'polish'.
+
+> **Next:** `rdm roadmap show polish --project test`
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap archive polish --force --format markdown --project test
+status: 0
+--- stdout
+Archived roadmap 'polish'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap unarchive polish --format markdown --project test
+status: 0
+--- stdout
+Restored roadmap 'polish'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap delete polish --force --format markdown --project test
+status: 0
+--- stdout
+Deleted roadmap 'polish'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

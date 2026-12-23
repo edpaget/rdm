@@ -1,0 +1,26 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review show <started> --format json --project test
+status: 0
+--- stdout
+{
+  "anchors_degraded": 0,
+  "author": "tester",
+  "body": "Fine.\n",
+  "comments": [],
+  "created": "2026-01-12T12:00:00Z",
+  "id": "<started>",
+  "state": "submitted",
+  "submitted": "2026-01-12T12:05:00Z",
+  "target": {
+    "item_ref": "alpha/phase-1-one",
+    "kind": "phase",
+    "ref": "phase/alpha/phase-1-one",
+    "roadmap": "alpha",
+    "stem": "phase-1-one"
+  },
+  "verdict": "comment"
+}
+--- stderr
+--- end

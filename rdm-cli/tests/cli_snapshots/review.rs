@@ -42,7 +42,11 @@ fn masks(world: &World) -> Masks {
             masks = masks.text(name.trim_end_matches(".md"), "<started>");
         }
     }
+    // After the ids, which begin with a date.
     masks
+        .dates(&world.today)
+        // A table pads a timestamp by its length, which varies.
+        .pattern("<now> +│", "<now> │")
 }
 
 /// The source repository's first commit's `src/lib.rs`.
@@ -568,12 +572,269 @@ fn refuse_comment() {
         ),
         ("refuse-empty-body", &["--body", "  "][..], DRAFT_TASK),
     ] {
-        let mut comment = vec!["review", "comment", review];
-        comment.extend_from_slice(args);
-        comment.push("--no-edit");
-        cases.push(case(name, &comment));
+        cases.push(refused_comment(name, args, review));
     }
     SUITE.check(&cases);
+}
+
+/// `review comment` with `args`, alone.
+fn refused_comment(name: &str, args: &[&str], review: &str) -> Case {
+    let mut comment = vec!["review", "comment", review];
+    comment.extend_from_slice(args);
+    comment.push("--no-edit");
+    case(name, &comment)
+}
+
+#[test]
+fn refuse_comment_arguments() {
+    SUITE.check(&[
+        refused_comment(
+            "refuse-near-line-with-occurrence",
+            &[
+                "--quote",
+                "drops tokens",
+                "--near-line",
+                "4",
+                "--occurrence",
+                "1",
+                "--body",
+                "x",
+            ],
+            DRAFT_TASK,
+        ),
+        refused_comment(
+            "refuse-occurrence-without-quote",
+            &["--occurrence", "1", "--body", "x"],
+            DRAFT_TASK,
+        ),
+        refused_comment(
+            "refuse-doc-missing-phase",
+            &["--doc", "phase/nope", "--body", "x"],
+            DRAFT_ROADMAP,
+        ),
+        refused_comment("refuse-missing-body", &[], DRAFT_TASK),
+        refused_comment(
+            "refuse-line-with-quote",
+            &["--line", "3", "--quote", "lexer", "--body", "x"],
+            DRAFT_TASK,
+        ),
+    ]);
+}
+
+#[test]
+fn refuse_start_and_list() {
+    SUITE.check(&[
+        case(
+            "refuse-start-missing-target",
+            &["review", "start", "--on", "task/nope", "--no-edit"],
+        ),
+        case(
+            "refuse-start-malformed",
+            &["review", "start", "--on", "not-a-ref", "--no-edit"],
+        ),
+        case(
+            "refuse-list-mine-with-author",
+            &["review", "list", "--mine", "--author", "x"],
+        ),
+    ]);
+}
+
+/// A draft review on `task/fix-it` holding a summary and one comment, for the
+/// cases that write it.
+const DRAFT_WITH_COMMENT: &str = "---
+id: 2026-01-12-1000-abcd
+author: tester
+target:
+  kind: task
+  slug: fix-it
+state: draft
+created: 2026-01-12T10:00:00Z
+comments:
+- id: 1
+  status: open
+  anchor_state: whole-document
+  body: One thing.
+---
+
+A summary.
+";
+
+/// A submitted review whose anchor is of a type this `rdm` does not know.
+const UNKNOWN_ANCHOR: &str = "---
+id: 2026-01-12-1100-abcd
+author: tester
+target:
+  kind: task
+  slug: fix-it
+state: submitted
+verdict: request-changes
+created: 2026-01-12T11:00:00Z
+submitted: 2026-01-12T11:05:00Z
+comments:
+- id: 1
+  status: open
+  anchor:
+    anchor_type: heading-path
+    start: 3
+    end: 7
+  body: From a newer rdm.
+---
+";
+
+/// A submitted review on a phase, with no comments.
+const ON_PHASE: &str = "---
+id: 2026-01-12-1200-abcd
+author: tester
+target:
+  kind: phase
+  roadmap: alpha
+  stem: phase-1-one
+state: submitted
+verdict: comment
+created: 2026-01-12T12:00:00Z
+submitted: 2026-01-12T12:05:00Z
+comments: []
+---
+
+Fine.
+";
+
+/// `case`, over a plan repo that also holds the review `id`.
+fn with_review(case: Case, id: &str, text: &str) -> Case {
+    case.after(write(
+        &format!("{{plan}}/projects/test/reviews/{id}.md"),
+        text,
+    ))
+}
+
+#[test]
+fn written_reviews() {
+    let draft = "2026-01-12-1000-abcd";
+    let anchor = "2026-01-12-1100-abcd";
+    let phase = "2026-01-12-1200-abcd";
+    SUITE.check(&[
+        with_review(
+            case(
+                "refuse-submit-clobber-summary",
+                &[
+                    "review",
+                    "submit",
+                    draft,
+                    "--verdict",
+                    "approve",
+                    "--body",
+                    "",
+                    "--no-edit",
+                ],
+            ),
+            draft,
+            DRAFT_WITH_COMMENT,
+        ),
+        with_review(
+            case(
+                "refuse-update-comment-on-draft",
+                &[
+                    "review",
+                    "update",
+                    draft,
+                    "--comment",
+                    "1",
+                    "--status",
+                    "addressed",
+                ],
+            ),
+            draft,
+            DRAFT_WITH_COMMENT,
+        ),
+        with_review(
+            case(
+                "show-unknown-anchor",
+                &["review", "show", anchor, "--format", "json"],
+            ),
+            anchor,
+            UNKNOWN_ANCHOR,
+        ),
+        with_review(
+            case(
+                "show-phase-target",
+                &["review", "show", phase, "--format", "json"],
+            ),
+            phase,
+            ON_PHASE,
+        ),
+    ]);
+}
+
+/// The commands no other case runs with `format`.
+fn check_commands(format: &str, commands: &[&[&str]]) {
+    let commands: Vec<Vec<&str>> = commands
+        .iter()
+        .map(|args| [*args, &["--format", format]].concat())
+        .collect();
+    let commands: Vec<&[&str]> = commands.iter().map(Vec::as_slice).collect();
+    SUITE.check(&[steps(&format!("every-command.{format}"), &commands)]);
+}
+
+const START: &[&str] = &["review", "start", "--on", "task/other", "--no-edit"];
+const COMMENT: &[&str] = &[
+    "review",
+    "comment",
+    DRAFT_TASK,
+    "--body",
+    "One.",
+    "--no-edit",
+];
+const SETTLED: &[&str] = &["review", "settled", "--on", "task/fix-it"];
+const SUBMIT: &[&str] = &[
+    "review",
+    "submit",
+    DRAFT_TASK,
+    "--verdict",
+    "request-changes",
+    "--no-edit",
+];
+const UPDATE: &[&str] = &[
+    "review",
+    "update",
+    DRAFT_TASK,
+    "--comment",
+    "1",
+    "--status",
+    "addressed",
+];
+const DELETE: &[&str] = &["review", "delete", DRAFT_TASK, "--force"];
+
+#[test]
+fn commands_in_human_and_json() {
+    SUITE.check(&[case(
+        "settled.human",
+        &[SETTLED, &["--format", "human"]].concat(),
+    )]);
+    check_commands("json", &[START, COMMENT, SETTLED, SUBMIT, DELETE]);
+}
+
+/// Every command but `list` and `show`.
+const COMMANDS: &[&[&str]] = &[
+    START,
+    COMMENT,
+    &["review", "requests"],
+    SETTLED,
+    &["review", "pending"],
+    &["review", "restamp"],
+    &["review", "blocked"],
+    SUBMIT,
+    UPDATE,
+    DELETE,
+];
+
+#[test]
+fn commands_in_table() {
+    check_commands("table", COMMANDS);
+}
+
+#[test]
+fn commands_in_markdown() {
+    check_commands("markdown", COMMANDS);
 }
 
 #[test]
@@ -638,6 +899,10 @@ fn submit() {
             ],
         ),
         case(
+            "refuse-submit-no-verdict",
+            &["review", "submit", DRAFT_TASK, "--no-edit"],
+        ),
+        case(
             "refuse-submit-submitted",
             &[
                 "review",
@@ -693,6 +958,11 @@ fn list_by_target() {
     SUITE.check(&list_by(&[
         ("list-on-task", &["--on", "task/fix-it"]),
         ("list-on-change", &["--on", "change/{second}"]),
+        (
+            "list-on-task-open-comments",
+            &["--on", "task/fix-it", "--open-comments"],
+        ),
+        ("list-author-none", &["--author", "nobody"]),
     ]));
 }
 
@@ -789,6 +1059,18 @@ fn update() {
                 &["review", "update", SUBMITTED_TASK, "--state", "dismissed"],
             ],
         ),
+        case(
+            "update-dismiss-draft",
+            &[
+                "review",
+                "update",
+                DRAFT_TASK,
+                "--state",
+                "dismissed",
+                "--format",
+                "json",
+            ],
+        ),
     ]);
 }
 
@@ -870,4 +1152,27 @@ fn blocked_pending_and_restamp() {
         &["human", "json"],
     ));
     SUITE.check(&cases);
+}
+
+/// `case_in_source`, over a plan repo with nothing in `needs-review`.
+fn case_with_nothing_pending(name: &str, args: &[&str]) -> Case {
+    case_in_source(name, args)
+        .after(write(
+            "{plan}/projects/test/tasks/fix-it.md",
+            "---\nproject: test\ntitle: Fix it\nstatus: open\npriority: high\ncreated: 2026-01-02\n---\n",
+        ))
+        .after(write(
+            "{plan}/projects/test/roadmaps/alpha/phase-1-one.md",
+            "---\nphase: 1\ntitle: One\nstatus: in-progress\n---\n",
+        ))
+}
+
+#[test]
+fn pending_none() {
+    SUITE.check(&formats_of(
+        case_with_nothing_pending,
+        "pending-none",
+        &["review", "pending"],
+        &["human", "json"],
+    ));
 }

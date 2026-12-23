@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap update alpha --body x --clear-body --no-edit --project test
+status: 2
+--- stdout
+--- stderr
+error: the argument '--body <BODY>' cannot be used with '--clear-body'
+
+Usage: rdm roadmap update --body <BODY> --no-edit --project <PROJECT> <SLUG>
+
+For more information, try '--help'.
+--- end

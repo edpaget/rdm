@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task update fix-it --reason x --clear-reason --no-edit --project test
+status: 2
+--- stdout
+--- stderr
+error: the argument '--reason <REASON>' cannot be used with '--clear-reason'
+
+Usage: rdm task update --reason <REASON> --no-edit --project <PROJECT> <SLUG>
+
+For more information, try '--help'.
+--- end

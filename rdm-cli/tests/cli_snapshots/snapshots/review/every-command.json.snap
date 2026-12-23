@@ -1,0 +1,88 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review start --on task/other --no-edit --format json --project test
+status: 0
+--- stdout
+{
+  "anchors_degraded": 0,
+  "author": "tester",
+  "body": "",
+  "comments": [],
+  "created": "<now>",
+  "id": "<started>",
+  "state": "draft",
+  "target": {
+    "item_ref": "task/other",
+    "kind": "task",
+    "ref": "task/other",
+    "slug": "other"
+  }
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review comment 2026-01-10-1000-aaaa --body One. --no-edit --format json --project test
+status: 0
+--- stdout
+{
+  "anchor_state": "whole-document",
+  "anchored": false,
+  "comment_id": 1,
+  "review_id": "2026-01-10-1000-aaaa"
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review settled --on task/fix-it --format json --project test
+status: 0
+--- stdout
+[]
+--- stderr
+$ rdm review submit 2026-01-10-1000-aaaa --verdict request-changes --no-edit --format json --project test
+status: 0
+--- stdout
+{
+  "anchors_degraded": 0,
+  "author": "tester",
+  "body": "",
+  "comments": [
+    {
+      "anchor_state": "whole-document",
+      "body": "One.",
+      "closed": false,
+      "id": 1,
+      "resolution": {
+        "current": null,
+        "state": "unresolved"
+      },
+      "status": "open",
+      "target": {
+        "level": "plan-item",
+        "link": "rdm:task/fix-it",
+        "reason": "whole-document",
+        "unverified": false
+      }
+    }
+  ],
+  "created": "2026-01-10T10:00:00Z",
+  "id": "2026-01-10-1000-aaaa",
+  "state": "submitted",
+  "submitted": "<now>",
+  "target": {
+    "item_ref": "task/fix-it",
+    "kind": "task",
+    "ref": "task/fix-it",
+    "slug": "fix-it"
+  },
+  "verdict": "request-changes"
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review delete 2026-01-10-1000-aaaa --force --format json --project test
+status: 0
+--- stdout
+{
+  "deleted": "review/2026-01-10-1000-aaaa"
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

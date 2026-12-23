@@ -1,0 +1,82 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review comment 2026-01-10-1000-aaaa --quote echo --body x --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: quote "echo" occurs 2 times in the current document — pass `occurrence` (1-based) or `near_line` to pick one:
+  1: …An [echo] here, and an ec…
+  2: …ho here, and an [echo] there. …
+
+$ rdm review comment 2026-01-10-1000-aaaa --quote echo --occurrence 2 --body The second one. --no-edit --project test
+status: 0
+--- stdout
+Added comment 2 to review '2026-01-10-1000-aaaa'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review show 2026-01-10-1000-aaaa --format json --project test
+status: 0
+--- stdout
+{
+  "anchors_degraded": 0,
+  "author": "tester",
+  "body": "",
+  "comments": [
+    {
+      "anchor_state": "whole-document",
+      "body": "Looks fine.",
+      "closed": false,
+      "id": 1,
+      "resolution": {
+        "current": null,
+        "state": "unresolved"
+      },
+      "status": "open",
+      "target": {
+        "level": "plan-item",
+        "link": "rdm:plan/plan-b",
+        "reason": "whole-document",
+        "unverified": false
+      }
+    },
+    {
+      "anchor": {
+        "anchor_type": "text-quote",
+        "prefix": "An echo here, and an ",
+        "quote": "echo",
+        "suffix": " there.\n"
+      },
+      "body": "The second one.",
+      "closed": false,
+      "id": 2,
+      "resolution": {
+        "body": "current",
+        "current": {
+          "range_end": 25,
+          "range_start": 21
+        },
+        "quote": "echo",
+        "range_end": 25,
+        "range_start": 21,
+        "state": "resolved"
+      },
+      "status": "open",
+      "target": {
+        "level": "plan-item",
+        "link": "rdm:plan/plan-b",
+        "unverified": false
+      }
+    }
+  ],
+  "created": "2026-01-10T10:00:00Z",
+  "id": "2026-01-10-1000-aaaa",
+  "state": "draft",
+  "target": {
+    "kind": "plan",
+    "ref": "plan/plan-b",
+    "slug": "plan-b"
+  }
+}
+--- stderr
+--- end

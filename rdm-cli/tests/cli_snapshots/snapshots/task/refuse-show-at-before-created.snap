@@ -1,0 +1,17 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task create later --body Later. --no-edit --project test
+status: 0
+--- stdout
+Created task 'later' in project 'test'.
+
+Next: rdm task show later --project test
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show later --at <fixture> --project test
+status: 1
+--- stdout
+--- stderr
+error: path 'projects/test/tasks/later.md' is not present at revision <fixture>
+--- end

@@ -1,0 +1,35 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link resolve rdm:plan/plan-a --format json --project test
+status: 0
+--- stdout
+{
+  "exists": true,
+  "kind": "item",
+  "path": "projects/test/plans/plan-a.md"
+}
+--- stderr
+$ rdm backlinks plan/plan-a --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "document": "task/refers",
+    "kind": "task",
+    "range_end": 31,
+    "range_start": 4,
+    "slug": "refers"
+  }
+]
+--- stderr
+$ rdm link check --project test
+status: 0
+--- stdout
+project: 5 link(s) checked (0 code link(s), 4 commit link(s)).
+
+All links resolve cleanly.
+
+Note: path verification skipped: not inside a source-repo checkout
+--- stderr
+--- end

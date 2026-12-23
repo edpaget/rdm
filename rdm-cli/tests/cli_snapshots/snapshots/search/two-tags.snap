@@ -1,0 +1,10 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm search  --tag light --tag shop
+status: 0
+--- stdout
+#  Type  Title            Identifier  Snippet
+1  task  Buy lantern oil  buy-oil     Buy lantern oil
+--- stderr
+--- end

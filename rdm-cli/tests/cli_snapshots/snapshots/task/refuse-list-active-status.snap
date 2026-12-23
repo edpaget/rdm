@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task list --active --status done --project test
+status: 2
+--- stdout
+--- stderr
+error: the argument '--active' cannot be used with '--status <STATUS>'
+
+Usage: rdm task list --active --project <PROJECT>
+
+For more information, try '--help'.
+--- end

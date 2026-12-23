@@ -1,0 +1,53 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task create new-task --no-edit --format table --project test
+status: 0
+--- stdout
+╭────────────┬───────────────╮
+│ Field      │ Value         │
+├────────────┼───────────────┤
+│ body       │               │
+│ created    │ <today>    │
+│ kind       │ task          │
+│ priority   │ medium        │
+│ project    │ test          │
+│ ref        │ task/new-task │
+│ review_ref │ task/new-task │
+│ slug       │ new-task      │
+│ status     │ open          │
+│ title      │ new-task      │
+╰────────────┴───────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task history other --format table --project test
+status: 0
+--- stdout
+╭──────────┬──────────────────┬────────┬─────────╮
+│ Revision │ Committed        │ Status │ Summary │
+├──────────┼──────────────────┼────────┼─────────┤
+│ <fixture>6 │ 2026-01-08 00:00 │ open   │ fixture │
+╰──────────┴──────────────────┴────────┴─────────╯
+--- stderr
+$ rdm task update other --priority high --no-edit --format table --project test
+status: 0
+--- stdout
+╭───────┬──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Field │ Value                                                                                                        │
+├───────┼──────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ task  │ {"body":"Another task.\n","created":"2026-01-03","kind":"task","priority":"high","project":"test","ref":"tas │
+╰───────┴──────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task merge fix-it --from dup --no-edit --format table --project test
+status: 0
+--- stdout
+╭──────────┬───────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Field    │ Value                                                                                                     │
+├──────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ closed   │ 1                                                                                                         │
+│ survivor │ {"body":"Fix the bug in the lexer.\n\nIt drops the last token.\n\n\n## Merged from task `dup`\n\nThe lexe │
+╰──────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

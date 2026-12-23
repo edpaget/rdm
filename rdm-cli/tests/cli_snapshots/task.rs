@@ -6,7 +6,7 @@
 //! `feature` branch cut from `main` with no commit of its own, for the
 //! needs-review warning and `--start-commit`.
 
-use crate::harness::{ALL_FORMATS, Case, Step, Suite, case, formats, in_project, steps};
+use crate::harness::{ALL_FORMATS, Case, Step, Suite, case, formats, in_project, steps, write};
 
 const SUITE: Suite = Suite {
     name: "task",
@@ -183,6 +183,43 @@ Fix the lexer.
     ),
 ];
 
+/// A task with one tag whose review passed; only the cases that name it write it.
+const PASSED: &str = "---
+project: test
+title: Passed
+status: reviewed
+priority: medium
+created: 2026-01-05
+tags:
+- lexer
+---
+
+Awaiting its merge.
+";
+
+/// A blocked task; only the case that names it writes it.
+const STUCK: &str = "---
+project: test
+title: Stuck
+status: blocked
+priority: medium
+created: 2026-01-05
+---
+";
+
+/// A task with no body.
+const BODILESS: &str = "---
+project: test
+title: Bodiless
+status: open
+priority: medium
+created: 2026-01-05
+---
+";
+
+/// A well-formed revision the plan repo does not hold.
+const UNKNOWN_REVISION: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+
 /// A run outside any checkout.
 fn outside(args: &[&str]) -> Step {
     in_project("{outside}", args).into()
@@ -224,6 +261,17 @@ fn create() {
         "refuse-create-duplicate",
         &["task", "create", "fix-it", "--title", "Again", "--no-edit"],
     ));
+    cases.push(case(
+        "refuse-create-unknown-project",
+        &[
+            "task",
+            "create",
+            "new-task",
+            "--no-edit",
+            "--project",
+            "nope",
+        ],
+    ));
     SUITE.check(&cases);
 }
 
@@ -235,6 +283,16 @@ fn list() {
         &["task", "list", "--status", "all"],
         ALL_FORMATS,
     ));
+    cases.extend([
+        case(
+            "list-untagged",
+            &["task", "list", "--status", "needs-review"],
+        ),
+        case(
+            "refuse-list-active-status",
+            &["task", "list", "--active", "--status", "done"],
+        ),
+    ]);
     SUITE.check(&cases);
 }
 
@@ -246,6 +304,14 @@ fn list_active_and_by_priority() {
         &["task", "list", "--priority", "high"],
         ALL_FORMATS,
     ));
+    cases.push(
+        steps(
+            "list-reviewed-and-blocked",
+            &[&["task", "list"], &["task", "list", "--active"]],
+        )
+        .after(write("{plan}/projects/test/tasks/passed.md", PASSED))
+        .after(write("{plan}/projects/test/tasks/stuck.md", STUCK)),
+    );
     SUITE.check(&cases);
 }
 
@@ -261,6 +327,14 @@ fn list_by_tag_and_empty() {
         &["task", "list", "--status", "blocked"],
         ALL_FORMATS,
     ));
+    cases.extend([
+        case(
+            "list-two-tags",
+            &["task", "list", "--tag", "bug", "--tag", "lexer"],
+        )
+        .after(write("{plan}/projects/test/tasks/passed.md", PASSED)),
+        case("list-tag-case", &["task", "list", "--tag", "Bug"]),
+    ]);
     SUITE.check(&cases);
 }
 
@@ -307,8 +381,37 @@ fn show_options() {
             &["task", "show", "fix-it", "--format", "table"],
         ),
         case("refuse-show-missing", &["task", "show", "nope"]),
+        case("refuse-show-unreadable", &["task", "show", "broken"]).after(write(
+            "{plan}/projects/test/tasks/broken.md",
+            "---\nproject: test\ntitle: Broken\nstatus: nearly\npriority: low\ncreated: 2026-01-02\n---\n",
+        )),
+        steps(
+            "refuse-show-numbered",
+            &[
+                &["task", "show", "fix-it", "--numbered", "--format", "json"],
+                &["task", "show", "fix-it", "--numbered", "--format", "table"],
+                &["task", "show", "fix-it", "--numbered", "--no-body"],
+            ],
+        ),
     ]);
     SUITE.check(&cases);
+}
+
+#[test]
+fn refuse_show_at() {
+    SUITE.check(&[
+        case(
+            "refuse-show-at-unknown-revision",
+            &["task", "show", "fix-it", "--at", UNKNOWN_REVISION],
+        ),
+        steps(
+            "refuse-show-at-before-created",
+            &[
+                &["task", "create", "later", "--body", "Later.", "--no-edit"],
+                &["task", "show", "later", "--at", "{fixture}"],
+            ],
+        ),
+    ]);
 }
 
 #[test]
@@ -562,6 +665,11 @@ fn update_fields() {
                 &["task", "show", "fix-it", "--format", "json"],
             ],
         ),
+        case(
+            "update-empty-body-when-empty",
+            &["task", "update", "bodiless", "--body", "", "--no-edit"],
+        )
+        .after(write("{plan}/projects/test/tasks/bodiless.md", BODILESS)),
     ]);
 }
 
@@ -584,6 +692,30 @@ fn refuse_update() {
         case(
             "refuse-update-clobber",
             &["task", "update", "fix-it", "--body", "", "--no-edit"],
+        ),
+        case(
+            "refuse-update-clear-body-conflict",
+            &[
+                "task",
+                "update",
+                "fix-it",
+                "--body",
+                "x",
+                "--clear-body",
+                "--no-edit",
+            ],
+        ),
+        case(
+            "refuse-update-reason-conflict",
+            &[
+                "task",
+                "update",
+                "fix-it",
+                "--reason",
+                "x",
+                "--clear-reason",
+                "--no-edit",
+            ],
         ),
         case(
             "refuse-update-empty-title",
@@ -737,7 +869,79 @@ fn promote_body_and_refusals() {
             "refuse-promote-duplicate-roadmap",
             &["promote", "other", "--roadmap-slug", "alpha"],
         ),
+        case(
+            "refuse-promote-into-missing-roadmap",
+            &["promote", "other", "--into", "nope", "--no-edit"],
+        ),
     ]);
+}
+
+#[test]
+fn refuse_promote_arguments() {
+    SUITE.check(&[
+        case("refuse-promote-no-target", &["promote", "other"]),
+        case(
+            "refuse-promote-both-targets",
+            &[
+                "promote",
+                "other",
+                "--roadmap-slug",
+                "new",
+                "--into",
+                "alpha",
+            ],
+        ),
+        steps(
+            "refuse-promote-into-only-flags",
+            &[
+                &["promote", "other", "--roadmap-slug", "new", "--body", "x"],
+                &["promote", "other", "--roadmap-slug", "new", "--no-edit"],
+            ],
+        ),
+    ]);
+}
+
+/// The commands no other case runs with `--format table` or `markdown`.
+#[test]
+fn table_and_markdown() {
+    let mut cases = Vec::new();
+    for format in ["table", "markdown"] {
+        cases.push(steps(
+            &format!("every-command.{format}"),
+            &[
+                &[
+                    "task",
+                    "create",
+                    "new-task",
+                    "--no-edit",
+                    "--format",
+                    format,
+                ],
+                &["task", "history", "other", "--format", format],
+                &[
+                    "task",
+                    "update",
+                    "other",
+                    "--priority",
+                    "high",
+                    "--no-edit",
+                    "--format",
+                    format,
+                ],
+                &[
+                    "task",
+                    "merge",
+                    "fix-it",
+                    "--from",
+                    "dup",
+                    "--no-edit",
+                    "--format",
+                    format,
+                ],
+            ],
+        ));
+    }
+    SUITE.check(&cases);
 }
 
 /// `rdm tree` prints the task leaves.

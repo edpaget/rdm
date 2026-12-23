@@ -1,0 +1,17 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase create later --roadmap alpha --no-edit --project test
+status: 0
+--- stdout
+Created phase 'later' in roadmap 'alpha'.
+
+Next: rdm phase show later --project test --roadmap alpha
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase show later --roadmap alpha --at <fixture> --project test
+status: 1
+--- stdout
+--- stderr
+error: path 'projects/test/roadmaps/alpha/later.md' is not present at revision <fixture>
+--- end

@@ -1,0 +1,82 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase create extra --roadmap beta --no-edit --format table --project test
+status: 0
+--- stdout
+╭────────────┬──────────────────╮
+│ Field      │ Value            │
+├────────────┼──────────────────┤
+│ body       │                  │
+│ kind       │ phase            │
+│ phase      │ 2                │
+│ project    │ test             │
+│ ref        │ beta/extra       │
+│ review_ref │ phase/beta/extra │
+│ roadmap    │ beta             │
+│ status     │ not-started      │
+│ stem       │ extra            │
+│ title      │ extra            │
+╰────────────┴──────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase history 1 --roadmap beta --format table --project test
+status: 0
+--- stdout
+╭──────────┬──────────────────┬─────────────┬────────────┬─────────╮
+│ Revision │ Committed        │ Status      │ Difficulty │ Summary │
+├──────────┼──────────────────┼─────────────┼────────────┼─────────┤
+│ <fixture>c │ 2026-01-08 00:00 │ not-started │ -          │ fixture │
+╰──────────┴──────────────────┴─────────────┴────────────┴─────────╯
+--- stderr
+$ rdm phase update extra --roadmap beta --status in-progress --no-edit --format table --project test
+status: 0
+--- stdout
+╭───────┬──────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Field │ Value                                                                                                        │
+├───────┼──────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ phase │ {"body":"","kind":"phase","phase":2,"project":"test","ref":"beta/extra","review_ref":"phase/beta/extra","roa │
+╰───────┴──────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase renumber extra --to 1 --roadmap beta --format table --project test
+status: 0
+--- stdout
+╭───┬───────┬─────────────┬────────────┬───────┬───────────────╮
+│ # │ Phase │ Status      │ Difficulty │ Model │ Stem          │
+├───┼───────┼─────────────┼────────────┼───────┼───────────────┤
+│ 1 │ extra │ in-progress │ -          │ -     │ extra         │
+│ 2 │ Start │ not-started │ -          │ -     │ phase-1-start │
+╰───┴───────┴─────────────┴────────────┴───────┴───────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase split extra --slug cut --title Cut --roadmap beta --no-edit --format table --project test
+status: 0
+--- stdout
+╭────────────┬────────────────╮
+│ Field      │ Value          │
+├────────────┼────────────────┤
+│ body       │                │
+│ kind       │ phase          │
+│ phase      │ 2              │
+│ project    │ test           │
+│ ref        │ beta/cut       │
+│ review_ref │ phase/beta/cut │
+│ roadmap    │ beta           │
+│ status     │ not-started    │
+│ stem       │ cut            │
+│ title      │ Cut            │
+╰────────────┴────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase remove cut --roadmap beta --format table --project test
+status: 0
+--- stdout
+╭─────────┬────────────────╮
+│ Field   │ Value          │
+├─────────┼────────────────┤
+│ removed │ phase/beta/cut │
+╰─────────┴────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

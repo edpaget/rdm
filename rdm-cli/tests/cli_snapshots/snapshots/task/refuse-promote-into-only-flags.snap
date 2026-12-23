@@ -1,0 +1,22 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm promote other --roadmap-slug new --body x --project test
+status: 2
+--- stdout
+--- stderr
+error: the argument '--roadmap-slug <ROADMAP_SLUG>' cannot be used with '--body <BODY>'
+
+Usage: rdm promote --roadmap-slug <ROADMAP_SLUG> --project <PROJECT> <TASK_SLUG>
+
+For more information, try '--help'.
+$ rdm promote other --roadmap-slug new --no-edit --project test
+status: 2
+--- stdout
+--- stderr
+error: the argument '--roadmap-slug <ROADMAP_SLUG>' cannot be used with '--no-edit'
+
+Usage: rdm promote --roadmap-slug <ROADMAP_SLUG> --project <PROJECT> <TASK_SLUG>
+
+For more information, try '--help'.
+--- end

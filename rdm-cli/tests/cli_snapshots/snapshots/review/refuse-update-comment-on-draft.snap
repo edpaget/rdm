@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review update <started> --comment 1 --status addressed --project test
+status: 1
+--- stdout
+--- stderr
+error: review '<started>' has not been submitted — a comment's status, applied_commit, and reply can only change after submission
+--- end

@@ -1,0 +1,21 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm search Looks fine --type review
+status: 0
+--- stdout
+#  Type    Title                   Identifier            Snippet
+1  review  review of task/buy-oil  2026-01-09-1000-abcd  Looks fine. The lantern takes a smaller ...
+--- stderr
+$ rdm search smaller can --type review
+status: 0
+--- stdout
+#  Type    Title                   Identifier            Snippet
+1  review  review of task/buy-oil  2026-01-09-1000-abcd  Looks fine. The lantern takes a smaller ...
+--- stderr
+$ rdm search lantern --type review --status done
+status: 1
+--- stdout
+--- stderr
+error: reviews do not have a status a search can filter on — remove `status`, or list the reviews by `state` or `verdict` instead
+--- end

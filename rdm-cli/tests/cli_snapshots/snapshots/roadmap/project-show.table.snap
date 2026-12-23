@@ -1,0 +1,15 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm project show test --format table
+status: 0
+--- stdout
+╭───────┬───────╮
+│ Field │ Value │
+├───────┼───────┤
+│ body  │       │
+│ name  │ test  │
+│ title │ Test  │
+╰───────┴───────╯
+--- stderr
+--- end

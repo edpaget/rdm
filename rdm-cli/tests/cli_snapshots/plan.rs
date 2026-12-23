@@ -5,7 +5,7 @@
 //! ids, committed to the plan repo with a fixed identity and fixed dates,
 //! so `--at` has a revision to read.
 
-use crate::harness::{Case, Suite, case, formats, steps};
+use crate::harness::{Case, Suite, case, formats, steps, write};
 
 const SUITE: Suite = Suite {
     name: "plan",
@@ -448,6 +448,36 @@ fn show_at() {
     SUITE.check(&cases);
 }
 
+#[test]
+fn refuse_show_at() {
+    SUITE.check(&[
+        case(
+            "refuse-show-at-unknown-revision",
+            &[
+                "plan",
+                "show",
+                "plan-b",
+                "--at",
+                "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            ],
+        ),
+        steps(
+            "refuse-show-at-before-created",
+            &[
+                &[
+                    "plan",
+                    "create",
+                    "later",
+                    "--implements",
+                    "task/other",
+                    "--no-edit",
+                ],
+                &["plan", "show", "later", "--at", "{fixture}"],
+            ],
+        ),
+    ]);
+}
+
 /// `plan list` with each filter, by snapshot stem.
 fn list_by(filters: &[(&str, &[&str])]) -> Vec<Case> {
     let mut cases = Vec::new();
@@ -473,6 +503,17 @@ fn list() {
     cases.push(case(
         "refuse-list-implements-malformed",
         &["plan", "list", "--implements", "nonsense"],
+    ));
+    cases.push(case(
+        "list-status-none",
+        &[
+            "plan",
+            "list",
+            "--status",
+            "changes-requested",
+            "--format",
+            "json",
+        ],
     ));
     SUITE.check(&cases);
 }
@@ -605,4 +646,125 @@ fn verdict_on_superseded_plan() {
         DRAFT_ON_OLD,
         "plan-old",
     )]);
+}
+
+#[test]
+fn review_of_a_plan() {
+    SUITE.check(&[
+        case(
+            "refuse-review-start-missing-plan",
+            &["review", "start", "--on", "plan/nope", "--no-edit"],
+        ),
+        steps(
+            "comment-quote-on-plan",
+            &[
+                &[
+                    "review",
+                    "comment",
+                    DRAFT_ON_B,
+                    "--quote",
+                    "echo",
+                    "--body",
+                    "x",
+                    "--no-edit",
+                ],
+                &[
+                    "review",
+                    "comment",
+                    DRAFT_ON_B,
+                    "--quote",
+                    "echo",
+                    "--occurrence",
+                    "2",
+                    "--body",
+                    "The second one.",
+                    "--no-edit",
+                ],
+                &["review", "show", DRAFT_ON_B, "--format", "json"],
+            ],
+        )
+        .after(write(
+            "{plan}/projects/test/plans/plan-b.md",
+            "---
+project: test
+plan: plan-b
+title: Plan B
+implements: rdm:phase/alpha/phase-1-one
+status: draft
+created: 2026-01-06
+updated: 2026-01-07
+---
+
+An echo here, and an echo there.
+",
+        )),
+        case(
+            "refuse-comment-doc-on-plan",
+            &[
+                "review",
+                "comment",
+                DRAFT_ON_B,
+                "--doc",
+                "phase/1",
+                "--body",
+                "x",
+                "--no-edit",
+            ],
+        ),
+    ]);
+}
+
+/// A task linking a plan: the link resolves, the plan lists it as a
+/// backlink, and `link check` counts it as sound.
+#[test]
+fn links_to_a_plan() {
+    SUITE.check(&[steps(
+        "links-to-plan",
+        &[
+            &["link", "resolve", "rdm:plan/plan-a", "--format", "json"],
+            &["backlinks", "plan/plan-a", "--format", "json"],
+            &["link", "check"],
+        ],
+    )
+    .after(write(
+        "{plan}/projects/test/tasks/refers.md",
+        "---
+project: test
+title: Refers
+status: open
+priority: medium
+created: 2026-01-02
+---
+
+See [the plan](rdm:plan/plan-a).
+",
+    ))]);
+}
+
+/// The commands no other case runs with these formats.
+#[test]
+fn every_format() {
+    let mut cases = Vec::new();
+    for format in ["json", "table", "markdown"] {
+        cases.push(steps(
+            &format!("every-command.{format}"),
+            &[
+                &[
+                    "plan",
+                    "create",
+                    "plan-new",
+                    "--implements",
+                    "task/other",
+                    "--no-edit",
+                    "--format",
+                    format,
+                ],
+                &[
+                    "plan", "update", "plan-new", "--title", "Renamed", "--format", format,
+                ],
+                &["plan", "delete", "plan-new", "--force", "--format", format],
+            ],
+        ));
+    }
+    SUITE.check(&cases);
 }

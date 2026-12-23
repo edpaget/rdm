@@ -1,0 +1,25 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm search  --status done
+status: 0
+--- stdout
+#  Type   Title                  Identifier            Snippet
+1  phase  Trim the lantern wick  lantern/phase-1-wick  Trim the lantern wick
+2  task   Clean the shed         clean-shed            Clean the shed
+3  task   Lantern hook           lantern-hook          Lantern hook
+--- stderr
+$ rdm search  --status done --type task
+status: 0
+--- stdout
+#  Type  Title           Identifier    Snippet
+1  task  Clean the shed  clean-shed    Clean the shed
+2  task  Lantern hook    lantern-hook  Lantern hook
+--- stderr
+$ rdm search  --status done --type phase
+status: 0
+--- stdout
+#  Type   Title                  Identifier            Snippet
+1  phase  Trim the lantern wick  lantern/phase-1-wick  Trim the lantern wick
+--- stderr
+--- end

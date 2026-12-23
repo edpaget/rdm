@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review comment 2026-01-10-1000-aaaa --quote drops tokens --near-line 4 --occurrence 1 --body x --no-edit --project test
+status: 2
+--- stdout
+--- stderr
+error: the argument '--near-line <LINE>' cannot be used with '--occurrence <OCCURRENCE>'
+
+Usage: rdm review comment --quote <QUOTE> --near-line <LINE> --body <BODY> --no-edit --project <PROJECT> <REVIEW_ID>
+
+For more information, try '--help'.
+--- end

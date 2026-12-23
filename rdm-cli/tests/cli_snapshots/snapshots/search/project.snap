@@ -1,0 +1,10 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm search lantern --project other
+status: 0
+--- stdout
+#  Type  Title            Identifier     Snippet
+1  task  Another lantern  other-lantern  Another lantern
+--- stderr
+--- end

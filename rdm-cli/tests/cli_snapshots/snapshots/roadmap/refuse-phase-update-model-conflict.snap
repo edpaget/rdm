@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase update 2 --roadmap alpha --model large --clear-model --no-edit --project test
+status: 2
+--- stdout
+--- stderr
+error: the argument '--model <MODEL>' cannot be used with '--clear-model'
+
+Usage: rdm phase update --roadmap <ROADMAP> --model <MODEL> --no-edit --project <PROJECT> <STEM>
+
+For more information, try '--help'.
+--- end

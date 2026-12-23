@@ -1,0 +1,23 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task show fix-it --numbered --format json --project test
+status: 1
+--- stdout
+--- stderr
+error: --numbered prints the plain numbered body and cannot be combined with --format json; drop --format (or use --format human/markdown)
+$ rdm task show fix-it --numbered --format table --project test
+status: 1
+--- stdout
+--- stderr
+error: --numbered prints the plain numbered body and cannot be combined with --format table; drop --format (or use --format human/markdown)
+$ rdm task show fix-it --numbered --no-body --project test
+status: 2
+--- stdout
+--- stderr
+error: the argument '--numbered' cannot be used with '--no-body'
+
+Usage: rdm task show --numbered --project <PROJECT> <SLUG>
+
+For more information, try '--help'.
+--- end

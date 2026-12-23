@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review comment 2026-01-10-1100-bbbb --doc phase/nope --body x --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: comment doc out of scope: phase 'nope' is not part of roadmap 'alpha'
+--- end

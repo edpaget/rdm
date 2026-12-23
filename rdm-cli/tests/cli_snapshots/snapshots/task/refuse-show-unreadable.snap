@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task show broken --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to parse frontmatter in projects/test/tasks/broken.md: unknown variant `nearly`, expected one of open, in-progress, needs-review, reviewed, done, blocked, wont-fix at line 4, column 9
+--- end

@@ -1,0 +1,12 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm --format xml roadmap list --project test
+status: 2
+--- stdout
+--- stderr
+error: invalid value 'xml' for '--format <FORMAT>'
+  [possible values: human, json, table, markdown]
+
+For more information, try '--help'.
+--- end

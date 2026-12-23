@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm promote other --project test
+status: 1
+--- stdout
+--- stderr
+error: pass exactly one of roadmap_slug (a new roadmap) or into (an existing one)
+--- end

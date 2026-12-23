@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase update 2 --roadmap alpha --difficulty hard --clear-difficulty --no-edit --project test
+status: 2
+--- stdout
+--- stderr
+error: the argument '--difficulty <DIFFICULTY>' cannot be used with '--clear-difficulty'
+
+Usage: rdm phase update --roadmap <ROADMAP> --difficulty <DIFFICULTY> --no-edit --project <PROJECT> <STEM>
+
+For more information, try '--help'.
+--- end

@@ -1,0 +1,48 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm plan create plan-new --implements task/other --no-edit --format table --project test
+status: 0
+--- stdout
+╭────────────┬────────────────╮
+│ Field      │ Value          │
+├────────────┼────────────────┤
+│ body       │                │
+│ created    │ <today>     │
+│ implements │ rdm:task/other │
+│ project    │ test           │
+│ slug       │ plan-new       │
+│ status     │ draft          │
+│ title      │ plan-new       │
+│ updated    │ <today>     │
+╰────────────┴────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm plan update plan-new --title Renamed --format table --project test
+status: 0
+--- stdout
+╭────────────┬────────────────╮
+│ Field      │ Value          │
+├────────────┼────────────────┤
+│ body       │                │
+│ created    │ <today>     │
+│ implements │ rdm:task/other │
+│ project    │ test           │
+│ slug       │ plan-new       │
+│ status     │ draft          │
+│ title      │ Renamed        │
+│ updated    │ <today>     │
+╰────────────┴────────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm plan delete plan-new --force --format table --project test
+status: 0
+--- stdout
+╭─────────┬───────────────╮
+│ Field   │ Value         │
+├─────────┼───────────────┤
+│ deleted │ plan/plan-new │
+╰─────────┴───────────────╯
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

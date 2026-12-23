@@ -1,0 +1,11 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm project show test --format markdown
+status: 0
+--- stdout
+# Test
+
+- **Name:** test
+--- stderr
+--- end

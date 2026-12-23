@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm plan list --status changes-requested --format json --project test
+status: 0
+--- stdout
+[]
+--- stderr
+--- end
