@@ -828,3 +828,62 @@ fn round_rejects_an_unknown_step_an_unknown_effort_and_an_empty_model() {
     }
     assert_eq!(repo.show(&id), before, "the run file is unchanged");
 }
+
+/// A never-closed run with no session uuid and an open unit.
+const OPEN_ID: &str = "2026-09-25-0900-c3d4";
+const OPEN: &str = "---
+id: 2026-09-25-0900-c3d4
+project: test
+driver: dispatch-phase
+task: fix-bug
+status: open
+started: 2026-09-25T09:00:00Z
+units:
+- unit: fix-bug
+  attempt: 1
+  started: 2026-09-25T09:01:30.5Z
+---
+";
+
+/// `run.round`'s input for a round of the open run on `step`.
+fn round_input(step: &str) -> String {
+    serde_json::json!({
+        "project": "test",
+        "id": OPEN_ID,
+        "step": step,
+        "model": "opus",
+        "effort": "high",
+        "round": 0
+    })
+    .to_string()
+}
+
+/// `run.round` refuses an unknown step as invalid input, before it writes
+/// anything. It checks the step through the models extension's
+/// `model.step`, so the host carries both.
+#[test]
+fn run_round_refuses_an_unknown_step_as_invalid_input() {
+    let kinds = rdm_core::vocabulary::base_registry();
+    let mut host = rdm_host::ExtensionHost::builder(kinds)
+        .extension(Box::new(rdm_ext_runs::RunsExtension::new()))
+        .extension(Box::new(rdm_ext_models::ModelsExtension::new()))
+        .build();
+    let run_path = format!("projects/test/runs/{OPEN_ID}.md");
+    let mut store = rdm_kernel::store::MemoryStore::with_contents(vec![(run_path.as_str(), OPEN)]);
+    let context = rdm_host::CallContext::new(None);
+
+    let err = host
+        .call(
+            rdm_host::Ports::new(&mut store, &context),
+            "run.round",
+            serde_json::from_str(&round_input("bogus")).expect("round input is JSON"),
+        )
+        .unwrap_err();
+
+    assert_eq!(err.class(), rdm_host::ErrorClass::InvalidInput, "{err}");
+    let run = rdm_kernel::store::RelPath::new(&run_path).expect("run path");
+    assert_eq!(
+        rdm_kernel::store::Store::read(&store, &run).expect("run file"),
+        OPEN
+    );
+}

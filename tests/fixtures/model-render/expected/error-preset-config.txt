@@ -1,5 +1,0 @@
-$ rdm model show
-status: 1
---- stdout
---- stderr
-error: unknown model preset 'nope' (from the [models] preset config key) — available presets: fable, fable-build

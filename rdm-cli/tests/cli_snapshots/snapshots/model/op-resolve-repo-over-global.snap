@@ -1,0 +1,18 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm op call model.resolve --input {"step":"review-verify"}
+status: 0
+--- stdout
+{
+  "agent": "rdm-effort-high",
+  "effort": "high",
+  "host": "claude",
+  "model": "fable",
+  "preset": "fable",
+  "provider": "fable",
+  "step": "review-verify",
+  "tier": "large"
+}
+--- stderr
+--- end

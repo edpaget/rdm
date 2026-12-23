@@ -1,9 +1,0 @@
-$ rdm model show --preset fable --no-preset
-status: 2
---- stdout
---- stderr
-error: the argument '--preset <PRESET>' cannot be used with '--no-preset'
-
-Usage: rdm model show --preset <PRESET>
-
-For more information, try '--help'.

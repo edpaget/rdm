@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve plan-revise --prior-escalations 1 --format human
+status: 0
+--- stdout
+opus
+--- stderr
+--- end

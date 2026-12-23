@@ -1,0 +1,76 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task history widget --project test --format json
+status: 0
+--- stdout
+[
+  {
+    "body": "The widget task.\n",
+    "committed_at": "2026-02-01T10:00:00Z",
+    "frontmatter": {
+      "created": "2026-02-01",
+      "priority": "medium",
+      "project": "test",
+      "status": "open",
+      "title": "widget"
+    },
+    "sha": "ef51712333477804355685d2f7775f1c6571330f",
+    "state": "parsed",
+    "summary": "seed"
+  },
+  {
+    "body": "The widget task.\n",
+    "committed_at": "2026-02-02T10:00:00Z",
+    "frontmatter": {
+      "created": "2026-02-01",
+      "priority": "medium",
+      "project": "test",
+      "status": "in-progress",
+      "title": "widget"
+    },
+    "sha": "a4542c8264f30fa0dfacddfb2cad56c2caa5a2e8",
+    "state": "parsed",
+    "summary": "start work"
+  },
+  {
+    "committed_at": "2026-02-03T10:00:00Z",
+    "error": "failed to parse frontmatter in projects/test/tasks/widget.md at e1b199a4cb1a1c883664f600ee4e97cfc52046f0: unknown variant `sideways`, expected one of open, in-progress, needs-review, reviewed, done, blocked, wont-fix at line 4, column 9",
+    "sha": "e1b199a4cb1a1c883664f600ee4e97cfc52046f0",
+    "state": "unparseable",
+    "summary": "an old format"
+  },
+  {
+    "body": "The widget task.\n",
+    "committed_at": "2026-02-05T10:00:00Z",
+    "frontmatter": {
+      "created": "2026-02-01",
+      "priority": "medium",
+      "project": "test",
+      "status": "done",
+      "title": "widget"
+    },
+    "sha": "4fb32278fa297f7d5adb4c083e248b6bad24919f",
+    "state": "parsed",
+    "summary": "finish"
+  },
+  {
+    "body": "The widget task.\n",
+    "committed_at": "2026-01-15T10:00:00Z",
+    "frontmatter": {
+      "created": "2026-02-01",
+      "priority": "medium",
+      "project": "test",
+      "status": "done",
+      "tags": [
+        "late"
+      ],
+      "title": "widget"
+    },
+    "sha": "49a64c8e7093070ee365df180ad7d445a3e54ea5",
+    "state": "parsed",
+    "summary": "backdated"
+  }
+]
+--- stderr
+--- end

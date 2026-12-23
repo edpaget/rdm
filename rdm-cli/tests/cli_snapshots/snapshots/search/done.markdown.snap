@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm search lantern --type task,phase --status done --min-score-ratio 0 --format markdown
+status: 0
+--- stdout
+| # | Type | Title | Identifier | Snippet |
+| --- | --- | --- | --- | --- |
+| 1 | phase | Trim the lantern wick | lantern/phase-1-wick | Trim the lantern wick |
+| 2 | task | Clean the shed | clean-shed | Sweep the floor, sort the shelves, oil t... |
+| 3 | task | Lantern hook | lantern-hook | Lantern hook |
+--- stderr
+--- end

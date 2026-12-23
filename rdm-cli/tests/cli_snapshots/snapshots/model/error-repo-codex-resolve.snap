@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve plan
+status: 1
+--- stdout
+--- stderr
+error: invalid value 'max' for 'models.profiles.codex.small.effort' — valid values: low, medium, high, xhigh
+--- end

@@ -1,5 +1,0 @@
-$ rdm model resolve review-find-cross --format human
-status: 0
---- stdout
-openai/gpt-5
---- stderr

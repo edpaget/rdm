@@ -1,0 +1,30 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task history gone --project test --format json
+status: 0
+--- stdout
+[
+  {
+    "body": "The gone task.\n",
+    "committed_at": "2026-02-04T10:00:00Z",
+    "frontmatter": {
+      "created": "2026-02-01",
+      "priority": "medium",
+      "project": "test",
+      "status": "open",
+      "title": "gone"
+    },
+    "sha": "42ed1bae4b5ee4b148500d1bc1592b4ae30ffc86",
+    "state": "parsed",
+    "summary": "archive both roadmaps"
+  },
+  {
+    "committed_at": "2026-02-07T10:00:00Z",
+    "sha": "45eb18b90d0797ec04cd39b7fcdc078caf7834be",
+    "state": "removed",
+    "summary": "unarchive returned"
+  }
+]
+--- stderr
+--- end

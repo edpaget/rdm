@@ -1,0 +1,71 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm search lantern --tag light --project test --min-score-ratio 0 --format json
+status: 0
+--- stdout
+[
+  {
+    "identifier": "lantern",
+    "kind": "roadmap",
+    "project": "test",
+    "ref": "lantern",
+    "review_ref": "roadmap/lantern",
+    "roadmap": "lantern",
+    "score": 192,
+    "snippet": "Lantern Repairs",
+    "tags": [
+      "light"
+    ],
+    "title": "Lantern Repairs"
+  },
+  {
+    "identifier": "lantern/phase-1-wick",
+    "kind": "phase",
+    "project": "test",
+    "ref": "lantern/phase-1-wick",
+    "review_ref": "phase/lantern/phase-1-wick",
+    "roadmap": "lantern",
+    "score": 192,
+    "snippet": "Trim the lantern wick",
+    "status": "done",
+    "stem": "phase-1-wick",
+    "tags": [
+      "light"
+    ],
+    "title": "Trim the lantern wick"
+  },
+  {
+    "identifier": "buy-oil",
+    "kind": "task",
+    "project": "test",
+    "ref": "task/buy-oil",
+    "review_ref": "task/buy-oil",
+    "score": 192,
+    "slug": "buy-oil",
+    "snippet": "Buy lantern oil",
+    "status": "open",
+    "tags": [
+      "light",
+      "shop"
+    ],
+    "title": "Buy lantern oil"
+  },
+  {
+    "identifier": "lantern-hood",
+    "kind": "task",
+    "project": "test",
+    "ref": "task/lantern-hood",
+    "review_ref": "task/lantern-hood",
+    "score": 192,
+    "slug": "lantern-hood",
+    "snippet": "Lantern hood",
+    "status": "open",
+    "tags": [
+      "light"
+    ],
+    "title": "Lantern hood"
+  }
+]
+--- stderr
+--- end

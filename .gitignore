@@ -1,3 +1,5 @@
 /target
 /.tmp
+# Snapshots a `cargo insta test` left for review.
+*.snap.new
 .claude/settings.local.json

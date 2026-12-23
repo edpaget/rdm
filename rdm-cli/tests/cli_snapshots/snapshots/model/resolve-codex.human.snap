@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve implement --host codex --format human
+status: 0
+--- stdout
+gpt-6-sol
+--- stderr
+--- end

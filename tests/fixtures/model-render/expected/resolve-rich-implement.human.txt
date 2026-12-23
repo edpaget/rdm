@@ -1,5 +1,0 @@
-$ rdm model resolve implement --format human
-status: 0
---- stdout
-claude-haiku-4-5
---- stderr

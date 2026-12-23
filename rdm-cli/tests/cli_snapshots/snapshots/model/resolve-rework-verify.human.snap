@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve implement-rework --verify-failed --format human
+status: 0
+--- stdout
+opus
+--- stderr
+--- end

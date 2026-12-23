@@ -1,5 +1,0 @@
-$ rdm model resolve plan --blocking-finding
-status: 1
---- stdout
---- stderr
-error: step 'plan' does not escalate — only plan-revise and implement-rework take an escalation count

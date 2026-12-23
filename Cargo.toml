@@ -34,6 +34,8 @@ is-terminal = "0.4"
 jiff = { version = "1.1", default-features = false, features = ["std", "serde", "tz-system", "tzdb-zoneinfo"] }
 nucleo-matcher = "0.3"
 globset = { version = "0.4", default-features = false }
+# `.mise.toml` pins the matching `cargo insta`: change both together.
+insta = { version = "1.49.0", default-features = false, features = ["filters"] }
 askama = { version = "0.16", default-features = false, features = ["derive", "std", "urlencode"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }

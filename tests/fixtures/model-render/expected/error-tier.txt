@@ -1,5 +1,0 @@
-$ rdm model resolve implement --tier huge
-status: 1
---- stdout
---- stderr
-error: invalid model tier: 'huge' (expected small, medium, large, or frontier)

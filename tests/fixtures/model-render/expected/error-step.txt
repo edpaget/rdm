@@ -1,5 +1,0 @@
-$ rdm model resolve bogus
-status: 1
---- stdout
---- stderr
-error: invalid dispatch step: 'bogus' (expected plan, implement, review-find, review-verify, review-consolidate, mechanical, plan-revise, implement-rework, or review-find-cross)

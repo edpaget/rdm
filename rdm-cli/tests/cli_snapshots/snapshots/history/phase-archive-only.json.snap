@@ -1,0 +1,34 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase history phase-2-late --roadmap moved --project test --format json
+status: 0
+--- stdout
+[
+  {
+    "body": "The late phase.\n",
+    "committed_at": "2026-01-15T10:00:00Z",
+    "frontmatter": {
+      "phase": 2,
+      "status": "in-progress",
+      "title": "late"
+    },
+    "sha": "49a64c8e7093070ee365df180ad7d445a3e54ea5",
+    "state": "parsed",
+    "summary": "backdated"
+  },
+  {
+    "body": "The late phase.\n",
+    "committed_at": "2026-02-05T10:00:00Z",
+    "frontmatter": {
+      "phase": 2,
+      "status": "not-started",
+      "title": "late"
+    },
+    "sha": "4fb32278fa297f7d5adb4c083e248b6bad24919f",
+    "state": "parsed",
+    "summary": "finish"
+  }
+]
+--- stderr
+--- end

@@ -8,6 +8,9 @@ hk = "1.45"
 pkl = "latest"
 shellcheck = "0.11.0"
 shfmt = "latest"
+# `cargo insta`, which accepts a changed snapshot of `rdm`'s output
+# (rdm-cli/tests/cli_snapshots). Change it together with the `insta` crate.
+"github:mitsuhiko/insta" = "1.49.0"
 # Node executes production JS for Rust-owned Codex tests and the workflow
 # component tests (rdm_devtools::workflow, driven by `cargo nextest run`).
 # Ordinary binary-only CLI use does not require it; the optional Codex runtime does.

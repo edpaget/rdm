@@ -1,0 +1,31 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model show --preset fable-build --format markdown
+status: 0
+--- stdout
+- **preset:** fable-build (from flag)
+- **presets:** fable, fable-build
+- **host:** claude
+- **small:** opus @ low
+- **medium:** opus @ medium
+- **large:** opus @ high
+- **frontier:** opus @ xhigh
+- **review_floor:** medium
+- **plan_floor:** medium
+- **escalation_cap:** xhigh
+- **escalation_enabled:** true
+
+| Step | Model | Effort |
+| --- | --- | --- |
+| plan | fable | medium |
+| implement | fable | medium |
+| review-find | opus | medium |
+| review-verify | opus | high |
+| mechanical | opus | low |
+| review-consolidate | opus | high |
+| plan-revise | fable | medium |
+| implement-rework | fable | medium |
+| review-find-cross | unset |  |
+--- stderr
+--- end

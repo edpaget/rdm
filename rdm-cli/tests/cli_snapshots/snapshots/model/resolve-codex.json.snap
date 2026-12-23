@@ -1,0 +1,17 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve implement --host codex --format json
+status: 0
+--- stdout
+{
+  "effort": "high",
+  "host": "codex",
+  "model": "gpt-6-sol",
+  "preset": null,
+  "provider": "gpt-6-sol",
+  "step": "implement",
+  "tier": "medium"
+}
+--- stderr
+--- end

@@ -1,0 +1,50 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm search lantern --type task,phase --status done --min-score-ratio 0 --format json
+status: 0
+--- stdout
+[
+  {
+    "identifier": "lantern/phase-1-wick",
+    "kind": "phase",
+    "project": "test",
+    "ref": "lantern/phase-1-wick",
+    "review_ref": "phase/lantern/phase-1-wick",
+    "roadmap": "lantern",
+    "score": 192,
+    "snippet": "Trim the lantern wick",
+    "status": "done",
+    "stem": "phase-1-wick",
+    "tags": [
+      "light"
+    ],
+    "title": "Trim the lantern wick"
+  },
+  {
+    "identifier": "clean-shed",
+    "kind": "task",
+    "project": "test",
+    "ref": "task/clean-shed",
+    "review_ref": "task/clean-shed",
+    "score": 192,
+    "slug": "clean-shed",
+    "snippet": "Sweep the floor, sort the shelves, oil the hinges, throw out the broken chairs, ...",
+    "status": "done",
+    "title": "Clean the shed"
+  },
+  {
+    "identifier": "lantern-hook",
+    "kind": "task",
+    "project": "test",
+    "ref": "task/lantern-hook",
+    "review_ref": "task/lantern-hook",
+    "score": 192,
+    "slug": "lantern-hook",
+    "snippet": "Lantern hook",
+    "status": "done",
+    "title": "Lantern hook"
+  }
+]
+--- stderr
+--- end

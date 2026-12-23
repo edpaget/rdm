@@ -1,5 +1,0 @@
-$ rdm model resolve implement-rework --prior-escalations 3 --blocking-finding --format human
-status: 0
---- stdout
-fable
---- stderr

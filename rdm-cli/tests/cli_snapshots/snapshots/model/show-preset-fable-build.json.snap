@@ -1,0 +1,108 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model show --preset fable-build --format json
+status: 0
+--- stdout
+{
+  "escalation_cap": "xhigh",
+  "escalation_enabled": true,
+  "frontier": "opus",
+  "host": "claude",
+  "large": "opus",
+  "medium": "opus",
+  "plan_floor": "medium",
+  "preset": "fable-build",
+  "preset_source": "flag",
+  "presets": [
+    "fable",
+    "fable-build"
+  ],
+  "profiles": {
+    "frontier": {
+      "effort": "xhigh",
+      "model": "opus"
+    },
+    "large": {
+      "effort": "high",
+      "model": "opus"
+    },
+    "medium": {
+      "effort": "medium",
+      "model": "opus"
+    },
+    "small": {
+      "effort": "low",
+      "model": "opus"
+    }
+  },
+  "review_floor": "medium",
+  "small": "opus",
+  "steps": [
+    {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
+      "step": "plan",
+      "tier": "medium"
+    },
+    {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
+      "step": "implement",
+      "tier": "medium"
+    },
+    {
+      "effort": "medium",
+      "model": "opus",
+      "provider": "opus",
+      "step": "review-find",
+      "tier": "medium"
+    },
+    {
+      "effort": "high",
+      "model": "opus",
+      "provider": "opus",
+      "step": "review-verify",
+      "tier": "large"
+    },
+    {
+      "effort": "low",
+      "model": "opus",
+      "provider": "opus",
+      "step": "mechanical",
+      "tier": "small"
+    },
+    {
+      "effort": "high",
+      "model": "opus",
+      "provider": "opus",
+      "step": "review-consolidate",
+      "tier": "large"
+    },
+    {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
+      "step": "plan-revise",
+      "tier": "medium"
+    },
+    {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
+      "step": "implement-rework",
+      "tier": "medium"
+    },
+    {
+      "effort": null,
+      "model": null,
+      "provider": null,
+      "step": "review-find-cross",
+      "tier": "medium"
+    }
+  ]
+}
+--- stderr
+--- end

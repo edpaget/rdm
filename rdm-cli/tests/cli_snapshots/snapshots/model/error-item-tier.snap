@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve review-verify --item-tier huge
+status: 1
+--- stdout
+--- stderr
+error: invalid model tier: 'huge' (expected small, medium, large, or frontier)
+--- end

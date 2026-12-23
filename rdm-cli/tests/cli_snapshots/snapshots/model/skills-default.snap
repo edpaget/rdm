@@ -1,0 +1,8 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm agent-config claude --skills --out <root>/out
+status: 0
+--- stdout
+--- stderr
+--- end

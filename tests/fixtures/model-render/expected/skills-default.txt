@@ -1,4 +1,0 @@
-$ rdm agent-config claude --skills --out <root>/out
-status: 0
---- stdout
---- stderr

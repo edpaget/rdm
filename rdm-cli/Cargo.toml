@@ -92,6 +92,8 @@ rdm-devtools = { path = "../rdm-devtools" }
 # (`tests/support/every_status.rs`) read.
 rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 predicates = "3"
+# The recorded command output (`tests/cli_snapshots`).
+insta = { workspace = true }
 # Golden JSON redaction (`tests/golden_json`).
 regex = "1"
 # A pseudo-terminal for stdin, for what a command does only at a terminal
@@ -182,9 +184,6 @@ required-features = ["git", "ext-tasks", "ext-projects", "ext-links", "ext-roadm
 name = "cli_guidance"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps", "ext-plans", "ext-reviews", "ext-agent-config", "ext-guidance"]
 [[test]]
-name = "cli_history_render"
-required-features = ["git", "ext-tasks", "ext-roadmaps"]
-[[test]]
 name = "cli_hook"
 required-features = ["git"]
 [[test]]
@@ -212,9 +211,6 @@ required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", 
 name = "cli_migrate_links"
 required-features = ["git", "ext-projects", "ext-links", "ext-roadmaps"]
 [[test]]
-name = "cli_migrate_render"
-required-features = ["ext-links"]
-[[test]]
 name = "cli_min_rdm_version"
 required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees", "ext-guidance"]
 [[test]]
@@ -223,9 +219,6 @@ required-features = ["git", "ext-plans", "ext-models"]
 [[test]]
 name = "cli_model_config_interface"
 required-features = ["git", "ext-projects", "ext-plans", "ext-roadmaps", "ext-models"]
-[[test]]
-name = "cli_model_render"
-required-features = ["ext-projects", "ext-plans", "ext-agent-config", "ext-models"]
 [[test]]
 name = "cli_next"
 required-features = ["ext-projects", "ext-roadmaps"]
@@ -290,23 +283,20 @@ required-features = ["git", "ext-tasks", "ext-projects", "ext-runs", "ext-roadma
 name = "cli_run_interface"
 required-features = ["git", "ext-projects", "ext-runs", "ext-roadmaps"]
 [[test]]
-name = "cli_run_render"
-required-features = ["ext-projects", "ext-runs", "ext-roadmaps", "ext-models"]
-[[test]]
 name = "cli_search"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews"]
 [[test]]
 name = "cli_search_interface"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps"]
 [[test]]
-name = "cli_search_render"
-required-features = ["ext-projects", "ext-search"]
-[[test]]
 name = "cli_serve"
 required-features = ["server"]
 [[test]]
 name = "cli_session"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
+[[test]]
+name = "cli_snapshots"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees"]
 [[test]]
 name = "cli_status"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]

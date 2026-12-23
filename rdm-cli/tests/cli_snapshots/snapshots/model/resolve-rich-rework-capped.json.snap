@@ -1,0 +1,19 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve implement-rework --prior-escalations 3 --blocking-finding --format json
+status: 0
+--- stdout
+{
+  "agent": "rdm-effort-high",
+  "effort": "high",
+  "escalations": 4,
+  "host": "claude",
+  "model": "fable",
+  "preset": "team",
+  "provider": "fable",
+  "step": "implement-rework",
+  "tier": "frontier"
+}
+--- stderr
+--- end

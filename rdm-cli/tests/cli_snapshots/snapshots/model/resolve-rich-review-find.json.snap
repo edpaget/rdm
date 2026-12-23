@@ -1,0 +1,18 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve review-find --format json
+status: 0
+--- stdout
+{
+  "agent": "rdm-effort-high",
+  "effort": "high",
+  "host": "claude",
+  "model": "opus",
+  "preset": "team",
+  "provider": "opus",
+  "step": "review-find",
+  "tier": "large"
+}
+--- stderr
+--- end

@@ -1,5 +1,0 @@
-$ rdm model resolve implement-rework --format human
-status: 0
---- stdout
-opus
---- stderr

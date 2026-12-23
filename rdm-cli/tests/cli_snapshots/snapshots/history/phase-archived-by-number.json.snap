@@ -1,0 +1,61 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm phase history 1 --roadmap moved --project test --format json
+status: 0
+--- stdout
+[
+  {
+    "body": "The core phase.\n",
+    "committed_at": "2026-02-01T10:00:00Z",
+    "frontmatter": {
+      "phase": 1,
+      "status": "not-started",
+      "title": "core"
+    },
+    "sha": "ef51712333477804355685d2f7775f1c6571330f",
+    "state": "parsed",
+    "summary": "seed"
+  },
+  {
+    "body": "The core phase.\n",
+    "committed_at": "2026-02-02T10:00:00Z",
+    "frontmatter": {
+      "difficulty": "moderate",
+      "phase": 1,
+      "status": "in-progress",
+      "title": "core"
+    },
+    "sha": "a4542c8264f30fa0dfacddfb2cad56c2caa5a2e8",
+    "state": "parsed",
+    "summary": "start work"
+  },
+  {
+    "body": "The core phase.\n",
+    "committed_at": "2026-02-04T10:00:00Z",
+    "frontmatter": {
+      "difficulty": "moderate",
+      "phase": 1,
+      "status": "in-progress",
+      "title": "core"
+    },
+    "sha": "42ed1bae4b5ee4b148500d1bc1592b4ae30ffc86",
+    "state": "parsed",
+    "summary": "archive both roadmaps"
+  },
+  {
+    "body": "The core phase.\n",
+    "committed_at": "2026-02-05T10:00:00Z",
+    "frontmatter": {
+      "difficulty": "hard",
+      "phase": 1,
+      "status": "done",
+      "title": "core"
+    },
+    "sha": "4fb32278fa297f7d5adb4c083e248b6bad24919f",
+    "state": "parsed",
+    "summary": "finish"
+  }
+]
+--- stderr
+--- end

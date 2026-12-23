@@ -1,7 +1,0 @@
-$ rdm phase history phase-2-late --roadmap moved --project test --format human
-status: 0
---- stdout
-Revision  Committed         Status       Difficulty  Summary
-49a64c8e  2026-01-15 10:00  in-progress  -           backdated
-4fb32278  2026-02-05 10:00  not-started  -           finish
---- stderr

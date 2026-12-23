@@ -1,0 +1,16 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm search lantern --tag light --project test --min-score-ratio 0 --format table
+status: 0
+--- stdout
+╭───┬─────────┬───────────────────────┬──────────────────────┬───────────────────────╮
+│ # │ Type    │ Title                 │ Identifier           │ Snippet               │
+├───┼─────────┼───────────────────────┼──────────────────────┼───────────────────────┤
+│ 1 │ roadmap │ Lantern Repairs       │ lantern              │ Lantern Repairs       │
+│ 2 │ phase   │ Trim the lantern wick │ lantern/phase-1-wick │ Trim the lantern wick │
+│ 3 │ task    │ Buy lantern oil       │ buy-oil              │ Buy lantern oil       │
+│ 4 │ task    │ Lantern hood          │ lantern-hood         │ Lantern hood          │
+╰───┴─────────┴───────────────────────┴──────────────────────┴───────────────────────╯
+--- stderr
+--- end

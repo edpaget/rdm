@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm run round 2026-09-25-0900-c3d4 --project test --step bogus --model opus --effort high --round 0
+status: 1
+--- stdout
+--- stderr
+error: invalid dispatch step: 'bogus' (expected plan, implement, review-find, review-verify, review-consolidate, mechanical, plan-revise, implement-rework, or review-find-cross)
+--- end

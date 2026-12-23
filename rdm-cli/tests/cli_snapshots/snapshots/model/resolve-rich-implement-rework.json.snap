@@ -1,0 +1,19 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve implement-rework --format json
+status: 0
+--- stdout
+{
+  "agent": "rdm-m-claude-sonnet-4-6-7d811269-high",
+  "effort": "high",
+  "escalations": 0,
+  "host": "claude",
+  "model": "claude-sonnet-4-6",
+  "preset": "team",
+  "provider": "anthropic",
+  "step": "implement-rework",
+  "tier": "medium"
+}
+--- stderr
+--- end

@@ -1,5 +1,0 @@
-$ rdm task history a/b --project test --format json
-status: 1
---- stdout
---- stderr
-error: task not found: a/b

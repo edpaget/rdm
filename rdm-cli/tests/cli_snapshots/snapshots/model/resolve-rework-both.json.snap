@@ -1,0 +1,19 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve implement-rework --prior-escalations 2 --blocking-finding --verify-failed --format json
+status: 0
+--- stdout
+{
+  "agent": "rdm-effort-xhigh",
+  "effort": "xhigh",
+  "escalations": 3,
+  "host": "claude",
+  "model": "opus",
+  "preset": null,
+  "provider": "opus",
+  "step": "implement-rework",
+  "tier": "large"
+}
+--- stderr
+--- end

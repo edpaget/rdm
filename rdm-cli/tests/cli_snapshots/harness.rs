@@ -1,0 +1,462 @@
+//! Runs a family's cases and compares what each records with its snapshot.
+//!
+//! A [`Suite`] builds one plan repo per test process, the template, and every
+//! [`Case`] gets its own copy of it. A case is a list of [`Step`]s; the text
+//! they record, with everything that differs from run to run masked, is the
+//! snapshot `snapshots/<family>/<case>.snap`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use tempfile::TempDir;
+
+use crate::process::isolated;
+
+/// The binary under test.
+const RDM: &str = env!("CARGO_BIN_EXE_rdm");
+
+/// The last line of every record. insta ignores trailing newlines, so without
+/// a line after them an extra one at the end of the output would not show.
+const END: &str = "--- end\n";
+
+/// One command family's cases: what they run against, and what is masked.
+pub struct Suite {
+    /// The directory of its snapshots, and part of its `RDM_SESSION`.
+    pub name: &'static str,
+    /// Fills the world every case gets a copy of.
+    pub template: fn(&mut World),
+    /// What to replace in a record of this world.
+    pub masks: fn(&World) -> Masks,
+}
+
+impl Suite {
+    /// Runs every case and compares its record with its snapshot.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a record differs from its snapshot, or has none, naming
+    /// every such case.
+    pub fn check(&self, cases: &[Case]) {
+        let mut template = World::new(self);
+        (self.template)(&mut template);
+        let mut differing = Vec::new();
+        for case in cases {
+            let world = template.copy(self);
+            let text = world.record(case);
+            let masks = (self.masks)(&world);
+            differing.extend(compare(self.name, &masks, &[(&case.name, text)]));
+        }
+        assert!(
+            differing.is_empty(),
+            "{} of {} cases differ from their snapshots:\n  {}",
+            differing.len(),
+            cases.len(),
+            differing.join("\n  "),
+        );
+    }
+}
+
+/// Compares each named text, masked, with the snapshot
+/// `snapshots/<family>/<name>.snap`, and returns the `<family>/<name>` of each
+/// that differs.
+fn compare(family: &str, masks: &Masks, texts: &[(&str, String)]) -> Vec<String> {
+    let mut settings = insta::Settings::new();
+    settings.set_snapshot_path(format!("snapshots/{family}"));
+    settings.set_prepend_module_to_snapshot(false);
+    settings.set_omit_expression(true);
+    for (pattern, placeholder) in &masks.0 {
+        settings.add_filter(pattern, placeholder);
+    }
+    let mut differing = Vec::new();
+    for (name, text) in texts {
+        // insta compares line endings loosely too.
+        let text = format!("{text}{END}").replace('\r', "␍");
+        let compared = catch_unwind(AssertUnwindSafe(|| {
+            settings.bind(|| insta::assert_snapshot!(*name, text));
+        }));
+        if compared.is_err() {
+            differing.push(format!("{family}/{name}"));
+        }
+    }
+    differing
+}
+
+/// One snapshot: the steps it records, against its own copy of the template.
+pub struct Case {
+    name: String,
+    setup: Vec<Step>,
+    steps: Vec<Step>,
+}
+
+impl Case {
+    /// The case recorded in `<name>.snap`.
+    pub fn new(name: &str, steps: Vec<Step>) -> Case {
+        Case {
+            name: name.to_string(),
+            setup: Vec::new(),
+            steps,
+        }
+    }
+
+    /// Does `step` before the case's own steps, after any added before it.
+    pub fn after(mut self, step: impl Into<Step>) -> Case {
+        self.setup.push(step.into());
+        self
+    }
+
+    /// Does `step` after the case's other steps.
+    pub fn then(mut self, step: impl Into<Step>) -> Case {
+        self.steps.push(step.into());
+        self
+    }
+}
+
+/// One thing a case does. Every text and path in it may name a value of its
+/// [`World`] as `{name}`.
+pub enum Step {
+    /// Runs a process.
+    Run(Run),
+    /// Writes a file, and any directory it needs.
+    Write { path: String, text: String },
+    /// Records the text of a file under `label`, or that it is absent.
+    File { label: String, path: String },
+    /// Records every file under a directory, or that it is absent.
+    Tree { label: String, path: String },
+}
+
+/// Writes `text` to `path`.
+pub fn write(path: &str, text: &str) -> Step {
+    Step::Write {
+        path: path.to_string(),
+        text: text.to_string(),
+    }
+}
+
+/// Records the file at `path` as `label`.
+pub fn file(label: &str, path: &str) -> Step {
+    Step::File {
+        label: label.to_string(),
+        path: path.to_string(),
+    }
+}
+
+/// Records every file under `path`, each as `label` and its relative path.
+pub fn tree(label: &str, path: &str) -> Step {
+    Step::Tree {
+        label: label.to_string(),
+        path: path.to_string(),
+    }
+}
+
+/// One run of `rdm` in a case.
+pub struct Run {
+    cwd: String,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+    heading: Option<String>,
+    only_lines_with: Option<&'static str>,
+    recorded: bool,
+}
+
+/// `rdm` in the directory `cwd`, against the world's plan repo.
+pub fn rdm(cwd: &str, args: &[&str]) -> Run {
+    Run {
+        cwd: cwd.to_string(),
+        args: args.iter().map(ToString::to_string).collect(),
+        env: Vec::new(),
+        heading: None,
+        only_lines_with: None,
+        recorded: true,
+    }
+}
+
+impl Run {
+    /// Sets an environment variable.
+    pub fn env(mut self, key: &str, value: &str) -> Run {
+        self.env.push((key.to_string(), value.to_string()));
+        self
+    }
+
+    /// Records `heading`, exactly as given, in place of the command line.
+    pub fn heading(mut self, heading: String) -> Run {
+        self.heading = Some(heading);
+        self
+    }
+
+    /// Records only the stdout lines containing `text`.
+    pub fn only_lines_with(mut self, text: &'static str) -> Run {
+        self.only_lines_with = Some(text);
+        self
+    }
+
+    /// Runs the command without recording it. It must succeed.
+    pub fn unrecorded(mut self) -> Run {
+        self.recorded = false;
+        self
+    }
+}
+
+impl From<Run> for Step {
+    fn from(run: Run) -> Step {
+        Step::Run(run)
+    }
+}
+
+/// What to replace in a record, in order.
+#[derive(Default)]
+pub struct Masks(Vec<(String, String)>);
+
+impl Masks {
+    /// Replaces `text` with `placeholder`.
+    fn text(&mut self, text: &str, placeholder: &str) {
+        self.0.push((regex::escape(text), placeholder.to_string()));
+    }
+}
+
+/// The temporary directories one case runs in, with nothing of the machine's
+/// in reach:
+///
+/// - `{plan}`: the plan repo's root;
+/// - `{outside}`: an empty directory in no repository;
+/// - `{config}`: `XDG_CONFIG_HOME`.
+pub struct World {
+    dir: TempDir,
+    family: &'static str,
+    /// What `{name}` stands for in a case's texts and paths.
+    values: BTreeMap<&'static str, String>,
+}
+
+impl World {
+    fn new(suite: &Suite) -> World {
+        let dir = TempDir::new().expect("create a temp dir");
+        fs::create_dir(dir.path().join("state")).expect("create the state dir");
+        let mut values = BTreeMap::new();
+        for name in ["plan", "outside", "config"] {
+            let path = dir.path().join(name);
+            fs::create_dir(&path).expect("create a world's directory");
+            values.insert(name, path.display().to_string());
+        }
+        World {
+            dir,
+            family: suite.name,
+            values,
+        }
+    }
+
+    /// A new world with this one's plan repo.
+    fn copy(&self, suite: &Suite) -> World {
+        let world = World::new(suite);
+        copy_dir(&self.path("{plan}"), &world.path("{plan}"));
+        world
+    }
+
+    /// `text` with each `{name}` replaced by the value of that name.
+    fn expand(&self, text: &str) -> String {
+        let mut text = text.to_string();
+        for (name, value) in &self.values {
+            text = text.replace(&format!("{{{name}}}"), value);
+        }
+        text
+    }
+
+    /// The path `text` names, once expanded.
+    pub fn path(&self, text: &str) -> PathBuf {
+        PathBuf::from(self.expand(text))
+    }
+
+    /// Writes plan files, their paths relative to `dir` in the plan repo.
+    pub fn write_plan(&self, dir: &str, files: &[(&str, &str)]) {
+        for (path, text) in files {
+            let path = self.path("{plan}").join(dir).join(path);
+            write_file(&path, &self.expand(text));
+        }
+    }
+
+    /// Runs `rdm` for the fixture. It must succeed.
+    pub fn rdm(&self, args: &[&str]) -> Output {
+        succeed(
+            self.rdm_command()
+                .args(args)
+                .current_dir(self.path("{outside}")),
+        )
+    }
+
+    /// Runs `git` in `cwd` for the fixture, dated `date`. It must succeed.
+    ///
+    /// It starts no background maintenance, which could move objects while
+    /// the directory is copied.
+    pub fn git(&self, cwd: &str, date: &str, args: &[&str]) -> Output {
+        succeed(
+            self.command("git")
+                .env("GIT_AUTHOR_DATE", date)
+                .env("GIT_COMMITTER_DATE", date)
+                .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
+                .args(args)
+                .current_dir(self.path(cwd)),
+        )
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let mut command = isolated(program);
+        command
+            .env("TZ", "UTC")
+            .env("GIT_AUTHOR_NAME", "Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
+            .env("GIT_COMMITTER_NAME", "Fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.com");
+        command
+    }
+
+    fn rdm_command(&self) -> Command {
+        let mut command = self.command(RDM);
+        command
+            .env("XDG_STATE_HOME", self.dir.path().join("state"))
+            .env("XDG_CONFIG_HOME", self.path("{config}"))
+            .env("RDM_SESSION", format!("cli-{}-render-test", self.family))
+            .arg("--root")
+            .arg(self.path("{plan}"));
+        command
+    }
+
+    /// Masks the temporary directories, each `{name}` by its placeholder, in
+    /// their canonical form too.
+    pub fn mask_paths(&self, names: &[(&str, &str)]) -> Masks {
+        let mut paths = Vec::new();
+        for (name, placeholder) in names {
+            let path = self.path(name);
+            let canonical = path.canonicalize().expect("a world's directory exists");
+            paths.push((path.display().to_string(), placeholder));
+            paths.push((canonical.display().to_string(), placeholder));
+        }
+        // One may be the start of another.
+        paths.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
+        let mut masks = Masks::default();
+        for (path, placeholder) in paths {
+            masks.text(&path, placeholder);
+        }
+        masks
+    }
+
+    /// Does the case's steps and returns what they record.
+    fn record(&self, case: &Case) -> String {
+        let mut text = String::new();
+        for step in case.setup.iter().chain(&case.steps) {
+            match step {
+                Step::Run(run) => self.run(run, &mut text),
+                Step::Write { path, text } => write_file(&self.path(path), &self.expand(text)),
+                Step::File { label, path } => record_file(&mut text, label, &self.path(path)),
+                Step::Tree { label, path } => record_tree(&mut text, label, &self.path(path)),
+            }
+        }
+        text
+    }
+
+    fn run(&self, run: &Run, text: &mut String) {
+        let args: Vec<String> = run.args.iter().map(|arg| self.expand(arg)).collect();
+        let mut command = self.rdm_command();
+        command
+            .args(&args)
+            .current_dir(self.path(&run.cwd))
+            .envs(run.env.iter().map(|(key, value)| (key, value)));
+        if !run.recorded {
+            succeed(&mut command);
+            return;
+        }
+        let out = command.output().expect("start the process");
+        let status = out
+            .status
+            .code()
+            .map_or_else(|| "signal".to_string(), |code| code.to_string());
+        let heading = match &run.heading {
+            Some(heading) => heading.clone(),
+            None => format!("$ rdm {}", args.join(" ")),
+        };
+        let mut stdout = String::from_utf8(out.stdout).expect("stdout is UTF-8");
+        if let Some(needle) = run.only_lines_with {
+            stdout = stdout
+                .lines()
+                .filter(|line| line.contains(needle))
+                .map(|line| format!("{line}\n"))
+                .collect();
+        }
+        let stderr = String::from_utf8(out.stderr).expect("stderr is UTF-8");
+        text.push_str(&format!(
+            "{heading}\nstatus: {status}\n--- stdout\n{stdout}--- stderr\n{stderr}"
+        ));
+    }
+}
+
+/// The output of `command`, which must succeed.
+fn succeed(command: &mut Command) -> Output {
+    let out = command.output().expect("start the process");
+    assert!(
+        out.status.success(),
+        "{command:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
+fn write_file(path: &Path, text: &str) {
+    let dir = path.parent().expect("a file has a parent");
+    fs::create_dir_all(dir).expect("create the file's directory");
+    fs::write(path, text).expect("write the file");
+}
+
+fn record_file(text: &mut String, label: &str, path: &Path) {
+    match fs::read_to_string(path) {
+        Ok(contents) => text.push_str(&format!("--- file {label}\n{contents}")),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            text.push_str(&format!("--- file {label}: absent\n"));
+        }
+        Err(err) => panic!("read {}: {err}", path.display()),
+    }
+}
+
+fn record_tree(text: &mut String, label: &str, dir: &Path) {
+    if !dir.is_dir() {
+        text.push_str(&format!("--- tree {label}: absent\n"));
+        return;
+    }
+    let mut files = files_under(dir);
+    files.sort();
+    for file in files {
+        let label = format!("{label}/{}", file.display());
+        record_file(text, &label, &dir.join(&file));
+    }
+}
+
+/// Every file under `dir`, relative to it.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in fs::read_dir(next).expect("read a directory") {
+            let path = entry.expect("a directory entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                files.push(path.strip_prefix(dir).expect("under dir").to_path_buf());
+            }
+        }
+    }
+    files
+}
+
+/// Copies what `from` holds into the existing directory `to`.
+fn copy_dir(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).expect("read a directory") {
+        let entry = entry.expect("a directory entry");
+        let copy = to.join(entry.file_name());
+        if entry.file_type().expect("an entry's type").is_dir() {
+            fs::create_dir(&copy).expect("create a directory");
+            copy_dir(&entry.path(), &copy);
+        } else {
+            fs::copy(entry.path(), &copy).expect("copy a file");
+        }
+    }
+}

@@ -1,5 +1,0 @@
-$ rdm phase history x/y --roadmap moved --project test --format json
-status: 0
---- stdout
-[]
---- stderr

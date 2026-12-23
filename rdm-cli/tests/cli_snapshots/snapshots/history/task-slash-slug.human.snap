@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task history a/b --project test --format human
+status: 1
+--- stdout
+--- stderr
+error: task not found: a/b
+--- end

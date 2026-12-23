@@ -1,0 +1,18 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve mechanical --format json
+status: 0
+--- stdout
+{
+  "agent": "rdm-effort-low",
+  "effort": "low",
+  "host": "claude",
+  "model": "opus",
+  "preset": null,
+  "provider": "opus",
+  "step": "mechanical",
+  "tier": "small"
+}
+--- stderr
+--- end

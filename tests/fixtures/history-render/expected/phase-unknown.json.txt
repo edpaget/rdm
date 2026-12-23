@@ -1,5 +1,0 @@
-$ rdm phase history 9 --roadmap moved --project test --format json
-status: 1
---- stdout
---- stderr
-error: phase not found: 9

@@ -1,0 +1,7 @@
+# A test run never writes a snapshot: one that differs from its stored file, or
+# has none, only fails. `cargo insta` sets INSTA_UPDATE, which wins over this.
+behavior:
+  update: "no"
+test:
+  runner: nextest
+  disable_nextest_doctest: true

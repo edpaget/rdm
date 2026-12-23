@@ -1,0 +1,110 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm op call model.show --input {}
+status: 0
+--- stdout
+{
+  "escalation_cap": "high",
+  "escalation_enabled": true,
+  "frontier": "fable",
+  "host": "claude",
+  "large": "opus",
+  "medium": "claude-sonnet-4-6",
+  "plan_floor": "medium",
+  "preset": "team",
+  "preset_source": "config",
+  "presets": [
+    "fable",
+    "fable-build",
+    "team",
+    "zeta"
+  ],
+  "profiles": {
+    "frontier": {
+      "effort": "max",
+      "model": "fable"
+    },
+    "large": {
+      "effort": "high",
+      "model": "opus"
+    },
+    "medium": {
+      "effort": "high",
+      "model": "claude-sonnet-4-6"
+    },
+    "small": {
+      "effort": "low",
+      "model": "claude-haiku-4-5"
+    }
+  },
+  "review_floor": "large",
+  "small": "claude-haiku-4-5",
+  "steps": [
+    {
+      "effort": "high",
+      "model": "opus",
+      "provider": "opus",
+      "step": "plan",
+      "tier": "large"
+    },
+    {
+      "effort": "low",
+      "model": "claude-haiku-4-5",
+      "provider": "anthropic",
+      "step": "implement",
+      "tier": "small"
+    },
+    {
+      "effort": "high",
+      "model": "opus",
+      "provider": "opus",
+      "step": "review-find",
+      "tier": "large"
+    },
+    {
+      "effort": "xhigh",
+      "model": "opus",
+      "provider": "opus",
+      "step": "review-verify",
+      "tier": "large"
+    },
+    {
+      "effort": "low",
+      "model": "claude-haiku-4-5",
+      "provider": "anthropic",
+      "step": "mechanical",
+      "tier": "small"
+    },
+    {
+      "effort": "high",
+      "model": "opus",
+      "provider": "opus",
+      "step": "review-consolidate",
+      "tier": "large"
+    },
+    {
+      "effort": "high",
+      "model": "opus",
+      "provider": "opus",
+      "step": "plan-revise",
+      "tier": "large"
+    },
+    {
+      "effort": "high",
+      "model": "claude-sonnet-4-6",
+      "provider": "anthropic",
+      "step": "implement-rework",
+      "tier": "medium"
+    },
+    {
+      "effort": "high",
+      "model": "openai/gpt-5",
+      "provider": "openai",
+      "step": "review-find-cross",
+      "tier": "large"
+    }
+  ]
+}
+--- stderr
+--- end

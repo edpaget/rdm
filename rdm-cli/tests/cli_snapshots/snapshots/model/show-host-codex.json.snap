@@ -1,0 +1,107 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model show --host codex --format json
+status: 0
+--- stdout
+{
+  "escalation_cap": "xhigh",
+  "escalation_enabled": true,
+  "frontier": "gpt-6-astra",
+  "host": "codex",
+  "large": "gpt-6-astra",
+  "medium": "gpt-6-sol",
+  "plan_floor": "medium",
+  "preset": null,
+  "presets": [
+    "fable",
+    "fable-build"
+  ],
+  "profiles": {
+    "frontier": {
+      "effort": "xhigh",
+      "model": "gpt-6-astra"
+    },
+    "large": {
+      "effort": "medium",
+      "model": "gpt-6-astra"
+    },
+    "medium": {
+      "effort": "high",
+      "model": "gpt-6-sol"
+    },
+    "small": {
+      "effort": "medium",
+      "model": "gpt-6-sol"
+    }
+  },
+  "review_floor": "medium",
+  "small": "gpt-6-sol",
+  "steps": [
+    {
+      "effort": "high",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
+      "step": "plan",
+      "tier": "medium"
+    },
+    {
+      "effort": "high",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
+      "step": "implement",
+      "tier": "medium"
+    },
+    {
+      "effort": "high",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
+      "step": "review-find",
+      "tier": "medium"
+    },
+    {
+      "effort": "medium",
+      "model": "gpt-6-astra",
+      "provider": "gpt-6-astra",
+      "step": "review-verify",
+      "tier": "large"
+    },
+    {
+      "effort": "medium",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
+      "step": "mechanical",
+      "tier": "small"
+    },
+    {
+      "effort": "medium",
+      "model": "gpt-6-astra",
+      "provider": "gpt-6-astra",
+      "step": "review-consolidate",
+      "tier": "large"
+    },
+    {
+      "effort": "high",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
+      "step": "plan-revise",
+      "tier": "medium"
+    },
+    {
+      "effort": "high",
+      "model": "gpt-6-sol",
+      "provider": "gpt-6-sol",
+      "step": "implement-rework",
+      "tier": "medium"
+    },
+    {
+      "effort": null,
+      "model": null,
+      "provider": null,
+      "step": "review-find-cross",
+      "tier": "medium"
+    }
+  ]
+}
+--- stderr
+--- end

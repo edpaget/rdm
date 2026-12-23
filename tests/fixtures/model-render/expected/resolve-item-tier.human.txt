@@ -1,5 +1,0 @@
-$ rdm model resolve review-verify --item-tier frontier --format human
-status: 0
---- stdout
-opus
---- stderr

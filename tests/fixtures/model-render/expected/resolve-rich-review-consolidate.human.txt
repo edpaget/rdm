@@ -1,5 +1,0 @@
-$ rdm model resolve review-consolidate --format human
-status: 0
---- stdout
-opus
---- stderr

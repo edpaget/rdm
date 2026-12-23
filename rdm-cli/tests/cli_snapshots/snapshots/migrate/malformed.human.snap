@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm migrate links --format human
+status: 1
+--- stdout
+--- stderr
+error: failed to parse frontmatter in projects/test/roadmaps/broken/roadmap.md: expected string scalar at line 4, column 8
+--- end

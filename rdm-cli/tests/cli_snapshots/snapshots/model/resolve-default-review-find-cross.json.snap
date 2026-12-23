@@ -1,0 +1,18 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve review-find-cross --format json
+status: 0
+--- stdout
+{
+  "effort": null,
+  "host": "claude",
+  "model": null,
+  "preset": null,
+  "provider": null,
+  "step": "review-find-cross",
+  "tier": "medium"
+}
+--- stderr
+warning: review-find-cross is unset — configure a model in [models.cross_find] or a preset's steps.review-find-cross to turn it on
+--- end
