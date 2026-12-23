@@ -1459,11 +1459,10 @@ fn image_build_stops_when_docker_build_fails() {
 
 const LISTING_OK: &str = "rdm@inline\n  Source: rdm@inline\n  Skills (2)  do, land\n";
 
-/// A built bench whose fake `docker` answers the three check probes.
-fn checked(sha: Option<&str>, rdm: Value, listing: Value) -> (Bench, Output) {
-    let b = Bench::new(&Spec::default());
-    ok(&b.image("build", &[]));
-    let sha = sha.map_or_else(|| b.rdm_sha.clone(), str::to_owned);
+/// Makes `b`'s fake `docker` answer the three check probes, with `sha`
+/// (default: HEAD) as the image's rdm SHA.
+fn answer_checks(b: &Bench, sha: Option<&str>, rdm: Value, listing: Value) {
+    let sha = sha.unwrap_or(&b.rdm_sha);
     b.scenario(
         "docker",
         &json!({ "default": { "exit": 0 } }),
@@ -1476,6 +1475,13 @@ fn checked(sha: Option<&str>, rdm: Value, listing: Value) -> (Bench, Output) {
             (&["plugin details"], listing),
         ],
     );
+}
+
+/// A built bench's `image check`, its probes answered by [`answer_checks`].
+fn checked(sha: Option<&str>, rdm: Value, listing: Value) -> (Bench, Output) {
+    let b = Bench::new(&Spec::default());
+    ok(&b.image("build", &[]));
+    answer_checks(&b, sha, rdm, listing);
     std::fs::remove_file(b.record_path("docker")).expect("reset docker record");
     let o = b.image("check", &[]);
     (b, o)
@@ -1496,6 +1502,36 @@ fn image_check_passes_on_matching_image() {
         assert_eq!(&argv[..2], ["run", "--rm"]);
         assert!(argv.contains(&image), "{argv:?}");
     }
+}
+
+#[test]
+fn image_check_with_an_environment_file_needs_no_scbench_checkout() {
+    let b = Bench::new(&Spec {
+        environment: PINNED_ENVIRONMENT,
+        ..Spec::default()
+    });
+    answer_checks(&b, None, rdm_ok(), json!({ "stdout": LISTING_OK }));
+    ok(&b.image("check", &[]));
+    assert!(!b.scbench_dir().exists(), "the checkout was provisioned");
+    let image = format!("slop-code:claude_code-2.1.322-rdm.{}-python3.12", b.rdm_sha);
+    let docker = b.argvs("docker");
+    assert_eq!(docker.len(), 3, "{docker:?}");
+    for argv in &docker {
+        assert!(argv.contains(&image), "{argv:?}");
+    }
+}
+
+#[test]
+fn image_check_names_a_missing_environment_file_without_suggesting_a_build() {
+    let b = Bench::new(&Spec {
+        environment: "environments/absent.yaml",
+        ..Spec::default()
+    });
+    let err = fails(&b.image("check", &[]));
+    let absent = b.rdm_dir().join("bench/scbench/environments/absent.yaml");
+    assert!(err.contains(&p(&absent)), "{err}");
+    assert!(!err.contains("image build"), "{err}");
+    assert!(b.calls("docker").is_none(), "docker was spawned");
 }
 
 #[test]
@@ -4696,14 +4732,28 @@ fn an_environment_file_is_copied_recorded_and_passed_to_slop_code() {
 
 #[test]
 fn a_missing_environment_file_is_refused_before_anything_is_spawned() {
+    assert_environment_refused("environments/absent.yaml", None);
+}
+
+#[test]
+fn a_malformed_environment_file_is_refused_before_anything_is_spawned() {
+    assert_environment_refused("environments/malformed.yaml", Some("name: [unclosed\n"));
+}
+
+/// Asserts `run`, dry or not, names the environment file `environment`
+/// (holding `text`, or missing) in its refusal and spawns and writes nothing.
+fn assert_environment_refused(environment: &'static str, text: Option<&str>) {
     let b = Bench::new(&Spec {
-        environment: "environments/absent.yaml",
+        environment,
         ..Spec::default()
     });
-    let absent = p(&b.rdm_dir().join("bench/scbench/environments/absent.yaml"));
+    let file = b.rdm_dir().join("bench/scbench").join(environment);
+    if let Some(text) = text {
+        write(&file, text);
+    }
     for extra in [&["--dry-run"][..], &[]] {
         let err = fails(&b.run(extra));
-        assert!(err.contains(&absent), "{extra:?}: {err}");
+        assert!(err.contains(&p(&file)), "{extra:?}: {err}");
         for role in ["uv", "docker", "claude"] {
             assert!(b.calls(role).is_none(), "{extra:?}: {role} was spawned");
         }

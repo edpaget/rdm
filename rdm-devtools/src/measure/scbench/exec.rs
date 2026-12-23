@@ -969,8 +969,9 @@ pub(super) fn write_json(path: &Path, value: &Value) -> Result<(), String> {
 /// # Errors
 ///
 /// When a probe, provisioning step, arm command or plan-repo extraction
-/// fails, an rdm arm's plan root lies in SCBench's graded directory, or a
-/// file cannot be written. An arm failure reads
+/// fails, the environment or model source file cannot be read, an rdm arm's
+/// plan root lies in SCBench's graded directory, or a file cannot be written.
+/// An arm failure reads
 /// `arm <name> seed <n>: <run|eval> exited <code>`; an interruption reads
 /// `arm <name> seed <n>: interrupted by <SIG> during <run|lane|eval> ...`.
 #[allow(clippy::too_many_arguments)]
