@@ -701,10 +701,11 @@ independently revertible. The operator has committed to the whole sequence
    checked on write, shown with the document and named in the edge table.
    *Slots and extension pages have landed* (phase 2): five slots in the
    existing templates, and titled routes under `/x/<extension>/` in the base
-   layout and the navigation. Left is the DAG extension, the proof: an
-   executable one built outside this workspace against the published
-   protocol, plus a small fixture extension in `rdm-devtools` for the
-   conformance tests.
+   layout and the navigation. *The conformance fixture has landed*
+   (phase 3): an executable extension in `rdm-devtools` with every
+   contribution type, driven through the real `rdm` and `rdm serve`. The DAG
+   extension, the proof, is built separately, outside this roadmap: an
+   executable one, against the published protocol.
 7. **Move features out, one at a time, least coupled first.** Suggested order:
    runs and cost, agent-config, search, gates, reviews, plans, then tasks and
    roadmaps. Each becomes an `rdm-ext-*` crate behind the trait,

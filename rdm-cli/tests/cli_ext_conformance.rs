@@ -18,6 +18,8 @@ mod sandbox;
 #[path = "support/serve.rs"]
 mod serve;
 
+use std::{fs, slice};
+
 use assert_cmd::assert::Assert;
 use predicates::prelude::*;
 use predicates::str::contains;
@@ -206,4 +208,133 @@ fn a_failed_post_write_is_a_warning_and_undoes_nothing() {
         .any(|line| line.starts_with("warning:") && line.contains("fails post-write on purpose"));
     assert!(warned, "{stderr}");
     show_task(&fx, "fine").success();
+}
+
+/// Gives task `t` a value in both of the extension's fields for tasks.
+fn set_both_fields(fx: &Fixture) {
+    set_field(fx, "acme_blocks", json!(["rdm:phase/r/one"]));
+    set_field(fx, "acme_weight", json!(3));
+}
+
+/// The links of `page`'s navigation to extensions' pages, or nothing when it
+/// has none.
+fn extension_nav(page: &str) -> &str {
+    let Some((_, nav)) = page.split_once("<nav class=\"ext-nav\"") else {
+        return "";
+    };
+    nav.split_once("</nav>").expect("the navigation ends").0
+}
+
+#[test]
+fn a_trusted_extension_adds_its_field_fragment_and_page_and_refuses_a_write() {
+    let fx = Fixture::new();
+    trust_acme(&fx, conforming());
+    set_both_fields(&fx);
+
+    let show = ["task", "show", "t", "--project", "p", "--format"];
+    let human = fx.run_ok(&[&show[..], &["human"]].concat());
+    for part in [
+        "acme_blocks (acme-dag)",
+        "rdm:phase/r/one",
+        "acme_weight (acme-dag)",
+    ] {
+        assert!(human.contains(part), "no {part}: {human}");
+    }
+    let contributed = json!([
+        { "extension": "acme-dag", "field": "acme_blocks", "value": ["rdm:phase/r/one"] },
+        { "extension": "acme-dag", "field": "acme_weight", "value": 3 },
+    ]);
+    let json = fx.run_json(&[&show[..], &["json"]].concat());
+    assert_eq!(json["contributed"], contributed, "{json}");
+
+    let served = Served::start(&fx, &[]);
+    let task = "/projects/p/tasks/t";
+    let hal = served.get(task, "application/hal+json");
+    assert_eq!(hal.status, 200, "{}", hal.body);
+    assert_eq!(hal.json()["contributed"], contributed, "{}", hal.body);
+
+    let fragment = "<p>beside [task.aside p task/t -]</p>";
+    let page = served.page_with("acme-dag", task, fragment);
+    let nav = extension_nav(&page);
+    for href in ["/x/acme-dag/board", "/x/acme-dag/projects/p/board"] {
+        assert!(
+            nav.contains(&format!("<a href=\"{href}\"")),
+            "{href}: {page}"
+        );
+        let own = served.get(href, "text/html");
+        assert_eq!(own.status, 200, "{href}: {}", own.body);
+        assert!(own.body.contains("<h1>Board of "), "{href}: {}", own.body);
+    }
+
+    let refused = post_task(&served, "no", "forbidden");
+    assert_eq!(refused.status, 409, "{}", refused.body);
+    assert_eq!(shown(&served, "no"), 404);
+}
+
+/// Without the extension its fields stay in the file, and everything that
+/// answers what refers to a document still names the task whose field does.
+#[test]
+fn an_uninstalled_extension_leaves_its_fields_and_every_backlink_answer() {
+    let fx = Fixture::new();
+    trust_acme(&fx, conforming());
+    set_both_fields(&fx);
+    let file = fx.root.path().join("projects/p/tasks/t.md");
+    let written = fs::read_to_string(&file).unwrap();
+    for entry in ["acme_blocks:\n- rdm:phase/r/one\n", "acme_weight: 3\n"] {
+        assert!(written.contains(entry), "no {entry}: {written}");
+    }
+
+    fx.run_ok(&["ext", "untrust", "acme-dag"]);
+    let served = Served::start(&fx, &[]);
+
+    let backlinks = fx.run_json(&[
+        "backlinks",
+        "phase/r/one",
+        "--project",
+        "p",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(backlinks.as_array().unwrap().len(), 1, "{backlinks}");
+    assert_eq!(backlinks[0]["document"], "task/t", "{backlinks}");
+    let to_phase = json!({ "project": "p", "to": "phase/r/one" }).to_string();
+    let edges = fx.run_json(&["op", "call", "edge.list", "--input", &to_phase]);
+    // The roadmap's own list of its phases is the other edge to it.
+    let of_t = |edge: &&Value| edge["source"] == "task/t";
+    let of_t: Vec<_> = edges.as_array().unwrap().iter().filter(of_t).collect();
+    assert_eq!(of_t.len(), 1, "{edges}");
+    assert_eq!(of_t[0]["locator"]["path"], "acme_blocks[0]", "{edges}");
+    for path in [
+        "/projects/p/roadmaps/r/phases/one",
+        "/projects/p/docs/phase/r/one",
+    ] {
+        let hal = served.get(path, "application/hal+json").json();
+        let links = &hal["_links"]["rdm:backlink"];
+        // One link is an object, several are an array.
+        let links = links
+            .as_array()
+            .map_or(slice::from_ref(links), Vec::as_slice);
+        let named = links
+            .iter()
+            .any(|link| link["href"] == "/projects/p/tasks/t");
+        assert!(named, "{path}: {hal}");
+        let page = served.get(path, "text/html").body;
+        let (_, after) = page.split_once("<h2>Referenced by</h2>").expect(&page);
+        let list = after.split_once("</ul>").expect(&page).0;
+        assert!(
+            list.contains("<a href=\"/projects/p/tasks/t\">"),
+            "{path}: {page}"
+        );
+    }
+
+    let page = served.get("/projects/p/tasks/t", "text/html");
+    assert_eq!(page.status, 200, "{}", page.body);
+    assert_eq!(extension_nav(&page.body), "", "{}", page.body);
+    assert!(!page.body.contains("acme"), "{}", page.body);
+    let board = served.get("/x/acme-dag/projects/p/board", "text/html");
+    assert_eq!(board.status, 404, "{}", board.body);
+    let created = post_task(&served, "no", "forbidden");
+    assert_eq!(created.status, 200, "{}", created.body);
+    assert_eq!(shown(&served, "no"), 200);
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
 }
