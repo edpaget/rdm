@@ -1223,6 +1223,86 @@ mod tests {
     }
 
     #[test]
+    fn keys_nested_in_a_gate_override_live_as_long_as_it_does() {
+        const OVERRIDE: &str =
+            "gate_override:\n  reason: r\n  actor: ed\n  at: 2026-03-14\n  ticket: 0123\n";
+        let mut store = MemoryStore::new();
+        rdm_core::ops::init::init(&mut store).unwrap();
+        rdm_core::ops::project::create_project(&mut store, "acme", "Acme").unwrap();
+        crate::ops::roadmap::create_roadmap(
+            &mut store,
+            crate::ops::roadmap::CreateRoadmap {
+                project: "acme",
+                slug: "r",
+                title: "R",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        create_phase(
+            crate::test_kinds(),
+            &mut store,
+            CreatePhase {
+                project: "acme",
+                roadmap: "r",
+                slug: "a",
+                title: "A",
+                number: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let path = crate::kind::phase_path("acme", "r", "a");
+        let content = store.read(&path).unwrap();
+        let end = content[3..].find("\n---\n").unwrap() + 4;
+        let content = format!("{}{OVERRIDE}{}", &content[..end], &content[end..]);
+        store
+            .write(
+                &path,
+                content.replace("status: not-started", "status: reviewed"),
+            )
+            .unwrap();
+
+        update_phase(
+            &mut store,
+            "acme",
+            "r",
+            "a",
+            None,
+            TagsUpdate::Set(vec!["t".to_string()]),
+            BodyUpdate::Keep,
+            None,
+            None,
+            None,
+            None,
+            TitleUpdate::Keep,
+        )
+        .unwrap();
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(frontmatter.contains("tags:\n- t\n"), "{frontmatter}");
+        assert!(frontmatter.contains(OVERRIDE), "{frontmatter}");
+
+        update_phase(
+            &mut store,
+            "acme",
+            "r",
+            "a",
+            Some(PhaseStatus::InProgress),
+            TagsUpdate::Keep,
+            BodyUpdate::Keep,
+            None,
+            None,
+            None,
+            None,
+            TitleUpdate::Keep,
+        )
+        .unwrap();
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(!frontmatter.contains("gate_override"), "{frontmatter}");
+        assert!(!frontmatter.contains("ticket"), "{frontmatter}");
+    }
+
+    #[test]
     fn recorded_started_head_reads_the_phase_and_is_none_when_it_cannot() {
         let mut store = MemoryStore::new();
         rdm_core::ops::init::init(&mut store).unwrap();

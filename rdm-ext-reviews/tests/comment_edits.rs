@@ -4,6 +4,7 @@
 
 mod support;
 
+use rdm_kernel::store::Store;
 use serde_json::json;
 use support::Repo;
 
@@ -216,4 +217,80 @@ fn remove_comment_removes_a_draft_comment_and_refuses_a_submitted_review() {
         .unwrap_err();
     assert!(refused.message.contains("draft"), "{refused}");
     assert_eq!(repo.show(&id)["comments"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn keys_nested_in_a_comment_survive_every_edit_of_the_review() {
+    let (mut repo, id) = draft();
+    repo.call(
+        "review.add-comment",
+        json!({
+            "review_id": id,
+            "body": "Why?",
+            "anchor": { "anchor_type": "text-quote", "quote": "Second", "prefix": "a", "suffix": "b" },
+        }),
+    );
+    let path = rdm_ext_reviews::kind::review_path(support::PROJECT, &id);
+    let content = repo.store.read(&path).unwrap();
+    let content = content
+        .replace("  slug: fix\n", "  slug: fix\n  seen: 0123\n")
+        .replace("    suffix: b\n", "    suffix: b\n    score: 1.10\n")
+        .replace("  body: Why?\n", "  body: Why?\n  labels: [yes, 0123]\n");
+    repo.store.write(&path, content).unwrap();
+    repo.store.commit().unwrap();
+    let frontmatter = |repo: &Repo| repo.store.read(&path).unwrap();
+
+    repo.call(
+        "review.add-comment",
+        json!({ "review_id": id, "body": "Another." }),
+    );
+    repo.call(
+        "review.submit",
+        json!({ "review_id": id, "verdict": "request-changes" }),
+    );
+    repo.call(
+        "review.edit-comment",
+        json!({ "review_id": id, "comment": 1, "status": "wont-fix", "reply": "No." }),
+    );
+    let written = frontmatter(&repo);
+    assert!(written.contains("  slug: fix\n  seen: 0123\n"), "{written}");
+    assert!(
+        written.contains(
+            "    suffix: b\n    score: 1.10\n  body: Why?\n  reply: No.\n  labels: [yes, 0123]\n- id: 2\n"
+        ),
+        "{written}"
+    );
+}
+
+#[test]
+fn a_comment_moved_to_another_anchor_drops_the_old_anchor_s_keys() {
+    let (mut repo, id) = draft();
+    repo.call(
+        "review.add-comment",
+        json!({
+            "review_id": id,
+            "body": "Why?",
+            "anchor": { "anchor_type": "text-quote", "quote": "Second", "prefix": "a", "suffix": "b" },
+        }),
+    );
+    let path = rdm_ext_reviews::kind::review_path(support::PROJECT, &id);
+    let content = repo
+        .store
+        .read(&path)
+        .unwrap()
+        .replace("    suffix: b\n", "    suffix: b\n    score: 1.10\n")
+        .replace("  body: Why?\n", "  body: Why?\n  mine: 1\n");
+    repo.store.write(&path, content).unwrap();
+    repo.store.commit().unwrap();
+    repo.call(
+        "review.edit-comment",
+        json!({
+            "review_id": id,
+            "comment": 1,
+            "anchor": { "anchor_type": "text-quote", "quote": "First", "prefix": "", "suffix": "" },
+        }),
+    );
+    let written = repo.store.read(&path).unwrap();
+    assert!(!written.contains("score"), "{written}");
+    assert!(written.contains("  body: Why?\n  mine: 1\n"), "{written}");
 }

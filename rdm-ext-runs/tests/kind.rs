@@ -37,6 +37,9 @@ fn parse(text: &str) -> Document<Run> {
 fn a_canonical_run_is_written_back_byte_for_byte() {
     assert_eq!(parse(CANONICAL).render().unwrap(), CANONICAL);
     assert_eq!(Doc::parse(CANONICAL).unwrap().render().unwrap(), CANONICAL);
+    let full = format!("---\n{FULL}---\n");
+    assert!(parse(&full).unknown.is_empty());
+    assert_eq!(parse(&full).render().unwrap(), full);
 
     // Keys out of order, a quoted string and a block scalar ending the
     // frontmatter are written as rdm writes them.

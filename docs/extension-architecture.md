@@ -496,7 +496,11 @@ independently revertible. The operator has committed to the whole sequence
    outside serde, in `Document::unknown`, and written back after the declared
    keys (decision 13). The model structs grew no catch-all, so JSON and display
    ignore the extras until step 6. Unknown keys nested inside a declared value
-   (a review comment, a run unit) are still dropped.
+   (a review comment, a run unit) are kept as well, since the
+   `extension-ui-and-dag` roadmap: each frontmatter type declares its nested
+   mappings and how one is recognised after a change
+   (`DeclaredKeys::nested`, `rdm_kernel::frontmatter::Nested`), and the
+   kernel puts the undeclared entries back into them.
 2. **Write references as `rdm:` links (decision 4).** *Done* (phases 3–4
    of the `plan-repo-format-foundations` roadmap): `phases` and
    `dependencies` are written as links, and `rdm migrate links` respells a
@@ -528,9 +532,7 @@ independently revertible. The operator has committed to the whole sequence
    `Document::parse` and `Document::from_doc` read it from a `Doc`, and
    `Document::to_doc` and `Document::render` write it into one. Every
    document read and write goes through `Doc`, except `rdm migrate links`'
-   in-place respelling and the archive copy, which stay byte splices. Unknown
-   keys nested inside a declared value are still dropped, as in step 1; the
-   follow-up task `nested-unknown-frontmatter-keys` records the gap.
+   in-place respelling and the archive copy, which stay byte splices.
    *The kind registry has landed* (phase 2): `rdm_core::kind` is generic and
    names no kind; `rdm_core::builtin_kinds` registered roadmap, phase,
    task, plan, review and run, until each kind's extension declared it

@@ -6,6 +6,7 @@ use std::str::FromStr;
 use rdm_core::document::DeclaredKeys;
 use rdm_core::model::{Effort, ParseError};
 use rdm_kernel::Timestamp;
+use rdm_kernel::frontmatter::{Nested, NestedKeys, Same, struct_fields};
 use serde::{Deserialize, Serialize};
 
 /// Which lane driver opened a [`Run`].
@@ -295,6 +296,21 @@ const RUN_KEYS: &[&str] = &[
 impl DeclaredKeys for Run {
     fn declared_keys() -> &'static [&'static str] {
         RUN_KEYS
+    }
+
+    fn nested() -> &'static [Nested] {
+        &[Nested {
+            key: "units",
+            keys: NestedKeys::Struct(struct_fields::<RunUnit>),
+            same: Same::Keys(&["unit", "attempt"]),
+            // Rounds are only ever added at the end.
+            nested: &[Nested {
+                key: "rounds",
+                keys: NestedKeys::Struct(struct_fields::<RunRound>),
+                same: Same::Position,
+                nested: &[],
+            }],
+        }]
     }
 }
 

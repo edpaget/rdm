@@ -32,7 +32,9 @@ impl Doc {
 
     /// A typed view's document: `declared`, the entries of the keys the
     /// view declares as it writes them, then the entries of `unknown`, the
-    /// keys it does not declare, as they were read, then `body`.
+    /// keys it does not declare, as they were read, then `body`. A key it
+    /// does not declare inside one of its own values goes back into the
+    /// mapping it was read from, after the keys written there.
     ///
     /// # Examples
     ///
@@ -43,14 +45,21 @@ impl Doc {
     /// let read = read_entries("title: Old\nowner_tool: 1.10\n").unwrap().unwrap();
     /// let unknown = UnknownKeys::undeclared_in(&read, &["title"]);
     /// let declared = read_entries("title: New\n").unwrap().unwrap();
-    /// let doc = Doc::from_view(declared, &unknown, "Body.\n".to_string());
+    /// let doc = Doc::from_view(declared, &unknown, "Body.\n".to_string()).unwrap();
     /// assert_eq!(doc.render().unwrap(), "---\ntitle: New\nowner_tool: 1.10\n---\n\nBody.\n");
     /// ```
-    #[must_use]
-    pub fn from_view(declared: Vec<Entry>, unknown: &UnknownKeys, body: String) -> Doc {
-        let mut entries = declared;
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::FrontmatterParse`] if the value of a key nested in a
+    /// declared one refers by alias to an anchor that is not written before
+    /// it.
+    pub fn from_view(declared: Vec<Entry>, unknown: &UnknownKeys, body: String) -> Result<Doc> {
+        let mut entries = unknown
+            .placed_in(declared)
+            .map_err(Error::FrontmatterParse)?;
         entries.extend_from_slice(unknown.entries());
-        Doc { entries, body }
+        Ok(Doc { entries, body })
     }
 
     /// The document's entries and body, taken apart.

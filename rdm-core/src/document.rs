@@ -4,18 +4,26 @@ use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
 use rdm_kernel::doc::Doc;
+use rdm_kernel::error::FrontmatterError;
 use rdm_kernel::frontmatter;
 use rdm_kernel::markdown::{self, lines_before};
 
-use rdm_kernel::frontmatter::UnknownKeys;
+use rdm_kernel::frontmatter::{Nested, UnknownKeys};
 
-/// A frontmatter type that names the top-level keys it reads.
+/// A frontmatter type that names the keys it reads.
 ///
-/// [`Document::parse`] keeps every other top-level key in
-/// [`Document::unknown`], so a key rdm does not know survives a rewrite.
+/// [`Document::parse`] keeps every other key in [`Document::unknown`], so a
+/// key rdm does not know survives a rewrite.
 pub trait DeclaredKeys {
     /// Every top-level frontmatter key this type reads.
     fn declared_keys() -> &'static [&'static str];
+
+    /// The mappings this type holds in its values, whose own undeclared keys
+    /// are kept too. None unless the type says otherwise: a key nested in a
+    /// value not listed here is dropped when the document is written.
+    fn nested() -> &'static [Nested] {
+        &[]
+    }
 }
 
 /// A document with typed frontmatter and a free-form markdown body: a
@@ -29,8 +37,9 @@ pub struct Document<T> {
     pub frontmatter: T,
     /// The markdown body content.
     pub body: String,
-    /// Top-level frontmatter keys `T` does not declare, kept as their
-    /// source text and written back after `T`'s keys.
+    /// Frontmatter keys `T` does not declare, kept as their source text:
+    /// the top-level ones, written back after `T`'s keys, and those inside a
+    /// mapping `T` names in [`DeclaredKeys::nested`], written back into it.
     ///
     /// A document built in code starts with [`UnknownKeys::default()`].
     ///
@@ -77,7 +86,7 @@ where
 {
     /// Parses a markdown string with YAML frontmatter into a `Document`.
     ///
-    /// Top-level frontmatter keys `T` does not declare are kept in
+    /// Frontmatter keys `T` does not declare are kept in
     /// [`Document::unknown`].
     ///
     /// # Errors
@@ -88,12 +97,13 @@ where
     /// `content`; no document is named, because a bare string has none.
     pub fn parse(content: &str) -> Result<Self> {
         let (yaml, body) = markdown::split_frontmatter(content)?;
-        let (frontmatter, entries) = frontmatter::read_typed_with_entries::<T>(yaml)
-            .map_err(|err| Error::FrontmatterParse(err.after_lines(lines_before(content, yaml))))?;
-        Ok(Self::view(
-            frontmatter,
-            Doc::from_parts(entries, body.to_string()),
-        ))
+        let at_its_line = |err: FrontmatterError| {
+            Error::FrontmatterParse(err.after_lines(lines_before(content, yaml)))
+        };
+        let (frontmatter, entries) =
+            frontmatter::read_typed_with_entries::<T>(yaml).map_err(at_its_line)?;
+        let doc = Doc::from_parts(entries, body.to_string());
+        Self::view(frontmatter, doc, yaml).map_err(at_its_line)
     }
 
     /// Reads `doc` as a document of type `T`: `T` is read from the doc's
@@ -151,18 +161,19 @@ where
         let yaml = text.strip_suffix('\n').unwrap_or(&text);
         let frontmatter = frontmatter::from_frontmatter::<T>(yaml)
             .map_err(|err| Error::FrontmatterParse(err.after_lines(1)))?;
-        Ok(Self::view(frontmatter, doc))
+        Self::view(frontmatter, doc, yaml)
+            .map_err(|err| Error::FrontmatterParse(err.after_lines(1)))
     }
 
-    /// `frontmatter`, read from `doc`, with the doc's body and the entries
-    /// whose keys `T` does not declare.
-    fn view(frontmatter: T, doc: Doc) -> Self {
+    /// `frontmatter`, read from `doc`, with the doc's body and the keys `T`
+    /// does not declare; `yaml` is the text of the doc's entries.
+    fn view(frontmatter: T, doc: Doc, yaml: &str) -> std::result::Result<Self, FrontmatterError> {
         let (entries, body) = doc.into_parts();
-        Document {
+        Ok(Document {
             frontmatter,
             body,
-            unknown: UnknownKeys::undeclared_in(&entries, T::declared_keys()),
-        }
+            unknown: UnknownKeys::read(yaml, &entries, T::declared_keys(), T::nested())?,
+        })
     }
 }
 
@@ -179,22 +190,25 @@ where
     /// Returns [`Error::FrontmatterParse`] if the frontmatter cannot be
     /// serialized to YAML, or if an unknown key's value is an alias of an
     /// anchor on one of `T`'s keys, which rdm writes without its anchor.
+    /// The same holds for an unknown key inside one of `T`'s values.
     pub fn render(&self) -> Result<String> {
         Ok(self.to_doc()?.render()?)
     }
 
     /// Writes the document into a [`Doc`]: `T`'s keys as rdm writes them,
-    /// then the entries of [`Document::unknown`] as they were read, then
-    /// the body.
+    /// each unknown key nested in one of them back in the mapping it was
+    /// read from, then the top-level entries of [`Document::unknown`] as
+    /// they were read, then the body.
     ///
     /// # Errors
     ///
     /// Returns [`Error::FrontmatterParse`] if the frontmatter cannot be
-    /// serialized to YAML as a mapping.
+    /// serialized to YAML as a mapping, or if a nested unknown key's value
+    /// is an alias of an anchor that is not written before it.
     pub fn to_doc(&self) -> Result<Doc> {
         let declared =
             frontmatter::serialized_entries(&self.frontmatter).map_err(Error::FrontmatterParse)?;
-        Ok(Doc::from_view(declared, &self.unknown, self.body.clone()))
+        Ok(Doc::from_view(declared, &self.unknown, self.body.clone())?)
     }
 }
 
@@ -1251,6 +1265,149 @@ mod tests {
             written,
             "---\nproject: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\
              ver: 1.10\npair: [x, y]\n---\n\nBody.\n"
+        );
+    }
+
+    // -- keys rdm does not declare inside one of its own values --
+
+    #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+    struct Item {
+        id: u32,
+        text: String,
+    }
+
+    /// A frontmatter type holding a mapping and a list of mappings.
+    #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+    struct Ledger {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<Item>,
+        items: Vec<Item>,
+    }
+
+    impl DeclaredKeys for Ledger {
+        fn declared_keys() -> &'static [&'static str] {
+            frontmatter::struct_fields::<Self>()
+        }
+
+        fn nested() -> &'static [Nested] {
+            use rdm_kernel::frontmatter::{NestedKeys, Same};
+            const fn item(key: &'static str) -> Nested {
+                Nested {
+                    key,
+                    keys: NestedKeys::Struct(frontmatter::struct_fields::<Item>),
+                    same: Same::Keys(&["id"]),
+                    nested: &[],
+                }
+            }
+            const { &[item("owner"), item("items")] }
+        }
+    }
+
+    fn item(id: u32, text: &str) -> Item {
+        Item {
+            id,
+            text: text.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_nested_unknown_key_is_written_back_as_spelled() {
+        for extra in [
+            "ver: 1.10",
+            "sha_like: 0123",
+            "flag: yes",
+            "pair: [x, 0123]",
+            "sq: 'it''s quoted'",
+            "none:",
+            "meta:\n  owner: other-tool # of the item\n  ids:\n  - 1.10\n\n  # not a key\n  last: x",
+            "note: |\n  two\n\n  lines",
+            "note: |-\n  two\n  lines",
+            "note: |\n  two\n  lines\n",
+            "note: |+\n  two\n  lines\n\n",
+            "ver: 1.10\ndup: 1\ndup: 2",
+        ] {
+            // At the items' indentation; an empty line has none.
+            let nested = extra
+                .split('\n')
+                .map(|line| if line.is_empty() { "" } else { "  " }.to_string() + line)
+                .collect::<Vec<_>>()
+                .join("\n");
+            // In the last item, ending the frontmatter, and before it.
+            for content in [
+                format!("---\ntitle: T\nitems:\n- id: 1\n  text: a\n{nested}\n---\n\nBody.\n"),
+                format!(
+                    "---\ntitle: T\nowner:\n  id: 9\n  text: a\n{}\nitems: []\n---\n\nBody.\n",
+                    nested.trim_end()
+                ),
+            ] {
+                let mut doc = Document::<Ledger>::parse(&content).unwrap();
+                assert!(!doc.unknown.is_empty());
+                assert_eq!(doc.render().unwrap(), content, "{extra:?}");
+                let viewed = Document::<Ledger>::from_doc(Doc::parse(&content).unwrap()).unwrap();
+                assert_eq!(viewed, doc, "{extra:?}");
+                assert_eq!(viewed.render().unwrap(), content, "{extra:?}");
+
+                doc.frontmatter.title = "New".to_string();
+                assert_eq!(
+                    doc.render().unwrap(),
+                    content.replace("title: T", "title: New"),
+                    "{extra:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nested_keys_follow_their_item_across_a_mutation() {
+        let content = "---\ntitle: T\nitems:\n- id: 1\n  text: a\n  x: one\n- id: 2\n  text: b\n  \
+                       x: two\n- id: 2\n  text: c\n  x: again\n---\n\nBody.\n";
+        let read = Document::<Ledger>::parse(content).unwrap();
+        let written = |items: Vec<Item>| {
+            let mut doc = read.clone();
+            doc.frontmatter.items = items;
+            let text = doc.render().unwrap();
+            text["---\ntitle: T\nitems:".len()..text.find("---\n\nBody").unwrap()].to_string()
+        };
+        // Changed in place, with one put in front.
+        assert_eq!(
+            written(vec![
+                item(3, "new"),
+                item(1, "a2"),
+                item(2, "b"),
+                item(2, "c")
+            ]),
+            "\n- id: 3\n  text: new\n- id: 1\n  text: a2\n  x: one\n- id: 2\n  text: b\n  x: two\n\
+             - id: 2\n  text: c\n  x: again\n"
+        );
+        // Reordered, and the second of the two alike gone.
+        assert_eq!(
+            written(vec![item(2, "b"), item(1, "a")]),
+            "\n- id: 2\n  text: b\n  x: two\n- id: 1\n  text: a\n  x: one\n"
+        );
+        assert_eq!(written(vec![item(4, "z")]), "\n- id: 4\n  text: z\n");
+        assert_eq!(written(Vec::new()), " []\n");
+    }
+
+    #[test]
+    fn a_nested_alias_to_a_declared_anchor_is_refused() {
+        let content = "---\ntitle: &t T\nitems:\n- id: 1\n  text: a\n  copy: *t\n---\n\nBody.\n";
+        let doc = Document::<Ledger>::parse(content).unwrap();
+        let Err(Error::FrontmatterParse(err)) = doc.render() else {
+            panic!("expected a FrontmatterParse error");
+        };
+        assert!(err.problem().contains("`copy`"), "{err}");
+        assert!(err.problem().contains("`*t`"), "{err}");
+    }
+
+    #[test]
+    fn nested_keys_do_not_carry_over_to_another_type() {
+        let content = "---\ntitle: T\nitems:\n- id: 1\n  text: a\n  x: 1\nother: 2\n---\n";
+        let read = Document::<Ledger>::parse(content).unwrap();
+        let carried = read.unknown.undeclared_by(&["title"]);
+        assert_eq!(
+            carried,
+            UnknownKeys::undeclared_in(Doc::parse("---\nother: 2\n---\n").unwrap().entries(), &[])
         );
     }
 

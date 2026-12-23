@@ -8,6 +8,7 @@ use std::str::FromStr;
 use jiff::civil::Date;
 use rdm_core::document::DeclaredKeys;
 use rdm_core::model::{GateOverride, ParseError, Priority, StatusNote};
+use rdm_kernel::frontmatter::Nested;
 use rdm_kernel::kind::{Lifecycle, StatusValue};
 use serde::{Deserialize, Serialize};
 
@@ -201,6 +202,10 @@ pub struct Task {
 impl DeclaredKeys for Task {
     fn declared_keys() -> &'static [&'static str] {
         rdm_kernel::frontmatter::struct_fields::<Self>()
+    }
+
+    fn nested() -> &'static [Nested] {
+        &[GateOverride::NESTED]
     }
 }
 

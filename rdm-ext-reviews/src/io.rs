@@ -454,12 +454,17 @@ Draft in progress.
         store.write(path, file.to_string()).unwrap();
 
         let loaded = load(&store).unwrap();
-        assert_eq!(&loaded, expected, "{path}: as the previous writer left it");
+        // An anchor of a type this build does not know keeps its text too.
+        let same = |read: &Document<T>, what: &str| {
+            assert_eq!(read.frontmatter, expected.frontmatter, "{path}: {what}");
+            assert_eq!(read.body, expected.body, "{path}: {what}");
+        };
+        same(&loaded, "as the previous writer left it");
 
         write(&mut store, &loaded).unwrap();
         let first = store.read(path).unwrap();
         let reloaded = load(&store).unwrap();
-        assert_eq!(&reloaded, expected, "{path}: once rewritten\n{first}");
+        same(&reloaded, &format!("once rewritten\n{first}"));
         assert_ne!(first, file, "{path}: rewritten as it was");
 
         write(&mut store, &reloaded).unwrap();

@@ -173,3 +173,42 @@ fn without_model_step_no_round_is_recorded() {
     assert!(result.is_err());
     assert_untouched(&mut store);
 }
+
+#[test]
+fn keys_nested_in_a_unit_and_a_round_survive_a_new_round_and_the_unit_s_end() {
+    let mut host = host(Some(StepStub {
+        calls: Arc::default(),
+        refuse: false,
+    }));
+    let content = OPEN_RUN.replace(
+        "  started: 2026-09-25T09:01:30.5Z\n",
+        "  started: 2026-09-25T09:01:30.5Z\n  worker: 0123\n  rounds:\n  - step: plan\n    \
+         model: opus\n    effort: high\n    round: 0\n    cost: 1.10\n",
+    );
+    let mut store = MemoryStore::with_contents(vec![(RUN_PATH, content.as_str())]);
+    let context = CallContext::new(None);
+    for (op, input) in [
+        (
+            "run.round",
+            json!({
+                "project": "test", "id": RUN_ID, "step": "implement",
+                "model": "opus", "effort": "high", "round": 0
+            }),
+        ),
+        (
+            "run.unit-end",
+            json!({ "project": "test", "id": RUN_ID, "outcome": "reviewed" }),
+        ),
+    ] {
+        host.call(Ports::new(&mut store, &context), op, input)
+            .unwrap_or_else(|err| panic!("{op}: {err}"));
+    }
+    let written = store.read(&RelPath::new(RUN_PATH).unwrap()).unwrap();
+    let rounds = &written[written.find("  outcome: reviewed\n").unwrap()..];
+    assert_eq!(
+        rounds,
+        "  outcome: reviewed\n  rounds:\n  - step: plan\n    model: opus\n    effort: high\n    \
+         round: 0\n    cost: 1.10\n  - step: implement\n    model: opus\n    effort: high\n    \
+         round: 0\n  worker: 0123\n---\n"
+    );
+}

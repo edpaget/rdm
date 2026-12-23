@@ -823,7 +823,9 @@ where
     let rendered = doc.render().unwrap();
     let read =
         Document::<T>::parse(&rendered).unwrap_or_else(|err| panic!("{what}: {err}\n{rendered}"));
-    assert_eq!(&read, doc, "{what}\n{rendered}");
+    // An anchor of a type this build does not know keeps its text too.
+    assert_eq!(read.frontmatter, doc.frontmatter, "{what}\n{rendered}");
+    assert_eq!(read.body, doc.body, "{what}\n{rendered}");
 }
 
 #[test]
@@ -982,7 +984,9 @@ where
     };
     let first = doc.render().unwrap();
     let read = Document::<T>::parse(&first).unwrap_or_else(|err| panic!("{what}: {err}\n{first}"));
-    assert_eq!(read, doc, "{what}\n{first}");
+    // An anchor of a type this build does not know keeps its text too.
+    assert_eq!(read.frontmatter, doc.frontmatter, "{what}\n{first}");
+    assert_eq!(read.body, doc.body, "{what}\n{first}");
     let second = read.render().unwrap();
     assert_eq!(second, first, "{what}: written a second time");
 }
@@ -1137,6 +1141,50 @@ fn doc_round_trip(content: &str) -> String {
         .unwrap_or_else(|err| panic!("{err}\n{content}"))
         .render()
         .unwrap_or_else(|err| panic!("{err}\n{content}"))
+}
+
+/// A review holding every mapping a review declares, as rdm writes it.
+const CANONICAL_NESTED: &str = "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: phase\n  roadmap: r\n  stem: one\nstate: draft\ncreated: 2026-07-01T14:30:00Z\nguidance:\n  revision: abc\n  documents:\n  - docs/a.md\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: one\n  status: open\n  anchor:\n    anchor_type: text-quote\n    quote: q\n    prefix: p\n    suffix: s\n  body: b\n- id: 2\n  status: open\n  anchor:\n    anchor_type: line-range\n    start_line: 1\n    end_line: 2\n    snippet: |-\n      a\n      b\n  body: |\n    c\n\n---\n";
+
+#[test]
+fn a_canonical_review_holding_every_nested_mapping_is_written_back_byte_for_byte() {
+    let content = CANONICAL_NESTED;
+    let read = Document::<Review>::parse(content).unwrap();
+    assert!(read.unknown.is_empty());
+    assert_eq!(read.render().unwrap(), content);
+    assert_viewed_through_a_doc(content, "review");
+}
+
+#[test]
+fn a_key_nested_in_any_of_a_review_s_values_is_written_back_as_spelled() {
+    let mut content = CANONICAL_NESTED.to_string();
+    // After the last key of each mapping.
+    for (after, column) in [
+        ("  stem: one\n", 2),
+        ("  - docs/a.md\n", 2),
+        ("    stem: one\n", 4),
+        ("    suffix: s\n", 4),
+        ("  body: b\n", 2),
+        ("      b\n", 4),
+        ("  body: |\n    c\n", 2),
+    ] {
+        let at = content.find(after).unwrap() + after.len();
+        let pad = " ".repeat(column);
+        content.insert_str(at, &format!("{pad}x: 1.10\n{pad}y:\n{pad}- 0123\n"));
+    }
+    // The body no longer ends the frontmatter.
+    let content = content.replace("0123\n\n---", "0123\n---");
+    assert_eq!(rewritten(&content), content);
+    assert_viewed_through_a_doc(&content, "review");
+}
+
+#[test]
+fn an_anchor_of_an_unknown_type_keeps_its_values_as_spelled() {
+    let content = CANONICAL_NESTED.replace(
+        "    anchor_type: text-quote\n    quote: q\n    prefix: p\n    suffix: s\n",
+        "    a: 1.10\n    anchor_type: new\n    quote: 'q'\n    z: {k: 0123}\n",
+    );
+    assert_eq!(rewritten(&content), content);
 }
 
 #[test]

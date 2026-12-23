@@ -5,6 +5,8 @@ use std::str::FromStr;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
+use rdm_kernel::frontmatter::{Nested, NestedKeys, Same, struct_fields};
+
 use crate::document::DeclaredKeys;
 use crate::item_ref::ItemRef;
 
@@ -331,7 +333,16 @@ pub struct Project {
 
 impl DeclaredKeys for Project {
     fn declared_keys() -> &'static [&'static str] {
-        rdm_kernel::frontmatter::struct_fields::<Self>()
+        struct_fields::<Self>()
+    }
+
+    fn nested() -> &'static [Nested] {
+        &[Nested {
+            key: "source",
+            keys: NestedKeys::Struct(struct_fields::<Source>),
+            same: Same::Keys(&["repo"]),
+            nested: &[],
+        }]
     }
 }
 
@@ -433,6 +444,18 @@ pub mod calendar_date {
             raw.map(|raw| super::parse_or_refuse(&raw)).transpose()
         }
     }
+}
+
+impl GateOverride {
+    /// How a task or phase declares its `gate_override` value: another
+    /// override is another mapping, so it takes over none of the unknown
+    /// keys the one before it held.
+    pub const NESTED: Nested = Nested {
+        key: "gate_override",
+        keys: NestedKeys::Struct(struct_fields::<GateOverride>),
+        same: Same::Keys(&["reason", "actor", "at"]),
+        nested: &[],
+    };
 }
 
 /// Serde shim serializing an [`ItemRef`] as the canonical `rdm:`-prefixed
@@ -654,6 +677,20 @@ enum TargetRepr {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<String>,
     },
+}
+
+impl ReviewTarget {
+    /// The keys a stored target holds, by its `kind`.
+    pub const KEYS: NestedKeys = NestedKeys::Tagged {
+        tag: "kind",
+        variants: &[
+            ("roadmap", &["roadmap"]),
+            ("phase", &["roadmap", "stem"]),
+            ("task", &["slug"]),
+            ("plan", &["slug"]),
+            ("change", &["head", "base"]),
+        ],
+    };
 }
 
 impl From<TargetRepr> for ReviewTarget {

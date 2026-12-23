@@ -109,7 +109,7 @@ shows none. rdm never rewrites files it has no other reason to write.
 
 #### Keys rdm does not declare
 
-A top-level frontmatter key rdm does not read — another tool's annotation, a
+A frontmatter key rdm does not read — another tool's annotation, a
 field a later version of rdm adds — is kept through every rdm write, in any
 document: roadmap, phase, task, plan, review, run or `project.md`.
 
@@ -135,17 +135,25 @@ external:
   left by that indentation, so nested values and a block scalar's explicit
   indentation indicator (`|1`) read back the same.
 - **After rdm's own keys.** rdm writes its own keys first, in the order
-  above, then the keys it does not declare in the order the file had them.
+  above, then the top-level keys it does not declare in the order the file
+  had them.
   The first write of a file that had them elsewhere moves them, once; the
   write after it shows no diff.
-- **Top-level only.** A key rdm does not declare inside one of its own
-  values — a review comment, a run unit or round, a `gate_override` block —
-  is still dropped when rdm writes the file.
+- **Inside rdm's own values.** A key rdm does not declare in one of the
+  mappings it writes — a `gate_override`, a project's `source`, a review's
+  `target` or `guidance`, a review comment and its `doc` and `anchor`, a run
+  unit and its rounds — is kept too, as written, after the keys rdm writes in
+  that mapping. It stays with the mapping it was in: a comment is told by its
+  `id`, a unit by `unit` and `attempt`, a round by its position, the others by
+  what they say (an override's reason, actor and date; a source's `repo`; an
+  anchor's type and quoted text). When that mapping is gone or replaced — an
+  override cleared, a comment removed or anchored elsewhere — its extra keys
+  go with it.
 - **Comments.** A comment between entries is dropped, as all comments are;
   one inside a value rdm does not declare is part of its text and is kept.
 - **Aliases.** A value rdm does not declare that is an alias (`*base`) of an
-  anchor on one of rdm's own keys cannot be kept: rdm writes its keys without
-  their anchors. rdm refuses to write such a file, and the error names the
+  anchor on one of rdm's own keys cannot be kept, at the top level or inside
+  one of rdm's values: rdm writes its keys without their anchors. rdm refuses to write such a file, and the error names the
   key and the alias. Inline the value, or move the anchor onto a key rdm does
   not declare.
 - **`rdm promote`.** Promoting a task to a roadmap deletes the task file. Its

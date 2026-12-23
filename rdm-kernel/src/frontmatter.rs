@@ -42,7 +42,9 @@
 //! how the generic [`Doc`](crate::doc::Doc) holds a frontmatter, and how a
 //! typed document keeps the top-level keys its type does not declare —
 //! another tool's annotation, a field a later rdm adds — as
-//! [`UnknownKeys`].
+//! [`UnknownKeys`]. A key a type does not declare inside one of its own
+//! values is kept the same way, where the type declares that value as a
+//! [`Nested`] mapping, and put back into it on a write.
 //!
 //! On top of the library the writer does one thing: it leaves an empty
 //! line after a block scalar that ends the frontmatter with a line break,
@@ -62,7 +64,7 @@ use std::ops::Range;
 
 use serde::de::{DeserializeOwned, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, StructureStyle, Tag};
+use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, ScanError, StructureStyle, Tag};
 use serde_saphyr::{
     DuplicateKeyPolicy, Localizer, Location, MergeKeyPolicy, MessageFormatter,
     NonFiniteFloatPolicy, Options, SerializerOptions, SnippetMode, Span, UserMessageFormatter,
@@ -70,6 +72,12 @@ use serde_saphyr::{
 
 use crate::edge::{FieldPath, PathSegment};
 use crate::error::FrontmatterError;
+
+mod nested;
+mod tree;
+
+use nested::NestedUnknown;
+pub use nested::{Nested, NestedKeys, Same};
 
 /// Reads `text`, the YAML between a document's `---` delimiters, into `T`.
 ///
@@ -229,14 +237,7 @@ pub fn serialized_entries<T: Serialize>(value: &T) -> Result<Vec<Entry>, Frontma
 pub fn write_entries(entries: &[Entry]) -> Result<String, FrontmatterError> {
     if let Some(entry) = entries.iter().find(|e| e.foreign_alias.is_some()) {
         let alias = entry.foreign_alias.as_deref().unwrap_or_default();
-        return Err(FrontmatterError::new(
-            format!(
-                "cannot rewrite: unknown key `{}` refers to anchor `{alias}` on a key rdm \
-                 rewrites; inline the value or move the anchor",
-                entry.key
-            ),
-            None,
-        ));
+        return Err(foreign_alias_error(&entry.key, alias));
     }
     let mut text = String::new();
     for entry in entries {
@@ -251,6 +252,18 @@ pub fn write_entries(entries: &[Entry]) -> Result<String, FrontmatterError> {
     Ok(text)
 }
 
+/// The refusal to write the unknown key `key`, whose value holds `alias`, an
+/// alias of an anchor that would not be written before it.
+fn foreign_alias_error(key: &str, alias: &str) -> FrontmatterError {
+    FrontmatterError::new(
+        format!(
+            "cannot rewrite: unknown key `{key}` refers to anchor `{alias}` on a key rdm \
+             rewrites; inline the value or move the anchor"
+        ),
+        None,
+    )
+}
+
 /// The top-level frontmatter keys a document's type does not declare, each
 /// kept as the source text of its entry — key through end of value — in
 /// the order they were read.
@@ -259,16 +272,78 @@ pub fn write_entries(entries: &[Entry]) -> Result<String, FrontmatterError> {
 /// another tool (or a later rdm) added is not lost when rdm rewrites the
 /// document. They are not parsed: a value keeps its exact spelling
 /// (`1.10`, `0123456`, `yes`), quoting and layout.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+///
+/// The keys a type does not declare *inside* one of its own values are kept
+/// too, where the type says which of its values hold mappings ([`Nested`]).
+/// Each goes back into the mapping it was read from, found again in what the
+/// type writes by the [`Same`] of that mapping; when the mapping is gone, so
+/// are they.
+#[derive(Debug, Clone, Default)]
 pub struct UnknownKeys {
     entries: Vec<Entry>,
+    nested: Vec<NestedUnknown>,
+    /// The declaration `nested` was read by; empty when `nested` is, so a
+    /// document without nested unknown keys holds nothing of it.
+    declared: &'static [Nested],
 }
 
+/// Two are equal when they hold the same keys: the declaration nested ones
+/// were read by is part of where each of them sits.
+impl PartialEq for UnknownKeys {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries && self.nested == other.nested
+    }
+}
+
+impl Eq for UnknownKeys {}
+
 impl UnknownKeys {
-    /// Whether the document carried no key its type does not declare.
+    /// Whether the document carried no key its type does not declare, at the
+    /// top level or inside a declared value.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.nested.is_empty()
+    }
+
+    /// Everything `text`, the YAML between a document's `---` delimiters,
+    /// holds that a type declaring the top-level keys `declared` and the
+    /// nested mappings `nested` does not read. `entries` are the top-level
+    /// entries of `text`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`FrontmatterError`] if `text` is not YAML.
+    pub fn read(
+        text: &str,
+        entries: &[Entry],
+        declared: &[&str],
+        nested: &'static [Nested],
+    ) -> Result<UnknownKeys, FrontmatterError> {
+        let mut unknown = UnknownKeys::undeclared_in(entries, declared);
+        if entries
+            .iter()
+            .any(|entry| nested.iter().any(|nested| nested.key == entry.key))
+        {
+            unknown.nested = nested::undeclared_in(&adjusted(text), nested)?;
+            if !unknown.nested.is_empty() {
+                unknown.declared = nested;
+            }
+        }
+        Ok(unknown)
+    }
+
+    /// `written`, the entries a type wrote, with the nested keys it does not
+    /// declare put back into the mappings they were read from.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`FrontmatterError`] with no position if a nested key's
+    /// value refers by alias to an anchor that is not written before it.
+    pub(crate) fn placed_in(&self, written: Vec<Entry>) -> Result<Vec<Entry>, FrontmatterError> {
+        if self.nested.is_empty() {
+            return Ok(written);
+        }
+        nested::placed(&self.nested, self.declared, &written, &self.entries)
     }
 
     /// The entries, in the order they were read.
@@ -278,6 +353,9 @@ impl UnknownKeys {
 
     /// These keys, but for any `declared` names: what carries over to a
     /// document of another type, which reads those keys itself.
+    ///
+    /// Keys nested in a declared value do not carry over: they belong to a
+    /// value of the type this document was read as.
     ///
     /// A kept entry whose alias refers to an anchor only a dropped entry
     /// defined is marked as referring outside the unknown keys, so writing
@@ -310,7 +388,10 @@ impl UnknownKeys {
             defined.extend(entry.anchors.iter().copied());
             kept.push(entry);
         }
-        UnknownKeys { entries: kept }
+        UnknownKeys {
+            entries: kept,
+            ..UnknownKeys::default()
+        }
     }
 }
 
@@ -385,13 +466,7 @@ fn entries_of(text: &Rewritten<'_>) -> Result<Option<Vec<Entry>>, FrontmatterErr
     let mut entries = Vec::new();
 
     for event in Parser::new_from_str(adjusted) {
-        let (event, span) = event.map_err(|err| {
-            let at = err.marker().byte_offset();
-            FrontmatterError::new(
-                err.to_string(),
-                at.map(|at| position_at(text.original, text.original_offset(at))),
-            )
-        })?;
+        let (event, span) = event.map_err(|err| text.syntax_error(&err))?;
         let (Some(start), Some(end)) = (span.start.byte_offset(), span.end.byte_offset()) else {
             return Err(FrontmatterError::new(
                 "cannot tell where a frontmatter key starts or ends",
@@ -499,19 +574,8 @@ fn entries_of(text: &Rewritten<'_>) -> Result<Option<Vec<Entry>>, FrontmatterErr
         } else {
             (start, 0)
         };
-        let mut source = &text.original[text.original_offset(start)..text.original_offset(end)];
-        // A block scalar ends where the line after it starts its content,
-        // so blanks there are that line's indentation, not the scalar's.
-        if end < adjusted.len()
-            && let Some(last_break) = source.rfind(['\n', '\r'])
-            && source[last_break + 1..]
-                .trim_start_matches([' ', '\t'])
-                .is_empty()
-        {
-            source = &source[..=last_break];
-        }
         kept_anchors.extend(anchors.iter().copied());
-        let text = outdented(&source.replace("\r\n", "\n").replace('\r', "\n"), indent);
+        let text = outdented(&source_of(text, start, end), indent);
         entries.push(Entry {
             key,
             empty_line_when_last: text.ends_with('\n'),
@@ -522,6 +586,37 @@ fn entries_of(text: &Rewritten<'_>) -> Result<Option<Vec<Entry>>, FrontmatterErr
         });
     }
     Ok(Some(entries))
+}
+
+/// What the original has where the adjusted text has `start..end`, a run
+/// that ends with the last content of a value, with its line breaks written
+/// as line feeds.
+///
+/// A block scalar ends where the line after it starts its content, so
+/// blanks there are that line's indentation, not the scalar's, and are left
+/// out.
+fn source_of(text: &Rewritten<'_>, start: usize, end: usize) -> String {
+    let at = text.original_offset(start)..content_end(text, start, end);
+    text.original[at].replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Where in the original the value ends whose last content, in the adjusted
+/// text, runs from `start` or after it to `end`: as [`source_of`] has it.
+fn content_end(text: &Rewritten<'_>, start: usize, end: usize) -> usize {
+    let from = text.original_offset(start);
+    let to = text.original_offset(end);
+    let source = &text.original[from..to];
+    match source.rfind(['\n', '\r']) {
+        Some(last_break)
+            if end < text.as_str().len()
+                && source[last_break + 1..]
+                    .trim_start_matches([' ', '\t'])
+                    .is_empty() =>
+        {
+            from + last_break + 1
+        }
+        _ => to,
+    }
 }
 
 /// Where a scalar spanning `start..end` of `text` ends. An empty scalar —
@@ -696,13 +791,7 @@ pub(crate) fn reference_scalars(
     let mut found = Vec::new();
 
     for event in Parser::new_from_str(adjusted) {
-        let (event, span) = event.map_err(|err| {
-            let at = err.marker().byte_offset();
-            FrontmatterError::new(
-                err.to_string(),
-                at.map(|at| position_at(text.original, text.original_offset(at))),
-            )
-        })?;
+        let (event, span) = event.map_err(|err| text.syntax_error(&err))?;
         let place = match (span.start.byte_offset(), span.end.byte_offset()) {
             (Some(start), Some(end)) => {
                 Some(text.original_offset(start)..text.original_offset(end))
@@ -955,13 +1044,7 @@ pub fn scalars(text: &str) -> Result<Vec<Scalar>, FrontmatterError> {
     };
 
     for event in Parser::new_from_str(text.as_str()) {
-        let (event, _span) = event.map_err(|err| {
-            let at = err.marker().byte_offset();
-            FrontmatterError::new(
-                err.to_string(),
-                at.map(|at| position_at(text.original, text.original_offset(at))),
-            )
-        })?;
+        let (event, _span) = event.map_err(|err| text.syntax_error(&err))?;
         match event {
             Event::Scalar(value, style, anchor, tag) => {
                 let value = value.to_string();
@@ -1210,6 +1293,16 @@ impl<'a> Rewritten<'a> {
             }
             before + (at - after)
         })
+    }
+
+    /// `err`, a problem the parser found in the text as it stands, at the
+    /// place it has in the original.
+    fn syntax_error(&self, err: &ScanError) -> FrontmatterError {
+        let at = err.marker().byte_offset();
+        FrontmatterError::new(
+            err.to_string(),
+            at.map(|at| position_at(self.original, self.original_offset(at))),
+        )
     }
 
     /// The 1-based line and column in the original of `location`, a place

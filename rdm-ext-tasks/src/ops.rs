@@ -1122,4 +1122,61 @@ mod tests {
         assert!(frontmatter.contains("priority: high\n"), "{frontmatter}");
         assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
     }
+
+    #[test]
+    fn keys_nested_in_a_gate_override_live_as_long_as_it_does() {
+        const OVERRIDE: &str =
+            "gate_override:\n  reason: r\n  actor: ed\n  at: 2026-03-14\n  ticket: 0123\n";
+        use unknown_keys_support::stored_frontmatter;
+
+        let mut store = setup();
+        seed(&mut store, "fix", &[], "Body.\n");
+        let path = crate::kind::task_path("demo", "fix");
+        let content = store.read(&path).unwrap();
+        let end = content[3..].find("\n---\n").unwrap() + 4;
+        let content = format!("{}{OVERRIDE}{}", &content[..end], &content[end..]);
+        store
+            .write(&path, content.replace("status: open", "status: reviewed"))
+            .unwrap();
+
+        update_task(
+            &mut store,
+            "demo",
+            "fix",
+            None,
+            None,
+            TagsUpdate::Set(vec!["t".to_string()]),
+            BodyUpdate::Keep,
+            None,
+            None,
+            None,
+            None,
+            TitleUpdate::Keep,
+        )
+        .unwrap();
+
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(frontmatter.contains("tags:\n- t\n"), "{frontmatter}");
+        assert!(frontmatter.contains(OVERRIDE), "{frontmatter}");
+
+        update_task(
+            &mut store,
+            "demo",
+            "fix",
+            Some(TaskStatus::InProgress),
+            None,
+            TagsUpdate::Keep,
+            BodyUpdate::Keep,
+            None,
+            None,
+            None,
+            None,
+            TitleUpdate::Keep,
+        )
+        .unwrap();
+
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(!frontmatter.contains("gate_override"), "{frontmatter}");
+        assert!(!frontmatter.contains("ticket"), "{frontmatter}");
+    }
 }

@@ -9,6 +9,7 @@ use jiff::civil::Date;
 use rdm_core::document::DeclaredKeys;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Difficulty, GateOverride, ModelTier, ParseError, Priority, StatusNote};
+use rdm_kernel::frontmatter::Nested;
 use rdm_kernel::kind::{Lifecycle, StatusValue};
 use serde::{Deserialize, Serialize};
 
@@ -217,6 +218,10 @@ pub struct Phase {
 impl DeclaredKeys for Phase {
     fn declared_keys() -> &'static [&'static str] {
         rdm_kernel::frontmatter::struct_fields::<Self>()
+    }
+
+    fn nested() -> &'static [Nested] {
+        &[GateOverride::NESTED]
     }
 }
 

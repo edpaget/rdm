@@ -15,6 +15,7 @@ use rdm_core::document::DeclaredKeys;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{AnchorState, ParseError, ReviewGuidance, ReviewTarget, StatusNote};
 use rdm_kernel::Timestamp;
+use rdm_kernel::frontmatter::{Nested, NestedKeys, Same, struct_fields};
 use serde::{Deserialize, Serialize};
 
 /// Lifecycle state of a review.
@@ -365,6 +366,21 @@ pub enum Anchor {
     },
 }
 
+impl Anchor {
+    /// The keys a stored anchor holds, by its `anchor_type`.
+    pub const KEYS: NestedKeys = NestedKeys::Tagged {
+        tag: "anchor_type",
+        variants: &[
+            ("text-quote", &["quote", "prefix", "suffix"]),
+            ("line-range", &["start_line", "end_line", "snippet"]),
+            (
+                "file-quote",
+                &["path", "quote", "occurrence", "start_line", "end_line"],
+            ),
+        ],
+    };
+}
+
 impl Serialize for Anchor {
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
     where
@@ -688,7 +704,45 @@ pub struct Review {
 
 impl DeclaredKeys for Review {
     fn declared_keys() -> &'static [&'static str] {
-        rdm_kernel::frontmatter::struct_fields::<Self>()
+        struct_fields::<Self>()
+    }
+
+    fn nested() -> &'static [Nested] {
+        &[
+            Nested {
+                key: "target",
+                keys: ReviewTarget::KEYS,
+                same: Same::Keys(&["kind", "roadmap", "stem", "slug", "head", "base"]),
+                nested: &[],
+            },
+            Nested {
+                key: "guidance",
+                keys: NestedKeys::Struct(struct_fields::<ReviewGuidance>),
+                same: Same::Keys(&["revision"]),
+                nested: &[],
+            },
+            Nested {
+                key: "comments",
+                keys: NestedKeys::Struct(struct_fields::<ReviewComment>),
+                same: Same::Keys(&["id"]),
+                nested: &[
+                    Nested {
+                        key: "doc",
+                        keys: NestedKeys::Struct(struct_fields::<CommentDoc>),
+                        same: Same::Keys(&["kind", "stem"]),
+                        nested: &[],
+                    },
+                    // An anchor quoting other text is another anchor: a
+                    // comment moved to it drops the keys of the old one.
+                    Nested {
+                        key: "anchor",
+                        keys: Anchor::KEYS,
+                        same: Same::Keys(&["anchor_type", "quote", "path", "snippet"]),
+                        nested: &[],
+                    },
+                ],
+            },
+        ]
     }
 }
 

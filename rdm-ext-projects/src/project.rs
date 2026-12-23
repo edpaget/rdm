@@ -299,4 +299,26 @@ mod tests {
         assert_eq!(updated.frontmatter.title, "The rdm tool");
         assert_eq!(updated.body.trim_end(), "Project notes.");
     }
+
+    #[test]
+    fn update_project_source_keeps_keys_nested_in_the_source_it_keeps() {
+        let mut store = store_with_project();
+        update_project_source(&mut store, "rdm", merge(Some("/repo"), None)).unwrap();
+        let path = rdm_core::paths::project_md_path("rdm");
+        let content = store.read(&path).unwrap();
+        let content = content.replace("  repo: /repo\n", "  repo: /repo\n  depth: 1.10\n");
+        store.write(&path, content).unwrap();
+
+        update_project_source(&mut store, "rdm", merge(None, Some("main"))).unwrap();
+        assert!(
+            store
+                .read(&path)
+                .unwrap()
+                .contains("source:\n  repo: /repo\n  default_branch: main\n  depth: 1.10\n")
+        );
+
+        // Another repository is another source.
+        update_project_source(&mut store, "rdm", merge(Some("/other"), None)).unwrap();
+        assert!(!store.read(&path).unwrap().contains("depth"));
+    }
 }
