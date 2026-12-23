@@ -72,16 +72,21 @@ fn page_request(path: &str) -> Value {
 /// document, which `guidance.list` reads.
 fn attach_source(fx: &Fixture) {
     let source = fx.dir("source");
+    create_source(&source);
+    fx.run_ok(&["project", "update", "p", "--source-repo", path_str(&source)]);
+}
+
+/// Creates a repository at `source` holding one guidance document.
+fn create_source(source: &Path) {
     std::fs::create_dir_all(source.join("docs/guidance")).unwrap();
     std::fs::write(
         source.join("docs/guidance/rules.md"),
         "---\ntitle: Rules\nkind: practice\nstages: [review]\n---\n\n### R-1 — One rule\n",
     )
     .unwrap();
-    git(&source, &["init", "-b", "main"]);
-    git(&source, &["add", "--all"]);
-    git(&source, &["commit", "-m", "rules"]);
-    fx.run_ok(&["project", "update", "p", "--source-repo", path_str(&source)]);
+    git(source, &["init", "-b", "main"]);
+    git(source, &["add", "--all"]);
+    git(source, &["commit", "-m", "rules"]);
 }
 
 /// The operations `GET /ops` lists.
@@ -537,4 +542,25 @@ fn a_quick_filter_given_to_serve_replaces_the_plan_repo_s() {
             page.body
         );
     }
+}
+
+/// Where a repository is, or that there is none, is found anew for each
+/// request, never remembered from an earlier one.
+#[test]
+fn a_repository_created_after_the_server_started_is_found() {
+    let fx = Fixture::new();
+    let source = fx.dir("source");
+    fx.run_ok(&["project", "update", "p", "--source-repo", path_str(&source)]);
+    let served = Served::start(&fx, &[]);
+    let list = || served.post("/ops/guidance.list", &json!({ "project": "p" }));
+
+    let before = list();
+    assert_eq!(before.status, 409, "{}", before.body);
+
+    create_source(&source);
+
+    let after = list();
+    assert_eq!(after.status, 200, "{}", after.body);
+    let documents = after.json()["output"]["documents"].clone();
+    assert_eq!(documents.as_array().unwrap().len(), 1, "{documents}");
 }
