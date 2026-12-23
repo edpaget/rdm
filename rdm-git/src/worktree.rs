@@ -20,7 +20,7 @@ use std::process::Output;
 /// Errors that can occur during worktree operations.
 ///
 /// Variants are matchable so the CLI can map each to an actionable message.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum WorktreeError {
     /// The path is not inside a git repository.
     NotAGitRepo(PathBuf),
@@ -422,7 +422,29 @@ pub fn prune(
     Ok(results)
 }
 
-/// Discovers the project repo's **main** working tree from `cwd`.
+/// Where a directory is, as [`discover`] finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiscoveredRepo {
+    /// The repository's **main** working tree, or its git directory when it is
+    /// bare.
+    pub root: PathBuf,
+    /// The top level of the working tree the directory is in: `root`, or a
+    /// linked worktree's own. `None` inside a bare repository.
+    pub toplevel: Option<PathBuf>,
+}
+
+/// Discovers the project repo's **main** working tree from `cwd`:
+/// [`discover`]'s [`root`](DiscoveredRepo::root).
+///
+/// # Errors
+///
+/// As [`discover`].
+pub fn discover_project_repo(cwd: &Path) -> Result<PathBuf> {
+    discover(cwd).map(|repo| repo.root)
+}
+
+/// Discovers the repository `cwd` is in: its **main** working tree, and the
+/// working tree `cwd` itself is in.
 ///
 /// Runs `git rev-parse --show-toplevel` to confirm `cwd` is inside a working
 /// tree, then resolves the primary working tree via `main_worktree`.
@@ -442,7 +464,7 @@ pub fn prune(
 /// repository (and is not a bare repository), [`WorktreeError::GitMissing`] if
 /// `git` is not installed, [`WorktreeError::NoSuchDirectory`] if `cwd` does not
 /// exist, or [`WorktreeError::Git`] if the `git` process cannot be spawned.
-pub fn discover_project_repo(cwd: &Path) -> Result<PathBuf> {
+pub fn discover(cwd: &Path) -> Result<DiscoveredRepo> {
     let output = run_git_at(cwd, &["rev-parse", "--show-toplevel"])?;
     if output.status.success() {
         let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -451,7 +473,11 @@ pub fn discover_project_repo(cwd: &Path) -> Result<PathBuf> {
             // root; anchor on the main working tree instead, falling back to the
             // toplevel. For a bare-canonical repo the first `git worktree list`
             // entry is the bare dir itself — exactly the dir we run git in.
-            return Ok(main_worktree(cwd).unwrap_or_else(|| PathBuf::from(path)));
+            let toplevel = PathBuf::from(path);
+            return Ok(DiscoveredRepo {
+                root: main_worktree(cwd).unwrap_or_else(|| toplevel.clone()),
+                toplevel: Some(toplevel),
+            });
         }
     }
     // `--show-toplevel` fails inside a *bare* repository (no working tree).
@@ -463,7 +489,10 @@ pub fn discover_project_repo(cwd: &Path) -> Result<PathBuf> {
         if git_dir.status.success() {
             let dir = String::from_utf8_lossy(&git_dir.stdout).trim().to_string();
             if !dir.is_empty() {
-                return Ok(PathBuf::from(dir));
+                return Ok(DiscoveredRepo {
+                    root: PathBuf::from(dir),
+                    toplevel: None,
+                });
             }
         }
     }
@@ -675,17 +704,25 @@ pub fn current(cwd: &Path) -> Result<Option<CurrentWorktree>> {
     if toplevel.is_empty() {
         return Err(WorktreeError::NotAGitRepo(cwd.to_path_buf()));
     }
-    let toplevel = PathBuf::from(toplevel);
+    current_in(&PathBuf::from(toplevel))
+}
 
+/// [`current`] for the working tree whose top level is `toplevel`, for a
+/// caller that has already found it ([`DiscoveredRepo::toplevel`]).
+///
+/// # Errors
+///
+/// Returns [`WorktreeError::Git`] if the checked-out branch cannot be read.
+pub fn current_in(toplevel: &Path) -> Result<Option<CurrentWorktree>> {
     let branch =
-        crate::current_branch_at(&toplevel).map_err(|e| WorktreeError::Git(e.to_string()))?;
+        crate::current_branch_at(toplevel).map_err(|e| WorktreeError::Git(e.to_string()))?;
 
     // Prefer the rdm marker (an rdm-created worktree).
-    if let Some((item, marker_branch)) = read_marker(&toplevel) {
+    if let Some((item, marker_branch)) = read_marker(toplevel) {
         return Ok(Some(CurrentWorktree {
             item,
             branch: branch.unwrap_or(marker_branch),
-            path: toplevel,
+            path: toplevel.to_path_buf(),
             rdm_managed: true,
         }));
     }
@@ -697,7 +734,7 @@ pub fn current(cwd: &Path) -> Result<Option<CurrentWorktree>> {
         return Ok(Some(CurrentWorktree {
             item: item.canonical(),
             branch,
-            path: toplevel,
+            path: toplevel.to_path_buf(),
             rdm_managed: false,
         }));
     }
@@ -907,15 +944,24 @@ pub fn registered_worktree(repo_root: &Path, key: &str) -> Result<Option<Worktre
 /// Discovers the project (code) repo from `cwd` and refuses if it is the plan
 /// repo at `plan_root` — the two must be distinct directories.
 ///
-/// Compares canonicalized paths so symlinks (e.g. macOS `/private`) don't mask a
-/// match between the project repo and the plan repo.
-///
 /// # Errors
 ///
 /// Returns [`WorktreeError::IsPlanRepo`] if the discovered repo is the plan repo,
 /// or any error propagated from [`discover_project_repo`].
 pub fn discover_distinct_project_repo(cwd: &Path, plan_root: &Path) -> Result<PathBuf> {
-    let repo = discover_project_repo(cwd)?;
+    distinct_from_plan(discover_project_repo(cwd)?, plan_root)
+}
+
+/// `repo`, a discovered repository's root, unless it is the plan repo at
+/// `plan_root`.
+///
+/// Compares canonicalized paths so symlinks (e.g. macOS `/private`) don't mask a
+/// match between the project repo and the plan repo.
+///
+/// # Errors
+///
+/// Returns [`WorktreeError::IsPlanRepo`] if `repo` is the plan repo.
+pub fn distinct_from_plan(repo: PathBuf, plan_root: &Path) -> Result<PathBuf> {
     let repo_canon = repo.canonicalize().unwrap_or_else(|_| repo.clone());
     let root_canon = plan_root
         .canonicalize()

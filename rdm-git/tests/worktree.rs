@@ -407,6 +407,23 @@ fn discover_project_repo_finds_toplevel() {
 }
 
 #[test]
+fn discover_names_the_main_and_the_current_working_tree() {
+    let (_dir, bare, linked) = init_bare_canonical();
+    let canonical = |path: &Path| path.canonicalize().unwrap();
+
+    let from_linked = worktree::discover(&linked).unwrap();
+    assert_eq!(canonical(&from_linked.root), canonical(&bare));
+    assert_eq!(
+        from_linked.toplevel.as_deref().map(canonical),
+        Some(canonical(&linked))
+    );
+
+    let from_bare = worktree::discover(&bare).unwrap();
+    assert_eq!(canonical(&from_bare.root), canonical(&bare));
+    assert_eq!(from_bare.toplevel, None);
+}
+
+#[test]
 fn add_from_inside_linked_worktree_anchors_on_main_repo() {
     let repo = init_project_repo();
     // Create a linked worktree directly with git (not via rdm), checked out on a
