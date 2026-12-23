@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.10`.** It is the host API version,
+**Protocol version: `0.1.11`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -105,6 +105,13 @@ adds to it, and the method `host/contributed`. Both properties are absent from
 the encoding when empty, so the change is
 additive, but an older host ignores `fields` — so an extension that declares
 any should require `"^0.1.10"`.
+
+`0.1.11` adds UI contributions: the manifest's optional `slots` (see
+[Manifest](extension-host.md#manifest)), a route's optional `title`, and
+`pages.navigation` in a **RouteRequest**, the titled pages of every extension.
+Each is absent from the encoding when empty, so the change is additive, but an
+older host ignores a manifest's — so an extension that declares either should
+require `"^0.1.11"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -398,7 +405,8 @@ describes it:
           "page": {
             "type": ["string", "object"],
             "$comment": "\"source\", or {\"document\": \"<kind>\"}"
-          }
+          },
+          "title": { "type": "string", "minLength": 1, "$comment": "0.1.11" }
         }
       }
     },
@@ -414,6 +422,20 @@ describes it:
           "text": { "type": "string" },
           "base64": { "type": "string" },
           "max_age": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "slots": {
+      "type": "array",
+      "$comment": "0.1.11",
+      "items": {
+        "type": "object",
+        "required": ["slot", "op"],
+        "properties": {
+          "slot": {
+            "enum": ["task.aside", "phase.aside", "roadmap.header", "nav", "search.result"]
+          },
+          "op": { "type": "string" }
         }
       }
     },
@@ -464,7 +486,20 @@ describes it:
       "properties": {
         "documents": { "type": "object", "additionalProperties": { "type": "string" } },
         "source": { "type": "string" },
-        "fallback": { "type": "string" }
+        "fallback": { "type": "string" },
+        "navigation": {
+          "type": "array",
+          "$comment": "0.1.11",
+          "items": {
+            "type": "object",
+            "required": ["extension", "title", "path"],
+            "properties": {
+              "extension": { "type": "string" },
+              "title": { "type": "string" },
+              "path": { "type": "string" }
+            }
+          }
+        }
       }
     }
   }
@@ -474,7 +509,8 @@ describes it:
 `pages` gives the page of each kind of document as a path pattern, whose
 `{project}`, `{kind}` and `{id}`, or parameters in the order of the ID's
 segments, the extension fills to link a document. A kind that is not in
-`documents` has the `fallback` page.
+`documents` has the `fallback` page. `navigation` lists the extensions' own
+pages, each a path pattern whose only parameter, if any, is `{project}`.
 
 **RouteResponse** — its `result`:
 
@@ -1446,7 +1482,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.10"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.11"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

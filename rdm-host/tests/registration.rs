@@ -8,7 +8,7 @@ use rdm_host::http::{HttpMounts, Resolved};
 use rdm_host::{
     AdapterFlag, AdapterHints, AssetSpec, BodyInput, CommandHint, Error, EventDetail, EventName,
     ExtensionHost, FieldOwner, FieldReference, FieldSpec, FlagHint, Manifest, ManifestError,
-    OperationSpec, Ports, RefusalReason, RouteMethod, RouteSpec,
+    OperationSpec, Ports, RefusalReason, RouteMethod, RouteSpec, SLOTS,
 };
 use rdm_kernel::Store;
 use rdm_kernel::kind::{
@@ -21,6 +21,20 @@ use support::ScriptedExtension;
 /// An extension `name` offering `<name>.run`.
 fn ext(name: &str) -> ScriptedExtension {
     ScriptedExtension::new(name).op(&format!("{name}.run"), false, |_, _| Ok(json!(null)))
+}
+
+/// Operation `name`, taking any object and returning anything, read-only.
+fn plain_op(name: &str) -> OperationSpec {
+    OperationSpec {
+        name: name.to_string(),
+        summary: format!("scripted {name}"),
+        input: json!({ "type": "object" }),
+        output: json!({}),
+        mutates: false,
+        hints: AdapterHints::default(),
+        renders: Vec::new(),
+        view: false,
+    }
 }
 
 fn names(host: &ExtensionHost<'_>) -> Vec<String> {
@@ -327,6 +341,7 @@ fn every_interface_hint_must_name_what_it_hints() {
         subscriptions: Vec::new(),
         routes: Vec::new(),
         assets: Vec::new(),
+        slots: Vec::new(),
         fields: Vec::new(),
     };
     let invalid = |property: &str| {
@@ -482,6 +497,7 @@ fn an_editor_bodys_no_edit_may_be_named_in_a_relation() {
         subscriptions: Vec::new(),
         routes: Vec::new(),
         assets: Vec::new(),
+        slots: Vec::new(),
         fields: Vec::new(),
     };
     for body in [BodyInput::Editor, BodyInput::FlagOrEditor] {
@@ -1181,13 +1197,64 @@ fn an_invalid_field_schema_is_reported() {
     ));
 }
 
+#[test]
+fn a_slot_that_cannot_be_filled_is_reported() {
+    let kinds = support::kinds();
+    let with = |slots: &[(&str, &str)]| {
+        let mut extension = ext("acme").op("acme.write", true, |_, _| Ok(json!({})));
+        let local = OperationSpec {
+            hints: AdapterHints::default().local(),
+            ..plain_op("acme.local")
+        };
+        extension = extension.op_with(local, |_, _| Ok(json!({})));
+        for (slot, op) in slots {
+            extension = extension.slot(slot, op);
+        }
+        ExtensionHost::builder(&kinds)
+            .extension(extension.boxed())
+            .build()
+    };
+    for (slots, slot, says) in [
+        (
+            &[("task.head", "acme.run")][..],
+            "task.head",
+            "search.result",
+        ),
+        (&[("nav", "task.list")][..], "nav", "`task.list`"),
+        (&[("nav", "acme.local")][..], "nav", "local"),
+        (&[("nav", "acme.write")][..], "nav", "mutates"),
+        (
+            &[("task.aside", "acme.run"), ("task.aside", "acme.run")][..],
+            "task.aside",
+            "once",
+        ),
+    ] {
+        let mut host = with(slots);
+        let reason = refused(&mut host, "acme");
+        let RefusalReason::InvalidManifest(ManifestError::InvalidSlot { slot: named, why }) =
+            reason
+        else {
+            panic!("{reason:?}");
+        };
+        assert_eq!(named, slot);
+        assert!(why.contains(says), "{says}: {why}");
+    }
+    // Every slot there is, one operation answering them all.
+    let every: Vec<(&str, &str)> = SLOTS.iter().map(|slot| (*slot, "acme.run")).collect();
+    let host = with(&every);
+    assert_eq!(host.refusals(), &[]);
+    assert_eq!(host.extensions()[1].slots.len(), 5);
+}
+
 /// `acme`, with everything a manifest can offer: an operation, a
-/// subscription, a route, an asset and the field `acme_note` of widgets.
+/// subscription, a route, an asset, a slot and the field `acme_note` of
+/// widgets.
 fn offering_everything() -> ScriptedExtension {
     ext("acme")
         .subscribe(EventName::PreWrite, &["widget"], EventDetail::Refs)
         .route(RouteSpec::new(RouteMethod::Get, "/page", "acme.run"))
         .asset(AssetSpec::text("/app.js", "text/javascript", "let a;"))
+        .slot("nav", "acme.run")
         .field(field("widget", "acme_note"))
 }
 
@@ -1208,6 +1275,8 @@ fn only_the_fields_are_taken_of_a_manifest_added_for_them() {
     assert_eq!(names(&host), ["kernel", "acme"]);
     assert!(host.operation("acme.run").is_none());
     assert!(host.subscriptions().is_empty());
+    assert_eq!(whole.extensions()[1].slots.len(), 1);
+    assert!(host.extensions()[1].slots.is_empty());
     for path in ["/x/acme/page", "/x/acme/app.js"] {
         assert_ne!(whole.resolve("GET", path), Resolved::NotFound, "{path}");
         assert_eq!(host.resolve("GET", path), Resolved::NotFound, "{path}");

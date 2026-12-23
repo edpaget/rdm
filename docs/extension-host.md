@@ -31,6 +31,9 @@ An extension describes itself with a `Manifest`, read once, at registration:
   "assets": [
     { "path": "/app.js", "media_type": "text/javascript", "text": "…" }
   ],
+  "slots": [
+    { "slot": "roadmap.header", "op": "tasks.roadmap-header" }
+  ],
   "fields": [
     { "kind": "phase", "field": "tasks_effort", "schema": { "type": "integer" } }
   ]
@@ -43,7 +46,7 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.10` (`0.1.1` added an operation's
+  `rdm_host::API_VERSION`, `0.1.11` (`0.1.1` added an operation's
   `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
   carry, `0.1.3` the link declarations of each wire kind — a part's
   `name`, the `ref_keys` and `commit` roles, a reference field's
@@ -57,8 +60,8 @@ An extension describes itself with a `Manifest`, read once, at registration:
   `command` — and a view hint's `label`, `0.1.8` a manifest's `routes` and
   `assets`, `0.1.9` `repo_list`, which lists a source repository's files at a
   revision, `0.1.10` a manifest's `fields` and each registry kind's
-  `contributed`; `^0.1` still
-  matches it). A child that decodes the registry against the `0.1.3`
+  `contributed`, `0.1.11` a manifest's `slots` and a route's `title`; `^0.1`
+  still matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, and one that decodes edges against the
   `0.1.4` schema on a `part` target; see
   [the protocol's Version](extension-protocol.md#version).
@@ -68,6 +71,11 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`routes`** and **`assets`** name the HTTP routes the extension's
   operations answer and the static files it serves; see
   [HTTP routes and assets](#http-routes-and-assets).
+- **`slots`** names the places in the server's own pages the extension
+  fills, each with one of its operations. There are five:
+  `task.aside`, `phase.aside`, `roadmap.header`, `nav` and `search.result`.
+  An extension fills a slot at most once, with an operation that is read-only
+  and not `local`. One that declares any should require `^0.1.11`.
 - **`fields`** names the frontmatter fields the extension adds to kinds it
   does not own; see [Contributed fields](#contributed-fields).
 
@@ -90,7 +98,7 @@ operations is callable (calling one is an unknown operation):
 | `Cycle` | its requirements form a cycle; every member is refused |
 | `DuplicateExtension` | an extension of the same name was given first, whether or not that one registered |
 | `OperationConflict` | one of its operation names is declared by an extension given before it, whether or not that one registered — an operation name belongs to the first extension given that declares it, decided before requirements are resolved |
-| `InvalidManifest` | a bad extension or operation name, a repeated operation, a hint naming no input property, a subscription naming no kind (`EmptySubscription`), two subscriptions to one event (`DuplicateSubscription`), a route or an asset that cannot be declared (`InvalidRoute`, `InvalidAsset`; see [HTTP routes and assets](#http-routes-and-assets)), or a contributed field that is badly named or repeated (`InvalidField`, `DuplicateField`) |
+| `InvalidManifest` | a bad extension or operation name, a repeated operation, a hint naming no input property, a subscription naming no kind (`EmptySubscription`), two subscriptions to one event (`DuplicateSubscription`), a route or an asset that cannot be declared (`InvalidRoute`, `InvalidAsset`; see [HTTP routes and assets](#http-routes-and-assets)), a slot that cannot be filled as declared (`InvalidSlot`), or a contributed field that is badly named or repeated (`InvalidField`, `DuplicateField`) |
 | `InvalidSchema` | an input or output schema outside the supported subset |
 | `ManifestFailed` | the extension failed to produce a manifest |
 | `NameMismatch` | it was given a name (`named_extension`) and its manifest gives another |
@@ -1000,6 +1008,9 @@ A route names the operation that answers it:
 - **`page`** says the route is the canonical page of a kind of document
   (`{"document": "<kind>"}`) or of a source location (`"source"`); see
   [Canonical pages](#canonical-pages).
+- **`title`** (host API `0.1.11`) says a `GET` route that answers in
+  `text/html` is a page of the extension's own, and names it. It is not
+  blank and holds no control character.
 
 The operation's input is a **`RouteRequest`** — `method`, `path`, `mount`
 (where the extension's paths start), `params`, `query` (ordered pairs),
@@ -1069,6 +1080,13 @@ segments of the document's ID — or, without one, the server's generic page.
 extension contributes one. So the pages of `/docs`, of the `web` extension
 and of any other link a document at the same place, and an extension that
 contributes the page of a kind is linked from all of them.
+
+`Pages::navigation(project)` lists the titled routes a page can link to,
+under their titles, in the order the extensions were given: those whose path
+has no parameter and, on a page of a project, those whose only parameter is
+`{project}`, filled. A titled route with any other parameter is not listed,
+since nothing could fill its link, nor one that is a `page`, which documents
+link to already.
 
 ## Guarding calls
 

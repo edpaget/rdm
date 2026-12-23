@@ -58,6 +58,7 @@ impl ScriptedExtension {
                 subscriptions: Vec::new(),
                 routes: Vec::new(),
                 assets: Vec::new(),
+                slots: Vec::new(),
                 fields: Vec::new(),
             },
             kinds: Vec::new(),
@@ -84,6 +85,12 @@ impl ScriptedExtension {
     /// Declares `asset`.
     pub fn asset(mut self, asset: rdm_host::AssetSpec) -> Self {
         self.manifest.assets.push(asset);
+        self
+    }
+
+    /// Fills the UI slot `slot` with its operation `op`.
+    pub fn slot(mut self, slot: &str, op: &str) -> Self {
+        self.manifest.slots.push(rdm_host::SlotSpec::new(slot, op));
         self
     }
 

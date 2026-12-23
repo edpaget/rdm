@@ -1178,6 +1178,7 @@ impl Extension for ScenarioExtension {
             subscriptions: self.scenario.subscriptions.clone(),
             routes,
             assets,
+            slots: Vec::new(),
             fields: self.scenario.fields.clone(),
         })
     }

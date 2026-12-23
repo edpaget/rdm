@@ -399,10 +399,13 @@ pub enum PageOf {
     Source,
 }
 
+/// The media type of a page.
+const HTML: &str = "text/html";
+
 /// The media types a route answers in when it does not say: a page, HAL and
 /// JSON.
 fn default_produces() -> Vec<String> {
-    ["text/html", "application/hal+json", "application/json"]
+    [HTML, "application/hal+json", "application/json"]
         .map(str::to_string)
         .to_vec()
 }
@@ -447,6 +450,13 @@ pub struct RouteSpec {
     /// What it is the page of, if anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<PageOf>,
+    /// The title of the page it answers with. A server puts the HTML of a
+    /// titled `GET` route inside its own layout, and lists the route in its
+    /// navigation when it can link to it: when its path has no parameter, or
+    /// `{project}` alone, and it is no [`page`](Self::page). An extension
+    /// that declares any should require host API `^0.1.11`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl fmt::Display for RouteSpec {
@@ -472,6 +482,7 @@ impl RouteSpec {
             cookies: Vec::new(),
             context: BTreeMap::new(),
             page: None,
+            title: None,
         }
     }
 
@@ -502,6 +513,31 @@ impl RouteSpec {
     pub fn page(mut self, page: PageOf) -> RouteSpec {
         self.page = Some(page);
         self
+    }
+
+    /// The route answering with a page titled `title`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::http::{RouteMethod, RouteSpec};
+    ///
+    /// let board = RouteSpec::new(RouteMethod::Get, "/board", "acme.board").titled("Board");
+    /// assert_eq!(board.title.as_deref(), Some("Board"));
+    /// ```
+    #[must_use]
+    pub fn titled(mut self, title: impl Into<String>) -> RouteSpec {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Whether a server's navigation can link to the route and nothing else
+    /// already does.
+    fn is_listed(&self) -> bool {
+        self.title.is_some()
+            && self.page.is_none()
+            && self.path.catch_all().is_none()
+            && self.path.params().iter().all(|name| *name == "project")
     }
 
     /// Why the route is not one `manifest` may declare, if it is not,
@@ -549,6 +585,22 @@ impl RouteSpec {
             if key.starts_with("repo.") || key.starts_with("adapter.") {
                 return Some(format!(
                     "its context key `{key}` is in a namespace only the host sets"
+                ));
+            }
+        }
+        if let Some(title) = &self.title {
+            if title.trim().is_empty() {
+                return Some("its title is blank".to_string());
+            }
+            if title.chars().any(char::is_control) {
+                return Some("its title holds a control character".to_string());
+            }
+            if self.method != RouteMethod::Get {
+                return Some("it has a title, which only a GET route can".to_string());
+            }
+            if !self.produces.iter().any(|given| given == HTML) {
+                return Some(format!(
+                    "it has a title, and does not answer in `{HTML}`, which a titled page is"
                 ));
             }
         }
@@ -791,10 +843,11 @@ pub fn encode(text: &str) -> String {
     utf8_percent_encode(text, ENCODED).to_string()
 }
 
-/// The canonical pages of a server's documents, by kind: how one page links
-/// a document whoever renders it.
+/// The canonical pages of a server's documents, by kind — how one page links
+/// a document whoever renders it — and the extensions' own pages a
+/// [`navigation`](Self::navigation) lists.
 ///
-/// Built from the pages the mounted extensions declare
+/// Built from the routes the mounted extensions declare
 /// ([`ExtensionHost::pages`](crate::ExtensionHost::pages)), and part of
 /// every [`RouteRequest`].
 ///
@@ -823,6 +876,33 @@ pub struct Pages {
     /// The page of a document whose kind has none, over `{project}`,
     /// `{kind}` and `{id}`.
     fallback: String,
+    /// The extensions' own pages a navigation lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    navigation: Vec<NavEntry>,
+}
+
+/// One extension page a server's navigation lists: a
+/// [titled](RouteSpec::title) route.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NavEntry {
+    /// The extension that serves it.
+    pub extension: String,
+    /// Its title.
+    pub title: String,
+    /// Its whole path template, mount included; its only parameter, if any,
+    /// is `{project}`.
+    pub path: String,
+}
+
+/// One link of a navigation ([`Pages::navigation`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NavLink {
+    /// The extension that serves the page.
+    pub extension: String,
+    /// The page's title.
+    pub title: String,
+    /// The page's path.
+    pub href: String,
 }
 
 impl Pages {
@@ -834,6 +914,7 @@ impl Pages {
             documents: BTreeMap::new(),
             source: None,
             fallback: template.into(),
+            navigation: Vec::new(),
         }
     }
 
@@ -852,6 +933,58 @@ impl Pages {
             }
         }
         self
+    }
+
+    /// The pages with `route`, which `extension` serves at `path`, mount
+    /// included, listed in the navigation when it is one to list.
+    pub(crate) fn listing(mut self, extension: &str, route: &RouteSpec, path: &str) -> Pages {
+        if let Some(title) = route.title.as_ref().filter(|_| route.is_listed()) {
+            self.navigation.push(NavEntry {
+                extension: extension.to_string(),
+                title: title.clone(),
+                path: path.to_string(),
+            });
+        }
+        self
+    }
+
+    /// The extensions' own pages, as links for a page of project `project`,
+    /// or of none, in the order the extensions were given: those of no
+    /// project, and, where there is one, those of the project.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::http::Pages;
+    /// use serde_json::json;
+    ///
+    /// let pages: Pages = serde_json::from_value(json!({
+    ///     "fallback": "/docs/{project}/{kind}/{id}",
+    ///     "navigation": [
+    ///         { "extension": "acme", "title": "Board", "path": "/x/acme/{project}/board" },
+    ///     ],
+    /// }))
+    /// .unwrap();
+    /// assert_eq!(pages.navigation(Some("rdm"))[0].href, "/x/acme/rdm/board");
+    /// assert!(pages.navigation(None).is_empty());
+    /// ```
+    #[must_use]
+    pub fn navigation(&self, project: Option<&str>) -> Vec<NavLink> {
+        self.navigation
+            .iter()
+            .filter_map(|entry| {
+                let href = if entry.path.contains("{project}") {
+                    entry.path.replace("{project}", &encode(project?))
+                } else {
+                    entry.path.clone()
+                };
+                Some(NavLink {
+                    extension: entry.extension.clone(),
+                    title: entry.title.clone(),
+                    href,
+                })
+            })
+            .collect()
     }
 
     /// Whether an extension contributes a page for kind `kind`.
@@ -1167,6 +1300,33 @@ fn body_schema() -> Value {
     })
 }
 
+/// The JSON Schema of [`Pages`].
+fn pages_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "The canonical page of each kind of document, and the extensions' own \
+                        pages.",
+        "properties": {
+            "documents": { "type": "object", "additionalProperties": { "type": "string" } },
+            "source": { "type": ["string", "null"] },
+            "fallback": { "type": "string" },
+            "navigation": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "extension": { "type": "string" },
+                        "title": { "type": "string" },
+                        "path": { "type": "string" },
+                    },
+                    "required": ["extension", "title", "path"],
+                },
+            },
+        },
+        "required": ["fallback"],
+    })
+}
+
 /// The JSON Schema of a [`RouteRequest`]: the input schema of an operation
 /// that answers a route. An extension may declare a tighter one.
 #[must_use]
@@ -1187,16 +1347,7 @@ pub fn request_schema() -> Value {
             "media_type": { "type": "string" },
             "cookies": strings,
             "body": body_schema(),
-            "pages": {
-                "type": "object",
-                "description": "The canonical page of each kind of document.",
-                "properties": {
-                    "documents": strings,
-                    "source": { "type": ["string", "null"] },
-                    "fallback": { "type": "string" },
-                },
-                "required": ["fallback"],
-            },
+            "pages": pages_schema(),
         },
         "required": ["method", "path", "mount", "params", "query", "media_type", "pages"],
     })

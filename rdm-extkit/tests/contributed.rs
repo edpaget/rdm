@@ -40,6 +40,7 @@ impl Extension for Acme {
             subscriptions: Vec::new(),
             routes: Vec::new(),
             assets: Vec::new(),
+            slots: Vec::new(),
             fields: self.0.clone(),
         })
     }

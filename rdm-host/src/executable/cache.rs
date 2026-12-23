@@ -14,10 +14,11 @@ use crate::manifest::Manifest;
 
 /// The cache entry format this host reads and writes.
 ///
-/// 3 is the first written by a host that reads a manifest's contributed
-/// fields: an entry of an older format may have lost them, and one of
-/// format 1 its routes and assets too.
-const FORMAT: u32 = 3;
+/// 4 is the first written by a host that reads a manifest's slots and its
+/// routes' titles: an entry of an older format may have lost them, one of
+/// format 2 its contributed fields too, and one of format 1 its routes and
+/// assets.
+const FORMAT: u32 = 4;
 
 /// Manifests cached on disk, one file per executable:
 /// `<dir>/<sha256 of the canonical path>.json`.
@@ -207,6 +208,7 @@ mod tests {
             subscriptions: Vec::new(),
             routes: Vec::new(),
             assets: Vec::new(),
+            slots: Vec::new(),
             fields: Vec::new(),
         }
     }
@@ -300,8 +302,8 @@ mod tests {
         let file = cache.file(&fs::canonicalize(&exe).unwrap());
         let text = fs::read_to_string(&file).unwrap();
         // An entry an older rdm wrote may lack what it did not know of.
-        for format in ["1", "2", "4"] {
-            let other = text.replace("\"format\": 3", &format!("\"format\": {format}"));
+        for format in ["1", "2", "3", "5"] {
+            let other = text.replace("\"format\": 4", &format!("\"format\": {format}"));
             assert_ne!(other, text);
             fs::write(&file, other).unwrap();
             assert_eq!(cache.lookup(&exe), None, "format {format}");

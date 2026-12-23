@@ -6,7 +6,7 @@ mod support;
 use std::collections::BTreeMap;
 
 use rdm_host::http::{AssetSpec, PageOf, RouteMethod, RoutePattern, RouteSpec};
-use rdm_host::{AdapterHints, ExtensionHost, Manifest, ManifestError, OperationSpec};
+use rdm_host::{AdapterHints, ExtensionHost, Manifest, ManifestError, OperationSpec, SlotSpec};
 use rdm_kernel::KindRegistry;
 use semver::{Version, VersionReq};
 use serde_json::json;
@@ -41,6 +41,7 @@ fn manifest(routes: Vec<RouteSpec>, assets: Vec<AssetSpec>) -> Manifest {
         subscriptions: Vec::new(),
         routes,
         assets,
+        slots: Vec::new(),
         fields: Vec::new(),
     }
 }
@@ -217,6 +218,31 @@ fn a_page_is_a_get_route_of_a_project() {
 }
 
 #[test]
+fn a_titled_route_is_a_get_route_that_answers_html() {
+    for (route, says) in [
+        (get("/a").titled(" "), "blank"),
+        (get("/a").titled(""), "blank"),
+        (get("/a").titled("Board\n"), "control character"),
+        (post("/a").titled("Board"), "GET"),
+        (
+            get("/a").produces(&["application/json"]).titled("Board"),
+            "text/html",
+        ),
+    ] {
+        let why = route_refusal(route);
+        assert!(why.contains(says), "{says}: {why}");
+    }
+    // A title and `page` are independent, and so is what else it answers in.
+    let both = get("/p/{project}/{w}")
+        .page(PageOf::Document("widget".to_string()))
+        .titled("Widget <1>");
+    let json_too = get("/a")
+        .produces(&["application/json", "text/html"])
+        .titled("Board");
+    manifest(vec![both, json_too], Vec::new()).check().unwrap();
+}
+
+#[test]
 fn an_asset_has_a_literal_path_a_media_type_and_exactly_one_content() {
     assert!(asset_refusal(asset("/a/{b}")).contains("parameter"));
     assert!(asset_refusal(asset("a.css")).contains("path"));
@@ -288,12 +314,12 @@ fn declarations_round_trip_and_default() {
         })
     );
 
-    let full = manifest(
+    let mut full = manifest(
         vec![
             get("/p/{project}/{w}")
                 .page(PageOf::Document("widget".to_string()))
                 .cookie("seen"),
-            get("/p/{project}").page(PageOf::Source),
+            get("/p/{project}").page(PageOf::Source).titled("Source"),
             post("/a").context("gate.override", "override_gate"),
         ],
         vec![
@@ -301,7 +327,14 @@ fn declarations_round_trip_and_default() {
             AssetSpec::bytes("/b", "image/png", &[255]),
         ],
     );
+    full.slots.push(SlotSpec::new("task.aside", "fx.read"));
     let value = serde_json::to_value(&full).unwrap();
+    assert_eq!(value["routes"][1]["title"], json!("Source"));
+    assert!(value["routes"][0].get("title").is_none());
+    assert_eq!(
+        value["slots"],
+        json!([{ "slot": "task.aside", "op": "fx.read" }])
+    );
     assert_eq!(value["routes"][0]["page"], json!({ "document": "widget" }));
     assert_eq!(value["routes"][1]["page"], json!("source"));
     assert_eq!(
@@ -310,9 +343,11 @@ fn declarations_round_trip_and_default() {
     );
     assert_eq!(serde_json::from_value::<Manifest>(value).unwrap(), full);
 
-    // A manifest that declares neither is written as it always was.
+    // A manifest that declares none is written as it always was.
     let plain = serde_json::to_value(manifest(Vec::new(), Vec::new())).unwrap();
-    assert!(plain.get("routes").is_none() && plain.get("assets").is_none());
+    for key in ["routes", "assets", "slots"] {
+        assert!(plain.get(key).is_none(), "{key}");
+    }
 
     // No route answers OPTIONS or HEAD: neither can be written.
     for method in ["OPTIONS", "HEAD", "get"] {

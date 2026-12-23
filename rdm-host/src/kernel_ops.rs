@@ -357,6 +357,7 @@ impl Extension for KernelExtension {
             subscriptions: Vec::new(),
             routes: Vec::new(),
             assets: Vec::new(),
+            slots: Vec::new(),
             fields: Vec::new(),
         })
     }

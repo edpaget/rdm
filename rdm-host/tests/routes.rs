@@ -290,6 +290,71 @@ fn pages_link_a_document_to_the_route_contributed_for_its_kind() {
     );
 }
 
+#[test]
+fn a_titled_page_a_link_can_reach_is_in_the_navigation() {
+    let everywhere = |title: &str| get("a", "/board").titled(title);
+    let a = extension("a")
+        .route(get("a", "/projects/{project}/board").titled("Project board"))
+        .route(everywhere("Board"))
+        .route(get("a", "/").titled("Home & co"))
+        // Not listed: no title, a parameter no link can fill, a catch-all,
+        // or the page of a document, which documents link to already.
+        .route(get("a", "/plain"))
+        .route(get("a", "/widgets/{widget}").titled("Widget"))
+        .route(get("a", "/files/{*project}").titled("Files"))
+        .route(
+            get("a", "/projects/{project}/source")
+                .page(PageOf::Source)
+                .titled("Source"),
+        );
+    // Listed in the order given, whatever order they register in: `z`
+    // requires `b`, and is given first.
+    let z = extension("z")
+        .requires("b", "^1")
+        .route(get("z", "/last").titled("Board"));
+    let b = extension("b").route(get("b", "/b").titled("Bees"));
+    let host = host(vec![z, a, b], mounts().mount("b", "/"));
+    assert_eq!(host.refusals(), &[]);
+    let pages = host.pages();
+    let listed = |project: Option<&str>| -> Vec<String> {
+        pages
+            .navigation(project)
+            .into_iter()
+            .map(|link| format!("{} {} {}", link.extension, link.title, link.href))
+            .collect()
+    };
+    assert_eq!(
+        listed(Some("p q")),
+        [
+            "z Board /x/z/last",
+            "a Project board /x/a/projects/p%20q/board",
+            "a Board /x/a/board",
+            "a Home & co /x/a",
+            "b Bees /b",
+        ]
+    );
+    assert_eq!(
+        listed(None),
+        [
+            "z Board /x/z/last",
+            "a Board /x/a/board",
+            "a Home & co /x/a",
+            "b Bees /b",
+        ]
+    );
+    let sent = serde_json::to_value(&pages).unwrap();
+    assert_eq!(
+        sent["navigation"][1],
+        json!({
+            "extension": "a",
+            "title": "Project board",
+            "path": "/x/a/projects/{project}/board",
+        })
+    );
+    assert_eq!(serde_json::from_value::<Pages>(sent).unwrap(), pages);
+    assert!(Pages::fallback("/d").navigation(Some("p")).is_empty());
+}
+
 /// A route operation's spec, with the published schemas.
 fn route_op(name: &str) -> OperationSpec {
     OperationSpec {

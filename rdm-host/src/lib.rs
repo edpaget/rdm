@@ -81,6 +81,8 @@ pub mod repo_ops;
 pub mod schema;
 /// A `Store` over a [`Host`].
 pub mod store_port;
+/// UI contributions: the slots of the server's pages an extension fills.
+pub mod ui;
 /// The rendering vocabulary an operation's output is described in.
 pub mod view;
 /// The repositories an adapter attaches to a call, by role.
@@ -110,8 +112,8 @@ pub use extension::{
 };
 pub use host_api::{EdgeQuery, Host};
 pub use http::{
-    AssetSpec, HttpBody, HttpMounts, PageOf, Pages, Resolved, RouteMethod, RoutePattern,
-    RouteRequest, RouteResponse, RouteSpec, SetCookie,
+    AssetSpec, HttpBody, HttpMounts, NavEntry, NavLink, PageOf, Pages, Resolved, RouteMethod,
+    RoutePattern, RouteRequest, RouteResponse, RouteSpec, SetCookie,
 };
 pub use kernel_ops::KernelExtension;
 pub use manifest::{
@@ -125,6 +127,7 @@ pub use registry::{
 pub use repo_ops::RepoExtension;
 pub use schema::{Schema, SchemaError, Violation};
 pub use store_port::HostStore;
+pub use ui::{SLOTS, SlotSpec};
 pub use view::{Block, Field, NextStep, NoSpell, Spell, TreeItem, View};
 pub use workspace::{
     CallWorkspace, FindWorkspace, RepoFacet, RepoLocation, RepoPorts, RepoRole, Workspace,

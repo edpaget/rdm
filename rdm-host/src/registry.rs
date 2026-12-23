@@ -757,8 +757,10 @@ impl<'k> ExtensionHost<'k> {
 
     /// The canonical page of each kind of document, as the mounted routes
     /// contribute them
-    /// ([`RouteSpec::page`](crate::http::RouteSpec::page)): for a kind two
-    /// extensions contribute one for, that of the extension given first.
+    /// ([`RouteSpec::page`](crate::http::RouteSpec::page)) — for a kind two
+    /// extensions contribute one for, that of the extension given first — and
+    /// the titled pages a navigation lists
+    /// ([`Pages::navigation`](crate::http::Pages::navigation)).
     #[must_use]
     pub fn pages(&self) -> Pages {
         self.pages.clone()
@@ -886,8 +888,8 @@ impl<'k> ExtensionHostBuilder<'k> {
 
     /// Adds the frontmatter fields the extension described by `manifest`
     /// contributes ([`Manifest::fields`]), and nothing else it offers: none
-    /// of its operations, subscriptions, routes or assets is registered, so
-    /// the host never calls it.
+    /// of its operations, subscriptions, routes, assets or slots is
+    /// registered, so the host never calls it.
     ///
     /// The whole manifest is judged, under `name`, as
     /// [`named_extension`](Self::named_extension) would judge the
@@ -1373,6 +1375,7 @@ impl<'k> ExtensionHostBuilder<'k> {
                 candidate.manifest.subscriptions.clear();
                 candidate.manifest.routes.clear();
                 candidate.manifest.assets.clear();
+                candidate.manifest.slots.clear();
             }
             let index = host.manifests.len();
             let host_ops = self.repo && candidate.index == 1;
@@ -1408,11 +1411,17 @@ impl<'k> ExtensionHostBuilder<'k> {
         let mut contributed: Vec<&Served> = host.served.iter().collect();
         contributed.sort_by_key(|served| positions[served.extension]);
         for served in contributed {
-            if let Item::Route(route) = served.item
-                && let Some(page) = &host.manifests[served.extension].routes[route].page
-            {
-                host.pages = std::mem::take(&mut host.pages).page(page, served.pattern.as_str());
+            let Item::Route(route) = served.item else {
+                continue;
+            };
+            let manifest = &host.manifests[served.extension];
+            let route = &manifest.routes[route];
+            let path = served.pattern.as_str();
+            let mut pages = std::mem::take(&mut host.pages).listing(&manifest.name, route, path);
+            if let Some(page) = &route.page {
+                pages = pages.page(page, path);
             }
+            host.pages = pages;
         }
         host.refusals = refusals;
         host

@@ -15,10 +15,11 @@ use serde_json::Value;
 use crate::event::{EventName, Subscription};
 use crate::http::{AssetSpec, RouteSpec};
 use crate::schema::{Schema, SchemaError};
+use crate::ui::SlotSpec;
 
 /// The version of the host API this host implements, versioned separately
 /// from rdm releases. An extension's [`Manifest::api`] must match it.
-pub const API_VERSION: &str = "0.1.10";
+pub const API_VERSION: &str = "0.1.11";
 
 /// The host API version as a [`Version`].
 ///
@@ -61,6 +62,11 @@ pub struct Manifest {
     /// The static files it serves, below the same mount.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<AssetSpec>,
+    /// The places in the server's own pages it fills, each with one of its
+    /// operations ([`ui`](crate::ui)). An extension that declares any should
+    /// require host API `^0.1.11`, the first that knows them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<SlotSpec>,
     /// The frontmatter fields it adds to kinds it does not own. An extension
     /// that declares any should require host API `^0.1.10`, the first that
     /// knows them.
@@ -802,6 +808,13 @@ pub enum ManifestError {
         /// Why.
         why: String,
     },
+    /// A slot cannot be filled as declared.
+    InvalidSlot {
+        /// The slot.
+        slot: String,
+        /// Why.
+        why: String,
+    },
     /// A contributed field cannot be declared as it is.
     InvalidField {
         /// The kind it is added to.
@@ -861,6 +874,7 @@ impl fmt::Display for ManifestError {
             ),
             ManifestError::InvalidRoute { route, why } => write!(f, "route `{route}`: {why}"),
             ManifestError::InvalidAsset { path, why } => write!(f, "asset `{path}`: {why}"),
+            ManifestError::InvalidSlot { slot, why } => write!(f, "slot `{slot}`: {why}"),
             ManifestError::InvalidField { kind, field, why } => {
                 write!(f, "field `{field}` on kind `{kind}`: {why}")
             }
@@ -939,9 +953,11 @@ impl Manifest {
     /// and an event no other subscription names, and every route and asset
     /// is one it may declare: a well-formed path, a route's operation its
     /// own, not local and, for `GET`, not mutating, an asset's content
-    /// given once, and no two for the same method and paths; and every
-    /// contributed field and its relation are well named, no field declared
-    /// twice for one kind.
+    /// given once, and no two for the same method and paths; every slot is
+    /// one of [`SLOTS`](crate::ui::SLOTS), filled once, with an operation of
+    /// its own that is neither local nor mutating; and every contributed
+    /// field and its relation are well named, no field declared twice for one
+    /// kind.
     ///
     /// Schemas are not compiled here; see [`OperationSpec::compile`].
     ///
@@ -1079,7 +1095,8 @@ impl Manifest {
                 });
             }
         }
-        crate::http::check(self)
+        crate::http::check(self)?;
+        crate::ui::check(self)
     }
 }
 
