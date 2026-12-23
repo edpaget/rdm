@@ -2,14 +2,26 @@
 //! read-only [`SourceRepo`] port, and of its history extension
 //! [`ChangeSource`].
 //!
-//! Every method here spawns `git` with a **read-only** subcommand —
-//! `rev-parse`, `merge-base`, `ls-tree`, `show`, or `diff` — but that list is only the
-//! starting point. Revision operands are rejected if option-shaped, command-
-//! specific option boundaries prevent reinterpretation, and file/diff reads
-//! resolve operands to commits before constructing object/range expressions.
+//! [`SourceRepo::rev_parse`] and [`SourceRepo::read_at`] are answered in this
+//! process with `gix`, so their cost does not include starting `git`. They
+//! fall back to one `git` process where `gix` cannot answer: a revision
+//! expression it does not know, a repository it cannot open, and an object it
+//! does not find, which `git` may fetch in a partial clone. What `read_at`
+//! finds is kept for the life of the instance (`ReadCache`).
+//!
+//! Everything else spawns `git`, and every spawn uses a **read-only**
+//! subcommand — `rev-parse`, `merge-base`, `ls-tree`, `cat-file`, or `diff` —
+//! but that list is only the starting point. Revision operands are rejected if
+//! option-shaped, command-specific option boundaries prevent reinterpretation,
+//! and file/diff reads resolve operands to commits before constructing
+//! object/range expressions.
 
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use gix::objs::Kind;
+use gix::objs::tree::EntryKind;
 use rdm_kernel::error::{Error, Result};
 use rdm_kernel::source::{
     ChangeSource, ListedFile, ListedKind, SourceEntry, SourceListing, SourceObjectKind, SourceRepo,
@@ -18,10 +30,20 @@ use rdm_kernel::source::{
 
 use crate::run_git_at;
 
-/// A source repository rooted at a filesystem path, read through `git`.
+/// How much file content one [`GitSourceRepo`] keeps in its [`ReadCache`].
+const READ_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
+/// A source repository rooted at a filesystem path, read through `gix` and
+/// `git`.
+///
+/// Clones share the opened repository and the entries already read.
 #[derive(Debug, Clone)]
 pub struct GitSourceRepo {
     root: PathBuf,
+    /// The repository containing `root`, opened by the first read that needs
+    /// it. A failed open is not remembered.
+    opened: Arc<OnceLock<gix::ThreadSafeRepository>>,
+    read: Arc<Mutex<ReadCache>>,
 }
 
 impl GitSourceRepo {
@@ -31,7 +53,16 @@ impl GitSourceRepo {
     /// repository surfaces as an [`Error::Git`] from the first call.
     #[must_use]
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self::with_read_cache(root, READ_CACHE_BYTES)
+    }
+
+    /// [`Self::new`], keeping at most `limit` bytes of file content.
+    fn with_read_cache(root: impl Into<PathBuf>, limit: usize) -> Self {
+        Self {
+            root: root.into(),
+            opened: Arc::default(),
+            read: Arc::new(Mutex::new(ReadCache::new(limit))),
+        }
     }
 
     /// The filesystem path this repository is rooted at.
@@ -39,9 +70,236 @@ impl GitSourceRepo {
     pub fn root(&self) -> &Path {
         &self.root
     }
+
+    /// The repository containing `root`, opened with `gix`.
+    ///
+    /// Discovery ignores `GIT_DIR`, and denying `git_prefix` makes `gix`
+    /// ignore `GIT_WORK_TREE` and `GIT_INDEX_FILE` too, as the `git`
+    /// processes this crate starts do.
+    fn open(&self) -> Result<gix::Repository> {
+        if let Some(repo) = self.opened.get() {
+            return Ok(repo.to_thread_local());
+        }
+        let discovery = gix::discover::upwards::Options {
+            match_ceiling_dir_or_error: false,
+            ..Default::default()
+        }
+        .apply_environment();
+        let mut permissions = gix::open::Permissions::all();
+        permissions.env.git_prefix = gix::sec::Permission::Deny;
+        let options = gix::open::Options::default().permissions(permissions);
+        let trust = gix::sec::trust::Mapping {
+            full: options.clone(),
+            reduced: options,
+        };
+        let repo = gix::ThreadSafeRepository::discover_opts(&self.root, discovery, trust)
+            .map_err(|e| Error::Git(e.to_string()))?;
+        Ok(self.opened.get_or_init(|| repo).to_thread_local())
+    }
+
+    /// Resolves `rev` with one `git rev-parse`, for what `gix` cannot answer.
+    fn rev_parse_with_git(&self, rev: &str) -> Result<Option<String>> {
+        Ok(run_ok(&self.root, &rev_parse_argv(rev))?
+            .and_then(single_line)
+            .filter(|sha| is_full_hash(sha)))
+    }
+
+    /// The content of the object `id`, which is of kind `kind`.
+    ///
+    /// An object `gix` does not find is asked of `git` once: in a partial
+    /// clone `git` fetches it, and from then on it is here for `gix` to find.
+    fn object(&self, repo: &gix::Repository, id: gix::ObjectId, kind: Kind) -> Result<Vec<u8>> {
+        match repo.try_find_object(id) {
+            Ok(Some(object)) if object.kind == kind => Ok(object.detach().data),
+            _ => run_or_fail(&self.root, &cat_file_argv(kind, &id.to_string())),
+        }
+    }
+
+    /// What `path` holds in the tree of `commit`, a full commit hash.
+    fn entry_at(&self, repo: &gix::Repository, commit: &str, path: &str) -> Result<SourceEntry> {
+        let commit = gix::ObjectId::from_hex(commit.as_bytes())
+            .map_err(|e| Error::Git(format!("unreadable commit id {commit}: {e}")))?;
+        let Some(TreePath { names, directory }) = self.tree_path(repo, path)? else {
+            return Ok(SourceEntry::PathMissing);
+        };
+        let hash = repo.object_hash();
+        let unreadable = |what: &str, id, e: gix::objs::decode::Error| {
+            Error::Git(format!("unreadable {what} {id}: {e}"))
+        };
+
+        let content = self.object(repo, commit, Kind::Commit)?;
+        let mut id = gix::objs::CommitRefIter::from_bytes(&content, hash)
+            .tree_id()
+            .map_err(|e| unreadable("commit", commit, e))?;
+        let mut kind = EntryKind::Tree;
+        for name in &names {
+            // Nothing is below a file, a symlink or a submodule.
+            if kind != EntryKind::Tree {
+                return Ok(SourceEntry::PathMissing);
+            }
+            let tree = self.object(repo, id, Kind::Tree)?;
+            let mut found = None;
+            for entry in gix::objs::TreeRefIter::from_bytes(&tree, hash) {
+                let entry = entry.map_err(|e| unreadable("tree", id, e))?;
+                if entry.filename == name.as_str() {
+                    found = Some((entry.oid.to_owned(), entry.mode.kind()));
+                    break;
+                }
+            }
+            let Some(entry) = found else {
+                return Ok(SourceEntry::PathMissing);
+            };
+            (id, kind) = entry;
+        }
+        Ok(match kind {
+            EntryKind::Tree => SourceEntry::Tree,
+            _ if directory => SourceEntry::PathMissing,
+            EntryKind::Commit => SourceEntry::Gitlink,
+            EntryKind::Blob | EntryKind::BlobExecutable | EntryKind::Link => {
+                SourceEntry::Blob(self.object(repo, id, Kind::Blob)?)
+            }
+        })
+    }
+
+    /// The tree entries `path` names, or `None` when it names nothing that
+    /// can be in a repository.
+    ///
+    /// This is the path half of git's `<commit>:<path>` syntax. A `./` or
+    /// `../` prefix is resolved against the directory this repository is
+    /// rooted at, and normalised. Any other path is read from the top of the
+    /// tree as spelled, so an empty or `.` name, which no tree holds, stays in
+    /// it and is not found.
+    fn tree_path(&self, repo: &gix::Repository, path: &str) -> Result<Option<TreePath>> {
+        if !(path.starts_with("./") || path.starts_with("../")) {
+            let (path, directory) = match path.strip_suffix('/') {
+                Some(path) => (path, true),
+                None => (path, false),
+            };
+            return Ok(Some(TreePath {
+                names: path.split('/').map(str::to_string).collect(),
+                directory,
+            }));
+        }
+        let Some(mut names) = self.position(repo)? else {
+            return Ok(None);
+        };
+        for name in path.split('/') {
+            match name {
+                "" | "." => {}
+                ".." => {
+                    if names.pop().is_none() {
+                        return Ok(None);
+                    }
+                }
+                name => names.push(name.to_string()),
+            }
+        }
+        Ok(Some(TreePath {
+            names,
+            directory: matches!(path.rsplit('/').next(), Some("" | "." | "..")),
+        }))
+    }
+
+    /// Where the root is inside the work tree, or `None` when it is not
+    /// inside one.
+    fn position(&self, repo: &gix::Repository) -> Result<Option<Vec<String>>> {
+        let Some(work_tree) = repo.workdir() else {
+            return Ok(None);
+        };
+        let canonical = |path: &Path| {
+            path.canonicalize()
+                .map_err(|e| Error::Git(format!("failed to resolve {}: {e}", path.display())))
+        };
+        let root = canonical(&self.root)?;
+        if root.starts_with(canonical(repo.git_dir())?) {
+            return Ok(None);
+        }
+        let Ok(inside) = root.strip_prefix(canonical(work_tree)?) else {
+            return Ok(None);
+        };
+        Ok(inside
+            .components()
+            .map(|component| match component {
+                Component::Normal(name) => name.to_str().map(str::to_string),
+                _ => None,
+            })
+            .collect())
+    }
 }
 
-/// The argv [`GitSourceRepo::rev_parse`] builds for `rev`.
+/// A path as the tree entries to walk.
+struct TreePath {
+    /// The entry names from the top of the tree; none names the top itself.
+    names: Vec<String>,
+    /// Whether the spelling requires a directory, as a trailing `/` does.
+    directory: bool,
+}
+
+/// What [`GitSourceRepo::read_at`] has already found, so that a file many
+/// comments name is read once.
+///
+/// The key is a resolved commit and the path as given. Neither a revision's
+/// resolution nor a failure is kept, so an entry never goes stale: a branch is
+/// resolved on every call, and what a commit holds at a path does not change.
+struct ReadCache {
+    /// The most file content held, in bytes.
+    limit: usize,
+    held: usize,
+    entries: HashMap<(String, String), SourceEntry>,
+}
+
+impl ReadCache {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            held: 0,
+            entries: HashMap::new(),
+        }
+    }
+
+    /// Keeps `entry`, dropping everything held when it would pass the limit.
+    /// A file larger than the limit is not kept.
+    fn insert(&mut self, key: (String, String), entry: SourceEntry) {
+        let size = content_len(&entry);
+        if size > self.limit {
+            return;
+        }
+        if self.held + size > self.limit {
+            self.entries.clear();
+            self.held = 0;
+        }
+        self.held += size;
+        if let Some(replaced) = self.entries.insert(key, entry) {
+            self.held -= content_len(&replaced);
+        }
+    }
+}
+
+impl std::fmt::Debug for ReadCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadCache")
+            .field("limit", &self.limit)
+            .field("held", &self.held)
+            .field("entries", &self.entries.len())
+            .finish()
+    }
+}
+
+/// How many bytes of file content `entry` holds.
+fn content_len(entry: &SourceEntry) -> usize {
+    match entry {
+        SourceEntry::Blob(bytes) => bytes.len(),
+        _ => 0,
+    }
+}
+
+/// Whether `text` is a full SHA-1 or SHA-256 object hash.
+fn is_full_hash(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The argv [`GitSourceRepo::rev_parse`] builds for `rev` where `gix` cannot
+/// answer.
 ///
 /// Split out (with its siblings below) so the read-only command allow-list
 /// is testable without spawning git.
@@ -67,59 +325,18 @@ pub fn merge_base_argv(a: &str, b: &str) -> Vec<String> {
     ]
 }
 
-/// The argv [`GitSourceRepo::read_at`] builds to read a blob's bytes, after
-/// resolving `rev` to a commit and classifying `path` as a blob.
+/// The argv [`GitSourceRepo::read_at`] builds to read the object `id`, a full
+/// hash, where `gix` does not find it.
 ///
-/// The blob is read by `<commit>:<path>` — git's object-name syntax, which
-/// resolves `path` from the repository root except that a `./` or `../`
-/// prefix resolves against the invoking directory — and not by the object id
-/// `ls-tree` printed. `ls-tree` normalises spellings such as `a//b` and
-/// `a/./b`, while object-name syntax does not, so reading by `<commit>:<path>`
-/// keeps such a spelling unreadable, as it always was. [`object_name_argv`]
-/// holds a directory or submodule to the same syntax.
-///
-/// The trailing `--` makes git refuse an unresolvable `<commit>:<path>`
-/// outright. Without it, `git show` reads a spelling containing `*`, `?` or
-/// `[` as a pathspec instead and exits 0 with no output, so a missing
-/// `src/a*.rs` would read as an empty file.
+/// `git` fetches a missing object on demand in a partial clone. `cat-file
+/// <kind>` prints the object's content unconverted, and fails when the object
+/// is of another kind.
 #[must_use]
-pub fn blob_at_argv(rev: &str, path: &str) -> Vec<String> {
-    vec![
-        "show".to_string(),
-        "--end-of-options".to_string(),
-        format!("{rev}:{path}"),
-        "--".to_string(),
-    ]
+pub fn cat_file_argv(kind: Kind, id: &str) -> Vec<String> {
+    vec!["cat-file".to_string(), kind.to_string(), id.to_string()]
 }
 
-/// The argv [`GitSourceRepo::read_at`] builds to confirm a directory's or
-/// submodule's spelling, after resolving `rev` to a commit and classifying
-/// `path` as a tree or a gitlink.
-///
-/// It resolves `<commit>:<path>` — the object-name syntax [`blob_at_argv`]
-/// reads a blob by — without opening the object it names, so a gitlink, whose
-/// commit is not in this repository, still resolves. `ls-tree` normalises
-/// spellings such as `a//b` and `a/./b` while object-name syntax does not, so
-/// without this a directory or submodule spelled that way would be found
-/// where a file spelled the same way is not.
-#[must_use]
-pub fn object_name_argv(rev: &str, path: &str) -> Vec<String> {
-    vec![
-        "rev-parse".to_string(),
-        "--verify".to_string(),
-        "--quiet".to_string(),
-        "--end-of-options".to_string(),
-        format!("{rev}:{path}"),
-    ]
-}
-
-/// Whether `path` is spelled relative to the invoking directory in git's
-/// object-name syntax: a `./` or `../` prefix.
-fn is_dot_relative(path: &str) -> bool {
-    path.starts_with("./") || path.starts_with("../")
-}
-
-/// The argv [`GitSourceRepo::read_at`] builds to classify `path`, after
+/// The argv [`GitSourceRepo::list_at`] builds to classify `path`, after
 /// resolving `rev` to a commit.
 ///
 /// `git ls-tree <tree> -- <path>` reports a tree entry's recorded mode/type
@@ -128,37 +345,29 @@ fn is_dot_relative(path: &str) -> bool {
 /// gitlink: the commit it names lives in the *submodule's* object database,
 /// essentially never the superproject's, so `git cat-file -t <rev>:<path>`
 /// (which requires actually opening that object) reliably fails on exactly
-/// the gitlink case this method exists to detect. `--full-tree` is required
+/// the gitlink case this has to detect. `--full-tree` is required
 /// for the same reason [`unified_diff_argv`] needs `:(top)`/`--no-relative`:
 /// without it, `ls-tree`'s pathspec is matched relative to the invoking cwd,
 /// silently returning nothing for a path that does exist when `GitSourceRepo`
 /// is rooted at a subdirectory of the checkout.
-///
-/// The one exception is a `./`- or `../`-prefixed path, which omits
-/// `--full-tree` so that it resolves against the invoking directory — the
-/// same directory [`blob_at_argv`]'s `<commit>:<path>` resolves it against,
-/// so the classification and the read agree about which entry is meant.
 #[must_use]
 pub fn ls_tree_kind_argv(rev: &str, path: &str) -> Vec<String> {
-    let mut argv = vec!["ls-tree".to_string()];
-    if !is_dot_relative(path) {
-        argv.push("--full-tree".to_string());
-    }
-    argv.extend([
+    vec![
+        "ls-tree".to_string(),
+        "--full-tree".to_string(),
         "--end-of-options".to_string(),
         rev.to_string(),
         "--".to_string(),
         path.to_string(),
-    ]);
-    argv
+    ]
 }
 
 /// Parses one `git ls-tree` output line (`<mode> <type> <sha>\t<path>`) into
 /// its [`SourceObjectKind`], returning `None` for an empty result (the path
 /// does not exist in the tree) or an unrecognized type.
 ///
-/// Both `None` cases are folded into [`SourceEntry::PathMissing`] by
-/// [`GitSourceRepo::read_at`]: git emits only `blob`/`tree`/`commit`,
+/// Both `None` cases are folded into [`SourceListing::PathMissing`] by
+/// [`GitSourceRepo::list_at`]: git emits only `blob`/`tree`/`commit`,
 /// so an unrecognized type is unreachable, and treating it as an ineligible
 /// path is the fail-safe reading.
 fn parse_ls_tree_kind(bytes: &[u8]) -> Option<SourceObjectKind> {
@@ -232,14 +441,14 @@ fn parse_ls_tree_files(bytes: &[u8]) -> Result<Vec<ListedFile>> {
 
 /// The argv [`GitSourceRepo::unified_diff`] builds after resolving both commits.
 ///
-/// FOUR guards make this agree with [`blob_at_argv`] about what `path` means,
+/// FOUR guards make this agree with [`GitSourceRepo::read_at`] about what `path` means,
 /// and every one of them is required. The first two defend against the
 /// invoking *directory*, the last two against the invoking *configuration* —
 /// and in both pairs a missing guard produces the same confidently false
 /// answer about a file the change really does modify, or about which file was
 /// read at all.
 ///
-/// `git show <rev>:<path>` always resolves from the **repository root**, but
+/// The content read always resolves from the **repository root**, but
 /// `GitSourceRepo` is routinely rooted at a subdirectory of the checkout — it
 /// is built from the invoking cwd, so a linked worktree's own HEAD is what
 /// `change/HEAD` pins. Unless the diff agrees, a comment anchored from a
@@ -273,11 +482,11 @@ fn parse_ls_tree_files(bytes: &[u8]) -> Result<Vec<ListedFile>> {
 ///   `diff.<driver>.textconv` program rewrites the blob before diffing. Same
 ///   two failures — a script rdm executes on the operator's behalf, and hunk
 ///   line numbers that index the *converted* text rather than the file
-///   [`blob_at_argv`] reads, so an anchor's `start_line`/`end_line` and its
+///   [`GitSourceRepo::read_at`] reads, so an anchor's `start_line`/`end_line` and its
 ///   `rdm:src/` permalink would point at lines that do not exist in the file.
 ///
-/// The pathspec is additionally `literal`, not merely `top`: `git show
-/// <rev>:<path>` (the content read) treats its path literally, while a diff
+/// The pathspec is additionally `literal`, not merely `top`: the content read
+/// takes its path literally, while a diff
 /// pathspec is a glob by default, so `a?b.txt` matched — and returned the
 /// hunks of — a sibling `axb.txt`. That is the same class of bug the `:(top)`
 /// and `--no-relative` entries above guard, one axis over: the two reads
@@ -342,7 +551,37 @@ fn validate_revision_input(rev: &str) -> Result<()> {
 impl SourceRepo for GitSourceRepo {
     fn rev_parse(&self, rev: &str) -> Result<Option<String>> {
         validate_revision_input(rev)?;
-        Ok(run_ok(&self.root, &rev_parse_argv(rev))?.and_then(single_line))
+        let Ok(repo) = self.open() else {
+            return self.rev_parse_with_git(rev);
+        };
+        // `gix` opens a repository with another ref storage, such as reftable,
+        // and finds no refs in it.
+        if repo
+            .config_snapshot()
+            .plumbing()
+            .string("extensions.refStorage")
+            .is_some_and(|storage| !storage.eq_ignore_ascii_case(b"files"))
+        {
+            return self.rev_parse_with_git(rev);
+        }
+        match repo.rev_parse(format!("{rev}^{{commit}}").as_str()) {
+            Ok(spec) => Ok(match spec.detach() {
+                gix::revision::plumbing::Spec::Include(id) => repo
+                    .try_find_header(id)
+                    .ok()
+                    .flatten()
+                    .filter(|header| header.kind() == Kind::Commit)
+                    .map(|_| id.to_string()),
+                // A range or an exclusion names no single commit.
+                _ => None,
+            }),
+            // `gix` was built without part of the revision syntax, so a miss
+            // on an expression is left to `git`. A plain name or hash is not.
+            Err(_) if rev.contains(['^', '~', ':']) || rev.contains("@{") => {
+                self.rev_parse_with_git(rev)
+            }
+            Err(_) => Ok(None),
+        }
     }
 
     fn read_at(&self, rev: &str, path: &str) -> Result<SourceEntry> {
@@ -353,25 +592,15 @@ impl SourceRepo for GitSourceRepo {
         let Some(commit) = self.rev_parse(rev)? else {
             return Ok(SourceEntry::RevMissing);
         };
-        let kind = run_ok(&self.root, &ls_tree_kind_argv(&commit, path))?
-            .and_then(|bytes| parse_ls_tree_kind(&bytes));
-        let entry = match kind {
-            None => return Ok(SourceEntry::PathMissing),
-            Some(SourceObjectKind::Blob) => {
-                return Ok(run_ok(&self.root, &blob_at_argv(&commit, path))?
-                    .map_or(SourceEntry::PathMissing, SourceEntry::Blob));
-            }
-            Some(SourceObjectKind::Tree) => SourceEntry::Tree,
-            Some(SourceObjectKind::Gitlink) => SourceEntry::Gitlink,
-        };
-        // A spelling object-name syntax cannot resolve is missing, whatever
-        // `ls-tree` found under it.
-        let named = run_ok(&self.root, &object_name_argv(&commit, path))?;
-        Ok(if named.is_some() {
-            entry
-        } else {
-            SourceEntry::PathMissing
-        })
+        let key = (commit, path.to_string());
+        // The lock is held to look up and to insert, never across the read.
+        let read = || self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = read().entries.get(&key) {
+            return Ok(entry.clone());
+        }
+        let entry = self.entry_at(&self.open()?, &key.0, path)?;
+        read().insert(key, entry.clone());
+        Ok(entry)
     }
 
     fn list_at(&self, rev: &str, dir: &str) -> Result<SourceListing> {
@@ -447,21 +676,19 @@ mod tests {
     /// The complete set of git subcommands this module is permitted to run.
     /// Adding to it is a deliberate act: the port is read-only by
     /// construction, and this is where that construction is enforced.
-    const READ_ONLY_COMMANDS: &[&str] = &["rev-parse", "merge-base", "show", "diff", "ls-tree"];
+    const READ_ONLY_COMMANDS: &[&str] = &["rev-parse", "merge-base", "cat-file", "diff", "ls-tree"];
 
     #[test]
     fn every_built_argv_starts_with_a_read_only_subcommand() {
         let argvs = vec![
             rev_parse_argv("HEAD"),
             merge_base_argv("main", "topic"),
-            blob_at_argv("abc123", "src/lib.rs"),
+            cat_file_argv(Kind::Blob, "abc123"),
             unified_diff_argv("base", "head", "src/lib.rs"),
             ls_tree_kind_argv("abc123", "src/lib.rs"),
-            ls_tree_kind_argv("abc123", "./src/lib.rs"),
-            object_name_argv("abc123", "src/dir"),
             ls_tree_files_argv("abc123", "src/dir"),
         ];
-        assert_eq!(argvs.len(), 8);
+        assert_eq!(argvs.len(), 6);
         let mut diff_argvs = 0;
         for argv in &argvs {
             let subcommand = argv.first().map(String::as_str).unwrap_or_default();
@@ -497,11 +724,9 @@ mod tests {
         let joined = [
             rev_parse_argv("HEAD"),
             merge_base_argv("a", "b"),
-            blob_at_argv("a", "p"),
+            cat_file_argv(Kind::Blob, "a"),
             unified_diff_argv("a", "b", "p"),
             ls_tree_kind_argv("a", "p"),
-            ls_tree_kind_argv("a", "../p"),
-            object_name_argv("a", "p"),
             ls_tree_files_argv("a", "p"),
         ]
         .concat()
@@ -577,9 +802,8 @@ mod tests {
 
     /// `GitSourceRepo` is rooted at the invoking cwd (so a linked worktree's own
     /// HEAD is what `change/HEAD` pins), which means the root is very often a
-    /// SUBDIRECTORY of the checkout rather than its top level. `git show
-    /// <rev>:<path>` resolves its path from the repository root, so `read_at`
-    /// works from anywhere; a bare `git diff -- <path>` pathspec is resolved
+    /// SUBDIRECTORY of the checkout rather than its top level. `read_at` resolves
+    /// its path from the repository root, so it works from anywhere; a bare `git diff -- <path>` pathspec is resolved
     /// relative to the CWD instead. Unless the two agree, a comment anchored
     /// from a subdirectory reads the file fine but sees an empty hunk set and
     /// is refused as "not touched by <base>..<head>" — a confidently false
@@ -704,10 +928,8 @@ mod tests {
         );
     }
 
-    /// `git ls-tree`'s pathspec is matched relative to the invoking cwd by
-    /// default — exactly the same trap [`unified_diff_argv`] works around —
-    /// so `read_at` must keep working when `GitSourceRepo` is rooted
-    /// at a subdirectory of the checkout rather than its top level.
+    /// `read_at` must keep working when `GitSourceRepo` is rooted at a
+    /// subdirectory of the checkout rather than its top level.
     #[test]
     fn read_at_resolves_from_a_subdirectory_of_the_checkout() {
         let dir = seed();
@@ -732,9 +954,8 @@ mod tests {
     /// this needs no real submodule content or network access, and the
     /// referenced commit is never fetched into this repository's object
     /// database (exactly the real-world shape: a submodule's commits live in
-    /// its own separate repository). `git ls-tree` must still resolve the
-    /// entry's recorded type (`commit`) straight from the tree object,
-    /// without dereferencing into the submodule to look it up.
+    /// its own separate repository). `read_at` must still take the entry's kind
+    /// straight from the tree object, without looking the commit up.
     #[test]
     fn read_at_reports_a_gitlink() {
         let dir = seed();
@@ -761,8 +982,8 @@ mod tests {
     /// Defect 2 (AC2), at the adapter level. A diff pathspec is a GLOB by
     /// default, so `a?b.txt` matched the sibling `axb.txt` and returned ITS
     /// hunks — an anchor whose recorded line range and `rdm:src/` permalink
-    /// pointed at a file the reviewed range never touched. `git show
-    /// <rev>:<path>`, the content read, has always been literal, so the two
+    /// pointed at a file the reviewed range never touched. The content read has
+    /// always been literal, so the two
     /// reads disagreed about which file was under discussion.
     #[test]
     fn unified_diff_pathspec_is_literal_not_a_glob() {
@@ -1152,28 +1373,7 @@ mod tests {
                 "a.txt"
             ]
         );
-        assert_eq!(
-            ls_tree_kind_argv("head", "./a.txt"),
-            ["ls-tree", "--end-of-options", "head", "--", "./a.txt"]
-        );
-        assert_eq!(
-            ls_tree_kind_argv("head", "../a.txt"),
-            ["ls-tree", "--end-of-options", "head", "--", "../a.txt"]
-        );
-        assert_eq!(
-            blob_at_argv("head", "a.txt"),
-            ["show", "--end-of-options", "head:a.txt", "--"]
-        );
-        assert_eq!(
-            object_name_argv("head", "src/dir"),
-            [
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                "--end-of-options",
-                "head:src/dir"
-            ]
-        );
+        assert_eq!(cat_file_argv(Kind::Tree, "id"), ["cat-file", "tree", "id"]);
     }
 
     #[test]
@@ -1354,9 +1554,8 @@ mod tests {
         }
     }
 
-    /// `<commit>:<path>` resolves a `./` or `../` prefix against the
-    /// directory the repository is rooted at, so the classification must
-    /// too: both halves of the read agree about which entry is meant.
+    /// A `./` or `../` prefix resolves against the directory the repository is
+    /// rooted at, as in git's `<commit>:<path>`.
     #[test]
     fn read_at_resolves_dot_relative_paths_against_its_working_directory() {
         let dir = entry_kinds();
@@ -1385,8 +1584,7 @@ mod tests {
         );
     }
 
-    /// Without the trailing `--`, `git show` reads a glob-shaped spelling it
-    /// cannot resolve as a pathspec and exits 0 with no output.
+    /// A glob-shaped spelling names only an entry of exactly that name.
     #[test]
     fn read_at_never_reads_a_spelling_as_a_pathspec() {
         let dir = entry_kinds();
@@ -1406,10 +1604,10 @@ mod tests {
     }
 
     /// A directory or submodule is held to the object-name syntax a file is
-    /// read by: `ls-tree` finds `src//dir` and `vendor//lib`, but
-    /// `<commit>:<path>` does not, so they are missing — as a file spelled
-    /// `src//lib.rs` is. A `./` or `../` prefix still resolves against the
-    /// directory the repository is rooted at.
+    /// read by: git's `<commit>:<path>` does not find `src//dir` or
+    /// `vendor//lib`, so they are missing — as a file spelled `src//lib.rs`
+    /// is. A `./` or `../` prefix still resolves against the directory the
+    /// repository is rooted at.
     #[test]
     fn read_at_holds_directory_and_submodule_spellings_to_object_name_syntax() {
         let dir = entry_kinds();
@@ -1428,8 +1626,7 @@ mod tests {
             }
             assert_eq!(at("src/dir"), SourceEntry::Tree);
             assert_eq!(at("vendor/lib"), SourceEntry::Gitlink);
-            // A trailing-slash directory is classified by its first entry.
-            assert_eq!(at("vendor/"), SourceEntry::Gitlink);
+            assert_eq!(at("vendor/"), SourceEntry::Tree);
         }
         let from_src = GitSourceRepo::new(dir.path().join("src"));
         let at = |path: &str| from_src.read_at("main", path).unwrap();
@@ -1445,5 +1642,405 @@ mod tests {
             from_root.read_at("main", "./src//dir").unwrap(),
             SourceEntry::Tree
         );
+    }
+    /// Runs `f` with `vars` set (`None` removes one), and restores them.
+    fn with_env<T>(vars: &[(&str, Option<&std::ffi::OsStr>)], f: impl FnOnce() -> T) -> T {
+        let previous: Vec<_> = vars
+            .iter()
+            .map(|(name, _)| (*name, std::env::var_os(name)))
+            .collect();
+        // SAFETY: cargo-nextest isolates each test into its own OS process
+        // (the same invariant `process.rs`'s `spawn_and_parse_env` relies on),
+        // so changing process-wide variables here cannot race with any other
+        // test.
+        let set = |name: &str, value: Option<&std::ffi::OsStr>| unsafe {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        };
+        for (name, value) in vars {
+            set(name, *value);
+        }
+        let result = f();
+        for (name, value) in &previous {
+            set(name, value.as_deref());
+        }
+        result
+    }
+
+    /// Runs `f` where no `git` can be started: `PATH` is an empty directory.
+    fn without_git<T>(f: impl FnOnce() -> T) -> T {
+        let empty = TempDir::new().unwrap();
+        with_env(&[("PATH", Some(empty.path().as_os_str()))], || {
+            assert!(
+                run_git_at(empty.path(), &["version"]).is_err(),
+                "fixture sanity: git must not start"
+            );
+            f()
+        })
+    }
+
+    fn stdout_of(dir: &Path, args: &[&str]) -> String {
+        let out = git_test_support::git(dir, args).stdout;
+        String::from_utf8(out).unwrap().trim().to_string()
+    }
+
+    /// Deletes the loose object `id` of the repository at `dir`.
+    fn delete_object(dir: &Path, id: &str) {
+        let object = dir.join(".git/objects").join(&id[..2]).join(&id[2..]);
+        std::fs::remove_file(object).unwrap();
+    }
+
+    #[test]
+    fn revisions_and_entries_are_read_without_starting_git() {
+        let dir = entry_kinds();
+        let p = dir.path();
+        git(p, &["tag", "-a", "release", "-m", "release", "topic"]);
+        let main = stdout_of(p, &["rev-parse", "main"]);
+        let topic = stdout_of(p, &["rev-parse", "topic"]);
+        without_git(|| {
+            for root in [p.to_path_buf(), p.join("src")] {
+                let repo = GitSourceRepo::new(root);
+                assert_eq!(repo.rev_parse("HEAD").unwrap(), Some(main.clone()));
+                assert_eq!(repo.rev_parse(&main[..8]).unwrap(), Some(main.clone()));
+                assert_eq!(repo.rev_parse("release").unwrap(), Some(topic.clone()));
+                assert_eq!(repo.rev_parse("no-such-rev").unwrap(), None);
+                let at = |rev: &str, path: &str| repo.read_at(rev, path).unwrap();
+                assert_eq!(
+                    at(&main, "src/lib.rs"),
+                    SourceEntry::Blob(b"fn lib() {}\n".to_vec())
+                );
+                assert_eq!(
+                    at("release", "src/lib.rs"),
+                    SourceEntry::Blob(b"fn lib() { changed }\n".to_vec())
+                );
+                assert_eq!(at("main", "src/dir"), SourceEntry::Tree);
+                assert_eq!(at("main", "vendor/lib"), SourceEntry::Gitlink);
+                assert_eq!(at("main", "nope"), SourceEntry::PathMissing);
+                assert_eq!(at("no-such-rev", "src/lib.rs"), SourceEntry::RevMissing);
+                assert_eq!(at(&"0".repeat(40), "a"), SourceEntry::RevMissing);
+            }
+        });
+    }
+
+    /// Revision expressions `git` and `gix` spell the same way, one `gix` was
+    /// built without, and the shapes that name no single commit.
+    #[test]
+    fn revision_expressions_name_one_commit_or_none() {
+        let dir = seed();
+        let p = dir.path();
+        let repo = GitSourceRepo::new(p);
+        let main = stdout_of(p, &["rev-parse", "main"]);
+        let topic = stdout_of(p, &["rev-parse", "topic"]);
+        for (rev, commit) in [
+            ("@", &topic),
+            ("HEAD~1", &main),
+            ("HEAD^", &main),
+            ("refs/heads/main", &main),
+            ("HEAD^{/ba.*e}", &main),
+        ] {
+            assert_eq!(repo.rev_parse(rev).unwrap().as_ref(), Some(commit), "{rev}");
+        }
+        for rev in ["main..topic", "^main", "HEAD~9", "HEAD^{/never}", ""] {
+            assert_eq!(repo.rev_parse(rev).unwrap(), None, "{rev:?}");
+            assert_eq!(
+                repo.read_at(rev, "a.txt").unwrap(),
+                SourceEntry::RevMissing,
+                "{rev:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn outside_a_repository_no_revision_resolves_and_a_missing_root_fails() {
+        let dir = TempDir::new().unwrap();
+        let ceiling = dir.path().canonicalize().unwrap();
+        with_env(
+            &[("GIT_CEILING_DIRECTORIES", Some(ceiling.as_os_str()))],
+            || {
+                let outside = dir.path().join("plain");
+                std::fs::create_dir(&outside).unwrap();
+                let repo = GitSourceRepo::new(&outside);
+                assert_eq!(repo.rev_parse("HEAD").unwrap(), None);
+                assert_eq!(
+                    repo.read_at("HEAD", "a.txt").unwrap(),
+                    SourceEntry::RevMissing
+                );
+                let absent = GitSourceRepo::new(dir.path().join("absent"));
+                assert!(matches!(absent.rev_parse("HEAD"), Err(Error::Git(_))));
+                assert!(matches!(absent.read_at("HEAD", "a"), Err(Error::Git(_))));
+
+                // The failed open is not remembered.
+                git(&outside, &["init", "-b", "main"]);
+                git(&outside, &["commit", "--allow-empty", "-m", "first"]);
+                assert!(repo.rev_parse("HEAD").unwrap().is_some());
+            },
+        );
+    }
+
+    #[test]
+    fn read_at_answers_a_symlink_with_its_target() {
+        let dir = every_listed_kind();
+        let repo = GitSourceRepo::new(dir.path());
+        assert_eq!(
+            repo.read_at("main", "docs/link").unwrap(),
+            SourceEntry::Blob(b"deep".to_vec())
+        );
+        for below in [
+            "docs/link/b é.md",
+            "docs/link/",
+            "docs/a.md/x",
+            "vendor/lib/x",
+        ] {
+            assert_eq!(
+                repo.read_at("main", below).unwrap(),
+                SourceEntry::PathMissing,
+                "{below}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_trailing_slash_requires_a_directory() {
+        let dir = entry_kinds();
+        let from_root = GitSourceRepo::new(dir.path());
+        let from_src = GitSourceRepo::new(dir.path().join("src"));
+        for (repo, path) in [
+            (&from_root, "src/dir/"),
+            (&from_root, "./src/dir/"),
+            (&from_root, "./"),
+            (&from_src, "src/"),
+            (&from_src, "./dir/"),
+            (&from_src, "../"),
+        ] {
+            assert_eq!(
+                repo.read_at("main", path).unwrap(),
+                SourceEntry::Tree,
+                "{path}"
+            );
+        }
+        for (repo, path) in [
+            (&from_root, "src/lib.rs/"),
+            (&from_root, "./src/lib.rs/"),
+            (&from_src, "../vendor/lib/"),
+            (&from_root, "/"),
+            (&from_root, ""),
+            (&from_root, "/src/lib.rs"),
+        ] {
+            assert_eq!(
+                repo.read_at("main", path).unwrap(),
+                SourceEntry::PathMissing,
+                "{path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_linked_worktree_reads_its_own_head() {
+        let scratch = TempDir::new().unwrap();
+        let main = scratch.path().join("main");
+        let linked = scratch.path().join("linked");
+        std::fs::create_dir(&main).unwrap();
+        git(&main, &["init", "-b", "main"]);
+        std::fs::create_dir(main.join("sub")).unwrap();
+        std::fs::write(main.join("sub/a.txt"), "main\n").unwrap();
+        git(&main, &["add", "."]);
+        git(&main, &["commit", "-m", "base"]);
+        git(
+            &main,
+            &["worktree", "add", "-b", "topic", linked.to_str().unwrap()],
+        );
+        std::fs::write(linked.join("sub/a.txt"), "linked\n").unwrap();
+        git(&linked, &["commit", "-am", "edit"]);
+
+        for (root, content) in [(&main, "main\n"), (&linked, "linked\n")] {
+            let repo = GitSourceRepo::new(root.join("sub"));
+            assert_eq!(
+                repo.rev_parse("HEAD").unwrap(),
+                Some(stdout_of(root, &["rev-parse", "HEAD"]))
+            );
+            for path in ["sub/a.txt", "./a.txt"] {
+                assert_eq!(
+                    repo.read_at("HEAD", path).unwrap(),
+                    SourceEntry::Blob(content.as_bytes().to_vec()),
+                    "{path}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn repository_variables_do_not_redirect_a_read() {
+        let dir = entry_kinds();
+        let other = seed();
+        let git_dir = other.path().join(".git");
+        let index = git_dir.join("index");
+        let main = stdout_of(dir.path(), &["rev-parse", "main"]);
+        with_env(
+            &[
+                ("GIT_DIR", Some(git_dir.as_os_str())),
+                ("GIT_WORK_TREE", Some(other.path().as_os_str())),
+                ("GIT_INDEX_FILE", Some(index.as_os_str())),
+            ],
+            || {
+                let repo = GitSourceRepo::new(dir.path().join("src"));
+                assert_eq!(repo.rev_parse("HEAD").unwrap(), Some(main));
+                for path in ["src/dir/a.rs", "./dir/a.rs"] {
+                    assert_eq!(
+                        repo.read_at("HEAD", path).unwrap(),
+                        SourceEntry::Blob(b"fn a() {}\n".to_vec()),
+                        "{path}"
+                    );
+                }
+            },
+        );
+    }
+
+    /// An object that cannot be read is a failure, never an absent path.
+    #[test]
+    fn read_at_fails_when_the_tree_cannot_be_read() {
+        let dir = seed();
+        let tree = stdout_of(dir.path(), &["rev-parse", "HEAD^{tree}"]);
+        delete_object(dir.path(), &tree);
+        let repo = GitSourceRepo::new(dir.path());
+        for path in ["a.txt", "nope.txt"] {
+            assert!(
+                matches!(repo.read_at("HEAD", path), Err(Error::Git(_))),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_blobless_clone_fetches_the_file_it_reads() {
+        let origin = seed();
+        git(origin.path(), &["config", "uploadpack.allowFilter", "true"]);
+        git(
+            origin.path(),
+            &["config", "uploadpack.allowAnySHA1InWant", "true"],
+        );
+        let scratch = TempDir::new().unwrap();
+        let url = format!("file://{}", origin.path().display());
+        git(
+            scratch.path(),
+            &[
+                "clone",
+                "--no-checkout",
+                "--filter=blob:none",
+                &url,
+                "clone",
+            ],
+        );
+        let clone = scratch.path().join("clone");
+        let missing = stdout_of(
+            &clone,
+            &["rev-list", "--objects", "--missing=print", "HEAD"],
+        );
+        assert!(
+            missing.lines().any(|line| line.starts_with('?')),
+            "fixture sanity: the clone must lack a blob: {missing}"
+        );
+        assert_eq!(
+            GitSourceRepo::new(&clone).read_at("HEAD", "a.txt").unwrap(),
+            SourceEntry::Blob(b"one\nTWO\nthree\n".to_vec())
+        );
+    }
+
+    /// Skipped where the installed `git` has no reftable support.
+    #[test]
+    fn a_reftable_repository_is_read() {
+        let dir = TempDir::new().unwrap();
+        let p = dir.path();
+        let init = git_test_support::git_command()
+            .args(["init", "-b", "main", "--ref-format=reftable"])
+            .current_dir(p)
+            .output()
+            .unwrap();
+        if !init.status.success() {
+            return;
+        }
+        std::fs::write(p.join("a.txt"), "one\n").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-m", "base"]);
+        let repo = GitSourceRepo::new(p);
+        let head = stdout_of(p, &["rev-parse", "HEAD"]);
+        assert_eq!(repo.rev_parse("HEAD").unwrap(), Some(head));
+        assert_eq!(repo.rev_parse("no-such-rev").unwrap(), None);
+        assert_eq!(
+            repo.read_at("main", "a.txt").unwrap(),
+            SourceEntry::Blob(b"one\n".to_vec())
+        );
+    }
+
+    #[test]
+    fn a_repeated_read_does_not_read_the_objects_again() {
+        let dir = seed();
+        let p = dir.path();
+        let blob = stdout_of(p, &["rev-parse", "main:a.txt"]);
+        let repo = GitSourceRepo::new(p);
+        let content = SourceEntry::Blob(b"one\ntwo\nthree\n".to_vec());
+        assert_eq!(repo.read_at("main", "a.txt").unwrap(), content);
+        assert_eq!(
+            repo.read_at("main", "nope").unwrap(),
+            SourceEntry::PathMissing
+        );
+        delete_object(p, &blob);
+        delete_object(p, &stdout_of(p, &["rev-parse", "main^{tree}"]));
+        assert_eq!(repo.clone().read_at("main", "a.txt").unwrap(), content);
+        assert_eq!(
+            repo.read_at("main", "nope").unwrap(),
+            SourceEntry::PathMissing
+        );
+        assert!(GitSourceRepo::new(p).read_at("main", "a.txt").is_err());
+    }
+
+    #[test]
+    fn a_branch_is_resolved_again_on_every_read() {
+        let dir = seed();
+        let p = dir.path();
+        git(p, &["checkout", "main"]);
+        let repo = GitSourceRepo::new(p);
+        assert_eq!(
+            repo.read_at("main", "a.txt").unwrap(),
+            SourceEntry::Blob(b"one\ntwo\nthree\n".to_vec())
+        );
+        assert_eq!(
+            repo.read_at("later", "a.txt").unwrap(),
+            SourceEntry::RevMissing
+        );
+        std::fs::write(p.join("a.txt"), "new\n").unwrap();
+        git(p, &["commit", "-am", "new"]);
+        git(p, &["branch", "later"]);
+        for rev in ["main", "HEAD", "later"] {
+            assert_eq!(
+                repo.read_at(rev, "a.txt").unwrap(),
+                SourceEntry::Blob(b"new\n".to_vec()),
+                "{rev}"
+            );
+        }
+    }
+
+    #[test]
+    fn passing_the_cache_limit_keeps_answers_correct_and_the_cache_small() {
+        let dir = TempDir::new().unwrap();
+        let p = dir.path();
+        git(p, &["init", "-b", "main"]);
+        for (name, len) in [("a", 6), ("b", 6), ("large", 40)] {
+            std::fs::write(p.join(name), name.repeat(len)).unwrap();
+        }
+        git(p, &["add", "."]);
+        git(p, &["commit", "-m", "base"]);
+        let repo = GitSourceRepo::with_read_cache(p, 10);
+        for _ in 0..2 {
+            for (name, len) in [("a", 6), ("b", 6), ("large", 40), ("b", 6)] {
+                assert_eq!(
+                    repo.read_at("main", name).unwrap(),
+                    SourceEntry::Blob(name.repeat(len).into_bytes()),
+                    "{name}"
+                );
+                assert_eq!(repo.read.lock().unwrap().held, 6, "{name}");
+            }
+        }
     }
 }

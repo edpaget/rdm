@@ -31,6 +31,7 @@ use gix::object::tree::EntryKind;
 use gix::objs::tree::EntryMode;
 use rdm_kernel::error::{Error, Result};
 use rdm_kernel::lock::AdvisoryLock;
+use rdm_kernel::source::{SourceEntry, SourceRepo};
 use rdm_kernel::store::{RelPath, Revision};
 use rdm_store_fs::FLUSH_TEMP_PREFIX;
 
@@ -1409,41 +1410,24 @@ impl GitRepo {
     /// # Errors
     ///
     /// Returns [`Error::RevisionUnknown`] if `sha` does not resolve to a commit,
-    /// [`Error::BodyAtRevisionMissing`] if the path did not exist at that
+    /// [`Error::BodyAtRevisionMissing`] if the path named no file at that
     /// revision, or [`Error::Git`] for any other git failure.
     pub(crate) fn fetch_body_at(&self, path: &RelPath, sha: &str) -> Result<String> {
-        // Verify the SHA resolves to a commit first. Without this, `git show
-        // <unknown-40-hex>:<path>` returns "exists on disk, but not in
-        // '<sha>'" — indistinguishable from a real missing-path error.
-        let verify = self.run_git(&[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{sha}^{{commit}}"),
-        ])?;
-        if !verify.status.success() {
-            return Err(Error::RevisionUnknown {
-                sha: sha.to_string(),
-            });
+        match self.history.read_at(sha, path.as_str()) {
+            Ok(SourceEntry::Blob(bytes)) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+            Ok(SourceEntry::RevMissing) | Err(Error::InvalidRevisionInput(_)) => {
+                Err(Error::RevisionUnknown {
+                    sha: sha.to_string(),
+                })
+            }
+            Ok(SourceEntry::PathMissing | SourceEntry::Tree | SourceEntry::Gitlink) => {
+                Err(Error::BodyAtRevisionMissing {
+                    path: path.as_str().to_string(),
+                    sha: sha.to_string(),
+                })
+            }
+            Err(e) => Err(e),
         }
-
-        let spec = format!("{sha}:{p}", p = path.as_str());
-        let output = self.run_git(&["show", &spec])?;
-        if output.status.success() {
-            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
-        }
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let lower = stderr.to_lowercase();
-        if lower.contains("does not exist in")
-            || lower.contains("exists on disk, but not in")
-            || (lower.contains("path") && lower.contains("does not exist"))
-        {
-            return Err(Error::BodyAtRevisionMissing {
-                path: path.as_str().to_string(),
-                sha: sha.to_string(),
-            });
-        }
-        Err(Error::Git(stderr.trim().to_string()))
     }
 
     /// Lists the commits that changed `path`, oldest first, without following

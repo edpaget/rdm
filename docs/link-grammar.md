@@ -143,8 +143,7 @@ port (`rdm_ext_links::ops::verify_source_links`). A path resolves from the
 repository root, except that a `./` or `../` prefix resolves against the
 current directory, as in git's `<rev>:<path>`. A file or a directory is
 present. A submodule path reports missing, since its commit belongs to
-another repository, and so does a trailing-slash directory path whose first
-entry is a submodule. A revision the checkout cannot resolve is inconclusive
+another repository. A revision the checkout cannot resolve is inconclusive
 and never reported.
 
 Commit links are verified only when the command runs inside the project's

@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rdm_git::GitSourceRepo;
 use rdm_kernel::KindRegistry;
 use rdm_kernel::error::{Error, Result};
 
@@ -22,6 +23,9 @@ use rdm_kernel::error::{Error, Result};
 pub struct GitRepo {
     pub(crate) root: PathBuf,
     pub(crate) repo: gix::ThreadSafeRepository,
+    /// The same repository as committed history, for reads at a revision. It
+    /// keeps what it reads by commit, so it is never stale.
+    pub(crate) history: GitSourceRepo,
     /// The registry that names paths in error messages, if one is attached;
     /// see [`GitStore::with_kinds`](crate::GitStore::with_kinds).
     pub(crate) kinds: Option<&'static KindRegistry>,
@@ -31,6 +35,7 @@ impl GitRepo {
     /// Creates a `GitRepo` from a repository root and an opened gix handle.
     pub(crate) fn new(root: PathBuf, repo: gix::ThreadSafeRepository) -> Self {
         Self {
+            history: GitSourceRepo::new(&root),
             root,
             repo,
             kinds: None,

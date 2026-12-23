@@ -927,11 +927,11 @@ impl VersionedStore for GitStore {
         self.git.revisions_of(path)
     }
 
-    /// Resolves `rev` with `git rev-parse` in the plan repo: a revision
-    /// that names no commit is `None`.
+    /// Resolves `rev` in the plan repo: a revision that names no commit is
+    /// `None`.
     fn resolve_revision(&self, rev: &str) -> Result<Option<String>> {
         use rdm_kernel::source::SourceRepo;
-        rdm_git::GitSourceRepo::new(self.root()).rev_parse(rev)
+        self.git.history.rev_parse(rev)
     }
 }
 
@@ -3957,6 +3957,53 @@ with its new content identity: {after:?}"
             }
             other => panic!("expected RevisionUnknown, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn fetch_body_at_refuses_an_option_shaped_revision_as_unknown() {
+        let dir = TempDir::new().unwrap();
+        let mut store = GitStore::init(dir.path()).unwrap();
+        let path = RelPath::new("a.md").unwrap();
+        store.write(&path, "content".to_string()).unwrap();
+        store.commit().unwrap();
+        store.commit_whole_tree("add a.md").unwrap();
+
+        assert!(matches!(
+            store.fetch_body_at(&path, "--all"),
+            Err(Error::RevisionUnknown { sha }) if sha == "--all"
+        ));
+    }
+
+    #[test]
+    fn history_is_read_without_starting_git() {
+        let dir = TempDir::new().unwrap();
+        let mut store = GitStore::init(dir.path()).unwrap();
+        let path = RelPath::new("a.md").unwrap();
+        store.write(&path, "v1".to_string()).unwrap();
+        store.commit().unwrap();
+        store.commit_whole_tree("add a.md v1").unwrap();
+        let v1_sha = store.head_sha().unwrap();
+        store.write(&path, "v2".to_string()).unwrap();
+        store.commit().unwrap();
+        store.commit_whole_tree("update a.md to v2").unwrap();
+
+        let empty = TempDir::new().unwrap();
+        let path_var = std::env::var_os("PATH").unwrap();
+        // SAFETY: cargo-nextest isolates each test into its own OS process,
+        // so changing the process-wide PATH here cannot race with another
+        // test.
+        unsafe { std::env::set_var("PATH", empty.path()) };
+        let git = rdm_git::run_git_at(dir.path(), &["version"]);
+        let body = store.fetch_body_at(&path, &v1_sha);
+        let absent = store.fetch_body_at(&RelPath::new("never.md").unwrap(), &v1_sha);
+        let resolved = store.resolve_revision("HEAD");
+        // SAFETY: as above.
+        unsafe { std::env::set_var("PATH", path_var) };
+
+        assert!(git.is_err(), "fixture sanity: git must not start");
+        assert_eq!(body.unwrap(), "v1");
+        assert!(matches!(absent, Err(Error::BodyAtRevisionMissing { .. })));
+        assert_eq!(resolved.unwrap(), Some(store.head_sha().unwrap()));
     }
 
     /// Verifies that gix initializes repositories with the files-based ref

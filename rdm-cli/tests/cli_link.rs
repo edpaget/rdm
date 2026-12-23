@@ -2394,43 +2394,19 @@ fn check_reads_non_canonical_link_paths_as_before() {
     }
 }
 
-/// Deviation 2 of the source-port phase: a trailing-slash directory link
-/// whose first entry is a submodule reads as the submodule it lists, and so
-/// reports missing — where `cat-file` found the directory present.
+/// A trailing-slash directory link is present whatever the directory holds
+/// first, a submodule included.
 #[test]
-fn check_reports_a_directory_link_whose_first_entry_is_a_submodule_missing() {
+fn check_finds_a_directory_link_whose_first_entry_is_a_submodule() {
     use serde_json::json;
     let src = entry_kinds_source();
     let plan = init_plan_repo();
     set_project_source(plan.path(), "demo", &src.path().to_string_lossy());
     create_list_task(plan.path(), "vendored", "- [v](rdm:src/vendor/@HEAD)");
     for cwd in [src.path().to_path_buf(), src.path().join("src")] {
-        let (code, json, text) = link_check_both(plan.path(), &cwd, Some("task/vendored"));
-        assert_eq!(code, 1, "{}", cwd.display());
-        assert_eq!(
-            json,
-            with_broken(json!({
-                "on": "task/vendored",
-                "links_checked": 1,
-                "code_links_checked": 1,
-                "commit_links_checked": 0,
-                "dangling": [],
-                "diagnostics": [],
-                "missing_at_rev": [missing_finding("vendored", 2, 27, "vendor/", "HEAD")],
-                "unresolved_commits": []
-            })),
-            "{}",
-            cwd.display()
-        );
-        assert_eq!(
-            text,
-            "task/vendored: 1 link(s) checked (1 code link(s), 0 commit link(s)).\n\n\
-             ## Missing at revision\n\n\
-             Document       Path     Rev\n\
-             task/vendored  vendor/  HEAD\n\n\
-             1 problem(s) found.\n",
-            "{}",
-            cwd.display()
-        );
+        let (code, json, _) = link_check_both(plan.path(), &cwd, Some("task/vendored"));
+        assert_eq!(code, 0, "{}: {json}", cwd.display());
+        assert_eq!(json["code_links_checked"], 1, "{}: {json}", cwd.display());
+        assert_eq!(json["missing_at_rev"], json!([]), "{}", cwd.display());
     }
 }
