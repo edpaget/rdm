@@ -297,6 +297,20 @@ A checkpoint passes as SCBench decides it: it has an evaluation, the
 evaluation had no infrastructure failure, and the manifest's `pass_policy`
 holds. A checkpoint that was never evaluated does not pass.
 
+SCBench writes a figure it cannot compute as `Infinity`, `-Infinity` or
+`NaN`. The report treats such a value as missing. It leaves out the value and
+every figure of that checkpoint computed from it, sums and averages over the
+checkpoints that have one, and fits a slope through the rest. So a sum such
+as `cost_usd` reads low when a checkpoint was left out;
+`cost_per_checkpoint_usd` divides by the checkpoints with a cost. The
+section "Non-finite values left out" (`arms[].non_finite_left_out` in the
+JSON) counts the checkpoint values left out per arm and metric, over the
+arm's seeds. The key `tokens` stands for every token figure, and `stages` for
+the split by lane stage, which needs both cost and tokens. Pass and
+regression figures come from test counts and are never affected. A
+non-finite value in a field the report does not use, such as SCBench's
+`delta.*` fields, is not counted.
+
 The report also gives every erosion metric **per checkpoint**, with its
 change from the previous checkpoint of the same problem and seed. That is
 where erosion over a problem's life shows.

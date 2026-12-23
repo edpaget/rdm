@@ -872,7 +872,7 @@ fn report_writes_markdown_and_json() {
     assert_eq!(stdout, md);
     let report =
         json(&std::fs::read_to_string(run.join("rdm-scbench-report.json")).expect("json report"));
-    assert_eq!(report["schema"], 6);
+    assert_eq!(report["schema"], 7);
     assert_eq!(report["run"], json!(run));
 }
 
@@ -1620,7 +1620,7 @@ fn cost_per_lift_prices_only_a_lift_that_excludes_zero() {
     let f = Fixture::new();
     let run = lift_run(&f);
     let r = report_json(&run, &[]);
-    assert_eq!(r["schema"], 6);
+    assert_eq!(r["schema"], 7);
     let c = &r["cost_per_lift"];
     assert_eq!(c["against"], "just-solve");
     assert_eq!(
@@ -2782,7 +2782,7 @@ fn a_single_arm_reports_its_per_problem_slope_and_token_variance() {
         ],
     );
     let r = report_json(&run, &["--lift-against", "full-lane"]);
-    assert_eq!(r["schema"], 6);
+    assert_eq!(r["schema"], 7);
     let v = &arm(&r, "full-lane")["variance"];
     let keys: Vec<&str> = v
         .as_object()
@@ -3079,4 +3079,397 @@ fn an_untrapped_run_needs_no_rescore_and_says_so() {
         md.contains("No checkpoint hit the dependency trap; nothing to re-score.\n"),
         "{md}"
     );
+}
+
+// --- Python's non-finite JSON literals -------------------------------------
+
+/// A `checkpoint_results.jsonl` of xjq's two checkpoints as Python writes
+/// it, holding each of `Infinity`, `-Infinity` and `NaN` both in a field the
+/// report reads and in one it does not.
+const LITERAL_ROWS: &str = "\
+{\"problem\": \"xjq\", \"checkpoint\": \"checkpoint_1\", \"state\": \"ran\", \
+\"delta.loc\": Infinity, \"delta.churn_ratio\": -Infinity, \"delta.verbosity\": NaN, \
+\"erosion\": Infinity, \"verbosity\": -Infinity, \"cloned_pct\": NaN}
+{\"problem\": \"xjq\", \"checkpoint\": \"checkpoint_2\", \"state\": \"ran\", \
+\"delta.loc\": NaN, \"erosion\": 0.25, \"verbosity\": 0.5, \"cloned_pct\": 0.125}
+";
+
+#[test]
+fn python_literals_parse_on_the_official_and_the_rescored_path() {
+    let f = Fixture::new();
+    let solve = |r: &Value| -> Vec<Value> {
+        let a = arm(r, "full-lane");
+        [
+            "pass_rate",
+            "strict_solve_rate",
+            "last_checkpoint_solve_rate",
+        ]
+        .iter()
+        .flat_map(|k| {
+            [
+                a["summary"][k].clone(),
+                a["dependency_trap"]["sensitivity"][k].clone(),
+            ]
+        })
+        .collect()
+    };
+    let plain = report_json(&trap_run(&f, "plain", true, true), &[]);
+    assert_eq!(values(&solve(&plain)[1]), [0.5], "the re-score is read");
+    let left_out = json!({ "scb_erosion": 1, "scb_verbosity": 1, "scb_cloned_pct": 1 });
+    for (name, copies, want) in [
+        ("both", &["output", "rescored"][..], &left_out),
+        ("official", &["output"], &left_out),
+        // The re-scored copy's composites feed no figure, so none counts.
+        ("rescored", &["rescored"], &json!({})),
+    ] {
+        let run = trap_run(&f, name, true, true);
+        for copy in copies {
+            std::fs::write(
+                run.join("full-lane/seed-1")
+                    .join(copy)
+                    .join("checkpoint_results.jsonl"),
+                LITERAL_ROWS,
+            )
+            .expect("results");
+        }
+        let r = report_json(&run, &[]);
+        assert_eq!(solve(&r), solve(&plain), "{name}");
+        let a = arm(&r, "full-lane");
+        assert_eq!(&a["non_finite_left_out"], want, "{name}");
+        let erosion = &a["summary"]["scb_erosion_final"];
+        if copies.contains(&"output") {
+            assert_eq!(values(erosion), [0.25], "{name}");
+        } else {
+            assert_eq!(erosion, &Value::Null, "{name}");
+        }
+    }
+}
+
+/// Rewrites every `"field": <number>` of one checkpoint's
+/// `inference_result.json` to the bare literal `literal`.
+fn set_usage_literal(unit: &Path, problem: &str, checkpoint: &str, field: &str, literal: &str) {
+    let path = unit
+        .join(problem)
+        .join(checkpoint)
+        .join("inference_result.json");
+    let key = format!("\"{field}\": ");
+    let mut found = false;
+    let lines: Vec<String> = std::fs::read_to_string(&path)
+        .expect("inference_result.json")
+        .lines()
+        .map(|l| match l.find(&key) {
+            Some(i) => {
+                found = true;
+                let comma = if l.ends_with(',') { "," } else { "" };
+                format!("{}{literal}{comma}", &l[..i + key.len()])
+            }
+            None => l.to_owned(),
+        })
+        .collect();
+    assert!(found, "no {field} in {}", path.display());
+    std::fs::write(&path, lines.join("\n")).expect("write inference");
+}
+
+/// full-lane (rdm) against just-solve (control), seeds 1 and 2, problems
+/// mvvault and xjq, three checkpoints each. At checkpoint `k` = 1, 2, 3
+/// every unit records cost `0.5k`, `10k` seconds, 3 steps and tokens
+/// `100k` / 10 / 1 / 1 (just-solve `50k` input).
+///
+/// The scb-check composites over the three checkpoints:
+///
+/// | arm | problem | erosion | verbosity | cloned |
+/// |---|---|---|---|---|
+/// | full-lane | mvvault | 0.25s, Infinity, 0.25s + 0.5 | 0.125, 0.25, NaN | -Infinity, 0.25, 0.5 |
+/// | full-lane | xjq | 0.5, 0.625, 0.75 | 0.5, 0.5, 0.5 | 0.25, 0.25, 0.25 |
+/// | just-solve | both | 0.25, 0.3125, 0.375 | 0.25, 0.25, 0.25 | 0.25, 0.25, 0.25 |
+///
+/// And full-lane's usage has, at one checkpoint each: `Infinity` cost (seed
+/// 1, mvvault 3), `Infinity` elapsed (seed 1, xjq 1) and a `NaN` output
+/// token class (seed 2, xjq 2); and `NaN` steps at every checkpoint of seed 2.
+fn non_finite_run(f: &Fixture, name: &str) -> PathBuf {
+    let arms = [
+        ("full-lane", "rdm", "rdm", 100),
+        ("just-solve", "control", "stock", 50),
+    ];
+    let mut units = Vec::new();
+    for s in 1..=2u64 {
+        for (arm, group, image, input) in arms {
+            let checkpoints = ["mvvault", "xjq"]
+                .into_iter()
+                .flat_map(|p| CHECKPOINTS.iter().zip(1u32..).map(move |(c, k)| (p, c, k)))
+                .map(|(problem, c, k)| {
+                    let mut cp = scbench_support::simple(problem, c, k);
+                    cp.inference = Some(Inference {
+                        elapsed: 10.0 * f64::from(k),
+                        cost: 0.5 * f64::from(k),
+                        steps: 3,
+                        input: input * u64::from(k),
+                        output: 10,
+                        cache_read: 1,
+                        cache_write: 1,
+                    });
+                    cp
+                })
+                .collect();
+            units.push(UnitSpec {
+                arm,
+                group: Some(group),
+                image,
+                seed: Some(s),
+                finished: true,
+                checkpoints,
+                lane: None,
+                interrupted: None,
+            });
+        }
+    }
+    let run = f.write_run_over(
+        name,
+        true,
+        &RecordPins::default(),
+        &units,
+        &[("mvvault", 3), ("xjq", 3)],
+    );
+    let row = |problem: &str, k: usize, [erosion, verbosity, cloned]: [&str; 3]| {
+        format!(
+            "{{\"problem\": \"{problem}\", \"checkpoint\": \"checkpoint_{k}\", \
+             \"delta.loc\": Infinity, \"erosion\": {erosion}, \"verbosity\": {verbosity}, \
+             \"cloned_pct\": {cloned}}}\n"
+        )
+    };
+    for s in 1..=2 {
+        let (first, last) = [("0.25", "0.75"), ("0.5", "1.0")][s - 1];
+        let lane = [
+            row("mvvault", 1, [first, "0.125", "-Infinity"]),
+            row("mvvault", 2, ["Infinity", "0.25", "0.25"]),
+            row("mvvault", 3, [last, "NaN", "0.5"]),
+            row("xjq", 1, ["0.5", "0.5", "0.25"]),
+            row("xjq", 2, ["0.625", "0.5", "0.25"]),
+            row("xjq", 3, ["0.75", "0.5", "0.25"]),
+        ];
+        let solve: Vec<String> = ["mvvault", "xjq"]
+            .into_iter()
+            .flat_map(|p| {
+                [
+                    row(p, 1, ["0.25", "0.25", "0.25"]),
+                    row(p, 2, ["0.3125", "0.25", "0.25"]),
+                    row(p, 3, ["0.375", "0.25", "0.25"]),
+                ]
+            })
+            .collect();
+        for (arm, rows) in [("full-lane", lane.concat()), ("just-solve", solve.concat())] {
+            std::fs::write(
+                run.join(format!("{arm}/seed-{s}/output/checkpoint_results.jsonl")),
+                rows,
+            )
+            .expect("results");
+        }
+    }
+    let seed = |s: u64| run.join(format!("full-lane/seed-{s}/output"));
+    set_usage_literal(&seed(1), "mvvault", "checkpoint_3", "cost", "Infinity");
+    set_usage_literal(&seed(1), "xjq", "checkpoint_1", "elapsed", "Infinity");
+    set_usage_literal(&seed(2), "xjq", "checkpoint_2", "output", "NaN");
+    for p in ["mvvault", "xjq"] {
+        for c in CHECKPOINTS {
+            set_usage_literal(&seed(2), p, c, "steps", "NaN");
+        }
+    }
+    run
+}
+
+/// Checks every aggregate under `v` and returns how many it found: each
+/// object with a `mean` or an `estimate` has it as a number, its samples as
+/// numbers, and numeric interval bounds whenever it has two or more values.
+/// (`serde_json` writes a non-finite float as `null`.)
+fn assert_finite_aggregates(v: &Value, at: &str) -> usize {
+    let number = |x: &Value, what: &str| {
+        assert!(x.is_number(), "{at}.{what}: {v}");
+    };
+    match v {
+        Value::Array(xs) => xs
+            .iter()
+            .enumerate()
+            .map(|(i, x)| assert_finite_aggregates(x, &format!("{at}[{i}]")))
+            .sum(),
+        Value::Object(o) => {
+            let mut found = 0;
+            for key in ["mean", "estimate"] {
+                if let Some(x) = o.get(key) {
+                    number(x, key);
+                    found = 1;
+                }
+            }
+            for s in o
+                .get("samples")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                number(&s["value"], "samples");
+            }
+            for x in o
+                .get("values")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                number(x, "values");
+            }
+            if o.contains_key("ci_low") {
+                let count = |k: &str| o.get(k).and_then(Value::as_u64);
+                let enough = [count("n"), count("n_a"), count("n_b"), count("problems")]
+                    .into_iter()
+                    .flatten()
+                    .all(|n| n >= 2);
+                for bound in ["ci_low", "ci_high"] {
+                    if enough {
+                        number(&o[bound], bound);
+                    } else {
+                        assert_eq!(o[bound], Value::Null, "{at}.{bound}: {v}");
+                    }
+                }
+            }
+            found
+                + o.iter()
+                    .map(|(k, x)| assert_finite_aggregates(x, &format!("{at}.{k}")))
+                    .sum::<usize>()
+        }
+        _ => 0,
+    }
+}
+
+#[test]
+fn a_non_finite_value_is_left_out_of_every_figure_and_counted() {
+    let f = Fixture::new();
+    let run = non_finite_run(&f, "non-finite");
+    let r = report_json(&run, &[]);
+    let fl = arm(&r, "full-lane");
+    let js = arm(&r, "just-solve");
+    let s = &fl["summary"];
+
+    // Each composite over the checkpoints that have it, mean of the two
+    // problems: mvvault's erosion ends at 0.25s + 0.5, up 0.5; its
+    // verbosity ends at checkpoint 2; its cloned share starts there.
+    for (key, want) in [
+        ("scb_erosion_final", [0.75, 0.875]),
+        ("scb_erosion_change", [0.375, 0.375]),
+        ("scb_verbosity_final", [0.375, 0.375]),
+        ("scb_verbosity_change", [0.0625, 0.0625]),
+        ("scb_cloned_pct_final", [0.375, 0.375]),
+        ("scb_cloned_pct_change", [0.125, 0.125]),
+        // Seed 1 misses mvvault 3's $1.5 of $6: $4.5 over five checkpoints.
+        ("cost_usd", [4.5, 6.0]),
+        ("cost_per_checkpoint_usd", [0.9, 1.0]),
+        // Seed 2 misses all of xjq 2's 200 + 10 + 1 + 1 tokens.
+        ("tokens_total", [1272.0, 1060.0]),
+        ("tokens_input", [1200.0, 1000.0]),
+        ("tokens_output", [60.0, 50.0]),
+        // Seed 1 misses xjq 1's 10 of 120 seconds.
+        ("wall_clock_seconds", [110.0, 120.0]),
+    ] {
+        assert_stat(&s[key], &want, key);
+    }
+    // No checkpoint of seed 2 has a step count: no value, not a zero.
+    assert_eq!(
+        s["steps"]["samples"],
+        json!([{ "seed": 1, "value": 18.0 }]),
+        "{}",
+        s["steps"]
+    );
+
+    // mvvault's erosion slope is over checkpoint indexes 0 and 2: 0.25.
+    // xjq's is 0.125 and just-solve's 0.0625.
+    let erosion = &fl["variance"]["scb_erosion"]["per_problem"];
+    assert_eq!(erosion[0]["values"], json!([0.25, 0.25]), "{erosion}");
+    assert_eq!(erosion[1]["values"], json!([0.125, 0.125]), "{erosion}");
+    let paired = &r["paired"]["arms"][0];
+    let slope = &paired["slopes"]["scb_erosion"];
+    assert!(close(&slope["estimate"], 0.125), "{slope}");
+    // full-lane's mean tokens are 636 on mvvault and (636 + 424) / 2 on
+    // xjq; just-solve's are 336 on each.
+    let tokens = &paired["tokens"];
+    assert!(close(&tokens["estimate"], 247.0), "{tokens}");
+    assert_eq!(tokens["problems"], 2, "{tokens}");
+
+    // The two checkpoints without a cost or a token figure have no split by
+    // lane stage: seed 1 loses mvvault 3's 312 tokens, seed 2 xjq 2's 212.
+    let unattributed = &fl["stage_costs"]["unattributed"]["tokens_per_checkpoint"];
+    assert_stat(unattributed, &[192.0, 212.0], "stage tokens");
+
+    let found = assert_finite_aggregates(&r, "report");
+    assert!(found > 100, "only {found} aggregates");
+
+    assert_eq!(
+        fl["non_finite_left_out"],
+        json!({
+            "scb_erosion": 2,
+            "scb_verbosity": 2,
+            "scb_cloned_pct": 2,
+            "cost_usd": 1,
+            "tokens": 1,
+            "wall_clock_seconds": 1,
+            "steps": 6,
+            "stages": 2,
+        })
+    );
+    assert_eq!(js["non_finite_left_out"], json!({}));
+
+    let md = std::fs::read_to_string(run.join("rdm-scbench-report.md")).expect("md");
+    assert!(md.contains("## Non-finite values left out\n"), "{md}");
+    for row in [
+        "| full-lane | scb_erosion | 2 |",
+        "| full-lane | cost_usd | 1 |",
+        "| full-lane | tokens | 1 |",
+        "| full-lane | stages | 2 |",
+        "| full-lane | steps | 6 |",
+    ] {
+        assert!(md.contains(row), "{row}: {md}");
+    }
+    let bad: Vec<&str> = md
+        .lines()
+        .filter(|l| l.starts_with('|'))
+        .flat_map(|l| l.split(|c: char| !c.is_alphanumeric() && c != '_'))
+        .filter(|w| ["inf", "infinity", "nan"].contains(&w.to_lowercase().as_str()))
+        .collect();
+    assert_eq!(bad, Vec::<&str>::new(), "{md}");
+}
+
+#[test]
+fn a_run_without_a_non_finite_value_says_none_was_left_out() {
+    let f = Fixture::new();
+    let run = known_slopes_run(&f);
+    let r = report_json(&run, &[]);
+    for a in r["arms"].as_array().expect("arms") {
+        assert_eq!(a["non_finite_left_out"], json!({}), "{}", a["name"]);
+    }
+    let md = std::fs::read_to_string(run.join("rdm-scbench-report.md")).expect("md");
+    assert!(
+        md.contains("SCBench recorded no non-finite value in a field this report uses.\n"),
+        "{md}"
+    );
+}
+
+#[test]
+fn a_schema_6_report_without_the_left_out_count_still_loads_as_a_baseline() {
+    let f = Fixture::new();
+    let run = non_finite_run(&f, "non-finite");
+    ok(&report(&run, &["--save-baseline", "new"]));
+    // A report with left-out values loads back as it was saved.
+    ok(&report(&run, &["--baseline", "new"]));
+
+    let mut baseline = json(&std::fs::read_to_string(f.baseline("new")).expect("baseline"));
+    for a in baseline["report"]["arms"].as_array_mut().expect("arms") {
+        a.as_object_mut()
+            .expect("arm")
+            .remove("non_finite_left_out")
+            .expect("saved with the count");
+    }
+    baseline["report"]["schema"] = json!(6);
+    baseline["name"] = json!("old");
+    std::fs::write(
+        f.baseline("old"),
+        serde_json::to_string(&baseline).expect("json"),
+    )
+    .expect("write");
+    ok(&report(&run, &["--baseline", "old"]));
 }

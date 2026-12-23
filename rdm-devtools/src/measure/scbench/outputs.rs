@@ -9,6 +9,12 @@
 //! reads), and unknown fields are ignored. A missing file is missing data; a
 //! file that exists but does not parse is an error naming it.
 //!
+//! SCBench is Python, whose `json` writes a non-finite float as a bare
+//! `Infinity`, `-Infinity` or `NaN` (the `pyjson` module). Such a value in a
+//! field the report uses becomes absent here, together with every figure
+//! computed from it, and is named in [`CheckpointOutput::left_out`], so
+//! nothing downstream sees a non-finite number.
+//!
 //! [`QUALITY_FILE`] scores the whole snapshot, tests the agent wrote
 //! included. The per-file rows let the report recompute the same erosion
 //! metrics for application code and for test code separately
@@ -41,6 +47,7 @@ use serde::de::DeserializeOwned;
 
 use super::cognitive::{self, SnapshotScore};
 use super::lane;
+use super::pyjson;
 use super::stages::{self, Breakdown, Pricing};
 
 /// SCBench's `EVALUATION_FILENAME` (`CorrectnessResults`).
@@ -178,15 +185,49 @@ pub fn is_test_file(path: &str) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Quality {
     values: BTreeMap<&'static str, f64>,
+    left_out: Vec<&'static str>,
     file_count: u64,
 }
 
+/// `num / den` as a metric: `None` without a positive denominator, and
+/// non-finite whenever either side is (dividing by `Infinity` would give 0).
+fn ratio(num: f64, den: f64) -> Option<f64> {
+    if !num.is_finite() || !den.is_finite() {
+        Some(f64::NAN)
+    } else {
+        (den > 0.0).then(|| num / den)
+    }
+}
+
 impl Quality {
+    /// `values` without the non-finite ones, which are left out by name.
+    fn new(mut values: BTreeMap<&'static str, f64>, file_count: u64) -> Self {
+        let mut left_out = Vec::new();
+        values.retain(|&key, x| {
+            if !x.is_finite() {
+                left_out.push(key);
+            }
+            x.is_finite()
+        });
+        Self {
+            values,
+            left_out,
+            file_count,
+        }
+    }
+
     /// Erosion metric `key` (one of [`EROSION`]); `None` for `mi_mean` when
-    /// the snapshot measured no file, for `cc_mean` with no function, and for
-    /// `lint_per_loc` with no line.
+    /// the snapshot measured no file, for `cc_mean` with no function, for
+    /// `lint_per_loc` with no line, and for any metric in
+    /// [`Quality::left_out`].
     pub fn get(&self, key: &str) -> Option<f64> {
         self.values.get(key).copied()
+    }
+
+    /// The metrics left out because SCBench recorded a non-finite value for
+    /// them or for something they are computed from.
+    pub fn left_out(&self) -> &[&'static str] {
+        &self.left_out
     }
 
     /// The number of files measured.
@@ -200,7 +241,8 @@ impl Quality {
     /// findings per total line, absent with no line); `cc_max`,
     /// `cc_high_count` (complexity above [`HIGH_CC_THRESHOLD`]) and
     /// `max_nesting_depth` over the `function` and `method` symbols, 0 with
-    /// none, and `cc_mean` their mean complexity, absent with none.
+    /// none, and `cc_mean` their mean complexity, absent with none. A row's
+    /// non-finite value leaves out every metric computed from it.
     #[allow(clippy::cast_precision_loss)]
     pub fn from_rows(files: &[&FileRow], symbols: &[&SymbolRow]) -> Self {
         let sum = |f: &dyn Fn(&FileRow) -> f64| files.iter().map(|r| f(r)).sum::<f64>();
@@ -208,17 +250,27 @@ impl Quality {
             .iter()
             .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
             .collect();
-        let max =
-            |f: &dyn Fn(&SymbolRow) -> f64| functions.iter().map(|s| f(s)).fold(0.0_f64, f64::max);
+        // `f64::max` skips a NaN and a -Infinity, and `>` is false for a NaN,
+        // so a non-finite input is passed on explicitly.
+        let finite = |f: &dyn Fn(&SymbolRow) -> f64| functions.iter().all(|s| f(s).is_finite());
+        let max = |f: &dyn Fn(&SymbolRow) -> f64| {
+            if finite(f) {
+                functions.iter().map(|s| f(s)).fold(0.0_f64, f64::max)
+            } else {
+                f64::NAN
+            }
+        };
+        let cc_high_count = if finite(&|s| s.complexity) {
+            functions
+                .iter()
+                .filter(|s| s.complexity > HIGH_CC_THRESHOLD)
+                .count() as f64
+        } else {
+            f64::NAN
+        };
         let mut values = BTreeMap::from([
             ("cc_max", max(&|s| s.complexity)),
-            (
-                "cc_high_count",
-                functions
-                    .iter()
-                    .filter(|s| s.complexity > HIGH_CC_THRESHOLD)
-                    .count() as f64,
-            ),
+            ("cc_high_count", cc_high_count),
             ("max_nesting_depth", max(&|s| s.max_nesting_depth)),
             ("lint_errors", sum(&|r| r.lint_errors)),
             ("single_use_functions", sum(&|r| r.single_use_count)),
@@ -237,14 +289,10 @@ impl Quality {
                 functions.iter().map(|s| s.complexity).sum::<f64>() / functions.len() as f64,
             );
         }
-        let total_lines = sum(&|r| r.total_lines);
-        if total_lines > 0.0 {
-            values.insert("lint_per_loc", sum(&|r| r.lint_errors) / total_lines);
+        if let Some(x) = ratio(sum(&|r| r.lint_errors), sum(&|r| r.total_lines)) {
+            values.insert("lint_per_loc", x);
         }
-        Self {
-            values,
-            file_count: files.len() as u64,
-        }
+        Self::new(values, files.len() as u64)
     }
 }
 
@@ -254,22 +302,22 @@ pub struct FileRow {
     /// The file's path in the snapshot.
     pub file_path: String,
     /// Source lines.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     pub loc: f64,
     /// Every line, blank and comment lines included.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     pub total_lines: f64,
     /// Lint findings.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     pub lint_errors: f64,
     /// Maintainability index; `null` when SCBench computed none.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::optional_number")]
     pub mi: Option<f64>,
     /// Functions called from exactly one place.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     pub single_use_count: f64,
     /// Functions that only forward to another call.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     pub trivial_wrapper_count: f64,
 }
 
@@ -282,10 +330,10 @@ pub struct SymbolRow {
     #[serde(rename = "type", default)]
     pub kind: String,
     /// Cyclomatic complexity.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     pub complexity: f64,
     /// Deepest nesting inside the symbol.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     pub max_nesting_depth: f64,
 }
 
@@ -317,10 +365,9 @@ impl QualitySplit {
     }
 
     /// Test lines per application line; `None` when there is no application
-    /// line.
+    /// line or either count was left out ([`Quality::left_out`]).
     pub fn code_ratio(&self) -> Option<f64> {
-        let app = self.application.get("sloc")?;
-        (app > 0.0).then(|| self.tests.get("sloc").unwrap_or(0.0) / app)
+        ratio(self.tests.get("sloc")?, self.application.get("sloc")?)
     }
 }
 
@@ -335,28 +382,24 @@ pub struct RegressionCounts {
 
 /// One checkpoint's agent usage (from [`INFERENCE_FILE`], with the tokens
 /// from [`STREAM_FILE`]'s final `result` when the checkpoint has a stream).
+/// A figure is `None` when SCBench recorded a non-finite value for it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Inference {
     /// Agent wall-clock seconds for the checkpoint (`elapsed`), spanning the
     /// whole agent-binary invocation.
-    pub elapsed: f64,
+    pub elapsed: Option<f64>,
     /// `usage.cost`, in dollars: the final result's `total_cost_usd`, which
     /// covers every resume of the session.
-    pub cost: f64,
+    pub cost: Option<f64>,
     /// `usage.steps`: assistant messages with usage, subagents included,
     /// over every `claude` process of the invocation.
-    pub steps: f64,
-    /// Input tokens: the final result's `modelUsage` `inputTokens` summed
-    /// over models, else `usage.net_tokens.input`.
-    pub tokens_input: f64,
-    /// Output tokens: `outputTokens`, else `usage.net_tokens.output`.
-    pub tokens_output: f64,
-    /// Cache-read tokens: `cacheReadInputTokens`, else
-    /// `usage.net_tokens.cache_read`.
-    pub tokens_cache_read: f64,
-    /// Cache-write tokens: `cacheCreationInputTokens`, else
-    /// `usage.net_tokens.cache_write`.
-    pub tokens_cache_write: f64,
+    pub steps: Option<f64>,
+    /// Its tokens by class: the final result's `modelUsage` `inputTokens`,
+    /// `outputTokens`, `cacheReadInputTokens` and `cacheCreationInputTokens`
+    /// summed over models, else `usage.net_tokens`. One unit: a non-finite
+    /// class leaves out all four, so a total is always the sum of its
+    /// classes.
+    pub tokens: Option<stages::Tokens>,
 }
 
 /// One checkpoint's scb-check composites from [`CHECKPOINT_RESULTS_FILE`]:
@@ -364,13 +407,13 @@ pub struct Inference {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
 pub struct ScbCheck {
     /// `erosion`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::optional_number")]
     pub erosion: Option<f64>,
     /// `verbosity`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::optional_number")]
     pub verbosity: Option<f64>,
     /// `cloned_pct`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::optional_number")]
     pub cloned_pct: Option<f64>,
 }
 
@@ -384,6 +427,25 @@ impl ScbCheck {
             _ => None,
         }
     }
+
+    /// The composites with each non-finite one absent and its
+    /// [`CheckpointOutput::left_out`] key added to `left_out`.
+    fn finite(self, left_out: &mut Vec<String>) -> Self {
+        let mut keep = |key: &str, x: Option<f64>| x.and_then(|x| finite(key, x, left_out));
+        Self {
+            erosion: keep("scb_erosion", self.erosion),
+            verbosity: keep("scb_verbosity", self.verbosity),
+            cloned_pct: keep("scb_cloned_pct", self.cloned_pct),
+        }
+    }
+}
+
+/// `x` when finite, else `None` with `key` added to `left_out`.
+fn finite(key: &str, x: f64, left_out: &mut Vec<String>) -> Option<f64> {
+    if !x.is_finite() {
+        left_out.push(key.to_owned());
+    }
+    x.is_finite().then_some(x)
 }
 
 /// One [`CHECKPOINT_RESULTS_FILE`] line; only the fields the report uses.
@@ -433,10 +495,17 @@ pub struct CheckpointOutput {
     /// for it.
     pub scb_check: Option<ScbCheck>,
     /// Its cost and tokens by lane stage, reconciled with the recorded
-    /// totals; `Some` exactly when it has an inference record.
+    /// totals; `Some` exactly when it has an inference record with both a
+    /// cost and a token figure.
     pub stages: Option<Breakdown>,
     /// The Cognitive Complexity of its [`SNAPSHOT_DIR`], when it has one.
     pub cognitive: Option<SnapshotScore>,
+    /// The figures it lacks because SCBench recorded a non-finite value: the
+    /// summary keys without `_final`/`_change` (`scb_erosion`, `app_cc_mean`,
+    /// `tests_mi_mean`, and `cc_mean` for the whole snapshot), `cost_usd`,
+    /// `steps`, `wall_clock_seconds`, `tokens` (every class) and `stages`
+    /// (the split by lane stage, which needs both cost and tokens).
+    pub left_out: Vec<String>,
 }
 
 /// One problem's checkpoints, in SCBench's `(order, name)` order.
@@ -519,41 +588,47 @@ struct QualityJson {
 
 #[derive(Deserialize)]
 struct LinesJson {
+    #[serde(deserialize_with = "pyjson::number")]
     loc: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     total_lines: f64,
 }
 
 #[derive(Deserialize)]
 struct LintJson {
+    #[serde(deserialize_with = "pyjson::number")]
     errors: f64,
 }
 
 #[derive(Deserialize)]
 struct FunctionsJson {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     cc_max: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::optional_number")]
     cc_mean: Option<f64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     cc_high_count: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     depth_max: f64,
 }
 
 #[derive(Deserialize)]
 struct ComplexityJson {
+    #[serde(deserialize_with = "pyjson::number")]
     mi_sum: f64,
 }
 
 #[derive(Deserialize)]
 struct WasteJson {
+    #[serde(deserialize_with = "pyjson::number")]
     single_use_functions: f64,
+    #[serde(deserialize_with = "pyjson::number")]
     trivial_wrappers: f64,
 }
 
 #[derive(Deserialize)]
 struct InferenceJson {
+    #[serde(deserialize_with = "pyjson::number")]
     elapsed: f64,
     #[serde(default)]
     usage: UsageJson,
@@ -561,9 +636,9 @@ struct InferenceJson {
 
 #[derive(Default, Deserialize)]
 struct UsageJson {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     cost: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     steps: f64,
     #[serde(default)]
     net_tokens: TokensJson,
@@ -571,13 +646,13 @@ struct UsageJson {
 
 #[derive(Default, Deserialize)]
 struct TokensJson {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     input: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     output: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     cache_read: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "pyjson::number")]
     cache_write: f64,
 }
 
@@ -662,7 +737,7 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
-    serde_json::from_str(&text).map(Some).map_err(|e| {
+    pyjson::from_str(&text).map(Some).map_err(|e| {
         format!(
             "cannot parse {}: {e} (re-run `slop-code eval ... --overwrite` to regenerate it)",
             path.display()
@@ -683,7 +758,7 @@ fn read_jsonl<T: DeserializeOwned>(path: &Path) -> Result<Option<Vec<T>>, String
         if line.trim().is_empty() {
             continue;
         }
-        rows.push(serde_json::from_str(line).map_err(|e| {
+        rows.push(pyjson::from_str(line).map_err(|e| {
             format!(
                 "cannot parse {} line {}: {e} (re-run `slop-code eval ... --overwrite` to \
                  regenerate it)",
@@ -771,13 +846,10 @@ impl From<QualityJson> for Quality {
         if let Some(cc_mean) = q.functions.cc_mean {
             values.insert("cc_mean", cc_mean);
         }
-        if q.lines.total_lines > 0.0 {
-            values.insert("lint_per_loc", q.lint.errors / q.lines.total_lines);
+        if let Some(x) = ratio(q.lint.errors, q.lines.total_lines) {
+            values.insert("lint_per_loc", x);
         }
-        Self {
-            values,
-            file_count: q.file_count,
-        }
+        Self::new(values, q.file_count)
     }
 }
 
@@ -828,6 +900,20 @@ pub fn read_unit(
                 Some(_) => stages::read_checkpoint(&dir, pricing)?,
                 None => None,
             };
+            let mut left_out = Vec::new();
+            let scb_check = scb
+                .get(&(problem.clone(), name.clone()))
+                .map(|s| s.finite(&mut left_out));
+            let quality = quality.map(Quality::from);
+            for (prefix, q) in [
+                ("app_", split.as_ref().map(|s| &s.application)),
+                ("tests_", split.as_ref().map(|s| &s.tests)),
+                ("", quality.as_ref()),
+            ] {
+                for key in q.map(Quality::left_out).unwrap_or_default() {
+                    left_out.push(format!("{prefix}{key}"));
+                }
+            }
             let inference = inference.map(|i| {
                 let net = &i.usage.net_tokens;
                 let t = totals.unwrap_or(ResultTotals {
@@ -836,32 +922,33 @@ pub fn read_unit(
                     cache_read: net.cache_read,
                     cache_write: net.cache_write,
                 });
+                let tokens = stages::Tokens {
+                    input: t.input,
+                    output: t.output,
+                    cache_read: t.cache_read,
+                    cache_write: t.cache_write,
+                };
                 Inference {
-                    elapsed: i.elapsed,
-                    cost: i.usage.cost,
-                    steps: i.usage.steps,
-                    tokens_input: t.input,
-                    tokens_output: t.output,
-                    tokens_cache_read: t.cache_read,
-                    tokens_cache_write: t.cache_write,
+                    elapsed: finite("wall_clock_seconds", i.elapsed, &mut left_out),
+                    cost: finite("cost_usd", i.usage.cost, &mut left_out),
+                    steps: finite("steps", i.usage.steps, &mut left_out),
+                    tokens: finite("tokens", tokens.total(), &mut left_out).map(|_| tokens),
                 }
             });
-            let by_stage = inference.map(|i| {
-                Breakdown::reconcile(
+            let by_stage = inference.and_then(|i| {
+                Some(Breakdown::reconcile(
                     traced.as_ref(),
-                    i.cost,
-                    &stages::Tokens {
-                        input: i.tokens_input,
-                        output: i.tokens_output,
-                        cache_read: i.tokens_cache_read,
-                        cache_write: i.tokens_cache_write,
-                    },
+                    i.cost?,
+                    &i.tokens?,
                     pricing.is_some(),
-                )
+                ))
             });
+            if inference.is_some() && by_stage.is_none() {
+                left_out.push("stages".to_owned());
+            }
             let cognitive = cognitive::score_snapshot(&dir.join(SNAPSHOT_DIR))?;
             checkpoints.push(CheckpointOutput {
-                scb_check: scb.get(&(problem.clone(), name.clone())).copied(),
+                scb_check,
                 name,
                 order,
                 passed: eval.as_ref().is_some_and(|e| {
@@ -869,7 +956,7 @@ pub fn read_unit(
                 }),
                 evaluated: eval.is_some(),
                 strict_passed: eval.as_ref().is_some_and(EvaluationJson::strict),
-                quality: quality.map(Quality::from),
+                quality,
                 split,
                 regression: eval.as_ref().and_then(EvaluationJson::regression),
                 test_outcomes,
@@ -877,6 +964,7 @@ pub fn read_unit(
                 inference,
                 stages: by_stage,
                 cognitive,
+                left_out,
             });
         }
         out.push(ProblemOutput {
@@ -1105,13 +1193,13 @@ mod tests {
         };
         let i = read(run_dir);
         assert_eq!(
-            (
-                i.tokens_input,
-                i.tokens_output,
-                i.tokens_cache_read,
-                i.tokens_cache_write
-            ),
-            (1.0, 2.0, 3.0, 4.0)
+            i.tokens,
+            Some(stages::Tokens {
+                input: 1.0,
+                output: 2.0,
+                cache_read: 3.0,
+                cache_write: 4.0,
+            })
         );
         std::fs::create_dir_all(cp.join("agent")).expect("agent dir");
         std::fs::write(
@@ -1121,15 +1209,15 @@ mod tests {
         .expect("stream");
         let i = read(run_dir);
         assert_eq!(
-            (
-                i.tokens_input,
-                i.tokens_output,
-                i.tokens_cache_read,
-                i.tokens_cache_write
-            ),
-            (9.0, 8.0, 7.0, 6.0)
+            i.tokens,
+            Some(stages::Tokens {
+                input: 9.0,
+                output: 8.0,
+                cache_read: 7.0,
+                cache_write: 6.0,
+            })
         );
-        assert_eq!((i.cost, i.steps), (0.5, 3.0));
+        assert_eq!((i.cost, i.steps), (Some(0.5), Some(3.0)));
     }
 
     #[test]
@@ -1404,6 +1492,242 @@ mod tests {
         );
     }
 
+    /// Reads the run's only checkpoint.
+    fn only(run_dir: &Path) -> CheckpointOutput {
+        read_unit(run_dir, &["p".to_owned()], PassPolicy::Any, None)
+            .expect("read")
+            .remove(0)
+            .checkpoints
+            .remove(0)
+    }
+
+    #[test]
+    fn a_non_finite_composite_is_absent_and_named() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        checkpoint_dir(tmp.path(), "checkpoint_1", 1);
+        let read = |fields: &str| {
+            std::fs::write(
+                tmp.path().join(CHECKPOINT_RESULTS_FILE),
+                format!("{{\"problem\":\"p\",\"checkpoint\":\"checkpoint_1\",{fields}}}\n"),
+            )
+            .expect("results");
+            only(tmp.path())
+        };
+        let c = read(
+            "\"delta.loc\":Infinity,\"delta.verbosity\":NaN,\"delta.churn_ratio\":-Infinity,\
+             \"erosion\":Infinity,\"verbosity\":-Infinity,\"cloned_pct\":NaN",
+        );
+        assert_eq!(c.scb_check, Some(ScbCheck::default()));
+        assert_eq!(
+            c.left_out,
+            ["scb_erosion", "scb_verbosity", "scb_cloned_pct"]
+        );
+        // A literal in a field the report does not use is not counted.
+        let c = read("\"delta.loc\":Infinity,\"erosion\":0.5,\"verbosity\":null");
+        assert_eq!(c.scb_check.map(|s| s.erosion), Some(Some(0.5)));
+        assert_eq!(c.left_out, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_non_finite_row_value_leaves_out_every_metric_computed_from_it() {
+        // One application file and one test file, each with one function;
+        // `(file, field, literal)` replaces a value of one of the rows.
+        let read = |target: &str, field: &str, literal: &str| {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let cp = checkpoint_dir(tmp.path(), "checkpoint_1", 1);
+            let row = |path: &str, fields: &[(&str, &str)]| {
+                let fields: String = fields
+                    .iter()
+                    .map(|&(k, v)| {
+                        let hit = path == target && k == field;
+                        format!(",\"{k}\":{}", if hit { literal } else { v })
+                    })
+                    .collect();
+                format!("{{\"file_path\":\"{path}\"{fields}}}\n")
+            };
+            let paths = ["main.py", "tests/test_main.py"];
+            let files = paths.map(|p| {
+                row(
+                    p,
+                    &[
+                        ("loc", "10"),
+                        ("total_lines", "20"),
+                        ("lint_errors", "5"),
+                        ("mi", "70"),
+                    ],
+                )
+            });
+            let symbols = paths.map(|p| {
+                row(
+                    p,
+                    &[
+                        ("type", "\"function\""),
+                        ("complexity", "12"),
+                        ("max_nesting_depth", "3"),
+                    ],
+                )
+            });
+            std::fs::write(cp.join(FILES_FILE), files.concat()).expect("files");
+            std::fs::write(cp.join(SYMBOLS_FILE), symbols.concat()).expect("symbols");
+            only(tmp.path())
+        };
+        let whole = read("", "", "");
+        assert_eq!(whole.left_out, Vec::<String>::new());
+        let whole = whole.split.expect("split");
+        for (path, field, literal, lost) in [
+            (
+                "main.py",
+                "complexity",
+                "NaN",
+                &["cc_high_count", "cc_max", "cc_mean"][..],
+            ),
+            (
+                "main.py",
+                "complexity",
+                "-Infinity",
+                &["cc_high_count", "cc_max", "cc_mean"],
+            ),
+            (
+                "main.py",
+                "max_nesting_depth",
+                "NaN",
+                &["max_nesting_depth"],
+            ),
+            ("main.py", "total_lines", "Infinity", &["lint_per_loc"]),
+            ("main.py", "total_lines", "NaN", &["lint_per_loc"]),
+            (
+                "main.py",
+                "lint_errors",
+                "Infinity",
+                &["lint_errors", "lint_per_loc"],
+            ),
+            ("main.py", "mi", "NaN", &["mi_mean"]),
+            ("main.py", "loc", "Infinity", &["sloc"]),
+            ("tests/test_main.py", "loc", "NaN", &["sloc"]),
+        ] {
+            let at = format!("{path} {field} {literal}");
+            let c = read(path, field, literal);
+            let prefix = if path == "main.py" { "app" } else { "tests" };
+            let named: Vec<String> = lost.iter().map(|m| format!("{prefix}_{m}")).collect();
+            assert_eq!(c.left_out, named, "{at}");
+            let split = c.split.expect("split");
+            let (hit, full, other, other_full) = if path == "main.py" {
+                (
+                    &split.application,
+                    &whole.application,
+                    &split.tests,
+                    &whole.tests,
+                )
+            } else {
+                (
+                    &split.tests,
+                    &whole.tests,
+                    &split.application,
+                    &whole.application,
+                )
+            };
+            for e in EROSION {
+                let want = full.get(e).filter(|_| !lost.contains(&e));
+                assert_eq!(hit.get(e), want, "{at}: {e}");
+            }
+            assert_eq!(other, other_full, "{at}");
+            let ratio = (field != "loc").then_some(1.0);
+            assert_eq!(split.code_ratio(), ratio, "{at}");
+        }
+    }
+
+    #[test]
+    fn a_non_finite_snapshot_total_leaves_out_only_its_metrics() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cp = checkpoint_dir(tmp.path(), "checkpoint_1", 1);
+        for (mi_sum, total_lines, lost) in [
+            ("Infinity", "50", "mi_mean"),
+            ("80", "Infinity", "lint_per_loc"),
+        ] {
+            std::fs::write(
+                cp.join(QUALITY_FILE),
+                format!(
+                    "{{\"file_count\":1,\"lines\":{{\"loc\":40,\"total_lines\":{total_lines}}},\
+                     \"lint\":{{\"errors\":5}},\"functions\":{{\"cc_max\":9,\"cc_mean\":3}},\
+                     \"complexity\":{{\"mi_sum\":{mi_sum}}},\
+                     \"waste\":{{\"single_use_functions\":1,\"trivial_wrappers\":0}}}}"
+                ),
+            )
+            .expect("quality");
+            let c = only(tmp.path());
+            assert_eq!(c.left_out, [lost]);
+            let q = c.quality.expect("quality");
+            let want = |key: &str, x: f64| (key != lost).then_some(x);
+            assert_eq!(q.get("mi_mean"), want("mi_mean", 80.0));
+            assert_eq!(q.get("lint_per_loc"), want("lint_per_loc", 0.1));
+            assert_eq!(q.get("cc_mean"), Some(3.0));
+            assert_eq!(q.get("sloc"), Some(40.0));
+        }
+    }
+
+    #[test]
+    fn a_non_finite_usage_figure_leaves_out_itself_and_the_stage_split() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cp = checkpoint_dir(tmp.path(), "checkpoint_1", 1);
+        let read = |elapsed: &str, cost: &str, output: &str| {
+            std::fs::write(
+                cp.join(INFERENCE_FILE),
+                format!(
+                    "{{\"elapsed\":{elapsed},\"usage\":{{\"cost\":{cost},\"steps\":3,\
+                     \"net_tokens\":{{\"input\":1,\"output\":{output},\"cache_read\":3,\
+                     \"cache_write\":4}}}}}}"
+                ),
+            )
+            .expect("inference");
+            only(tmp.path())
+        };
+        let tokens = Some(stages::Tokens {
+            input: 1.0,
+            output: 2.0,
+            cache_read: 3.0,
+            cache_write: 4.0,
+        });
+        let steps = Some(3.0);
+        for (c, want, left_out, split) in [
+            (
+                read("9", "Infinity", "2"),
+                (Some(9.0), None, tokens),
+                &["cost_usd", "stages"][..],
+                false,
+            ),
+            (
+                read("9", "0.5", "NaN"),
+                (Some(9.0), Some(0.5), None),
+                &["tokens", "stages"],
+                false,
+            ),
+            (
+                read("-Infinity", "0.5", "2"),
+                (None, Some(0.5), tokens),
+                &["wall_clock_seconds"],
+                true,
+            ),
+        ] {
+            let i = c.inference.expect("inference");
+            assert_eq!((i.elapsed, i.cost, i.tokens), want, "{left_out:?}");
+            assert_eq!(i.steps, steps, "{left_out:?}");
+            assert_eq!(c.left_out, left_out);
+            assert_eq!(c.stages.is_some(), split, "{left_out:?}");
+        }
+
+        // The stream's own token totals are unaffected by `net_tokens`.
+        std::fs::create_dir_all(cp.join("agent")).expect("agent dir");
+        std::fs::write(
+            cp.join(STREAM_FILE),
+            r#"{"type":"result","modelUsage":{"m":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":3,"cacheCreationInputTokens":4}}}"#,
+        )
+        .expect("stream");
+        let c = read("9", "0.5", "NaN");
+        assert_eq!(c.inference.expect("inference").tokens, tokens);
+        assert_eq!(c.left_out, Vec::<String>::new());
+        assert!(c.stages.is_some());
+    }
+
     /// A checkpoint whose `test_outcomes` hold `(id, passed, regression)`;
     /// `None` is an unevaluated one.
     fn outcome_checkpoint(order: i64, tests: Option<&[(&str, bool, bool)]>) -> CheckpointOutput {
@@ -1431,6 +1755,7 @@ mod tests {
             scb_check: None,
             stages: None,
             cognitive: None,
+            left_out: Vec::new(),
         }
     }
 

@@ -49,6 +49,12 @@
 //! checkpoints. Those are a sensitivity figure beside the official ones,
 //! which they never replace; without a finished re-score of every trapped
 //! unit there is no sensitivity figure, only the status saying so.
+//!
+//! Schema 7 counts, per arm, the values left out because SCBench recorded
+//! `Infinity`, `-Infinity` or `NaN` for them
+//! ([`ArmReport::non_finite_left_out`]). Such a value is missing data in
+//! every figure: a sum or mean takes the checkpoints that have the value, a
+//! slope the remaining ones at their own index.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -66,7 +72,7 @@ use super::rescore::{self, Trapped};
 use super::slopes::{
     self, ArmVariance, PairedDelta, PerMillionTokens, PerTokenStatus, ProblemSeries, StageSeries,
 };
-use super::stages::{Pricing, Stage};
+use super::stages::{Pricing, Stage, Tokens};
 use super::stats;
 
 /// The report JSON's file name, beside the run record.
@@ -74,7 +80,7 @@ pub const REPORT_JSON: &str = "rdm-scbench-report.json";
 /// The rendered markdown report's file name, beside the run record.
 pub const REPORT_MD: &str = "rdm-scbench-report.md";
 /// The report JSON's schema version.
-pub const REPORT_SCHEMA: u32 = 6;
+pub const REPORT_SCHEMA: u32 = 7;
 /// The arm lift is priced against when `--lift-against` is not given.
 pub const DEFAULT_LIFT_AGAINST: &str = "just-solve";
 /// The summary metrics lift is priced on, in report order.
@@ -289,7 +295,8 @@ pub struct StageCheckpoint {
 }
 
 /// One lane stage over an arm's seeds: per seed, the stage's sum over the
-/// checkpoints with an inference record divided by their number.
+/// checkpoints with a breakdown ([`outputs::CheckpointOutput::stages`])
+/// divided by their number.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StageFigures {
     /// Dollars per checkpoint; `null` without a model file.
@@ -428,7 +435,7 @@ pub struct ArmReport {
     /// Every checkpoint, problem by problem, in `(order, name)` order.
     pub checkpoints: Vec<CheckpointReport>,
     /// Cost and tokens per checkpoint by lane stage ([`Stage`] key); `null`
-    /// for a control arm and for an arm with no inference record.
+    /// for a control arm and for an arm with no checkpoint breakdown.
     #[serde(default)]
     pub stage_costs: Option<BTreeMap<String, StageFigures>>,
     /// The arm's own spread, unpaired, of each of [`PAIRED_METRICS`]'
@@ -443,6 +450,13 @@ pub struct ArmReport {
     /// schema 6.
     #[serde(default)]
     pub dependency_trap: Option<DependencyTrap>,
+    /// Per metric, how many checkpoint values were left out of every figure
+    /// over the arm's seeds because SCBench recorded a non-finite one, keyed
+    /// as [`outputs::CheckpointOutput::left_out`]; `stages` counts the
+    /// checkpoints whose split by lane stage was, in an rdm arm only. Empty
+    /// when none was, `null` in a report saved before schema 7.
+    #[serde(default)]
+    pub non_finite_left_out: Option<BTreeMap<String, u64>>,
 }
 
 /// Whether an arm's trapped checkpoints were re-scored.
@@ -1015,33 +1029,38 @@ fn unit_values(unit: &Unit, expected: Option<&BTreeMap<String, u64>>) -> BTreeMa
         put(format!("scb_{s}_final"), &finals);
         put(format!("scb_{s}_change"), &changes);
     }
-    let inferences: Vec<_> = unit
-        .problems
-        .iter()
-        .flat_map(|p| &p.checkpoints)
-        .filter_map(|c| c.inference)
-        .collect();
-    if !inferences.is_empty() {
-        let sum = |f: &dyn Fn(&outputs::Inference) -> f64| inferences.iter().map(f).sum::<f64>();
-        let tokens = [
-            ("tokens_input", sum(&|i| i.tokens_input)),
-            ("tokens_output", sum(&|i| i.tokens_output)),
-            ("tokens_cache_read", sum(&|i| i.tokens_cache_read)),
-            ("tokens_cache_write", sum(&|i| i.tokens_cache_write)),
+    // Each usage figure over the checkpoints that have it; no key when none
+    // does.
+    let usage = |f: &dyn Fn(&outputs::Inference) -> Option<f64>| -> Vec<f64> {
+        checkpoints()
+            .filter_map(|c| f(c.inference.as_ref()?))
+            .collect()
+    };
+    let costs = usage(&|i| i.cost);
+    put(COST_PER_CHECKPOINT.to_owned(), &costs);
+    for (key, xs) in [
+        ("cost_usd", costs),
+        ("steps", usage(&|i| i.steps)),
+        ("wall_clock_seconds", usage(&|i| i.elapsed)),
+    ] {
+        if !xs.is_empty() {
+            v.insert(key.to_owned(), xs.iter().sum());
+        }
+    }
+    let tokens: Vec<_> = checkpoints().filter_map(|c| c.inference?.tokens).collect();
+    if !tokens.is_empty() {
+        let sum = |f: &dyn Fn(&Tokens) -> f64| tokens.iter().map(f).sum::<f64>();
+        let classes = [
+            ("tokens_input", sum(&|t| t.input)),
+            ("tokens_output", sum(&|t| t.output)),
+            ("tokens_cache_read", sum(&|t| t.cache_read)),
+            ("tokens_cache_write", sum(&|t| t.cache_write)),
         ];
-        v.insert("cost_usd".to_owned(), sum(&|i| i.cost));
-        #[allow(clippy::cast_precision_loss)]
-        v.insert(
-            COST_PER_CHECKPOINT.to_owned(),
-            sum(&|i| i.cost) / inferences.len() as f64,
-        );
-        v.insert("steps".to_owned(), sum(&|i| i.steps));
-        v.insert("wall_clock_seconds".to_owned(), sum(&|i| i.elapsed));
         v.insert(
             "tokens_total".to_owned(),
-            tokens.iter().map(|(_, t)| t).sum(),
+            classes.iter().map(|(_, t)| t).sum(),
         );
-        for (k, t) in tokens {
+        for (k, t) in classes {
             v.insert(k.to_owned(), t);
         }
     }
@@ -1050,6 +1069,24 @@ fn unit_values(unit: &Unit, expected: Option<&BTreeMap<String, u64>>) -> BTreeMa
         v.insert(LANE_FAILURES.to_owned(), lane.failures().count() as f64);
     }
     v
+}
+
+/// `arm`'s [`ArmReport::non_finite_left_out`]. The re-scored copies are not
+/// counted: only their solve outcomes feed a figure.
+fn non_finite_left_out(arm: &ArmUnits) -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    for key in arm
+        .units
+        .iter()
+        .flat_map(|u| &u.problems)
+        .flat_map(|p| &p.checkpoints)
+        .flat_map(|c| &c.left_out)
+        // A control arm has no figure by lane stage to leave anything out of.
+        .filter(|key| arm.group == ArmGroup::Rdm || key.as_str() != "stages")
+    {
+        *out.entry(key.clone()).or_insert(0) += 1;
+    }
+    out
 }
 
 /// `arm`'s dependency trap: its trapped checkpoints, unit by unit, and
@@ -1373,8 +1410,8 @@ fn arm_checkpoints(arm: &ArmUnits, subset: &[String]) -> Vec<CheckpointReport> {
 /// a model file.
 type StageValue = (Option<f64>, f64);
 
-/// Per stage, one unit's [`StageValue`] over its checkpoints with an
-/// inference record; `None` when it has none.
+/// Per stage, one unit's [`StageValue`] over its checkpoints with a
+/// breakdown; `None` when it has none.
 #[allow(clippy::cast_precision_loss)]
 fn unit_stage_values(unit: &Unit) -> Option<BTreeMap<Stage, StageValue>> {
     let breakdowns: Vec<_> = unit
@@ -1399,8 +1436,8 @@ fn unit_stage_values(unit: &Unit) -> Option<BTreeMap<Stage, StageValue>> {
     )
 }
 
-/// An rdm arm's [`ArmReport::stage_costs`]; `None` when no unit has an
-/// inference record.
+/// An rdm arm's [`ArmReport::stage_costs`]; `None` when no unit has a
+/// checkpoint with a breakdown.
 fn arm_stage_costs(arm: &ArmUnits) -> Option<BTreeMap<String, StageFigures>> {
     let units: Vec<_> = arm
         .units
@@ -1537,10 +1574,11 @@ fn cost_per_lift(reports: &[ArmReport], infos: &[MetricInfo], against: &str) -> 
 struct ProblemValues {
     /// Each of [`PAIRED_METRICS`]' slope against the checkpoint index.
     slopes: BTreeMap<&'static str, f64>,
-    /// Tokens over the checkpoints with an inference record, every class
-    /// summed; `None` with none.
+    /// Tokens over the checkpoints with a token figure, every class summed;
+    /// `None` with none.
     tokens: Option<f64>,
-    /// The same per lane stage; rdm arms with a breakdown only.
+    /// Tokens per lane stage over the checkpoints with a breakdown (those
+    /// that have a cost too); rdm arms with one only.
     stage_tokens: Option<BTreeMap<Stage, f64>>,
 }
 
@@ -1551,11 +1589,6 @@ fn paired_value(metric: &str, c: &outputs::CheckpointOutput) -> Option<f64> {
         "scb_verbosity" => c.scb_check?.verbosity,
         _ => c.cognitive?.application.per_kloc(),
     }
-}
-
-/// Every token class of `i`, summed (as `tokens_total`).
-fn inference_tokens(i: &outputs::Inference) -> f64 {
-    i.tokens_input + i.tokens_output + i.tokens_cache_read + i.tokens_cache_write
 }
 
 /// Per problem, one unit's [`ProblemValues`]. A checkpoint's index is its
@@ -1578,9 +1611,12 @@ fn problem_values(unit: &Unit, rdm: bool) -> BTreeMap<String, ProblemValues> {
                     Some((m, slopes::ols_slope(&points)?))
                 })
                 .collect();
-            let inferences: Vec<_> = p.checkpoints.iter().filter_map(|c| c.inference).collect();
-            let tokens =
-                (!inferences.is_empty()).then(|| inferences.iter().map(inference_tokens).sum());
+            let totals: Vec<f64> = p
+                .checkpoints
+                .iter()
+                .filter_map(|c| Some(c.inference?.tokens?.total()))
+                .collect();
+            let tokens = (!totals.is_empty()).then(|| totals.iter().sum());
             let breakdowns: Vec<_> = p
                 .checkpoints
                 .iter()
@@ -1915,6 +1951,7 @@ pub(super) fn build(
             },
             variance: Some(arm_variances(arm)),
             dependency_trap: Some(dependency_trap(arm, expected)),
+            non_finite_left_out: Some(non_finite_left_out(arm)),
         });
     }
 
@@ -2630,6 +2667,37 @@ fn render_dependency_trap(out: &mut String, report: &Report) {
     out.push('\n');
 }
 
+/// The `## Non-finite values left out` section: per arm and metric, how
+/// many checkpoint values no figure includes.
+fn render_left_out(out: &mut String, report: &Report) {
+    out.push_str("## Non-finite values left out\n\n");
+    let rows: Vec<Vec<String>> = report
+        .arms
+        .iter()
+        .flat_map(|a| {
+            a.non_finite_left_out
+                .iter()
+                .flatten()
+                .map(|(metric, n)| vec![a.name.clone(), metric.clone(), n.to_string()])
+        })
+        .collect();
+    if rows.is_empty() {
+        out.push_str("SCBench recorded no non-finite value in a field this report uses.\n\n");
+        return;
+    }
+    table(
+        out,
+        &strings(&["arm", "metric", "checkpoint values left out"]),
+        &rows,
+    );
+    out.push_str(
+        "SCBench recorded `Infinity`, `-Infinity` or `NaN` for these values, or for something \
+         they are computed from. They are in no rate, mean, slope or interval of this report. \
+         `stages` counts the checkpoints left out of the figures by lane stage because their \
+         recorded cost or tokens are non-finite.\n\n",
+    );
+}
+
 /// Renders `report` as markdown.
 pub fn render_markdown(report: &Report) -> String {
     let mut out = String::new();
@@ -2698,6 +2766,7 @@ pub fn render_markdown(report: &Report) -> String {
         &rows,
     );
     render_dependency_trap(&mut out, report);
+    render_left_out(&mut out, report);
 
     let has_split = report.arms.iter().any(|a| {
         EROSION
@@ -3074,6 +3143,7 @@ mod tests {
                 Breakdown::reconcile(None, cost.unwrap_or(0.0), &recorded, cost.is_some())
             }),
             cognitive: None,
+            left_out: Vec::new(),
         }
     }
 
@@ -3124,6 +3194,92 @@ mod tests {
         // Without the manifest's counts, the stopped problem's last observed
         // checkpoint is its last.
         assert_eq!(unit_values(&unit, None)[LAST_CHECKPOINT_SOLVE_RATE], 0.5);
+    }
+
+    #[test]
+    fn a_usage_figure_no_checkpoint_has_is_absent_not_zero() {
+        let unit = |inferences: &[outputs::Inference]| Unit {
+            seed: Some(1),
+            problems: vec![ProblemOutput {
+                problem: "p".to_owned(),
+                checkpoints: inferences
+                    .iter()
+                    .map(|&i| outputs::CheckpointOutput {
+                        inference: Some(i),
+                        ..staged("c", None, None)
+                    })
+                    .collect(),
+            }],
+            lane: None,
+            trapped: Vec::new(),
+            rescored: None,
+        };
+        let none = outputs::Inference {
+            elapsed: None,
+            cost: None,
+            steps: None,
+            tokens: None,
+        };
+        let usage = |u: &Unit| -> BTreeMap<String, f64> {
+            unit_values(u, None)
+                .into_iter()
+                .filter(|(k, _)| USAGE.contains(&k.as_str()))
+                .collect()
+        };
+        let empty = unit(&[none, none]);
+        assert_eq!(usage(&empty), BTreeMap::new());
+        assert_eq!(problem_values(&empty, false)["p"].tokens, None);
+
+        // Each figure is over the checkpoints that have it.
+        let some = unit(&[
+            outputs::Inference {
+                cost: Some(2.0),
+                ..none
+            },
+            outputs::Inference {
+                steps: Some(4.0),
+                ..none
+            },
+        ]);
+        assert_eq!(
+            usage(&some),
+            BTreeMap::from([
+                ("cost_usd".to_owned(), 2.0),
+                (COST_PER_CHECKPOINT.to_owned(), 2.0),
+                ("steps".to_owned(), 4.0),
+            ])
+        );
+    }
+
+    #[test]
+    fn only_an_rdm_arm_counts_a_left_out_stage_split() {
+        let arm = |group| ArmUnits {
+            name: "a".to_owned(),
+            group,
+            image: None,
+            units: vec![Unit {
+                seed: Some(1),
+                problems: vec![ProblemOutput {
+                    problem: "p".to_owned(),
+                    checkpoints: vec![outputs::CheckpointOutput {
+                        left_out: vec!["cost_usd".to_owned(), "stages".to_owned()],
+                        ..staged("c", None, None)
+                    }],
+                }],
+                lane: None,
+                trapped: Vec::new(),
+                rescored: None,
+            }],
+        };
+        let cost = ("cost_usd".to_owned(), 1);
+        assert_eq!(
+            non_finite_left_out(&arm(ArmGroup::Control)),
+            BTreeMap::from([cost.clone()])
+        );
+        assert_eq!(
+            non_finite_left_out(&arm(ArmGroup::Rdm)),
+            BTreeMap::from([cost, ("stages".to_owned(), 1)])
+        );
     }
 
     #[test]

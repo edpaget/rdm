@@ -46,6 +46,7 @@ use super::lane;
 use super::manifest::{Agent, ArmImage, Pin, Problems, Rdm};
 use super::outputs::SNAPSHOT_DIR;
 use super::plan::{self, CommandSpec, RescoreStep, Tools};
+use super::pyjson;
 use super::rdm_image;
 use super::redact;
 use super::rescore;
@@ -246,7 +247,8 @@ fn read_run_info(problem_dir: &Path) -> Option<RunInfo> {
 
 /// Whether the checkpoint at `dir` finished, by SCBench's artifact rule: it
 /// has a snapshot and a readable inference result without
-/// `had_error: true`.
+/// `had_error: true`. A non-finite value does not make the result
+/// unreadable, since SlopCodeBench reads its own file back ([`pyjson`]).
 fn checkpoint_finished(dir: &Path) -> bool {
     if !dir.join(SNAPSHOT_DIR).is_dir() {
         return false;
@@ -254,7 +256,7 @@ fn checkpoint_finished(dir: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(dir.join(INFERENCE_RESULT_FILE)) else {
         return false;
     };
-    serde_json::from_str::<Value>(&text)
+    pyjson::from_str::<Value>(&text)
         .is_ok_and(|v| v.get("had_error").and_then(Value::as_bool) != Some(true))
 }
 
@@ -932,6 +934,28 @@ mod tests {
             2,
             true,
             Some(r#"{"had_error": true}"#),
+        );
+        let got = left(tmp.path());
+        assert_eq!(got.finished, ["checkpoint_1"]);
+        assert_eq!(got.resume_from.as_deref(), Some("checkpoint_2"));
+    }
+
+    #[test]
+    fn a_non_finite_value_leaves_a_checkpoint_finished() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        checkpoint(
+            tmp.path(),
+            "checkpoint_1",
+            1,
+            true,
+            Some(r#"{"had_error": false, "elapsed": Infinity}"#),
+        );
+        checkpoint(
+            tmp.path(),
+            "checkpoint_2",
+            2,
+            true,
+            Some(r#"{"had_error": true, "elapsed": Infinity}"#),
         );
         let got = left(tmp.path());
         assert_eq!(got.finished, ["checkpoint_1"]);

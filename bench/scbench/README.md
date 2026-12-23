@@ -441,6 +441,10 @@ erosion metrics at the last checkpoint and their change since the first
 snapshot), the application erosion per checkpoint with its change from the
 previous one, cost, tokens, agent wall-clock and the lane-failure count.
 Each figure carries a 95% bootstrap interval over seeds.
+A value SCBench recorded as `Infinity`, `-Infinity` or `NaN` is left out of
+every figure and counted per arm and metric (`non_finite_left_out`, report
+schema 7; see [`docs/scbench-benchmark.md`](../../docs/scbench-benchmark.md)
+§ "Metrics").
 It also gives every `rdm` arm's difference from every `control` arm, with an
 interval. A unit whose eval never finished is listed under `skipped_runs`
 rather than counted. A phase 1 to 4 run record (one seed, no `schema`) is
@@ -643,7 +647,12 @@ Dollars are each message's tokens at the run's model-file prices (recorded
 as `model_file.source`), with a 1-hour cache write at 2x input; with no
 model file all stage dollars are `null` and only tokens split. Then
 `unattributed` is the checkpoint's recorded cost and tokens minus every
-other stage, so the stages always sum to the recorded totals. It holds
+other stage, so a checkpoint's stages always sum to its recorded totals. A
+checkpoint whose recorded cost or tokens are non-finite has no totals to
+split: it is left out of every stage figure, its finite half included, and
+counted as `stages` in the arm's `non_finite_left_out`. The shares of recorded
+cost then need not add up to 100%, since the arm's cost per checkpoint can
+cover a checkpoint the split does not. `unattributed` holds
 Claude Code's own haiku side calls (always: they are in the recorded totals
 but never traced), models the model file does not price, and any usage
 whose trace file the export did not copy into the checkpoint (only new
@@ -700,8 +709,8 @@ across checkpoints, not where it ends. The estimators live in
   `matched_problems` beside `problems`, so a costlier arm cannot win on
   budget alone.
 - **Tokens.** A problem's spend on one seed is every token class (input,
-  output, cache read, cache write) summed over its checkpoints with an
-  inference record, the same sum as `tokens_total`. `tokens` is the paired
+  output, cache read, cache write) summed over its checkpoints with a token
+  figure, the same sum as `tokens_total`. `tokens` is the paired
   difference of those spends, with the same bootstrap. `stage_tokens` pairs
   each lane stage's tokens the same way, only when both arms record stages
   (two rdm arms); otherwise it is `null` and the markdown says why. The

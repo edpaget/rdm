@@ -99,6 +99,7 @@ pub mod manifest;
 pub mod outputs;
 pub mod plan;
 pub mod power;
+mod pyjson;
 pub mod rdm_image;
 pub mod redact;
 pub mod report;
