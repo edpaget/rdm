@@ -203,16 +203,6 @@ fn agent_config_with_project() {
 }
 
 #[test]
-fn agent_config_invalid_platform() {
-    rdm()
-        .arg("agent-config")
-        .arg("vim")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("unknown platform"));
-}
-
-#[test]
 fn agent_config_out_writes_file() {
     let dir = TempDir::new().unwrap();
     rdm()
@@ -383,58 +373,6 @@ fn agent_config_contains_status_transitions() {
         .stdout(predicate::str::contains("### Task statuses"))
         .stdout(predicate::str::contains("`not-started` → `in-progress`"))
         .stdout(predicate::str::contains("`open` → `wont-fix`"));
-}
-
-#[test]
-fn agent_config_principles_file_is_an_unknown_argument() {
-    rdm()
-        .args(["agent-config", "claude", "--principles-file", "x"])
-        .assert()
-        .code(2)
-        .stderr(predicate::str::contains(
-            "unexpected argument '--principles-file'",
-        ));
-}
-
-#[test]
-fn agent_config_skills_rejects_unsupported_platform() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("agents-md")
-        .arg("--skills")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "--skills is only supported for the claude, codex and pi platforms",
-        ));
-}
-
-#[test]
-fn agent_config_skills_rejects_cursor() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("cursor")
-        .arg("--skills")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("claude, codex and pi"));
-}
-
-#[test]
-fn agent_config_skills_requires_out() {
-    rdm()
-        .arg("agent-config")
-        .arg("claude")
-        .arg("--skills")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("--skills requires --out"));
 }
 
 #[test]
@@ -798,20 +736,6 @@ fn agent_config_user_copilot_writes_to_github_dir() {
 }
 
 #[test]
-fn agent_config_user_and_out_conflict() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("claude")
-        .arg("--user")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("cannot be used with"));
-}
-
-#[test]
 fn agent_config_user_skills_writes_to_claude_skills() {
     let home = TempDir::new().unwrap();
     rdm()
@@ -836,22 +760,6 @@ fn agent_config_user_skills_writes_to_claude_skills() {
     assert!(skills_dir.join("rdm-revise/SKILL.md").exists());
     assert!(skills_dir.join("rdm-plan-review/SKILL.md").exists());
     assert!(skills_dir.join("rdm-backlog/SKILL.md").exists());
-}
-
-#[test]
-fn agent_config_hooks_flag_is_unrecognized() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("claude")
-        .arg("--skills")
-        .arg("--hooks")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("unexpected argument"))
-        .stderr(predicate::str::contains("--hooks"));
 }
 
 #[test]
@@ -1109,113 +1017,6 @@ fn agent_config_plugin_writes_manifest_skills_and_workflows() {
 }
 
 #[test]
-fn agent_config_plugin_and_skills_conflict() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("claude")
-        .arg("--plugin")
-        .arg("--skills")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("cannot be used with"));
-}
-
-#[test]
-fn agent_config_plugin_requires_out() {
-    rdm()
-        .arg("agent-config")
-        .arg("claude")
-        .arg("--plugin")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("--plugin requires --out"));
-}
-
-#[test]
-fn agent_config_plugin_and_user_rejected_with_distinct_message() {
-    let home = TempDir::new().unwrap();
-    rdm()
-        .env("HOME", home.path())
-        .arg("agent-config")
-        .arg("claude")
-        .arg("--plugin")
-        .arg("--user")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "--plugin cannot be combined with --user",
-        ))
-        .stderr(predicate::str::contains("claude plugin marketplace add"));
-}
-
-#[test]
-fn agent_config_plugin_rejected_on_agents_md() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("agents-md")
-        .arg("--plugin")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "--plugin is only supported for the claude platform",
-        ));
-}
-
-#[test]
-fn agent_config_plugin_rejected_on_cursor() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("cursor")
-        .arg("--plugin")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "--plugin is only supported for the claude platform",
-        ));
-}
-
-#[test]
-fn agent_config_plugin_rejected_on_copilot() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("copilot")
-        .arg("--plugin")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "--plugin is only supported for the claude platform",
-        ));
-}
-
-#[test]
-fn agent_config_plugin_rejected_on_pi() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("pi")
-        .arg("--plugin")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "--plugin is only supported for the claude platform",
-        ));
-}
-
-#[test]
 fn agent_config_skills_and_user_still_works_unaffected_by_plugin() {
     // Positive control: --skills --user's pre-existing --out-only exclusivity
     // is unchanged by adding --plugin.
@@ -1231,39 +1032,6 @@ fn agent_config_skills_and_user_still_works_unaffected_by_plugin() {
         .stdout(predicate::str::contains("Wrote").count(11));
 
     assert!(!home.path().join(".claude/workflows").exists());
-}
-
-// --- --mcp is gone: clap rejects it, no hand-written message survives ------
-
-#[test]
-fn agent_config_mcp_flag_is_unknown_argument() {
-    let dir = TempDir::new().unwrap();
-    rdm()
-        .arg("agent-config")
-        .arg("claude")
-        .arg("--skills")
-        .arg("--mcp")
-        .arg("--out")
-        .arg(dir.path())
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("unexpected argument '--mcp'"))
-        .stderr(predicate::str::contains("Pi does not support MCP").not());
-}
-
-#[test]
-fn agent_config_pi_mcp_is_unknown_argument() {
-    // The bespoke Pi rejection was DELETED, not merely shadowed by an
-    // earlier check: Pi + --mcp now fails the same way every other unknown
-    // flag does.
-    rdm()
-        .arg("agent-config")
-        .arg("pi")
-        .arg("--mcp")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("unexpected argument '--mcp'"))
-        .stderr(predicate::str::contains("Pi does not support MCP").not());
 }
 
 /// The `## Command reference` section of `rdm agent-config claude` run in

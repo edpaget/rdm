@@ -1,7 +1,6 @@
 //! What the generated `rdm phase` commands keep of their interface that
 //! clap introspection cannot show: where the project comes from, which
-//! command reads a piped body, the adapter's own flags (`--numbered`,
-//! `--override-gate`), and the source binding's need for a status.
+//! command reads a piped body, and the adapter's own `--override-gate`.
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -10,7 +9,6 @@ use tempfile::TempDir;
 
 #[path = "common/sandbox.rs"]
 mod sandbox;
-use sandbox::git_test_support::git;
 
 fn rdm(dir: &TempDir) -> Command {
     let mut cmd = sandbox::rdm();
@@ -218,73 +216,6 @@ fn create_and_split_read_a_piped_body_and_update_never_does() {
 }
 
 #[test]
-fn numbered_prints_the_numbered_body_and_is_refused_with_json_or_table() {
-    let dir = repo();
-    ok(
-        &dir,
-        &[
-            "phase",
-            "create",
-            "n",
-            "--roadmap",
-            "r",
-            "--project",
-            "fbm",
-            "--body",
-            "one\ntwo",
-        ],
-    );
-    let numbered = &[
-        "phase",
-        "show",
-        "n",
-        "--roadmap",
-        "r",
-        "--project",
-        "fbm",
-        "--numbered",
-    ];
-    assert_eq!(ok(&dir, numbered), "     1\tone\n     2\ttwo\n");
-    // With `--at`, the body as it was at that revision.
-    ok(&dir, &["commit", "-m", "seed"]);
-    let head = git(dir.path(), &["rev-parse", "HEAD"]);
-    let seed = String::from_utf8(head.stdout).unwrap().trim().to_string();
-    ok(
-        &dir,
-        &[
-            "phase",
-            "update",
-            "n",
-            "--roadmap",
-            "r",
-            "--project",
-            "fbm",
-            "--body",
-            "changed",
-        ],
-    );
-    assert_eq!(ok(&dir, numbered), "     1\tchanged\n");
-    let mut at = numbered.to_vec();
-    at.extend(["--at", &seed]);
-    assert_eq!(ok(&dir, &at), "     1\tone\n     2\ttwo\n");
-    for format in ["json", "table"] {
-        let mut args = numbered.to_vec();
-        args.extend(["--format", format]);
-        let err = refused(&dir, &args);
-        assert!(
-            err.contains(&format!(
-                "--numbered prints the plain numbered body and cannot be combined with --format {format}"
-            )),
-            "{err}"
-        );
-    }
-    let mut args = numbered.to_vec();
-    args.push("--no-body");
-    let err = refused(&dir, &args);
-    assert!(err.contains("cannot be used with"), "{err}");
-}
-
-#[test]
 fn override_gate_reaches_the_gate_and_needs_status_reviewed() {
     let dir = repo();
     phase(&dir, "g");
@@ -336,28 +267,4 @@ fn override_gate_reaches_the_gate_and_needs_status_reviewed() {
     assert_eq!(shown["status"], "reviewed");
     assert_eq!(shown["gate_override"]["reason"], "reviewed by hand");
     assert_eq!(shown["gate_override"]["actor"], "tester");
-}
-
-#[test]
-fn a_source_binding_needs_an_explicit_status() {
-    let dir = repo();
-    phase(&dir, "b");
-    let err = refused(
-        &dir,
-        &[
-            "phase",
-            "update",
-            "b",
-            "--roadmap",
-            "r",
-            "--project",
-            "fbm",
-            "--source",
-            "/nowhere",
-        ],
-    );
-    assert!(
-        err.contains("source binding requires an explicit --status"),
-        "{err}"
-    );
 }

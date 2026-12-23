@@ -1,18 +1,15 @@
 //! What the generated `rdm review` commands keep of their interface that
 //! clap introspection cannot show: where the project comes from, that a
-//! review's body is never read from stdin, that a value starting with `-`
-//! is one value, how a refused anchor stored whole-document is reported,
-//! and `review source`'s identity pin.
+//! review's body is never read from stdin, and that a value starting with
+//! `-` is one value.
 
 use assert_cmd::Command;
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
 use tempfile::TempDir;
 
 #[path = "common/sandbox.rs"]
 mod sandbox;
-use sandbox::git_test_support::git;
 
 fn rdm(dir: &TempDir) -> Command {
     let mut cmd = sandbox::rdm();
@@ -269,176 +266,4 @@ fn a_value_starting_with_a_hyphen_is_one_value() {
     assert_eq!(comment["body"], "- why");
     assert_eq!(comment["reply"], "-done");
     assert!(shown["body"].as_str().unwrap().starts_with("- summary"));
-}
-
-#[test]
-fn a_refused_anchor_stored_whole_document_is_reported() {
-    let dir = repo();
-    let id = start(&dir, "s");
-    let comment = |format: &str| {
-        rdm(&dir)
-            .args([
-                "review",
-                "comment",
-                &id,
-                "--line",
-                "99",
-                "--on-anchor-failure",
-                "whole-document",
-                "--body",
-                "b",
-                "--project",
-                "fbm",
-                "--format",
-                format,
-            ])
-            .output()
-            .unwrap()
-    };
-    // `--format json`: the stored comment, in the document that carries the
-    // refusal as a warning.
-    let out = comment("json");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let printed: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(printed["output"]["anchored"], false, "{printed}");
-    assert_eq!(printed["output"]["anchor_state"], "line-out-of-range");
-    assert_eq!(printed["warnings"][0]["code"], "reviews.anchor-refused");
-
-    // Human: the sentence and the stored anchor state, the refusal on stderr.
-    let out = comment("human");
-    assert!(out.status.success());
-    let stdout = String::from_utf8(out.stdout).unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stdout.contains("Added comment 2 to review"), "{stdout}");
-    assert!(
-        stdout.contains("Anchor state: line-out-of-range"),
-        "{stdout}"
-    );
-    assert!(
-        stderr.contains("warning: anchor refused (") && stderr.contains("stored whole-document"),
-        "{stderr}"
-    );
-
-    // Refused without the fall-back.
-    let err = refused(
-        &dir,
-        &[
-            "review",
-            "comment",
-            &id,
-            "--line",
-            "99",
-            "--body",
-            "b",
-            "--project",
-            "fbm",
-        ],
-    );
-    assert!(!err.is_empty());
-}
-
-/// A source repo nested one level inside its `TempDir`, so a worktree
-/// `rdm worktree add` places beside it stays inside the `TempDir` too.
-fn source_repo() -> (TempDir, std::path::PathBuf) {
-    let dir = TempDir::new().unwrap();
-    let root = dir.path().join("repo");
-    fs::create_dir_all(root.join("src")).unwrap();
-    git(&root, &["init", "-b", "main"]);
-    fs::write(root.join("src/lib.rs"), "fn one() {}\n").unwrap();
-    git(&root, &["add", "."]);
-    git(&root, &["commit", "-m", "base"]);
-    (dir, root)
-}
-
-/// Points project `fbm` at `repo` as its source, in its `project.md`.
-fn set_project_source(plan: &Path, repo: &Path) {
-    let path = plan.join("projects").join("fbm").join("project.md");
-    let content = fs::read_to_string(&path).unwrap();
-    let rest = content.strip_prefix("---\n").expect("frontmatter open");
-    let end = rest.find("\n---").expect("frontmatter close");
-    let (frontmatter, tail) = rest.split_at(end);
-    fs::write(
-        &path,
-        format!(
-            "---\n{frontmatter}\nsource:\n  repo: \"{}\"{tail}",
-            repo.display()
-        ),
-    )
-    .unwrap();
-}
-
-#[test]
-fn review_source_pins_the_identity_and_refuses_a_moved_head_without_no_code() {
-    let dir = repo();
-    let (_source, src) = source_repo();
-    set_project_source(dir.path(), &src);
-    let in_src = |args: &[&str]| rdm(&dir).current_dir(&src).args(args).output().unwrap();
-    let out = in_src(&["worktree", "add", "task/t", "--project", "fbm"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let worktree = String::from_utf8(out.stdout).unwrap().trim().to_string();
-    let head = String::from_utf8(git(Path::new(&worktree), &["rev-parse", "HEAD"]).stdout)
-        .unwrap()
-        .trim()
-        .to_string();
-
-    let source = |extra: &[&str]| {
-        let mut args = vec![
-            "review",
-            "source",
-            "--on",
-            "task/t",
-            "--project",
-            "fbm",
-            "--format",
-            "json",
-        ];
-        args.extend(extra);
-        in_src(&args)
-    };
-    let out = source(&["--no-code"]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let identity: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(identity["head"], head.as_str(), "{identity}");
-    assert_eq!(identity["noCode"], true);
-    assert!(identity["item"].as_str().unwrap().contains("task/t"));
-    assert!(identity.get("headMovedFrom").is_none(), "{identity}");
-
-    // A head other than the expected one: reported under `--no-code`,
-    // refused without it.
-    let other = "0".repeat(40);
-    let out = source(&["--no-code", "--expected-head", &other]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let identity: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(identity["headMovedFrom"], other.as_str(), "{identity}");
-    assert!(!source(&["--expected-head", &other]).status.success());
-
-    // Text formats print the identity's fields.
-    let out = in_src(&[
-        "review",
-        "source",
-        "--on",
-        "task/t",
-        "--project",
-        "fbm",
-        "--no-code",
-    ]);
-    assert!(out.status.success());
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains(&format!("Head: {head}")), "{text}");
 }

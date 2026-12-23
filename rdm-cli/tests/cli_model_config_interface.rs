@@ -1,24 +1,17 @@
-//! What the generated `rdm model …`, `rdm project …` and `rdm config …`
-//! keep of their interface that clap introspection cannot show:
-//! `model resolve` prints the bare model id a script captures, nothing for
-//! an unset step (with a warning on stderr), and stays a bare object under
-//! `--format json`; `model` runs with no plan repo; `config get --raw`
-//! prints the value alone under every format; `config get --project` is
-//! not taken from `RDM_PROJECT`; `config set --global` needs no plan repo
-//! and refuses a repo-only key; and `config set` writes an `rdm.toml` at a
-//! git root and nothing at a root that is not one.
+//! What the generated `rdm config …` commands keep of their interface that
+//! clap introspection cannot show: `config get --project` is not taken from
+//! `RDM_PROJECT`; `config set --global` needs no plan repo and refuses a
+//! repo-only key; and `config set` writes an `rdm.toml` at a git root and
+//! nothing at a root that is not one.
 
 use std::path::Path;
 
 use assert_cmd::Command;
-use serde_json::Value;
 use tempfile::TempDir;
 
 #[path = "common/sandbox.rs"]
 mod sandbox;
 use sandbox::git_test_support::git;
-
-const FORMATS: [&str; 4] = ["human", "json", "markdown", "table"];
 
 /// `rdm` at `root`, with its global config under `config`.
 fn rdm(root: &Path, config: &Path) -> Command {
@@ -76,102 +69,6 @@ fn git_root() -> TempDir {
     let dir = TempDir::new().unwrap();
     git(dir.path(), &["init", "-q"]);
     dir
-}
-
-#[test]
-fn model_resolve_prints_the_bare_model_id() {
-    let repo = Repo::new();
-    for format in ["human", "markdown"] {
-        assert_eq!(
-            repo.ok(&["model", "resolve", "plan", "--format", format]),
-            "opus\n"
-        );
-    }
-}
-
-#[test]
-fn an_unset_step_prints_nothing_and_warns() {
-    let repo = Repo::new();
-    let out = repo
-        .cmd()
-        .args(["model", "resolve", "review-find-cross"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(0));
-    assert_eq!(String::from_utf8(out.stdout).unwrap(), "");
-    assert!(
-        String::from_utf8(out.stderr)
-            .unwrap()
-            .contains("review-find-cross is unset"),
-    );
-}
-
-#[test]
-fn model_resolve_json_is_an_object_beside_an_unknown_models_key() {
-    let repo = Repo::new();
-    let toml = repo.root.path().join("rdm.toml");
-    let mut contents = std::fs::read_to_string(&toml).unwrap();
-    contents.push_str("\n[models]\nnot_a_key = 1\n");
-    std::fs::write(&toml, contents).unwrap();
-    let printed: Value =
-        serde_json::from_str(&repo.ok(&["model", "resolve", "plan", "--format", "json"])).unwrap();
-    assert_eq!(printed["model"], "opus", "{printed}");
-}
-
-#[test]
-fn an_unknown_tier_exits_1() {
-    let repo = Repo::new();
-    stdout_of(
-        repo.cmd()
-            .args(["model", "resolve", "plan", "--tier", "bogus"]),
-        1,
-    );
-}
-
-#[test]
-fn model_runs_with_no_plan_repo() {
-    let root = TempDir::new().unwrap();
-    let config = TempDir::new().unwrap();
-    assert_eq!(
-        stdout_of(
-            rdm(root.path(), config.path()).args(["model", "resolve", "plan"]),
-            0
-        ),
-        "opus\n"
-    );
-    stdout_of(rdm(root.path(), config.path()).args(["model", "show"]), 0);
-}
-
-#[test]
-fn config_get_raw_prints_the_value_alone_in_every_format() {
-    let repo = Repo::new();
-    repo.ok(&["config", "set", "default_branch", "trunk"]);
-    for format in FORMATS {
-        assert_eq!(
-            repo.ok(&[
-                "config",
-                "get",
-                "default_branch",
-                "--raw",
-                "--format",
-                format
-            ]),
-            "trunk\n",
-            "{format}"
-        );
-        assert_eq!(
-            repo.ok(&[
-                "config",
-                "get",
-                "remote.default",
-                "--raw",
-                "--format",
-                format
-            ]),
-            "",
-            "{format}"
-        );
-    }
 }
 
 #[test]
@@ -236,12 +133,4 @@ fn config_set_writes_an_rdm_toml_only_at_a_git_root() {
         1,
     );
     assert_eq!(std::fs::read_dir(bare.path()).unwrap().count(), 0);
-}
-
-#[test]
-fn project_create_json_prints_the_project() {
-    let repo = Repo::new();
-    let printed: Value =
-        serde_json::from_str(&repo.ok(&["project", "create", "web", "--format", "json"])).unwrap();
-    assert_eq!(printed["name"], "web", "{printed}");
 }

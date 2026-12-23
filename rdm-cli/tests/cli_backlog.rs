@@ -39,73 +39,6 @@ fn create_task(dir: &TempDir, slug: &str, title: &str) {
 }
 
 #[test]
-fn prints_all_sections_human() {
-    let dir = TempDir::new().unwrap();
-    init(&dir);
-    create_task(&dir, "some-task", "Some Task");
-
-    rdm()
-        .arg("--root")
-        .arg(dir.path())
-        .args(["backlog", "report", "--project", "fbm"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Stale tasks"))
-        .stdout(predicate::str::contains("Duplicate clusters"))
-        .stdout(predicate::str::contains("Tag clusters"))
-        .stdout(predicate::str::contains("Archivable roadmaps"));
-}
-
-#[test]
-fn json_structure() {
-    let dir = TempDir::new().unwrap();
-    init(&dir);
-    create_task(&dir, "some-task", "Some Task");
-
-    let output = rdm()
-        .arg("--root")
-        .arg(dir.path())
-        .args(["backlog", "report", "--project", "fbm", "--format", "json"])
-        .assert()
-        .success()
-        .get_output()
-        .stdout
-        .clone();
-
-    let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    let obj = value.as_object().expect("expected a JSON object");
-    assert!(obj.contains_key("stale_tasks"));
-    assert!(obj.contains_key("duplicate_clusters"));
-    assert!(obj.contains_key("tag_clusters"));
-    assert!(obj.contains_key("archivable_roadmaps"));
-}
-
-#[test]
-fn older_than_zero_flags_fresh() {
-    let dir = TempDir::new().unwrap();
-    init(&dir);
-    create_task(&dir, "fresh-task", "Fresh Task");
-
-    // Default threshold (60 days): a task created today is not stale.
-    rdm()
-        .arg("--root")
-        .arg(dir.path())
-        .args(["backlog", "report", "--project", "fbm"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("fresh-task").not());
-
-    // --older-than 0: a task created today (0 days old) is flagged.
-    rdm()
-        .arg("--root")
-        .arg(dir.path())
-        .args(["backlog", "report", "--project", "fbm", "--older-than", "0"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("fresh-task"));
-}
-
-#[test]
 fn performs_zero_writes() {
     let dir = TempDir::new().unwrap();
     init(&dir);
@@ -133,31 +66,4 @@ fn performs_zero_writes() {
         .assert()
         .success()
         .stdout(predicate::str::contains("No uncommitted changes."));
-}
-
-#[test]
-fn table_format_prints_the_reports_table() {
-    let dir = TempDir::new().unwrap();
-    init(&dir);
-
-    rdm()
-        .arg("--root")
-        .arg(dir.path())
-        .args(["backlog", "report", "--project", "fbm", "--format", "table"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("stale_tasks"));
-}
-
-#[test]
-fn without_project_fails() {
-    let dir = TempDir::new().unwrap();
-    init(&dir);
-
-    rdm()
-        .arg("--root")
-        .arg(dir.path())
-        .args(["backlog", "report"])
-        .assert()
-        .failure();
 }

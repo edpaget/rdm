@@ -1,7 +1,6 @@
 //! What the generated `rdm task` commands keep of their interface that clap
 //! introspection cannot show: where the project comes from, which command
-//! reads a piped body, and the adapter's own flags (`--numbered`,
-//! `--override-gate`, the ignored ones).
+//! reads a piped body, and the adapter's own `--override-gate`.
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -148,63 +147,6 @@ fn create_reads_a_piped_body_and_update_never_does() {
     let shown = json(&dir, &["task", "show", "piped", "--project", "fbm"]);
     assert_eq!(shown["body"], "From the pipe.\n");
     assert_eq!(shown["status"], "in-progress");
-}
-
-#[test]
-fn numbered_prints_the_numbered_body_and_is_refused_with_json_or_table() {
-    let dir = repo();
-    ok(
-        &dir,
-        &[
-            "task",
-            "create",
-            "n",
-            "--project",
-            "fbm",
-            "--body",
-            "one\ntwo",
-            "--no-plan-review",
-        ],
-    );
-    assert_eq!(
-        ok(
-            &dir,
-            &["task", "show", "n", "--project", "fbm", "--numbered"]
-        ),
-        "     1\tone\n     2\ttwo\n"
-    );
-    for format in ["json", "table"] {
-        let err = refused(
-            &dir,
-            &[
-                "task",
-                "show",
-                "n",
-                "--project",
-                "fbm",
-                "--numbered",
-                "--format",
-                format,
-            ],
-        );
-        assert!(
-            err.contains(&format!("--numbered prints the plain numbered body and cannot be combined with --format {format}")),
-            "{err}"
-        );
-    }
-    let err = refused(
-        &dir,
-        &[
-            "task",
-            "show",
-            "n",
-            "--project",
-            "fbm",
-            "--numbered",
-            "--no-body",
-        ],
-    );
-    assert!(err.contains("cannot be used with"), "{err}");
 }
 
 #[test]

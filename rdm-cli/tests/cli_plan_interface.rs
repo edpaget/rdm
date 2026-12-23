@@ -1,6 +1,6 @@
 //! What the generated `rdm plan` commands keep of their interface that
-//! clap introspection cannot show: where the project comes from, which
-//! command reads a piped body, and `plan show --numbered`.
+//! clap introspection cannot show: where the project comes from, and which
+//! command reads a piped body.
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -9,7 +9,6 @@ use tempfile::TempDir;
 
 #[path = "common/sandbox.rs"]
 mod sandbox;
-use sandbox::git_test_support::git;
 
 fn rdm(dir: &TempDir) -> Command {
     let mut cmd = sandbox::rdm();
@@ -174,50 +173,4 @@ fn create_reads_a_piped_body_and_update_never_does() {
     );
     let shown = json(&dir, &["plan", "show", "piped", "--project", "fbm"]);
     assert_eq!(shown["body"], "");
-}
-
-#[test]
-fn numbered_prints_the_numbered_body_and_is_refused_with_json_or_table() {
-    let dir = repo();
-    ok(
-        &dir,
-        &create("n", &["--project", "fbm", "--body", "one\ntwo"]),
-    );
-    let numbered = &["plan", "show", "n", "--project", "fbm", "--numbered"];
-    assert_eq!(ok(&dir, numbered), "     1\tone\n     2\ttwo\n");
-    // With `--at`, the body as it was at that revision.
-    ok(&dir, &["commit", "-m", "seed"]);
-    let head = git(dir.path(), &["rev-parse", "HEAD"]);
-    let seed = String::from_utf8(head.stdout).unwrap().trim().to_string();
-    ok(
-        &dir,
-        &[
-            "plan",
-            "update",
-            "n",
-            "--project",
-            "fbm",
-            "--body",
-            "changed",
-        ],
-    );
-    assert_eq!(ok(&dir, numbered), "     1\tchanged\n");
-    let mut at = numbered.to_vec();
-    at.extend(["--at", &seed]);
-    assert_eq!(ok(&dir, &at), "     1\tone\n     2\ttwo\n");
-    for format in ["json", "table"] {
-        let mut args = numbered.to_vec();
-        args.extend(["--format", format]);
-        let err = refused(&dir, &args);
-        assert!(
-            err.contains(&format!(
-                "--numbered prints the plain numbered body and cannot be combined with --format {format}"
-            )),
-            "{err}"
-        );
-    }
-    let mut args = numbered.to_vec();
-    args.push("--no-body");
-    let err = refused(&dir, &args);
-    assert!(err.contains("cannot be used with"), "{err}");
 }

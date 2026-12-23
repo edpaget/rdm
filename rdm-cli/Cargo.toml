@@ -212,7 +212,7 @@ name = "cli_model"
 required-features = ["git", "ext-plans", "ext-models"]
 [[test]]
 name = "cli_model_config_interface"
-required-features = ["git", "ext-projects", "ext-plans", "ext-roadmaps", "ext-models"]
+required-features = ["git", "ext-projects", "ext-plans", "ext-roadmaps"]
 [[test]]
 name = "cli_next"
 required-features = ["ext-projects", "ext-roadmaps"]
@@ -254,7 +254,7 @@ name = "cli_review_change"
 required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-links", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
 [[test]]
 name = "cli_review_interface"
-required-features = ["ext-tasks", "ext-projects", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps", "ext-reviews"]
 [[test]]
 name = "cli_roadmap"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
