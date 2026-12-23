@@ -18,6 +18,7 @@
 //! references, its not-found error) (see [`rdm_kernel::kind`]) — and its code
 //! anchors as data ([`rdm_core::kind_links::PartAnnotation`]).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -361,8 +362,9 @@ pub enum BacklinkRef {
     /// A reference carried in the document's frontmatter.
     Field {
         /// The frontmatter field name (`"implements"`, or a change review's
-        /// `"head"`, `"base"`, or `"applied_commit"`).
-        field: &'static str,
+        /// `"head"`, `"base"`, or `"applied_commit"`), or the top-level key
+        /// of one the document's kind does not declare.
+        field: Cow<'static, str>,
         /// The intermediate document this reference was reached *through*,
         /// for a transitive backlink. `None` for a direct one.
         via: Option<DocRef>,
@@ -1056,7 +1058,7 @@ fn commit_refs(
                 BacklinkEntry {
                     document,
                     reference: BacklinkRef::Field {
-                        field: commit.field,
+                        field: Cow::Borrowed(commit.field),
                         via: None,
                     },
                 },
@@ -1516,11 +1518,13 @@ pub fn parse_backlink_target(
 /// Every edge whose target document [resolves](resolve_aliases) to
 /// `target`, a link to one of its parts included, is one entry when it is a
 /// body link — a document's or a part's, under [`LINKS_TO`] — or the entry
-/// of a reference field its kind lists in backlinks ([`Backlink::Waypoint`] or [`Backlink::Onward`]: a plan's or a
-/// change review's `implements`). A [`Backlink::Hidden`] field's entry (a
-/// roadmap's `phases`/`dependencies`, a plan's `supersedes`), a part's
-/// frontmatter reference and an undeclared frontmatter link are edges, but
-/// not backlinks.
+/// of a reference field its kind lists in backlinks ([`Backlink::Waypoint`]
+/// or [`Backlink::Onward`]: a plan's or a change review's `implements`), or
+/// a link under a frontmatter key its kind does not declare, whether an
+/// extension contributes the key or not. A [`Backlink::Hidden`] field's
+/// entry (a roadmap's `phases`/`dependencies`, a plan's `supersedes`), a
+/// link that is the whole value of another field of the kind itself and a
+/// part's frontmatter reference are edges, but not backlinks.
 ///
 /// On top of the direct references, exactly one transitive hop: for each
 /// document whose waypoint field names `target`, the documents whose onward
@@ -1549,7 +1553,7 @@ fn item_backlinks(
     let (target, _) = resolve_aliases(kinds, store, project, target)?;
     let mut entries = Vec::new();
     let push_field = |document: ReferringDoc,
-                      field: &'static str,
+                      field: Cow<'static, str>,
                       via: Option<DocRef>,
                       out: &mut Vec<BacklinkEntry>| {
         let entry = BacklinkEntry {
@@ -1576,7 +1580,11 @@ fn item_backlinks(
             });
             continue;
         }
-        let Some(reference) = listed_field(kinds, edge) else {
+        let reference = listed_field(kinds, edge);
+        let Some(field) = reference
+            .map(|reference| Cow::Borrowed(reference.field))
+            .or_else(|| undeclared_field(kinds, edge).map(|key| Cow::Owned(key.to_string())))
+        else {
             continue;
         };
         if resolve_aliases(kinds, store, project, found)?.0 != target {
@@ -1585,10 +1593,12 @@ fn item_backlinks(
         let Some(document) = ReferringDoc::new(kinds, &edge.source, edge.part()) else {
             continue;
         };
-        if reference.backlinks == Backlink::Waypoint && !waypoints.contains(&edge.source) {
+        if reference.is_some_and(|reference| reference.backlinks == Backlink::Waypoint)
+            && !waypoints.contains(&edge.source)
+        {
             waypoints.push(edge.source.clone());
         }
-        push_field(document, reference.field, None, &mut entries);
+        push_field(document, field, None, &mut entries);
     }
 
     // One hop: target → waypoint → onward referrer.
@@ -1608,7 +1618,7 @@ fn item_backlinks(
             {
                 push_field(
                     document,
-                    reference.field,
+                    Cow::Borrowed(reference.field),
                     Some(waypoint.clone()),
                     &mut entries,
                 );
@@ -1633,6 +1643,17 @@ fn listed_field(
     let field = path.field()?;
     let reference = kinds.kind(edge.source.kind())?.reference(field)?;
     (reference.rel == edge.rel && reference.backlinks != Backlink::Hidden).then_some(reference)
+}
+
+/// The top-level frontmatter key a frontmatter edge is under, when its
+/// source's kind does not declare it ([`Kind::own_field`]); `None` for a
+/// body link and for a part's frontmatter value.
+fn undeclared_field<'e>(kinds: &KindRegistry, edge: &'e Edge) -> Option<&'e str> {
+    let Locator::Field { path, part: None } = &edge.locator else {
+        return None;
+    };
+    let field = path.field()?;
+    (!kinds.kind(edge.source.kind())?.own_field(field)).then_some(field)
 }
 
 /// The source commit stamped on `doc` — the revision a code link in its
@@ -2322,7 +2343,7 @@ pub fn check_project(
             report.commit_links.push(CommitLinkFinding {
                 document,
                 reference: BacklinkRef::Field {
-                    field: commit.field,
+                    field: Cow::Borrowed(commit.field),
                     via: None,
                 },
                 uri: link.to_string(),

@@ -101,7 +101,8 @@ extension that lists files should require `"^0.1.9"`.
 `0.1.10` adds field contributions: the manifest's optional `fields` (see
 [Contributed fields](extension-host.md#contributed-fields)), and each
 registry kind's optional `contributed`, the fields every registered extension
-adds to it. Both are absent from the encoding when empty, so the change is
+adds to it, and the method `host/contributed`. Both properties are absent from
+the encoding when empty, so the change is
 additive, but an older host ignores `fields` — so an extension that declares
 any should require `"^0.1.10"`.
 
@@ -1266,6 +1267,7 @@ it does not know.
 | `host/relocate` | `{project, doc, to_layout}` | `null` |
 | `host/edges` | `{project, filter?, from?, to?}` | array of **Edge** |
 | `host/tag-counts` | `{project, kinds?}` | array of **TagUse** |
+| `host/contributed` | `{kind, content}` | array of **Contributed** (`0.1.10`) |
 
 ```json
 { "$comment": "host/list params",
@@ -1327,6 +1329,24 @@ it does not know.
   "type": "object", "required": ["project"],
   "properties": { "project": { "type": "string" },
                   "kinds": { "type": "array", "items": { "type": "string" } } } }
+```
+
+```json
+{ "$comment": "host/contributed params: a document of a kind, already read",
+  "type": "object", "required": ["kind", "content"],
+  "properties": { "kind": { "type": "string" }, "content": { "$comment": "Doc" } } }
+```
+
+```json
+{ "$comment": "Contributed: a field an extension adds to the kind, as the document has it",
+  "type": "object", "required": ["extension", "field", "value"],
+  "properties": {
+    "extension": { "type": "string" },
+    "field": { "type": "string" },
+    "value": { "$comment": "any JSON value, typed by the field's schema" },
+    "problems": { "type": "array", "items": {
+      "type": "object", "required": ["pointer", "problem"],
+      "properties": { "pointer": { "type": "string" }, "problem": { "type": "string" } } } } } }
 ```
 
 ### The workspace

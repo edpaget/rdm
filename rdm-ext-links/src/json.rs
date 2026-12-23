@@ -3,6 +3,8 @@
 //! (`backlinks`), the `link check` report, and what `migrate links`
 //! changed. A stable contract for scripts and agents.
 
+use std::borrow::Cow;
+
 use serde::Serialize;
 
 use crate::ops::{BacklinkEntry, ReferringDoc, Resolved};
@@ -141,7 +143,7 @@ pub struct BacklinkEntryJson {
     /// The frontmatter field the reference lives in, for a structural
     /// backlink.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub field: Option<&'static str>,
+    pub field: Option<Cow<'static, str>>,
     /// The intermediate document a transitive reference was reached
     /// through, as a `rdm:` URI.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -155,7 +157,7 @@ pub struct BacklinkEntryJson {
 struct BacklinkRefJsonParts {
     range_start: Option<usize>,
     range_end: Option<usize>,
-    field: Option<&'static str>,
+    field: Option<Cow<'static, str>>,
     via: Option<String>,
 }
 
@@ -170,7 +172,7 @@ fn backlink_ref_json_parts(reference: &crate::ops::BacklinkRef) -> BacklinkRefJs
         crate::ops::BacklinkRef::Field { field, via } => BacklinkRefJsonParts {
             range_start: None,
             range_end: None,
-            field: Some(*field),
+            field: Some(field.clone()),
             via: via.as_ref().map(|r| format!("rdm:{}", r.label())),
         },
         crate::ops::BacklinkRef::Anchor => BacklinkRefJsonParts {
@@ -216,7 +218,7 @@ pub struct CodeAnnotationJson {
     pub range_end: Option<usize>,
     /// The frontmatter field a structural reference lives in. Field only.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub field: Option<&'static str>,
+    pub field: Option<Cow<'static, str>>,
     /// The intermediate document a transitive reference was reached
     /// through, as an `rdm:` URI. Never set on a code annotation today.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -388,7 +390,7 @@ pub struct UnresolvedCommitJson {
     /// The review frontmatter field (`head`, `base`, `applied_commit`) the
     /// reference lives in, for a structural reference.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub field: Option<&'static str>,
+    pub field: Option<Cow<'static, str>>,
     /// The `rdm:` URI text.
     pub uri: String,
     /// The commit SHA exactly as the link wrote it.
@@ -739,7 +741,7 @@ mod tests {
         let finding = CommitLinkFinding {
             document: referring("note", "2026-07-01-1430-a1b2".to_string(), None),
             reference: crate::ops::BacklinkRef::Field {
-                field: "base",
+                field: "base".into(),
                 via: None,
             },
             uri: format!("rdm:src@{}", "b".repeat(40)),

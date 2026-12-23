@@ -96,6 +96,7 @@ pub use adapter::{
     CommandShape, Conflicting, Generic, InputError, Param, ParamKind, ParamSource, Raw, ShapeError,
 };
 pub use context::{CallContext, ContextError};
+pub use contributed::Contributed;
 pub use dispatch::{CallOutcome, Ports, RouteOutcome};
 pub use edge_cache::EdgeCache;
 pub use error::{Error, Result};

@@ -86,6 +86,7 @@ use std::fmt;
 
 use serde_json::{Map, Value};
 
+use crate::contributed::Contributed;
 use crate::manifest::{
     AdapterAction, AdapterFlag, BodyInput, FlagHint, OperationSpec, is_kebab_case,
 };
@@ -1201,9 +1202,19 @@ fn cell(value: &Value) -> String {
     }
 }
 
+/// The contributed fields an object's entry `key: value` lists, when it is
+/// the `contributed` of a document's output.
+fn contributed(key: &str, value: &Value) -> Option<Vec<Contributed>> {
+    (key == "contributed")
+        .then(|| serde_json::from_value(value.clone()).ok())
+        .flatten()
+}
+
 impl Generic {
     /// `output` rendered generically, with `output_schema` (the
-    /// operation's) supplying a table's columns.
+    /// operation's) supplying a table's columns. The fields extensions
+    /// contribute to a document, an object's `contributed`, are entries of
+    /// their own ([`Contributed::row`]).
     #[must_use]
     pub fn from_output(output_schema: &Value, output: &Value) -> Generic {
         match output {
@@ -1238,7 +1249,10 @@ impl Generic {
             Value::Object(object) => Generic::Record(
                 object
                     .iter()
-                    .map(|(key, value)| (key.clone(), cell(value)))
+                    .flat_map(|(key, value)| match contributed(key, value) {
+                        Some(fields) => fields.iter().map(Contributed::row).collect(),
+                        None => vec![(key.clone(), cell(value))],
+                    })
                     .collect(),
             ),
             scalar => Generic::Text(cell(scalar)),

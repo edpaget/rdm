@@ -17,6 +17,7 @@ pub mod view {
     use rdm_core::display::{gate_override_label, has_tags, join_tags, plans_label};
     use rdm_core::json::PlanRefJson;
     use rdm_core::model::GateOverride;
+    use rdm_extkit::with_contributed_fields;
     use rdm_host::{NextStep, TreeItem, View};
     use rdm_kernel::Timestamp;
     use serde::Deserialize;
@@ -139,14 +140,17 @@ pub mod view {
                 ]
             })
             .collect();
-        let mut view = View::new().heading(1, roadmap.title).fields(fields).table(
-            ["#", "Phase", "Status"]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
-            rows,
-            Some("No phases yet.".to_string()),
-        );
+        let mut view = View::new()
+            .heading(1, roadmap.title)
+            .fields(with_contributed_fields(fields, output))
+            .table(
+                ["#", "Phase", "Status"]
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect(),
+                rows,
+                Some("No phases yet.".to_string()),
+            );
         if !roadmap.body.is_empty() {
             view = view.body(roadmap.body);
         }
@@ -458,7 +462,7 @@ pub mod view {
         }
         let mut view = View::new()
             .heading(1, format!("Phase {}: {}", phase.phase, phase.title))
-            .fields(fields);
+            .fields(with_contributed_fields(fields, output));
         if !phase.body.is_empty() {
             view = view.body(phase.body);
         }
@@ -804,6 +808,15 @@ pub mod view {
         }
 
         #[test]
+        fn show_has_a_row_for_a_contributed_field() {
+            let shown = show(&roadmap(json!({ "contributed": json!([{ "extension": "acme-dag", "field": "acme_weight", "value": 3, "problems": [{ "pointer": "", "problem": "too light" }] }]) }))).unwrap().text(&NoSpell);
+            assert!(
+                shown.contains("\nacme_weight (acme-dag): 3 (invalid: too light)\n"),
+                "{shown}"
+            );
+        }
+
+        #[test]
         fn show_points_at_the_first_phase_still_to_finish_else_the_first() {
             let next = |phases: Vec<Value>| {
                 let view = show(&roadmap(json!({ "phases": phases }))).unwrap();
@@ -1012,6 +1025,15 @@ pub mod view {
                  The body.\n"
             );
             assert!(phase_show(&json!({ "stem": 1 })).is_err());
+        }
+
+        #[test]
+        fn phase_show_has_a_row_for_a_contributed_field() {
+            let shown = phase_show(&shown(json!({ "contributed": json!([{ "extension": "acme-dag", "field": "acme_weight", "value": 3, "problems": [{ "pointer": "", "problem": "too light" }] }]) }))).unwrap().text(&NoSpell);
+            assert!(
+                shown.contains("\nacme_weight (acme-dag): 3 (invalid: too light)\n"),
+                "{shown}"
+            );
         }
 
         #[test]

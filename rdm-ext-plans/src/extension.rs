@@ -9,11 +9,13 @@ use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
     array_of, boolean, described, enum_of, object, object_with, project, slug, string,
+    with_contributed,
 };
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, Host, HostStore,
     Manifest, OperationSpec, View, ViewRequest,
 };
+use rdm_kernel::kind::DocRef;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -159,7 +161,7 @@ fn operations() -> Vec<OperationSpec> {
                 "no_body": described(boolean(), "Suppress body content in output"),
                 "at": described(slug(), "Read the body as it was at a specific git revision")
             }),
-            output: plan_schema(),
+            output: with_contributed(plan_schema()),
             mutates: false,
             hints: command(&["slug"])
                 .adapter_flag(AdapterFlag::numbered(
@@ -394,7 +396,9 @@ impl Extension for PlansExtension {
                 let view =
                     crate::ops::plan_view(&mut store, &project, &slug, at.as_deref(), no_body)
                         .map_err(crate::Error::into_extension_error)?;
-                KIT.output(view)
+                let shown = KIT.output(view)?;
+                let doc = DocRef::new("plan", slug);
+                KIT.with_contributed(store.host_ref(), &project, &doc, shown)
             }
             "plan.list" => {
                 let ListInput {

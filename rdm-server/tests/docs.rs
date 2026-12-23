@@ -6,6 +6,8 @@
 
 mod support;
 
+use rdm_host::{Extension, ExtensionError, FieldSpec, Host, Manifest, OperationSpec};
+use rdm_kernel::kind::DocRef;
 use reqwest::Response;
 use serde_json::{Value, json};
 use support::server::{Server, header};
@@ -157,5 +159,73 @@ async fn unknown_kind_and_missing_document_are_not_found() {
                 Some("application/problem+json")
             );
         }
+    }
+}
+
+/// An extension contributing an integer field to notes, and an operation
+/// setting it.
+struct Weights;
+
+impl Extension for Weights {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        Ok(Manifest {
+            operations: vec![OperationSpec {
+                name: "weight.set".to_string(),
+                summary: "Sets a note's weight".to_string(),
+                input: json!({ "type": "object" }),
+                output: json!({}),
+                mutates: true,
+                hints: Default::default(),
+                renders: Vec::new(),
+                view: false,
+            }],
+            fields: vec![FieldSpec {
+                kind: "note".to_string(),
+                field: "acme_weight".to_string(),
+                schema: json!({ "type": "integer" }),
+                reference: None,
+            }],
+            ..support::ext::manifest("acme")
+        })
+    }
+
+    fn call(
+        &mut self,
+        _: &str,
+        input: Value,
+        host: &mut dyn Host,
+    ) -> Result<Value, ExtensionError> {
+        let note = DocRef::new("note", "first");
+        let mut doc = host.get("demo", &note, None)?.expect("a seeded note");
+        doc.set_field("acme_weight", &input["weight"])?;
+        host.put("demo", &note, &doc)?;
+        Ok(json!({}))
+    }
+}
+
+#[tokio::test]
+async fn a_document_shows_its_contributed_fields() {
+    let s = Server::start(support::host_with(|| vec![Box::new(Weights)])).await;
+    for slug in ["first", "second"] {
+        let note = json!({ "project": "demo", "slug": slug, "title": slug });
+        op(&s, "note.create", note).await;
+    }
+    op(&s, "weight.set", json!({ "weight": 3 })).await;
+    let refused = s
+        .post("/ops/weight.set", &json!({ "weight": "3 kg" }))
+        .await;
+    assert_eq!(refused.status(), 400);
+
+    for accept in [JSON, HAL] {
+        let first = get(&s, "/projects/demo/docs/note/first", accept).await;
+        let first: Value = first.json().await.unwrap();
+        assert_eq!(
+            first["contributed"],
+            json!([{ "extension": "acme", "field": "acme_weight", "value": 3 }]),
+            "{accept}"
+        );
+        let second = get(&s, "/projects/demo/docs/note/second", accept).await;
+        let second: Value = second.json().await.unwrap();
+        assert_eq!(second.get("contributed"), None, "{accept}");
     }
 }

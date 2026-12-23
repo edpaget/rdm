@@ -9,6 +9,7 @@ pub mod view {
     use rdm_core::display::{gate_override_label, has_tags, join_tags, plans_label};
     use rdm_core::json::PlanRefJson;
     use rdm_core::model::GateOverride;
+    use rdm_extkit::with_contributed_fields;
     use rdm_host::{NextStep, View};
     use rdm_kernel::Timestamp;
     use serde::Deserialize;
@@ -96,7 +97,9 @@ pub mod view {
         if let Some(plans) = plans_label(&task.plans) {
             fields.push(("Plans", plans));
         }
-        let view = View::new().heading(1, task.title).fields(fields);
+        let view = View::new()
+            .heading(1, task.title)
+            .fields(with_contributed_fields(fields, output));
         Ok(if task.body.is_empty() {
             view
         } else {
@@ -275,6 +278,24 @@ pub mod view {
                  - **Commit:** c0ffee\n- **Close reason:** dup\n\
                  - **Gate override:** trust me (by ed, 2026-01-03)\n- **Tags:** a, b\n\
                  - **Plans:** pl (approved)\n\nBody.\n"
+            );
+        }
+
+        #[test]
+        fn show_has_a_row_for_each_contributed_field_naming_its_extension() {
+            let shown = show(&task(json!({
+                "contributed": [
+                    { "extension": "acme-dag", "field": "acme_blocks", "value": ["rdm:task/a", "rdm:task/b"] },
+                    { "extension": "acme-dag", "field": "acme_weight", "value": "soon",
+                      "problems": [{ "pointer": "", "problem": "expected integer" }] }
+                ]
+            })))
+            .unwrap();
+            assert_eq!(
+                shown.text(&NoSpell),
+                "# Fix it\n\nSlug: fix\nStatus: open\nPriority: high\nCreated: 2026-01-02\n\
+                 acme_blocks (acme-dag): rdm:task/a, rdm:task/b\n\
+                 acme_weight (acme-dag): soon (invalid: expected integer)\n"
             );
         }
 

@@ -20,8 +20,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::methods::{
-    CallParams, DeleteParams, DeletePathParams, EdgesParams, EventParams, GetParams,
-    InitializeResult, ListDirParams, ListParams, NoParams, OpCallParams, OpRenderParams,
+    CallParams, ContributedParams, DeleteParams, DeletePathParams, EdgesParams, EventParams,
+    GetParams, InitializeResult, ListDirParams, ListParams, NoParams, OpCallParams, OpRenderParams,
     OpRenderResult, OpViewParams, OpViewResult, PathExistsParams, PathRevisionsParams, PutParams,
     ReadPathAtParams, ReadPathParams, RelocateParams, RepoAttachedParams, RepoCurrentBranchParams,
     RepoDiffParams, RepoDistinctErrorParams, RepoItemParams, RepoListParams, RepoLocationParams,
@@ -38,6 +38,7 @@ use super::wire::{
 };
 use super::{Message, RpcError, code, decode_line, encode_line, method};
 use crate::context::CallContext;
+use crate::contributed::Contributed;
 use crate::error::{Error, Result};
 use crate::extension::{Extension, ExtensionError, RenderRequest, ViewRequest, Warning};
 use crate::host_api::{EdgeQuery, Host};
@@ -581,6 +582,22 @@ impl<R: BufRead, W: Write> Host for RemoteHost<'_, R, W> {
             },
         )?;
         Ok(used.into_iter().map(WireTagUse::decode).collect())
+    }
+
+    fn contributed(&self, kind: &str, content: &Doc) -> Result<Vec<Contributed>> {
+        // The registry answers it alone when nothing is contributed.
+        let declared = self.kinds().kind(kind);
+        if declared.is_none_or(|kind| kind.contributed().is_empty()) {
+            return Ok(Vec::new());
+        }
+        let content = encode_doc(content)?;
+        self.host(
+            method::CONTRIBUTED,
+            &ContributedParams {
+                kind: kind.to_string(),
+                content,
+            },
+        )
     }
 
     fn repo_attached(&self, role: RepoRole, facet: RepoFacet) -> bool {

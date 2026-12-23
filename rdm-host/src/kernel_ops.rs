@@ -57,7 +57,19 @@ fn doc_schema() -> Value {
                     }
                 }
             },
-            "body": { "type": "string" }
+            "body": { "type": "string" },
+            "contributed": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["extension", "field", "value"],
+                    "properties": {
+                        "extension": { "type": "string" },
+                        "field": { "type": "string" },
+                        "problems": { "type": "array" }
+                    }
+                }
+            }
         }
     })
 }
@@ -259,8 +271,15 @@ fn output(value: impl serde::Serialize) -> Result<Value, ExtensionError> {
 /// A document as `doc.list` and `doc.get` return it. Each entry carries
 /// its source `text` and its `value`: the field's value when it is a
 /// single YAML scalar, decoded by [`rdm_kernel::query::scalar`] — aliases
-/// followed, quoting and block styles removed — else null.
-fn doc_json(doc: &DocRef, path: &str, content: &Doc) -> Result<Value, ExtensionError> {
+/// followed, quoting and block styles removed — else null. Under
+/// `contributed`, when there are any, are the fields extensions add to the
+/// kind that `content` has.
+fn doc_json(
+    host: &dyn Host,
+    doc: &DocRef,
+    path: &str,
+    content: &Doc,
+) -> Result<Value, ExtensionError> {
     let tags = rdm_kernel::tags::read(content)?.unwrap_or_default();
     let entries = content
         .entries()
@@ -270,14 +289,19 @@ fn doc_json(doc: &DocRef, path: &str, content: &Doc) -> Result<Value, ExtensionE
             Ok(json!({ "key": entry.key(), "text": entry.text(), "value": value }))
         })
         .collect::<Result<Vec<Value>, ExtensionError>>()?;
-    Ok(json!({
+    let mut shown = json!({
         "kind": doc.kind(),
         "id": doc.id(),
         "path": path,
         "tags": tags,
         "entries": entries,
         "body": content.body(),
-    }))
+    });
+    let contributed = host.contributed(doc.kind(), content)?;
+    if !contributed.is_empty() {
+        shown["contributed"] = output(contributed)?;
+    }
+    Ok(shown)
 }
 
 /// `<kind>/<id>` as a reference to a registered document.
@@ -355,7 +379,9 @@ impl Extension for KernelExtension {
                 let listed = host.list(&query)?;
                 let docs = listed
                     .iter()
-                    .map(|listed| doc_json(&listed.doc, listed.path.as_str(), &listed.content))
+                    .map(|listed| {
+                        doc_json(host, &listed.doc, listed.path.as_str(), &listed.content)
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(Value::Array(docs))
             }
@@ -371,7 +397,7 @@ impl Extension for KernelExtension {
                     return Ok(Value::Null);
                 };
                 let path = path_of(host, &project, &doc, at.as_deref()).unwrap_or_default();
-                doc_json(&doc, &path, &content)
+                doc_json(host, &doc, &path, &content)
             }
             "edge.list" => {
                 let EdgesInput {

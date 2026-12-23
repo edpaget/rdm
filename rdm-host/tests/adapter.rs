@@ -1238,6 +1238,24 @@ fn a_table_reads_as_padded_columns() {
 }
 
 #[test]
+fn a_documents_contributed_fields_are_entries_of_its_record() {
+    let blocks = json!({ "extension": "acme-dag", "field": "acme_blocks",
+                         "value": ["rdm:task/a", "rdm:task/b"] });
+    let weight = json!({ "extension": "acme-dag", "field": "acme_weight", "value": 3 });
+    let output = json!({ "slug": "t", "contributed": [blocks, weight] });
+    assert_eq!(
+        Generic::from_output(&json!({}), &output).human(),
+        "acme_blocks (acme-dag): rdm:task/a, rdm:task/b\nacme_weight (acme-dag): 3\nslug: t\n"
+    );
+    // Another extension's own property of the name is a value like any other.
+    let output = json!({ "contributed": 3 });
+    assert_eq!(
+        Generic::from_output(&json!({}), &output).human(),
+        "contributed: 3\n"
+    );
+}
+
+#[test]
 fn an_object_is_a_record() {
     let generic = Generic::from_output(
         &json!({}),

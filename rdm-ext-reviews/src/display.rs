@@ -44,6 +44,7 @@ pub fn anchor_line_label(anchor: &Anchor) -> Option<String> {
 /// renders as text or markdown.
 pub mod view {
     use rdm_core::model::ReviewGuidance;
+    use rdm_extkit::with_contributed_fields;
     use rdm_host::View;
     use serde::Deserialize;
     use serde_json::Value;
@@ -236,7 +237,7 @@ pub mod view {
         );
         let mut view = View::new()
             .heading(1, format!("Review {}", review.id))
-            .fields(fields);
+            .fields(with_contributed_fields(fields, output));
         if !review.body.is_empty() {
             view = view.body(review.body);
         }
@@ -578,6 +579,17 @@ pub mod view {
                  ### Comment 2 — open (drifted)\n\n\
                  \x20 > line one\n  > line two\n\n\
                  Spans two lines.\n"
+            );
+        }
+
+        #[test]
+        fn show_has_a_row_for_a_contributed_field() {
+            let mut output = reviewed();
+            output["contributed"] = json!([{ "extension": "acme-dag", "field": "acme_weight", "value": 3, "problems": [{ "pointer": "", "problem": "too light" }] }]);
+            let shown = show(&output).unwrap().text(&rdm_host::NoSpell);
+            assert!(
+                shown.contains("\nacme_weight (acme-dag): 3 (invalid: too light)\n"),
+                "{shown}"
             );
         }
 

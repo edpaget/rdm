@@ -9,12 +9,13 @@ use rdm_core::ops::{
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
     array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
-    strings,
+    strings, with_contributed,
 };
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
     HostStore, Manifest, OperationSpec, View, ViewRequest,
 };
+use rdm_kernel::kind::DocRef;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -287,7 +288,7 @@ fn operations() -> Vec<OperationSpec> {
                 "no_body": described(boolean(), "Suppress body content in output"),
                 "at": described(slug(), "Read the body as it was at a specific git revision")
             }),
-            output: roadmap_schema(),
+            output: with_contributed(roadmap_schema()),
             mutates: false,
             hints: command(&["slug"])
                 .adapter_flag(AdapterFlag::numbered(
@@ -561,7 +562,7 @@ fn operations() -> Vec<OperationSpec> {
                 "no_body": described(boolean(), "Suppress body content in output"),
                 "at": described(slug(), "Read the body as it was at a specific git revision")
             }),
-            output: phase_schema(),
+            output: with_contributed(phase_schema()),
             mutates: false,
             hints: command(&["stem"])
                 .adapter_flag(AdapterFlag::numbered(
@@ -1607,7 +1608,7 @@ impl Extension for RoadmapsExtension {
                     no_body,
                     at,
                 } = KIT.input(raw)?;
-                KIT.output(
+                let shown = KIT.output(
                     crate::ops::roadmap::roadmap_view(
                         &store,
                         &project,
@@ -1616,7 +1617,9 @@ impl Extension for RoadmapsExtension {
                         no_body,
                     )
                     .map_err(core)?,
-                )
+                )?;
+                let doc = DocRef::new("roadmap", slug);
+                KIT.with_contributed(store.host_ref(), &project, &doc, shown)
             }
             "roadmap.get" => {
                 let SlugInput { project, slug } = KIT.input(raw)?;
@@ -1842,7 +1845,7 @@ impl Extension for RoadmapsExtension {
                     no_body,
                     at,
                 } = KIT.input(raw)?;
-                crate::ops::phase::phase_view(
+                let shown = crate::ops::phase::phase_view(
                     &mut store,
                     &project,
                     &roadmap,
@@ -1850,7 +1853,11 @@ impl Extension for RoadmapsExtension {
                     at.as_deref(),
                     no_body,
                 )
-                .map_err(core)
+                .map_err(core)?;
+                // The input may name the phase by its number.
+                let stem = shown["stem"].as_str().unwrap_or(&stem);
+                let doc = DocRef::new("phase", format!("{roadmap}/{stem}"));
+                KIT.with_contributed(store.host_ref(), &project, &doc, shown)
             }
             "phase.get" => {
                 let PhaseInput {

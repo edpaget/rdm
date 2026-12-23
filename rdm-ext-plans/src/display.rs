@@ -5,6 +5,7 @@
 /// the shared rendering vocabulary ([`rdm_host::View`]), which the adapter
 /// renders as text or markdown.
 pub mod view {
+    use rdm_extkit::with_contributed_fields;
     use rdm_host::{NextStep, View};
     use serde::Deserialize;
     use serde_json::{Value, json};
@@ -102,7 +103,9 @@ pub mod view {
         if let Some(label) = reviews_label(&plan.change_reviews) {
             fields.push(("Change reviews", label));
         }
-        let mut view = View::new().heading(1, plan.title).fields(fields);
+        let mut view = View::new()
+            .heading(1, plan.title)
+            .fields(with_contributed_fields(fields, output));
         if !plan.body.is_empty() {
             view = view.body(plan.body);
         }
@@ -228,6 +231,15 @@ pub mod view {
                  - **Supersedes:** rdm:plan/design-auth-v0\n- **Created:** 2026-03-15\n\
                  - **Updated:** 2026-03-16\n- **Reviews:** r1 (submitted/approve), r2 (draft)\n\
                  - **Change reviews:** c1 (submitted/comment)\n\nPlan body.\n"
+            );
+        }
+
+        #[test]
+        fn show_has_a_row_for_a_contributed_field() {
+            let shown = show(&shown(json!({ "contributed": json!([{ "extension": "acme-dag", "field": "acme_weight", "value": 3, "problems": [{ "pointer": "", "problem": "too light" }] }]) }))).unwrap().text(&NoSpell);
+            assert!(
+                shown.contains("\nacme_weight (acme-dag): 3 (invalid: too light)\n"),
+                "{shown}"
             );
         }
 

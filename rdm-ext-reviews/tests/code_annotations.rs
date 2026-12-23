@@ -68,7 +68,10 @@ fn builtin_referring(kind: &str, id: impl Into<String>, part: Option<u32>) -> Re
 }
 
 fn field_ref(field: &'static str) -> BacklinkRef {
-    BacklinkRef::Field { field, via: None }
+    BacklinkRef::Field {
+        field: field.into(),
+        via: None,
+    }
 }
 
 fn commit_target(rev: &str) -> BacklinkTarget {

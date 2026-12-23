@@ -1768,7 +1768,8 @@ fn backlinks_take_a_document_of_any_registered_kind() {
 const EDGE_RUN_ID: &str = "2026-01-01-0000-abcd";
 
 /// A plan repo holding every reference source the edge table reads, and
-/// several it must not turn into backlinks:
+/// two it must not turn into backlinks (`infra`'s `dependencies` and `p`'s
+/// `supersedes`):
 ///
 /// - roadmap `auth` (body links `rdm:task/t`) with phases `design`, number 1
 ///   (links `rdm:task/t` twice and `rdm:phase/auth/2`) and `build`, number 2
@@ -1776,7 +1777,8 @@ const EDGE_RUN_ID: &str = "2026-01-01-0000-abcd";
 /// - roadmap `infra`, whose `dependencies` names `auth`;
 /// - task `t` (links `rdm:phase/auth/phase-1-design` and the malformed
 ///   `rdm:phase/auth`), and task `u`, carrying an undeclared top-level
-///   `see_also: rdm:phase/auth/1` and a nested `extra: {refs: [rdm:task/t]}`;
+///   `see_also: rdm:phase/auth/1` and a nested `extra: {refs: [rdm:task/t]}`,
+///   each a backlink under its top-level key;
 /// - plan `q` (implements `task/t`) and plan `p` (implements `phase/auth/1`,
 ///   supersedes `q`, body links `rdm:task/t`);
 /// - a review on `task/t` whose summary links `rdm:phase/auth/1`, comment 1
@@ -1953,6 +1955,7 @@ fn backlinks_list_every_referring_document_as_before() {
         {"document": "phase/auth/build", "kind": "phase", "roadmap": "auth", "stem": "build",
          "range_start": 6, "range_end": 32},
         {"document": "task/t", "kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
+        {"document": "task/u", "kind": "task", "slug": "u", "field": "see_also"},
         {"document": "plan/p", "kind": "plan", "slug": "p", "field": "implements"},
         {"document": format!("review/{review}"), "kind": "review", "id": review,
          "comment": null, "range_start": 9, "range_end": 35},
@@ -1962,6 +1965,7 @@ fn backlinks_list_every_referring_document_as_before() {
     let design_text = vec![
         "phase phase/auth/build body".to_string(),
         "task task/t body".to_string(),
+        "task task/u see_also".to_string(),
         "plan plan/p implements".to_string(),
         format!("review review/{review} body"),
         format!("review review/{review}#comment-1 body"),
@@ -1987,6 +1991,7 @@ fn backlinks_list_every_referring_document_as_before() {
                  "stem": "design", "range_start": 3, "range_end": 18},
                 {"document": "phase/auth/design", "kind": "phase", "roadmap": "auth",
                  "stem": "design", "range_start": 25, "range_end": 46},
+                {"document": "task/u", "kind": "task", "slug": "u", "field": "extra"},
                 {"document": "plan/p", "kind": "plan", "slug": "p",
                  "range_start": 7, "range_end": 22},
                 {"document": "plan/q", "kind": "plan", "slug": "q", "field": "implements"},
@@ -1999,6 +2004,7 @@ fn backlinks_list_every_referring_document_as_before() {
                 "roadmap roadmap/auth body".to_string(),
                 "phase phase/auth/design body".to_string(),
                 "phase phase/auth/design body".to_string(),
+                "task task/u extra".to_string(),
                 "plan plan/p body".to_string(),
                 "plan plan/q implements".to_string(),
                 format!("review review/{review}#comment-2 body"),

@@ -540,6 +540,45 @@ fn backlinks_ignore_a_hidden_reference_field() {
 }
 
 #[test]
+fn an_undeclared_or_contributed_link_is_a_backlink() {
+    use rdm_kernel::kind::ContributedField;
+    let mut kinds = registry();
+    let blocks = ContributedField {
+        extension: "acme",
+        field: "acme_blocks",
+        rel: Some("blocks"),
+    };
+    kinds.contribute("note", blocks).unwrap();
+    let store = store_with(&[
+        ("shelves/top/shelf.md", "---\nt: 1\n---\n"),
+        // `stamp` is the widget kind's own field, so a link there is not one.
+        (
+            "shelves/top/bolt.md",
+            "---\nn: 3\nstamp: rdm:widget/top/bolt\n---\n",
+        ),
+        (
+            "notes/n1.md",
+            "---\nacme_blocks:\n- rdm:widget/top/3\n- rdm:widget/top/bolt\nextra:\n  \
+             deep: [rdm:widget/top/bolt]\nremarks:\n- n: 1\n  text: None.\n  see_also: \
+             rdm:widget/top/bolt\n---\n",
+        ),
+        ("memos/m1.md", "---\nfollows: note/n1\n---\n"),
+    ]);
+    let target = BacklinkTarget::Item(DocRef::new("widget", "top/bolt"));
+    let entries = backlinks(&kinds, &store, "p", &target).unwrap();
+    let field = |field: &'static str| BacklinkEntry {
+        document: referring(&kinds, "note", "n1", None),
+        reference: BacklinkRef::Field {
+            field: field.into(),
+            via: None,
+        },
+    };
+    // Once for each key, not from the remark, and with no hop to the memo
+    // that follows the note.
+    assert_eq!(entries, [field("acme_blocks"), field("extra")]);
+}
+
+#[test]
 fn check_document_of_a_missing_document_without_a_hook_is_document_not_found() {
     let kinds = registry();
     let store = store_with(&[("shelves/top/shelf.md", "---\nt: 1\n---\n")]);
@@ -579,7 +618,7 @@ fn a_kind_declares_its_not_found_error_and_its_commit_references() {
     assert_eq!(
         entries[0].reference,
         BacklinkRef::Field {
-            field: "fixed_in",
+            field: "fixed_in".into(),
             via: None
         }
     );

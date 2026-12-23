@@ -8,11 +8,12 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::json as core_json;
 use rdm_core::model::Priority;
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{described, project, string, strings};
+use rdm_extkit::schema::{described, project, string, strings, with_contributed};
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
     HostStore, Manifest, OperationSpec, View, ViewRequest,
 };
+use rdm_kernel::kind::DocRef;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -226,7 +227,7 @@ fn operations() -> Vec<OperationSpec> {
                     )
                 }
             }),
-            output: task_schema(),
+            output: with_contributed(task_schema()),
             mutates: false,
             hints: command(&["slug"])
                 .adapter_flag(AdapterFlag::numbered(
@@ -360,7 +361,7 @@ fn operations() -> Vec<OperationSpec> {
                     "body": described(string(), BODY_HELP)
                 }
             }),
-            output: task_schema(),
+            output: with_contributed(task_schema()),
             mutates: true,
             hints: command(&["slug"])
                 .body("body", BodyInput::Editor)
@@ -724,7 +725,20 @@ fn update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError
             .host()
             .warn(KIT.warning("needs-review-unbound", message));
     }
-    Ok(json!({ "task": KIT.output(json::task_to_json(&slug, &doc, None))? }))
+    let updated = KIT.output(json::task_to_json(&slug, &doc, None))?;
+    Ok(json!({ "task": shown_task(store, &project, &slug, updated)? }))
+}
+
+/// `output`, task `slug` as an operation returns it, with its contributed
+/// fields.
+fn shown_task(
+    store: &HostStore<'_>,
+    project: &str,
+    slug: &str,
+    output: Value,
+) -> Result<Value, ExtensionError> {
+    let doc = DocRef::new("task", slug);
+    KIT.with_contributed(store.host_ref(), project, &doc, output)
 }
 
 impl Extension for TasksExtension {
@@ -807,7 +821,9 @@ impl Extension for TasksExtension {
                 // reflect the current state, as the command's do.
                 let plans = crate::ops::task_plans(&mut store, &project, &slug)
                     .map_err(crate::Error::into_extension_error)?;
-                KIT.output(json::task_to_json(&slug, &doc, at.as_deref()).with_plans(plans))
+                let shown =
+                    KIT.output(json::task_to_json(&slug, &doc, at.as_deref()).with_plans(plans))?;
+                shown_task(&store, &project, &slug, shown)
             }
             "task.get" => {
                 let TaskInput { project, slug } = KIT.input(raw)?;
@@ -908,7 +924,8 @@ impl Extension for TasksExtension {
                     },
                 )
                 .map_err(crate::Error::into_extension_error)?;
-                KIT.output(json::task_to_json(&slug, &doc, None))
+                let created = KIT.output(json::task_to_json(&slug, &doc, None))?;
+                shown_task(&store, &project, &slug, created)
             }
             "task.update" => update(raw, &mut store),
             "task.merge" => {
@@ -919,8 +936,9 @@ impl Extension for TasksExtension {
                 } = KIT.input(raw)?;
                 let (doc, closed) = crate::ops::merge_tasks(&mut store, &project, &survivor, &from)
                     .map_err(crate::Error::into_extension_error)?;
+                let merged = KIT.output(json::task_to_json(&survivor, &doc, None))?;
                 Ok(json!({
-                    "survivor": KIT.output(json::task_to_json(&survivor, &doc, None))?,
+                    "survivor": shown_task(&store, &project, &survivor, merged)?,
                     "closed": closed.len(),
                 }))
             }

@@ -35,11 +35,61 @@ use std::str::FromStr;
 use rdm_core::error::Error as CoreError;
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
-    AdapterHints, ErrorClass, ExtensionError, Manifest, OperationSpec, Subscription, Warning,
+    AdapterHints, Contributed, ErrorClass, ExtensionError, Host, Manifest, OperationSpec,
+    Subscription, Warning,
 };
+use rdm_kernel::kind::DocRef;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+/// The metadata rows of a document's view: `fields`, then one for each
+/// contributed field `output` carries ([`contributed_fields`]).
+#[must_use]
+pub fn with_contributed_fields<L: Into<String>>(
+    fields: Vec<(L, String)>,
+    output: &Value,
+) -> Vec<(String, String)> {
+    fields
+        .into_iter()
+        .map(|(label, value)| (label.into(), value))
+        .chain(contributed_fields(output))
+        .collect()
+}
+
+/// The rows showing the contributed fields that `output` carries
+/// ([`Kit::with_contributed`]), each labelled with its field and extension:
+/// a list's items are joined with `, `, a string is shown bare, and anything
+/// else as compact JSON. What is wrong with a value follows it.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_extkit::contributed_fields;
+/// use serde_json::json;
+///
+/// let rows = contributed_fields(&json!({
+///     "contributed": [
+///         { "extension": "acme-dag", "field": "acme_blocks",
+///           "value": ["rdm:task/t2", "rdm:task/t3"] },
+///         { "extension": "acme-dag", "field": "acme_weight", "value": "soon",
+///           "problems": [{ "pointer": "", "problem": "expected integer" }] },
+///     ]
+/// }));
+/// let row = |label: &str, value: &str| (label.to_string(), value.to_string());
+/// assert_eq!(rows, [
+///     row("acme_blocks (acme-dag)", "rdm:task/t2, rdm:task/t3"),
+///     row("acme_weight (acme-dag)", "soon (invalid: expected integer)"),
+/// ]);
+/// ```
+#[must_use]
+pub fn contributed_fields(output: &Value) -> Vec<(String, String)> {
+    let contributed = output.get("contributed").cloned();
+    let contributed: Vec<Contributed> = contributed
+        .and_then(|fields| serde_json::from_value(fields).ok())
+        .unwrap_or_default();
+    contributed.iter().map(Contributed::row).collect()
+}
 
 /// The helpers of one extension, which namespace every error code they
 /// make with the extension's name (`tasks.invalid-input`).
@@ -111,6 +161,36 @@ impl Kit {
                 ErrorClass::Internal,
             )
         })
+    }
+
+    /// `output`, what an operation returns of document `doc` of `project`,
+    /// with the fields extensions contribute to its kind under
+    /// `contributed`: `[{extension, field, value, problems?}]`, as the
+    /// document has them now, staged content included. `output` itself when
+    /// it has none.
+    ///
+    /// # Errors
+    ///
+    /// The host's error reading the document, or an `internal` error when a
+    /// field does not serialise.
+    pub fn with_contributed(
+        self,
+        host: &dyn Host,
+        project: &str,
+        doc: &DocRef,
+        mut output: Value,
+    ) -> Result<Value, ExtensionError> {
+        let kind = host.kinds().kind(doc.kind());
+        if kind.is_none_or(|kind| kind.contributed().is_empty()) {
+            return Ok(output);
+        }
+        if let Some(content) = host.get(project, doc, None)? {
+            let contributed = host.contributed(doc.kind(), &content)?;
+            if !contributed.is_empty() {
+                output["contributed"] = self.output(contributed)?;
+            }
+        }
+        Ok(output)
     }
 
     /// A core error as this extension reports it: the core error's message
@@ -1024,6 +1104,37 @@ pub mod schema {
     #[must_use]
     pub fn strings() -> Value {
         json!({ "type": "array", "items": { "type": "string" } })
+    }
+
+    /// `output`, the schema of one document an operation returns, with the
+    /// `contributed` that [`Kit::with_contributed`](crate::Kit::with_contributed)
+    /// may add.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_extkit::schema::with_contributed;
+    /// use serde_json::json;
+    ///
+    /// let schema = with_contributed(json!({ "type": "object" }));
+    /// assert_eq!(schema["properties"]["contributed"]["type"], "array");
+    /// ```
+    #[must_use]
+    pub fn with_contributed(mut output: Value) -> Value {
+        output["properties"]["contributed"] = json!({
+            "type": "array",
+            "description": "The fields extensions add to the document's kind",
+            "items": {
+                "type": "object",
+                "required": ["extension", "field", "value"],
+                "properties": {
+                    "extension": string(),
+                    "field": string(),
+                    "problems": { "type": "array", "items": { "type": "object" } }
+                }
+            }
+        });
+        output
     }
 
     /// A project name: a non-empty string.

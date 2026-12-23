@@ -42,11 +42,13 @@ use rdm_core::ops::BodyUpdate;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
     array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
+    with_contributed,
 };
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
     HostChangeSource, HostStore, Manifest, OperationSpec, RepoRole, View, ViewRequest,
 };
+use rdm_kernel::kind::DocRef;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -308,7 +310,7 @@ fn operations() -> Vec<OperationSpec> {
                     "Suppress the summary and comment bodies (metadata only)"
                 )
             }),
-            output: review_schema(),
+            output: with_contributed(review_schema()),
             mutates: false,
             hints: command(
                 &["review_id"],
@@ -1343,7 +1345,9 @@ impl Extension for ReviewsExtension {
                     review_id,
                     no_body,
                 } = KIT.input(raw)?;
-                review_now(&store, &project, &review_id, no_body)
+                let shown = review_now(&store, &project, &review_id, no_body)?;
+                let doc = DocRef::new("review", review_id);
+                KIT.with_contributed(store.host_ref(), &project, &doc, shown)
             }
             "review.start" => {
                 let StartInput {

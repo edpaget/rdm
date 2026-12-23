@@ -5,10 +5,100 @@ use rdm_kernel::Doc;
 use rdm_kernel::frontmatter::{Entry, FieldValue};
 use rdm_kernel::kind::{Kind, KindRegistry};
 use rdm_kernel::link;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::registry::FieldSchemas;
 use crate::schema::{Schema, Violation, child};
+
+/// One field an extension contributes to a kind, as one document of the
+/// kind has it ([`Host::contributed`](crate::host_api::Host::contributed)).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Contributed {
+    /// The extension that contributes the field.
+    pub extension: String,
+    /// The frontmatter key.
+    pub field: String,
+    /// The value, typed by the field's schema; null when it cannot be read.
+    pub value: Value,
+    /// Every way the value is invalid: a value edited by hand, or written
+    /// before the extension was installed, is shown all the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<Violation>,
+}
+
+impl Contributed {
+    /// The field as one labelled line for a person: its key and extension,
+    /// and its value — a list's items joined with `, `, a string bare, and
+    /// anything else as compact JSON — followed by what is wrong with it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::Contributed;
+    /// use serde_json::json;
+    ///
+    /// let weight: Contributed = serde_json::from_value(json!({
+    ///     "extension": "acme-dag", "field": "acme_weight", "value": "soon",
+    ///     "problems": [{ "pointer": "", "problem": "expected integer" }]
+    /// }))
+    /// .unwrap();
+    /// let (label, value) = weight.row();
+    /// assert_eq!(label, "acme_weight (acme-dag)");
+    /// assert_eq!(value, "soon (invalid: expected integer)");
+    /// ```
+    #[must_use]
+    pub fn row(&self) -> (String, String) {
+        let bare = |value: &Value| match value {
+            Value::String(text) => text.clone(),
+            value => value.to_string(),
+        };
+        let mut shown = match &self.value {
+            Value::Array(items) => items.iter().map(bare).collect::<Vec<_>>().join(", "),
+            value => bare(value),
+        };
+        if !self.problems.is_empty() {
+            let problems: Vec<String> = self
+                .problems
+                .iter()
+                .map(|violation| match violation.pointer.as_str() {
+                    "" => violation.problem.clone(),
+                    _ => violation.to_string(),
+                })
+                .collect();
+            shown = format!("{shown} (invalid: {})", problems.join("; "));
+        }
+        (format!("{} ({})", self.field, self.extension), shown)
+    }
+}
+
+/// The contributed fields `doc`, a document of `kind`, has.
+pub(crate) fn present(
+    kinds: &KindRegistry,
+    schemas: &FieldSchemas,
+    kind: &Kind,
+    doc: &Doc,
+) -> Vec<Contributed> {
+    if kind.contributed().is_empty() {
+        return Vec::new();
+    }
+    let Ok(values) = doc.values() else {
+        return Vec::new();
+    };
+    schemas
+        .of(kind)
+        .filter_map(|(field, schema)| {
+            let (value, problems) =
+                checked(kinds, schema, field.rel.is_some(), &values, field.field)?;
+            Some(Contributed {
+                extension: field.extension.to_string(),
+                field: field.field.to_string(),
+                value,
+                problems,
+            })
+        })
+        .collect()
+}
 
 /// A contributed field a write would set to a value it may not hold.
 pub(crate) struct InvalidField {

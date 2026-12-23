@@ -197,6 +197,20 @@ phase takes its fields along, and one contributed to `phase` too is checked
 there as new, so an invalid value refuses the promotion until it is corrected
 or removed.
 
+**Shown with the document.** `doc.get` and `doc.list` return the contributed
+fields a document has under `contributed`, omitted when there is none, and
+`task.show`, `task.create`, `task.update`, `task.merge`, `roadmap.show`,
+`phase.show`, `plan.show`, `review.show` and `run.show` do too; the views of
+the `show` operations give each a row naming its extension. An invalid value
+is shown with its `problems`. With `at`, `doc.get` reads the values of that
+revision, and the others the current ones, as their other metadata is. An
+extension adds them to its own output with `rdm_extkit`'s
+`Kit::with_contributed`, or through `Host::contributed`. An undeclared key is
+not shown.
+
+The links in a contributed field are backlinks of what they name (`rdm
+backlinks`), as the links under an undeclared key are.
+
 The registry lists the fields of each kind (`Kind::contributed`). An
 extension that declares any should require host API `^0.1.10`. When the
 extension is gone the fields stay in the documents, and their links are still
@@ -436,6 +450,10 @@ An extension's `call(op, input, host)` reaches everything through
   call, or kept between calls when the adapter says so
   ([below](#edges-kept-between-calls)).
 - **Tags.** `tag_counts(project, kinds)`.
+- **Contributed fields.** `contributed(kind, content)` returns the
+  [contributed fields](#contributed-fields) that `content`, a document of
+  `kind` the extension has read, holds: `Contributed { extension, field,
+  value, problems }`, the value typed by the field's schema.
 - **Workspace ports.** The repositories the caller attached, by role — see
   [Workspace ports](#workspace-ports): `repo_rev_parse`, `repo_read`,
   `repo_list` (every file beneath a directory at a revision, read from the
@@ -1036,7 +1054,7 @@ read-only, written only against `Host`:
 
 | Operation | Input | Output |
 |---|---|---|
-| `doc.list` | `{project, kinds?, tags?, where?: [{field, equals}]}` | `[{kind, id, path, tags, entries: [{key, text, value}], body}]` |
+| `doc.list` | `{project, kinds?, tags?, where?: [{field, equals}]}` | `[{kind, id, path, tags, entries: [{key, text, value}], body, contributed?: [{extension, field, value, problems?}]}]` |
 | `doc.get` | `{project, kind, id, at?}` | that document object, or `null` |
 | `edge.list` | `{project, source_kind?, target_kind?, rel?, field?, from?, to?}` | `[{source, target, rel, locator}]` |
 | `doc.tags` | `{project, kinds?}` | `[{tag, count, kinds: {kind: n}}]` |

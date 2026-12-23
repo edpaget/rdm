@@ -192,6 +192,15 @@ pub struct TagCountsParams {
     pub kinds: Vec<String>,
 }
 
+/// `host/contributed`. Result: `[`[`Contributed`](crate::contributed::Contributed)`]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContributedParams {
+    /// The document's kind.
+    pub kind: String,
+    /// The document's source text.
+    pub content: String,
+}
+
 /// `host/repo-attached`. Result: a boolean.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoAttachedParams {

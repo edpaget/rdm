@@ -225,11 +225,8 @@ fn a_source_applied_commit_is_a_reference_of_its_comment() {
     );
     assert!(
         matches!(
-            entries[0].reference,
-            BacklinkRef::Field {
-                field: "applied_commit",
-                ..
-            }
+            &entries[0].reference,
+            BacklinkRef::Field { field, .. } if field == "applied_commit"
         ),
         "{:?}",
         entries[0].reference

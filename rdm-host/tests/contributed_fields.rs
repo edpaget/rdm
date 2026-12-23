@@ -325,3 +325,54 @@ fn without_the_extension_the_value_is_kept_as_written() {
     // And any other value is taken.
     run(&mut store, false, set("acme_weight", json!("soon"))).unwrap();
 }
+
+#[test]
+fn a_document_is_shown_with_its_contributed_fields() {
+    let mut store = store("acme_weight: 2\n");
+    store
+        .inner
+        .write(
+            &widget_path("a"),
+            text("acme_blocks: [rdm:widget/b, t2]\nacme_weight: 3\nacme_other: 1\n"),
+        )
+        .unwrap();
+    store
+        .inner
+        .write(&widget_path("b"), text("acme_other: 1\n"))
+        .unwrap();
+    store.inner.commit().unwrap();
+    let kinds = support::kinds_two();
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(acme().boxed())
+        .build();
+    let mut shown = |op: &str, input: Value| {
+        let ports = Ports::new(&mut store, support::context());
+        host.call(ports, op, input).unwrap().output
+    };
+    let get = |id: &str| json!({ "project": "p", "kind": "widget", "id": id });
+    let weight =
+        |value: Value| json!({ "extension": "acme-dag", "field": "acme_weight", "value": value });
+
+    // In the order the extension declares them, an invalid value with why.
+    let a = shown("doc.get", get("a"));
+    let blocks = &a["contributed"][0];
+    assert_eq!(blocks["field"], "acme_blocks");
+    assert_eq!(blocks["value"], json!(["rdm:widget/b", "t2"]));
+    assert_eq!(blocks["problems"][0]["pointer"], "/1");
+    assert_eq!(a["contributed"][1], weight(json!(3)));
+    assert_eq!(a["contributed"].as_array().unwrap().len(), 2);
+
+    // None: no key.
+    assert_eq!(shown("doc.get", get("b")).get("contributed"), None);
+    let listed = shown("doc.list", json!({ "project": "p" }));
+    assert_eq!(listed[0]["contributed"], a["contributed"]);
+    assert_eq!(listed[1].get("contributed"), None);
+
+    // At a revision, that revision's.
+    let mut at = get("a");
+    at["at"] = json!("mem-1");
+    assert_eq!(
+        shown("doc.get", at)["contributed"],
+        json!([weight(json!(2))])
+    );
+}

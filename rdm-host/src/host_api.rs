@@ -13,6 +13,7 @@ use rdm_kernel::tags::TagUse;
 use serde_json::Value;
 
 use crate::context::CallContext;
+use crate::contributed::Contributed;
 use crate::error::Result;
 use crate::extension::Warning;
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole};
@@ -151,6 +152,22 @@ pub trait Host {
     ///
     /// As [`rdm_kernel::tags::tag_counts`], as [`crate::Error::Kernel`].
     fn tag_counts(&self, project: &str, kinds: &[String]) -> Result<Vec<TagUse>>;
+
+    /// The fields extensions contribute to kind `kind` that `content`, a
+    /// document of it, has: each value typed by the field's schema, with
+    /// everything wrong with it, in the order the extensions were given.
+    /// Empty when nothing is contributed to the kind
+    /// ([`Kind::contributed`](rdm_kernel::kind::Kind::contributed)) or it is
+    /// not registered.
+    ///
+    /// `content` is what the caller already read, so the fields of a
+    /// document as it was at a revision are read the same way.
+    ///
+    /// # Errors
+    ///
+    /// None in the host process. Over the protocol, [`crate::Error::Kernel`]
+    /// when `content` does not render, or a transport failure.
+    fn contributed(&self, kind: &str, content: &Doc) -> Result<Vec<Contributed>>;
 
     /// Whether the caller attached role `role`'s `facet`.
     fn repo_attached(&self, role: RepoRole, facet: RepoFacet) -> bool;

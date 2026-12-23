@@ -383,7 +383,8 @@ async fn a_review_link_renders_as_an_item_link() {
 /// `rdm:task/t` twice and `rdm:phase/auth/2`) and `phase-2-build` (links
 /// `rdm:phase/auth/1`); roadmap `infra` depending on `auth`; task `t`
 /// (links `rdm:phase/auth/phase-1-design` and the malformed
-/// `rdm:phase/auth`); task `u` with undeclared `see_also`/`extra` links;
+/// `rdm:phase/auth`); task `u` with undeclared `see_also`/`extra` links,
+/// each a backlink;
 /// plans `q` (implements `task/t`) and `p` (implements `phase/auth/1`,
 /// supersedes `q`, links `rdm:task/t`); a review on `task/t` whose summary
 /// links `rdm:phase/auth/1` and whose comments 1 and 2 link
@@ -569,6 +570,7 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
                 {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
                  "document": "phase/auth/phase-2-build", "range_start": 6, "range_end": 32},
                 {"kind": "task", "slug": "t", "document": "task/t", "range_start": 4, "range_end": 43},
+                {"kind": "task", "slug": "u", "document": "task/u", "field": "see_also"},
                 {"kind": "plan", "slug": "p", "document": "plan/p", "field": "implements"},
                 {"kind": "review", "id": id, "comment": null, "document": format!("review/{id}"),
                  "range_start": 9, "range_end": 35},
@@ -578,6 +580,7 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
             json!([
                 {"href": "/projects/demo/roadmaps/auth/phases/phase-2-build", "title": "Phase 2: build"},
                 {"href": "/projects/demo/tasks/t", "title": "t"},
+                {"href": "/projects/demo/tasks/u", "title": "u"},
                 {"href": "/projects/demo/docs/plan/p", "title": "p"},
                 {"href": review_hash, "title": "Review by tester"},
                 {"href": comment(1), "title": "Review by tester"},
@@ -589,6 +592,7 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
                     "Phase 2: build",
                 ),
                 badge("Task", "/projects/demo/tasks/t", "t"),
+                badge("Task", "/projects/demo/tasks/u", "u"),
                 badge("Plan", "/projects/demo/docs/plan/p", "p"),
                 badge("Review", &review_hash, "Review by tester"),
                 badge("Review", &comment(1), "Review by tester"),
@@ -602,6 +606,7 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
                  "document": "phase/auth/phase-1-design", "range_start": 3, "range_end": 18},
                 {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
                  "document": "phase/auth/phase-1-design", "range_start": 25, "range_end": 46},
+                {"kind": "task", "slug": "u", "document": "task/u", "field": "extra"},
                 {"kind": "plan", "slug": "p", "document": "plan/p", "range_start": 7, "range_end": 22},
                 {"kind": "plan", "slug": "q", "document": "plan/q", "field": "implements"},
                 {"kind": "review", "id": id, "comment": 2, "document": format!("review/{id}#comment-2"),
@@ -613,6 +618,7 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
             json!([
                 {"href": "/projects/demo/roadmaps/auth", "title": "auth"},
                 {"href": "/projects/demo/roadmaps/auth/phases/phase-1-design", "title": "Phase 1: design"},
+                {"href": "/projects/demo/tasks/u", "title": "u"},
                 {"href": "/projects/demo/docs/plan/p", "title": "p"},
                 {"href": "/projects/demo/docs/plan/q", "title": "q"},
                 {"href": comment(2), "title": "Review by tester"},
@@ -624,6 +630,7 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
                     "/projects/demo/roadmaps/auth/phases/phase-1-design",
                     "Phase 1: design",
                 ),
+                badge("Task", "/projects/demo/tasks/u", "u"),
                 badge("Plan", "/projects/demo/docs/plan/p", "p"),
                 badge("Plan", "/projects/demo/docs/plan/q", "q"),
                 badge("Review", &comment(2), "Review by tester"),

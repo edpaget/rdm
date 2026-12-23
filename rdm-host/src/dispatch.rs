@@ -20,7 +20,7 @@ use rdm_kernel::{Doc, VersionedStore};
 use serde_json::Value;
 
 use crate::context::CallContext;
-use crate::contributed::{self, InvalidField};
+use crate::contributed::{self, Contributed, InvalidField};
 use crate::edge_cache::EdgeCache;
 use crate::error::{Error, Result, joined};
 use crate::event::{
@@ -1425,6 +1425,13 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
     fn tag_counts(&self, project: &str, kinds: &[String]) -> Result<Vec<TagUse>> {
         let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
         Ok(tags::tag_counts(self.kinds, &*self.store, project, &kinds)?)
+    }
+
+    fn contributed(&self, kind: &str, content: &Doc) -> Result<Vec<Contributed>> {
+        let kind = self.kinds.kind(kind);
+        Ok(kind.map_or_else(Vec::new, |kind| {
+            contributed::present(self.kinds, self.fields, kind, content)
+        }))
     }
 
     fn repo_attached(&self, role: RepoRole, facet: RepoFacet) -> bool {

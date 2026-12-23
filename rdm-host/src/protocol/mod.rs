@@ -88,6 +88,9 @@ pub mod method {
     pub const EDGES: &str = "host/edges";
     /// [`Host::tag_counts`](crate::host_api::Host::tag_counts).
     pub const TAG_COUNTS: &str = "host/tag-counts";
+    /// [`Host::contributed`](crate::host_api::Host::contributed) (protocol
+    /// 0.1.10).
+    pub const CONTRIBUTED: &str = "host/contributed";
     /// [`Host::repo_attached`](crate::host_api::Host::repo_attached).
     pub const REPO_ATTACHED: &str = "host/repo-attached";
     /// [`Host::repo_location`](crate::host_api::Host::repo_location).

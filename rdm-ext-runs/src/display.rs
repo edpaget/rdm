@@ -48,6 +48,7 @@ pub fn status_label(run: &Run) -> String {
 /// what `rdm run …` and `rdm cost …` print in their text and Markdown
 /// formats, built from the operations' JSON output.
 pub mod view {
+    use rdm_extkit::with_contributed_fields;
     use rdm_host::View;
     use rdm_kernel::Timestamp;
     use serde::Deserialize;
@@ -309,7 +310,7 @@ pub mod view {
             .collect();
         Ok(View::new()
             .heading(1, format!("Run {}", run.id))
-            .fields(fields)
+            .fields(with_contributed_fields(fields, output))
             .table(
                 columns.iter().map(ToString::to_string).collect(),
                 rows,
@@ -771,6 +772,17 @@ pub mod view {
             assert!(listed.contains("open (incomplete)"), "{listed}");
             assert!(listed.contains("roadmap/alpha"), "{listed}");
             assert_eq!(text_of(&list(&json!([])).unwrap()), "No runs.\n");
+        }
+
+        #[test]
+        fn a_shown_run_has_a_row_for_a_contributed_field() {
+            let mut output = run_output(true);
+            output["contributed"] = json!([{ "extension": "acme-dag", "field": "acme_weight", "value": 3, "problems": [{ "pointer": "", "problem": "too light" }] }]);
+            let shown = show(&output).unwrap().text(&rdm_host::NoSpell);
+            assert!(
+                shown.contains("\nacme_weight (acme-dag): 3 (invalid: too light)\n"),
+                "{shown}"
+            );
         }
 
         #[test]

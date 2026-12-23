@@ -5,12 +5,14 @@ use rdm_core::model::Effort;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
     array_of, described, enum_of, integer, object, object_with, project, slug, string,
+    with_contributed,
 };
 use rdm_host::{
     AdapterHints, CommandHint, Extension, ExtensionError, FlagHint, Host, HostStore, Manifest,
     OperationSpec, View, ViewRequest, Warning,
 };
 use rdm_kernel::Timestamp;
+use rdm_kernel::kind::DocRef;
 use rdm_kernel::kind::KindSpec;
 use rdm_transcript::FsTranscriptSource;
 use rdm_transcript::transcript::{
@@ -293,7 +295,7 @@ fn operations() -> Vec<OperationSpec> {
                 &["project", "id"],
                 json!({ "project": run_project(), "id": run_id() }),
             ),
-            run_schema(),
+            with_contributed(run_schema()),
             false,
             command(&["id"], CommandHint::default().path(&["run", "show"])),
         ),
@@ -636,9 +638,10 @@ impl Extension for RunsExtension {
             }
             "run.show" => {
                 let ShowInput { project, id } = KIT.input(raw)?;
-                let doc = runs::get_run(&store, &project, &id)
+                let run = runs::get_run(&store, &project, &id)
                     .map_err(|e| e.into_extension_error(KIT))?;
-                run_json(&doc)
+                let doc = DocRef::new("run", id);
+                KIT.with_contributed(store.host_ref(), &project, &doc, run_json(&run)?)
             }
             "cost.session" => {
                 let CostInput {

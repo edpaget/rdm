@@ -166,7 +166,7 @@ fn backlink_target_label_for_item_and_commit() {
 fn an_anchor_reference_has_no_range_and_sorts_after_body_and_field() {
     let body = BacklinkRef::Body { byte_range: 9..20 };
     let field = BacklinkRef::Field {
-        field: "head",
+        field: "head".into(),
         via: None,
     };
     assert_eq!(BacklinkRef::Anchor.byte_range(), None);
@@ -472,15 +472,19 @@ fn an_undeclared_link_on_a_builtin_task_is_an_edge() {
         .collect();
     assert_eq!(read, expected);
 
-    for target in ["phase/live/phase-1-first", "task/fix-it"] {
+    // And a backlink of what it names, under its top-level key.
+    for (target, key) in [
+        ("phase/live/phase-1-first", "see_also"),
+        ("task/fix-it", "extra"),
+    ] {
         let (kind, id) = target.split_once('/').unwrap();
         let found = backlinks(&store, "p", &BacklinkTarget::Item(doc(kind, id))).unwrap();
-        assert!(
-            found
-                .iter()
-                .all(|e| e.document != builtin_referring("task", "fix-it".to_string(), None)),
-            "{target}: {found:?}"
-        );
+        let found: Vec<&BacklinkRef> = found
+            .iter()
+            .filter(|e| e.document == builtin_referring("task", "fix-it".to_string(), None))
+            .map(|e| &e.reference)
+            .collect();
+        assert_eq!(found, [&field_ref(key)], "{target}");
     }
 }
 
@@ -1964,7 +1968,7 @@ fn backlinks_emit_a_plans_implements_field_as_a_structural_reference() {
         vec![BacklinkEntry {
             document: builtin_referring("plan", "plan-one".to_string(), None),
             reference: BacklinkRef::Field {
-                field: "implements",
+                field: "implements".into(),
                 via: None
             },
         }]
@@ -2020,7 +2024,7 @@ fn backlinks_follow_exactly_one_hop_from_an_item_to_its_change_reviews() {
     assert_eq!(
         review_entries[0].reference,
         BacklinkRef::Field {
-            field: "implements",
+            field: "implements".into(),
             via: Some(
                 ItemRef::Plan {
                     slug: "plan-one".to_string()
@@ -2056,7 +2060,7 @@ fn backlinks_to_a_plan_name_its_change_reviews_directly() {
         vec![BacklinkEntry {
             document: builtin_referring("review", "2026-07-01-1200-aaaa".to_string(), None),
             reference: BacklinkRef::Field {
-                field: "implements",
+                field: "implements".into(),
                 via: None
             },
         }]
@@ -2361,7 +2365,10 @@ fn seed_commit_reviews(store: &mut MemoryStore) {
 }
 
 fn field_ref(field: &'static str) -> BacklinkRef {
-    BacklinkRef::Field { field, via: None }
+    BacklinkRef::Field {
+        field: field.into(),
+        via: None,
+    }
 }
 
 fn review_doc(id: &str, comment: Option<u32>) -> ReferringDoc {
