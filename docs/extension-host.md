@@ -478,7 +478,10 @@ the worktrees extension's `RepoWorktreeProbe`, `resolve_review_source`
 and the status-write composition run inside an operation unchanged. `rdm-cli`'s
 `WorkspaceOwner` makes exactly the discoveries the commands make; both
 the CLI arms and `rdm op call` use it, so a command and its operation
-receive identical ports. `rdm serve` attaches, to every call a request
+receive identical ports. It finds each role when the operation first reads
+it, so an operation that reads none starts no git. It asks git where any one
+directory is once per call, though the cwd, the plan root and the source may
+be one directory; a later call asks again. `rdm serve` attaches, to every call a request
 makes, the `source` role of the project the request names — only that
 project's configured local `source.repo`, never the server's cwd, else the
 note why there is none as its location — and where the plan repo is; it has
@@ -488,9 +491,11 @@ no checkout, so a `checkout` read fails with
 **Local operations.** An operation whose hints set `local` acts on the
 machine the adapter runs on: it writes files outside the plan repo,
 mutates a git repository or spawns a process. It runs in the adapter's
-working directory and environment, reads the invoking checkout and the
-plan root from the workspace facts (`Host::repo_location(Checkout)`,
-`Host::plan_location()`), and resolves the paths it is given there. Its
+working directory and environment, which it reads from the process, and
+resolves the paths it is given there. The plan root is a workspace fact
+(`Host::plan_location()`). It does not read
+`Host::repo_location(Checkout)` for its directory: the adapter would then
+find a repository the operation finds itself. Its
 effects are not part of the call's changeset and are not undone when the
 call fails. An adapter serving remote callers never offers a local
 operation. The hint is advisory to the host, which runs a local operation
@@ -1663,7 +1668,7 @@ output. Its call context's actor is the review author (`RDM_REVIEW_AUTHOR`,
 else the OS user), and each `--context <key>=<value>` (repeatable) adds an
 entry, the value read as JSON when it parses and as a string otherwise; a
 malformed entry or key exits 1 naming it. It attaches the
-[workspace](#workspace-ports) `WorkspaceOwner` discovers — the source role
+[workspace](#workspace-ports) `WorkspaceOwner` finds — the source role
 for the project the input names, the checkout it runs in. The operation's
 warnings are printed on stderr, one `warning: <message>` line each, before
 the output; under `--format json` they are not printed there but put in

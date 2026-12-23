@@ -24,11 +24,48 @@
 //! worktree the identity root is the repository's *main* working tree, so
 //! reading through it would make `change/HEAD` pin main's HEAD.
 
-#[cfg(feature = "git")]
-use anyhow::Context;
-use anyhow::{Result, anyhow};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
-use crate::AppStore;
+use anyhow::{Context, Result, anyhow};
+use rdm_git::worktree::{DiscoveredRepo, WorktreeError};
+
+/// Where each directory a call asks about is, asked of git once.
+///
+/// It lives as long as the call that made it, so no answer outlives a
+/// command. Only a directory's place is remembered, never what its
+/// repository holds.
+#[derive(Default)]
+pub(crate) struct Discoveries {
+    /// By real path, so that two spellings of one directory are one.
+    found: RefCell<BTreeMap<PathBuf, rdm_git::worktree::Result<DiscoveredRepo>>>,
+}
+
+impl Discoveries {
+    /// The repository `dir` is in, as [`rdm_git::worktree::discover`]
+    /// answers.
+    ///
+    /// # Errors
+    ///
+    /// As [`rdm_git::worktree::discover`], naming `dir` as spelled here
+    /// even when it was first asked about under another spelling.
+    pub(crate) fn of(&self, dir: &Path) -> rdm_git::worktree::Result<DiscoveredRepo> {
+        let key = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        self.found
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| rdm_git::worktree::discover(dir))
+            .clone()
+            .map_err(|err| match err {
+                WorktreeError::NotAGitRepo(_) => WorktreeError::NotAGitRepo(dir.to_path_buf()),
+                WorktreeError::NoSuchDirectory(_) => {
+                    WorktreeError::NoSuchDirectory(dir.to_path_buf())
+                }
+                other => other,
+            })
+    }
+}
 
 /// Whether the git repository at `repo` is actually the project's
 /// configured `source.repo`.
@@ -60,15 +97,13 @@ pub(crate) fn repo_matches_source(repo: &std::path::Path, source_repo: &str) -> 
 /// Everything [`gather_source_environment`] observes about the invoking
 /// process, for [`rdm_core::source_select::select_source`] to classify.
 ///
-/// A named struct rather than a tuple: it already carries four values and
-/// gained a fifth, and two of them are booleans that must never be swapped.
+/// A named struct rather than a tuple: three of its values are booleans that
+/// must never be swapped.
 #[cfg(feature = "git")]
 pub(crate) struct GatheredSourceEnvironment {
     /// The **read root** — the cwd, what a `GitSourceRepo` is constructed on.
     /// Never the identity root; see the module documentation.
-    pub(crate) read_root: std::path::PathBuf,
-    /// The project's configured `source.repo`, when it configures one.
-    pub(crate) source: Option<rdm_core::model::Source>,
+    pub(crate) read_root: PathBuf,
     /// Whether the cwd is inside a git checkout at all.
     pub(crate) in_checkout: bool,
     /// Whether that checkout is provably the configured source.
@@ -78,15 +113,16 @@ pub(crate) struct GatheredSourceEnvironment {
 }
 
 /// Gathers the [`SourceEnvironment`](rdm_core::source_select::SourceEnvironment)
-/// both consumers classify, from the invoking process.
+/// both consumers classify, from the invoking process, for a project whose
+/// configured source is `source`.
 ///
 /// Returns the **read root** (the cwd) alongside the environment. The
 /// checkout's identity root is consumed here and deliberately not returned:
 /// nothing downstream may read through it.
 ///
 /// `checkout_is_plan_repo` compares the cwd's discovered repository root with
-/// the **discovered repository root of the plan store**, both canonicalized —
-/// not `store.root()` raw. Going through discovery on both sides is what makes
+/// the **discovered repository root of the plan repo**, both canonicalized —
+/// not `plan_root` raw. Going through discovery on both sides is what makes
 /// a plan root nested inside its git repository, a symlinked `RDM_ROOT`, and a
 /// plan repo opened through a linked worktree (where discovery answers with the
 /// MAIN working tree) all compare correctly.
@@ -96,48 +132,42 @@ pub(crate) struct GatheredSourceEnvironment {
 /// Returns an error only when the current directory cannot be read.
 #[cfg(feature = "git")]
 pub(crate) fn gather_source_environment(
-    store: &AppStore,
-    project: &str,
+    discoveries: &Discoveries,
+    plan_root: &Path,
+    source: Option<&rdm_core::model::Source>,
 ) -> Result<GatheredSourceEnvironment> {
     let cwd = std::env::current_dir().context("failed to read the current directory")?;
-    let source = rdm_core::io::load_project(store, project)
-        .ok()
-        .and_then(|doc| doc.frontmatter.source);
     // Identity only. For a linked worktree this is the repository's MAIN
     // working tree, which must never become the read root.
-    let identity_root = rdm_git::worktree::discover_project_repo(&cwd).ok();
+    let identity_root = discoveries.of(&cwd).ok().map(|repo| repo.root);
     let in_checkout = identity_root.is_some();
-    let matches = match (&identity_root, &source) {
+    let matches = match (&identity_root, source) {
         (Some(identity_root), Some(src)) => repo_matches_source(identity_root, &src.repo),
         _ => false,
     };
     let checkout_is_plan_repo = match &identity_root {
-        Some(identity_root) => same_repository(identity_root, store.root()),
+        Some(identity_root) => discoveries
+            .of(plan_root)
+            .is_ok_and(|plan| same_repository(identity_root, &plan.root)),
         None => false,
     };
     Ok(GatheredSourceEnvironment {
         read_root: cwd,
-        source,
         in_checkout,
         checkout_matches_configured: matches,
         checkout_is_plan_repo,
     })
 }
 
-/// Whether `repo` (already a discovered repository root) and the repository
-/// containing `other` are the same repository.
+/// Whether two **discovered** repository roots are the same repository.
 ///
-/// Both sides go through `discover_project_repo` and `canonicalize`, so a
-/// nested plan root, a symlinked path, and a linked worktree all reduce to the
-/// same identity. A path that is not in a repository at all never matches.
-#[cfg(feature = "git")]
-fn same_repository(repo: &std::path::Path, other: &std::path::Path) -> bool {
-    let Ok(other_root) = rdm_git::worktree::discover_project_repo(other) else {
-        return false;
-    };
-    match (repo.canonicalize(), other_root.canonicalize()) {
+/// Both sides are discovery's answers, canonicalized here, so a nested plan
+/// root, a symlinked path, and a linked worktree all reduce to the same
+/// identity.
+fn same_repository(repo: &Path, other: &Path) -> bool {
+    match (repo.canonicalize(), other.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
-        _ => repo == other_root,
+        _ => repo == other,
     }
 }
 
@@ -165,21 +195,22 @@ fn same_repository(repo: &std::path::Path, other: &std::path::Path) -> bool {
 /// work without one.
 #[cfg(feature = "git")]
 pub(crate) fn discover_source_repo(
-    store: &AppStore,
+    discoveries: &Discoveries,
+    plan_root: &Path,
     project: &str,
+    source: Option<&rdm_core::model::Source>,
 ) -> Result<rdm_git::GitSourceRepo> {
     use rdm_core::source_select::{
         ConfiguredSource, SourceEnvironment, SourceFallback, SourceSelection, SourceUnavailable,
         select_source,
     };
 
-    let gathered = gather_source_environment(store, project)?;
-    let source = gathered.source;
+    let gathered = gather_source_environment(discoveries, plan_root, source)?;
     let env = SourceEnvironment {
         in_checkout: gathered.in_checkout,
         checkout_matches_configured: gathered.checkout_matches_configured,
         checkout_is_plan_repo: gathered.checkout_is_plan_repo,
-        configured: source.as_ref().map(|src| ConfiguredSource {
+        configured: source.map(|src| ConfiguredSource {
             locator: src.repo.as_str(),
             is_local_dir: std::path::Path::new(&src.repo).is_dir(),
         }),
@@ -188,7 +219,7 @@ pub(crate) fn discover_source_repo(
     match select_source(&env, SourceFallback::ConfiguredLocal) {
         SourceSelection::ReadCwdCheckout => Ok(rdm_git::GitSourceRepo::new(gathered.read_root)),
         SourceSelection::ReadConfiguredLocal => {
-            let src = source.as_ref().expect("a configured local source");
+            let src = source.expect("a configured local source");
             Ok(rdm_git::GitSourceRepo::new(&src.repo))
         }
         SourceSelection::Unavailable(SourceUnavailable::CheckoutIsNotConfiguredSource {

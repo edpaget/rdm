@@ -190,14 +190,14 @@ pub(crate) fn invoke(
     context: &CallContext,
 ) -> Result<CallOutcome> {
     let mut store = super::make_store(root)?;
-    // The repositories the invoking environment selects, discovered as the
-    // commands discover them; the source role for the project the input
-    // names, when it names one.
+    // The repositories the invoking environment selects, each found when
+    // the operation first reads it; the source role for the project the
+    // input names, when it names one.
     let project = input.get("project").and_then(Value::as_str);
-    let workspace = crate::workspace::WorkspaceOwner::discover(&store, root, project);
+    let workspace = crate::workspace::WorkspaceOwner::new(&store, root, project);
     invoke_on(
         host,
-        Ports::new(&mut store, context).with_workspace(workspace.ports()),
+        Ports::new(&mut store, context).with_workspace_on_demand(&workspace),
         name,
         input,
     )

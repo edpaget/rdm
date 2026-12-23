@@ -224,8 +224,8 @@ pub struct AdapterHints {
     /// Whether the operation acts on the machine the adapter runs on: it
     /// writes files outside the plan repo, mutates a git repository or
     /// spawns a process. It runs in the adapter's working directory and
-    /// environment, reads the invoking checkout and the plan root from the
-    /// workspace facts, and resolves the paths it is given there. Its
+    /// environment, which it reads from the process, and resolves the paths
+    /// it is given there; the plan root is a workspace fact. Its
     /// effects are not part of the call's changeset and are not undone
     /// when the call fails. An adapter serving remote callers never offers
     /// a local operation.

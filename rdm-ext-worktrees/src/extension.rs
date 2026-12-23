@@ -11,7 +11,7 @@ use rdm_extkit::schema::{boolean, described, object, object_with, project, slug,
 use rdm_git::worktree::{PruneOptions, RemoveOptions, WorktreeError};
 use rdm_host::{
     AdapterHints, CommandHint, ErrorClass, Extension, ExtensionError, Host, HostStore, Manifest,
-    OperationSpec, RepoRole, View, ViewRequest,
+    OperationSpec, View, ViewRequest,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -447,20 +447,18 @@ struct VerifyRunInput {
     item: Option<String>,
 }
 
-/// The directory the adapter was invoked in: where a local operation runs
-/// (the workspace's checkout location).
-fn invoking_dir(host: &dyn Host) -> Result<PathBuf, ExtensionError> {
-    match host.repo_location(RepoRole::Checkout) {
-        Some(Ok(location)) => Ok(PathBuf::from(location.path)),
-        Some(Err(why)) => Err(KIT.internal(
+/// The directory the adapter was invoked in: where a local operation runs.
+///
+/// Read from the process rather than from the workspace's checkout facts: a
+/// local operation finds the repository around it itself, so reading those
+/// would only have the adapter find it a second time.
+fn invoking_dir() -> Result<PathBuf, ExtensionError> {
+    std::env::current_dir().map_err(|err| {
+        KIT.internal(
             "no-invoking-directory",
-            format!("cannot determine current directory: {why}"),
-        )),
-        None => Err(KIT.internal(
-            "no-invoking-directory",
-            "cannot determine current directory: the adapter records no checkout",
-        )),
-    }
+            format!("cannot determine current directory: {err}"),
+        )
+    })
 }
 
 /// The plan repo's root, as the adapter records it.
@@ -504,7 +502,7 @@ fn resolve_error(err: crate::commands::ResolveError) -> ExtensionError {
 /// `worktree.prune` and `verify.run`: the local operations, each running
 /// in the directory the adapter was invoked in.
 fn call_local(op: &str, raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
-    let cwd = invoking_dir(store.host_ref())?;
+    let cwd = invoking_dir()?;
     match op {
         "worktree.add" => {
             let AddInput {

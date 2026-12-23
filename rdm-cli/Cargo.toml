@@ -176,6 +176,9 @@ required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps", "
 name = "cli_generated"
 required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees", "ext-web", "ext-guidance"]
 [[test]]
+name = "cli_git_discovery"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-links", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
+[[test]]
 name = "cli_guidance"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps", "ext-plans", "ext-reviews", "ext-agent-config", "ext-guidance"]
 [[test]]
