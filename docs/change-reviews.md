@@ -817,9 +817,10 @@ site.
 answers `rev_parse` and `read_at` in rdm's own process, from the git object
 database, and keeps each file it has read for the rest of the command, so
 locating a comment starts no `git`. For the rest, and for a revision
-expression or an object it cannot answer itself, it spawns only `rev-parse`,
-`merge-base`, `ls-tree`, `cat-file` and `diff`; that allow-list is asserted
-directly over the argv each method builds.
+expression, a missing object of a partial clone or a whole repository it
+cannot read itself (one with SHA-256 object names, say), it spawns only
+`rev-parse`, `merge-base`, `ls-tree`, `cat-file` and `diff`; that allow-list
+is asserted directly over the argv each method builds.
 `rdm-core`'s own `MemorySourceRepo` is the in-memory implementation the pure
 anchoring logic in `rdm_ext_reviews::change` is unit-tested against, so every
 correctness-critical rule is testable with no process spawned.

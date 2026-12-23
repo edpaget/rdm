@@ -2410,3 +2410,36 @@ fn check_finds_a_directory_link_whose_first_entry_is_a_submodule() {
         assert_eq!(json["missing_at_rev"], json!([]), "{}", cwd.display());
     }
 }
+
+/// Paths are verified in a SHA-256 source repository too. Skipped where the
+/// installed `git` has no SHA-256 support.
+#[test]
+fn check_reports_a_missing_path_in_a_sha256_source() {
+    use serde_json::json;
+    let src = TempDir::new().unwrap();
+    let init = sandbox::git_test_support::git_command()
+        .args(["init", "-b", "main", "--object-format=sha256"])
+        .current_dir(src.path())
+        .output()
+        .unwrap();
+    if !init.status.success() {
+        return;
+    }
+    std::fs::create_dir(src.path().join("src")).unwrap();
+    std::fs::write(src.path().join("src/lib.rs"), "fn lib() {}\n").unwrap();
+    git(src.path(), &["add", "-A"]);
+    git(src.path(), &["commit", "-m", "base"]);
+    let plan = init_plan_repo();
+    set_project_source(plan.path(), "demo", &src.path().to_string_lossy());
+    create_list_task(
+        plan.path(),
+        "sha256",
+        "- [a](rdm:src/src/lib.rs@HEAD)\n- [b](rdm:src/nope.txt@HEAD)",
+    );
+    let (code, json, text) = link_check_both(plan.path(), src.path(), None);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        json["missing_at_rev"],
+        json!([missing_finding("sha256", 33, 59, "nope.txt", "HEAD")])
+    );
+}

@@ -4,10 +4,11 @@
 //!
 //! [`SourceRepo::rev_parse`] and [`SourceRepo::read_at`] are answered in this
 //! process with `gix`, so their cost does not include starting `git`. They
-//! fall back to one `git` process where `gix` cannot answer: a revision
-//! expression it does not know, a repository it cannot open, and an object it
-//! does not find, which `git` may fetch in a partial clone. What `read_at`
-//! finds is kept for the life of the instance (`ReadCache`).
+//! fall back to `git` where `gix` cannot answer: a revision expression it does
+//! not know; a commit or another object it does not find, which `git` may
+//! fetch in a partial clone; and a repository it cannot open, such as one
+//! with SHA-256 object names. What `read_at` finds is kept for the life of
+//! the instance (`ReadCache`).
 //!
 //! Everything else spawns `git`, and every spawn uses a **read-only**
 //! subcommand — `rev-parse`, `merge-base`, `ls-tree`, `cat-file`, or `diff` —
@@ -16,9 +17,9 @@
 //! and file/diff reads resolve operands to commits before constructing
 //! object/range expressions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use gix::objs::Kind;
 use gix::objs::tree::EntryKind;
@@ -93,8 +94,14 @@ impl GitSourceRepo {
             reduced: options,
         };
         let repo = gix::ThreadSafeRepository::discover_opts(&self.root, discovery, trust)
-            .map_err(|e| Error::Git(e.to_string()))?;
+            .map_err(|e| Error::Git(with_causes(&e)))?;
         Ok(self.opened.get_or_init(|| repo).to_thread_local())
+    }
+
+    /// What this repository has read, locked. The lock is held to look up and
+    /// to insert, never across a read.
+    fn cache(&self) -> MutexGuard<'_, ReadCache> {
+        self.read.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Resolves `rev` with one `git rev-parse`, for what `gix` cannot answer.
@@ -119,7 +126,7 @@ impl GitSourceRepo {
     fn entry_at(&self, repo: &gix::Repository, commit: &str, path: &str) -> Result<SourceEntry> {
         let commit = gix::ObjectId::from_hex(commit.as_bytes())
             .map_err(|e| Error::Git(format!("unreadable commit id {commit}: {e}")))?;
-        let Some(TreePath { names, directory }) = self.tree_path(repo, path)? else {
+        let Some(TreePath { names, directory }) = tree_path(path, || self.position(repo))? else {
             return Ok(SourceEntry::PathMissing);
         };
         let hash = repo.object_hash();
@@ -161,43 +168,35 @@ impl GitSourceRepo {
         })
     }
 
-    /// The tree entries `path` names, or `None` when it names nothing that
-    /// can be in a repository.
-    ///
-    /// This is the path half of git's `<commit>:<path>` syntax. A `./` or
-    /// `../` prefix is resolved against the directory this repository is
-    /// rooted at, and normalised. Any other path is read from the top of the
-    /// tree as spelled, so an empty or `.` name, which no tree holds, stays in
-    /// it and is not found.
-    fn tree_path(&self, repo: &gix::Repository, path: &str) -> Result<Option<TreePath>> {
-        if !(path.starts_with("./") || path.starts_with("../")) {
-            let (path, directory) = match path.strip_suffix('/') {
-                Some(path) => (path, true),
-                None => (path, false),
-            };
-            return Ok(Some(TreePath {
-                names: path.split('/').map(str::to_string).collect(),
-                directory,
-            }));
-        }
-        let Some(mut names) = self.position(repo)? else {
-            return Ok(None);
+    /// [`Self::entry_at`] with `git`, for a repository `gix` cannot open.
+    fn entry_at_with_git(&self, commit: &str, path: &str) -> Result<SourceEntry> {
+        let Some(TreePath { names, directory }) = tree_path(path, || self.position_with_git())?
+        else {
+            return Ok(SourceEntry::PathMissing);
         };
-        for name in path.split('/') {
-            match name {
-                "" | "." => {}
-                ".." => {
-                    if names.pop().is_none() {
-                        return Ok(None);
-                    }
-                }
-                name => names.push(name.to_string()),
-            }
+        if names.is_empty() {
+            return Ok(SourceEntry::Tree);
         }
-        Ok(Some(TreePath {
-            names,
-            directory: matches!(path.rsplit('/').next(), Some("" | "." | "..")),
-        }))
+        // `ls-tree` would normalise these names, which no tree holds.
+        if names
+            .iter()
+            .any(|name| matches!(name.as_str(), "" | "." | ".."))
+        {
+            return Ok(SourceEntry::PathMissing);
+        }
+        // `literal`, so that a leading `:` is part of the name.
+        let argv = ls_tree_kind_argv(commit, &format!(":(literal){}", names.join("/")));
+        let Some((kind, id)) = parse_ls_tree_entry(&run_or_fail(&self.root, &argv)?) else {
+            return Ok(SourceEntry::PathMissing);
+        };
+        Ok(match kind {
+            SourceObjectKind::Tree => SourceEntry::Tree,
+            _ if directory => SourceEntry::PathMissing,
+            SourceObjectKind::Gitlink => SourceEntry::Gitlink,
+            SourceObjectKind::Blob => {
+                SourceEntry::Blob(run_or_fail(&self.root, &cat_file_argv(Kind::Blob, &id))?)
+            }
+        })
     }
 
     /// Where the root is inside the work tree, or `None` when it is not
@@ -225,6 +224,50 @@ impl GitSourceRepo {
             })
             .collect())
     }
+
+    /// [`Self::position`] with `git`, for a repository `gix` cannot open.
+    fn position_with_git(&self) -> Result<Option<Vec<String>>> {
+        let printed = run_or_fail(&self.root, &position_argv())?;
+        Ok(std::str::from_utf8(&printed)
+            .ok()
+            .and_then(|printed| printed.strip_prefix("true\n"))
+            .map(|prefix| {
+                let prefix = prefix.strip_suffix('\n').unwrap_or(prefix);
+                prefix.split_terminator('/').map(str::to_string).collect()
+            }))
+    }
+}
+
+/// `error` followed by what caused it, outermost first.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        message.push_str(&format!(": {error}"));
+        cause = error.source();
+    }
+    message
+}
+
+/// `error`, a failure of the `git` started because opening the repository
+/// failed with `opening`, naming both.
+fn after_failed_open(error: Error, opening: &Error) -> Error {
+    match (error, opening) {
+        (Error::Git(error), Error::Git(opening)) => Error::Git(format!(
+            "{error} (git was started because rdm could not open the repository itself: {opening})"
+        )),
+        (error, _) => error,
+    }
+}
+
+/// Whether `git` fetches a missing object of `repo` from a remote.
+fn is_partial_clone(repo: &gix::Repository) -> bool {
+    let config = repo.config_snapshot();
+    config.string("extensions.partialClone").is_some()
+        || repo
+            .remote_names()
+            .iter()
+            .any(|name| config.boolean(format!("remote.{name}.promisor").as_str()) == Some(true))
 }
 
 /// A path as the tree entries to walk.
@@ -235,17 +278,64 @@ struct TreePath {
     directory: bool,
 }
 
+/// The tree entries `path` names, or `None` when it names nothing that can be
+/// in a repository.
+///
+/// This is the path half of git's `<commit>:<path>` syntax. A `./` or `../`
+/// prefix is resolved against `position`, the directory the repository is
+/// rooted at inside its work tree, and normalised; outside a work tree it
+/// names nothing. Any other path is read from the top of the tree as spelled,
+/// so an empty or `.` name, which no tree holds, stays in it and is not found.
+fn tree_path(
+    path: &str,
+    position: impl FnOnce() -> Result<Option<Vec<String>>>,
+) -> Result<Option<TreePath>> {
+    if !(path.starts_with("./") || path.starts_with("../")) {
+        let (path, directory) = match path.strip_suffix('/') {
+            Some(path) => (path, true),
+            None => (path, false),
+        };
+        return Ok(Some(TreePath {
+            names: path.split('/').map(str::to_string).collect(),
+            directory,
+        }));
+    }
+    let Some(mut names) = position()? else {
+        return Ok(None);
+    };
+    for name in path.split('/') {
+        match name {
+            "" | "." => {}
+            ".." => {
+                if names.pop().is_none() {
+                    return Ok(None);
+                }
+            }
+            name => names.push(name.to_string()),
+        }
+    }
+    Ok(Some(TreePath {
+        names,
+        directory: matches!(path.rsplit('/').next(), Some("" | "." | "..")),
+    }))
+}
+
 /// What [`GitSourceRepo::read_at`] has already found, so that a file many
 /// comments name is read once.
 ///
 /// The key is a resolved commit and the path as given. Neither a revision's
 /// resolution nor a failure is kept, so an entry never goes stale: a branch is
 /// resolved on every call, and what a commit holds at a path does not change.
+/// A commit `git` could not fetch is remembered only to not go to the remote
+/// for it again; it is still found once it is here.
 struct ReadCache {
     /// The most file content held, in bytes.
     limit: usize,
     held: usize,
     entries: HashMap<(String, String), SourceEntry>,
+    /// The full hashes `git` was asked for in a partial clone, and did not
+    /// find.
+    unfetched: HashSet<String>,
 }
 
 impl ReadCache {
@@ -254,6 +344,7 @@ impl ReadCache {
             limit,
             held: 0,
             entries: HashMap::new(),
+            unfetched: HashSet::new(),
         }
     }
 
@@ -336,8 +427,20 @@ pub fn cat_file_argv(kind: Kind, id: &str) -> Vec<String> {
     vec!["cat-file".to_string(), kind.to_string(), id.to_string()]
 }
 
+/// The argv [`GitSourceRepo::read_at`] builds to find the directory the
+/// repository is rooted at, where `gix` cannot open it.
+///
+/// It prints `true` and the path from the top of the work tree, ended by `/`
+/// unless it is empty, or `false` and an empty line outside a work tree.
+fn position_argv() -> Vec<String> {
+    ["rev-parse", "--is-inside-work-tree", "--show-prefix"]
+        .map(str::to_string)
+        .to_vec()
+}
+
 /// The argv [`GitSourceRepo::list_at`] builds to classify `path`, after
-/// resolving `rev` to a commit.
+/// resolving `rev` to a commit, as [`GitSourceRepo::read_at`] does where `gix`
+/// cannot open the repository.
 ///
 /// `git ls-tree <tree> -- <path>` reports a tree entry's recorded mode/type
 /// directly from the tree object, with **no need for the entry's own object
@@ -363,23 +466,23 @@ pub fn ls_tree_kind_argv(rev: &str, path: &str) -> Vec<String> {
 }
 
 /// Parses one `git ls-tree` output line (`<mode> <type> <sha>\t<path>`) into
-/// its [`SourceObjectKind`], returning `None` for an empty result (the path
-/// does not exist in the tree) or an unrecognized type.
+/// its [`SourceObjectKind`] and object hash, returning `None` for an empty
+/// result (the path does not exist in the tree) or an unrecognized type.
 ///
-/// Both `None` cases are folded into [`SourceListing::PathMissing`] by
-/// [`GitSourceRepo::list_at`]: git emits only `blob`/`tree`/`commit`,
+/// Both `None` cases are a missing path to [`GitSourceRepo::list_at`] and
+/// [`GitSourceRepo::read_at`]: git emits only `blob`/`tree`/`commit`,
 /// so an unrecognized type is unreachable, and treating it as an ineligible
 /// path is the fail-safe reading.
-fn parse_ls_tree_kind(bytes: &[u8]) -> Option<SourceObjectKind> {
+fn parse_ls_tree_entry(bytes: &[u8]) -> Option<(SourceObjectKind, String)> {
     let line = String::from_utf8_lossy(bytes);
-    let line = line.lines().next()?;
-    let kind = line.split_whitespace().nth(1)?;
-    match kind {
-        "blob" => Some(SourceObjectKind::Blob),
-        "tree" => Some(SourceObjectKind::Tree),
-        "commit" => Some(SourceObjectKind::Gitlink),
-        _ => None,
-    }
+    let mut fields = line.lines().next()?.split_whitespace().skip(1);
+    let kind = match fields.next()? {
+        "blob" => SourceObjectKind::Blob,
+        "tree" => SourceObjectKind::Tree,
+        "commit" => SourceObjectKind::Gitlink,
+        _ => return None,
+    };
+    Some((kind, fields.next()?.to_string()))
 }
 
 /// The argv [`GitSourceRepo::list_at`] builds to list every file beneath
@@ -551,8 +654,13 @@ fn validate_revision_input(rev: &str) -> Result<()> {
 impl SourceRepo for GitSourceRepo {
     fn rev_parse(&self, rev: &str) -> Result<Option<String>> {
         validate_revision_input(rev)?;
-        let Ok(repo) = self.open() else {
-            return self.rev_parse_with_git(rev);
+        let repo = match self.open() {
+            Ok(repo) => repo,
+            Err(opening) => {
+                return self
+                    .rev_parse_with_git(rev)
+                    .map_err(|e| after_failed_open(e, &opening));
+            }
         };
         // `gix` opens a repository with another ref storage, such as reftable,
         // and finds no refs in it.
@@ -580,6 +688,18 @@ impl SourceRepo for GitSourceRepo {
             Err(_) if rev.contains(['^', '~', ':']) || rev.contains("@{") => {
                 self.rev_parse_with_git(rev)
             }
+            // In a partial clone `git` fetches the commit a full hash names,
+            // as it does no abbreviation or name.
+            Err(_) if is_full_hash(rev) && is_partial_clone(&repo) => {
+                if self.cache().unfetched.contains(rev) {
+                    return Ok(None);
+                }
+                let commit = self.rev_parse_with_git(rev)?;
+                if commit.is_none() {
+                    self.cache().unfetched.insert(rev.to_string());
+                }
+                Ok(commit)
+            }
             Err(_) => Ok(None),
         }
     }
@@ -593,13 +713,16 @@ impl SourceRepo for GitSourceRepo {
             return Ok(SourceEntry::RevMissing);
         };
         let key = (commit, path.to_string());
-        // The lock is held to look up and to insert, never across the read.
-        let read = || self.read.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = read().entries.get(&key) {
+        if let Some(entry) = self.cache().entries.get(&key) {
             return Ok(entry.clone());
         }
-        let entry = self.entry_at(&self.open()?, &key.0, path)?;
-        read().insert(key, entry.clone());
+        let entry = match self.open() {
+            Ok(repo) => self.entry_at(&repo, &key.0, path)?,
+            Err(opening) => self
+                .entry_at_with_git(&key.0, path)
+                .map_err(|e| after_failed_open(e, &opening))?,
+        };
+        self.cache().insert(key, entry.clone());
         Ok(entry)
     }
 
@@ -614,14 +737,14 @@ impl SourceRepo for GitSourceRepo {
         if !dir.is_empty() {
             // The commit resolves and `ls-tree` exits 0 on a path it does not
             // hold, so a failure here is a failure to read the repository.
-            let kind =
-                parse_ls_tree_kind(&run_or_fail(&self.root, &ls_tree_kind_argv(&commit, dir))?);
-            match kind {
+            let entry =
+                parse_ls_tree_entry(&run_or_fail(&self.root, &ls_tree_kind_argv(&commit, dir))?);
+            match entry {
                 None => return Ok(SourceListing::PathMissing),
-                Some(SourceObjectKind::Blob | SourceObjectKind::Gitlink) => {
+                Some((SourceObjectKind::Blob | SourceObjectKind::Gitlink, _)) => {
                     return Ok(SourceListing::NotADirectory);
                 }
-                Some(SourceObjectKind::Tree) => {}
+                Some((SourceObjectKind::Tree, _)) => {}
             }
         }
         let listed = run_or_fail(&self.root, &ls_tree_files_argv(&commit, dir))?;
@@ -684,11 +807,12 @@ mod tests {
             rev_parse_argv("HEAD"),
             merge_base_argv("main", "topic"),
             cat_file_argv(Kind::Blob, "abc123"),
+            position_argv(),
             unified_diff_argv("base", "head", "src/lib.rs"),
             ls_tree_kind_argv("abc123", "src/lib.rs"),
             ls_tree_files_argv("abc123", "src/dir"),
         ];
-        assert_eq!(argvs.len(), 6);
+        assert_eq!(argvs.len(), 7);
         let mut diff_argvs = 0;
         for argv in &argvs {
             let subcommand = argv.first().map(String::as_str).unwrap_or_default();
@@ -725,6 +849,7 @@ mod tests {
             rev_parse_argv("HEAD"),
             merge_base_argv("a", "b"),
             cat_file_argv(Kind::Blob, "a"),
+            position_argv(),
             unified_diff_argv("a", "b", "p"),
             ls_tree_kind_argv("a", "p"),
             ls_tree_files_argv("a", "p"),
@@ -1484,13 +1609,27 @@ mod tests {
 
     /// A repository holding one of every entry kind, with `main` checked
     /// out: `src/lib.rs`, `src/dir/a.rs`, a non-UTF-8 `bin.dat`, a file
-    /// literally named `src/a*.rs`, `gone.rs`, a file `turned`, and a gitlink
-    /// `vendor/lib`. `topic` edits `src/lib.rs`, deletes `gone.rs`, and turns
+    /// literally named `src/a*.rs`, `gone.rs`, a file `turned`, a gitlink
+    /// `vendor/lib`, a file literally named `:x`, and a symlink `link` naming
+    /// `src`. `topic` edits `src/lib.rs`, deletes `gone.rs`, and turns
     /// `turned` into a directory.
     fn entry_kinds() -> TempDir {
+        entry_kinds_in("sha1").expect("git must create a SHA-1 repository")
+    }
+
+    /// [`entry_kinds`] with object names of `object_format`, or `None` when
+    /// the installed `git` rejects it.
+    fn entry_kinds_in(object_format: &str) -> Option<TempDir> {
         let dir = TempDir::new().unwrap();
         let p = dir.path();
-        git(p, &["init", "-b", "main"]);
+        let init = git_test_support::git_command()
+            .args(["init", "-b", "main", "--object-format", object_format])
+            .current_dir(p)
+            .output()
+            .unwrap();
+        if !init.status.success() {
+            return None;
+        }
         std::fs::create_dir_all(p.join("src/dir")).unwrap();
         std::fs::write(p.join("src/lib.rs"), "fn lib() {}\n").unwrap();
         std::fs::write(p.join("src/dir/a.rs"), "fn a() {}\n").unwrap();
@@ -1498,16 +1637,17 @@ mod tests {
         std::fs::write(p.join("src/a*.rs"), "glob\n").unwrap();
         std::fs::write(p.join("gone.rs"), "gone\n").unwrap();
         std::fs::write(p.join("turned"), "turned\n").unwrap();
+        std::fs::write(p.join(":x"), "colon\n").unwrap();
         git(p, &["add", "-A"]);
-        git(
-            p,
-            &[
-                "update-index",
-                "--add",
-                "--cacheinfo",
-                &format!("160000,{},vendor/lib", "a".repeat(40)),
-            ],
-        );
+        std::fs::write(p.join("target"), "src").unwrap();
+        let blob = stdout_of(p, &["hash-object", "-w", "target"]);
+        std::fs::remove_file(p.join("target")).unwrap();
+        for entry in [
+            format!("120000,{blob},link"),
+            format!("160000,{},vendor/lib", "a".repeat(blob.len())),
+        ] {
+            git(p, &["update-index", "--add", "--cacheinfo", &entry]);
+        }
         git(p, &["commit", "-m", "base"]);
         git(p, &["checkout", "-b", "topic"]);
         std::fs::write(p.join("src/lib.rs"), "fn lib() { changed }\n").unwrap();
@@ -1517,7 +1657,7 @@ mod tests {
         git(p, &["add", "src/lib.rs", "turned/inner"]);
         git(p, &["commit", "-m", "topic"]);
         git(p, &["checkout", "main"]);
-        dir
+        Some(dir)
     }
 
     #[test]
@@ -1912,8 +2052,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_blobless_clone_fetches_the_file_it_reads() {
+    /// A clone of [`seed`] without its blobs, as `(origin, scratch, clone)`.
+    fn blobless_clone() -> (TempDir, TempDir, PathBuf) {
         let origin = seed();
         git(origin.path(), &["config", "uploadpack.allowFilter", "true"]);
         git(
@@ -1941,10 +2081,210 @@ mod tests {
             missing.lines().any(|line| line.starts_with('?')),
             "fixture sanity: the clone must lack a blob: {missing}"
         );
+        (origin, scratch, clone)
+    }
+
+    #[test]
+    fn a_blobless_clone_fetches_the_file_it_reads() {
+        let (_origin, _scratch, clone) = blobless_clone();
         assert_eq!(
             GitSourceRepo::new(&clone).read_at("HEAD", "a.txt").unwrap(),
             SourceEntry::Blob(b"one\nTWO\nthree\n".to_vec())
         );
+    }
+
+    /// `git` fetches a commit the origin gained after the clone when it is
+    /// named by its full hash, and only then: an abbreviation is looked up
+    /// among the objects already here.
+    #[test]
+    fn a_blobless_clone_fetches_the_commit_a_full_hash_names() {
+        let (origin, _scratch, clone) = blobless_clone();
+        let o = origin.path();
+        // Either setting marks a partial clone; `git` writes the first.
+        for (content, settings) in [
+            ("promisor\n", None),
+            (
+                "extension\n",
+                Some([
+                    ["config", "extensions.partialClone", "origin"],
+                    ["config", "--unset", "remote.origin.promisor"],
+                ]),
+            ),
+        ] {
+            for setting in settings.iter().flatten() {
+                git(&clone, setting);
+            }
+            std::fs::write(o.join("a.txt"), content).unwrap();
+            git(o, &["commit", "-am", "later"]);
+            let later = stdout_of(o, &["rev-parse", "HEAD"]);
+            let repo = GitSourceRepo::new(&clone);
+            assert_eq!(repo.rev_parse(&later[..12]).unwrap(), None);
+            assert_eq!(repo.rev_parse(&later).unwrap(), Some(later.clone()));
+            assert_eq!(
+                repo.read_at(&later, "a.txt").unwrap(),
+                SourceEntry::Blob(content.as_bytes().to_vec())
+            );
+            assert_eq!(repo.rev_parse(&later[..12]).unwrap(), Some(later));
+        }
+    }
+
+    /// Every comment on a review of a commit that is gone names it again, and
+    /// each time `git` is asked it goes to the remote.
+    #[test]
+    fn a_blobless_clone_asks_once_for_a_commit_the_origin_lacks() {
+        let (_origin, _scratch, clone) = blobless_clone();
+        let repo = GitSourceRepo::new(&clone);
+        let absent = "0".repeat(39) + "1";
+        assert_eq!(repo.rev_parse(&absent).unwrap(), None);
+        without_git(|| {
+            assert_eq!(
+                repo.read_at(&absent, "a.txt").unwrap(),
+                SourceEntry::RevMissing
+            );
+            assert!(GitSourceRepo::new(&clone).rev_parse(&absent).is_err());
+        });
+    }
+
+    #[test]
+    fn an_ordinary_clone_starts_no_git_for_a_missing_commit() {
+        let origin = seed();
+        let scratch = TempDir::new().unwrap();
+        let url = format!("file://{}", origin.path().display());
+        git(scratch.path(), &["clone", &url, "clone"]);
+        git(
+            origin.path(),
+            &["commit", "--allow-empty", "-m", "after the clone"],
+        );
+        let later = stdout_of(origin.path(), &["rev-parse", "HEAD"]);
+        let repo = GitSourceRepo::new(scratch.path().join("clone"));
+        without_git(|| {
+            assert_eq!(repo.rev_parse(&later).unwrap(), None);
+            assert_eq!(repo.rev_parse(&later[..12]).unwrap(), None);
+            assert_eq!(
+                repo.read_at(&later, "a.txt").unwrap(),
+                SourceEntry::RevMissing
+            );
+        });
+    }
+
+    /// `gix` cannot open a SHA-256 repository here, so `git` reads it, with
+    /// the answers `gix` gives for the same content in a SHA-1 one. Skipped
+    /// where the installed `git` has no SHA-256 support.
+    #[test]
+    fn a_sha256_repository_is_read_as_a_sha1_one_is() {
+        let Some(sha256) = entry_kinds_in("sha256") else {
+            return;
+        };
+        assert!(
+            GitSourceRepo::new(sha256.path()).open().is_err(),
+            "fixture sanity: gix must not open the repository"
+        );
+        let sha1 = entry_kinds();
+        for (root, rev) in [
+            ("", "main"),
+            ("", "topic"),
+            ("src", "main"),
+            (".git", "main"),
+        ] {
+            let expected = GitSourceRepo::new(sha1.path().join(root));
+            let actual = GitSourceRepo::new(sha256.path().join(root));
+            for path in [
+                "src/lib.rs",
+                "src/lib.rs/",
+                "src/lib.rs/x",
+                "src/a*.rs",
+                "src/a?.rs",
+                ":x",
+                "bin.dat",
+                "gone.rs",
+                "never.rs",
+                "turned",
+                "turned/",
+                "src",
+                "src/",
+                "src/dir",
+                "src/dir/",
+                "src//dir",
+                "src/./dir",
+                "src/../src",
+                "link",
+                "link/",
+                "link/lib.rs",
+                "vendor",
+                "vendor/",
+                "vendor/lib",
+                "vendor/lib/",
+                "vendor/lib/x",
+                "",
+                "/",
+                ".",
+                "..",
+                "/src",
+                "./",
+                "./.",
+                "../",
+                "../..",
+                "./lib.rs",
+                "./dir",
+                "./dir/",
+                "./src//dir",
+                "../src/lib.rs",
+                "../src/lib.rs/",
+                "../vendor/lib",
+                "../../src",
+                "./never.rs",
+            ] {
+                assert_eq!(
+                    actual.read_at(rev, path).unwrap(),
+                    expected.read_at(rev, path).unwrap(),
+                    "{rev}:{path:?} in {root:?}"
+                );
+            }
+        }
+
+        let repo = GitSourceRepo::new(sha256.path().join("src"));
+        let main = stdout_of(sha256.path(), &["rev-parse", "main"]);
+        assert_eq!(main.len(), 64);
+        assert_eq!(repo.rev_parse(&main[..12]).unwrap(), Some(main.clone()));
+        for (rev, path, entry) in [
+            (
+                main.as_str(),
+                "./lib.rs",
+                SourceEntry::Blob(b"fn lib() {}\n".to_vec()),
+            ),
+            ("main", "bin.dat", SourceEntry::Blob(vec![0x00, 0xff])),
+            ("main", "link", SourceEntry::Blob(b"src".to_vec())),
+            ("main", "src/dir/", SourceEntry::Tree),
+            ("main", "vendor/lib", SourceEntry::Gitlink),
+            ("main", "never.rs", SourceEntry::PathMissing),
+            (&"0".repeat(64), "bin.dat", SourceEntry::RevMissing),
+            ("no-such-rev", "bin.dat", SourceEntry::RevMissing),
+        ] {
+            assert_eq!(repo.read_at(rev, path).unwrap(), entry, "{rev}:{path}");
+        }
+    }
+
+    #[test]
+    fn a_sha256_repository_fails_with_the_cause_and_reuses_reads() {
+        let Some(dir) = entry_kinds_in("sha256") else {
+            return;
+        };
+        let p = dir.path();
+        let repo = GitSourceRepo::new(p);
+        let content = SourceEntry::Blob(b"fn lib() {}\n".to_vec());
+        assert_eq!(repo.read_at("main", "src/lib.rs").unwrap(), content);
+        let tree = stdout_of(p, &["rev-parse", "main:src"]);
+        delete_object(p, &tree);
+        assert_eq!(repo.read_at("main", "src/lib.rs").unwrap(), content);
+        for path in ["src/dir", "src/never.rs"] {
+            let error = repo.read_at("main", path).unwrap_err().to_string();
+            assert!(error.contains(&tree), "{path}: {error}");
+        }
+        let error = without_git(|| repo.read_at("main", "bin.dat"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("git is not installed"), "{error}");
+        assert!(error.contains("sha256"), "{error}");
     }
 
     /// Skipped where the installed `git` has no reftable support.
