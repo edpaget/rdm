@@ -1,4 +1,9 @@
---- stdout ---
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm cost --workflow-run wf_R1
+status: 0
+--- stdout
 # Session 11111111-2222-4333-8444-555555555555 (project -fixture-proj)
 
 Scope: Workflow run wf_R1
@@ -23,4 +28,5 @@ wf_R1 rdm-wf-review-refute-fix: anchored 2026-09-24T10:10:01Z, 3 agent(s), sidec
 ## Warnings
 
 workflow-nested agents unverified: an agent spawned below a Workflow agent has never been observed on disk, so any spend it made is not located or counted
---- stderr ---
+--- stderr
+--- end

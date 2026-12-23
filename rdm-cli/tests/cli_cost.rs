@@ -2,10 +2,7 @@
 //! `tests/fixtures/cost-session/home/.claude/projects/`.
 //!
 //! Every invocation points `HOME` at the fixture, and all but one
-//! `CLAUDE_CONFIG_DIR` too. The goldens under
-//! `tests/fixtures/cost-session/expected/` are written only by the ignored
-//! [`bless_cost_goldens`] case, which runs the binary; no token figure is
-//! typed into this file.
+//! `CLAUDE_CONFIG_DIR` too.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,7 +15,6 @@ mod sandbox;
 
 const S1: &str = "11111111-2222-4333-8444-555555555555";
 const S2: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-const BLESS: &str = "cargo nextest run -p rdm-cli --test cli_cost --run-ignored only -E 'test(=bless_cost_goldens)'";
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -29,10 +25,6 @@ fn fixture() -> PathBuf {
 
 fn config_dir() -> PathBuf {
     fixture().join("home/.claude")
-}
-
-fn expected_dir() -> PathBuf {
-    fixture().join("expected")
 }
 
 /// `rdm` pointed at the fixture.
@@ -81,63 +73,6 @@ fn redact(text: &str) -> String {
     forms.iter().fold(text.to_owned(), |t, f| {
         t.replace(f.as_str(), "<CLAUDE_CONFIG_DIR>")
     })
-}
-
-/// The four goldens, captured from the binary and redacted.
-fn capture() -> Vec<(&'static str, String)> {
-    let session = ["cost", "--session", S1];
-    let workflow = ["cost", "--workflow-run", "wf_R1"];
-    let mut out = Vec::new();
-    for (stem, args) in [("session", session), ("workflow-run", workflow)] {
-        let j = run(rdm().args(args).args(["--format", "json"]));
-        assert!(j.ok, "rdm {args:?} --format json failed: {}", j.stderr);
-        out.push((
-            if stem == "session" {
-                "session.json"
-            } else {
-                "workflow-run.json"
-            },
-            redact(&j.stdout),
-        ));
-        let h = run(rdm().args(args));
-        assert!(h.ok, "rdm {args:?} failed: {}", h.stderr);
-        out.push((
-            if stem == "session" {
-                "session.txt"
-            } else {
-                "workflow-run.txt"
-            },
-            redact(&format!(
-                "--- stdout ---\n{}--- stderr ---\n{}",
-                h.stdout, h.stderr
-            )),
-        ));
-    }
-    out
-}
-
-#[test]
-fn output_matches_committed_goldens() {
-    for (name, captured) in capture() {
-        let path = expected_dir().join(name);
-        let committed = fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            captured == committed,
-            "rdm cost output drifted from {}.\n--- captured ---\n{captured}\n--- committed ---\n{committed}\nIf the change is intentional, re-bless with:\n  {BLESS}\nand review `git diff tests/fixtures/cost-session/expected/`.",
-            path.display()
-        );
-    }
-}
-
-/// Rewrites the goldens from the binary. Run deliberately (see [`BLESS`]),
-/// then review the diff.
-#[test]
-#[ignore = "writes tests/fixtures/cost-session/expected/; run deliberately to re-bless"]
-fn bless_cost_goldens() {
-    fs::create_dir_all(expected_dir()).expect("create expected dir");
-    for (name, text) in capture() {
-        fs::write(expected_dir().join(name), text).expect("write golden");
-    }
 }
 
 fn source<'a>(report: &'a Value, id: &str) -> &'a Value {

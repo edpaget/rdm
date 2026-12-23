@@ -7,10 +7,7 @@
 //! invocation points `HOME` and `CLAUDE_CONFIG_DIR` at the session fixture,
 //! clears `CLAUDE_CODE_SESSION_ID`, `RDM_ROOT`, `RDM_PROJECT` and the git
 //! variables that would redirect the store to another repository, because
-//! the suite often runs inside a Claude Code session or a git hook. The
-//! goldens under `tests/fixtures/cost-report/expected/` are written only by
-//! the ignored [`bless_cost_report_goldens`] case, which runs the binary; no
-//! token figure is typed into this file.
+//! the suite often runs inside a Claude Code session or a git hook.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,7 +21,6 @@ mod sandbox;
 
 const S1: &str = "11111111-2222-4333-8444-555555555555";
 const S2: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
-const BLESS: &str = "cargo nextest run -p rdm-cli --test cli_cost_report --run-ignored only -E 'test(=bless_cost_report_goldens)'";
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -35,10 +31,6 @@ fn fixtures() -> PathBuf {
 
 fn config_dir() -> PathBuf {
     fixtures().join("cost-session/home/.claude")
-}
-
-fn expected_dir() -> PathBuf {
-    fixtures().join("cost-report/expected")
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -127,63 +119,6 @@ fn report_json(repo: &PlanRepo) -> Value {
         r.stderr
     );
     serde_json::from_str(&r.stdout).expect("stdout is JSON")
-}
-
-/// Replaces the session fixture's Claude data directory, raw and canonical,
-/// with a placeholder so the goldens do not depend on the checkout path.
-fn redact(text: &str) -> String {
-    let raw = config_dir().display().to_string();
-    let canonical = fs::canonicalize(config_dir())
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| raw.clone());
-    let mut forms = [raw, canonical];
-    forms.sort_by_key(|f| std::cmp::Reverse(f.len()));
-    forms.iter().fold(text.to_owned(), |t, f| {
-        t.replace(f.as_str(), "<CLAUDE_CONFIG_DIR>")
-    })
-}
-
-/// The two goldens, captured from the binary and redacted.
-fn capture() -> Vec<(&'static str, String)> {
-    let repo = PlanRepo::new();
-    let j = run(repo.rdm().args(REPORT).args(["--format", "json"]));
-    assert!(j.ok, "rdm cost report --format json failed: {}", j.stderr);
-    let h = run(repo.rdm().args(REPORT));
-    assert!(h.ok, "rdm cost report failed: {}", h.stderr);
-    vec![
-        ("report.json", redact(&j.stdout)),
-        (
-            "report.txt",
-            redact(&format!(
-                "--- stdout ---\n{}--- stderr ---\n{}",
-                h.stdout, h.stderr
-            )),
-        ),
-    ]
-}
-
-#[test]
-fn output_matches_committed_goldens() {
-    for (name, captured) in capture() {
-        let path = expected_dir().join(name);
-        let committed = fs::read_to_string(&path).unwrap_or_default();
-        assert!(
-            captured == committed,
-            "rdm cost report output drifted from {}.\n--- captured ---\n{captured}\n--- committed ---\n{committed}\nIf the change is intentional, re-bless with:\n  {BLESS}\nand review `git diff tests/fixtures/cost-report/expected/`.",
-            path.display()
-        );
-    }
-}
-
-/// Rewrites the goldens from the binary. Run deliberately (see [`BLESS`]),
-/// then review the diff.
-#[test]
-#[ignore = "writes tests/fixtures/cost-report/expected/; run deliberately to re-bless"]
-fn bless_cost_report_goldens() {
-    fs::create_dir_all(expected_dir()).expect("create expected dir");
-    for (name, text) in capture() {
-        fs::write(expected_dir().join(name), text).expect("write golden");
-    }
 }
 
 const CLASSES: [&str; 7] = [

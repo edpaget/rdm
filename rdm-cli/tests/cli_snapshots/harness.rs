@@ -658,7 +658,7 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Copies what `from` holds into the existing directory `to`.
-fn copy_dir(from: &Path, to: &Path) {
+pub fn copy_dir(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).expect("read a directory") {
         let entry = entry.expect("a directory entry");
         let copy = to.join(entry.file_name());

@@ -1,4 +1,9 @@
---- stdout ---
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm cost report --roadmap demo --project fixture
+status: 0
+--- stdout
 # Roadmap demo (project fixture)
 
 Runs: 5 (3 joined, 1 missing, 1 unjoinable; 1 open (incomplete))
@@ -69,4 +74,5 @@ check the id, or set CLAUDE_CONFIG_DIR if Claude Code keeps its data somewhere o
 11111111-2222-4333-8444-555555555555: skipped Workflow sidecar <CLAUDE_CONFIG_DIR>/projects/-fixture-proj/11111111-2222-4333-8444-555555555555/workflows/wf_bad.json: it has no string runId
 11111111-2222-4333-8444-555555555555: agent a1 (Survey the parser module): dropped 1 request(s) already counted by main transcript
 11111111-2222-4333-8444-555555555555: workflow-nested agents unverified: an agent spawned below a Workflow agent has never been observed on disk, so any spend it made is not located or counted
---- stderr ---
+--- stderr
+--- end

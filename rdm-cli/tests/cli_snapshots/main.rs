@@ -22,6 +22,7 @@ mod redact;
 #[path = "../common/sandbox.rs"]
 mod sandbox;
 
+mod cost;
 mod harness;
 mod history;
 mod json;

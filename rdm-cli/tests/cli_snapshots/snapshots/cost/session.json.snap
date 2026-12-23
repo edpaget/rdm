@@ -1,3 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm cost --session 11111111-2222-4333-8444-555555555555 --format json
+status: 0
+--- stdout
 {
   "models": [
     {
@@ -407,3 +413,5 @@
     }
   ]
 }
+--- stderr
+--- end

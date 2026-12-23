@@ -1,3 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm cost --workflow-run wf_R1 --format json
+status: 0
+--- stdout
 {
   "models": [
     {
@@ -140,3 +146,5 @@
     }
   ]
 }
+--- stderr
+--- end
