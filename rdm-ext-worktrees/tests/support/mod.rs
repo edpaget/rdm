@@ -5,23 +5,25 @@
 //! records every call — so a test proves the worktrees extension reads
 //! items only through the item operations.
 //!
-//! `git` here mirrors `rdm-git`'s and `rdm-cli`'s `git_test_support.rs`:
-//! every inherited variable that would redirect git is cleared and the
-//! global and system config are `/dev/null`, so no fixture inherits the
-//! invoking developer's git config. The source repo is rooted one level
-//! below its temp dir because `rdm worktree add` places worktrees beside
-//! the repo root, which must stay inside the temp dir to be cleaned up.
+//! `git` is the workspace's shared helper, `rdm-git/src/git_test_support.rs`.
+//! The source repo is rooted one level below its temp dir because `rdm
+//! worktree add` places worktrees beside the repo root, which must stay
+//! inside the temp dir to be cleaned up.
 
 #![allow(dead_code)]
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+#[allow(unused_imports)]
+pub use git_test_support::git;
 #[allow(unused_imports)]
 pub use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task, unreadable_error};
 use rdm_host::{CallContext, ExtensionHost};
 use tempfile::TempDir;
+
+#[path = "../../../rdm-git/src/git_test_support.rs"]
+mod git_test_support;
 
 /// The registry of the kinds core and the extensions that own them
 /// declare: what these tests read plan-repo files through.
@@ -35,38 +37,6 @@ pub fn kinds() -> &'static rdm_kernel::kind::KindRegistry {
                 .into_kinds()
         });
     &KINDS
-}
-
-/// Runs `git` in `dir`, isolated from the developer's git config and from
-/// any inherited variable that would point it at another repository.
-///
-/// # Panics
-///
-/// When the command fails, printing its argv and stderr.
-pub fn git(dir: &Path, args: &[&str]) -> Output {
-    let mut cmd = Command::new("git");
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            cmd.env_remove(key);
-        }
-    }
-    let out = cmd
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_AUTHOR_NAME", "test")
-        .env("GIT_AUTHOR_EMAIL", "test@test.com")
-        .env("GIT_COMMITTER_NAME", "test")
-        .env("GIT_COMMITTER_EMAIL", "test@test.com")
-        .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
 }
 
 /// A source repo with one commit on `main`, at `<temp>/repo`. Keep the

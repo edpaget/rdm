@@ -49,6 +49,9 @@ use rdm_store_fs::{FsStore, TreeLock};
 pub mod error;
 
 mod commit;
+#[cfg(test)]
+#[path = "../../rdm-git/src/git_test_support.rs"]
+mod git_test_support;
 mod merge;
 mod plan_repo;
 mod remote;
@@ -942,6 +945,7 @@ static_assertions::assert_impl_all!(GitStore: Send, Sync);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git_test_support::git_command;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tempfile::TempDir;
 
@@ -1381,7 +1385,7 @@ mod tests {
         let msg = String::from_utf8_lossy(commit.message_raw_sloppy());
         assert_eq!(msg, "delete doomed.md");
 
-        let output = git_cmd()
+        let output = git_command()
             .args(["show", "--stat", "HEAD"])
             .current_dir(dir.path())
             .output()
@@ -1616,26 +1620,12 @@ mod tests {
         assert_eq!(head_before, head_after);
     }
 
-    /// Returns a git Command with GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE cleared.
-    /// Sets author/committer identity so commits work on CI without global gitconfig.
-    fn git_cmd() -> std::process::Command {
-        let mut cmd = std::process::Command::new("git");
-        cmd.env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env("GIT_AUTHOR_NAME", "test")
-            .env("GIT_AUTHOR_EMAIL", "test@test.com")
-            .env("GIT_COMMITTER_NAME", "test")
-            .env("GIT_COMMITTER_EMAIL", "test@test.com");
-        cmd
-    }
-
     /// Creates a bare repo clone of the given store's repo for use as a remote.
     /// Returns the bare repo path and adds it as a remote to the store.
     fn setup_bare_remote(store: &mut GitStore, remote_name: &str) -> TempDir {
         let bare_dir = TempDir::new().unwrap();
         // Clone the repo as bare using git CLI
-        git_cmd()
+        git_command()
             .args(["clone", "--bare"])
             .arg(store.root())
             .arg(bare_dir.path())
@@ -1662,24 +1652,24 @@ mod tests {
 
         // Push a new commit to the bare repo from a separate clone
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
             .output()
             .unwrap();
         std::fs::write(clone_dir.path().join("extra.md"), "new content").unwrap();
-        git_cmd()
+        git_command()
             .args(["add", "."])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["commit", "-m", "add extra"])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["push"])
             .current_dir(clone_dir.path())
             .output()
@@ -1691,7 +1681,7 @@ mod tests {
         // After fetch, HEAD branch tracking ref should exist
         let branch = store.git().current_branch_name().unwrap().unwrap();
         let tracking_ref = format!("refs/remotes/origin/{branch}");
-        let check = git_cmd()
+        let check = git_command()
             .args(["rev-parse", "--verify", "--quiet", &tracking_ref])
             .current_dir(dir.path())
             .output()
@@ -1809,35 +1799,35 @@ mod tests {
 
         // Push new commits to bare from a separate clone
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
             .output()
             .unwrap();
         std::fs::write(clone_dir.path().join("remote1.md"), "remote1").unwrap();
-        git_cmd()
+        git_command()
             .args(["add", "."])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["commit", "-m", "remote commit 1"])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
         std::fs::write(clone_dir.path().join("remote2.md"), "remote2").unwrap();
-        git_cmd()
+        git_command()
             .args(["add", "."])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["commit", "-m", "remote commit 2"])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["push"])
             .current_dir(clone_dir.path())
             .output()
@@ -1873,24 +1863,24 @@ mod tests {
 
         // Push a different commit to bare from a clone
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
             .output()
             .unwrap();
         std::fs::write(clone_dir.path().join("remote.md"), "remote").unwrap();
-        git_cmd()
+        git_command()
             .args(["add", "."])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["commit", "-m", "remote commit"])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["push"])
             .current_dir(clone_dir.path())
             .output()
@@ -1942,7 +1932,7 @@ mod tests {
             .unwrap();
 
         // Detach HEAD using git CLI
-        let head_output = git_cmd()
+        let head_output = git_command()
             .args(["rev-parse", "HEAD"])
             .current_dir(dir.path())
             .output()
@@ -1950,7 +1940,7 @@ mod tests {
         let head_oid = String::from_utf8_lossy(&head_output.stdout)
             .trim()
             .to_string();
-        git_cmd()
+        git_command()
             .args(["checkout", &head_oid])
             .current_dir(dir.path())
             .stderr(std::process::Stdio::null())
@@ -2015,24 +2005,24 @@ mod tests {
 
         // Push a commit to bare from a separate clone
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
             .output()
             .unwrap();
         std::fs::write(clone_dir.path().join("remote.md"), "remote").unwrap();
-        git_cmd()
+        git_command()
             .args(["add", "."])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["commit", "-m", "remote commit"])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["push"])
             .current_dir(clone_dir.path())
             .output()
@@ -2073,24 +2063,24 @@ mod tests {
 
         // Push a commit to bare from a separate clone
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
             .output()
             .unwrap();
         std::fs::write(clone_dir.path().join("remote.md"), "remote").unwrap();
-        git_cmd()
+        git_command()
             .args(["add", "."])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["commit", "-m", "remote commit"])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["push"])
             .current_dir(clone_dir.path())
             .output()
@@ -2124,24 +2114,24 @@ mod tests {
 
         // Push new commits to bare from a separate clone
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
             .output()
             .unwrap();
         std::fs::write(clone_dir.path().join("pulled.md"), "pulled content").unwrap();
-        git_cmd()
+        git_command()
             .args(["add", "."])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["commit", "-m", "add pulled file"])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["push"])
             .current_dir(clone_dir.path())
             .output()
@@ -2208,24 +2198,24 @@ mod tests {
 
         // Push a different file to bare from a clone
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
             .output()
             .unwrap();
         std::fs::write(clone_dir.path().join("remote.md"), "remote").unwrap();
-        git_cmd()
+        git_command()
             .args(["add", "."])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["commit", "-m", "remote commit"])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["push"])
             .current_dir(clone_dir.path())
             .output()
@@ -2275,7 +2265,7 @@ mod tests {
         // Remote side moves ahead too, on a different file — so the merge
         // itself is clean and the only thing that can block is the tree.
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
@@ -2287,7 +2277,7 @@ mod tests {
             vec!["commit", "-m", "remote commit"],
             vec!["push"],
         ] {
-            git_cmd()
+            git_command()
                 .args(&args)
                 .current_dir(clone_dir.path())
                 .output()
@@ -2350,7 +2340,7 @@ mod tests {
         let bare_dir = setup_bare_remote(&mut store, "origin");
 
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
@@ -2367,7 +2357,7 @@ mod tests {
             vec!["commit", "-m", "remote commit"],
             vec!["push"],
         ] {
-            git_cmd()
+            git_command()
                 .args(&args)
                 .current_dir(clone_dir.path())
                 .output()
@@ -2490,24 +2480,24 @@ mod tests {
 
         // Push a conflicting change to shared.md from a clone
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
             .output()
             .unwrap();
         std::fs::write(clone_dir.path().join("shared.md"), "remote change").unwrap();
-        git_cmd()
+        git_command()
             .args(["add", "."])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["commit", "-m", "conflicting remote commit"])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["push"])
             .current_dir(clone_dir.path())
             .output()
@@ -2555,24 +2545,24 @@ mod tests {
 
         // Remote conflicting change
         let clone_dir = TempDir::new().unwrap();
-        git_cmd()
+        git_command()
             .args(["clone"])
             .arg(bare_dir.path())
             .arg(clone_dir.path())
             .output()
             .unwrap();
         std::fs::write(clone_dir.path().join("shared.md"), "remote change").unwrap();
-        git_cmd()
+        git_command()
             .args(["add", "."])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["commit", "-m", "conflicting commit"])
             .current_dir(clone_dir.path())
             .output()
             .unwrap();
-        git_cmd()
+        git_command()
             .args(["push"])
             .current_dir(clone_dir.path())
             .output()
@@ -2647,13 +2637,10 @@ mod tests {
         store.commit_whole_tree("seed: init plan repo").unwrap();
 
         let bare = TempDir::new().unwrap();
-        std::process::Command::new("git")
+        git_command()
             .args(["clone", "--bare"])
             .arg(source.path())
             .arg(bare.path())
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
             .output()
             .unwrap();
 
@@ -3716,7 +3703,7 @@ with its new content identity: {after:?}"
             let statuses = store.git().git_status_report().unwrap().all();
             let message = GitRepo::default_commit_message(&statuses);
             store.commit_whole_tree(&message).unwrap();
-            let out = git_cmd()
+            let out = git_command()
                 .args(["rev-parse", "HEAD^{tree}"])
                 .current_dir(dir.path())
                 .output()
@@ -3744,7 +3731,7 @@ with its new content identity: {after:?}"
 
         // `Store::commit` only flushes to disk — it never touches git. So
         // `git status` still reports the file as untracked/dirty.
-        let output = git_cmd()
+        let output = git_command()
             .args(["status", "--porcelain"])
             .current_dir(dir.path())
             .output()
@@ -3784,7 +3771,7 @@ with its new content identity: {after:?}"
         store.commit().unwrap();
 
         // Verify git fsck passes (would fail with "treeNotSorted" before fix)
-        let output = git_cmd()
+        let output = git_command()
             .args(["fsck", "--strict"])
             .current_dir(dir.path())
             .output()
@@ -4156,16 +4143,9 @@ with its new content identity: {after:?}"
         GitStore::new(dir.path()).unwrap()
     }
 
-    /// Runs `git` against `dir` with the inherited git environment cleared.
-    ///
-    /// Load-bearing: this suite runs from inside the repo's own pre-commit
-    /// hook, where `GIT_DIR`/`GIT_INDEX_FILE` point at the outer repository —
-    /// without this, every query below silently reads the wrong repo.
+    /// The stdout of `git` run in `dir`, whatever its exit status.
     fn git_in(dir: &TempDir, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
+        let out = git_command()
             .args(args)
             .current_dir(dir.path())
             .output()
@@ -4174,10 +4154,7 @@ with its new content identity: {after:?}"
     }
 
     fn tree_paths(dir: &TempDir) -> Vec<String> {
-        let out = std::process::Command::new("git")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
+        let out = git_command()
             .args(["show", "--name-only", "--pretty=format:", "HEAD"])
             .current_dir(dir.path())
             .output()

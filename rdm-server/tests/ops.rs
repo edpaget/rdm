@@ -16,6 +16,7 @@ use rdm_server::state::AppState;
 use rdm_store_git::GitStore;
 use reqwest::Client;
 use serde_json::{Value, json};
+use support::git_test_support::git_command;
 use tempfile::TempDir;
 
 /// The changeset the server is pinned to.
@@ -105,27 +106,10 @@ fn dirty(root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// A git command at `dir` with a throwaway identity, its ambient git
-/// environment scrubbed (the pre-commit hook exports `GIT_DIR` and friends).
+/// Runs `git` in `dir`, whatever its exit status: one caller expects its
+/// merge to conflict.
 fn git(dir: &Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .output()
-        .unwrap()
+    git_command().args(args).current_dir(dir).output().unwrap()
 }
 
 /// Leaves the plan repo at `dir` mid-merge with `conflict.md` unresolved,

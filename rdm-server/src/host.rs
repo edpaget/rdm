@@ -448,6 +448,8 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
+    #[cfg(feature = "git")]
+    use crate::git_test_support::git;
     use crate::router::build_router;
 
     /// A plan repo on disk holding project `demo`, and a server state over
@@ -577,14 +579,7 @@ mod tests {
     /// How many commits the plan repo at `dir` has.
     #[cfg(feature = "git")]
     fn commits(dir: &TempDir) -> usize {
-        let out = std::process::Command::new("git")
-            .args(["rev-list", "--count", "HEAD"])
-            .current_dir(dir.path())
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_WORK_TREE")
-            .output()
-            .unwrap();
+        let out = git(dir.path(), &["rev-list", "--count", "HEAD"]);
         String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
     }
 
@@ -633,14 +628,7 @@ mod tests {
             before + 1,
             "two writes in one session land as one commit"
         );
-        let out = std::process::Command::new("git")
-            .args(["show", "--name-only", "--format=", "HEAD"])
-            .current_dir(dir.path())
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_WORK_TREE")
-            .output()
-            .unwrap();
+        let out = git(dir.path(), &["show", "--name-only", "--format=", "HEAD"]);
         let files = String::from_utf8_lossy(&out.stdout);
         assert!(files.contains("notes/a.md"), "{files}");
         assert!(files.contains("notes/b.md"), "{files}");

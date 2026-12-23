@@ -243,17 +243,7 @@ mod tests {
     fn the_workspace_attaches_the_configured_local_source_and_the_plan_location() {
         let source = tempfile::TempDir::new().unwrap();
         #[cfg(feature = "git")]
-        assert!(
-            std::process::Command::new("git")
-                .args(["init", "-q"])
-                .current_dir(source.path())
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_INDEX_FILE")
-                .env_remove("GIT_WORK_TREE")
-                .status()
-                .unwrap()
-                .success()
-        );
+        crate::git_test_support::git(source.path(), &["init", "-q"]);
         let (plan, store) = plan_repo(Some(source.path()));
         let owner = super::WorkspaceOwner::for_project(&store, plan.path(), Some("demo"));
         let workspace = owner.ports();

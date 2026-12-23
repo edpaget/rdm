@@ -29,6 +29,7 @@ use rdm_server::router::{CHANGESET_HEADER, STAGED_HEADER};
 use rdm_server::state::{AppState, MutationPolicy};
 use rdm_store_git::GitStore;
 use reqwest::Client;
+use support::git_test_support::git;
 use tempfile::TempDir;
 
 /// Seeds a committed git-backed plan repo and spawns a server over it under
@@ -91,28 +92,8 @@ fn head_sha(root: &Path) -> String {
 }
 
 /// The paths in the temp repo's HEAD commit.
-///
-/// Scrubs the ambient git environment before shelling out. Load-bearing, not
-/// hygiene: this suite runs under rdm's own pre-commit hook, which exports
-/// `GIT_DIR`/`GIT_WORK_TREE`, and an inherited pair points `git` at the
-/// developer's repo instead of the temp one — so the assertions below would
-/// be made against an unrelated commit.
 fn head_paths(root: &Path) -> Vec<String> {
-    let out = std::process::Command::new("git")
-        .args(["show", "--name-only", "--pretty=format:", "HEAD"])
-        .current_dir(root)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_COMMON_DIR")
-        .env_remove("GIT_OBJECT_DIRECTORY")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git show failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let out = git(root, &["show", "--name-only", "--pretty=format:", "HEAD"]);
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter(|l| !l.trim().is_empty())

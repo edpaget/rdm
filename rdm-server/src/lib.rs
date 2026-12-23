@@ -25,6 +25,10 @@ pub(crate) mod contributed;
 pub mod error;
 /// The request-forgery check every request passes.
 pub mod forgery;
+/// The isolated `git` the unit tests run.
+#[cfg(all(test, feature = "git"))]
+#[path = "../../rdm-git/src/git_test_support.rs"]
+mod git_test_support;
 /// HTTP request handlers.
 pub mod handlers;
 /// The extension host the server is given, and handlers read plan items
