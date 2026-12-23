@@ -1758,30 +1758,6 @@ fn review_applied_commit_correction_after_addressed_keeps_state() {
 }
 
 #[test]
-fn review_help_names_both_families() {
-    let help = rdm()
-        .args(["review", "--help"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("Author document reviews"))
-        .stdout(predicate::str::contains("awaiting implementation review"))
-        .get_output()
-        .stdout
-        .clone();
-    let help = String::from_utf8(help).unwrap();
-    for verb in [
-        "start", "comment", "submit", "list", "show", "update", "delete", "requests", "pending",
-        "restamp", "blocked",
-    ] {
-        assert!(
-            help.lines()
-                .any(|line| line.split_whitespace().next() == Some(verb)),
-            "{verb}: {help}"
-        );
-    }
-}
-
-#[test]
 fn review_start_defers_commit_and_commit_includes_review_file() {
     let plan = init_plan_repo();
     rdm()

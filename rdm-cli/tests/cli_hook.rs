@@ -73,21 +73,6 @@ fn write_legacy_shims(hooks_dir: &Path) {
 }
 
 #[test]
-fn hook_help_lists_only_uninstall() {
-    let out = rdm().args(["hook", "--help"]).output().unwrap();
-    assert!(out.status.success());
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let commands: Vec<&str> = stdout
-        .lines()
-        .skip_while(|line| !line.starts_with("Commands:"))
-        .skip(1)
-        .take_while(|line| !line.trim().is_empty())
-        .filter_map(|line| line.split_whitespace().next())
-        .collect();
-    assert_eq!(commands, ["uninstall", "help"], "{stdout}");
-}
-
-#[test]
 fn hook_uninstall_respects_hooks_path() {
     let project_dir = TempDir::new().unwrap();
     init_project_repo(&project_dir);

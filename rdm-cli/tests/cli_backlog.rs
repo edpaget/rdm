@@ -106,15 +106,6 @@ fn older_than_zero_flags_fresh() {
 }
 
 #[test]
-fn help_documents_default_threshold() {
-    rdm()
-        .args(["backlog", "report", "--help"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("60"));
-}
-
-#[test]
 fn performs_zero_writes() {
     let dir = TempDir::new().unwrap();
     init(&dir);

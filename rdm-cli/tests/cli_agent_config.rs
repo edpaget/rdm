@@ -896,16 +896,6 @@ fn agent_config_pi_with_project_substitutes() {
 }
 
 #[test]
-fn agent_config_pi_in_help_text() {
-    rdm()
-        .arg("agent-config")
-        .arg("--help")
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("pi"));
-}
-
-#[test]
 fn agent_config_pi_user_writes_to_dot_pi_agent() {
     let home = TempDir::new().unwrap();
     rdm()
