@@ -8,8 +8,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::ext_fixture::Fixture;
 
@@ -141,6 +142,29 @@ impl Served {
     /// `GET path` accepting `accept`.
     pub fn get(&self, path: &str, accept: &str) -> Response {
         self.request("GET", path, &[("Accept", accept)], "")
+    }
+
+    /// The page at `path` once it holds `what`, which the fixture running as
+    /// `extension` puts there, asked again until it does: a fragment has 3 s,
+    /// which a loaded machine may miss.
+    pub fn page_with(&self, extension: &str, path: &str, what: &str) -> String {
+        // This call has 60 s, so the executable starts within it.
+        let started = self.post(&format!("/ops/{extension}.echo"), &json!({ "text": "up" }));
+        assert_eq!(started.status, 200, "{}", started.body);
+        let asked = Instant::now();
+        loop {
+            let page = self.get(path, "text/html");
+            assert_eq!(page.status, 200, "{path}: {}", page.body);
+            if page.body.contains(what) {
+                return page.body;
+            }
+            assert!(
+                asked.elapsed() < Duration::from_secs(60),
+                "{path} never held `{what}`: {}\n{}",
+                page.body,
+                self.stderr()
+            );
+        }
     }
 }
 

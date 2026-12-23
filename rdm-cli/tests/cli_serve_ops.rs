@@ -620,29 +620,6 @@ fn served_with_ui(fx: &Fixture, slots: Vec<SlotScenario>, pages: bool) -> (PathB
     (exe, served)
 }
 
-/// The page at `path` once it holds `what`, asked again until it does: a
-/// fragment has 3 s, which a loaded machine may miss.
-#[cfg(unix)]
-fn page_with(served: &Served, path: &str, what: &str) -> String {
-    // This call has 60 s, so the executable starts within it.
-    let started = served.post("/ops/fx.echo", &json!({ "text": "up" }));
-    assert_eq!(started.status, 200, "{}", started.body);
-    let asked = Instant::now();
-    loop {
-        let page = served.get(path, "text/html");
-        assert_eq!(page.status, 200, "{path}: {}", page.body);
-        if page.body.contains(what) {
-            return page.body;
-        }
-        assert!(
-            asked.elapsed() < Duration::from_secs(60),
-            "{path} never held `{what}`: {}\n{}",
-            page.body,
-            served.stderr()
-        );
-    }
-}
-
 /// What stands in each fragment of extension `fx` on `page`.
 #[cfg(unix)]
 fn wrapped(page: &str) -> Vec<&str> {
@@ -663,7 +640,7 @@ fn a_trusted_executable_s_fragment_is_on_the_task_page() {
     let (_, served) = served_with_ui(&fx, slots, false);
     // What it was sent: the slot, the project, the document, no revision.
     let fragment = "<p>beside [task.aside p task/t -]</p>";
-    let page = page_with(&served, "/projects/p/tasks/t", fragment);
+    let page = served.page_with("fx", "/projects/p/tasks/t", fragment);
     let wrapped = wrapped(&page);
     assert_eq!(wrapped.len(), 1, "{page}");
     assert!(wrapped[0].contains(fragment), "{page}");
@@ -733,7 +710,7 @@ fn task_page_with_a_notice(does: SlotDoes, notice: &str) -> (Fixture, Served) {
     let slots = vec![SlotScenario::new("task.aside", does)];
     let (_, served) = served_with_ui(&fx, slots, false);
     let notice = format!("<p class=\"ext-notice\" role=\"status\">fx {notice}.</p>");
-    let page = page_with(&served, "/projects/p/tasks/t", &notice);
+    let page = served.page_with("fx", "/projects/p/tasks/t", &notice);
     assert!(page.contains("<h1>T</h1>"), "{page}");
     assert!(page.contains("Task."), "{page}");
     let wrapped = wrapped(&page);

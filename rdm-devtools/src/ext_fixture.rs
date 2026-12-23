@@ -126,7 +126,9 @@
 //! With the scenario's `pages`, it also declares two pages, `/board`
 //! ("Board") and `/projects/{project}/board` ("Project board"), both
 //! `<n>.board`, which link its assets `/assets/board.js` ([`BOARD_JS`]) and
-//! `/assets/board.css` ([`BOARD_CSS`]).
+//! `/assets/board.css` ([`BOARD_CSS`]). The project's lists the project's
+//! links, which it asks the host for ([`Host::edges`]), each as `<li>SOURCE
+//! REL TARGET</li>`.
 //!
 //! It requires host API `^0.1.11`, the first that knows every host method it
 //! calls.
@@ -1429,12 +1431,33 @@ impl Extension for ScenarioExtension {
             "board" => {
                 let request: RouteRequest = decode(input)?;
                 let RouteRequest { mount, params, .. } = &request;
-                let of = params.get("project").map_or("every project", String::as_str);
-                let html = format!(
+                let project = params.get("project");
+                let of = project.map_or("every project", String::as_str);
+                let mut html = format!(
                     "<link rel=\"stylesheet\" href=\"{mount}/assets/board.css\">\
                      <h1>Board of {}</h1><script src=\"{mount}/assets/board.js\" defer></script>",
                     escaped(of)
                 );
+                if let Some(project) = project {
+                    let every = EdgeQuery {
+                        filter: EdgeFilter::new(),
+                        from: None,
+                        to: None,
+                    };
+                    let links: String = host
+                        .edges(project, &every)?
+                        .iter()
+                        .map(|edge| {
+                            format!(
+                                "<li>{} {} {}</li>",
+                                escaped(&edge.source.label()),
+                                escaped(edge.rel),
+                                escaped(&edge.target.to_string())
+                            )
+                        })
+                        .collect();
+                    html.push_str(&format!("<ul>{links}</ul>"));
+                }
                 Ok(json!(
                     RouteResponse::new(200).body("text/html; charset=utf-8", html)
                 ))
