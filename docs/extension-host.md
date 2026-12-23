@@ -30,6 +30,9 @@ An extension describes itself with a `Manifest`, read once, at registration:
   ],
   "assets": [
     { "path": "/app.js", "media_type": "text/javascript", "text": "…" }
+  ],
+  "fields": [
+    { "kind": "phase", "field": "tasks_effort", "schema": { "type": "integer" } }
   ]
 }
 ```
@@ -40,7 +43,7 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.9` (`0.1.1` added an operation's
+  `rdm_host::API_VERSION`, `0.1.10` (`0.1.1` added an operation's
   `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
   carry, `0.1.3` the link declarations of each wire kind — a part's
   `name`, the `ref_keys` and `commit` roles, a reference field's
@@ -53,7 +56,8 @@ An extension describes itself with a `Manifest`, read once, at registration:
   `flags` (a flag's `short` among them), `conflicts`, `requires`, `required_unless`, `adapter_flags` and
   `command` — and a view hint's `label`, `0.1.8` a manifest's `routes` and
   `assets`, `0.1.9` `repo_list`, which lists a source repository's files at a
-  revision; `^0.1` still
+  revision, `0.1.10` a manifest's `fields` and each registry kind's
+  `contributed`; `^0.1` still
   matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, and one that decodes edges against the
   `0.1.4` schema on a `part` target; see
@@ -64,6 +68,8 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`routes`** and **`assets`** name the HTTP routes the extension's
   operations answer and the static files it serves; see
   [HTTP routes and assets](#http-routes-and-assets).
+- **`fields`** names the frontmatter fields the extension adds to kinds it
+  does not own; see [Contributed fields](#contributed-fields).
 
 ## Registration
 
@@ -84,13 +90,16 @@ operations is callable (calling one is an unknown operation):
 | `Cycle` | its requirements form a cycle; every member is refused |
 | `DuplicateExtension` | an extension of the same name was given first, whether or not that one registered |
 | `OperationConflict` | one of its operation names is declared by an extension given before it, whether or not that one registered — an operation name belongs to the first extension given that declares it, decided before requirements are resolved |
-| `InvalidManifest` | a bad extension or operation name, a repeated operation, a hint naming no input property, a subscription naming no kind (`EmptySubscription`), two subscriptions to one event (`DuplicateSubscription`), or a route or an asset that cannot be declared (`InvalidRoute`, `InvalidAsset`; see [HTTP routes and assets](#http-routes-and-assets)) |
+| `InvalidManifest` | a bad extension or operation name, a repeated operation, a hint naming no input property, a subscription naming no kind (`EmptySubscription`), two subscriptions to one event (`DuplicateSubscription`), a route or an asset that cannot be declared (`InvalidRoute`, `InvalidAsset`; see [HTTP routes and assets](#http-routes-and-assets)), or a contributed field that is badly named or repeated (`InvalidField`, `DuplicateField`) |
 | `InvalidSchema` | an input or output schema outside the supported subset |
 | `ManifestFailed` | the extension failed to produce a manifest |
 | `NameMismatch` | it was given a name (`named_extension`) and its manifest gives another |
 | `InvalidKind` | a kind it declares cannot be registered: its declaration is malformed, its name is reserved (`src`, or a name the host's base kinds reserve), or the kind is already registered or declared by an extension given before it. The reason names the kind, and none of the extension's kinds is registered |
 | `RouteConflict` | the host is built for an HTTP server, and one of the extension's routes or assets could answer a path the server keeps for itself, or one an extension given before it answers; see [Mounting](#mounting) |
 | `UnknownKind` | a subscription names a kind the host does not register: neither one of its base kinds nor one a registered extension declares |
+| `FieldConflict` | a field it contributes is the kind's own, or is declared for that kind by an extension given before it, whether or not that one registered |
+| `UnknownFieldKind` | it contributes a field to a kind the host does not register |
+| `InvalidFieldSchema` | the schema of a field it contributes is outside the supported subset |
 
 A refusal names the extension by its manifest's name, or by its position
 (`#<n>`, the `kernel` extension being `#0`) when its manifest could not be
@@ -117,7 +126,8 @@ it without the extensions.
 - A subscription may name a kind any registered extension declares, given
   earlier or later, without requiring that extension.
 - An executable extension cannot declare a kind: the manifest has no field
-  for one, and a kind's checks and hooks are functions.
+  for one, and a kind's checks and hooks are functions. It can add
+  [fields](#contributed-fields) to the kinds others declare.
 
 What the kinds share lives below the extensions, because extension crates
 never depend on one another: `rdm-kernel` holds the registry mechanism
@@ -128,6 +138,40 @@ more than one kind uses (`Priority`, `GateOverride`, `Difficulty`,
 `ModelTier`, …). `rdm-host` sees no domain kind, and `rdm-extkit` is glue,
 not a kind's home. See
 [What the shared crates hold, and why](extension-architecture.md#what-the-shared-crates-hold-and-why).
+
+### Contributed fields
+
+An extension may add top-level frontmatter fields to a kind it does not own,
+built in or executable alike. Each entry of the manifest's `fields` is one
+field of one kind:
+
+```json
+{ "kind": "task", "field": "acme_blocks",
+  "schema": { "type": "array", "items": { "type": "string" } },
+  "reference": { "rel": "blocks" } }
+```
+
+- **`kind`** is one registered kind, declared by an extension given earlier or
+  later. There is no wildcard: a field wanted on several kinds is listed once
+  for each. `project.md` is no document of a kind, so it takes none.
+- **`field`** is lowercase snake_case and begins with the first word of the
+  extension's name and an underscore: `acme-dag` may contribute
+  `acme_blocks` or `acme_dag_blocks`. One the kind uses itself is refused (a
+  key it declares, its title, status or commit field, an alias or reference
+  field, its parts' list, `tags`). A field of a kind belongs to the first
+  extension given that declares it, as an operation name does.
+- **`schema`** is a JSON Schema in the [subset](#the-json-schema-subset). The
+  field itself is never required.
+- **`reference`** marks a field that holds links. Every string in its value
+  is then a whole `rdm:` link, and the link's edge carries `rel` in place of
+  `refers-to`. `rel` is lowercase kebab-case and neither `links-to` nor
+  `refers-to`; another relation's name may be reused. There is no template
+  for a bare value, as a kind's own reference field has.
+
+The registry lists the fields of each kind (`Kind::contributed`). An
+extension that declares any should require host API `^0.1.10`. When the
+extension is gone the fields stay in the documents, and their links are still
+edges, under `refers-to`.
 
 **A named extension.** `ExtensionHostBuilder::named_extension(name, extension)`
 adds an extension under the name its configuration gives it — an executable

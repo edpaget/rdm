@@ -39,6 +39,7 @@ impl Extension for Probe {
             subscriptions: Vec::new(),
             routes: Vec::new(),
             assets: Vec::new(),
+            fields: Vec::new(),
         })
     }
 

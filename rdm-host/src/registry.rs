@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
-use rdm_kernel::kind::{KindRegistry, KindSpec};
+use rdm_kernel::kind::{ContributedField, Kind, KindRegistry, KindSpec};
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,6 +17,7 @@ use crate::extension::{Extension, ExtensionError};
 use crate::http::{HttpMounts, Pages, Resolved, RouteMethod, RoutePattern, mounted, split_path};
 use crate::kernel_ops::KernelExtension;
 use crate::manifest::{API_VERSION, Manifest, ManifestError, OperationSpec, api_version};
+use crate::protocol::wire::intern;
 use crate::repo_ops::RepoExtension;
 use crate::schema::{Schema, SchemaError};
 
@@ -140,6 +141,44 @@ pub enum RefusalReason {
         /// The kind named.
         kind: String,
     },
+    /// A field it contributes is one the kind uses itself, or one declared
+    /// by an extension given before it, whether or not that extension was
+    /// itself registered.
+    FieldConflict {
+        /// The kind.
+        kind: String,
+        /// The field.
+        field: String,
+        /// Whose field it is.
+        owner: FieldOwner,
+    },
+    /// It contributes a field to a kind the host does not register.
+    UnknownFieldKind {
+        /// The field.
+        field: String,
+        /// The kind named.
+        kind: String,
+    },
+    /// The schema of a field it contributes is invalid.
+    InvalidFieldSchema {
+        /// The kind.
+        kind: String,
+        /// The field.
+        field: String,
+        /// What is wrong with the schema.
+        error: SchemaError,
+    },
+}
+
+/// Whose field another extension's contribution would take
+/// ([`RefusalReason::FieldConflict`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FieldOwner {
+    /// The kind's own.
+    Kind,
+    /// The extension of this name, given first.
+    Extension(String),
 }
 
 impl fmt::Display for RefusalReason {
@@ -218,6 +257,31 @@ impl fmt::Display for RefusalReason {
                 "its `{event}` subscription names kind `{kind}`, which this rdm does not \
                  register — subscribe only to registered kinds"
             ),
+            RefusalReason::FieldConflict { kind, field, owner } => match owner {
+                FieldOwner::Kind => write!(
+                    f,
+                    "it contributes the field `{field}` to kind `{kind}`, which has that field \
+                     itself — contribute it under another name"
+                ),
+                FieldOwner::Extension(owner) => write!(
+                    f,
+                    "it contributes the field `{field}` to kind `{kind}`, which extension \
+                     `{owner}`, given before it, already declares — a field belongs to the first \
+                     extension that declares it: contribute it under another name, or remove one \
+                     of the two extensions"
+                ),
+            },
+            RefusalReason::UnknownFieldKind { field, kind } => write!(
+                f,
+                "it contributes the field `{field}` to kind `{kind}`, which this rdm does not \
+                 register — name a registered kind, one for each field, or install the extension \
+                 that declares `{kind}`"
+            ),
+            RefusalReason::InvalidFieldSchema { kind, field, error } => write!(
+                f,
+                "the field `{field}` it contributes to kind `{kind}` has an invalid schema: \
+                 {error}"
+            ),
         }
     }
 }
@@ -284,6 +348,25 @@ pub(crate) struct OpEntry {
     pub(crate) host: bool,
 }
 
+/// The compiled schemas of contributed fields: by kind, then by field.
+#[derive(Default)]
+pub(crate) struct FieldSchemas(BTreeMap<String, BTreeMap<String, Schema>>);
+
+impl FieldSchemas {
+    /// The fields contributed to `kind`, in the order they were, each with
+    /// its schema.
+    #[expect(dead_code, reason = "values are not checked yet")]
+    pub(crate) fn of<'s>(
+        &'s self,
+        kind: &'s Kind,
+    ) -> impl Iterator<Item = (&'s ContributedField, &'s Schema)> {
+        let schemas = self.0.get(kind.name());
+        kind.contributed()
+            .iter()
+            .filter_map(move |field| Some((field, schemas?.get(field.field)?)))
+    }
+}
+
 /// Where a registered extension is.
 pub(crate) enum Slot {
     /// Ready to be called.
@@ -311,6 +394,9 @@ pub struct ExtensionHost<'k> {
     /// Each registered extension, by index.
     pub(crate) slots: Vec<Slot>,
     pub(crate) ops: BTreeMap<String, OpEntry>,
+    /// The compiled schema of each contributed field of `kinds`.
+    #[expect(dead_code, reason = "values are not checked yet")]
+    pub(crate) fields: FieldSchemas,
     /// How long a subscriber may take to answer one event.
     pub(crate) event_deadline: Duration,
     /// How long an operation call may take.
@@ -394,6 +480,8 @@ pub struct ExtensionHostBuilder<'k> {
 struct Candidate {
     manifest: Manifest,
     schemas: Vec<(Schema, Schema)>,
+    /// The schema of each field its manifest contributes, in its order.
+    fields: Vec<Schema>,
     /// The kinds it declares.
     kinds: Vec<KindSpec>,
     /// Its position among the extensions given.
@@ -890,9 +978,11 @@ impl<'k> ExtensionHostBuilder<'k> {
     /// An extension is refused, and not registered, when its manifest
     /// cannot be read or is invalid, a schema or hint is invalid, its `api`
     /// does not match [`API_VERSION`], a kind it declares cannot be
-    /// registered, a subscription names a kind the host does not register,
-    /// an extension of its name was given first (registered or not), it was
-    /// given a name its manifest does not give
+    /// registered, a subscription or a contributed field names a kind the
+    /// host does not register, a field it contributes is the kind's own or
+    /// declared by an extension given before it, an extension of its name
+    /// was given first (registered or not), it was given a name its manifest
+    /// does not give
     /// ([`ExtensionHostBuilder::named_extension`]), a requirement is
     /// missing, out of range, refused or on a cycle with it, one of its
     /// operation names is declared by an extension given before it, or, when
@@ -904,14 +994,16 @@ impl<'k> ExtensionHostBuilder<'k> {
     /// declares it, decided before requirements are resolved and whether or
     /// not that extension registers: the built-in `kernel` extension is
     /// given first, so a built-in given before an executable always keeps
-    /// its operations, whatever either is called. A mounted path is claimed
-    /// on the same terms.
+    /// its operations, whatever either is called. A mounted path and a
+    /// contributed field, of one kind, are claimed on the same terms.
     ///
     /// The host's [`kinds`](ExtensionHost::kinds) are the builder's, then
     /// those of the extensions that register, in the order the extensions
-    /// were given. A refused extension contributes none, so subscriptions
-    /// are checked last, against that registry: an extension may subscribe
-    /// to a kind declared by one given later, without requiring it.
+    /// were given, each with the fields those extensions contribute to it. A
+    /// refused extension contributes none, so subscriptions and contributed
+    /// fields are checked last, against that registry: an extension may
+    /// subscribe to a kind declared by one given later, or contribute a field
+    /// to it, without requiring it.
     #[must_use]
     pub fn build(self) -> ExtensionHost<'k> {
         let mut refusals = Vec::new();
@@ -936,6 +1028,8 @@ impl<'k> ExtensionHostBuilder<'k> {
         let mut claimed: BTreeMap<String, String> = BTreeMap::new();
         // Each mounted path claimed, with the extension that claimed it.
         let mut claimed_paths: Vec<(RoutePattern, String)> = Vec::new();
+        // Each contributed field, with the extension that claimed it.
+        let mut claimed_fields: BTreeMap<(String, String), String> = BTreeMap::new();
         // The base kinds and every kind claimed so far.
         let mut claimed_kinds = Cow::Borrowed(self.kinds);
         let refuse = |refusals: &mut Vec<Refusal>, name: String, reason| {
@@ -992,7 +1086,7 @@ impl<'k> ExtensionHostBuilder<'k> {
                 continue;
             }
             match check(&manifest, &host_api) {
-                Ok(schemas) => {
+                Ok(Compiled { schemas, fields }) => {
                     // An operation name belongs to the first extension given
                     // that declares it — so a built-in keeps its operations
                     // whatever a later extension is called — whether or not
@@ -1041,6 +1135,19 @@ impl<'k> ExtensionHostBuilder<'k> {
                         );
                         continue;
                     }
+                    // And so does a field of one kind.
+                    if let Some(reason) = manifest.fields.iter().find_map(|spec| {
+                        let owner = claimed_fields.get(&(spec.kind.clone(), spec.field.clone()))?;
+                        Some(RefusalReason::FieldConflict {
+                            kind: spec.kind.clone(),
+                            field: spec.field.clone(),
+                            owner: FieldOwner::Extension(owner.clone()),
+                        })
+                    }) {
+                        refused.insert(name.clone());
+                        refuse(&mut refusals, name, reason);
+                        continue;
+                    }
                     // A kind belongs to the first extension given that
                     // declares it, on the same terms; all of an extension's
                     // kinds register or none does.
@@ -1057,6 +1164,10 @@ impl<'k> ExtensionHostBuilder<'k> {
                     for op in &manifest.operations {
                         claimed.insert(op.name.clone(), name.clone());
                     }
+                    for spec in &manifest.fields {
+                        claimed_fields
+                            .insert((spec.kind.clone(), spec.field.clone()), name.clone());
+                    }
                     claimed_paths.extend(
                         paths
                             .into_iter()
@@ -1067,6 +1178,7 @@ impl<'k> ExtensionHostBuilder<'k> {
                         Candidate {
                             manifest,
                             schemas,
+                            fields,
                             kinds,
                             index,
                             extension,
@@ -1081,11 +1193,12 @@ impl<'k> ExtensionHostBuilder<'k> {
         }
 
         // Requirements: missing, out of range, refused, or cyclic. Then
-        // subscriptions, against the kinds of the candidates left. Refusing
-        // a candidate for either can leave another's requirement or
-        // subscription unmet, so both repeat until nothing more is refused;
-        // each round removes a candidate, so it ends.
-        let kinds = loop {
+        // subscriptions and contributed fields, against the kinds of the
+        // candidates left. Refusing a candidate for either can leave
+        // another's requirement, subscription or field unmet, so both repeat
+        // until nothing more is refused; each round removes a candidate, so
+        // it ends.
+        let mut kinds = loop {
             let mut verdicts: BTreeMap<String, Option<RefusalReason>> = BTreeMap::new();
             let names: Vec<String> = candidates.keys().cloned().collect();
             for name in &names {
@@ -1103,7 +1216,10 @@ impl<'k> ExtensionHostBuilder<'k> {
             let unknown: Vec<(String, RefusalReason)> = candidates
                 .iter()
                 .filter_map(|(name, candidate)| {
-                    Some((name.clone(), unknown_kind(&candidate.manifest, &kinds)?))
+                    let manifest = &candidate.manifest;
+                    let reason = unknown_kind(manifest, &kinds)
+                        .or_else(|| unusable_field(manifest, &kinds))?;
+                    Some((name.clone(), reason))
                 })
                 .collect();
             if unknown.is_empty() {
@@ -1116,6 +1232,8 @@ impl<'k> ExtensionHostBuilder<'k> {
             }
         };
 
+        let fields = contribute(&mut kinds, &mut candidates);
+
         // Dependency order, ties by name, `kernel` (then `repo`) first.
         let order = topological(&candidates, first);
 
@@ -1124,6 +1242,7 @@ impl<'k> ExtensionHostBuilder<'k> {
             manifests: Vec::new(),
             slots: Vec::new(),
             ops: BTreeMap::new(),
+            fields,
             event_deadline: self.event_deadline,
             call_deadline: self.call_deadline,
             call_guard: self.call_guard,
@@ -1263,9 +1382,69 @@ fn unknown_kind(manifest: &Manifest, kinds: &KindRegistry) -> Option<RefusalReas
     })
 }
 
+/// The first field `manifest` contributes that `kinds` cannot take — its
+/// kind is not registered, or uses the field itself — as the reason to
+/// refuse it.
+fn unusable_field(manifest: &Manifest, kinds: &KindRegistry) -> Option<RefusalReason> {
+    manifest.fields.iter().find_map(|spec| {
+        let (kind, field) = (spec.kind.clone(), spec.field.clone());
+        match kinds.kind(&kind) {
+            None => Some(RefusalReason::UnknownFieldKind { field, kind }),
+            Some(found) if found.own_field(&field) => Some(RefusalReason::FieldConflict {
+                kind,
+                field,
+                owner: FieldOwner::Kind,
+            }),
+            Some(_) => None,
+        }
+    })
+}
+
+/// Adds the fields `candidates` contribute to `kinds`, in the order the
+/// candidates were given, and returns their schemas, taken from the
+/// candidates.
+fn contribute(
+    kinds: &mut Cow<'_, KindRegistry>,
+    candidates: &mut BTreeMap<String, Candidate>,
+) -> FieldSchemas {
+    let mut given: Vec<&mut Candidate> = candidates.values_mut().collect();
+    given.sort_by_key(|candidate| candidate.index);
+    let mut schemas = FieldSchemas::default();
+    for candidate in given {
+        let fields = std::mem::take(&mut candidate.fields);
+        for (spec, schema) in candidate.manifest.fields.iter().zip(fields) {
+            let field = ContributedField {
+                extension: intern(&candidate.manifest.name),
+                field: intern(&spec.field),
+                rel: spec.reference.as_ref().map(|to| intern(&to.rel)),
+            };
+            if let Err(error) = kinds.to_mut().contribute(&spec.kind, field) {
+                // Unreachable: the kind is registered and does not use the
+                // field, and no other candidate claimed it.
+                debug_assert!(false, "{error}");
+                continue;
+            }
+            schemas
+                .0
+                .entry(spec.kind.clone())
+                .or_default()
+                .insert(spec.field.clone(), schema);
+        }
+    }
+    schemas
+}
+
+/// A checked manifest's schemas, compiled.
+struct Compiled {
+    /// Each operation's input and output schema, in the manifest's order.
+    schemas: Vec<(Schema, Schema)>,
+    /// Each contributed field's, in the manifest's order.
+    fields: Vec<Schema>,
+}
+
 /// Checks `manifest` on its own: its names, hints and subscriptions, its
 /// `api`, and its schemas, which it returns compiled.
-fn check(manifest: &Manifest, host_api: &Version) -> Result<Vec<(Schema, Schema)>, RefusalReason> {
+fn check(manifest: &Manifest, host_api: &Version) -> Result<Compiled, RefusalReason> {
     manifest.check().map_err(RefusalReason::InvalidManifest)?;
     if !manifest.api.matches(host_api) {
         return Err(RefusalReason::ApiUnsupported {
@@ -1273,7 +1452,7 @@ fn check(manifest: &Manifest, host_api: &Version) -> Result<Vec<(Schema, Schema)
             host: API_VERSION.to_string(),
         });
     }
-    manifest
+    let schemas = manifest
         .operations
         .iter()
         .map(|op| {
@@ -1282,7 +1461,19 @@ fn check(manifest: &Manifest, host_api: &Version) -> Result<Vec<(Schema, Schema)
                 error,
             })
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    let fields = manifest
+        .fields
+        .iter()
+        .map(|spec| {
+            Schema::compile(&spec.schema).map_err(|error| RefusalReason::InvalidFieldSchema {
+                kind: spec.kind.clone(),
+                field: spec.field.clone(),
+                error,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Compiled { schemas, fields })
 }
 
 /// Decides whether candidate `name`'s requirements are met, recording the

@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use rdm_kernel::edge::{LINKS_TO, REFERS_TO};
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,7 +18,7 @@ use crate::schema::{Schema, SchemaError};
 
 /// The version of the host API this host implements, versioned separately
 /// from rdm releases. An extension's [`Manifest::api`] must match it.
-pub const API_VERSION: &str = "0.1.9";
+pub const API_VERSION: &str = "0.1.10";
 
 /// The host API version as a [`Version`].
 ///
@@ -60,6 +61,85 @@ pub struct Manifest {
     /// The static files it serves, below the same mount.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assets: Vec<AssetSpec>,
+    /// The frontmatter fields it adds to kinds it does not own. An extension
+    /// that declares any should require host API `^0.1.10`, the first that
+    /// knows them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<FieldSpec>,
+}
+
+/// One top-level frontmatter field an extension adds to a kind it does not
+/// own ([`Manifest::fields`]).
+///
+/// The host checks a value against [`schema`](Self::schema) when a write
+/// changes it. The field is never required, and a document keeps it when the
+/// extension is gone.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::{FieldReference, FieldSpec};
+/// use serde_json::json;
+///
+/// let blocks: FieldSpec = serde_json::from_value(json!({
+///     "kind": "task",
+///     "field": "acme_blocks",
+///     "schema": { "type": "array", "items": { "type": "string" } },
+///     "reference": { "rel": "blocks" }
+/// }))
+/// .unwrap();
+/// assert_eq!(blocks.reference, Some(FieldReference { rel: "blocks".to_string() }));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldSpec {
+    /// The kind it adds the field to: one kind, so an extension adding it to
+    /// several lists it once for each.
+    pub kind: String,
+    /// The frontmatter key: lowercase snake_case, beginning with the first
+    /// word of the extension's name and an underscore (`acme_blocks` for
+    /// `acme-dag`).
+    pub field: String,
+    /// The JSON Schema (the supported subset) its value satisfies.
+    pub schema: Value,
+    /// Set when the field holds references: every string in its value, at
+    /// any depth, is then a whole `rdm:` link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<FieldReference>,
+}
+
+/// What a contributed reference field says of its links
+/// ([`FieldSpec::reference`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldReference {
+    /// The relation of its links' edges: lowercase kebab-case, and neither
+    /// `links-to` nor `refers-to`, which are the kernel's.
+    pub rel: String,
+}
+
+impl FieldSpec {
+    /// Why extension `extension` may not declare the field, if it may not.
+    fn problem(&self, extension: &str) -> Option<String> {
+        let first = extension.split('-').next().unwrap_or(extension);
+        let prefix = format!("{first}_");
+        if !is_snake_case(&self.field) {
+            return Some("a field name is lowercase snake_case (e.g. `acme_blocks`)".to_string());
+        }
+        if !self.field.starts_with(&prefix) {
+            return Some(format!(
+                "its name must begin with `{prefix}`, the first word of the extension's name, so \
+                 that no other extension's field is taken for it"
+            ));
+        }
+        let rel = &self.reference.as_ref()?.rel;
+        if !is_kebab_case(rel) {
+            return Some(format!(
+                "its relation `{rel}` is not lowercase kebab-case (e.g. `blocks`)"
+            ));
+        }
+        [LINKS_TO, REFERS_TO]
+            .contains(&rel.as_str())
+            .then(|| format!("its relation `{rel}` is one rdm gives links itself — name another"))
+    }
 }
 
 /// One named, schema-described unit of behaviour.
@@ -722,6 +802,22 @@ pub enum ManifestError {
         /// Why.
         why: String,
     },
+    /// A contributed field cannot be declared as it is.
+    InvalidField {
+        /// The kind it is added to.
+        kind: String,
+        /// The field.
+        field: String,
+        /// Why.
+        why: String,
+    },
+    /// Two contributed fields share a kind and a name.
+    DuplicateField {
+        /// The kind.
+        kind: String,
+        /// The field.
+        field: String,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -765,6 +861,15 @@ impl fmt::Display for ManifestError {
             ),
             ManifestError::InvalidRoute { route, why } => write!(f, "route `{route}`: {why}"),
             ManifestError::InvalidAsset { path, why } => write!(f, "asset `{path}`: {why}"),
+            ManifestError::InvalidField { kind, field, why } => {
+                write!(f, "field `{field}` on kind `{kind}`: {why}")
+            }
+            ManifestError::DuplicateField { kind, field } => {
+                write!(
+                    f,
+                    "field `{field}` on kind `{kind}` is declared more than once"
+                )
+            }
         }
     }
 }
@@ -793,6 +898,12 @@ pub fn is_kebab_case(name: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         })
+}
+
+/// Whether `name` is lowercase snake_case: lowercase ASCII words of letters
+/// and digits, starting with a letter, joined by single underscores.
+fn is_snake_case(name: &str) -> bool {
+    !name.contains('-') && is_kebab_case(&name.replace('_', "-"))
 }
 
 /// Whether `name` is an operation name: `<group>.<verb>`, both
@@ -828,7 +939,9 @@ impl Manifest {
     /// and an event no other subscription names, and every route and asset
     /// is one it may declare: a well-formed path, a route's operation its
     /// own, not local and, for `GET`, not mutating, an asset's content
-    /// given once, and no two for the same method and paths.
+    /// given once, and no two for the same method and paths; and every
+    /// contributed field and its relation are well named, no field declared
+    /// twice for one kind.
     ///
     /// Schemas are not compiled here; see [`OperationSpec::compile`].
     ///
@@ -946,6 +1059,23 @@ impl Manifest {
             if !events.insert(subscription.event) {
                 return Err(ManifestError::DuplicateSubscription {
                     event: subscription.event,
+                });
+            }
+        }
+        let mut fields = BTreeSet::new();
+        for spec in &self.fields {
+            let FieldSpec { kind, field, .. } = spec;
+            if let Some(why) = spec.problem(&self.name) {
+                return Err(ManifestError::InvalidField {
+                    kind: kind.clone(),
+                    field: field.clone(),
+                    why,
+                });
+            }
+            if !fields.insert((kind, field)) {
+                return Err(ManifestError::DuplicateField {
+                    kind: kind.clone(),
+                    field: field.clone(),
                 });
             }
         }

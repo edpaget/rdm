@@ -107,6 +107,7 @@ pub trait Extension: Send {
     ///             subscriptions: Vec::new(),
     ///             routes: Vec::new(),
     ///             assets: Vec::new(),
+    ///             fields: Vec::new(),
     ///         })
     ///     }
     ///

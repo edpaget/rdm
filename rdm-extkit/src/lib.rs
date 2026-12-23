@@ -189,6 +189,7 @@ impl Kit {
             subscriptions,
             routes: Vec::new(),
             assets: Vec::new(),
+            fields: Vec::new(),
         })
     }
 }

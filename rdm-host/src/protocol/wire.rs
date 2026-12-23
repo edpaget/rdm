@@ -22,8 +22,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use rdm_kernel::edge::{Edge, FieldPath, Locator, PathSegment};
 use rdm_kernel::kind::{
-    Alias, AliasForm, Backlink, DocRef, KindHooks, KindRegistry, KindSpec, Layout, Lifecycle,
-    Parts, ReferenceField, Roles, StatusValue,
+    Alias, AliasForm, Backlink, ContributedField, DocRef, KindHooks, KindRegistry, KindSpec,
+    Layout, Lifecycle, Parts, ReferenceField, Roles, StatusValue,
 };
 use rdm_kernel::query::ListedDoc;
 use rdm_kernel::source::{LinkedWorktree, ListedFile, ListedKind, SourceEntry, SourceListing};
@@ -47,7 +47,8 @@ pub type DecodeError = String;
 ///
 /// The child of an executable extension decodes kernel values whose
 /// fields are `&'static str`; the set of distinct strings is bounded by the
-/// one registry it is sent, so leaking each once is bounded too.
+/// one registry it is sent, so leaking each once is bounded too. So it is in
+/// the host, whose strings are those of its extensions' manifests.
 pub fn intern(text: &str) -> &'static str {
     static INTERNED: LazyLock<Mutex<BTreeSet<&'static str>>> =
         LazyLock::new(|| Mutex::new(BTreeSet::new()));
@@ -734,7 +735,7 @@ pub struct WireReserved {
 }
 
 /// One kind's spec: `{name, id, layouts, aliases, roles, references,
-/// parts?}`.
+/// parts?, contributed?}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireKind {
     /// The kind's name.
@@ -755,6 +756,22 @@ pub struct WireKind {
     /// The numbered sub-documents, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parts: Option<WireParts>,
+    /// The fields extensions contribute to the kind (protocol 0.1.10);
+    /// absent from the encoding when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contributed: Vec<WireContributedField>,
+}
+
+/// A field an extension contributes to a kind: `{extension, field, rel?}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireContributedField {
+    /// The extension contributing it.
+    pub extension: String,
+    /// The frontmatter key.
+    pub field: String,
+    /// The relation of its links; absent unless it is a reference field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rel: Option<String>,
 }
 
 /// A layout.
@@ -873,7 +890,18 @@ impl WireRegistry {
         WireRegistry {
             kinds: registry
                 .kinds()
-                .map(|kind| WireKind::encode(kind.spec()))
+                .map(|kind| WireKind {
+                    contributed: kind
+                        .contributed()
+                        .iter()
+                        .map(|field| WireContributedField {
+                            extension: field.extension.to_string(),
+                            field: field.field.to_string(),
+                            rel: field.rel.map(str::to_string),
+                        })
+                        .collect(),
+                    ..WireKind::encode(kind.spec())
+                })
                 .collect(),
             reserved: registry
                 .reservations()
@@ -890,14 +918,26 @@ impl WireRegistry {
     ///
     /// # Errors
     ///
-    /// When a kind does not register, or a name does not reserve.
+    /// When a kind does not register, a contributed field cannot be added to
+    /// it, or a name does not reserve.
     pub fn decode(self) -> Result<KindRegistry, DecodeError> {
         let mut registry = KindRegistry::new();
-        for kind in self.kinds {
+        for mut kind in self.kinds {
+            let contributed = std::mem::take(&mut kind.contributed);
             let spec = kind.decode()?;
             registry
                 .register(spec)
                 .map_err(|err| format!("kind `{}` does not register: {err}", spec.name))?;
+            for field in contributed {
+                let added = ContributedField {
+                    extension: intern(&field.extension),
+                    field: intern(&field.field),
+                    rel: field.rel.as_deref().map(intern),
+                };
+                registry
+                    .contribute(spec.name, added)
+                    .map_err(|err| format!("field `{}` is not contributed: {err}", field.field))?;
+            }
         }
         for reserved in self.reserved {
             registry
@@ -909,10 +949,12 @@ impl WireRegistry {
 }
 
 impl WireKind {
-    /// `spec` in its wire form.
+    /// `spec` in its wire form, with no contributed field: they are the
+    /// registry's ([`WireRegistry::encode`]), not the spec's.
     #[must_use]
     pub fn encode(spec: &KindSpec) -> WireKind {
         WireKind {
+            contributed: Vec::new(),
             name: spec.name.to_string(),
             id: spec.id.to_string(),
             layouts: spec
@@ -991,7 +1033,8 @@ impl WireKind {
         }
     }
 
-    /// The kind spec, with no view check and no hooks.
+    /// The kind spec, with no view check and no hooks, and without the
+    /// contributed fields ([`WireRegistry::decode`] adds them).
     ///
     /// # Errors
     ///

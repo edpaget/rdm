@@ -41,6 +41,7 @@ fn manifest(routes: Vec<RouteSpec>, assets: Vec<AssetSpec>) -> Manifest {
         subscriptions: Vec::new(),
         routes,
         assets,
+        fields: Vec::new(),
     }
 }
 

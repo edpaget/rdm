@@ -373,9 +373,34 @@ fn the_registry_round_trips() {
     registry
         .reserve("change", "a change, not a document")
         .unwrap();
+    let blocks = ContributedField {
+        extension: "acme-dag",
+        field: "acme_blocks",
+        rel: Some("blocks"),
+    };
+    let weight = ContributedField {
+        field: "acme_weight",
+        rel: None,
+        ..blocks
+    };
+    registry.contribute("widget", blocks).unwrap();
+    registry.contribute("widget", weight).unwrap();
 
     let wire = WireRegistry::encode(&registry);
+    let value = serde_json::to_value(&wire).unwrap();
+    assert!(value["kinds"][0].get("contributed").is_none());
+    assert_eq!(
+        value["kinds"][1]["contributed"],
+        json!([
+            { "extension": "acme-dag", "field": "acme_blocks", "rel": "blocks" },
+            { "extension": "acme-dag", "field": "acme_weight" },
+        ])
+    );
     let decoded = through_json(&wire).decode().unwrap();
+    assert_eq!(
+        decoded.kind("widget").unwrap().contributed(),
+        [blocks, weight]
+    );
     assert_eq!(WireRegistry::encode(&decoded), wire);
     assert_eq!(decoded.reserved("change"), Some("a change, not a document"));
     assert!(decoded.kind("shelf").unwrap().view_check().is_none());

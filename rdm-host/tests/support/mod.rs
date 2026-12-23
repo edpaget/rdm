@@ -58,6 +58,7 @@ impl ScriptedExtension {
                 subscriptions: Vec::new(),
                 routes: Vec::new(),
                 assets: Vec::new(),
+                fields: Vec::new(),
             },
             kinds: Vec::new(),
             handlers: BTreeMap::new(),
@@ -83,6 +84,12 @@ impl ScriptedExtension {
     /// Declares `asset`.
     pub fn asset(mut self, asset: rdm_host::AssetSpec) -> Self {
         self.manifest.assets.push(asset);
+        self
+    }
+
+    /// Contributes the frontmatter field `spec`.
+    pub fn field(mut self, spec: rdm_host::FieldSpec) -> Self {
+        self.manifest.fields.push(spec);
         self
     }
 

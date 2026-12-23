@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.9`.** It is the host API version,
+**Protocol version: `0.1.10`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -97,6 +97,13 @@ extension whose routes must be served should require `"^0.1.8"`.
 a directory of a source repository at a revision. It is additive: an older
 child never sends it, and an older host refuses it as an unknown method. An
 extension that lists files should require `"^0.1.9"`.
+
+`0.1.10` adds field contributions: the manifest's optional `fields` (see
+[Contributed fields](extension-host.md#contributed-fields)), and each
+registry kind's optional `contributed`, the fields every registered extension
+adds to it. Both are absent from the encoding when empty, so the change is
+additive, but an older host ignores `fields` — so an extension that declares
+any should require `"^0.1.10"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -406,6 +413,24 @@ describes it:
           "text": { "type": "string" },
           "base64": { "type": "string" },
           "max_age": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "fields": {
+      "type": "array",
+      "$comment": "0.1.10",
+      "items": {
+        "type": "object",
+        "required": ["kind", "field", "schema"],
+        "properties": {
+          "kind": { "type": "string" },
+          "field": { "type": "string" },
+          "schema": { "type": "object" },
+          "reference": {
+            "type": "object",
+            "required": ["rel"],
+            "properties": { "rel": { "type": "string" } }
+          }
         }
       }
     }
@@ -986,6 +1011,19 @@ cross: in the child no kind has one.
               "body": { "type": "string" },
               "fragment": { "type": "string", "description": "what a link names one part with: `c` makes part 2 `rdm:<kind>/<id>#c2`; absent, parts are not linkable" }
             }
+          },
+          "contributed": {
+            "type": "array",
+            "$comment": "the fields extensions add to the kind (0.1.10)",
+            "items": {
+              "type": "object",
+              "required": ["extension", "field"],
+              "properties": {
+                "extension": { "type": "string" },
+                "field": { "type": "string" },
+                "rel": { "type": "string", "description": "the relation of the links in a reference field" }
+              }
+            }
           }
         }
       }
@@ -1386,7 +1424,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.9"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.10"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

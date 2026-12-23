@@ -6,10 +6,13 @@ mod support;
 
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, Error, EventDetail, EventName,
-    ExtensionHost, FlagHint, Manifest, ManifestError, OperationSpec, Ports, RefusalReason,
+    ExtensionHost, FieldOwner, FieldReference, FieldSpec, FlagHint, Manifest, ManifestError,
+    OperationSpec, Ports, RefusalReason,
 };
 use rdm_kernel::Store;
-use rdm_kernel::kind::{KindHooks, KindSpec, Layout, Roles};
+use rdm_kernel::kind::{
+    Backlink, ContributedField, KindHooks, KindSpec, Layout, ReferenceField, Roles,
+};
 use rdm_kernel::store::{MemoryStore, RelPath};
 use serde_json::json;
 use support::ScriptedExtension;
@@ -323,6 +326,7 @@ fn every_interface_hint_must_name_what_it_hints() {
         subscriptions: Vec::new(),
         routes: Vec::new(),
         assets: Vec::new(),
+        fields: Vec::new(),
     };
     let invalid = |property: &str| {
         Err(ManifestError::InvalidHint {
@@ -477,6 +481,7 @@ fn an_editor_bodys_no_edit_may_be_named_in_a_relation() {
         subscriptions: Vec::new(),
         routes: Vec::new(),
         assets: Vec::new(),
+        fields: Vec::new(),
     };
     for body in [BodyInput::Editor, BodyInput::FlagOrEditor] {
         for hints in [
@@ -930,4 +935,247 @@ fn subscriptions_are_listed_in_registration_order() {
             ("zeta", EventName::Validate),
         ]
     );
+}
+
+/// A string field `name` contributed to `kind`.
+fn field(kind: &str, name: &str) -> FieldSpec {
+    FieldSpec {
+        kind: kind.to_string(),
+        field: name.to_string(),
+        schema: json!({ "type": "string" }),
+        reference: None,
+    }
+}
+
+/// `spec`, holding links under relation `rel`.
+fn linking(spec: FieldSpec, rel: &str) -> FieldSpec {
+    let rel = rel.to_string();
+    FieldSpec {
+        reference: Some(FieldReference { rel }),
+        ..spec
+    }
+}
+
+fn conflict(kind: &str, field: &str, owner: FieldOwner) -> RefusalReason {
+    RefusalReason::FieldConflict {
+        kind: kind.to_string(),
+        field: field.to_string(),
+        owner,
+    }
+}
+
+#[test]
+fn a_contributed_field_is_added_to_its_kind() {
+    let kinds = support::kinds();
+    let host = ExtensionHost::builder(&kinds)
+        .extension(
+            ext("acme-dag")
+                .field(linking(field("widget", "acme_blocks"), "blocks"))
+                .field(field("widget", "acme_dag_note"))
+                .boxed(),
+        )
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    let extension = "acme-dag";
+    assert_eq!(
+        host.kinds().kind("widget").unwrap().contributed(),
+        [
+            ContributedField {
+                extension,
+                field: "acme_blocks",
+                rel: Some("blocks")
+            },
+            ContributedField {
+                extension,
+                field: "acme_dag_note",
+                rel: None
+            },
+        ]
+    );
+    assert!(kinds.kind("widget").unwrap().contributed().is_empty());
+}
+
+#[test]
+fn a_field_the_kind_declares_is_refused() {
+    let kinds = support::kinds();
+    // A kind whose own fields are named as an extension would name them.
+    let owned = KindSpec {
+        references: &[ReferenceField {
+            field: "acme_follows",
+            rel: "follows",
+            relative: "sprocket/{value}",
+            backlinks: Backlink::Hidden,
+            link_floor: false,
+        }],
+        hooks: KindHooks {
+            declared_keys: Some(|| &["acme_colour"]),
+            ..KindHooks::NONE
+        },
+        ..sprocket()
+    };
+    for name in ["acme_follows", "acme_colour"] {
+        let mut host = ExtensionHost::builder(&kinds)
+            .extension(ext("owner").kind(owned).boxed())
+            .extension(ext("acme").field(field("sprocket", name)).boxed())
+            .build();
+        let reason = refused(&mut host, "acme");
+        assert_eq!(reason, conflict("sprocket", name, FieldOwner::Kind));
+        assert!(
+            host.kinds()
+                .kind("sprocket")
+                .unwrap()
+                .contributed()
+                .is_empty()
+        );
+    }
+    // Every kind has `tags`, whoever would add it.
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(ext("tags").field(field("widget", "tags")).boxed())
+        .build();
+    assert!(matches!(
+        refused(&mut host, "tags"),
+        RefusalReason::InvalidManifest(ManifestError::InvalidField { .. })
+    ));
+}
+
+#[test]
+fn a_field_belongs_to_the_first_extension_given() {
+    let kinds = support::kinds();
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(
+            ext("acme-dag")
+                .field(field("widget", "acme_blocks"))
+                .boxed(),
+        )
+        .extension(ext("acme-ci").field(field("widget", "acme_blocks")).boxed())
+        .extension(ext("acme").field(field("widget", "acme_other")).boxed())
+        .build();
+    let first = || FieldOwner::Extension("acme-dag".to_string());
+    assert_eq!(
+        refused(&mut host, "acme-ci"),
+        conflict("widget", "acme_blocks", first())
+    );
+    assert_eq!(names(&host), ["kernel", "acme", "acme-dag"]);
+
+    // Whether or not the first one registers.
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(
+            ext("acme-dag")
+                .field(field("widget", "acme_blocks"))
+                .requires("absent", "^1")
+                .boxed(),
+        )
+        .extension(ext("acme-ci").field(field("widget", "acme_blocks")).boxed())
+        .build();
+    assert!(matches!(
+        refused(&mut host, "acme-dag"),
+        RefusalReason::MissingRequirement { .. }
+    ));
+    assert_eq!(
+        refused(&mut host, "acme-ci"),
+        conflict("widget", "acme_blocks", first())
+    );
+    assert!(
+        host.kinds()
+            .kind("widget")
+            .unwrap()
+            .contributed()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_field_on_an_unknown_kind_is_refused() {
+    let kinds = support::kinds();
+    for kind in ["*", "gizmo", "sprocket"] {
+        let mut host = ExtensionHost::builder(&kinds)
+            .extension(ext("acme").field(field(kind, "acme_note")).boxed())
+            // Its kind goes with it.
+            .extension(
+                ext("owner")
+                    .kind(sprocket())
+                    .requires("absent", "^1")
+                    .boxed(),
+            )
+            .build();
+        assert_eq!(
+            refused(&mut host, "acme"),
+            RefusalReason::UnknownFieldKind {
+                field: "acme_note".to_string(),
+                kind: kind.to_string(),
+            }
+        );
+    }
+}
+
+#[test]
+fn a_field_may_name_a_kind_a_later_extension_declares() {
+    let kinds = support::kinds();
+    let host = ExtensionHost::builder(&kinds)
+        .extension(ext("acme").field(field("sprocket", "acme_note")).boxed())
+        .extension(ext("owner").kind(sprocket()).boxed())
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    let sprocket = host.kinds().kind("sprocket").unwrap();
+    assert!(sprocket.contributed_field("acme_note").is_some());
+}
+
+#[test]
+fn a_badly_named_field_or_relation_is_reported() {
+    let kinds = support::kinds();
+    let blocks = || field("widget", "acme_blocks");
+    // The field, and what the reason names.
+    for (spec, part) in [
+        (field("widget", "blocks"), "`acme_`"),
+        (field("widget", "acme"), "`acme_`"),
+        (field("widget", "acmeblocks"), "`acme_`"),
+        (field("widget", "acme_"), "snake_case"),
+        (field("widget", "acme-blocks"), "snake_case"),
+        (field("widget", "acme_Blocks"), "snake_case"),
+        (linking(blocks(), "Blocks"), "kebab-case"),
+        (linking(blocks(), ""), "kebab-case"),
+        (linking(blocks(), "links-to"), "`links-to`"),
+        (linking(blocks(), "refers-to"), "`refers-to`"),
+    ] {
+        let name = spec.field.clone();
+        let mut host = ExtensionHost::builder(&kinds)
+            .extension(ext("acme-dag").field(spec).boxed())
+            .build();
+        let reason = refused(&mut host, "acme-dag");
+        let RefusalReason::InvalidManifest(ManifestError::InvalidField { kind, field, why }) =
+            reason
+        else {
+            panic!("{reason:?}");
+        };
+        assert_eq!((kind.as_str(), &field), ("widget", &name));
+        assert!(why.contains(part), "{name}: {why}");
+    }
+
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(ext("acme").field(blocks()).field(blocks()).boxed())
+        .build();
+    assert_eq!(
+        refused(&mut host, "acme"),
+        RefusalReason::InvalidManifest(ManifestError::DuplicateField {
+            kind: "widget".to_string(),
+            field: "acme_blocks".to_string(),
+        })
+    );
+}
+
+#[test]
+fn an_invalid_field_schema_is_reported() {
+    let kinds = support::kinds();
+    let spec = FieldSpec {
+        schema: json!({ "pattern": "x" }),
+        ..field("widget", "acme_note")
+    };
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(ext("acme").field(spec).boxed())
+        .build();
+    assert!(matches!(
+        refused(&mut host, "acme"),
+        RefusalReason::InvalidFieldSchema { kind, field, .. }
+            if kind == "widget" && field == "acme_note"
+    ));
 }

@@ -113,11 +113,12 @@ pub use http::{
 };
 pub use kernel_ops::KernelExtension;
 pub use manifest::{
-    API_VERSION, AdapterAction, AdapterFlag, AdapterHints, BodyInput, CommandHint, FlagHint,
-    Manifest, ManifestError, OperationSpec, RenderFormat,
+    API_VERSION, AdapterAction, AdapterFlag, AdapterHints, BodyInput, CommandHint, FieldReference,
+    FieldSpec, FlagHint, Manifest, ManifestError, OperationSpec, RenderFormat,
 };
 pub use registry::{
-    ExtensionHost, ExtensionHostBuilder, Refusal, RefusalReason, Unmet, UnmetRequirement,
+    ExtensionHost, ExtensionHostBuilder, FieldOwner, Refusal, RefusalReason, Unmet,
+    UnmetRequirement,
 };
 pub use repo_ops::RepoExtension;
 pub use schema::{Schema, SchemaError, Violation};
