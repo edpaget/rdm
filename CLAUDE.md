@@ -45,7 +45,7 @@ git config core.hooksPath .githooks   # point git at the shared hooks
 mise install                          # provision hk + shellcheck + shfmt + cargo tools
 ```
 
-`.githooks/pre-commit` is a thin shim that delegates to [`hk`](https://hk.jdx.dev/) (`exec hk run pre-commit`); the gate itself is declared in `hk.pkl`. It runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run` and `cargo test --doc --workspace` (both test steps with git's hook-exported `GIT_DIR`/`GIT_INDEX_FILE`/… unset, so no test can act on this repository), plus `shellcheck` and `shfmt` over staged shell scripts (`.shellcheckrc` and `.editorconfig` are the shared config). It is check-only — it never rewrites files.
+`.githooks/pre-commit` is a thin shim that delegates to [`hk`](https://hk.jdx.dev/) (`exec hk run pre-commit`); the gate itself is declared in `hk.pkl`. It runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo nextest run` over every crate except `rdm-cli` and `rdm-devtools` (with git's hook-exported `GIT_DIR`/`GIT_INDEX_FILE`/… unset, so no test can act on this repository), plus `shellcheck` and `shfmt` over staged shell scripts (`.shellcheckrc` and `.editorconfig` are the shared config). It is check-only — it never rewrites files.
 
 ## CI Expectations
 

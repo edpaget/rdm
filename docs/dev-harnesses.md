@@ -28,7 +28,7 @@ These harnesses were ported to Rust by the `rust-test-suite-consolidation` roadm
 
 `cargo nextest run` is the contributor acceptance command. The small set of checks it does not run — each justified in `docs/test-migration-inventory.md` § 10 — is:
 
-- `cargo test --doc --workspace`: nextest does not run doctests; CI and the hk pre-commit hook run it.
+- `cargo test --doc --workspace`: nextest does not run doctests; landing and CI run it, the commit hook does not. The hook runs the tests of every crate except `rdm-cli` and `rdm-devtools`; see [`verify-gate.md`](verify-gate.md) § 4 for which checks run where.
 - Live observations that need a real client and report non-execution distinctly: `scripts/observe-plugin-install.sh`, `scripts/observe-workflow-listing.sh`, `rdm-smoke codex-coexistence` (the ignored `codex_coexistence_live` test), and the opt-in Codex spike runner.
 - Non-test gates: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `shellcheck`, `shfmt`, the feature-matrix `cargo check`s, the release build and `cargo deny check`.
 - Deliberate `#[ignore]` writers, not regressions: `golden_json::bless` and `rdm-ext-agent-config`'s `regenerate_raw_skills_baseline`.

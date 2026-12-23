@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Pre-commit gate is owned by hk (see hk.pkl): cargo fmt/clippy/nextest plus
-# shellcheck + shfmt, scoped to staged files. post-commit / post-merge are the
-# rdm `Done:`-convention dogfooding hooks and are intentionally left untouched.
+# Pre-commit gate is owned by hk (see hk.pkl): cargo fmt/clippy, the tests of
+# every crate except rdm-cli and rdm-devtools, plus shellcheck + shfmt, scoped
+# to staged files. post-commit / post-merge are the rdm `Done:`-convention
+# dogfooding hooks and are intentionally left untouched.
 set -e
 
 if ! command -v hk >/dev/null 2>&1; then

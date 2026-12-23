@@ -13,19 +13,23 @@ local linters = new Mapping<String, Step> {
         check = "cargo clippy --workspace --all-targets -- -D warnings"
         exclusive = true
     }
-    // No cargo_nextest builtin — custom step matching CLAUDE.md's test command.
-    // No workspace_indicator: run the whole workspace suite once (not per crate).
+    // No cargo_nextest builtin, hence a custom step: one run over every workspace
+    // crate except rdm-cli and rdm-devtools, whose tests take minutes. Those two,
+    // and the doctests, run later: docs/verify-gate.md § 4 says where.
+    //
+    // `--features rdm-server/git`: git is an optional rdm-server feature that only
+    // rdm-cli turns on, so excluding rdm-cli alone would silently drop the
+    // rdm-server tests that need it.
+    //
     // git exports GIT_DIR/GIT_INDEX_FILE (a worktree's gitdir, under a worktree) to
     // hooks; a test that spawns git without scrubbing them acts on this repository,
     // and a bare `git init` there rewrites the shared config to core.bare=true.
     // Strip every repository-locating variable for the test run only — hk itself
     // still needs the hook's GIT_INDEX_FILE (e.g. `git commit <paths>`).
     //
-    // The glob is every test input, not just Rust: tests execute the workflow
-    // sources, templates, plugin tree, fixtures and generator scripts, and read
-    // docs/token-baseline.json, so a change to any of them must re-run the
-    // suite. Over-inclusion is harmless; an omitted input lets a red suite
-    // through. Audit: docs/test-migration-inventory.md § 10.
+    // The glob is the inputs of the covered crates' tests: the build itself, the
+    // assets and templates compiled into them, and the agent, workflow, skill and
+    // script files rdm-ext-agent-config compares with its embedded copies.
     ["cargo_nextest"] {
         glob = List(
             "**/*.rs",
@@ -33,23 +37,15 @@ local linters = new Mapping<String, Step> {
             "Cargo.lock",
             ".config/nextest.toml",
             ".mise.toml",
-            "rdm-*/**",
-            ".claude/**",
-            ".agents/**",
-            ".claude-plugin/**",
-            "plugins/**",
-            "templates/**",
-            "scripts/**",
-            "tests/**",
-            "docs/token-baseline.json"
+            "rdm-*/assets/**",
+            "rdm-*/templates/**",
+            "rdm-ext-agent-config/**",
+            ".claude/agents/**",
+            ".claude/workflows/**",
+            ".agents/skills/**",
+            "scripts/**/*.mjs"
         )
-        check = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX -u GIT_CONFIG_PARAMETERS cargo nextest run"
-        exclusive = true
-    }
-    // nextest does not run doctests; same repository-variable scrub.
-    ["cargo_doctest"] {
-        glob = "**/*.rs"
-        check = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX -u GIT_CONFIG_PARAMETERS cargo test --doc --workspace"
+        check = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX -u GIT_CONFIG_PARAMETERS cargo nextest run --workspace --exclude rdm-cli --exclude rdm-devtools --features rdm-server/git"
         exclusive = true
     }
     ["shellcheck"] = Builtins.shellcheck

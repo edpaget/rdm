@@ -112,16 +112,22 @@ Hard enforcement lives in two places, and they are **not** substitutes for each 
 
 The project's own **pre-commit hook** is the only layer that blocks a commit regardless of
 what any agent decides. This repo's instance is [`hk`](https://hk.jdx.dev/), declared in
-`hk.pkl` and wired through `.githooks/pre-commit`; it runs `cargo fmt --check`,
-`cargo clippy -- -D warnings`, `cargo nextest run`, plus `shellcheck` and `shfmt` over
-staged shell scripts. Recommend a hook like this to make something *truly* mandatory.
-rdm neither installs nor requires one.
+`hk.pkl` and wired through `.githooks/pre-commit`; it runs `cargo fmt --check`, clippy
+over the whole workspace, and the tests of every crate except `rdm-cli` and
+`rdm-devtools`, plus `shellcheck` and `shfmt` over staged shell scripts. Each step runs
+only when a file it covers is staged. Recommend a hook like this to make something
+*truly* mandatory. rdm neither installs nor requires one.
 
 ### Phase-time: slow, once
 
-`hk`'s pre-commit here deliberately leaves out the checks that need builds of their own
-(the feature-matrix checks and tests, and the release build) and `cargo deny check`,
-because minutes of extra work have no business in a per-commit gate. That is exactly how the
+`hk`'s pre-commit here deliberately leaves out the tests of `rdm-cli` and `rdm-devtools`,
+which take nearly all of the suite's time, the doctests, the checks that need builds of
+their own (the feature-matrix checks and tests, and the release build) and
+`cargo deny check`, because minutes of extra work have no business in a per-commit gate.
+The accepted trade-off: a commit inside a branch can break an `rdm-cli` or `rdm-devtools`
+test, which shows at verify or landing, and a broken doctest shows at landing.
+
+Slow checks left to landing alone surface late. That is exactly how the
 `review-gate-intent` land-time failures got through: phases 4, 5 and 7 all passed code
 review, two harnesses were red at land time, and **every commit had passed the hook**.
 Slow verification needs a once-per-phase home, and `dispatch.verify` is it.
@@ -133,6 +139,23 @@ hooks get bypassed — and a bypassed hook enforces nothing at all.
 `rdm-land` keeps its own check run on top of both. A phase-time run cannot establish that
 the branch still passes after rebasing onto a moved `main`; that is what the land-time run
 is for. The three layers are complementary, not redundant.
+
+### Which checks run where in this repo
+
+The verify column is this repo's current value of the key.
+
+| Check | Commit (`hk.pkl`) | Verify (`dispatch.verify`) | Landing ([`landing.md`](landing.md)) | CI (`ci.yml`) |
+|---|---|---|---|---|
+| `cargo fmt --check` | yes | yes | yes | yes |
+| Clippy, warnings denied | workspace, all targets | without `--all-targets`, so not test code | workspace, all targets | workspace, all targets |
+| Tests | every crate except `rdm-cli` and `rdm-devtools` | full suite | full suite | full suite |
+| Doctests | no | no | yes | yes |
+| `shellcheck`, `shfmt` | staged scripts | all scripts | not in its list | all scripts |
+| Feature-matrix `cargo check` | no | yes | not in its list | yes |
+| Feature-matrix tests, release build | no | no | not in its list | yes |
+| `cargo deny check` | no | yes | not in its list | yes |
+
+CI also runs the Emacs package suite in a separate job.
 
 ## 5. Reconciliation: `rework` here, `blocked` upstream
 
