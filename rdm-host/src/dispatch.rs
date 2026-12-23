@@ -20,8 +20,9 @@ use rdm_kernel::{Doc, VersionedStore};
 use serde_json::Value;
 
 use crate::context::CallContext;
+use crate::contributed::{self, InvalidField};
 use crate::edge_cache::EdgeCache;
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, joined};
 use crate::event::{
     Change, CommitInfo, Delta, Event, EventDetail, EventFailure, EventName, SubscriberFailure,
     Verdict,
@@ -30,7 +31,7 @@ use crate::extension::{Extension, ExtensionError, Fault, RenderRequest, ViewRequ
 use crate::host_api::{EdgeQuery, Host};
 use crate::http::{RouteRequest, RouteResponse, RouteSpec};
 use crate::manifest::{Manifest, RenderFormat};
-use crate::registry::{CallGuard, ExtensionHost, OpEntry, Slot};
+use crate::registry::{CallGuard, ExtensionHost, FieldSchemas, OpEntry, Slot};
 use crate::schema::Violation;
 use crate::view::View;
 use crate::workspace::{
@@ -300,6 +301,7 @@ impl ExtensionHost<'_> {
         let mut state = CallState::new(Some(op));
         let ExtensionHost {
             kinds,
+            fields,
             manifests,
             slots,
             ops,
@@ -310,6 +312,7 @@ impl ExtensionHost<'_> {
         } = self;
         let mut scope = CallScope {
             kinds,
+            fields,
             manifests: manifests.as_slice(),
             ops: &*ops,
             slots: slots.as_mut_slice(),
@@ -646,6 +649,7 @@ impl ExtensionHost<'_> {
         let mut state = CallState::new(None);
         let ExtensionHost {
             kinds,
+            fields,
             manifests,
             slots,
             ops,
@@ -656,6 +660,7 @@ impl ExtensionHost<'_> {
         } = self;
         CallScope {
             kinds,
+            fields,
             manifests: manifests.as_slice(),
             ops: &*ops,
             slots: slots.as_mut_slice(),
@@ -749,12 +754,16 @@ enum Blocked {
     InEvent(EventName),
     /// A `pre-write` subscriber refused this write or an earlier one.
     Refused,
+    /// It would give a contributed field a value the field may not hold.
+    InvalidField(InvalidField),
 }
 
 /// The [`Host`] an extension is handed while one of its operations, or its
 /// handler for an event, runs.
 struct CallScope<'a, S> {
     kinds: &'a KindRegistry,
+    /// The schemas of the fields contributed to `kinds`.
+    fields: &'a FieldSchemas,
     manifests: &'a [Manifest],
     ops: &'a BTreeMap<String, OpEntry>,
     slots: &'a mut [Slot],
@@ -785,6 +794,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
     fn nested(&mut self, mode: Mode, deadline_at: Option<Instant>) -> CallScope<'_, S> {
         CallScope {
             kinds: self.kinds,
+            fields: self.fields,
             manifests: self.manifests,
             ops: self.ops,
             slots: &mut *self.slots,
@@ -1119,9 +1129,10 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
     /// Decides whether a write of `new` to `path` (`None`: its deletion)
     /// may be staged: never while an event is delivered or once the call
     /// holds a refusal; otherwise, when `path` is a document whose content
-    /// would change, only when every `pre-write` subscriber of its kind not
-    /// on the call stack accepts it. Records `path`'s content on first
-    /// touch.
+    /// would change, only when each contributed field the write changes
+    /// holds a valid value, and then when every `pre-write` subscriber of
+    /// its kind not on the call stack accepts it. Records `path`'s content
+    /// on first touch.
     fn admit(&mut self, path: &RelPath, new: Option<&str>) -> std::result::Result<(), Blocked> {
         if let Mode::Event(event) = self.mode {
             return Err(Blocked::InEvent(event));
@@ -1139,6 +1150,11 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         let Some(delta) = Delta::between(current.as_deref(), new) else {
             return Ok(());
         };
+        if let Some(new) = new
+            && let Some(invalid) = self.invalid_field(&located, current.as_deref(), new)
+        {
+            return Err(Blocked::InvalidField(invalid));
+        }
         let changes = [change(&located, path, Some(delta))];
         let failures = self.deliver(EventName::PreWrite, &changes, None);
         if failures.is_empty() {
@@ -1149,6 +1165,53 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         }
     }
 
+    /// The first contributed field that writing `new` as the document
+    /// `located` places, which now holds `current`, would give an invalid
+    /// value. A text that is no document is not checked.
+    fn invalid_field(
+        &self,
+        located: &Located,
+        current: Option<&str>,
+        new: &str,
+    ) -> Option<InvalidField> {
+        let kind = self.kinds.kind(located.kind())?;
+        if kind.contributed().is_empty() {
+            return None;
+        }
+        let new = Doc::parse(new).ok()?;
+        contributed::invalid_change(self.kinds, self.fields, kind, &new, || {
+            self.before(located, current)
+        })
+    }
+
+    /// What a value written to the document `located` places is compared
+    /// with, to tell whether the write changes it: the document as it is,
+    /// at its path (`current`) or, when there is none there, in another of
+    /// its layouts. For a document that does not exist it is every document
+    /// of its kind this call removed, since one of them may be moving to a
+    /// new ID.
+    fn before(&self, located: &Located, current: Option<&str>) -> Vec<Doc> {
+        let elsewhere = || {
+            let project = located.var("project")?;
+            let path = self
+                .kinds
+                .locate(&*self.store, &located.doc_ref(), project)?;
+            self.current(&path)
+        };
+        if let Some(text) = current.map(str::to_string).or_else(elsewhere) {
+            return Doc::parse(&text).into_iter().collect();
+        }
+        self.state
+            .originals
+            .iter()
+            .filter(|(path, _)| {
+                let at = self.kinds.classify(path.as_str());
+                at.is_some_and(|at| at.kind() == located.kind()) && !self.store.exists(path)
+            })
+            .filter_map(|(_, original)| Doc::parse(original.as_deref()?).ok())
+            .collect()
+    }
+
     /// `blocked` as the document methods report it.
     fn blocked(&self, blocked: Blocked, path: &RelPath) -> Error {
         match blocked {
@@ -1156,6 +1219,19 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             Blocked::Refused => Error::WriteRefused {
                 path: path.as_str().to_string(),
                 doc: self.kinds.classify(path.as_str()).map(|at| at.label()),
+            },
+            Blocked::InvalidField(InvalidField {
+                field,
+                extension,
+                violations,
+            }) => Error::InvalidField {
+                doc: self
+                    .kinds
+                    .classify(path.as_str())
+                    .map_or_else(|| path.as_str().to_string(), |at| at.label()),
+                field,
+                extension,
+                violations,
             },
         }
     }
@@ -1175,6 +1251,14 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join("; "),
+            Blocked::InvalidField(InvalidField {
+                field,
+                extension,
+                violations,
+            }) => format!(
+                "its field `{field}`, which extension `{extension}` adds, is invalid — {}",
+                joined(&violations)
+            ),
         };
         rdm_kernel::Error::WriteRefused {
             path: path.as_str().to_string(),

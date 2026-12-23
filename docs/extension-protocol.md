@@ -639,7 +639,8 @@ code namespaced by the extension and an actionable message:
         "unknown-operation", "invalid-input", "invalid-output", "reentrant",
         "nested-call-failed", "read-only-operation-wrote", "extension",
         "invalid-doc-ref", "document-not-found", "unknown-layout", "no-repository",
-        "refused", "write-refused", "write-in-event", "extension-unavailable",
+        "refused", "write-refused", "invalid-field", "write-in-event",
+        "extension-unavailable",
         "deadline-exceeded", "extension-crashed", "no-plan-repo", "top-level-only",
         "kernel"
       ]
@@ -684,6 +685,7 @@ Each `code` carries exactly the fields of its `rdm_host::Error` variant:
 `unknown-layout {kind, layout}`, `no-repository {role, facet}`,
 `refused {op, event, failures}` (each failure an `EventFailure`:
 `{extension, event, failure}`), `write-refused {path, doc}`,
+`invalid-field {doc, field, extension, violations}`,
 `write-in-event {event}`, `extension-unavailable {extension, op}`,
 `deadline-exceeded {extension, op, deadline_ms, elapsed_ms}`,
 `extension-crashed {extension, op, message}`, `no-plan-repo {op}` (a host

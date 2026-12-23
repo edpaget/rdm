@@ -355,7 +355,6 @@ pub(crate) struct FieldSchemas(BTreeMap<String, BTreeMap<String, Schema>>);
 impl FieldSchemas {
     /// The fields contributed to `kind`, in the order they were, each with
     /// its schema.
-    #[expect(dead_code, reason = "values are not checked yet")]
     pub(crate) fn of<'s>(
         &'s self,
         kind: &'s Kind,
@@ -395,7 +394,6 @@ pub struct ExtensionHost<'k> {
     pub(crate) slots: Vec<Slot>,
     pub(crate) ops: BTreeMap<String, OpEntry>,
     /// The compiled schema of each contributed field of `kinds`.
-    #[expect(dead_code, reason = "values are not checked yet")]
     pub(crate) fields: FieldSchemas,
     /// How long a subscriber may take to answer one event.
     pub(crate) event_deadline: Duration,

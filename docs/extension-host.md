@@ -168,6 +168,35 @@ field of one kind:
   `refers-to`; another relation's name may be reused. There is no template
   for a bare value, as a kind's own reference field has.
 
+**A value is checked when a write changes it.** Before the host stages a
+document of a kind with contributed fields, through any of its methods and by
+whichever extension, it compares each such field's text with what the
+document held. A field that is new or whose text differs is read as JSON and
+validated, and an invalid value refuses the write:
+
+- a quoted scalar is a string; a plain one is a boolean or a number only
+  where the schema admits one, so `1.10` under `"type": "string"` is
+  `"1.10"`; an empty value is `null`. The file's own text is never respelled;
+- in a reference field, a string that is not a whole `rdm:` link (a bare
+  `t2`) is a violation;
+- a field written twice is one too.
+
+`put` and `relocate` fail with `Error::InvalidField { doc, field, extension,
+violations }`, code `host.invalid-field`, class `invalid-input` (400 over
+HTTP); the store port fails with the kernel's `WriteRefused`, its reason
+naming the same. Nothing is staged, and the call is not poisoned: the
+operation may write a corrected value.
+
+An invalid value already in the file — edited by hand, or written before the
+extension was installed or upgraded — therefore never blocks a write that
+leaves it alone, and removing a field is always allowed. That holds for a
+document moved to another layout (archived), and for one moved to another ID
+by removing it and then writing it anew in the same call, as `roadmap.split`
+moves a phase. `phase` and `task` are different kinds: a task promoted to a
+phase takes its fields along, and one contributed to `phase` too is checked
+there as new, so an invalid value refuses the promotion until it is corrected
+or removed.
+
 The registry lists the fields of each kind (`Kind::contributed`). An
 extension that declares any should require host API `^0.1.10`. When the
 extension is gone the fields stay in the documents, and their links are still

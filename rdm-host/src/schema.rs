@@ -20,6 +20,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use rdm_kernel::frontmatter::FieldValue;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -247,6 +248,35 @@ impl Schema {
         self.root.properties.keys().map(String::as_str).collect()
     }
 
+    /// The frontmatter value `value` as JSON, typed by the schema.
+    ///
+    /// A quoted scalar is a string. A plain one is a boolean or a number
+    /// only where the schema admits one there, by its `type` or by a value
+    /// of its `enum` or `const`; anywhere else it is its own text, so `1.10`
+    /// is `"1.10"` under `{"type": "string"}` and under no `type` at all. A
+    /// number is a decimal integer or float with no redundant leading zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::schema::Schema;
+    /// use rdm_kernel::frontmatter::read_values;
+    /// use serde_json::json;
+    ///
+    /// let values = read_values("versions: [1.10, 2]\n").unwrap();
+    /// let versions = values[0].1.as_ref().unwrap();
+    /// let read = |item: &str| {
+    ///     let schema = json!({ "type": "array", "items": { "type": item } });
+    ///     Schema::compile(&schema).unwrap().read(versions)
+    /// };
+    /// assert_eq!(read("string"), json!(["1.10", "2"]));
+    /// assert_eq!(read("number"), json!([1.1, 2]));
+    /// ```
+    #[must_use]
+    pub fn read(&self, value: &FieldValue) -> Value {
+        read_node(Some(&self.root), value)
+    }
+
     /// Every way `value` fails the schema; empty when it satisfies it.
     #[must_use]
     pub fn validate(&self, value: &Value) -> Vec<Violation> {
@@ -257,7 +287,7 @@ impl Schema {
 }
 
 /// `pointer` extended by one reference token, escaped as RFC 6901 says.
-fn child(pointer: &str, token: &str) -> String {
+pub(crate) fn child(pointer: &str, token: &str) -> String {
     format!("{pointer}/{}", token.replace('~', "~0").replace('/', "~1"))
 }
 
@@ -389,6 +419,78 @@ fn compile_properties(value: &Value, pointer: &str) -> Result<BTreeMap<String, N
         .iter()
         .map(|(name, schema)| Ok((name.clone(), compile_node(schema, &child(&at, name))?)))
         .collect()
+}
+
+/// `value` typed by `node`, or by nothing where no schema applies.
+fn read_node(node: Option<&Node>, value: &FieldValue) -> Value {
+    match value {
+        FieldValue::Null => Value::Null,
+        FieldValue::Scalar { text, quoted: true } => Value::String(text.clone()),
+        FieldValue::Scalar { text, .. } => node
+            .and_then(|node| node.read_plain(text))
+            .unwrap_or_else(|| Value::String(text.clone())),
+        FieldValue::List(items) => {
+            let schema = node.and_then(|node| node.items.as_deref());
+            items.iter().map(|item| read_node(schema, item)).collect()
+        }
+        FieldValue::Map(entries) => entries
+            .iter()
+            .map(|(key, value)| {
+                let schema = node.and_then(|node| {
+                    let additional = match &node.additional {
+                        Additional::Schema(schema) => Some(schema.as_ref()),
+                        Additional::Allowed | Additional::Refused => None,
+                    };
+                    node.properties.get(key).or(additional)
+                });
+                (key.clone(), read_node(schema, value))
+            })
+            .collect(),
+    }
+}
+
+impl Node {
+    /// Whether a value `wanted` accepts is admitted here: by a type, or by
+    /// a value listed under `enum` or `const`.
+    fn admits(&self, types: &[JsonType], wanted: fn(&Value) -> bool) -> bool {
+        let typed = self.types.iter().flatten().any(|ty| types.contains(ty));
+        let listed = self.allowed.iter().flatten().chain(&self.constant);
+        typed || listed.into_iter().any(wanted)
+    }
+
+    /// Plain scalar `text` as the boolean or number it spells, where one is
+    /// admitted; `None` when it is text.
+    fn read_plain(&self, text: &str) -> Option<Value> {
+        match text {
+            "true" | "True" | "TRUE" | "false" | "False" | "FALSE" => self
+                .admits(&[JsonType::Boolean], Value::is_boolean)
+                .then(|| Value::Bool(text.eq_ignore_ascii_case("true"))),
+            _ if self.admits(&[JsonType::Integer, JsonType::Number], Value::is_number) => {
+                number(text)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `text` as a number: a decimal integer or a finite float, with at most
+/// one sign and no redundant leading zero.
+fn number(text: &str) -> Option<Value> {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let leading_zero =
+        digits.len() > 1 && digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit());
+    if leading_zero || !digits.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    if let Ok(number) = text.parse::<i64>() {
+        return Some(Value::from(number));
+    }
+    if let Ok(number) = text.parse::<u64>() {
+        return Some(Value::from(number));
+    }
+    // `None` for a float that is not finite, which JSON has no number for.
+    let number = text.parse::<f64>().ok()?;
+    serde_json::Number::from_f64(number).map(Value::Number)
 }
 
 fn validate_node(node: &Node, value: &Value, pointer: &str, out: &mut Vec<Violation>) {

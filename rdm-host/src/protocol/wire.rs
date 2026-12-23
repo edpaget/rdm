@@ -1195,6 +1195,12 @@ pub enum WireError {
         path: String,
         doc: Option<String>,
     },
+    InvalidField {
+        doc: String,
+        field: String,
+        extension: String,
+        violations: Vec<Violation>,
+    },
     WriteInEvent {
         event: EventName,
     },
@@ -1470,6 +1476,17 @@ impl From<&Error> for WireError {
                 path: path.clone(),
                 doc: doc.clone(),
             },
+            Error::InvalidField {
+                doc,
+                field,
+                extension,
+                violations,
+            } => WireError::InvalidField {
+                doc: doc.clone(),
+                field: field.clone(),
+                extension: extension.clone(),
+                violations: violations.clone(),
+            },
             Error::WriteInEvent { event } => WireError::WriteInEvent { event: *event },
             Error::ExtensionUnavailable { extension, op } => WireError::ExtensionUnavailable {
                 extension: extension.clone(),
@@ -1549,6 +1566,17 @@ impl From<WireError> for Error {
                 failures,
             },
             WireError::WriteRefused { path, doc } => Error::WriteRefused { path, doc },
+            WireError::InvalidField {
+                doc,
+                field,
+                extension,
+                violations,
+            } => Error::InvalidField {
+                doc,
+                field,
+                extension,
+                violations,
+            },
             WireError::WriteInEvent { event } => Error::WriteInEvent { event },
             WireError::ExtensionUnavailable { extension, op } => {
                 Error::ExtensionUnavailable { extension, op }

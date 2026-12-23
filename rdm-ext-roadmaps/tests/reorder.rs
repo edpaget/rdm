@@ -747,3 +747,61 @@ fn phase_split_on_a_done_phase_is_a_conflict() {
     assert_eq!(out["stem"], "b-two", "{out}");
     assert_eq!(phase(&store, "b-two").frontmatter.phase, 2);
 }
+
+/// An extension contributing an integer field `acme_weight` to phases.
+struct Acme;
+
+impl rdm_host::Extension for Acme {
+    fn manifest(&mut self) -> Result<rdm_host::Manifest, rdm_host::ExtensionError> {
+        Ok(serde_json::from_value(serde_json::json!({
+            "name": "acme",
+            "version": "1.0.0",
+            "api": "^0.1.10",
+            "fields": [
+                { "kind": "phase", "field": "acme_weight", "schema": { "type": "integer" } }
+            ]
+        }))
+        .unwrap())
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        _: serde_json::Value,
+        _: &mut dyn rdm_host::Host,
+    ) -> Result<serde_json::Value, rdm_host::ExtensionError> {
+        unreachable!("{op}")
+    }
+}
+
+#[test]
+fn splitting_a_roadmap_moves_a_phase_whose_contributed_value_is_invalid() {
+    let mut store = five();
+    let at = |roadmap: &str, stem: &str| rdm_ext_roadmaps::kind::phase_path(PROJECT, roadmap, stem);
+    let from = at(ROADMAP, "b");
+    let text = store.read(&from).unwrap();
+    store
+        .write(&from, text.replacen("---\n", "---\nacme_weight: soon\n", 1))
+        .unwrap();
+    store.commit().unwrap();
+
+    let mut host = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
+        .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+        .extension(Box::new(Acme))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    let context = rdm_host::CallContext::new(None);
+    let split = serde_json::json!({
+        "project": PROJECT, "slug": ROADMAP, "phases": ["b"], "into": "other", "title": "Other"
+    });
+    host.call(
+        rdm_host::Ports::new(&mut store, &context),
+        "roadmap.split",
+        split,
+    )
+    .unwrap();
+
+    assert!(!store.exists(&from));
+    let moved = rdm_kernel::Doc::parse(&store.read(&at("other", "b")).unwrap()).unwrap();
+    assert_eq!(moved.entry("acme_weight"), Some("acme_weight: soon"));
+}

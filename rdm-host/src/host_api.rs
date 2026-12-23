@@ -107,7 +107,9 @@ pub trait Host {
     ///
     /// [`crate::Error::InvalidDocRef`], [`crate::Error::WriteRefused`]
     /// when a `pre-write` subscriber refused it or the call already holds a
-    /// refusal, [`crate::Error::WriteInEvent`] while an event is delivered,
+    /// refusal, [`crate::Error::InvalidField`] when it changes a field an
+    /// extension contributes to the kind to a value the field may not hold,
+    /// [`crate::Error::WriteInEvent`] while an event is delivered,
     /// or a [`crate::Error::Kernel`] render or store error.
     fn put(&mut self, project: &str, doc: &DocRef, content: &Doc) -> Result<()>;
 
@@ -351,8 +353,9 @@ pub trait Host {
     /// # Errors
     ///
     /// `rdm_kernel::Error::WriteRefused` when a `pre-write` subscriber
-    /// refused it, the call already holds a refusal, or an event is being
-    /// delivered; otherwise as [`rdm_kernel::Store::write`].
+    /// refused it, the call already holds a refusal, it changes a
+    /// contributed field to a value the field may not hold, or an event is
+    /// being delivered; otherwise as [`rdm_kernel::Store::write`].
     fn write_path(&mut self, path: &RelPath, content: String) -> rdm_kernel::Result<()>;
 
     /// Stages the deletion of `path`.

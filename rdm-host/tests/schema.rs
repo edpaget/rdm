@@ -6,6 +6,7 @@ mod support;
 
 use rdm_host::schema::{Schema, SchemaError};
 use rdm_host::{AdapterHints, ExtensionHost, OperationSpec, RefusalReason};
+use rdm_kernel::frontmatter::read_values;
 use serde_json::{Value, json};
 use support::ScriptedExtension;
 
@@ -54,6 +55,54 @@ fn integer_admits_whole_numbers_only() {
     let boolean = compile(json!({ "type": "boolean" }));
     assert!(failures(&boolean, json!(true)).is_empty());
     assert_eq!(failures(&boolean, json!("true")).len(), 1);
+}
+
+#[test]
+fn a_frontmatter_value_is_typed_by_the_schema() {
+    // The YAML written, the schema, and the JSON it is read as.
+    for (written, schema, read) in [
+        ("1.10", json!({ "type": "string" }), json!("1.10")),
+        ("1.10", json!({}), json!("1.10")),
+        ("1.10", json!({ "type": "number" }), json!(1.1)),
+        ("7", json!({ "type": "integer" }), json!(7)),
+        ("-7", json!({ "type": ["string", "integer"] }), json!(-7)),
+        ("'7'", json!({ "type": "integer" }), json!("7")),
+        ("!!str 7", json!({ "type": "integer" }), json!("7")),
+        ("0755", json!({ "type": "integer" }), json!("0755")),
+        ("1e999", json!({ "type": "number" }), json!("1e999")),
+        (".inf", json!({ "type": "number" }), json!(".inf")),
+        ("nan", json!({ "type": "number" }), json!("nan")),
+        (
+            "18446744073709551615",
+            json!({ "type": "integer" }),
+            json!(u64::MAX),
+        ),
+        ("soon", json!({ "type": "integer" }), json!("soon")),
+        ("true", json!({ "type": "boolean" }), json!(true)),
+        ("true", json!({ "type": "string" }), json!("true")),
+        ("yes", json!({ "type": "boolean" }), json!("yes")),
+        ("2", json!({ "enum": [1, 2, "x"] }), json!(2)),
+        ("true", json!({ "enum": [1, 2] }), json!("true")),
+        ("false", json!({ "const": false }), json!(false)),
+        ("~", json!({ "type": "string" }), json!(null)),
+        (
+            "[1, '1', {a: 1, b: 1}]",
+            json!({ "items": {
+                "type": ["integer", "object"],
+                "properties": { "a": { "type": "integer" } },
+                "additionalProperties": { "type": "string" }
+            } }),
+            json!([1, "1", { "a": 1, "b": "1" }]),
+        ),
+    ] {
+        let values = read_values(&format!("a: {written}\n")).unwrap();
+        let value = values[0].1.as_ref().unwrap();
+        assert_eq!(
+            compile(schema.clone()).read(value),
+            read,
+            "{written} by {schema}"
+        );
+    }
 }
 
 #[test]

@@ -47,6 +47,7 @@
 pub mod adapter;
 /// The operation context map.
 pub mod context;
+mod contributed;
 /// The dispatcher: one top-level call, one changeset.
 pub mod dispatch;
 /// Each project's edge table, kept between calls.

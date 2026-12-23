@@ -112,6 +112,20 @@ pub enum Error {
         /// The document, `<kind>/<id>`, when the path is one.
         doc: Option<String>,
     },
+    /// A document write would give a field an extension contributes to the
+    /// kind a value the field may not hold. The write was not staged, and
+    /// the call may go on: it can write the document again with another
+    /// value.
+    InvalidField {
+        /// The document, `<kind>/<id>`.
+        doc: String,
+        /// The frontmatter key.
+        field: String,
+        /// The extension that contributes it.
+        extension: String,
+        /// Every way the value is invalid.
+        violations: Vec<Violation>,
+    },
     /// A write, or a call to a mutating operation, while an event is
     /// delivered: events read and never write.
     WriteInEvent {
@@ -197,6 +211,7 @@ impl Error {
             Error::NoRepository { .. } => "no-repository",
             Error::Refused { .. } => "refused",
             Error::WriteRefused { .. } => "write-refused",
+            Error::InvalidField { .. } => "invalid-field",
             Error::WriteInEvent { .. } => "write-in-event",
             Error::ExtensionUnavailable { .. } => "extension-unavailable",
             Error::DeadlineExceeded { .. } => "deadline-exceeded",
@@ -214,6 +229,7 @@ impl Error {
         match self {
             Error::UnknownOperation { .. } | Error::DocumentNotFound { .. } => ErrorClass::NotFound,
             Error::InvalidInput { .. }
+            | Error::InvalidField { .. }
             | Error::InvalidDocRef { .. }
             | Error::UnknownLayout { .. } => ErrorClass::InvalidInput,
             Error::Reentrant { .. }
@@ -249,7 +265,7 @@ impl Error {
 }
 
 /// `violations` joined for a message.
-fn joined(violations: &[crate::schema::Violation]) -> String {
+pub(crate) fn joined(violations: &[crate::schema::Violation]) -> String {
     violations
         .iter()
         .map(ToString::to_string)
@@ -331,6 +347,17 @@ impl fmt::Display for Error {
                 "the write to {} was refused before it was staged; the operation will fail \
                  and discard every write",
                 doc.as_deref().unwrap_or(path)
+            ),
+            Error::InvalidField {
+                doc,
+                field,
+                extension,
+                violations,
+            } => write!(
+                f,
+                "cannot write `{doc}`: its field `{field}`, which extension `{extension}` adds, \
+                 is invalid — {}; the write was not staged. Correct the value, or remove the field",
+                joined(violations)
             ),
             Error::WriteInEvent { event } => write!(
                 f,

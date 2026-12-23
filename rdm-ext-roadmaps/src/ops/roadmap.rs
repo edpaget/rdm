@@ -746,8 +746,8 @@ pub fn split_roadmap(
 /// Gives each of `stems`, one group of `src_slug`'s phases in order, the
 /// number `i + 1` under its unchanged stem in `dst_slug`.
 ///
-/// Moving a group (`src_slug != dst_slug`), each phase is written to
-/// `dst_slug` and its source file deleted. Renumbering a group in place, a
+/// Moving a group (`src_slug != dst_slug`), each phase's source file is
+/// deleted and the phase written to `dst_slug`. Renumbering a group in place, a
 /// phase is rewritten only when its number changes, so one whose number
 /// stays is not touched at all. Nothing guards against an existing file in
 /// `dst_slug`: [`split_roadmap`], the only caller, refuses a target roadmap
@@ -767,10 +767,13 @@ fn renumber_group(
             continue;
         }
         doc.frontmatter.phase = number;
-        crate::io::write_phase(store, project, dst_slug, stem, &doc)?;
+        // Removed first, so that the host can tell a phase moving to a new
+        // ID from a new one and does not take what it already held for new
+        // values.
         if moving {
             store.delete(&crate::kind::phase_path(project, src_slug, stem))?;
         }
+        crate::io::write_phase(store, project, dst_slug, stem, &doc)?;
     }
     Ok(())
 }

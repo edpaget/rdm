@@ -766,6 +766,12 @@ fn host_errors() -> Vec<Error> {
             path: "x.md".to_string(),
             doc: Some("widget/x".to_string()),
         },
+        Error::InvalidField {
+            doc: "widget/x".to_string(),
+            field: "acme_weight".to_string(),
+            extension: "acme-dag".to_string(),
+            violations: violations(),
+        },
         Error::WriteInEvent {
             event: EventName::PreWrite,
         },
