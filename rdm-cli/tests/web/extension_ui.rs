@@ -9,9 +9,13 @@ use std::sync::{Arc, Mutex};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use rdm_host::{ErrorClass, Extension, ExtensionError, Host, Manifest, RouteResponse};
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::session::SessionId;
+use rdm_kernel::store::VersionedStore;
 use rdm_server::host::ServerHost;
 use rdm_server::router::build_router;
 use rdm_server::state::AppState;
+use rdm_store_git::GitStore;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
@@ -179,13 +183,22 @@ fn plan_repo() -> TempDir {
     dir
 }
 
-/// `host`'s answer to `GET path` as `accept`, over the plan repo at `root`.
-async fn get_as(host: &ServerHost, root: &Path, path: &str, accept: &str) -> (StatusCode, String) {
-    let state = AppState {
+/// The server's state with `host`, over the plan repo at `root`.
+fn state(host: &ServerHost, root: &Path) -> AppState {
+    AppState {
         host: host.clone(),
         plan_root: root.to_path_buf(),
         ..Default::default()
-    };
+    }
+}
+
+/// `host`'s answer to `GET path` as `accept`, over the plan repo at `root`.
+async fn get_as(host: &ServerHost, root: &Path, path: &str, accept: &str) -> (StatusCode, String) {
+    get_from(state(host, root), path, accept).await
+}
+
+/// The answer to `GET path` as `accept` of the server with `state`.
+async fn get_from(state: AppState, path: &str, accept: &str) -> (StatusCode, String) {
     let request = Request::get(path)
         .header("host", "localhost")
         .header("accept", accept)
@@ -288,6 +301,41 @@ async fn each_slot_is_filled_in_its_place_with_what_the_page_shows() {
         [json!({ "slot": "nav", "mount": "/x/acme" })],
         "a page of no project"
     );
+}
+
+#[tokio::test]
+async fn a_page_of_a_revision_asks_for_its_own_slot_at_that_revision() {
+    let plan = plan_repo();
+    let store = GitStore::init(plan.path()).unwrap();
+    store.commit_whole_tree("seed").unwrap();
+    let sha = store.head_sha().unwrap();
+    let acme = Contributor::new("acme")
+        .fills("task.aside", here)
+        .fills("phase.aside", here)
+        .fills("roadmap.header", here)
+        .fills("nav", here);
+    // A store with history, whatever the features of this build.
+    let state = state(&host_of(&[&acme]), plan.path()).with_store_factory(Arc::new(
+        |root: &Path, _: Option<&SessionId>, _: &'static KindRegistry| {
+            Box::new(GitStore::new(root).unwrap()) as Box<dyn VersionedStore + Send + Sync>
+        },
+    ));
+    for (path, slot) in [
+        (TASK, "task.aside"),
+        (PHASE, "phase.aside"),
+        (ROADMAP, "roadmap.header"),
+    ] {
+        let path = format!("{path}?at={sha}");
+        let (status, body) = get_from(state.clone(), &path, "text/html").await;
+        assert_eq!(status, 200, "{path}: {body}");
+        let asked: Vec<(Value, Value)> = acme
+            .asked()
+            .iter()
+            .map(|it| (it["slot"].clone(), it["at"].clone()))
+            .collect();
+        let expected = [(json!(slot), json!(sha)), (json!("nav"), Value::Null)];
+        assert_eq!(asked, expected, "{path}");
+    }
 }
 
 #[tokio::test]
