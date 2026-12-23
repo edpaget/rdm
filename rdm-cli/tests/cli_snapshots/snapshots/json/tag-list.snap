@@ -1,0 +1,19 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+[
+  {
+    "count": 2,
+    "roadmaps": 0,
+    "tag": "bug",
+    "tasks": 2
+  },
+  {
+    "count": 1,
+    "roadmaps": 0,
+    "tag": "ui",
+    "tasks": 1
+  }
+]
+--- end

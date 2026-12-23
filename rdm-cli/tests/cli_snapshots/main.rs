@@ -3,14 +3,28 @@
 //! and stderr, and any files the case reads back, with a stored snapshot.
 //!
 //! One module per command family holds its plan files and its cases;
-//! [`harness`] runs them. docs/dev-harnesses.md § "Accepting a change in CLI
-//! output" says how to change a snapshot and how to add a case.
+//! [`harness`] runs them. The `json` family instead runs 33 commands with
+//! `--format json` in one fixed order, and records only their stdout.
+//! docs/dev-harnesses.md § "Accepting a change in CLI output" says how to
+//! change a snapshot and how to add a case.
+
+#[macro_use]
+#[allow(unused_macros)]
+#[path = "../common/workflow_support.rs"]
+mod workflow_support;
+
+#[path = "../common/seeded_plan.rs"]
+mod seeded_plan;
+
+#[path = "../common/redact.rs"]
+mod redact;
 
 #[path = "../common/sandbox.rs"]
 mod sandbox;
 
 mod harness;
 mod history;
+mod json;
 mod link;
 mod migrate;
 mod model;

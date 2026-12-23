@@ -1,0 +1,20 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "body": "First phase: already done.\n",
+  "completed": "<DATE>",
+  "estimate_snapshot": "<SNAPSHOT>",
+  "kind": "phase",
+  "next_phase": "seed-two",
+  "phase": 1,
+  "project": "fixture-proj",
+  "ref": "sample-roadmap/seed-one",
+  "review_ref": "phase/sample-roadmap/seed-one",
+  "roadmap": "sample-roadmap",
+  "status": "done",
+  "stem": "seed-one",
+  "title": "Seed One"
+}
+--- end

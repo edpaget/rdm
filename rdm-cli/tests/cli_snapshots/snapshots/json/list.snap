@@ -1,0 +1,18 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+[
+  {
+    "done_phases": 1,
+    "progress": "1/3 done",
+    "project": "fixture-proj",
+    "ref": "sample-roadmap",
+    "review_ref": "roadmap/sample-roadmap",
+    "slug": "sample-roadmap",
+    "status": "in-progress",
+    "title": "Sample Roadmap",
+    "total_phases": 3
+  }
+]
+--- end

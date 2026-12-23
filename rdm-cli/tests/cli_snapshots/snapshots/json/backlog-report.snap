@@ -1,0 +1,11 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "archivable_roadmaps": [],
+  "duplicate_clusters": [],
+  "stale_tasks": [],
+  "tag_clusters": []
+}
+--- end

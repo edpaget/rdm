@@ -79,7 +79,7 @@ impl Suite {
 /// Compares each named text, masked, with the snapshot
 /// `snapshots/<family>/<name>.snap`, and returns the `<family>/<name>` of each
 /// that differs.
-fn compare(family: &str, masks: &Masks, texts: &[(&str, String)]) -> Vec<String> {
+pub fn compare(family: &str, masks: &Masks, texts: &[(&str, String)]) -> Vec<String> {
     let mut settings = insta::Settings::new();
     settings.set_snapshot_path(format!("snapshots/{family}"));
     settings.set_prepend_module_to_snapshot(false);

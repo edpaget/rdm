@@ -1,0 +1,71 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+[
+  {
+    "anchors_degraded": 0,
+    "author": "fixture-bot",
+    "body": "",
+    "comments": [
+      {
+        "anchor_state": "whole-document",
+        "body": "General feedback.",
+        "closed": false,
+        "id": 1,
+        "resolution": {
+          "current": null,
+          "state": "unresolved"
+        },
+        "status": "open",
+        "target": {
+          "level": "plan-item",
+          "link": "rdm:task/fixture-task-open",
+          "reason": "whole-document",
+          "unverified": false
+        }
+      },
+      {
+        "anchor": {
+          "anchor_type": "text-quote",
+          "prefix": "An ",
+          "quote": "open task",
+          "suffix": " tagged bug.\n"
+        },
+        "body": "Name the task more precisely.",
+        "closed": false,
+        "id": 2,
+        "resolution": {
+          "body": "original",
+          "current": {
+            "range_end": 12,
+            "range_start": 3
+          },
+          "quote": "open task",
+          "range_end": 12,
+          "range_start": 3,
+          "state": "resolved"
+        },
+        "status": "open",
+        "target": {
+          "level": "plan-item",
+          "link": "rdm:task/fixture-task-open",
+          "unverified": false
+        }
+      }
+    ],
+    "created": "<DATETIME>",
+    "created_commit": "<SHA>",
+    "id": "<REVIEW-ID>",
+    "state": "submitted",
+    "submitted": "<DATETIME>",
+    "target": {
+      "item_ref": "task/fixture-task-open",
+      "kind": "task",
+      "ref": "task/fixture-task-open",
+      "slug": "fixture-task-open"
+    },
+    "verdict": "request-changes"
+  }
+]
+--- end

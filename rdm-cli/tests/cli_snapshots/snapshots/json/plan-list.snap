@@ -1,0 +1,15 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+[
+  {
+    "created": "<DATE>",
+    "implements": "rdm:task/fixture-task-open",
+    "slug": "fixture-plan",
+    "status": "draft",
+    "title": "Fixture Plan",
+    "updated": "<DATE>"
+  }
+]
+--- end

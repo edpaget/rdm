@@ -31,7 +31,7 @@ mod plan_fixture;
 mod seeded_plan;
 
 #[allow(dead_code)]
-#[path = "../golden_json/redact.rs"]
+#[path = "../common/redact.rs"]
 mod redact;
 
 mod cache;

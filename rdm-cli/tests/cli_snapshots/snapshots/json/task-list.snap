@@ -1,0 +1,31 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+[
+  {
+    "created": "<DATE>",
+    "priority": "medium",
+    "ref": "task/fixture-task-active",
+    "review_ref": "task/fixture-task-active",
+    "slug": "fixture-task-active",
+    "status": "in-progress",
+    "tags": [
+      "ui"
+    ],
+    "title": "Fixture Task Active"
+  },
+  {
+    "created": "<DATE>",
+    "priority": "medium",
+    "ref": "task/fixture-task-open",
+    "review_ref": "task/fixture-task-open",
+    "slug": "fixture-task-open",
+    "status": "open",
+    "tags": [
+      "bug"
+    ],
+    "title": "Fixture Task Open"
+  }
+]
+--- end

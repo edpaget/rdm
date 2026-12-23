@@ -1,0 +1,27 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "body": "An open task tagged bug.\n",
+  "created": "<DATE>",
+  "kind": "task",
+  "plans": [
+    {
+      "slug": "fixture-plan",
+      "status": "draft",
+      "title": "Fixture Plan"
+    }
+  ],
+  "priority": "medium",
+  "project": "fixture-proj",
+  "ref": "task/fixture-task-open",
+  "review_ref": "task/fixture-task-open",
+  "slug": "fixture-task-open",
+  "status": "open",
+  "tags": [
+    "bug"
+  ],
+  "title": "Fixture Task Open"
+}
+--- end

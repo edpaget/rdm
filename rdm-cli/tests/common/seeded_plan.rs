@@ -1,6 +1,6 @@
 //! A deterministic, seeded plan repo for the CLI-contract tests: the Rust
 //! port of a retired shell fixture builder, used by the
-//! `golden_json` and `cli_loops` binaries.
+//! `cli_snapshots` and `cli_loops` binaries.
 //!
 //! [`SeededPlan::new`] builds `<TempDir>/plan` through `CARGO_BIN_EXE_rdm
 //! --root <plan>` with one seed commit: roadmap `sample-roadmap` with three
@@ -17,8 +17,8 @@
 //! returns a [`Failure`] naming the command.
 //!
 //! Two fixtures built on the same calendar day produce the same
-//! `--format json` output once the volatile fields the `golden_json`
-//! redactor names are redacted; `golden_json` is where that is asserted.
+//! `--format json` output once the volatile fields the `cli_snapshots`
+//! redactor names are redacted; `cli_snapshots` is where that is asserted.
 //!
 //! Included with `#[path = "../common/seeded_plan.rs"] mod seeded_plan;`
 //! next to `common/sandbox.rs` and `common/workflow_support.rs`.

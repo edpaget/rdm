@@ -1,0 +1,17 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+[
+  {
+    "branch": "task/fixture-task-open",
+    "dirty": false,
+    "item": "task/fixture-task-open",
+    "kind": "task",
+    "path": "<TMPDIR>/code__worktrees/task-fixture-task-open",
+    "ref": "task/fixture-task-open",
+    "review_ref": "task/fixture-task-open",
+    "slug": "fixture-task-open"
+  }
+]
+--- end

@@ -94,7 +94,7 @@ rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 predicates = "3"
 # The recorded command output (`tests/cli_snapshots`).
 insta = { workspace = true }
-# Golden JSON redaction (`tests/golden_json`).
+# Masking (`tests/cli_snapshots`, `tests/common/redact.rs`).
 regex = "1"
 # A pseudo-terminal for stdin, for what a command does only at a terminal
 # (`tests/cli_review.rs`).
@@ -284,7 +284,7 @@ name = "cli_session"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
 [[test]]
 name = "cli_snapshots"
-required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees"]
+required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees", "ext-guidance"]
 [[test]]
 name = "cli_status"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
@@ -336,9 +336,6 @@ required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps", "
 [[test]]
 name = "emacs_package"
 required-features = ["ext-tasks", "ext-projects", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
-[[test]]
-name = "golden_json"
-required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees", "ext-guidance"]
 [[test]]
 name = "op_parity"
 required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-models", "ext-worktrees", "ext-guidance"]

@@ -1,0 +1,31 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+[
+  {
+    "number": 1,
+    "ref": "sample-roadmap/seed-one",
+    "review_ref": "phase/sample-roadmap/seed-one",
+    "status": "done",
+    "stem": "seed-one",
+    "title": "Seed One"
+  },
+  {
+    "number": 2,
+    "ref": "sample-roadmap/seed-two",
+    "review_ref": "phase/sample-roadmap/seed-two",
+    "status": "in-progress",
+    "stem": "seed-two",
+    "title": "Seed Two"
+  },
+  {
+    "number": 3,
+    "ref": "sample-roadmap/seed-three",
+    "review_ref": "phase/sample-roadmap/seed-three",
+    "status": "not-started",
+    "stem": "seed-three",
+    "title": "Seed Three"
+  }
+]
+--- end

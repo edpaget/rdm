@@ -1,0 +1,67 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "children": [
+    {
+      "children": [
+        {
+          "children": [],
+          "kind": "phase",
+          "name": "seed-one",
+          "ref": "sample-roadmap/seed-one",
+          "review_ref": "phase/sample-roadmap/seed-one",
+          "status": "done"
+        },
+        {
+          "children": [],
+          "kind": "phase",
+          "name": "seed-two",
+          "ref": "sample-roadmap/seed-two",
+          "review_ref": "phase/sample-roadmap/seed-two",
+          "status": "in-progress"
+        },
+        {
+          "children": [],
+          "kind": "phase",
+          "name": "seed-three",
+          "ref": "sample-roadmap/seed-three",
+          "review_ref": "phase/sample-roadmap/seed-three",
+          "status": "not-started"
+        }
+      ],
+      "kind": "roadmap",
+      "name": "sample-roadmap",
+      "ref": "sample-roadmap",
+      "review_ref": "roadmap/sample-roadmap"
+    },
+    {
+      "children": [],
+      "kind": "task",
+      "name": "fixture-task-active",
+      "ref": "task/fixture-task-active",
+      "review_ref": "task/fixture-task-active",
+      "status": "in-progress"
+    },
+    {
+      "children": [],
+      "kind": "task",
+      "name": "fixture-task-done",
+      "ref": "task/fixture-task-done",
+      "review_ref": "task/fixture-task-done",
+      "status": "done"
+    },
+    {
+      "children": [],
+      "kind": "task",
+      "name": "fixture-task-open",
+      "ref": "task/fixture-task-open",
+      "review_ref": "task/fixture-task-open",
+      "status": "open"
+    }
+  ],
+  "kind": "project",
+  "name": "fixture-proj"
+}
+--- end

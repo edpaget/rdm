@@ -1,0 +1,17 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "body": "Created by the golden capture.",
+  "kind": "phase",
+  "phase": 1,
+  "project": "fixture-proj",
+  "ref": "fixture-created-roadmap/created-phase",
+  "review_ref": "phase/fixture-created-roadmap/created-phase",
+  "roadmap": "fixture-created-roadmap",
+  "status": "not-started",
+  "stem": "created-phase",
+  "title": "Created Phase"
+}
+--- end

@@ -1,0 +1,15 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "body": "## Approach\n\nSeeded plan body.",
+  "created": "<DATE>",
+  "implements": "rdm:task/fixture-task-open",
+  "project": "fixture-proj",
+  "slug": "fixture-plan",
+  "status": "draft",
+  "title": "Fixture Plan",
+  "updated": "<DATE>"
+}
+--- end

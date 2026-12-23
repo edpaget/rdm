@@ -1,6 +1,6 @@
 //! Generic scaffolding shared by the Rust-driven workflow component-test
 //! binaries (`workflow_review`, `workflow_passes`, `distribution`; the
-//! `cli_loops` and `golden_json` binaries use only its failure model): where
+//! `cli_loops` and `cli_snapshots` binaries use only its failure model): where
 //! the real sources live — this checkout, or a tree `rdm agent-config`
 //! emitted ([`Lib::at`]) — how a scenario reports failure, loading a workflow
 //! driver, and a recording fake agent whose replies are scripted in Rust.
