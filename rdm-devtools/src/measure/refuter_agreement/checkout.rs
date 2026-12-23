@@ -369,35 +369,9 @@ pub fn git_output(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
+    /// The shared test `git`'s stdout, trimmed.
     fn run_git(dir: &Path, args: &[&str]) -> String {
-        let mut cmd = Command::new("git");
-        cmd.arg("-C")
-            .arg(dir)
-            .args([
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=fixture@example.com",
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "init.defaultBranch=main",
-            ])
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1");
-        for k in GIT_CONTEXT_VARS {
-            cmd.env_remove(k);
-        }
-        let out = cmd
-            .stdin(Stdio::null())
-            .output()
-            .unwrap_or_else(|e| panic!("git: {e}"));
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let out = crate::git_test_support::git(dir, args);
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 
@@ -406,7 +380,7 @@ mod tests {
     fn two_commit_repo(tmp: &Path) -> (PathBuf, String, String) {
         let repo = tmp.join("repo");
         std::fs::create_dir_all(repo.join("src")).unwrap_or_else(|e| panic!("{e}"));
-        run_git(&repo, &["init", "-q"]);
+        run_git(&repo, &["init", "-q", "-b", "main"]);
         std::fs::write(repo.join("src/lib.rs"), "old\n").unwrap_or_else(|e| panic!("{e}"));
         run_git(&repo, &["add", "-A"]);
         run_git(&repo, &["commit", "-q", "-m", "one"]);

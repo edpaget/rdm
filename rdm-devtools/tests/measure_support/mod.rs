@@ -8,9 +8,29 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+#[path = "../../../rdm-git/src/git_test_support.rs"]
+pub mod git_test_support;
+
 /// The `rdm-measure` binary under test.
 pub fn measure_bin() -> &'static str {
     env!("CARGO_BIN_EXE_rdm-measure")
+}
+
+/// `rdm-measure` with every git variable that would redirect it removed, so
+/// the `git` it runs acts on the fixtures. Not yet run.
+pub fn measure() -> Command {
+    let mut cmd = Command::new(measure_bin());
+    for key in git_test_support::repo_redirect_removals() {
+        cmd.env_remove(key);
+    }
+    cmd
+}
+
+/// Runs the shared test `git` in `repo`, requiring success, and returns its
+/// stdout trimmed.
+pub fn git(repo: &Path, args: &[&str]) -> String {
+    let out = git_test_support::git(repo, args);
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
 /// The repository checkout.
@@ -38,7 +58,7 @@ pub fn run(args: &[&str]) -> Output {
 
 /// Runs `rdm-measure` with `args` and extra environment.
 pub fn run_with(args: &[&str], env: &[(&str, &str)]) -> Output {
-    let mut cmd = Command::new(measure_bin());
+    let mut cmd = measure();
     cmd.args(args).current_dir(repo_root());
     for (k, v) in env {
         cmd.env(k, v);

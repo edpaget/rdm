@@ -23,6 +23,9 @@ compile_error!(
 
 pub mod codex_coexistence;
 pub mod ext_fixture;
+#[cfg(test)]
+#[path = "../../rdm-git/src/git_test_support.rs"]
+mod git_test_support;
 pub mod measure;
 pub mod process;
 pub mod workflow;

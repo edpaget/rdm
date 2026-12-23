@@ -2150,28 +2150,10 @@ The PARENT ROADMAP — read it yourself when you need its recorded `## Intent` s
         let repo = tmp.path().join("repo");
         std::fs::create_dir_all(repo.join("src")).unwrap_or_else(|e| panic!("{e}"));
         let git = |args: &[&str]| {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(&repo)
-                .args(["-c", "user.name=F", "-c", "user.email=f@example.com"])
-                .args([
-                    "-c",
-                    "commit.gpgsign=false",
-                    "-c",
-                    "init.defaultBranch=main",
-                ])
-                .args(args)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_INDEX_FILE")
-                .env_remove("GIT_WORK_TREE")
-                .output()
-                .unwrap_or_else(|e| panic!("{e}"));
-            assert!(out.status.success(), "{args:?}");
+            let out = crate::git_test_support::git(&repo, args);
             String::from_utf8_lossy(&out.stdout).trim().to_owned()
         };
-        git(&["init", "-q"]);
+        git(&["init", "-q", "-b", "main"]);
         std::fs::write(repo.join("src/lib.rs"), "one\n").unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(repo.join("README"), "r\n").unwrap_or_else(|e| panic!("{e}"));
         git(&["add", "-A"]);

@@ -10,54 +10,15 @@ mod measure_support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 
-use measure_support::{fails, ok, run_with, stderr};
+use measure_support::{fails, git, ok, run_with, stderr};
 use rdm_devtools::measure::refuter_agreement::corpus::sha256;
 use rdm_devtools::measure::refuter_agreement::paired::mdd_paired;
 use serde_json::{Value, json};
 
 fn s(p: &Path) -> &str {
     p.to_str().expect("utf-8 path")
-}
-
-const GIT_CONTEXT_VARS: [&str; 7] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_PREFIX",
-];
-
-fn git(repo: &Path, args: &[&str]) -> String {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(repo)
-        .args([
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.com",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "init.defaultBranch=main",
-        ])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
-    for k in GIT_CONTEXT_VARS {
-        cmd.env_remove(k);
-    }
-    let out = cmd.stdin(Stdio::null()).output().expect("git runs");
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
 fn mark(id: &str) -> String {
@@ -289,7 +250,7 @@ fn standard() -> Fixture {
     let tmp = tempfile::tempdir().expect("tempdir");
     let repo = tmp.path().join("repo");
     std::fs::create_dir_all(repo.join("src")).expect("mkdir");
-    git(&repo, &["init", "-q"]);
+    git(&repo, &["init", "-q", "-b", "main"]);
     std::fs::write(repo.join("src/lib.rs"), "one\n").expect("write");
     std::fs::write(repo.join("README"), "readme\n").expect("write");
     git(&repo, &["add", "-A"]);

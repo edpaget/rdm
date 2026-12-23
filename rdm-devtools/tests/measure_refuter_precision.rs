@@ -11,9 +11,9 @@ mod measure_support;
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
-use measure_support::{fails, fixture, measure_bin, ok, repo_root, stderr};
+use measure_support::{fails, fixture, git, measure, ok, repo_root, stderr};
 use rdm_devtools::measure::jsjson::JsValue;
 use rdm_devtools::measure::sidecar::slugify;
 use serde_json::{Value, json};
@@ -66,55 +66,6 @@ fn s(p: &Path) -> &str {
 
 fn strings(v: &[&str]) -> Vec<String> {
     v.iter().map(|a| (*a).to_owned()).collect()
-}
-
-/// The git variables a hook exports that would point a fixture's `git` at
-/// the repository being committed to instead of the fixture.
-const GIT_CONTEXT_VARS: [&str; 7] = [
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_PREFIX",
-];
-
-/// `rdm-measure` with [`GIT_CONTEXT_VARS`] removed, so a hook's git
-/// context cannot reach the git it runs inside the fixtures.
-fn measure() -> Command {
-    let mut cmd = Command::new(measure_bin());
-    for k in GIT_CONTEXT_VARS {
-        cmd.env_remove(k);
-    }
-    cmd
-}
-
-fn git(repo: &Path, args: &[&str]) -> String {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(repo)
-        .args([
-            "-c",
-            "user.name=Fixture",
-            "-c",
-            "user.email=fixture@example.com",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
-    for k in GIT_CONTEXT_VARS {
-        cmd.env_remove(k);
-    }
-    let out = cmd.stdin(Stdio::null()).output().expect("git runs");
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
 fn copy_substituted(from: &Path, to: &Path, subs: &[(&str, &str)]) {

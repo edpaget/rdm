@@ -17,7 +17,8 @@ mod scbench_support;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use measure_support::{fails, json, measure_bin, ok, repo_root, stderr};
+use measure_support::git_test_support::git_command;
+use measure_support::{fails, json, measure, ok, repo_root, stderr};
 use rdm_devtools::measure::scbench::manifest::Manifest;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -95,22 +96,12 @@ const GIT_ENV: &[(&str, &str)] = &[
     ("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z"),
 ];
 
-const GIT_UNSET: &[&str] = &[
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_CEILING_DIRECTORIES",
-    "GIT_PREFIX",
-    "DEVTOOLS_FAKE_SCENARIO",
-];
-
+/// Sets this suite's identity, dates and `HOME` on a [`git_command`] or
+/// [`measure`] command, which carry no inherited repository redirect.
 fn hermetic(cmd: &mut Command, home: &Path) {
-    for k in GIT_UNSET {
-        cmd.env_remove(k);
-    }
-    cmd.envs(GIT_ENV.iter().copied())
+    cmd.env_remove("GIT_CEILING_DIRECTORIES")
+        .env_remove("DEVTOOLS_FAKE_SCENARIO")
+        .envs(GIT_ENV.iter().copied())
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"));
 }
@@ -126,7 +117,7 @@ fn apply_env(cmd: &mut Command, env: &[(&str, Option<&str>)]) {
 }
 
 fn git(home: &Path, dir: &Path, args: &[&str]) -> String {
-    let mut cmd = Command::new("git");
+    let mut cmd = git_command();
     cmd.arg("-C").arg(dir).args(args);
     hermetic(&mut cmd, home);
     let o = cmd.output().expect("git runs");
@@ -387,7 +378,7 @@ verify = "{STAND_IN_VERIFY}"
     }
 
     fn run_command(&self, out: &Path, extra: &[&str]) -> Command {
-        let mut cmd = Command::new(measure_bin());
+        let mut cmd = measure();
         cmd.args(["scbench", "run", "--manifest"])
             .arg(&self.manifest)
             .arg("--cache-dir")
@@ -418,7 +409,7 @@ verify = "{STAND_IN_VERIFY}"
 
     /// The [`Bench::ladder`] command, not yet run.
     fn ladder_command(&self, out: &Path, extra: &[&str], env: &[(&str, Option<&str>)]) -> Command {
-        let mut cmd = Command::new(measure_bin());
+        let mut cmd = measure();
         cmd.args(["scbench", "ladder", "--manifest"])
             .arg(&self.manifest)
             .arg("--cache-dir")
@@ -442,7 +433,7 @@ verify = "{STAND_IN_VERIFY}"
 
     /// Runs `scbench rescore --run <out>` with the fakes and `extra`.
     fn rescore(&self, extra: &[&str]) -> Output {
-        let mut cmd = Command::new(measure_bin());
+        let mut cmd = measure();
         cmd.args(["scbench", "rescore", "--run"])
             .arg(&self.out)
             .arg("--cache-dir")
@@ -459,7 +450,7 @@ verify = "{STAND_IN_VERIFY}"
 
     /// Runs `scbench report --run <run>` with `extra`.
     fn report(&self, run: &Path, extra: &[&str]) -> Output {
-        let mut cmd = Command::new(measure_bin());
+        let mut cmd = measure();
         cmd.args(["scbench", "report", "--run"])
             .arg(run)
             .args(extra)
@@ -476,7 +467,7 @@ verify = "{STAND_IN_VERIFY}"
     /// [`Bench::image`] with `env` applied over the hermetic environment
     /// (`None` removes a variable).
     fn image_env(&self, sub: &str, extra: &[&str], env: &[(&str, Option<&str>)]) -> Output {
-        let mut cmd = Command::new(measure_bin());
+        let mut cmd = measure();
         cmd.args(["scbench", "image", sub, "--manifest"])
             .arg(&self.manifest)
             .arg("--cache-dir")
@@ -4879,7 +4870,7 @@ fn rescore_without_a_trap_spawns_nothing() {
 impl Bench {
     /// `scbench run --resume <out>` with the fakes and `extra`, not yet run.
     fn resume_command(&self, extra: &[&str]) -> Command {
-        let mut cmd = Command::new(measure_bin());
+        let mut cmd = measure();
         cmd.args(["scbench", "run", "--resume"])
             .arg(&self.out)
             .arg("--uv-bin")

@@ -16,6 +16,9 @@ use std::process::{Command, Output};
 
 use rdm_devtools::measure::scbench::rdm_image::{PAYLOAD_REPO, payload_tag};
 
+#[path = "../../rdm-git/src/git_test_support.rs"]
+mod git_test_support;
+
 /// The SCBench environment image for the manifest's `docker-python3.12-uv`
 /// environment: the base the real agent image is `FROM` (Debian trixie with
 /// apt `git`).
@@ -71,7 +74,7 @@ fn payload_image() -> Option<String> {
         .filter(|t| !t.is_empty() && *t != "<none>")
         .map(str::to_owned)
         .collect();
-    let head = Command::new("git")
+    let head = git_test_support::git_command()
         .args(["rev-parse", "HEAD"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
