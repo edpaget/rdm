@@ -10,7 +10,7 @@
 //! An extension's pages of its own are routes, not slots: see
 //! [`http`](crate::http) and [`RouteSpec::title`](crate::http::RouteSpec::title).
 //! A server puts one in the layout of its other pages with an operation that
-//! takes a [`LayoutRequest`].
+//! takes a [`LayoutRequest`](crate::ui::LayoutRequest).
 
 use std::collections::BTreeMap;
 use std::fmt;

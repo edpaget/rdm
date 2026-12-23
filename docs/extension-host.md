@@ -1841,6 +1841,16 @@ That is why only you can make one runnable:
   when neither is set). It is per machine, shared by every plan repo, never
   committed, and safe to delete.
 
+**What it shows in the web pages is trusted too.** The HTML an extension fills
+a [slot](#slots) with, and that of its [own pages](#extension-pages), goes into
+the page as it is. rdm does not sanitise it: the extension already runs code
+as the server's user. Its scripts run in the browser with the authority of the
+page: they can read and change every plan item `rdm serve` serves. But the
+clients of `rdm serve` are not trusted, nor is what they wrote: a task's title
+or a query parameter can hold markup. So the extension must escape every value
+it did not write itself — titles, bodies, ids, what a request holds — before
+it puts it in HTML.
+
 Every command that builds the extension host registers the trusted
 executables: `rdm op list` and `rdm op call` reach their operations,
 `rdm commit` delivers `post-commit` to their subscribers, and their

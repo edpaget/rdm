@@ -1,7 +1,8 @@
 //! `rdm serve` serves every operation of the CLI's host over `/ops`: one
 //! of every compiled built-in, every `local` one refused naming a command,
 //! a trusted executable's — one process, shared, restarted after a kill,
-//! never holding up a built-in — and `--autocommit`, `--changeset` and
+//! never holding up a built-in, filling the slots of the project pages and
+//! showing its own beside them — and `--autocommit`, `--changeset` and
 //! `--quick-filter`.
 //!
 //! Every test runs a real `rdm serve` with its own `HOME` and XDG config,
@@ -18,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use rdm_devtools::ext_fixture::{APP_JS, Scenario};
+use rdm_devtools::ext_fixture::{APP_JS, BOARD_CSS, BOARD_JS, Scenario, SlotDoes, SlotScenario};
 use rdm_host::{EventDetail, EventName, Pages, Subscription};
 use serde_json::{Value, json};
 
@@ -597,4 +598,196 @@ fn a_repository_created_after_the_server_started_is_found() {
     assert_eq!(after.status, 200, "{}", after.body);
     let documents = after.json()["output"]["documents"].clone();
     assert_eq!(documents.as_array().unwrap().len(), 1, "{documents}");
+}
+
+/// The fixture `fx` that fills `slots` and, with `pages`, has pages of its
+/// own; trusted, and served.
+#[cfg(unix)]
+fn served_with_ui(fx: &Fixture, slots: Vec<SlotScenario>, pages: bool) -> (PathBuf, Served) {
+    let exe = fx.install(
+        "rdm-ext-fx",
+        Scenario {
+            slots,
+            pages,
+            ..Scenario::new("fx")
+        },
+    );
+    fx.write_global(&format!(
+        "[extensions.trusted.fx]\npath = {:?}\n",
+        path_str(&exe)
+    ));
+    let served = Served::start(fx, &[]);
+    (exe, served)
+}
+
+/// The page at `path` once it holds `what`, asked again until it does: a
+/// fragment has 3 s, which a loaded machine may miss.
+#[cfg(unix)]
+fn page_with(served: &Served, path: &str, what: &str) -> String {
+    // This call has 60 s, so the executable starts within it.
+    let started = served.post("/ops/fx.echo", &json!({ "text": "up" }));
+    assert_eq!(started.status, 200, "{}", started.body);
+    let asked = Instant::now();
+    loop {
+        let page = served.get(path, "text/html");
+        assert_eq!(page.status, 200, "{path}: {}", page.body);
+        if page.body.contains(what) {
+            return page.body;
+        }
+        assert!(
+            asked.elapsed() < Duration::from_secs(60),
+            "{path} never held `{what}`: {}\n{}",
+            page.body,
+            served.stderr()
+        );
+    }
+}
+
+/// What stands in each fragment of extension `fx` on `page`.
+#[cfg(unix)]
+fn wrapped(page: &str) -> Vec<&str> {
+    page.split("<section class=\"ext-fragment\" data-ext=\"fx\"")
+        .skip(1)
+        .map(|rest| &rest[..rest.find("</section>").unwrap()])
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_trusted_executable_s_fragment_is_on_the_task_page() {
+    let fx = Fixture::new();
+    let slots = vec![SlotScenario::new(
+        "task.aside",
+        SlotDoes::Html("beside".to_string()),
+    )];
+    let (_, served) = served_with_ui(&fx, slots, false);
+    // What it was sent: the slot, the project, the document, no revision.
+    let fragment = "<p>beside [task.aside p task/t -]</p>";
+    let page = page_with(&served, "/projects/p/tasks/t", fragment);
+    let wrapped = wrapped(&page);
+    assert_eq!(wrapped.len(), 1, "{page}");
+    assert!(wrapped[0].contains(fragment), "{page}");
+    assert!(
+        wrapped[0].contains("aria-label=\"From extension fx\""),
+        "{page}"
+    );
+    assert!(wrapped[0].contains(">fx</p>"), "its name shows: {page}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_trusted_executable_s_page_is_in_the_layout_and_the_navigation() {
+    let fx = Fixture::new();
+    let (_, served) = served_with_ui(&fx, Vec::new(), true);
+    let all = "<a href=\"/x/fx/board\" title=\"fx\"";
+    let own = "<a href=\"/x/fx/projects/p/board\" title=\"fx\"";
+    for (path, title, heading) in [
+        ("/x/fx/board", "Board", "Board of every project"),
+        ("/x/fx/projects/p/board", "Project board - p", "Board of p"),
+    ] {
+        let page = served.get(path, "text/html");
+        assert_eq!(page.status, 200, "{}", page.body);
+        assert_eq!(
+            page.header("content-type"),
+            Some("text/html; charset=utf-8")
+        );
+        for part in [
+            &format!("<title>{title} - rdm</title>"),
+            &format!("<h1>{heading}</h1>"),
+            "href=\"/static/styles.css\"",
+            "<nav class=\"ext-nav\"",
+            all,
+        ] {
+            assert!(page.body.contains(part), "no {part}: {}", page.body);
+        }
+    }
+    // Listed on the first-party pages: the project's own where there is one.
+    for (path, has_project) in [("/", false), ("/projects/p/tasks/t", true)] {
+        let page = served.get(path, "text/html").body;
+        assert!(page.contains(all), "{path}: {page}");
+        assert_eq!(page.contains(own), has_project, "{path}: {page}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_trusted_executable_s_assets_are_served_under_assets() {
+    let fx = Fixture::new();
+    let (_, served) = served_with_ui(&fx, Vec::new(), true);
+    for (path, media_type, content) in [
+        ("/x/fx/assets/board.js", "text/javascript", BOARD_JS),
+        ("/x/fx/assets/board.css", "text/css", BOARD_CSS),
+    ] {
+        let asset = served.get(path, "*/*");
+        assert_eq!(asset.status, 200, "{path}: {}", asset.body);
+        assert_eq!(asset.header("content-type"), Some(media_type));
+        assert_eq!(asset.body, content);
+    }
+}
+
+/// Checks that a task's page whose `task.aside` `does` fills is whole and
+/// holds `notice` in that place, and gives the server.
+#[cfg(unix)]
+fn task_page_with_a_notice(does: SlotDoes, notice: &str) -> (Fixture, Served) {
+    let fx = Fixture::new();
+    let slots = vec![SlotScenario::new("task.aside", does)];
+    let (_, served) = served_with_ui(&fx, slots, false);
+    let notice = format!("<p class=\"ext-notice\" role=\"status\">fx {notice}.</p>");
+    let page = page_with(&served, "/projects/p/tasks/t", &notice);
+    assert!(page.contains("<h1>T</h1>"), "{page}");
+    assert!(page.contains("Task."), "{page}");
+    let wrapped = wrapped(&page);
+    assert_eq!(wrapped.len(), 1, "{page}");
+    assert!(wrapped[0].contains(&notice), "{page}");
+    (fx, served)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_page_renders_with_a_notice_when_a_slot_extension_fails() {
+    let (_fx, served) = task_page_with_a_notice(SlotDoes::Fail, "answered with an error");
+    // The operator is told why; the page is not. The line is written before
+    // the page is answered, but read by another thread of the harness.
+    let warned = Instant::now();
+    let why = |line: &str| {
+        line.starts_with("WARN: web.task: extension `fx` did not fill slot `task.aside`")
+            && line.contains("fails on purpose")
+    };
+    while !served.stderr().lines().any(why) {
+        assert!(
+            warned.elapsed() < Duration::from_secs(60),
+            "no warning: {}",
+            served.stderr()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    task_page_with_a_notice(SlotDoes::Crash, "stopped working when this page asked it");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_page_renders_with_a_notice_when_a_slot_extension_is_too_slow() {
+    // Far longer than a page waits, and than this test's client does.
+    task_page_with_a_notice(SlotDoes::Sleep(60_000), "did not answer in time");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_extension_with_no_slot_is_not_started_for_a_page() {
+    let fx = Fixture::new();
+    let (exe, served) = served_with_ui(&fx, Vec::new(), true);
+    let before = starts(&exe);
+    for path in [
+        "/",
+        "/projects/p/roadmaps",
+        "/projects/p/roadmaps/r",
+        "/projects/p/roadmaps/r/phases/one",
+        "/projects/p/tasks/t",
+        "/projects/p/search?q=t",
+    ] {
+        let page = served.get(path, "text/html");
+        assert_eq!(page.status, 200, "{path}: {}", page.body);
+        assert!(wrapped(&page.body).is_empty(), "{path}: {}", page.body);
+    }
+    assert_eq!(starts(&exe), before);
 }

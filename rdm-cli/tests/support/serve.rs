@@ -84,9 +84,11 @@ impl Served {
         let log = Arc::new(Mutex::new(boot));
         let sink = Arc::clone(&log);
         std::thread::spawn(move || {
-            let mut rest = String::new();
-            let _ = stderr.read_to_string(&mut rest);
-            sink.lock().unwrap().push_str(&rest);
+            let mut line = String::new();
+            while matches!(stderr.read_line(&mut line), Ok(read) if read > 0) {
+                sink.lock().unwrap().push_str(&line);
+                line.clear();
+            }
         });
         Served {
             child,

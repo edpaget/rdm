@@ -271,9 +271,11 @@ Rules:
 assets in its manifest, `rdm serve` mounts them under `/x/<extension>/`, and
 a route may be the canonical page of a kind of document, which every other
 page then links to. The first-party pages are such an extension, `web`. See
-[HTTP routes and assets](extension-host.md#http-routes-and-assets). Slots,
-wrapping a page in the base layout with an entry in the navigation, and
-per-kind renderers, as proposed below, are not built.
+[HTTP routes and assets](extension-host.md#http-routes-and-assets).
+*Built* (`extension-ui-and-dag` phase 2): the [slots](extension-host.md#slots)
+below, and [extension pages](extension-host.md#extension-pages), which are
+routes with a title, wrapped in the base layout and listed in the navigation.
+Per-kind renderers, as proposed below, are not built.
 
 - **Slots.** Named places in first-party pages: `task.aside`,
   `phase.aside`, `roadmap.header`, `nav`, `search.result`. An extension
@@ -381,8 +383,10 @@ each one's schema and the protocol version, is
 
 ## UI composition
 
-This section is the proposal for slots. What is built is whole pages: see
-[UI contributions](#ui-contributions).
+This section is the proposal slots and pages were built from. What is built is
+described in [Slots](extension-host.md#slots): the page's operation asks the
+host, `Host::fragments`, which calls an ordinary operation of each extension
+that fills the slot, and an extension that fails leaves a notice.
 
 The server keeps askama for first-party pages. A slot is a string the handler
 fills before rendering:
@@ -398,8 +402,8 @@ slot on the task page and for a page of its own.
 Points that need care:
 
 - **Fragments are trusted HTML.** An enabled extension can already run code as
-  the server's user. Sanitising its output would be theatre. This should be
-  stated in the trust documentation, not engineered around.
+  the server's user. Sanitising its output would be theatre. The
+  [trust documentation](extension-host.md#trust) says so.
 - **Interactivity.** A DAG view needs script. Extensions get an asset route
   and fragment endpoints under their own prefix; the existing draft-panel
   fragment is the precedent.
@@ -695,10 +699,12 @@ independently revertible. The operator has committed to the whole sequence
 6. **UI contribution points, field contributions, and the DAG extension.**
    *Field contributions have landed* (phase 1 of `extension-ui-and-dag`),
    checked on write, shown with the document and named in the edge table.
-   Slots in the existing templates, `/x/<extension>/`, assets, the bulk edge
-   read on the host API. The proof is an executable DAG extension built
-   outside this workspace against the published protocol, plus a small fixture
-   extension in `rdm-devtools` for the conformance tests.
+   *Slots and extension pages have landed* (phase 2): five slots in the
+   existing templates, and titled routes under `/x/<extension>/` in the base
+   layout and the navigation. Left is the DAG extension, the proof: an
+   executable one built outside this workspace against the published
+   protocol, plus a small fixture extension in `rdm-devtools` for the
+   conformance tests.
 7. **Move features out, one at a time, least coupled first.** Suggested order:
    runs and cost, agent-config, search, gates, reviews, plans, then tasks and
    roadmaps. Each becomes an `rdm-ext-*` crate behind the trait,
