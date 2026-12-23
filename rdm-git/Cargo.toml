@@ -8,7 +8,7 @@ description = "Repo-agnostic git primitives for rdm: run-at-a-path helpers, HEAD
 
 [dependencies]
 rdm-kernel = { path = "../rdm-kernel" }
-gix = { version = "0.87", default-features = false, features = ["basic", "index", "revision", "parallel", "sha1"] }
+gix = { version = "0.91", default-features = false, features = ["basic", "index", "revision", "parallel", "sha1"] }
 
 [dev-dependencies]
 # The tests check these primitives against rdm-core's errors; the library

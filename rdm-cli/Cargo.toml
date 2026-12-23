@@ -111,7 +111,7 @@ reqwest = { workspace = true }
 tower = { workspace = true }
 # Parsing the scbench wrapper's plan-repo `rdm.toml` (`tests/scbench_wrapper_gate`).
 toml = { workspace = true }
-gix = { version = "0.87", default-features = false, features = ["basic", "sha1"] }
+gix = { version = "0.91", default-features = false, features = ["basic", "sha1"] }
 
 # Integration test binaries that drive a feature's commands. Cargo builds a
 # binary only when its required features are on, so every feature
