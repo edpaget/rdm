@@ -316,31 +316,8 @@ pub fn remote_url(repo_path: &Path, remote: &str) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use crate::git_test_support::git;
     use tempfile::TempDir;
-
-    /// A `git` command in `dir` with author/committer identity configured so
-    /// commits succeed in a clean environment.
-    fn git(dir: &Path, args: &[&str]) -> std::process::Output {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env("GIT_AUTHOR_NAME", "test")
-            .env("GIT_AUTHOR_EMAIL", "test@test.com")
-            .env("GIT_COMMITTER_NAME", "test")
-            .env("GIT_COMMITTER_EMAIL", "test@test.com")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        out
-    }
 
     /// Initialize a repo on `main` at `dir`.
     fn init_repo() -> TempDir {

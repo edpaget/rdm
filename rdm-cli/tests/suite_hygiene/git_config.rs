@@ -26,11 +26,9 @@ fn must<T>(r: Result<T, Failure>) -> T {
 }
 
 /// The suites implicated by change-review and worktree testing: rdm-git's
-/// unit and integration tests (except its bare `tests::` module, whose local
-/// fixture helper is deliberately unisolated and exercises HEAD/log/branch
-/// primitives outside this scope), and the four rdm-cli binaries that drive
-/// real project-repo git state.
-pub const FILTER: &str = "(package(rdm-git) and not test(/^tests::/)) or (package(rdm-cli) and \
+/// unit and integration tests, and the four rdm-cli binaries that drive real
+/// project-repo git state.
+pub const FILTER: &str = "package(rdm-git) or (package(rdm-cli) and \
      (binary(cli_worktree) or binary(cli_gate) or binary(cli_verify) or \
      binary(cli_review_change)))";
 

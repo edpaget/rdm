@@ -1290,7 +1290,7 @@ mod tests {
     // ---------- prune ----------
 
     fn git_available() -> bool {
-        std::process::Command::new("git")
+        git_test_support::git_command()
             .arg("--version")
             .output()
             .map(|o| o.status.success())
@@ -1486,22 +1486,13 @@ mod tests {
     #[test]
     fn discover_distinct_project_repo_refuses_plan_repo() {
         let dir = tempfile::tempdir().unwrap();
-        // A real git repo so `git rev-parse --show-toplevel` succeeds. Clear the
-        // GIT_* env vars (as `run_git_at` does) so `git init` targets the tempdir
-        // even when this test runs inside a git hook, which exports GIT_DIR etc,
-        // and isolate global/system config (see `git_test_support`'s module
-        // doc) so a hostile `init.defaultBranch` can't change what gets
-        // created. Kept as a tolerant probe (unlike `git_test_support::git`,
+        // A real git repo so `git rev-parse --show-toplevel` succeeds. The
+        // `git init` is a tolerant probe (unlike `git_test_support::git`,
         // which panics on failure) so this test still skips gracefully on a
         // machine with no `git` binary at all, rather than assuming it exists.
-        let initialized = std::process::Command::new("git")
+        let initialized = git_test_support::git_command()
             .args(["init"])
             .current_dir(dir.path())
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);
