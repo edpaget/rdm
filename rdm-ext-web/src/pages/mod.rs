@@ -1,6 +1,7 @@
 //! The handlers of the extension's routes, one module per resource.
 
 pub(crate) mod annotations;
+pub(crate) mod layout;
 pub(crate) mod phases;
 pub(crate) mod projects;
 pub(crate) mod review_forms;

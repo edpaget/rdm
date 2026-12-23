@@ -19,6 +19,20 @@ pub struct ErrorPage {
     pub detail: Option<String>,
 }
 
+/// An extension's own page, when no layout is named or the one named failed.
+#[derive(Template)]
+#[template(path = "extension_page.html")]
+pub struct ExtensionPage {
+    /// Where the page links home.
+    pub home: &'static str,
+    /// The page's title.
+    pub title: String,
+    /// The extension whose page it is.
+    pub extension: String,
+    /// The page's HTML, as the extension gave it.
+    pub content: String,
+}
+
 /// One row of the operations page.
 pub struct OpRow {
     /// The operation's name.

@@ -47,7 +47,7 @@ pub fn host_with(
         }
         builder
     });
-    host.mount_at("web", "/")
+    host.mount_at("web", "/").layout("web.layout")
 }
 
 /// `store` joined to `host`: how a suite seeds through an extension crate's

@@ -1048,7 +1048,8 @@ A route names the operation that answers it:
   [Canonical pages](#canonical-pages).
 - **`title`** (host API `0.1.11`) says a `GET` route that answers in
   `text/html` is a page of the extension's own, and names it. It is not
-  blank and holds no control character.
+  blank and holds no control character. See
+  [Extension pages](#extension-pages).
 
 The operation's input is a **`RouteRequest`** — `method`, `path`, `mount`
 (where the extension's paths start), `params`, `query` (ordered pairs),
@@ -1172,6 +1173,40 @@ for the whole page, not once per hit, and answers `{ "docs": { "task/fix-it":
   untrusted, and one that needs longer than that to start is stopped each
   time and never gets going from a page alone.
 
+### Extension pages
+
+A titled route is a page of the extension's own. Its operation answers with
+the page's main content only, `<h1>` included, and `rdm serve` puts that in
+the layout of the other pages, with the title in the tab and the breadcrumbs,
+the project's links when the path or the query names a `{project}`, and the
+[navigation](#canonical-pages), which marks the page as the current one.
+
+```json
+{ "method": "GET", "path": "/projects/{project}/board", "op": "acme.board",
+  "produces": ["text/html", "application/json"], "title": "Board" }
+```
+
+- **What is wrapped:** a `text/html` answer in UTF-8 whatever its status, so
+  the extension's own "no such board" page is in the layout too. It keeps its
+  status, cookies and headers but `etag` and `last-modified`, which would
+  describe the content alone.
+- **What is not:** another media type, a redirect, an answer without a body
+  or not in UTF-8, and every route without a title: a fragment a script
+  fetches should have none.
+- **Two top-level calls.** The layout is called after the route's operation
+  has answered. So the extension may fill `nav` on its own page, and the
+  slots of the layout have a budget of their own.
+- **Scripts and styles.** The content links the extension's own
+  [assets](#assets) below its `mount`. As with a [slot](#slots), nothing
+  sanitises it.
+
+The layout is an operation, which the server's embedder names
+(`ServerHost::layout`); `rdm serve` names the `web` built-in's, `web.layout`.
+It takes a `LayoutRequest`, `{ title, extension, content, path, project?,
+pages }`, and answers `{ html }`, the whole document (`rdm_host::ui`). In a
+build without `web`, or when the layout fails, the page is in a plain frame of
+the server's own: the title, the content and a link home.
+
 ## Guarding calls
 
 `ExtensionHostBuilder::call_guard` gives the host a check it makes before
@@ -1260,7 +1295,7 @@ operations read git only through the host's workspace ports:
 | `rdm-ext-reviews` | `ext-reviews` | `review.*` (including `review.annotations`) |
 | `rdm-ext-agent-config` | `ext-agent-config` | local: `agent-config.emit` |
 | `rdm-ext-gates` | `ext-gates` | `gate.check` (`validate` on `phase`, `task`) |
-| `rdm-ext-web` | `ext-web` | `web.*`, one for each HTTP route of the project pages; no command (see below) |
+| `rdm-ext-web` | `ext-web` | `web.*`, one for each HTTP route of the project pages, and `web.layout`, which no route has ([Extension pages](#extension-pages)); no command (see below) |
 | `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `verify.run` |
 | `rdm-ext-guidance` | `ext-guidance` | `guidance.list`, `guidance.show` |
 
@@ -1366,7 +1401,8 @@ The project pages followed (`split-server-and-ui` phase 2). `rdm-ext-web`
 holds every page and resource `rdm serve` answers under `/` and
 `/projects`, its forms, templates, scripts and stylesheet: 34 routes, each
 answered by an operation of its own (`web.tasks`, `web.task-update`), and
-five assets. It reads and writes plan data through the other extensions'
+five assets. One more operation, `web.layout`, puts another extension's page in
+their layout and has no route. It reads and writes plan data through the other extensions'
 operations only. A part of a page whose extension is missing — the reviews on
 a task's page — is left out, and a page whose own extension is missing is
 `404`. It is written to be mounted at `/`, where `rdm serve` mounts it, and

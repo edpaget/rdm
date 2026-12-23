@@ -22,6 +22,8 @@ use crate::reads::Reads;
 #[template(path = "_extension_nav.html")]
 pub(crate) struct Chrome {
     links: Vec<NavLink>,
+    /// The path of the page itself, when it is an extension's.
+    here: String,
     fragments: Fragments,
 }
 
@@ -69,6 +71,15 @@ fn notice(extension: &str, failure: &FragmentFailure) -> String {
     format!("{extension} {what}.")
 }
 
+impl Chrome {
+    /// The navigation of the extension page at `path`, whose link says it is
+    /// the current one.
+    pub(crate) fn at(mut self, path: &str) -> Chrome {
+        self.here = path.to_string();
+        self
+    }
+}
+
 impl Fragments {
     fn push(&mut self, extension: String, shown: Shown) {
         self.views.push(FragmentView { extension, shown });
@@ -89,6 +100,7 @@ impl Reads<'_> {
         };
         Ok(Chrome {
             links: self.pages().navigation(project),
+            here: String::new(),
             fragments: self.slot(&query)?,
         })
     }

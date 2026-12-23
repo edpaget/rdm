@@ -84,6 +84,7 @@ use crate::state::AppState;
 pub struct ServerHost {
     build: Arc<dyn Fn() -> ExtensionHostBuilder<'static> + Send + Sync>,
     mounts: HttpMounts,
+    layout: Option<String>,
     kinds: &'static KindRegistry,
 }
 
@@ -122,6 +123,7 @@ impl ServerHost {
         ServerHost {
             build: Arc::new(build),
             mounts: server_mounts(),
+            layout: None,
             kinds: base_registry(),
         }
         .with_kinds()
@@ -134,6 +136,24 @@ impl ServerHost {
     pub fn mount_at(mut self, extension: &str, at: &str) -> Self {
         self.mounts = self.mounts.mount(extension, at);
         self.with_kinds()
+    }
+
+    /// Puts the pages extensions declare with a title in the layout operation
+    /// `op` answers with: it takes a [`LayoutRequest`] and gives a
+    /// [`LayoutAnswer`]. Without one, or when it fails, they are in a frame of
+    /// the server's own, without navigation.
+    ///
+    /// [`LayoutRequest`]: rdm_host::ui::LayoutRequest
+    /// [`LayoutAnswer`]: rdm_host::ui::LayoutAnswer
+    #[must_use]
+    pub fn layout(mut self, op: &str) -> Self {
+        self.layout = Some(op.to_string());
+        self
+    }
+
+    /// The operation of [`layout`](Self::layout), if one was named.
+    pub(crate) fn layout_op(&self) -> Option<&str> {
+        self.layout.as_deref()
     }
 
     /// The server host with the kinds its extensions declare, which depend
@@ -151,6 +171,7 @@ impl ServerHost {
         ServerHost {
             build: Arc::new(|| ExtensionHost::builder(base_registry())),
             mounts: server_mounts(),
+            layout: None,
             kinds: base_registry(),
         }
     }

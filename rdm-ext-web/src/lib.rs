@@ -24,6 +24,8 @@
 //! **Other extensions' parts.** An HTML page asks the host what the other
 //! extensions put in its slots ([`rdm_host::ui`]) and shows it, and lists the
 //! pages of their own. A JSON or HAL answer asks nobody.
+//! [`WebExtension::LAYOUT`] puts such a page in the same layout, for the
+//! server that serves it.
 //!
 //! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core`, the shared
 //! `rdm-extkit` and `rdm-html`, and on no other extension crate. The `rdm`
@@ -61,6 +63,7 @@ mod templates;
 use rdm_core::config::QuickFilter;
 use rdm_extkit::Kit;
 use rdm_host::semver::VersionReq;
+use rdm_host::ui::LayoutRequest;
 use rdm_host::{Extension, ExtensionError, Host, Manifest};
 use serde_json::Value;
 
@@ -76,6 +79,12 @@ pub struct WebExtension {
 impl WebExtension {
     /// The extension's name.
     pub const NAME: &'static str = "web";
+
+    /// The operation that puts another extension's page in the layout of the
+    /// extension's own: a [`LayoutRequest`]
+    /// answered with a [`LayoutAnswer`](rdm_host::ui::LayoutAnswer). The one
+    /// operation no route has.
+    pub const LAYOUT: &'static str = "web.layout";
 
     /// The extension, whose list pages show the quick filters of the plan
     /// repo's `[server] quick_filters`, read on each request.
@@ -96,7 +105,9 @@ impl WebExtension {
 
 impl Extension for WebExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), routes::operations())?;
+        let mut operations = routes::operations();
+        operations.push(pages::layout::operation());
+        let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), operations)?;
         manifest.api = VersionReq::parse("^0.1.11")
             .map_err(|err| KIT.internal("manifest", err.to_string()))?;
         manifest.routes = routes::routes();
@@ -110,6 +121,12 @@ impl Extension for WebExtension {
         input: Value,
         host: &mut dyn Host,
     ) -> Result<Value, ExtensionError> {
+        if op == WebExtension::LAYOUT {
+            let page: LayoutRequest = KIT.input(input)?;
+            let pages = page.pages.clone();
+            let mut reads = reads::Reads::new(host, &pages, self.quick_filters.as_deref());
+            return KIT.output(pages::layout::lay_out(&mut reads, page)?);
+        }
         let answer = routes::handler(op).ok_or_else(|| KIT.unknown_operation(op))?;
         let request = request::Request::new(KIT.input(input)?);
         let mut reads = reads::Reads::new(host, request.pages(), self.quick_filters.as_deref());

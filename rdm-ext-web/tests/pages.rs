@@ -126,7 +126,8 @@ fn text(response: &RouteResponse) -> String {
 fn the_manifest_registers_and_every_route_has_its_operation() {
     let manifest = WebExtension::new().manifest().unwrap();
     assert_eq!((manifest.routes.len(), manifest.assets.len()), (34, 5));
-    assert_eq!(manifest.operations.len(), 34);
+    // One for each route, and the layout.
+    assert_eq!(manifest.operations.len(), 35);
     let host = host(WebExtension::new(), false);
     for declared in &manifest.routes {
         let path = declared.path.as_str().replace(['{', '}'], "");

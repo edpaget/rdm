@@ -89,6 +89,12 @@ only is `405` with `Allow`. `HEAD` is answered by the `GET` route. An
 extension with a route or an asset that could answer a path another one
 already does is refused whole, and `GET /ops` lists it under `refused`.
 
+**An extension's pages.** A route its manifest gives a title is a page: its
+HTML is wrapped in the layout of the other pages, which list it in their
+navigation. It keeps its status and headers, but not an `ETag` or
+`Last-Modified`. JSON and redirects are passed on as they are. See
+[Extension pages](extension-host.md#extension-pages).
+
 **Assets** (the `web` extension's included) have an `ETag`, and answer
 `304` to a matching `If-None-Match`; their `Cache-Control` is `no-cache`, or
 `public, max-age=<n>` when they declare one.

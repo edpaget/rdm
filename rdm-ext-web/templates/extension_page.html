@@ -1,0 +1,27 @@
+{% extends "web_base.html" %}
+
+{% block title %}{{ title }}{% if let Some(project) = project %} - {{ project }}{% endif %} - rdm{% endblock %}
+
+{% block header_search %}
+{% if let Some(project) = project %}
+<form class="header-search" action="/projects/{{ project|urlencode_strict }}/search" method="get">
+  <label for="header-search-q" class="skip-link">Search</label>
+  <input type="search" id="header-search-q" name="q" placeholder="Search..." aria-label="Search project">
+  <button type="submit">Search</button>
+</form>
+{% endif %}
+{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="/">Home</a></li>
+{% if let Some(project) = project %}
+<li><a href="/projects/{{ project|urlencode_strict }}/roadmaps">{{ project }}</a></li>
+{% endif %}
+<li><span aria-current="page">{{ title }}</span></li>
+{% endblock %}
+
+{% block content %}
+<div class="ext-page" data-ext="{{ extension }}">
+{{ content|safe }}
+</div>
+{% endblock %}

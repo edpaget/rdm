@@ -216,7 +216,9 @@ pub(crate) fn server_host(
         builder
     });
     #[cfg(feature = "ext-web")]
-    let host = host.mount_at(rdm_ext_web::WebExtension::NAME, "/");
+    let host = host
+        .mount_at(rdm_ext_web::WebExtension::NAME, "/")
+        .layout(rdm_ext_web::WebExtension::LAYOUT);
     host
 }
 

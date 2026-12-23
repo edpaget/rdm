@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use rdm_host::{ErrorClass, Extension, ExtensionError, Host, Manifest};
+use rdm_host::{ErrorClass, Extension, ExtensionError, Host, Manifest, RouteResponse};
 use rdm_server::host::ServerHost;
 use rdm_server::router::build_router;
 use rdm_server::state::AppState;
@@ -98,6 +98,11 @@ impl Extension for Contributor {
 
     fn call(&mut self, op: &str, input: Value, _: &mut dyn Host) -> Result<Value, ExtensionError> {
         let asked = op.split_once('.').unwrap().1;
+        if asked == "page" {
+            let path = input["path"].as_str().unwrap();
+            let html = format!("<h1>Boards</h1><p>at {path}</p>");
+            return Ok(json!(RouteResponse::new(200).body("text/html", html)));
+        }
         let (_, fill) = self
             .slots
             .iter()
@@ -370,6 +375,52 @@ async fn titled_pages_are_in_the_navigation_of_the_pages_that_can_link_them() {
         let of_a_project = path.starts_with("/projects/demo");
         assert_eq!(html.contains(own), of_a_project, "{path}: {html}");
     }
+}
+
+#[tokio::test]
+async fn an_extension_s_page_is_in_the_project_pages_layout() {
+    let plan = plan_repo();
+    let acme = Contributor::new("acme")
+        .page("/board", "All <b>boards</b>")
+        .page("/projects/{project}/board", "Board")
+        .fills("nav", here);
+    let host = host_of(&[&acme]);
+    for (path, title, here, other) in [
+        (
+            "/x/acme/board",
+            "All &#60;b&#62;boards&#60;/b&#62;",
+            "/x/acme/board",
+            None,
+        ),
+        (
+            "/x/acme/projects/demo/board",
+            "Board - demo",
+            "/x/acme/projects/demo/board",
+            Some("/x/acme/board"),
+        ),
+    ] {
+        let html = page(&host, plan.path(), path).await;
+        at(&html, &format!("<title>{title} - rdm</title>"));
+        at(&html, "href=\"/static/styles.css\"");
+        let content = at(&html, &format!("<h1>Boards</h1><p>at {path}</p>"));
+        let nav = at(&html, "class=\"ext-nav\"");
+        assert!(nav < at(&html, "<main") && at(&html, "<main") < content);
+        // Its own link is the current one, and its own fragment is there.
+        at(
+            &html,
+            &format!("<a href=\"{here}\" title=\"acme\" aria-current=\"page\">"),
+        );
+        if let Some(other) = other {
+            at(&html, &format!("<a href=\"{other}\" title=\"acme\">"));
+        }
+        at(&html, "<p>in nav</p>");
+    }
+    let asked: Vec<Value> = acme
+        .asked()
+        .iter()
+        .map(|it| it["project"].clone())
+        .collect();
+    assert_eq!(asked, [Value::Null, json!("demo")]);
 }
 
 #[tokio::test]

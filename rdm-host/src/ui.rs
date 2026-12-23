@@ -9,6 +9,8 @@
 //!
 //! An extension's pages of its own are routes, not slots: see
 //! [`http`](crate::http) and [`RouteSpec::title`](crate::http::RouteSpec::title).
+//! A server puts one in the layout of its other pages with an operation that
+//! takes a [`LayoutRequest`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -380,6 +382,78 @@ pub fn slot_answer_schema() -> Value {
             "docs": { "type": "object", "additionalProperties": { "type": "string" } },
         },
         "additionalProperties": false,
+    })
+}
+
+/// A page of an extension's own to put in the layout of the server's pages:
+/// the input of the operation a server is told to do that with.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::Pages;
+/// use rdm_host::ui::LayoutRequest;
+///
+/// let page = LayoutRequest {
+///     title: "Board".to_string(),
+///     extension: "acme".to_string(),
+///     content: "<h1>Board</h1>".to_string(),
+///     path: "/x/acme/board".to_string(),
+///     project: None,
+///     pages: Pages::fallback("/projects/{project}/docs/{kind}/{id}"),
+/// };
+/// assert_eq!(serde_json::to_value(&page).unwrap()["title"], "Board");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayoutRequest {
+    /// The page's title ([`RouteSpec::title`](crate::http::RouteSpec::title)).
+    pub title: String,
+    /// The extension whose page it is.
+    pub extension: String,
+    /// The page's HTML, which goes into the layout as it is.
+    pub content: String,
+    /// The path the client asked for.
+    pub path: String,
+    /// The project of the page, when its path or its query names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// The canonical pages, and the pages for the navigation.
+    pub pages: Pages,
+}
+
+/// The answer to a [`LayoutRequest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LayoutAnswer {
+    /// The whole HTML document.
+    pub html: String,
+}
+
+/// The JSON Schema of a [`LayoutRequest`].
+#[must_use]
+pub fn layout_request_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "An extension's page to put in the layout.",
+        "properties": {
+            "title": { "type": "string" },
+            "extension": { "type": "string" },
+            "content": { "type": "string", "description": "HTML, which nothing sanitises" },
+            "path": { "type": "string" },
+            "project": { "type": ["string", "null"] },
+            "pages": pages_schema(),
+        },
+        "required": ["title", "extension", "content", "path", "pages"],
+    })
+}
+
+/// The JSON Schema of a [`LayoutAnswer`].
+#[must_use]
+pub fn layout_answer_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "The whole HTML document.",
+        "properties": { "html": { "type": "string" } },
+        "required": ["html"],
     })
 }
 

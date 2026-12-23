@@ -641,6 +641,22 @@ pub(crate) struct AnnotationsPage {
     pub(crate) referenced_by: Vec<ReferencedByEntry>,
 }
 
+/// A page of another extension, in the layout.
+#[derive(Template)]
+#[template(path = "extension_page.html")]
+pub(crate) struct ExtensionPage {
+    /// What the extensions add to every page.
+    pub(crate) chrome: Chrome,
+    /// The page's title.
+    pub(crate) title: String,
+    /// The extension whose page it is.
+    pub(crate) extension: String,
+    /// The page's HTML, as the extension gave it.
+    pub(crate) content: String,
+    /// The project of the page, when it has one.
+    pub(crate) project: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

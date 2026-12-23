@@ -17,6 +17,9 @@
 //!   HTML error page when the request asked for HTML. A request whose
 //!   `Content-Type` cannot be told — unreadable, or sent twice — is 400,
 //!   never one passed on as having none.
+//! - A route with a **title** is a page of its extension's own: its HTML is
+//!   put in the layout of the other pages ([`in_layout`]), by a second
+//!   top-level call, so the extension is free to fill a slot on it too.
 //! - An **asset** is answered from the manifest, with a strong `ETag`.
 //! - `HEAD` is the `GET` without its body. A path answered by other methods
 //!   only is 405 with `Allow`, which is also what `OPTIONS` gets: the server
@@ -29,12 +32,14 @@
 
 use std::collections::BTreeMap;
 
+use askama::Template;
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use percent_encoding::percent_decode_str;
+use rdm_host::ui::{LayoutAnswer, LayoutRequest};
 use rdm_host::{
     AssetSpec, HttpBody, Resolved, RouteRequest, RouteResponse, RouteSpec, SetCookie, http,
 };
@@ -47,6 +52,7 @@ use crate::host::{RequestCall, Session, home, request_actor};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
 use crate::state::AppState;
+use crate::templates::ExtensionPage;
 
 /// Where an error page links home when no host was built for its request: a
 /// page every server has.
@@ -100,13 +106,18 @@ fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat)
     let host = state.host();
     let home = home(&host);
     let path = parts.uri.path();
-    let (route, params, mount) = match host.resolve(parts.method.as_str(), path) {
+    let (extension, route, params, mount) = match host.resolve(parts.method.as_str(), path) {
         Resolved::Route {
+            extension,
             route,
             params,
             mount,
-            ..
-        } => (route.clone(), params, mount.to_string()),
+        } => (
+            extension.to_string(),
+            route.clone(),
+            params,
+            mount.to_string(),
+        ),
         Resolved::Asset(asset) => return unwritten(asset_response(asset, &parts.headers)),
         Resolved::MethodNotAllowed(allowed) => {
             let allowed = allowed.join(", ");
@@ -152,8 +163,9 @@ fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat)
         let named = query.iter().find(|(name, _)| name == "project");
         named.map(|(_, project)| project)
     });
+    let project = project.cloned();
     let call = RequestCall {
-        project: project.cloned(),
+        project: project.clone(),
         actor: request_actor(&parts.headers),
         entries: context_entries(&route, content_type, body),
     };
@@ -168,12 +180,28 @@ fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat)
         body: (!body.is_empty()).then(|| HttpBody::from_bytes(content_type, body)),
         pages: host.pages().clone(),
     };
-    match Session::over(state, host, call).serve_route(&route, &request) {
+    let mut session = Session::over(state, host, call);
+    match session.serve_route(&route, &request) {
         Ok(outcome) => {
             if outcome.wrote {
                 state.post_mutate();
             }
-            let mut response = route_response(outcome.response, &mount);
+            let mut answer = outcome.response;
+            if let Some(title) = route.title
+                && let Some(content) = html_of(&answer)
+            {
+                let page = LayoutRequest {
+                    title,
+                    extension,
+                    content,
+                    path: request.path,
+                    project,
+                    pages: request.pages,
+                };
+                let html = in_layout(&mut session, state.host.layout_op(), page, home);
+                put_html(&mut answer, html);
+            }
+            let mut response = route_response(answer, &mount);
             response.extensions_mut().insert(OpMutates(outcome.wrote));
             response
         }
@@ -261,6 +289,70 @@ fn context_entries(
         .iter()
         .filter_map(|(key, property)| Some((key.clone(), json!(body.get(property)?.as_str()?))))
         .collect()
+}
+
+/// The HTML `answer` shows, when it is a page to put in a layout: no
+/// redirect, and `text/html` in UTF-8.
+fn html_of(answer: &RouteResponse) -> Option<String> {
+    let body = answer.body.as_ref()?;
+    let media_type = body.media_type.as_deref()?;
+    let essence = media_type.split(';').next().unwrap_or_default().trim();
+    if (300..400).contains(&answer.status) || !essence.eq_ignore_ascii_case("text/html") {
+        return None;
+    }
+    String::from_utf8(body.bytes().ok()?).ok()
+}
+
+/// The whole document of `page`: in the layout operation `layout` answers
+/// with, else — there is none, or it failed, which is a `WARN:` line — in a
+/// frame of the server's own that links home to `home`.
+fn in_layout(
+    session: &mut Session,
+    layout: Option<&str>,
+    page: LayoutRequest,
+    home: &'static str,
+) -> String {
+    if let Some(op) = layout {
+        let answered = session
+            .call(op, json!(page))
+            .map_err(|err| err.message)
+            .and_then(|outcome| {
+                serde_json::from_value(outcome.output).map_err(|err| err.to_string())
+            });
+        match answered {
+            Ok(LayoutAnswer { html }) => return html,
+            Err(why) => eprintln!("WARN: {op} did not lay out `{}`: {why}", page.path),
+        }
+    }
+    let LayoutRequest {
+        title,
+        extension,
+        content,
+        ..
+    } = page;
+    let framed = ExtensionPage {
+        home,
+        title,
+        extension,
+        content,
+    };
+    // Rendering to a string fails only when a value's `Display` does.
+    framed.render().unwrap_or(framed.content)
+}
+
+/// Makes `html` what `answer` shows, without the validators of what it
+/// showed: the rest of the page changes on its own.
+fn put_html(answer: &mut RouteResponse, html: String) {
+    answer.body = Some(HttpBody {
+        media_type: Some("text/html; charset=utf-8".to_string()),
+        text: Some(html),
+        base64: None,
+    });
+    answer.headers.retain(|name, _| {
+        !["etag", "last-modified"]
+            .iter()
+            .any(|validator| name.eq_ignore_ascii_case(validator))
+    });
 }
 
 /// The HTTP response of `answer`, which the host has checked, from an
