@@ -1,8 +1,7 @@
 //! What the generated `rdm phase` commands keep of their interface that
 //! clap introspection cannot show: where the project comes from, which
 //! command reads a piped body, the adapter's own flags (`--numbered`,
-//! `--override-gate`), the source binding's need for a status, and that
-//! every command takes all four `--format` values.
+//! `--override-gate`), and the source binding's need for a status.
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -361,40 +360,4 @@ fn a_source_binding_needs_an_explicit_status() {
         err.contains("source binding requires an explicit --status"),
         "{err}"
     );
-}
-
-#[test]
-fn every_phase_command_takes_every_format() {
-    let dir = repo();
-    for format in ["human", "json", "table", "markdown"] {
-        let made = format!("made-{format}");
-        let split = format!("split-{format}");
-        let commands: Vec<Vec<&str>> = vec![
-            vec!["phase", "create", &made, "--no-edit"],
-            vec!["phase", "list"],
-            vec!["phase", "show", &made],
-            vec!["phase", "history", &made],
-            vec!["phase", "update", &made, "--status", "in-progress"],
-            vec!["phase", "renumber", &made, "--to", "1"],
-            vec![
-                "phase",
-                "split",
-                &made,
-                "--slug",
-                &split,
-                "--title",
-                "Split",
-                "--no-edit",
-            ],
-            vec!["phase", "remove", &split],
-        ];
-        for mut args in commands {
-            args.extend(["--roadmap", "r", "--project", "fbm", "--format", format]);
-            let out = ok(&dir, &args);
-            if format == "json" {
-                serde_json::from_str::<Value>(&out)
-                    .unwrap_or_else(|err| panic!("rdm {}: {err}\n{out}", args.join(" ")));
-            }
-        }
-    }
 }

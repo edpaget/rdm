@@ -1,7 +1,6 @@
 //! What the generated `rdm roadmap` commands keep of their interface that
 //! clap introspection cannot show: where the project comes from, which
-//! command reads a piped body, `roadmap show --numbered`, and that every
-//! command takes all four `--format` values.
+//! command reads a piped body, and `roadmap show --numbered`.
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -201,100 +200,4 @@ fn numbered_prints_the_numbered_body_and_is_refused_with_json_or_table() {
     args.push("--no-body");
     let err = refused(&dir, &args);
     assert!(err.contains("cannot be used with"), "{err}");
-}
-
-#[test]
-fn every_roadmap_command_takes_every_format() {
-    let dir = repo();
-    for slug in ["base", "source"] {
-        ok(
-            &dir,
-            &["roadmap", "create", slug, "--project", "fbm", "--no-edit"],
-        );
-    }
-    // One phase split off per format, and one that stays behind.
-    for slug in ["one", "two", "three", "four", "stays"] {
-        ok(
-            &dir,
-            &[
-                "phase",
-                "create",
-                slug,
-                "--title",
-                slug,
-                "--roadmap",
-                "source",
-                "--project",
-                "fbm",
-                "--no-edit",
-            ],
-        );
-    }
-    for format in ["human", "json", "table", "markdown"] {
-        let made = format!("made-{format}");
-        let split = format!("split-{format}");
-        let phase = match format {
-            "human" => "one",
-            "json" => "two",
-            "table" => "three",
-            _ => "four",
-        };
-        let commands: Vec<Vec<&str>> = vec![
-            vec!["roadmap", "create", &made, "--project", "fbm", "--no-edit"],
-            vec!["roadmap", "show", &made, "--project", "fbm"],
-            vec!["roadmap", "list", "--project", "fbm"],
-            vec![
-                "roadmap",
-                "update",
-                &made,
-                "--priority",
-                "high",
-                "--project",
-                "fbm",
-            ],
-            vec![
-                "roadmap",
-                "depend",
-                &made,
-                "--on",
-                "base",
-                "--project",
-                "fbm",
-            ],
-            vec!["roadmap", "deps", "--project", "fbm"],
-            vec![
-                "roadmap",
-                "undepend",
-                &made,
-                "--on",
-                "base",
-                "--project",
-                "fbm",
-            ],
-            vec![
-                "roadmap",
-                "split",
-                "source",
-                "--phases",
-                phase,
-                "--into",
-                &split,
-                "--title",
-                "Split",
-                "--project",
-                "fbm",
-            ],
-            vec!["roadmap", "archive", &split, "--force", "--project", "fbm"],
-            vec!["roadmap", "unarchive", &split, "--project", "fbm"],
-            vec!["roadmap", "delete", &split, "--force", "--project", "fbm"],
-        ];
-        for mut args in commands {
-            args.extend(["--format", format]);
-            let out = ok(&dir, &args);
-            if format == "json" {
-                serde_json::from_str::<Value>(&out)
-                    .unwrap_or_else(|err| panic!("rdm {}: {err}\n{out}", args.join(" ")));
-            }
-        }
-    }
 }

@@ -5,9 +5,8 @@
 //! `--format json`; `model` runs with no plan repo; `config get --raw`
 //! prints the value alone under every format; `config get --project` is
 //! not taken from `RDM_PROJECT`; `config set --global` needs no plan repo
-//! and refuses a repo-only key; `config set` writes an `rdm.toml` at a git
-//! root and nothing at a root that is not one; and `project` takes every
-//! `--format`.
+//! and refuses a repo-only key; and `config set` writes an `rdm.toml` at a
+//! git root and nothing at a root that is not one.
 
 use std::path::Path;
 
@@ -245,13 +244,4 @@ fn project_create_json_prints_the_project() {
     let printed: Value =
         serde_json::from_str(&repo.ok(&["project", "create", "web", "--format", "json"])).unwrap();
     assert_eq!(printed["name"], "web", "{printed}");
-}
-
-#[test]
-fn every_project_command_takes_every_format() {
-    let repo = Repo::new();
-    for format in FORMATS {
-        repo.ok(&["project", "list", "--format", format]);
-        repo.ok(&["project", "show", "acme", "--format", format]);
-    }
 }

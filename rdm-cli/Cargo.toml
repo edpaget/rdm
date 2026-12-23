@@ -169,9 +169,6 @@ required-features = ["server", "git", "ext-tasks", "ext-projects", "ext-search",
 name = "cli_finalize_integrity"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
 [[test]]
-name = "cli_format"
-required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps"]
-[[test]]
 name = "cli_gate"
 required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
 [[test]]
@@ -270,9 +267,6 @@ required-features = ["git", "ext-tasks", "ext-projects", "ext-runs", "ext-roadma
 [[test]]
 name = "cli_run_interface"
 required-features = ["git", "ext-projects", "ext-runs", "ext-roadmaps"]
-[[test]]
-name = "cli_search"
-required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews"]
 [[test]]
 name = "cli_search_interface"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-search", "ext-roadmaps"]

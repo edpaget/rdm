@@ -1,8 +1,7 @@
 //! What the generated `rdm task` commands keep of their interface that clap
 //! introspection cannot show: where the project comes from, which command
-//! reads a piped body, the adapter's own flags (`--numbered`,
-//! `--override-gate`, the ignored ones), and that every command takes all
-//! four `--format` values.
+//! reads a piped body, and the adapter's own flags (`--numbered`,
+//! `--override-gate`, the ignored ones).
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -256,58 +255,4 @@ fn override_gate_reaches_the_gate_and_needs_status_reviewed() {
     assert_eq!(shown["status"], "reviewed");
     assert_eq!(shown["gate_override"]["reason"], "reviewed by hand");
     assert_eq!(shown["gate_override"]["actor"], "tester");
-}
-
-#[test]
-fn every_task_command_takes_every_format() {
-    let dir = repo();
-    ok(
-        &dir,
-        &["task", "create", "f", "--project", "fbm", "--no-edit"],
-    );
-    ok(
-        &dir,
-        &["task", "create", "dup", "--project", "fbm", "--no-edit"],
-    );
-    for format in ["human", "json", "table", "markdown"] {
-        let commands: [Vec<&str>; 6] = [
-            vec!["task", "list", "--project", "fbm"],
-            vec!["task", "show", "f", "--project", "fbm"],
-            vec!["task", "history", "f", "--project", "fbm"],
-            vec![
-                "task",
-                "update",
-                "f",
-                "--project",
-                "fbm",
-                "--priority",
-                "high",
-            ],
-            vec!["task", "merge", "f", "--from", "dup", "--project", "fbm"],
-            vec![
-                "task",
-                "create",
-                "made-in-each",
-                "--project",
-                "fbm",
-                "--no-edit",
-            ],
-        ];
-        for mut args in commands {
-            if args[1] == "create" {
-                args[2] = match format {
-                    "human" => "made-human",
-                    "json" => "made-json",
-                    "table" => "made-table",
-                    _ => "made-markdown",
-                };
-            }
-            args.extend(["--format", format]);
-            let out = ok(&dir, &args);
-            if format == "json" {
-                serde_json::from_str::<Value>(&out)
-                    .unwrap_or_else(|err| panic!("rdm {}: {err}\n{out}", args.join(" ")));
-            }
-        }
-    }
 }

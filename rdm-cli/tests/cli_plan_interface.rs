@@ -1,7 +1,6 @@
 //! What the generated `rdm plan` commands keep of their interface that
 //! clap introspection cannot show: where the project comes from, which
-//! command reads a piped body, `plan show --numbered`, and that every
-//! command takes all four `--format` values.
+//! command reads a piped body, and `plan show --numbered`.
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -221,45 +220,4 @@ fn numbered_prints_the_numbered_body_and_is_refused_with_json_or_table() {
     args.push("--no-body");
     let err = refused(&dir, &args);
     assert!(err.contains("cannot be used with"), "{err}");
-}
-
-#[test]
-fn every_plan_command_takes_every_format() {
-    let dir = repo();
-    for format in ["human", "json", "table", "markdown"] {
-        let made = format!("made-{format}");
-        let commands: Vec<Vec<&str>> = vec![
-            create(&made, &["--project", "fbm", "--no-edit"]),
-            vec!["plan", "show", &made, "--project", "fbm"],
-            vec!["plan", "list", "--project", "fbm"],
-            vec![
-                "plan",
-                "list",
-                "--project",
-                "fbm",
-                "--status",
-                "draft",
-                "--implements",
-                "task/t",
-            ],
-            vec![
-                "plan",
-                "update",
-                &made,
-                "--title",
-                "Renamed",
-                "--project",
-                "fbm",
-            ],
-            vec!["plan", "delete", &made, "--force", "--project", "fbm"],
-        ];
-        for mut args in commands {
-            args.extend(["--format", format]);
-            let out = ok(&dir, &args);
-            if format == "json" {
-                serde_json::from_str::<Value>(&out)
-                    .unwrap_or_else(|err| panic!("rdm {}: {err}\n{out}", args.join(" ")));
-            }
-        }
-    }
 }

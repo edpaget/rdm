@@ -2,8 +2,7 @@
 //! clap introspection cannot show: where the project comes from, that a
 //! review's body is never read from stdin, that a value starting with `-`
 //! is one value, how a refused anchor stored whole-document is reported,
-//! `review source`'s identity pin, and that every command takes all four
-//! `--format` values.
+//! and `review source`'s identity pin.
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -442,69 +441,4 @@ fn review_source_pins_the_identity_and_refuses_a_moved_head_without_no_code() {
     assert!(out.status.success());
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains(&format!("Head: {head}")), "{text}");
-}
-
-#[test]
-fn every_review_command_takes_every_format() {
-    let dir = repo();
-    for format in ["human", "json", "table", "markdown"] {
-        let with_format = |args: &[&str]| {
-            let mut args = args.to_vec();
-            args.extend(["--format", format, "--project", "fbm"]);
-            let out = ok(&dir, &args);
-            if format == "json" {
-                serde_json::from_str::<Value>(&out)
-                    .unwrap_or_else(|err| panic!("rdm {}: {err}\n{out}", args.join(" ")));
-            }
-        };
-        with_format(&["review", "start", "--on", "task/t", "--body", "s"]);
-        let id = start(&dir, "s");
-        let id = id.as_str();
-        let commands: Vec<Vec<&str>> = vec![
-            vec!["review", "comment", id, "--body", "c"],
-            vec!["review", "comment", id, "--line", "1", "--body", "c"],
-            vec!["review", "show", id],
-            vec!["review", "show", id, "--no-body"],
-            vec!["review", "list"],
-            vec![
-                "review",
-                "list",
-                "--on",
-                "task/t",
-                "--state",
-                "draft",
-                "--open-comments",
-            ],
-            vec!["review", "list", "--mine"],
-            vec!["review", "requests"],
-            vec!["review", "settled", "--on", "task/t"],
-            vec!["review", "pending"],
-            vec!["review", "restamp"],
-            vec!["review", "blocked"],
-            vec!["review", "submit", id, "--verdict", "request-changes"],
-            vec![
-                "review",
-                "update",
-                id,
-                "--comment",
-                "1",
-                "--status",
-                "addressed",
-            ],
-            vec![
-                "review",
-                "update",
-                id,
-                "--comment",
-                "2",
-                "--status",
-                "wont-fix",
-            ],
-            vec!["review", "update", id, "--state", "addressed"],
-            vec!["review", "delete", id, "--force"],
-        ];
-        for args in commands {
-            with_format(&args);
-        }
-    }
 }

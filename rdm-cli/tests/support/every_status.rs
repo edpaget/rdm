@@ -1,5 +1,5 @@
 //! A plan repo holding one phase and one task in every status, for the
-//! `--active` tests of `rdm tree`, `rdm phase list` and `rdm task list`.
+//! `rdm tree` tests.
 //!
 //! Project `acme`; roadmap `busy` has one phase per phase status (slug = the
 //! status), roadmap `idle` one not-started phase, and there is one task per
