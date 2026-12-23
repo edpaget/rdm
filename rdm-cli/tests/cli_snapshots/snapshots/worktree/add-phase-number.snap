@@ -1,0 +1,26 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha/1 --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/phase-alpha-phase-1-one
+--- stderr
+$ (in {repo}) rdm worktree list --format json
+status: 0
+--- stdout
+[
+  {
+    "branch": "phase/alpha/phase-1-one",
+    "dirty": false,
+    "item": "alpha/phase-1-one",
+    "kind": "phase",
+    "path": "<source>/repo__worktrees/phase-alpha-phase-1-one",
+    "ref": "alpha/phase-1-one",
+    "review_ref": "phase/alpha/phase-1-one",
+    "roadmap": "alpha",
+    "stem": "phase-1-one"
+  }
+]
+--- stderr
+--- end

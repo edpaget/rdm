@@ -1,5 +1,0 @@
-$ (in {repo}) rdm phase update 1 --roadmap alpha --start-commit {head:repo} --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: cannot validate --start-commit 'cbddfb78649a036900c7fc08edf8f63af0fb43dd': no rdm worktree is registered for this item — create one with `rdm worktree add`, or pass --source to validate against an explicit checkout

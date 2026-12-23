@@ -313,9 +313,6 @@ required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "e
 name = "cli_worktree_interface"
 required-features = ["ext-projects", "ext-runs", "ext-roadmaps", "ext-worktrees"]
 [[test]]
-name = "cli_worktree_render"
-required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
-[[test]]
 name = "codex_distribution"
 required-features = ["ext-projects", "ext-roadmaps", "ext-agent-config", "ext-worktrees"]
 [[test]]

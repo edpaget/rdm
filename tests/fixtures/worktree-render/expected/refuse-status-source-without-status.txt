@@ -1,5 +1,0 @@
-$ (in {repo}) rdm task update fix-it --source {repo} --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: source binding requires an explicit --status

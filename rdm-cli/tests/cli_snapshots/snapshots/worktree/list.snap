@@ -1,0 +1,47 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm worktree list
+status: 0
+--- stdout
+Item         Branch         Dirty  Path
+alpha        roadmap/alpha  no     <source>/repo__worktrees/roadmap-alpha
+task/fix-it  task/fix-it    yes    <source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm worktree list --format json
+status: 0
+--- stdout
+[
+  {
+    "branch": "roadmap/alpha",
+    "dirty": false,
+    "item": "alpha",
+    "kind": "roadmap",
+    "path": "<source>/repo__worktrees/roadmap-alpha",
+    "ref": "alpha",
+    "review_ref": "roadmap/alpha",
+    "roadmap": "alpha"
+  },
+  {
+    "branch": "task/fix-it",
+    "dirty": true,
+    "item": "task/fix-it",
+    "kind": "task",
+    "path": "<source>/repo__worktrees/task-fix-it",
+    "ref": "task/fix-it",
+    "review_ref": "task/fix-it",
+    "slug": "fix-it"
+  }
+]
+--- stderr
+--- end

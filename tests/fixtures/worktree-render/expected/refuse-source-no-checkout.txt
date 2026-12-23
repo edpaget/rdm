@@ -1,5 +1,0 @@
-$ (in {repo}) rdm review source --on task/fix-it --project test
-status: 1
---- stdout
---- stderr
-error: git error: review source: no matching registered checkout in project source repository; create the intended shared roadmap or task checkout first

@@ -1,5 +1,0 @@
-$ (in {plan}) rdm worktree add alpha --project test
-status: 1
---- stdout
---- stderr
-error: current repository is the plan repo (<plan>) — run `rdm worktree` from your project (code) repository instead

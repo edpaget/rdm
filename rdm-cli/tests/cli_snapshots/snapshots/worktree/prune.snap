@@ -1,0 +1,100 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree add alpha/2 --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/phase-alpha-phase-2-two
+--- stderr
+$ (in {repo}) rdm worktree add beta --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-beta
+--- stderr
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm worktree add task/shipped --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-shipped
+--- stderr
+$ (in {repo}) rdm worktree prune --delete-branch --project test
+status: 0
+--- stdout
+Item               Outcome                                                                                     Path
+alpha/phase-2-two  removed                                                                                     <source>/repo__worktrees/phase-alpha-phase-2-two
+beta               skipped (dirty — pass --force)                                                              <source>/repo__worktrees/roadmap-beta
+task/shipped       removed, branch kept (branch 'task/shipped' not merged into HEAD — pass --force to delete)  <source>/repo__worktrees/task-shipped
+
+1 removed, 1 branch kept, 1 skipped (dirty), 0 failed.
+--- stderr
+$ (in {repo}) rdm worktree list
+status: 0
+--- stdout
+Item         Branch         Dirty  Path
+alpha        roadmap/alpha  no     <source>/repo__worktrees/roadmap-alpha
+beta         roadmap/beta   yes    <source>/repo__worktrees/roadmap-beta
+task/fix-it  task/fix-it    no     <source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="git branch --list" rdm verify run --project test
+status: 0
+--- stdout
+* main
++ roadmap/alpha
++ roadmap/beta
++ task/fix-it
+  task/shipped
+
+verify: passed (git branch --list)
+--- stderr
+$ (in {repo}) rdm worktree prune --delete-branch --force --project test --format json
+status: 0
+--- stdout
+{
+  "branch_kept": 0,
+  "dry_run": false,
+  "failed": 0,
+  "removed": 1,
+  "results": [
+    {
+      "action": "removed",
+      "branch": "roadmap/beta",
+      "item": "beta",
+      "path": "<source>/repo__worktrees/roadmap-beta"
+    }
+  ],
+  "skipped_dirty": 0,
+  "would_remove": 0
+}
+--- stderr
+$ (in {repo}) rdm worktree list
+status: 0
+--- stdout
+Item         Branch         Dirty  Path
+alpha        roadmap/alpha  no     <source>/repo__worktrees/roadmap-alpha
+task/fix-it  task/fix-it    no     <source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="git branch --list" rdm verify run --project test
+status: 0
+--- stdout
+* main
++ roadmap/alpha
++ task/fix-it
+  task/shipped
+
+verify: passed (git branch --list)
+--- stderr
+$ (in {repo}) rdm worktree prune --project test
+status: 0
+--- stdout
+No done worktrees to prune.
+--- stderr
+--- end

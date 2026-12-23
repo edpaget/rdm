@@ -1,5 +1,0 @@
-$ (in {repo}) rdm task update fix-it --start-commit nothex --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: invalid --start-commit 'nothex': invalid stored change head "nothex": restore a full resolved commit SHA (40 lowercase ASCII hexadecimal characters)

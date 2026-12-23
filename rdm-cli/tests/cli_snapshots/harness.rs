@@ -1,7 +1,7 @@
 //! Runs a family's cases and compares what each records with its snapshot.
 //!
-//! A [`Suite`] builds one plan repo per test process, the template, and every
-//! [`Case`] gets its own copy of it. A case is a list of [`Step`]s; the text
+//! Each test builds the repos of its [`Suite`] once, as a template in a
+//! temporary directory, and gives every [`Case`] its own copy. A case is a list of [`Step`]s; the text
 //! they record, with everything that differs from run to run masked, is the
 //! snapshot `snapshots/<family>/<case>.snap`.
 
@@ -11,8 +11,10 @@ use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::LazyLock;
 
 use gix::date::{Time, time::format::SHORT};
+use regex::{Captures, Regex};
 use tempfile::TempDir;
 
 use crate::process::isolated;
@@ -338,6 +340,10 @@ impl Masks {
 /// - `{source}`: the directory `{repo}` is in;
 /// - `{outside}`: an empty directory in no repository;
 /// - `{config}`: `XDG_CONFIG_HOME`.
+///
+/// `{wt:<dir>}` is the worktree `rdm` made of `{repo}` in the directory
+/// `<dir>`, and `{head:<place>}` the SHA checked out in `<place>`, which is
+/// `repo` or `wt:<dir>`, when the step runs.
 pub struct World {
     dir: TempDir,
     family: &'static str,
@@ -395,13 +401,26 @@ impl World {
         &self.values[name]
     }
 
-    /// `text` with each `{name}` replaced by the value of that name.
+    /// `text` with each `{name}` replaced by the value of that name, and each
+    /// `{wt:<dir>}` and `{head:<place>}` as [`World`] says.
     fn expand(&self, text: &str) -> String {
-        let mut text = text.to_string();
-        for (name, value) in &self.values {
-            text = text.replace(&format!("{{{name}}}"), value);
-        }
-        text
+        static PLACEHOLDER: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\{(head:)?(wt:)?([^{}]+)\}").expect("a valid pattern"));
+        let value = |found: &Captures<'_>| {
+            let name = &found[3];
+            if found.get(1).is_some() {
+                let kind = found.get(2).map_or("", |kind| kind.as_str());
+                self.head(&format!("{{{kind}{name}}}"))
+            } else if found.get(2).is_some() {
+                format!("{}/repo__worktrees/{name}", self.value("source"))
+            } else if let Some(value) = self.values.get(name) {
+                value.clone()
+            } else {
+                // Braces of the text's own.
+                found[0].to_string()
+            }
+        };
+        PLACEHOLDER.replace_all(text, value).into_owned()
     }
 
     /// The path `text` names, once expanded.
@@ -552,7 +571,7 @@ impl World {
         command
             .args(&args)
             .current_dir(self.path(&run.cwd))
-            .envs(run.env.iter().map(|(key, value)| (key, value)));
+            .envs(run.env.iter().map(|(key, value)| (key, self.expand(value))));
         if !run.recorded {
             succeed(&mut command);
             return;

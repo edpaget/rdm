@@ -1,0 +1,96 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree add alpha/1 --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/phase-alpha-phase-1-one
+--- stderr
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {wt:roadmap-alpha}) rdm worktree current
+status: 0
+--- stdout
+alpha  roadmap/alpha  <source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {wt:roadmap-alpha}) rdm worktree current --project test --format json
+status: 0
+--- stdout
+{
+  "branch": "roadmap/alpha",
+  "done_phases": 1,
+  "item": "alpha",
+  "kind": "roadmap",
+  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "progress": "1/2 done",
+  "rdm_managed": true,
+  "ref": "alpha",
+  "review_ref": "roadmap/alpha",
+  "roadmap": "alpha",
+  "total_phases": 2
+}
+--- stderr
+$ (in {wt:roadmap-alpha}) rdm worktree current --format json
+status: 0
+--- stdout
+{
+  "branch": "roadmap/alpha",
+  "item": "alpha",
+  "kind": "roadmap",
+  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "rdm_managed": true,
+  "ref": "alpha",
+  "review_ref": "roadmap/alpha",
+  "roadmap": "alpha"
+}
+--- stderr
+$ (in {wt:phase-alpha-phase-1-one}) rdm worktree current --project test --format json
+status: 0
+--- stdout
+{
+  "branch": "phase/alpha/phase-1-one",
+  "item": "alpha/phase-1-one",
+  "kind": "phase",
+  "path": "<source>/repo__worktrees/phase-alpha-phase-1-one",
+  "rdm_managed": true,
+  "ref": "alpha/phase-1-one",
+  "review_ref": "phase/alpha/phase-1-one",
+  "roadmap": "alpha",
+  "status": "in-progress",
+  "stem": "phase-1-one"
+}
+--- stderr
+$ (in {wt:task-fix-it}) rdm worktree current --project test --format json
+status: 0
+--- stdout
+{
+  "branch": "task/fix-it",
+  "item": "task/fix-it",
+  "kind": "task",
+  "path": "<source>/repo__worktrees/task-fix-it",
+  "rdm_managed": true,
+  "ref": "task/fix-it",
+  "review_ref": "task/fix-it",
+  "slug": "fix-it",
+  "status": "in-progress"
+}
+--- stderr
+$ (in {repo}) rdm worktree current
+status: 0
+--- stdout
+Not in an rdm worktree.
+--- stderr
+$ (in {repo}) rdm worktree current --format json
+status: 0
+--- stdout
+null
+--- stderr
+--- end

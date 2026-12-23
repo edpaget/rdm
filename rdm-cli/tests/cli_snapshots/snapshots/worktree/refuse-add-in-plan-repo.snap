@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {plan}) rdm worktree add alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: current repository is the plan repo (<plan>) — run `rdm worktree` from your project (code) repository instead
+--- end

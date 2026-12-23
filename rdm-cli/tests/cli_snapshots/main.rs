@@ -21,3 +21,4 @@ mod roadmap;
 mod run;
 mod search;
 mod task;
+mod worktree;

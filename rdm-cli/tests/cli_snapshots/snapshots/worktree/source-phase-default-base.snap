@@ -1,0 +1,30 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm review source --on phase/alpha/phase-1-one --project test
+status: 0
+--- stdout
+Item: phase/alpha/phase-1-one
+Repository: <source>/repo/.git
+Path: <source>/repo__worktrees/roadmap-alpha
+Branch: roadmap/alpha
+Base: cbddfb78649a036900c7fc08edf8f63af0fb43dd
+Head: b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119
+Base note: no started_head recorded for this item; base defaulted to the merge-base with 'main'
+
+parser.rs
+
+diff --git a/parser.rs b/parser.rs
+new file mode 100644
+index 0000000..ebb104c
+--- /dev/null
++++ b/parser.rs
+@@ -0,0 +1 @@
++fn parse() {}
+--- stderr
+--- end

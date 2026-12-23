@@ -1,0 +1,42 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) RDM_GATES_REVIEWED="true" rdm phase update 1 --roadmap alpha --status reviewed --override-gate no plan yet --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: refusing to mark this item reviewed: worktree <source>/repo__worktrees/roadmap-alpha has uncommitted changes: dirty.txt — commit or stash them, then retry. `override_gate` does NOT bypass this check: it waives the plan and change-review records only.
+$ (in {repo}) RDM_GATES_REVIEWED="true" rdm phase update 1 --roadmap alpha --status reviewed --source {wt:roadmap-alpha} --base {head:repo} --override-gate no plan yet --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: refusing to mark this item reviewed: worktree <source>/repo__worktrees/roadmap-alpha has uncommitted changes: dirty.txt — commit or stash them, then retry. `override_gate` does NOT bypass this check: it waives the plan and change-review records only.
+$ (in {repo}) RDM_GATES_REVIEWED="true" rdm phase update 1 --roadmap alpha --status reviewed --override-gate no plan yet --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-1-one' → reviewed
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ (in {repo}) RDM_DISPATCH_VERIFY="cat {plan}/projects/test/roadmaps/alpha/phase-1-one.md" rdm verify run --project test
+status: 0
+--- stdout
+---
+phase: 1
+title: One
+status: reviewed
+gate_override:
+  reason: no plan yet
+  actor: tester
+  at: <today>
+---
+
+Build the parser.
+
+verify: passed (cat <plan>/projects/test/roadmaps/alpha/phase-1-one.md)
+--- stderr
+--- end

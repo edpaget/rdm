@@ -1,5 +1,0 @@
-$ (in {repo}) rdm worktree add alpha/phase-9-nope --project test
-status: 1
---- stdout
---- stderr
-error: no rdm worktree found for 'phase 'alpha/phase-9-nope' not found — check `rdm phase list`'

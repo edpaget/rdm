@@ -1,0 +1,48 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm task update fix-it --start-commit {head:wt:task-fix-it} --no-edit --project test
+status: 0
+--- stdout
+Updated task 'fix-it' → status: in-progress, priority: high
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ (in {repo}) rdm task show fix-it --format json --no-body --project test
+status: 0
+--- stdout
+{
+  "body": "",
+  "created": "2026-01-02",
+  "kind": "task",
+  "priority": "high",
+  "project": "test",
+  "ref": "task/fix-it",
+  "review_ref": "task/fix-it",
+  "slug": "fix-it",
+  "started_head": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+  "status": "in-progress",
+  "title": "Fix it"
+}
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="cat {plan}/projects/test/tasks/fix-it.md" rdm verify run --project test
+status: 0
+--- stdout
+---
+project: test
+title: Fix it
+status: in-progress
+priority: high
+created: 2026-01-02
+started_head: cbddfb78649a036900c7fc08edf8f63af0fb43dd
+---
+
+Fix the bug in the lexer.
+
+verify: passed (cat <plan>/projects/test/tasks/fix-it.md)
+--- stderr
+--- end

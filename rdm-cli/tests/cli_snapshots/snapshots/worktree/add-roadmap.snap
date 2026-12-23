@@ -1,0 +1,25 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree list --format json
+status: 0
+--- stdout
+[
+  {
+    "branch": "roadmap/alpha",
+    "dirty": false,
+    "item": "alpha",
+    "kind": "roadmap",
+    "path": "<source>/repo__worktrees/roadmap-alpha",
+    "ref": "alpha",
+    "review_ref": "roadmap/alpha",
+    "roadmap": "alpha"
+  }
+]
+--- stderr
+--- end

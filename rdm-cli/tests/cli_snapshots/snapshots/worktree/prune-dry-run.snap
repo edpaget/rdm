@@ -1,0 +1,81 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree add alpha/2 --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/phase-alpha-phase-2-two
+--- stderr
+$ (in {repo}) rdm worktree add beta --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-beta
+--- stderr
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm worktree add task/shipped --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-shipped
+--- stderr
+$ (in {repo}) rdm worktree prune --dry-run --project test
+status: 0
+--- stdout
+Item               Outcome       Path
+alpha/phase-2-two  would remove  <source>/repo__worktrees/phase-alpha-phase-2-two
+beta               would remove  <source>/repo__worktrees/roadmap-beta
+task/shipped       would remove  <source>/repo__worktrees/task-shipped
+
+3 would be removed, 0 skipped (dirty).
+--- stderr
+$ (in {repo}) rdm worktree prune --dry-run --project test --format json
+status: 0
+--- stdout
+{
+  "branch_kept": 0,
+  "dry_run": true,
+  "failed": 0,
+  "removed": 0,
+  "results": [
+    {
+      "action": "would-remove",
+      "branch": "phase/alpha/phase-2-two",
+      "item": "alpha/phase-2-two",
+      "path": "<source>/repo__worktrees/phase-alpha-phase-2-two"
+    },
+    {
+      "action": "would-remove",
+      "branch": "roadmap/beta",
+      "item": "beta",
+      "path": "<source>/repo__worktrees/roadmap-beta"
+    },
+    {
+      "action": "would-remove",
+      "branch": "task/shipped",
+      "item": "task/shipped",
+      "path": "<source>/repo__worktrees/task-shipped"
+    }
+  ],
+  "skipped_dirty": 0,
+  "would_remove": 3
+}
+--- stderr
+$ (in {repo}) rdm worktree list
+status: 0
+--- stdout
+Item               Branch                   Dirty  Path
+alpha/phase-2-two  phase/alpha/phase-2-two  no     <source>/repo__worktrees/phase-alpha-phase-2-two
+alpha              roadmap/alpha            no     <source>/repo__worktrees/roadmap-alpha
+beta               roadmap/beta             no     <source>/repo__worktrees/roadmap-beta
+task/fix-it        task/fix-it              no     <source>/repo__worktrees/task-fix-it
+task/shipped       task/shipped             no     <source>/repo__worktrees/task-shipped
+--- stderr
+--- end

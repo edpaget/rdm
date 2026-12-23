@@ -1,5 +1,0 @@
-$ (in {repo}) rdm worktree add nope --project test
-status: 1
---- stdout
---- stderr
-error: no rdm worktree found for 'roadmap 'nope' not found — check `rdm roadmap list`'

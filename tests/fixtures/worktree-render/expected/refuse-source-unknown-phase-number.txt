@@ -1,5 +1,0 @@
-$ (in {repo}) rdm review source --on phase/alpha/9 --project test
-status: 1
---- stdout
---- stderr
-error: phase not found: 9
