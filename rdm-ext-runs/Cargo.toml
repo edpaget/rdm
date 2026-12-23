@@ -15,7 +15,6 @@ rdm-extkit = { path = "../rdm-extkit" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 rdm-transcript = { path = "../rdm-transcript" }
-chrono = { workspace = true }
 
 [dev-dependencies]
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }

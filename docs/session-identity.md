@@ -768,7 +768,7 @@ unchanged. See [the phase-11
 section](#continuity-across-ephemeral-wrapper-shells-phase-11).
 
 No `unsafe` anywhere, and no new crate dependency — `sha2`, `serde_json`, and
-`chrono` were already `rdm-core` dependencies.
+the date and time crate were already `rdm-core` dependencies.
 
 ## Cost
 

@@ -244,6 +244,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Another site can no longer make a visitor's browser write through `rdm serve`.** In 0.25.0 and earlier, a page on another site could post to a running server, on loopback too, and a route that takes a form or no body carried it out: it could delete a draft review whose id it knew. A cross-site write is now refused (403) unless its `Content-Type` is JSON, which a browser sends only after a preflight the server does not answer. That includes a request with no type, a repeated one or one that is not readable text, and those a browser makes by itself, for a link's `ping` or a content security policy's report. A route an extension declares answers 400 to a `Content-Type` that is repeated or not readable, whoever sends it. Same-origin forms, and clients that send neither `Origin` nor `Sec-Fetch-Site`, are served as before.
 
+- **The `rdm` binary no longer includes the unmaintained `chrono` crate.** RUSTSEC-2026-0543 flags chrono 0.4.45 as unmaintained, with no safe upgrade. rdm now handles dates and times with `jiff`, and rdm's own `cargo deny check` no longer ignores that advisory.
+
 ## [0.25.0] - 2026-12-10
 
 ### Fixed

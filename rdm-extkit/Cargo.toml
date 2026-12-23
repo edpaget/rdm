@@ -11,7 +11,6 @@ description = "The glue rdm's built-in extensions share: input decoding, output 
 rdm-host = { path = "../rdm-host" }
 rdm-core = { path = "../rdm-core" }
 rdm-kernel = { path = "../rdm-kernel" }
-chrono = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

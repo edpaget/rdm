@@ -9,7 +9,6 @@ homepage.workspace = true
 description = "Claude Code session transcripts for rdm: the TranscriptSource port, the token ledger, and the filesystem reader"
 
 [dependencies]
-chrono = { workspace = true }
 jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

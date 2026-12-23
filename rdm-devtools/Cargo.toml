@@ -28,7 +28,6 @@ name = "rdm-devtools-ext-fixture"
 path = "src/bin/rdm-devtools-ext-fixture.rs"
 
 [dependencies]
-chrono = { workspace = true }
 clap = { workspace = true }
 flate2 = { workspace = true }
 jiff = { workspace = true }

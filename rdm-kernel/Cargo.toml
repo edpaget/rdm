@@ -10,7 +10,6 @@ description = "rdm's document kernel: generic documents, kinds, links, edges, ta
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
-chrono = { workspace = true }
 jiff = { workspace = true }
 sha2 = { workspace = true }
 serde-saphyr = { workspace = true }
