@@ -200,6 +200,10 @@ pub struct Scenario {
     /// Whether the binary exits with status 2 as soon as it starts.
     #[serde(default)]
     pub fail_start: bool,
+    /// Whether the binary exits so on its first start only: when its start
+    /// log records none before it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fail_first_start: bool,
     /// Whether it never answers `initialize`.
     #[serde(default)]
     pub hang_initialize: bool,

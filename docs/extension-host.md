@@ -1941,9 +1941,13 @@ requirement does, rather than being skipped. A repo that requires nothing
 (declared or implied) takes none of this path: no extension host is built.
 
 The check starts a trusted executable only when its manifest is not cached.
-An executable's [generated command](#the-generated-cli) is checked against
-the host it already built; every other command builds a host for the check
-alone and drops it before it runs.
+A [generated command](#the-generated-cli) that runs on the full host, trusted
+executables included, is checked against that host: an executable's command,
+and a built-in one of the first two rows below. A required extension that
+could not be registered there therefore refuses the command, even if another
+start of it would succeed. Every other command builds a host for the check
+alone and drops it before it runs, as does a built-in command when no
+executable is trusted.
 
 **Which host a command runs on.** One of the
 [CLI's own commands](#the-clis-own-commands) builds none, but for `rdm op`,

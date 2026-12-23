@@ -1036,6 +1036,10 @@ impl Invoked {
             .expect("parse returns only a matched generated command");
         crate::paths::warn_no_index(matches.get_flag("no_index"));
         let global = global.unwrap_or_else(crate::paths::load_global_config);
+        // Whether `host` holds the trusted executables, and so answers for the
+        // extensions the repo requires: an executable's command always runs on
+        // the full host.
+        let mut on_full_host = !op.first_party;
         if op.first_party {
             // A command that writes runs on the full host, so its events reach
             // the trusted executables that subscribe to them, and the fields
@@ -1044,7 +1048,9 @@ impl Invoked {
             // cached starts only for an event it subscribes to. One that only
             // shows contributed fields needs no more than those.
             let other = if op.spec.mutates || op.extension == rdm_host::RepoExtension::NAME {
-                crate::extensions::trusted_host(&global)
+                let full = crate::extensions::trusted_host(&global);
+                on_full_host = full.is_some();
+                full
             } else if op.shows_contributed_fields() {
                 crate::extensions::fields_host(&global)
             } else {
@@ -1063,7 +1069,7 @@ impl Invoked {
             root: matches.get_one::<PathBuf>("root").cloned(),
             format: matches.get_one::<OutputFormat>("format").copied(),
         };
-        crate::commands::generated::run(&mut host, op, invocation, &global, &surface)
+        crate::commands::generated::run(&mut host, on_full_host, op, invocation, &global, &surface)
     }
 }
 

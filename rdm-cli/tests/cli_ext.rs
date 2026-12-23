@@ -1329,3 +1329,39 @@ fn an_unregistered_extension_is_warned_about_by_a_writing_command() {
         &["this plan repo requires extensions", "acme-dag"],
     );
 }
+
+#[test]
+fn a_required_subscriber_that_failed_to_register_refuses_a_built_in_commands_write() {
+    let titled = ["task", "update", "t", "--title", "forbidden"];
+    for (event, name) in REFUSING_EVENTS {
+        let fx = Fixture::new();
+        let scenario = Scenario {
+            fail_first_start: true,
+            ..subscribing(&[event], &["task"])
+        };
+        let exe = trust_acme(&fx, scenario);
+        fx.set_rdm_toml_extra("[extensions.required]\nacme-dag = \"^1\"\n");
+        refuses_to_write(
+            &fx,
+            &titled,
+            &["this plan repo requires extensions", "acme-dag"],
+        );
+        assert_eq!(starts(&exe), 1, "{name}: the check started it again");
+        // It starts now, so it is asked, and refuses the write itself.
+        refuses_to_write(
+            &fx,
+            &titled,
+            &[name, "a task may not be titled `forbidden`"],
+        );
+    }
+}
+
+#[test]
+fn a_built_in_commands_write_starts_an_uncached_required_subscriber_once() {
+    let fx = Fixture::new();
+    let exe = trust_acme(&fx, subscribing(&WRITE_EVENTS, &["task"]));
+    fx.set_rdm_toml_extra("[extensions.required]\nacme-dag = \"^1\"\n");
+    fx.run_ok(&in_p(&["task", "update", "t", "--priority", "high"]));
+    assert!(task_text(&fx).contains("priority: high\n"));
+    assert_eq!(starts(&exe), 1);
+}

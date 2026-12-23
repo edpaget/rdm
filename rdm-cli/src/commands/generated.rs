@@ -39,6 +39,12 @@ pub(crate) struct Invocation {
 /// repo command opens it ([`crate::paths::open_repo`]), and prints its
 /// output.
 ///
+/// `on_full_host` says `host` holds the executable extensions the user
+/// trusts. The extensions the repo requires are then checked against it, so
+/// one that counts as registered is registered where the command runs;
+/// otherwise against a host built for the check, only when the repo requires
+/// any.
+///
 /// Before the call it fills in what the adapter resolves: the project, when
 /// the operation hints one and it was not given (`RDM_PROJECT`, else the
 /// repo's `default_project`; one the input schema does not require only
@@ -66,6 +72,7 @@ pub(crate) struct Invocation {
 /// call-context entry `adapter.commands`.
 pub(crate) fn run(
     host: &mut ExtensionHost<'_>,
+    on_full_host: bool,
     op: &GeneratedOp,
     invocation: Invocation,
     global: &GlobalConfig,
@@ -77,11 +84,7 @@ pub(crate) fn run(
         root,
         format,
     } = invocation;
-    // A first-party command opens the repo as a derived command does: a full
-    // host is built for the check only when the repo requires extensions. The
-    // host the command runs on may lack the trusted executables, so it cannot
-    // answer for them.
-    let checking = (!op.first_party).then_some(&*host);
+    let checking = on_full_host.then_some(&*host);
     let repo = crate::paths::open_repo(root, format, global, checking)?;
     let in_repo = match repo.require_plan_repo() {
         Ok(()) => true,

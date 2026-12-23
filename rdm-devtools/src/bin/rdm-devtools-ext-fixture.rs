@@ -5,9 +5,9 @@
 //! It reads its [`Scenario`] from `<its own path>.json`, appends
 //! `start <pid>` to the scenario's start log when it starts and
 //! `exit <pid>` when its stdin closes, and exits with status 2 at once when
-//! the scenario says `fail_start`. When the scenario says `misbehave`, it
-//! speaks the protocol by hand instead, and breaks it as the mode says
-//! ([`misbehave`]).
+//! the scenario says `fail_start`, or on its first start when it says
+//! `fail_first_start`. When the scenario says `misbehave`, it speaks the
+//! protocol by hand instead, and breaks it as the mode says ([`misbehave`]).
 
 use std::fs::OpenOptions;
 use std::io::{self, BufRead, Write};
@@ -152,9 +152,13 @@ fn main() -> ExitCode {
         eprintln!("rdm-devtools-ext-fixture: no readable scenario at <its own path>.json");
         return ExitCode::from(3);
     };
+    let first_start = scenario
+        .start_log
+        .as_ref()
+        .is_some_and(|path| !path.exists());
     let pid = std::process::id();
     log(&scenario, &format!("start {pid}"));
-    if scenario.fail_start {
+    if scenario.fail_start || (scenario.fail_first_start && first_start) {
         eprintln!("rdm-devtools-ext-fixture: failing to start, as the scenario says");
         return ExitCode::from(2);
     }
