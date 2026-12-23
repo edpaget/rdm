@@ -171,26 +171,38 @@ impl Kit {
     ///
     /// # Errors
     ///
-    /// The host's error reading the document, or an `internal` error when a
-    /// field does not serialise.
+    /// An `internal` error when `output` is not a JSON object, whether or
+    /// not the document has such a field; the host's error reading the
+    /// document; or an `internal` error when a field does not serialise.
     pub fn with_contributed(
         self,
         host: &dyn Host,
         project: &str,
         doc: &DocRef,
-        mut output: Value,
+        output: Value,
     ) -> Result<Value, ExtensionError> {
+        // Refused before anything is known of the document, so an author
+        // meets it without an extension that contributes a field.
+        let Value::Object(mut output) = output else {
+            return Err(self.internal(
+                "output-not-an-object",
+                format!(
+                    "the output describing {doc} is not a JSON object, so it cannot carry the \
+                     document's contributed fields"
+                ),
+            ));
+        };
         let kind = host.kinds().kind(doc.kind());
         if kind.is_none_or(|kind| kind.contributed().is_empty()) {
-            return Ok(output);
+            return Ok(Value::Object(output));
         }
         if let Some(content) = host.get(project, doc, None)? {
             let contributed = host.contributed(doc.kind(), &content)?;
             if !contributed.is_empty() {
-                output["contributed"] = self.output(contributed)?;
+                output.insert("contributed".to_string(), self.output(contributed)?);
             }
         }
-        Ok(output)
+        Ok(Value::Object(output))
     }
 
     /// A core error as this extension reports it: the core error's message
@@ -1109,6 +1121,11 @@ pub mod schema {
     /// `output`, the schema of one document an operation returns, with the
     /// `contributed` that [`Kit::with_contributed`](crate::Kit::with_contributed)
     /// may add.
+    ///
+    /// # Panics
+    ///
+    /// When `output` is neither an object nor `null` (the schema `true`,
+    /// say), or has a `properties` that is neither.
     ///
     /// # Examples
     ///

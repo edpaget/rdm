@@ -204,7 +204,7 @@ fields a document has under `contributed`, omitted when there is none, and
 the `show` operations give each a row naming its extension. An invalid value
 is shown with its `problems`. With `at`, `doc.get` reads the values of that
 revision, and the others the current ones, as their other metadata is. An
-extension adds them to its own output with `rdm_extkit`'s
+extension adds them to its own output, a JSON object, with `rdm_extkit`'s
 `Kit::with_contributed`, or through `Host::contributed`. An undeclared key is
 not shown.
 
