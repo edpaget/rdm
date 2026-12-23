@@ -1148,7 +1148,8 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
     /// Its operation is called read-only and under a panic guard, with the
     /// lesser of the fragment deadline and what is left of the budget; not
     /// at all when that is less than half a deadline, since a child given a
-    /// sliver of time would be stopped for it.
+    /// sliver of time would be stopped for it. One that crashed earlier is
+    /// not asked either, and fails as unavailable.
     fn fill(&mut self, contributor: &Contributor, query: &SlotQuery) -> Option<FragmentContent> {
         let Contributor {
             extension: index,
@@ -1160,6 +1161,14 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         let name = self.manifests[*index].name.clone();
         match &self.slots[*index] {
             Slot::Busy => return None,
+            // Whether or not time is left: that is not why it is not asked.
+            Slot::Crashed { .. } => {
+                let err = Error::ExtensionUnavailable {
+                    extension: name,
+                    op: op.clone(),
+                };
+                return Some(FragmentContent::Failed(FragmentFailure::from(&err)));
+            }
             Slot::Ready(_) if time.is_zero() || time < self.contributors.deadline / 2 => {
                 let why = format!(
                     "extension `{name}` was not asked: this page's other fragments took {} ms of \
@@ -1170,8 +1179,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
                 let failure = FragmentFailure::new(FailureKind::TimeSpent, why);
                 return Some(FragmentContent::Failed(failure));
             }
-            // `invoke` refuses a crashed one unasked.
-            Slot::Ready(_) | Slot::Crashed { .. } => {}
+            Slot::Ready(_) => {}
         }
         let request = SlotRequest {
             query: query.clone(),

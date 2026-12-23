@@ -45,6 +45,23 @@ fn show(input: &Value, host: &mut dyn Host) -> Answer {
     Ok(json!(host.fragments(&query)?))
 }
 
+/// `both`, whose `both.show` returns the fragments of `task.aside` and then
+/// of `nav`: two slots of one page, so one top-level call.
+fn both() -> ScriptedExtension {
+    ScriptedExtension::new("both").op("both.show", false, |_, host| {
+        let mut all = host.fragments(&SlotQuery::new("task.aside"))?;
+        all.extend(host.fragments(&SlotQuery::new("nav"))?);
+        Ok(json!(all))
+    })
+}
+
+/// The fragments `both.show` of `host` returns.
+fn both_slots(host: &mut ExtensionHost<'_>) -> Vec<Fragment> {
+    let query = SlotQuery::new("task.aside");
+    let outcome = call(host, &mut MemoryStore::new(), "both.show", &query);
+    serde_json::from_value(outcome.output).unwrap()
+}
+
 /// An extension `name` that fills `slot` with what `fill` answers.
 fn filling(
     name: &str,
@@ -457,20 +474,7 @@ fn an_extension_that_panics_leaves_a_notice_and_is_unavailable_after() {
     let caller = filling("caller", "task.aside", |_, host| {
         Ok(host.call("helper.peek", json!({}))?)
     });
-    // Two slots of one page, so one call.
-    let both = ScriptedExtension::new("both").op("both.show", false, |_, host| {
-        let mut all = host.fragments(&SlotQuery::new("task.aside"))?;
-        all.extend(host.fragments(&SlotQuery::new("nav"))?);
-        Ok(json!(all))
-    });
-    let mut host = host(vec![caller, helper, aside("last"), both]);
-    let outcome = call(
-        &mut host,
-        &mut MemoryStore::new(),
-        "both.show",
-        &SlotQuery::new("task.aside"),
-    );
-    let found: Vec<Fragment> = serde_json::from_value(outcome.output).unwrap();
+    let found = both_slots(&mut host(vec![caller, helper, aside("last"), both()]));
     let names: Vec<&str> = found.iter().map(|it| it.extension.as_str()).collect();
     assert_eq!(names, ["caller", "last", "helper"]);
     let (kind, message) = failed(Some(found[0].content.clone()));
@@ -542,6 +546,62 @@ fn once_the_budget_is_spent_the_rest_are_not_asked() {
     assert_eq!(kind, FailureKind::TimeSpent);
     assert!(message.contains("`task` was not asked"), "{message}");
     assert!(calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_time_a_fragment_takes_is_spent_for_all_of_the_call_s_slots() {
+    let slow = filling("slow", "task.aside", |_, _| {
+        std::thread::sleep(Duration::from_millis(50));
+        Ok(json!({ "html": "<p>slow</p>" }))
+    });
+    let next = aside("next")
+        .op("next.nav", false, |_, _| Ok(json!({ "html": "<i>n</i>" })))
+        .slot("nav", "next.nav");
+    let calls = next.calls();
+    // The budget is a little over half a deadline, the least an extension is
+    // asked with: `slow` spends that little, and whoever is asked has half a
+    // minute.
+    let mut host = host_as(vec![slow, next, both()], |host| {
+        host.fragment_deadline(Duration::from_secs(60))
+            .fragment_budget(Duration::from_millis(30_020))
+    });
+
+    let found = both_slots(&mut host);
+    let names: Vec<&str> = found.iter().map(|it| it.extension.as_str()).collect();
+    assert_eq!(names, ["slow", "next", "next"]);
+    assert_eq!(found[0].content, html("<p>slow</p>"));
+    for not_asked in &found[1..] {
+        let (kind, message) = failed(Some(not_asked.content.clone()));
+        assert_eq!(kind, FailureKind::TimeSpent, "{message}");
+    }
+    assert!(calls.lock().unwrap().is_empty());
+
+    // Another call has a budget of its own.
+    let found = fragments(&mut host, &SlotQuery::new("nav"));
+    assert_eq!(found[0].content, html("<i>n</i>"));
+    assert_eq!(*calls.lock().unwrap(), ["next.nav"]);
+}
+
+#[test]
+fn an_extension_that_crashed_is_unavailable_even_when_the_budget_is_spent() {
+    // It spends the whole budget, then crashes.
+    let broken = filling("broken", "task.aside", |_, host| {
+        let end = host.deadline().unwrap();
+        std::thread::sleep(end.saturating_duration_since(std::time::Instant::now()));
+        panic!("it blew up")
+    })
+    .op("broken.nav", false, |_, _| panic!("it may not run"))
+    .slot("nav", "broken.nav");
+    let time = Duration::from_secs(2);
+    let mut host = host_as(vec![broken, both()], |host| {
+        host.fragment_deadline(time).fragment_budget(time)
+    });
+    let found = both_slots(&mut host);
+    let kinds: Vec<FailureKind> = found
+        .into_iter()
+        .map(|it| failed(Some(it.content)).0)
+        .collect();
+    assert_eq!(kinds, [FailureKind::Crashed, FailureKind::Unavailable]);
 }
 
 #[test]
