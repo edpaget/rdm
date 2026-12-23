@@ -21,6 +21,8 @@ const OTHER_RDM_SHA: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const SCBENCH_SHA: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const OTHER_SCBENCH_SHA: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const PROBLEMS_SHA: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const ENV_SHA256: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const EDITED_ENV_SHA256: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 
 /// The pins a fixture record carries.
 #[derive(Clone)]
@@ -28,6 +30,19 @@ struct RecordPins {
     rdm_sha: Option<&'static str>,
     scbench_sha: &'static str,
     model: &'static str,
+    environment: &'static str,
+    /// The SHA-256 of the environment file the run copied; `None` for an
+    /// environment named from the SCBench checkout.
+    environment_sha256: Option<&'static str>,
+}
+
+/// A run on rdm's own environment file, with bytes hashing to `sha256`.
+fn on_environment_file(sha256: &'static str) -> RecordPins {
+    RecordPins {
+        environment: "environments/pinned.yaml",
+        environment_sha256: Some(sha256),
+        ..RecordPins::default()
+    }
 }
 
 impl Default for RecordPins {
@@ -36,6 +51,8 @@ impl Default for RecordPins {
             rdm_sha: Some(RDM_SHA),
             scbench_sha: SCBENCH_SHA,
             model: "opus-5.5",
+            environment: "docker-python3.12-uv",
+            environment_sha256: None,
         }
     }
 }
@@ -177,7 +194,7 @@ impl Fixture {
                     "thinking": "xhigh",
                     "claude_code_version": "2.1.322",
                     "pass_policy": "all-cases",
-                    "environment": "docker-python3.12-uv",
+                    "environment": pins.environment,
                     "step_limit": 100,
                     "cost_limit": 0.0,
                     "net_cost_limit": 0.0,
@@ -191,6 +208,13 @@ impl Fixture {
             "arms": arms,
             "commands": [],
         });
+        if let Some(sha256) = pins.environment_sha256 {
+            record["environment_file"] = json!({
+                "source": self.root.join("rdm/bench/scbench").join(pins.environment),
+                "installed": dir.join("environment.yaml"),
+                "sha256": sha256,
+            });
+        }
         if schema2 {
             record["schema"] = json!(2);
             record["seeds"] = json!([1, 2, 3]);
@@ -872,8 +896,27 @@ fn report_writes_markdown_and_json() {
     assert_eq!(stdout, md);
     let report =
         json(&std::fs::read_to_string(run.join("rdm-scbench-report.json")).expect("json report"));
-    assert_eq!(report["schema"], 7);
+    assert_eq!(report["schema"], 8);
     assert_eq!(report["run"], json!(run));
+}
+
+#[test]
+fn report_names_the_runs_environment() {
+    let f = Fixture::new();
+    for (name, pins, want) in [
+        ("upstream", RecordPins::default(), "docker-python3.12-uv"),
+        (
+            "file",
+            on_environment_file(ENV_SHA256),
+            "environments/pinned.yaml@111111111111",
+        ),
+    ] {
+        let run = f.write_run(name, true, &pins, &main_units(Shift::default()));
+        let r = json(&ok(&report(&run, &["--format", "json"])));
+        assert_eq!(r["pins"]["environment"], want);
+        let md = std::fs::read_to_string(run.join("rdm-scbench-report.md")).expect("md report");
+        assert!(md.contains(&format!("- environment: `{want}`\n")), "{md}");
+    }
 }
 
 #[test]
@@ -895,7 +938,7 @@ fn report_names_a_malformed_scbench_file() {
 // --- Baselines -------------------------------------------------------------
 
 #[test]
-fn save_baseline_writes_the_five_pins() {
+fn save_baseline_writes_the_six_pins() {
     let f = Fixture::new();
     let run = f.write_run(
         "a",
@@ -915,6 +958,7 @@ fn save_baseline_writes_the_five_pins() {
             "problems_sha": PROBLEMS_SHA,
             "model": "opus-5.5",
             "claude_code_version": "2.1.322",
+            "environment": "docker-python3.12-uv",
         })
     );
     // `2026-07-01T14:30:05Z`: whole seconds.
@@ -1100,6 +1144,62 @@ fn baseline_comparison_flags_differing_pins() {
         cmp["unmatched_arms"],
         json!({ "current_only": ["extra"], "baseline_only": [] })
     );
+}
+
+/// `--baseline`'s comparison of a run with pins `current` against one saved
+/// with pins `saved`, and the markdown report.
+fn compare_pins(saved: &RecordPins, current: &RecordPins) -> (Value, String) {
+    let f = Fixture::new();
+    let a = f.write_run("a", true, saved, &main_units(Shift::default()));
+    ok(&report(&a, &["--save-baseline", "first"]));
+    let b = f.write_run("b", true, current, &main_units(Shift::default()));
+    let r = json(&ok(&report(
+        &b,
+        &["--baseline", "first", "--format", "json"],
+    )));
+    let md = std::fs::read_to_string(b.join("rdm-scbench-report.md")).expect("md report");
+    (r["baseline"].clone(), md)
+}
+
+#[test]
+fn baseline_comparison_flags_a_differing_environment() {
+    let file = "environments/pinned.yaml@111111111111";
+    let (cmp, md) = compare_pins(&RecordPins::default(), &on_environment_file(ENV_SHA256));
+    assert_eq!(cmp["comparable"], false);
+    assert_eq!(
+        cmp["pin_differences"],
+        json!([
+            { "pin": "environment", "current": file, "baseline": "docker-python3.12-uv" },
+        ])
+    );
+    assert!(
+        md.contains(&format!(
+            "not comparable: environment differs ({file} vs docker-python3.12-uv)"
+        )),
+        "{md}"
+    );
+}
+
+#[test]
+fn baseline_comparison_flags_an_environment_file_edited_in_place() {
+    let (cmp, _) = compare_pins(
+        &on_environment_file(ENV_SHA256),
+        &on_environment_file(EDITED_ENV_SHA256),
+    );
+    assert_eq!(cmp["comparable"], false);
+    assert_eq!(
+        cmp["pin_differences"],
+        json!([{
+            "pin": "environment",
+            "current": "environments/pinned.yaml@222222222222",
+            "baseline": "environments/pinned.yaml@111111111111",
+        }])
+    );
+    let (same, _) = compare_pins(
+        &on_environment_file(ENV_SHA256),
+        &on_environment_file(ENV_SHA256),
+    );
+    assert_eq!(same["comparable"], true, "{same}");
 }
 
 // --- Application code, tests and regressions --------------------------------
@@ -1620,7 +1720,7 @@ fn cost_per_lift_prices_only_a_lift_that_excludes_zero() {
     let f = Fixture::new();
     let run = lift_run(&f);
     let r = report_json(&run, &[]);
-    assert_eq!(r["schema"], 7);
+    assert_eq!(r["schema"], 8);
     let c = &r["cost_per_lift"];
     assert_eq!(c["against"], "just-solve");
     assert_eq!(
@@ -2782,7 +2882,7 @@ fn a_single_arm_reports_its_per_problem_slope_and_token_variance() {
         ],
     );
     let r = report_json(&run, &["--lift-against", "full-lane"]);
-    assert_eq!(r["schema"], 7);
+    assert_eq!(r["schema"], 8);
     let v = &arm(&r, "full-lane")["variance"];
     let keys: Vec<&str> = v
         .as_object()

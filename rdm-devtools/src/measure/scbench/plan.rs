@@ -107,6 +107,16 @@ pub struct ModelCopy {
     pub installed: PathBuf,
 }
 
+/// The copy of the manifest's environment file into the run's own directory,
+/// which the run, its evals and any resume read.
+#[derive(Debug, Clone, Serialize)]
+pub struct EnvironmentCopy {
+    /// The manifest's environment file.
+    pub source: PathBuf,
+    /// Its copy, `<out>/environment.yaml`: the path `slop-code` is given.
+    pub installed: PathBuf,
+}
+
 /// One unit of a run: one arm at one seed, with its generated configs and
 /// commands. The agent config, agent template and prompt are the arm's,
 /// shared by its seeds; the run config, run directory and plan repos are the
@@ -199,6 +209,9 @@ pub struct RunPlan {
     pub problems: Checkout,
     /// The model-file copy.
     pub model_file: ModelCopy,
+    /// The environment-file copy; `None` when the manifest names an
+    /// environment of the SCBench checkout.
+    pub environment_file: Option<EnvironmentCopy>,
     /// The units in seed-major order: every arm (in manifest order) for the
     /// first seed, then every arm for the next.
     pub arms: Vec<ArmPlan>,
@@ -463,7 +476,17 @@ pub fn build_plan(
         .map_or_else(|| "model.yaml".into(), std::ffi::OsStr::to_os_string);
     let installed = scbench_dir.join("configs/models").join(file_name);
 
+    let environment_file = manifest
+        .environment_file_source()
+        .map(|source| EnvironmentCopy {
+            source,
+            installed: paths.out_dir.join("environment.yaml"),
+        });
+
     let a = &manifest.agent;
+    let environment = environment_file
+        .as_ref()
+        .map_or_else(|| a.environment.clone(), |e| s(&e.installed));
     let units = seeds
         .iter()
         .flat_map(|&seed| manifest.arms.iter().map(move |arm| (seed, arm)));
@@ -506,7 +529,7 @@ pub fn build_plan(
                 .map_or_else(|| s(&scbench_dir.join(&arm.prompt)), s);
             let run_config = json!({
                 "agent": s(&agent_config_path),
-                "environment": a.environment,
+                "environment": environment,
                 "prompt": prompt_config,
                 "model": { "provider": a.provider, "name": a.model },
                 "thinking": a.thinking,
@@ -560,6 +583,7 @@ pub fn build_plan(
             problems_dir,
         ),
         model_file: ModelCopy { source, installed },
+        environment_file,
         arms,
         record_path: paths.out_dir.join(RECORD_FILE),
     }

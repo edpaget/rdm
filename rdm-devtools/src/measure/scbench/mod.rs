@@ -16,13 +16,16 @@
 //!    `--problems` selects ([`Manifest::select_problems`]), refusing an
 //!    unknown name before anything is read or spawned;
 //! 2. refuses an `--out` that exists and is non-empty (`--resume` takes an
-//!    existing one instead; see below);
+//!    existing one instead; see below), and a manifest environment file that
+//!    is missing or does not parse;
 //! 3. with `--dry-run`, prints the plan ([`plan`]) as JSON and stops;
 //! 4. resolves the rdm SHA (`git -C <manifest dir> rev-parse HEAD`);
 //! 5. probes the `uv`, Docker server and host `claude` versions;
 //! 6. provisions the SCBench and problem checkouts at their pins under
 //!    `--cache-dir` and copies the manifest's model file into
 //!    `<scbench>/configs/models/` (rdm's only addition to the checkout);
+//!    copies the manifest's environment file, when it names one, to
+//!    `<out>/environment.yaml`, which every unit and any resume reads;
 //! 7. for rdm arms, reads the SCBench environment's graded directory
 //!    ([`environment`]) and refuses a `[rdm] plan_root` inside it;
 //! 8. writes every arm's agent config (for an rdm arm, its rendered agent
@@ -229,7 +232,9 @@ pub fn run(
 /// selection naming no manifest arm or no `[problems] subset` problem, or
 /// selecting none ([`Manifest::select_arms`], [`Manifest::select_problems`];
 /// `--problems: no problem "<n>" in the manifest's [problems] subset; ...`,
-/// with nothing read or spawned and `--out` not created), a signal recorded
+/// with nothing read or spawned and `--out` not created), a manifest
+/// environment file that cannot be read or parsed (naming its path, with
+/// nothing spawned and `--out` not created), a signal recorded
 /// before the run starts (`interrupted by <SIG> before the run started; ...`,
 /// with nothing spawned and `--out` not created) or during it (see
 /// [`exec::execute`]); the binary prints it and exits 1.
@@ -266,6 +271,9 @@ pub fn run_with(
         None
     };
     let prompts = read_prompts(&manifest)?;
+    if let Some(source) = manifest.environment_file_source() {
+        environment::load(&source)?;
+    }
     if opts.dry_run {
         let plan = build_plan(
             &manifest,

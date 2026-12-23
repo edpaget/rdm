@@ -117,11 +117,14 @@ fn load(opts: &ImageOptions) -> Result<Target, String> {
     })
 }
 
+/// The manifest's environment file, else the SCBench checkout's config.
 fn environment_path(t: &Target) -> PathBuf {
-    environment::path(
-        &plan::scbench_dir(&t.cache_dir),
-        &t.manifest.agent.environment,
-    )
+    t.manifest.environment_file_source().unwrap_or_else(|| {
+        environment::path(
+            &plan::scbench_dir(&t.cache_dir),
+            &t.manifest.agent.environment,
+        )
+    })
 }
 
 /// The directory `build` writes the rendered template and agent config to.
@@ -292,14 +295,15 @@ fn expected_skills(toplevel: &Path) -> Result<BTreeSet<String>, String> {
 /// # Errors
 ///
 /// When the manifest cannot be loaded or has no `[rdm]` table, the checkout
-/// cannot be resolved, `scbench image build` has not provisioned the SCBench
-/// checkout yet, the SCBench environment config cannot be read or parsed, or
+/// cannot be resolved, the manifest names an environment of the SCBench
+/// checkout and `scbench image build` has not provisioned that checkout yet,
+/// the environment config cannot be read or parsed, or
 /// the checkout's `plugins/rdm/skills` directory cannot be read. A failed
 /// probe is not an error: it is printed and yields exit code 1.
 pub fn check(opts: &ImageOptions, stderr: &mut dyn Write) -> Result<u8, String> {
     let t = load(opts)?;
     let env_path = environment_path(&t);
-    if !env_path.is_file() {
+    if t.manifest.environment_file_source().is_none() && !env_path.is_file() {
         return Err(format!(
             "no SCBench environment at {}; run `rdm-measure scbench image build` first",
             env_path.display()

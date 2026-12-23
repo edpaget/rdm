@@ -24,9 +24,10 @@ use crate::process::{self, Interrupts};
 /// seed; 3 adds [`RunRecord::cache_dir`], [`RunRecord::resumes`],
 /// [`ArmRecord::run_finished`], [`ArmRecord::previous_interruptions`] and
 /// [`ArmRecord::plan_repo_restarts`] (`scbench run --resume`,
-/// [`super::resume`]). A record without `schema` (phases 1-4) has one per
-/// arm, at seed 1. A schema-2 record still loads and resumes.
-pub const RECORD_SCHEMA: u32 = 3;
+/// [`super::resume`]); 4 adds [`RunRecord::environment_file`]. A record
+/// without `schema` (phases 1-4) has one per arm, at seed 1. Schema-2 and
+/// schema-3 records still load and resume.
+pub const RECORD_SCHEMA: u32 = 4;
 
 /// The run record written to `<out>/rdm-scbench-run.json`.
 #[derive(Debug, Serialize, Deserialize)]
@@ -49,7 +50,12 @@ pub struct RunRecord {
     /// Tool versions the probes observed.
     pub observed: Observed,
     /// The installed model file, once copied.
-    pub model_file: Option<ModelFileRecord>,
+    pub model_file: Option<CopiedFileRecord>,
+    /// The run's own copy of the manifest's environment file, once copied;
+    /// `null` when the manifest names an environment of the SCBench checkout
+    /// and in a record before schema 4.
+    #[serde(default)]
+    pub environment_file: Option<CopiedFileRecord>,
     /// The seeds each selected arm runs with (`1..=n`).
     pub seeds: Vec<u64>,
     /// How many problems of one unit SCBench ran at once (`--workers`).
@@ -67,6 +73,18 @@ pub struct RunRecord {
     /// One entry per `scbench run --resume` of the run, in order.
     #[serde(default)]
     pub resumes: Vec<ResumeEntry>,
+}
+
+impl RunRecord {
+    /// The environment config this run uses: its own copy when it has one,
+    /// else `environment` (the manifest's value, a name) in the SCBench
+    /// checkout `scbench_dir`.
+    pub fn environment_path(&self, scbench_dir: &Path, environment: &str) -> PathBuf {
+        self.environment_file.as_ref().map_or_else(
+            || environment::path(scbench_dir, environment),
+            |f| f.installed.clone(),
+        )
+    }
 }
 
 /// The rdm checkout's identity.
@@ -91,12 +109,14 @@ pub struct Observed {
     pub claude: Option<String>,
 }
 
-/// The copied model file.
+/// A file the run copied from the manifest: its model file or its
+/// environment file.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct ModelFileRecord {
-    /// The manifest's model file.
+pub struct CopiedFileRecord {
+    /// The manifest's file.
     pub source: PathBuf,
-    /// Where it was installed in the SCBench checkout.
+    /// Where it was copied: the SCBench checkout (the model file) or the
+    /// run's directory (the environment file).
     pub installed: PathBuf,
     /// SHA-256 of its bytes.
     pub sha256: String,
@@ -895,6 +915,22 @@ pub(super) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+/// Copies `source` to `installed` and returns its record; `what` names the
+/// file in an error.
+fn copy_recorded(what: &str, source: &Path, installed: &Path) -> Result<CopiedFileRecord, String> {
+    let bytes = std::fs::read(source)
+        .map_err(|e| format!("cannot read {what} {}: {e}", source.display()))?;
+    write_file(installed, &bytes).map_err(|e| format!("cannot install {what}: {e}"))?;
+    Ok(CopiedFileRecord {
+        source: source.to_path_buf(),
+        installed: installed.to_path_buf(),
+        sha256: Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    })
+}
+
 /// Writes `value` to `path` as pretty JSON (which YAML readers accept).
 ///
 /// # Errors
@@ -965,6 +1001,7 @@ pub fn execute(
             rdm: RdmInfo::default(),
             observed: Observed::default(),
             model_file: None,
+            environment_file: None,
             seeds: seeds.to_vec(),
             workers,
             selected_arms: manifest.arms.iter().map(|a| a.name.clone()).collect(),
@@ -1045,27 +1082,23 @@ pub fn execute(
         ex.spawn(spec, Io::Quiet)
     })?;
 
+    // Both files are recorded in one save, so a record with a model file
+    // always has its environment copy too.
+    let e = plan.environment_file.as_ref();
+    ex.record.environment_file = e
+        .map(|e| copy_recorded("environment file", &e.source, &e.installed))
+        .transpose()?;
     let m = &plan.model_file;
-    let bytes = std::fs::read(&m.source)
-        .map_err(|e| format!("cannot read model file {}: {e}", m.source.display()))?;
-    write_file(&m.installed, &bytes).map_err(|e| format!("cannot install model file: {e}"))?;
-    ex.record.model_file = Some(ModelFileRecord {
-        source: m.source.clone(),
-        installed: m.installed.clone(),
-        sha256: Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
-    });
+    ex.record.model_file = Some(copy_recorded("model file", &m.source, &m.installed)?);
     ex.save()?;
 
     if let Some(rdm) = &manifest.rdm
         && plan.arms.iter().any(|a| a.image == ArmImage::Rdm)
     {
-        let env = environment::load(&environment::path(
-            &plan.scbench.dir,
-            &manifest.agent.environment,
-        ))?;
+        let env = environment::load(
+            &ex.record
+                .environment_path(&plan.scbench.dir, &manifest.agent.environment),
+        )?;
         for arm in &mut ex.record.arms {
             if arm.image == ArmImage::Rdm {
                 arm.graded_dir = Some(env.docker.workdir.clone());

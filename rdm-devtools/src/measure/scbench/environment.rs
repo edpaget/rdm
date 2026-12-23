@@ -1,6 +1,8 @@
-//! The SCBench environment an arm runs in
-//! (`<scbench>/configs/environments/<name>.yaml`), read for the one value rdm
-//! needs: the graded directory, `docker.workdir`.
+//! The SCBench environment an arm runs in: rdm's own file
+//! ([`super::manifest::Manifest::environment_file_source`]) or a config of
+//! the SCBench checkout (`<scbench>/configs/environments/<name>.yaml`). It is
+//! read for the two values rdm needs: the environment's `name` and the graded
+//! directory, `docker.workdir`.
 
 use std::path::{Path, PathBuf};
 

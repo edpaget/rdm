@@ -627,7 +627,7 @@ struct ScbenchReportArgs {
     /// beside the run's manifest) and flag any differing non-rdm pin.
     #[arg(long, value_name = "NAME", value_parser = flag_value)]
     baseline: Option<String>,
-    /// Save the run as baseline NAME with its five pins; refused when NAME
+    /// Save the run as baseline NAME with its six pins; refused when NAME
     /// already exists.
     #[arg(long, value_name = "NAME", value_parser = flag_value)]
     save_baseline: Option<String>,

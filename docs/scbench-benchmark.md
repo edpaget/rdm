@@ -159,7 +159,8 @@ not marked `opt_in` over the given seeds, then the report.
    | `uv not found (...)` / `uv is not usable (...)` | Install uv, or pass `--uv-bin` |
    | `the Docker daemon is not reachable (...)` | Start Docker, or pass `--docker-bin` |
    | `rdm image check failed (see above)` | The lines above name each failed probe; rebuild with `scbench image build` |
-   | `no SCBench environment at ...; run rdm-measure scbench image build first` | Run `scbench image build` |
+   | `no SCBench environment at ...; run rdm-measure scbench image build first` (only when the manifest names an upstream environment) | Run `scbench image build` |
+   | `cannot read SCBench environment ...` / `invalid SCBench environment ...` | Fix the manifest's `environment` path, or the file it names |
 
    Only whether the credential variable is set is checked. Its value is
    never printed or recorded.
@@ -360,6 +361,11 @@ fails on the import. The code can be correct and still score 0. The report
 counts these checkpoints per arm as `dependency_trap.trapped`, a failure
 type of its own.
 
+The pinned environment makes the spec name `uv run` wherever it names a
+launch command, but the trap remains. In a workspace whose `.venv` already
+holds the dependencies, `uv run` succeeds, so an agent can run the graded
+command, see it pass, and still be graded a failure.
+
 `scbench run` re-scores each trapped unit after its eval. It runs the same
 eval on a copy of the unit's output with that `pyproject.toml` removed from
 the trapped snapshots only. For a run made without it, use
@@ -408,13 +414,25 @@ sweep: scbench power".
 
 ## Recording a baseline
 
-A baseline is a run's report saved under a name, keyed by five pins:
+A baseline is a run's report saved under a name, keyed by six pins:
 
 - the rdm SHA (the checkout under test)
 - the SCBench SHA
 - the `scb-problems` SHA
 - the model
 - the Claude Code version
+- the environment: an upstream name, or a file's manifest path with the start
+  of its SHA-256
+
+Every arm runs on rdm's pinned copy of upstream's `docker-python3.12-uv`
+environment. Its one difference is that the specs name `uv run`, the command
+the grader runs, where upstream's name `python`. **Scores are therefore not
+directly comparable with published SlopCodeBench numbers, or with baselines
+taken on the upstream environment.** Four of the 20 problems
+(`etl_pipeline`, `dynamic_config_service_api`, `log_query` and
+`eve_market_tools`) name no launch command in any spec, so nothing changes
+for them. See [`bench/scbench/README.md`](../bench/scbench/README.md) § "The
+pinned environment".
 
 ```bash
 cargo run -q -p rdm-devtools --bin rdm-measure -- scbench report \
@@ -422,7 +440,7 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- scbench report \
 ```
 
 This writes `bench/scbench/baselines/<baseline>.json` beside the run's
-manifest. It holds the five pins, the run's report with every per-seed
+manifest. It holds the six pins, the run's report with every per-seed
 sample, the source run and the host `claude --version` the run observed.
 The name is an operator label matching `[A-Za-z0-9][A-Za-z0-9._-]*`. Saving
 is refused when a pin is missing (for a run that failed before resolving the
@@ -441,8 +459,10 @@ The report gains a baseline section. Each arm's current and baseline figures
 are shown side by side, with the difference and its interval. The rdm SHA is
 expected to differ, since it is the treatment. Any other pin that differs is
 flagged as **not comparable**, with both values: the runs measured different
-SCBench code, problems, models or Claude Code. Re-baseline then, rather than
-reading the difference. Arms present in only one run are listed. A
+SCBench code, problems, models, Claude Code or environments. Re-baseline
+then, rather than reading the difference. A baseline saved before the
+environment was a pin (report schema 7 or earlier) is always flagged, with
+`unknown` as its environment. Arms present in only one run are listed. A
 differing problem set is flagged the same way, as `problems`: a `--problems`
 plumbing run is never silently compared with a baseline over the full
 subset.

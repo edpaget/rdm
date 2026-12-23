@@ -39,6 +39,55 @@ no Opus 5.5 entry and loads models only from its own `configs/models/`, so
 the runner copies this file there. It is the only addition rdm makes to the
 SCBench checkout.
 
+### The pinned environment
+
+Every arm runs in `environments/docker-python3.12-uv-run.yaml`. It is a copy
+of upstream's `docker-python3.12-uv` config at the pinned SCBench commit, with
+one setting changed: `agent_command` is `uv run`, where upstream has `python`.
+
+Upstream shows the agent one launch command and grades with another. A
+checkpoint's spec said `python xjq.py ...`, while the grader ran
+`uv run xjq.py`. Now the spec names the command the grader runs. The grader's
+side is unchanged, and so are the image names, because `name` is still
+`python3.12`.
+
+What it does not do:
+
+- **It does not remove the dependency trap, or make it visible to the agent.**
+  See "The dependency trap and its re-score".
+- **It does not reach every problem.** The command appears only where a spec
+  uses upstream's `entry_command` placeholder. No checkpoint of
+  `etl_pipeline`, `dynamic_config_service_api`, `log_query` or
+  `eve_market_tools` does, so those agents still see no launch command. In
+  most other problems only some checkpoints show it.
+
+**Comparability.** The agent reads a different spec, so scores are not
+directly comparable with published SlopCodeBench numbers, or with runs and
+baselines on the upstream environment. The environment is one of the report's
+pins, so a comparison against such a baseline is flagged.
+
+In the manifest, an `environment` ending in `.yaml` is a file, relative to the
+manifest unless absolute; anything else names a config in the SCBench
+checkout. The runner copies a file to `<out>/environment.yaml` and passes that
+path to `slop-code`. `scbench run --dry-run` shows both paths under
+`plan.environment_file`, and each unit's `run_config.environment`. A file that
+is missing or does not parse is refused before anything is spawned.
+
+To see a problem's specs as an agent does, render them from the cached SCBench
+checkout. This starts no container and makes no model call:
+
+```bash
+cd bench/scbench/cache/slop-code-bench
+SCBENCH_PROBLEMS_PATH="$PWD/../scb-problems" SCBENCH_HOME="$PWD/../scbench-home" \
+  uv run slop-code utils render-prompts -p configs/prompts/just-solve.jinja \
+  -e <rdm checkout>/bench/scbench/environments/docker-python3.12-uv-run.yaml \
+  -o <dir> --problem xjq
+grep -n 'xjq.py \[' <dir>/part_1.md   # uv run xjq.py [OPTIONS] QUERY [INFILE]
+```
+
+When the manifest's SCBench commit changes, copy the environment again from
+the new commit and make the same one change.
+
 ## Prerequisites
 
 - Docker, with the daemon running. The runner probes
@@ -260,6 +309,14 @@ the value it used and leaves the run's own `workers` as it was.
 `--uv-bin`, `--docker-bin`, `--claude-bin` and `--stop-grace-secs` are
 accepted as for a run.
 
+**The environment.** A resume keeps the run's own environment, whatever the
+checkout's manifest names now. A run made on an environment file reads its
+`<out>/environment.yaml`, even if the source file is gone. A run made on an
+upstream name stays on that name. Switching it would change the prompts, so
+SlopCodeBench would re-run, and pay again for, every finished checkpoint whose
+spec shows the command, and one run would mix two treatments. To move to the
+pinned environment, start a fresh run.
+
 **The image.** Units that run an agent run in the image named from the
 record's rdm SHA (`slop-code:claude_code-<version>-rdm.<sha>-<env>`), never
 the checkout's HEAD, so every seed of one run measures the same lane. A
@@ -320,10 +377,23 @@ checkpoint's snapshot holds a `pyproject.toml`, `uv` builds the environment
 from it and ignores `requirements.txt`. So a `pyproject.toml` that only
 configures tools (say `[tool.pytest.ini_options]`) leaves every requirement
 uninstalled, and every test fails on the import. The task prompt asks for
-dependencies in `requirements.txt` and never says how the program is
-launched, so an agent can fall into this with correct code. A full-lane
-calibration on xjq scored 0 of 5 checkpoints this way; the same eval with
-that one file removed solved 2 of 5.
+dependencies in `requirements.txt`, and nothing the agent reads says that `uv`
+ignores that file, so an agent can fall into this with correct code. A
+full-lane calibration on xjq scored 0 of 5 checkpoints this way; the same eval
+with that one file removed solved 2 of 5.
+
+Naming the graded command in the spec (see "The pinned environment") does not
+make the trap visible from the agent's workspace. Checked in
+`slop-code:python3.12` with a program importing a dependency that only
+`requirements.txt` lists: `uv run app.py` succeeds where the workspace's
+`.venv` already holds the dependency, and fails with `ModuleNotFoundError` in
+a fresh workspace like the grader's. So an agent can run the exact graded
+command, see it pass, and still be graded a failure. The trap check and the
+re-score therefore stay necessary.
+
+`uv run` also leaves an untracked `uv.lock` in the workspace. A full-lane
+checkout, which must be clean for `rdm:land`, has to commit or ignore it
+before landing.
 
 A checkpoint **hits the dependency trap** when its `snapshot/` has both:
 
@@ -384,6 +454,7 @@ bench/scbench/
     scbench-home/             # SCBench's own cache (SCBENCH_HOME)
   runs/<name>/                # --out; git-ignored under bench/scbench/runs
     rdm-scbench-run.json      # the run record
+    environment.yaml          # the run's copy of the manifest's environment file
     <arm>/
       agent.yaml              # the generated agent config, shared by the seeds
       docker.j2               # rdm arms only: the rendered agent template
@@ -398,7 +469,7 @@ bench/scbench/
 The run record `rdm-scbench-run.json` sits beside the arm directories, never
 inside SCBench's `output/` trees. It holds:
 
-- `schema: 2`, `seeds` (`[1, ..., n]`) and `selected_arms`
+- `schema: 4`, `seeds` (`[1, ..., n]`) and `selected_arms`
 - `problems_filter`: the problems `--problems` selected, in manifest order,
   or `null` without it; the record's `manifest.problems` is then narrowed to
   them, as its arms are to `--arms`
@@ -406,6 +477,9 @@ inside SCBench's `output/` trees. It holds:
 - the rdm SHA
 - the observed `uv`, Docker and `claude` versions
 - the model file's source, installed path and SHA-256
+- `environment_file`: the same three for the environment file, or `null` when
+  the manifest names one of the SCBench checkout's environments
+  (`manifest.agent.environment` holds the manifest's value either way)
 - one entry per unit (arm and seed) in run order, with its `seed`, `group`,
   `verify` (the verify command the arm ran under, `[rdm] verify`; `null` for
   an upstream-prompt control), generated configs and run directory, and `finished`: the time its eval
@@ -458,12 +532,20 @@ or the per-checkpoint rows. The markdown header lists the problems, marked
 `(--problems)` when filtered.
 
 `--save-baseline <name>` also writes `baselines/<name>.json` beside the
-run's manifest, keyed by five pins: the rdm, SCBench and `scb-problems` SHAs,
-the model and the Claude Code version. It is refused when a pin is missing
-or the name already exists. `--baseline <name>` renders the run beside that
-baseline and flags any non-rdm pin that differs, and a differing problem set
-(a `--problems` run against a full one, say) as `problems`. Neither changes
-the exit code.
+run's manifest, keyed by six pins: the rdm, SCBench and `scb-problems` SHAs,
+the model, the Claude Code version and the environment. It is refused when a
+pin is missing or the name already exists. `--baseline <name>` renders the run
+beside that baseline and flags any non-rdm pin that differs, and a differing
+problem set (a `--problems` run against a full one, say) as `problems`.
+Neither changes the exit code.
+
+The `environment` pin (report schema 8) is the manifest's value. For a file,
+the first 12 hex digits of its SHA-256 follow
+(`environments/docker-python3.12-uv-run.yaml@<sha256>`), so two runs on
+different versions of one file are flagged. An upstream name stands alone,
+since the SCBench SHA pins that file. A baseline saved before schema 8 has no
+environment pin and is flagged as `unknown`: the file does not say which
+environment it ran on.
 
 ### The dependency trap in the report
 

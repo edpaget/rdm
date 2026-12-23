@@ -3,8 +3,10 @@
 //!
 //! Everything that decides what the run measures comes from the run's own
 //! record (`<out>/rdm-scbench-run.json`, [`exec::RunRecord`]): the manifest
-//! pins, arms, problems, seeds and the rdm SHA. Each unit (arm x seed) is
-//! classified (`classify_unit`) as
+//! pins, arms, problems, seeds and the rdm SHA. The environment is the run's
+//! own copy (`<out>/environment.yaml`), or the SCBench checkout's config for a
+//! run recorded on a name, whatever the checkout's manifest names now. Each
+//! unit (arm x seed) is classified (`classify_unit`) as
 //!
 //! - **skip**: it finished (run, eval and any dependency-trap re-score);
 //! - **rescore**: it finished, but its re-score is still pending;
@@ -445,7 +447,7 @@ pub fn run_with(
     let spawns_rdm = units
         .iter()
         .any(|u| u.action.spawns_agent() && record.arms[u.index].image == ArmImage::Rdm);
-    let env_path = environment::path(&plan::scbench_dir(&cache), &manifest.agent.environment);
+    let env_path = record.environment_path(&plan::scbench_dir(&cache), &manifest.agent.environment);
     let image_for = |env: &environment::Environment| {
         rdm_image::agent_image_name(&manifest.agent.claude_code_version, &sha, &env.name)
     };
@@ -846,6 +848,11 @@ mod tests {
         assert_eq!(r.schema, 2);
         assert_eq!(r.rdm.sha.as_deref(), Some("S"));
         assert_eq!(r.cache_dir, None);
+        assert!(r.environment_file.is_none());
+        assert_eq!(
+            r.environment_path(Path::new("/sc"), "docker-python3.12-uv"),
+            Path::new("/sc/configs/environments/docker-python3.12-uv.yaml")
+        );
         assert!(r.resumes.is_empty());
         let arm = &r.arms[0];
         assert_eq!(arm.image, ArmImage::Rdm);

@@ -80,7 +80,7 @@ pub const REPORT_JSON: &str = "rdm-scbench-report.json";
 /// The rendered markdown report's file name, beside the run record.
 pub const REPORT_MD: &str = "rdm-scbench-report.md";
 /// The report JSON's schema version.
-pub const REPORT_SCHEMA: u32 = 7;
+pub const REPORT_SCHEMA: u32 = 8;
 /// The arm lift is priced against when `--lift-against` is not given.
 pub const DEFAULT_LIFT_AGAINST: &str = "just-solve";
 /// The summary metrics lift is priced on, in report order.
@@ -120,7 +120,7 @@ pub struct ReportOptions {
     pub format: Format,
 }
 
-/// The five pins a run and a baseline are keyed by.
+/// The six pins a run and a baseline are keyed by.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pins {
     /// The rdm checkout under test (the treatment).
@@ -133,17 +133,25 @@ pub struct Pins {
     pub model: Option<String>,
     /// The Claude Code version both agent images install.
     pub claude_code_version: Option<String>,
+    /// The SCBench environment: the name of a config in the SCBench checkout
+    /// (whose content `scbench_sha` pins), or `<manifest value>@<first 12
+    /// hex digits of its SHA-256>` for a file the run copied, so a file
+    /// edited in place is a different pin. `None` in a baseline saved before
+    /// report schema 8.
+    #[serde(default)]
+    pub environment: Option<String>,
 }
 
 impl Pins {
     /// Every pin by name, in report order.
-    pub fn named(&self) -> [(&'static str, Option<&str>); 5] {
+    pub fn named(&self) -> [(&'static str, Option<&str>); 6] {
         [
             ("rdm_sha", self.rdm_sha.as_deref()),
             ("scbench_sha", self.scbench_sha.as_deref()),
             ("problems_sha", self.problems_sha.as_deref()),
             ("model", self.model.as_deref()),
             ("claude_code_version", self.claude_code_version.as_deref()),
+            ("environment", self.environment.as_deref()),
         ]
     }
 }
@@ -635,15 +643,33 @@ pub(super) struct RecordView {
     rdm: ShaView,
     pub(super) observed: ObservedView,
     problems_filter: Option<Vec<String>>,
-    model_file: Option<ModelFileView>,
+    model_file: Option<CopiedFileView>,
+    environment_file: Option<CopiedFileView>,
     arms: Vec<ArmView>,
 }
 
-/// The record's copied model file (`exec::ModelFileRecord`).
+impl RecordView {
+    /// [`Pins::environment`]: the manifest's value, with the start of the
+    /// copied file's SHA-256 when the run copied one.
+    fn environment_pin(&self) -> Option<String> {
+        let value = self.manifest.agent.environment.clone()?;
+        let sha256 = self
+            .environment_file
+            .as_ref()
+            .and_then(|f| f.sha256.as_deref());
+        Some(match sha256 {
+            Some(hex) => format!("{value}@{}", hex.get(..12).unwrap_or(hex)),
+            None => value,
+        })
+    }
+}
+
+/// A file the record says the run copied (`exec::CopiedFileRecord`).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct ModelFileView {
+struct CopiedFileView {
     source: Option<PathBuf>,
+    sha256: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -675,6 +701,7 @@ struct AgentView {
     model: Option<String>,
     claude_code_version: Option<String>,
     pass_policy: Option<String>,
+    environment: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -2009,6 +2036,7 @@ pub(super) fn build(
             problems_sha: m.problems.sha.clone(),
             model: m.agent.model.clone(),
             claude_code_version: m.agent.claude_code_version.clone(),
+            environment: record.environment_pin(),
         },
         problems: m.problems.subset.clone(),
         problems_filter: record.problems_filter.clone(),

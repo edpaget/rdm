@@ -29,6 +29,16 @@ const FULL_LANE_LIMITS: &str = "step_limit = 4321\ncost_limit = 12.5\nnet_cost_l
 /// The `[rdm] verify` every stand-in manifest carries.
 const STAND_IN_VERIFY: &str = "pytest -q && ruff check";
 
+/// The stand-in SCBench checkout's environment, by name.
+const UPSTREAM_ENVIRONMENT: &str = "docker-python3.12-uv";
+
+/// The stand-in rdm repo's own environment file, relative to its manifest.
+const PINNED_ENVIRONMENT: &str = "environments/pinned.yaml";
+
+/// [`PINNED_ENVIRONMENT`]'s bytes; its `workdir` is not the checkout's.
+const PINNED_ENVIRONMENT_TEXT: &str = "type: docker\nname: python3.12\ndocker:\n  \
+     workdir: /pinned\ncommands:\n  command: uv run\n  agent_command: uv run\n";
+
 /// Values a stand-in manifest is written with.
 struct Spec {
     provider: &'static str,
@@ -40,6 +50,9 @@ struct Spec {
     /// `None` writes a stand-in model file into the rdm repo and points the
     /// manifest at it relatively.
     model_file: Option<PathBuf>,
+    /// The `[agent] environment`: the checkout's config by name, or
+    /// [`PINNED_ENVIRONMENT`], the rdm repo's stand-in file.
+    environment: &'static str,
     /// Adds a third arm, `just-solve-rdm`, with `image = "rdm"`.
     rdm_arm: bool,
     /// An explicit `group` written on the `just-solve-rdm` arm; `None`
@@ -64,6 +77,7 @@ impl Default for Spec {
             step_limit: 100,
             pass_policy: "all-cases",
             model_file: None,
+            environment: UPSTREAM_ENVIRONMENT,
             rdm_arm: false,
             rdm_arm_group: None,
             full_lane: false,
@@ -204,7 +218,7 @@ model_file = "{model_file}"
 thinking = "{thinking}"
 claude_code_version = "{version}"
 pass_policy = "{pass_policy}"
-environment = "docker-python3.12-uv"
+environment = "{environment}"
 step_limit = {step_limit}
 cost_limit = 0
 net_cost_limit = 0
@@ -229,6 +243,7 @@ verify = "{STAND_IN_VERIFY}"
             thinking = spec.thinking,
             version = spec.claude_code_version,
             pass_policy = spec.pass_policy,
+            environment = spec.environment,
             step_limit = spec.step_limit,
             rdm_arm = if spec.rdm_arm {
                 format!(
@@ -265,6 +280,10 @@ verify = "{STAND_IN_VERIFY}"
                     "bench/scbench/models/opus-5.5.yaml",
                     "internal_name: stand-in\npricing:\n  input: 4\n  output: 20\n  \
                      cache_read: 0.2\n  cache_write: 5\n",
+                ),
+                (
+                    "bench/scbench/environments/pinned.yaml",
+                    PINNED_ENVIRONMENT_TEXT,
                 ),
                 ("bench/scbench/agent/Dockerfile", "FROM scratch\n"),
                 ("bench/scbench/agent/docker.j2", &template),
@@ -852,7 +871,8 @@ fn run_seeds_run_each_selected_arm_per_seed() {
     assert_eq!(b.argvs("uv"), expected);
 
     let record = b.record();
-    assert_eq!(record["schema"], 3);
+    assert_eq!(record["schema"], 4);
+    assert_eq!(record["environment_file"], Value::Null);
     assert_eq!(record["seeds"], json!([1, 2, 3]));
     assert_eq!(record["selected_arms"], json!(["just-solve", "anti_slop"]));
     let arms = record["arms"].as_array().expect("arms");
@@ -1395,6 +1415,23 @@ fn image_build_uses_checkout_context_and_labels_head() {
     assert!(
         template.contains(&format!("COPY --from=rdm-scbench-payload:{head}")),
         "{template}"
+    );
+}
+
+#[test]
+fn image_build_uses_the_manifests_environment_file() {
+    let b = Bench::new(&Spec {
+        environment: PINNED_ENVIRONMENT,
+        ..Spec::default()
+    });
+    ok(&b.image("build", &[]));
+    let uv = b.argvs("uv");
+    assert_eq!(uv.len(), 1, "{uv:?}");
+    let built = uv[0].iter().position(|a| a == "build-agent");
+    let env_arg = &uv[0][built.expect("build-agent") + 2];
+    assert_eq!(
+        env_arg,
+        &p(&b.rdm_dir().join("bench/scbench").join(PINNED_ENVIRONMENT))
     );
 }
 
@@ -4576,6 +4613,104 @@ fn committed_plan_floor_arms_load_and_set_their_models_tables() {
     assert!(!cache.exists() && !out.exists());
 }
 
+// --- The pinned environment -------------------------------------------------
+
+#[test]
+fn committed_manifest_runs_every_arm_on_the_pinned_environment() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (cache, out) = (tmp.path().join("cache"), tmp.path().join("out"));
+    let floors = "plan-floor.low-escalating,plan-floor.shipped,plan-floor.low-flat";
+    let shipped = repo_root().join("bench/scbench/environments/docker-python3.12-uv-run.yaml");
+    for (plan, arms) in [
+        (committed_plan(&cache, &out), LADDER.len()),
+        (committed_plan_for(&cache, &out, floors), 3),
+    ] {
+        let units = plan["plan"]["arms"].as_array().expect("arms");
+        assert_eq!(units.len(), arms);
+        for unit in units {
+            assert_eq!(
+                unit["run_config"]["environment"],
+                p(&out.join("environment.yaml")),
+                "{}",
+                unit["name"]
+            );
+        }
+        let file = &plan["plan"]["environment_file"];
+        assert_eq!(file["installed"], p(&out.join("environment.yaml")));
+        let source = PathBuf::from(file["source"].as_str().expect("source"));
+        assert_eq!(
+            std::fs::canonicalize(&source).expect("the source exists"),
+            std::fs::canonicalize(&shipped).expect("the shipped file exists")
+        );
+        // The two values a checkpoint's spec and its grader launch with.
+        let env: Value =
+            serde_saphyr::from_str(&std::fs::read_to_string(&source).expect("environment"))
+                .expect("the environment is YAML");
+        assert_eq!(env["commands"]["command"], "uv run");
+        assert_eq!(env["commands"]["agent_command"], "uv run");
+        // The base and agent image names are the upstream environment's.
+        assert_eq!(env["name"], "python3.12");
+    }
+}
+
+#[test]
+fn an_environment_file_is_copied_recorded_and_passed_to_slop_code() {
+    let b = Bench::new(&Spec {
+        rdm_arm: true,
+        environment: PINNED_ENVIRONMENT,
+        ..Spec::default()
+    });
+    // The first unit stops the run: the copy must already be there.
+    b.scenario(
+        "uv",
+        &json!({ "default": { "exit": 1 } }),
+        &[(&["--version"], json!({ "stdout": "uv 0.0.0-fake\n" }))],
+    );
+    fails(&b.run(&["--arms", "just-solve-rdm"]));
+    let installed = b.out.join("environment.yaml");
+    assert_eq!(
+        std::fs::read_to_string(&installed).expect("installed environment"),
+        PINNED_ENVIRONMENT_TEXT
+    );
+    let run_yaml = read_json(&b.out.join("just-solve-rdm/seed-1/run.yaml"));
+    assert_eq!(run_yaml["environment"], p(&installed));
+    let record = b.record();
+    let sha256: String = Sha256::digest(PINNED_ENVIRONMENT_TEXT.as_bytes())
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect();
+    assert_eq!(
+        record["environment_file"],
+        json!({
+            "source": b.rdm_dir().join("bench/scbench").join(PINNED_ENVIRONMENT),
+            "installed": installed,
+            "sha256": sha256,
+        })
+    );
+    assert_eq!(
+        record["manifest"]["agent"]["environment"],
+        PINNED_ENVIRONMENT
+    );
+    assert_eq!(record["arms"][0]["graded_dir"], "/pinned");
+}
+
+#[test]
+fn a_missing_environment_file_is_refused_before_anything_is_spawned() {
+    let b = Bench::new(&Spec {
+        environment: "environments/absent.yaml",
+        ..Spec::default()
+    });
+    let absent = p(&b.rdm_dir().join("bench/scbench/environments/absent.yaml"));
+    for extra in [&["--dry-run"][..], &[]] {
+        let err = fails(&b.run(extra));
+        assert!(err.contains(&absent), "{extra:?}: {err}");
+        for role in ["uv", "docker", "claude"] {
+            assert!(b.calls(role).is_none(), "{extra:?}: {role} was spawned");
+        }
+        assert!(!b.out.exists() && !b.cache.exists(), "{extra:?}");
+    }
+}
+
 // --- The dependency trap's re-score -----------------------------------------
 
 /// A `pyproject.toml` that only configures pytest: no project dependencies.
@@ -5213,6 +5348,40 @@ fn resume_runs_in_the_image_of_the_recorded_rdm_sha() {
         .filter(|c| strs(&c["argv"]).iter().any(|a| a == "rev-parse"))
         .count();
     assert_eq!(rev_parses, 1, "only the original run resolved the SHA");
+}
+
+#[test]
+fn resume_keeps_the_runs_own_environment() {
+    let b = Bench::new(&Spec {
+        rdm_arm: true,
+        environment: PINNED_ENVIRONMENT,
+        ..Spec::default()
+    });
+    let seed1 = unit_output(&b, "just-solve-rdm", 1);
+    cut_off_run(&b, "just-solve-rdm", 2, 1, Some(vec![saved_config()]));
+
+    // The checkout moves on: its file is gone and its manifest names the
+    // upstream environment.
+    std::fs::remove_file(b.rdm_dir().join("bench/scbench").join(PINNED_ENVIRONMENT))
+        .expect("remove the source");
+    let manifest = std::fs::read_to_string(&b.manifest).expect("manifest");
+    write(
+        &b.manifest,
+        &manifest.replace(PINNED_ENVIRONMENT, UPSTREAM_ENVIRONMENT),
+    );
+    resume_places(&b, &seed1, &[saved_config()]);
+    ok(&b.resume(&[]));
+
+    let installed = b.out.join("environment.yaml");
+    let started = read_json(&b.out.join("just-solve-rdm/seed-2/run.yaml"));
+    assert_eq!(started["environment"], p(&installed));
+    assert_eq!(
+        std::fs::read_to_string(&installed).expect("installed environment"),
+        PINNED_ENVIRONMENT_TEXT
+    );
+    for arm in b.record()["arms"].as_array().expect("arms") {
+        assert!(arm["finished"].is_string(), "{arm}");
+    }
 }
 
 #[test]

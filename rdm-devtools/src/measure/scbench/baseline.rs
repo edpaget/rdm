@@ -1,12 +1,14 @@
-//! Baselines: a run's report saved under a name with its five pins, and the
+//! Baselines: a run's report saved under a name with its six pins, and the
 //! comparison of a later run against it.
 //!
 //! A baseline lives at `<manifest dir>/baselines/<name>.json`, beside the
 //! manifest the run loaded (the checkout under test's `bench/scbench/`), so a
 //! committed baseline is a checked-in record. The name is an operator label;
-//! the pins (rdm, SCBench and `scb-problems` SHAs, the model and the Claude
-//! Code version) are the key. A comparison flags every non-rdm pin that
-//! differs, since the rdm SHA is the treatment, and never gates.
+//! the pins (rdm, SCBench and `scb-problems` SHAs, the model, the Claude Code
+//! version and the environment) are the key. A comparison flags every non-rdm
+//! pin that differs, since the rdm SHA is the treatment, and never gates. A
+//! baseline saved before the environment was a pin has none, and is flagged:
+//! which environment it ran on cannot be read from it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,7 +31,7 @@ pub struct Baseline {
     pub name: String,
     /// RFC 3339 time it was saved.
     pub saved: String,
-    /// The five pins, all present.
+    /// The six pins, all present in a baseline this version saves.
     pub pins: Pins,
     /// The host `claude --version` the run observed (information only; the
     /// pinned version is `pins.claude_code_version`).
@@ -174,8 +176,8 @@ pub fn prepare(
     for (pin, value) in report.pins.named() {
         if value.is_none_or(str::is_empty) {
             return Err(format!(
-                "--save-baseline: the run records no {pin}; a baseline needs all five pins \
-                 (rdm_sha, scbench_sha, problems_sha, model, claude_code_version)"
+                "--save-baseline: the run records no {pin}; a baseline needs all six pins \
+                 (rdm_sha, scbench_sha, problems_sha, model, claude_code_version, environment)"
             ));
         }
     }
@@ -374,6 +376,7 @@ mod tests {
                 problems_sha: some("c"),
                 model: some("m"),
                 claude_code_version: some("v"),
+                environment: some("e"),
             },
             problems: problems.iter().map(|&p| p.to_owned()).collect(),
             problems_filter: None,
@@ -466,7 +469,15 @@ mod tests {
         assert!(old.report.arms[0].checkpoints[0].application.is_empty());
         let c = compare(&report_over(&[]), &old);
         assert!(!c.baseline_has_split);
-        assert!(c.comparable);
+        assert_eq!(
+            c.pin_differences,
+            [PinDifference {
+                pin: "environment".to_owned(),
+                current: Some("e".to_owned()),
+                baseline: None,
+            }]
+        );
+        assert!(!c.comparable);
         let mut md = String::new();
         render_markdown(&mut md, &c, &[]);
         assert!(md.contains("predates the application/tests split"), "{md}");

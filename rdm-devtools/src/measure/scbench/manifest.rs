@@ -91,7 +91,10 @@ pub struct Agent {
     pub claude_code_version: String,
     /// The evaluation pass policy.
     pub pass_policy: String,
-    /// The SCBench environment name.
+    /// The SCBench environment every arm runs in. A value ending in `.yaml`
+    /// is a file, relative to the manifest's directory unless absolute;
+    /// anything else names a config in the SCBench checkout
+    /// (`configs/environments/<name>.yaml`).
     pub environment: String,
     /// The agent's step limit.
     pub step_limit: u64,
@@ -1018,12 +1021,14 @@ impl Manifest {
 
     /// The model file's absolute source path.
     pub fn model_file_source(&self) -> PathBuf {
-        let p = Path::new(&self.agent.model_file);
-        if p.is_absolute() {
-            p.to_path_buf()
-        } else {
-            self.dir.join(p)
-        }
+        self.dir.join(&self.agent.model_file)
+    }
+
+    /// The absolute path of the environment file [`Agent::environment`]
+    /// names; `None` when it names a config in the SCBench checkout.
+    pub fn environment_file_source(&self) -> Option<PathBuf> {
+        let value = &self.agent.environment;
+        value.ends_with(".yaml").then(|| self.dir.join(value))
     }
 
     fn validate(&self) -> Result<(), String> {
@@ -1263,6 +1268,21 @@ prompt = "configs/prompts/anti_slop.jinja"
         let t = text().replace("\"models/opus-5.5.yaml\"", "\"/abs/x.yaml\"");
         let m = parse(&t).expect("valid");
         assert_eq!(m.model_file_source(), PathBuf::from("/abs/x.yaml"));
+    }
+
+    #[test]
+    fn a_yaml_environment_is_a_file_and_anything_else_a_name() {
+        let source = |environment: &str| {
+            parse(&text().replace("docker-python3.12-uv", environment))
+                .expect("valid")
+                .environment_file_source()
+        };
+        assert_eq!(source("docker-python3.12-uv"), None);
+        assert_eq!(
+            source("environments/e.yaml"),
+            Some(PathBuf::from("/m/environments/e.yaml"))
+        );
+        assert_eq!(source("/abs/e.yaml"), Some(PathBuf::from("/abs/e.yaml")));
     }
 
     #[test]

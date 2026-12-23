@@ -6,9 +6,12 @@
 //! and ignores `requirements.txt`, so a `pyproject.toml` that only configures
 //! tools (`[tool.pytest.ini_options]`, no `[project]` dependencies) leaves
 //! every requirement uninstalled and every test fails on the import. The
-//! task prompt asks for dependencies in `requirements.txt` and never says how
-//! the program is launched, so a careful agent can fall into this without
-//! the code being wrong.
+//! task prompt asks for dependencies in `requirements.txt`. On the manifest's
+//! environment a spec that shows a launch command shows `uv run`, but nothing
+//! says that `uv` ignores `requirements.txt`. Running that command does not
+//! show it either: in a workspace whose `.venv` already holds the
+//! dependencies it succeeds, and only the grader's fresh one fails. So a
+//! careful agent can still fall into this without the code being wrong.
 //!
 //! A checkpoint **hits the dependency trap** ([`snapshot_trapped`]) when its
 //! [`SNAPSHOT_DIR`] has a [`PYPROJECT_FILE`] that declares no project
