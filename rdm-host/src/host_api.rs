@@ -425,8 +425,9 @@ pub trait Host {
     ///
     /// `rdm_kernel::Error::WriteRefused` when a `pre-write` subscriber
     /// refused it, the call already holds a refusal, it changes a
-    /// contributed field to a value the field may not hold, or an event is
-    /// being delivered; otherwise as [`rdm_kernel::Store::write`].
+    /// contributed field to a value the field may not hold, an event is
+    /// being delivered, or a slot of a page is being filled; otherwise as
+    /// [`rdm_kernel::Store::write`].
     fn write_path(&mut self, path: &RelPath, content: String) -> rdm_kernel::Result<()>;
 
     /// Stages the deletion of `path`.
@@ -476,9 +477,12 @@ pub trait Host {
     /// [`crate::Error::Reentrant`], [`crate::Error::ExtensionUnavailable`],
     /// [`crate::Error::TopLevelOnly`] for a host operation (`repo.*`,
     /// `session.*`, `remote.*`), which runs only as a top-level call,
-    /// or, while an event is delivered, [`crate::Error::WriteInEvent`] for a
-    /// mutating operation — or, while a slot is filled,
-    /// [`crate::Error::WriteInFragment`] — before anything runs; otherwise
+    /// [`crate::Error::CallNotServed`] when the adapter's guard refuses the
+    /// operation, or when it is called while a slot is filled and the time
+    /// for that is spent, or, while an event is delivered,
+    /// [`crate::Error::WriteInEvent`] for a mutating operation — or, while a
+    /// slot is filled, [`crate::Error::WriteInFragment`] — before anything
+    /// runs; otherwise
     /// what the operation fails with, or — when its extension is an executable
     /// one — [`crate::Error::DeadlineExceeded`] when it did not answer
     /// within its deadline and was stopped, or
