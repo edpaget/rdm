@@ -1,11 +1,12 @@
 //! `rdm model show` and `rdm model resolve`, and the other surfaces that
 //! read or carry the `[models]` policy: `rdm agent-config claude --agents`
 //! and `--skills`, `rdm op call model.*`, and `rdm config set` rewriting a
-//! config that holds a `[models]` table.
+//! config that holds a `[models]` table. Also what `rdm agent-config`
+//! refuses, and `rdm config get --raw`.
 //!
 //! The plan root is an empty directory unless the case makes it a plan repo.
 
-use crate::harness::{Case, Step, Suite, file, rdm, tree, write};
+use crate::harness::{ALL_FORMATS, Case, Step, Suite, file, rdm, tree, write};
 
 const SUITE: Suite = Suite {
     name: "model",
@@ -373,6 +374,23 @@ fn resolve_rework() {
     ]);
 }
 
+/// Markdown prints the bare id, as human does, and a `[models]` key rdm does
+/// not know leaves the JSON an object.
+#[test]
+fn resolve_markdown_and_unknown_key() {
+    SUITE.check(&[
+        case(
+            "resolve-default-plan.markdown",
+            &["model", "resolve", "plan", "--format", "markdown"],
+        ),
+        case(
+            "resolve-unknown-key.json",
+            &["model", "resolve", "plan", "--format", "json"],
+        )
+        .after(repo(UNKNOWN_KEY)),
+    ]);
+}
+
 #[test]
 fn error_in_arguments() {
     SUITE.check(&[
@@ -471,6 +489,62 @@ fn agent_config_errors() {
     SUITE.check(&cases);
 }
 
+/// `agent-config` with each set of arguments, in order.
+fn refused_agent_config(name: &str, runs: &[&[&str]]) -> Case {
+    let run = |args: &&[&str]| rdm("{outside}", &[&["agent-config"], *args].concat()).into();
+    Case::new(name, runs.iter().map(run).collect())
+}
+
+#[test]
+fn refuse_agent_config_flags() {
+    let out = "{plan}/out";
+    SUITE.check(&[
+        refused_agent_config(
+            "refuse-agent-config-destination",
+            &[
+                &["claude", "--skills"],
+                &["claude", "--plugin"],
+                &["claude", "--user", "--out", out],
+                &["claude", "--plugin", "--user"],
+                &["claude", "--plugin", "--skills", "--out", out],
+            ],
+        ),
+        refused_agent_config(
+            "refuse-agent-config-unknown-flag",
+            &[
+                &["claude", "--principles-file", "x"],
+                &["claude", "--skills", "--hooks", "--out", out],
+                &["claude", "--skills", "--mcp", "--out", out],
+                &["pi", "--mcp"],
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn refuse_agent_config_platforms() {
+    let out = "{plan}/out";
+    SUITE.check(&[
+        refused_agent_config("refuse-agent-config-platform", &[&["vim"]]),
+        refused_agent_config(
+            "refuse-agent-config-skills-platform",
+            &[
+                &["agents-md", "--skills", "--out", out],
+                &["cursor", "--skills", "--out", out],
+            ],
+        ),
+        refused_agent_config(
+            "refuse-agent-config-plugin-platform",
+            &[
+                &["agents-md", "--plugin", "--out", out],
+                &["cursor", "--plugin", "--out", out],
+                &["copilot", "--plugin", "--out", out],
+                &["pi", "--plugin", "--out", out],
+            ],
+        ),
+    ]);
+}
+
 /// `op call <op>` in a plan repo.
 fn op(name: &str, op: &str, input: &str) -> Case {
     case(name, &["op", "call", op, "--input", input]).after(init())
@@ -527,6 +601,22 @@ fn op_show() {
 #[test]
 fn op_show_errors() {
     SUITE.check(&op_errors("op-show", "model.show", "{}"));
+}
+
+/// `config get --raw` prints a set key's value alone, and nothing for an
+/// unset one, in every format.
+#[test]
+fn config_get_raw() {
+    let mut steps = Vec::new();
+    for key in ["default_branch", "remote.default"] {
+        for format in ALL_FORMATS {
+            let args = ["config", "get", key, "--raw", "--format", format];
+            steps.push(rdm("{outside}", &args).into());
+        }
+    }
+    SUITE.check(&[Case::new("config-get-raw", steps)
+        .after(init())
+        .after(repo("default_branch = \"trunk\"\n"))]);
 }
 
 /// `config set` keeps the `[models]` table it rewrites.

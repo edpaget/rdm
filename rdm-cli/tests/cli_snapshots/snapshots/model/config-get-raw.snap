@@ -1,0 +1,40 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm config get default_branch --raw --format human
+status: 0
+--- stdout
+trunk
+--- stderr
+$ rdm config get default_branch --raw --format json
+status: 0
+--- stdout
+trunk
+--- stderr
+$ rdm config get default_branch --raw --format markdown
+status: 0
+--- stdout
+trunk
+--- stderr
+$ rdm config get default_branch --raw --format table
+status: 0
+--- stdout
+trunk
+--- stderr
+$ rdm config get remote.default --raw --format human
+status: 0
+--- stdout
+--- stderr
+$ rdm config get remote.default --raw --format json
+status: 0
+--- stdout
+--- stderr
+$ rdm config get remote.default --raw --format markdown
+status: 0
+--- stdout
+--- stderr
+$ rdm config get remote.default --raw --format table
+status: 0
+--- stdout
+--- stderr
+--- end

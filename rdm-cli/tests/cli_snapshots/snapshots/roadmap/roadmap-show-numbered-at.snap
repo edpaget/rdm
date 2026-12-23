@@ -1,0 +1,22 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm roadmap update alpha --body A rewritten roadmap. --no-edit --project test
+status: 0
+--- stdout
+Updated roadmap 'alpha'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap show alpha --numbered --project test
+status: 0
+--- stdout
+     1	A rewritten roadmap.
+--- stderr
+$ rdm roadmap show alpha --numbered --at <fixture> --project test
+status: 0
+--- stdout
+     1	The alpha roadmap.
+     2	
+     3	It has four phases.
+--- stderr
+--- end

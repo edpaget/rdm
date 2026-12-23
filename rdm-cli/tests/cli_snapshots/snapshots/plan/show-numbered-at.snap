@@ -1,0 +1,22 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm plan update plan-b --body A rewritten plan. --no-edit --project test
+status: 0
+--- stdout
+Updated plan 'plan-b' → status: draft (derived from reviews)
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm plan show plan-b --numbered --project test
+status: 0
+--- stdout
+     1	A rewritten plan.
+--- stderr
+$ rdm plan show plan-b --numbered --at <fixture> --project test
+status: 0
+--- stdout
+     1	Parse with a hand-written lexer.
+     2	
+     3	Then test the parser.
+--- stderr
+--- end

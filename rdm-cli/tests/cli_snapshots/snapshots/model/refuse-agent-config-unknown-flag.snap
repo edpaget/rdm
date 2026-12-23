@@ -1,0 +1,48 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm agent-config claude --principles-file x
+status: 2
+--- stdout
+--- stderr
+error: unexpected argument '--principles-file' found
+
+  tip: to pass '--principles-file' as a value, use '-- --principles-file'
+
+Usage: rdm agent-config <PLATFORM>
+
+For more information, try '--help'.
+$ rdm agent-config claude --skills --hooks --out <root>/out
+status: 2
+--- stdout
+--- stderr
+error: unexpected argument '--hooks' found
+
+  tip: to pass '--hooks' as a value, use '-- --hooks'
+
+Usage: rdm agent-config --skills <PLATFORM>
+
+For more information, try '--help'.
+$ rdm agent-config claude --skills --mcp --out <root>/out
+status: 2
+--- stdout
+--- stderr
+error: unexpected argument '--mcp' found
+
+  tip: to pass '--mcp' as a value, use '-- --mcp'
+
+Usage: rdm agent-config --skills <PLATFORM>
+
+For more information, try '--help'.
+$ rdm agent-config pi --mcp
+status: 2
+--- stdout
+--- stderr
+error: unexpected argument '--mcp' found
+
+  tip: to pass '--mcp' as a value, use '-- --mcp'
+
+Usage: rdm agent-config <PLATFORM>
+
+For more information, try '--help'.
+--- end

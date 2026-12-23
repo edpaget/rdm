@@ -729,6 +729,28 @@ fn source_moved_head() {
     ]);
 }
 
+/// The JSON of `review source --no-code`, at the expected head and at another.
+#[test]
+fn source_no_code_json() {
+    SUITE.check(&[Case::new(
+        "source-no-code-json",
+        vec![
+            add("task/fix-it"),
+            source("task/fix-it", &["--no-code", "--format", "json"]),
+            source(
+                "task/fix-it",
+                &[
+                    "--no-code",
+                    "--expected-head",
+                    "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+                    "--format",
+                    "json",
+                ],
+            ),
+        ],
+    )]);
+}
+
 #[test]
 fn refuse_source() {
     SUITE.check(&[

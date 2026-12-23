@@ -1,5 +1,6 @@
-//! Every `rdm roadmap` and `rdm phase` command, `rdm project list` and
-//! `show`, `rdm next`, `rdm list` and the roadmap side of `rdm tree`.
+//! Every `rdm roadmap` and `rdm phase` command, `rdm project list`, `show`
+//! and `create`, `rdm next`, `rdm list`, `rdm backlog report` and the roadmap
+//! side of `rdm tree`.
 //!
 //! The plan items are hand-written files with fixed dates, committed to the
 //! plan repo with a fixed identity and fixed dates, so `--at` has a revision
@@ -719,6 +720,46 @@ fn roadmap_show_options() {
         case("refuse-roadmap-show-missing", &["roadmap", "show", "nope"]),
     ]);
     SUITE.check(&cases);
+}
+
+/// `show`, a `roadmap show` or `phase show`, with `--numbered`: before and
+/// after the body `update` writes, and with what it refuses.
+fn check_numbered(kind: &str, show: &[&str], update: &[&str]) {
+    let numbered = |extra: &[&str]| outside(&[show, &["--numbered"], extra].concat());
+    SUITE.check(&[
+        Case::new(
+            &format!("{kind}-show-numbered-at"),
+            vec![
+                outside(update),
+                numbered(&[]),
+                numbered(&["--at", "{fixture}"]),
+            ],
+        ),
+        Case::new(
+            &format!("refuse-{kind}-show-numbered"),
+            vec![
+                numbered(&["--format", "json"]),
+                numbered(&["--format", "table"]),
+                numbered(&["--no-body"]),
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn roadmap_show_numbered() {
+    check_numbered(
+        "roadmap",
+        &["roadmap", "show", "alpha"],
+        &[
+            "roadmap",
+            "update",
+            "alpha",
+            "--body",
+            "A rewritten roadmap.",
+            "--no-edit",
+        ],
+    );
 }
 
 #[test]
@@ -1446,6 +1487,24 @@ fn phase_show_options() {
 }
 
 #[test]
+fn phase_show_numbered() {
+    check_numbered(
+        "phase",
+        &["phase", "show", "2", "--roadmap", "alpha"],
+        &[
+            "phase",
+            "update",
+            "2",
+            "--roadmap",
+            "alpha",
+            "--body",
+            "A rewritten phase.",
+            "--no-edit",
+        ],
+    );
+}
+
+#[test]
 fn phase_show_at() {
     let mut cases = Vec::new();
     for format in ["human", "json", "markdown"] {
@@ -2023,6 +2082,18 @@ fn phase_update_body_and_refusals() {
                 "--no-edit",
             ],
         ),
+        case(
+            "refuse-phase-update-source-without-status",
+            &[
+                "phase",
+                "update",
+                "2",
+                "--roadmap",
+                "alpha",
+                "--source",
+                "/nowhere",
+            ],
+        ),
     ]);
 }
 
@@ -2551,7 +2622,8 @@ fn list_by_tag() {
     SUITE.check(&cases);
 }
 
-/// `rdm project list` and `rdm project show` in every format.
+/// `rdm project list` and `rdm project show` in every format, and
+/// `rdm project create` in JSON.
 #[test]
 fn project() {
     let bare = |name: &str, args: &[&str]| Case::new(name, vec![rdm("{outside}", args).into()]);
@@ -2562,6 +2634,32 @@ fn project() {
         &["project", "show", "test"],
         ALL_FORMATS,
     ));
+    cases.push(bare(
+        "project-create.json",
+        &["project", "create", "web", "--format", "json"],
+    ));
+    SUITE.check(&cases);
+}
+
+/// `rdm backlog report`: in every format, with the default age and none, and
+/// with no project named.
+#[test]
+fn backlog_report() {
+    let mut cases = formats("backlog-report", &["backlog", "report"], ALL_FORMATS);
+    cases.extend([
+        steps(
+            "backlog-report-older-than",
+            &[
+                &["task", "create", "fresh", "--no-edit"],
+                &["backlog", "report"],
+                &["backlog", "report", "--older-than", "0"],
+            ],
+        ),
+        Case::new(
+            "refuse-backlog-report-no-project",
+            vec![rdm("{outside}", &["backlog", "report"]).into()],
+        ),
+    ]);
     SUITE.check(&cases);
 }
 

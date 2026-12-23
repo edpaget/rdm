@@ -405,6 +405,37 @@ fn show() {
 }
 
 #[test]
+fn show_numbered() {
+    let show = ["plan", "show", "plan-b", "--numbered"];
+    let numbered = |extra: &[&'static str]| [&show[..], extra].concat();
+    SUITE.check(&[
+        steps(
+            "show-numbered-at",
+            &[
+                &[
+                    "plan",
+                    "update",
+                    "plan-b",
+                    "--body",
+                    "A rewritten plan.",
+                    "--no-edit",
+                ],
+                &show,
+                &numbered(&["--at", "{fixture}"]),
+            ],
+        ),
+        steps(
+            "refuse-show-numbered",
+            &[
+                &numbered(&["--format", "json"]),
+                &numbered(&["--format", "table"]),
+                &numbered(&["--no-body"]),
+            ],
+        ),
+    ]);
+}
+
+#[test]
 fn show_no_body() {
     SUITE.check(&formats(
         "show-b-no-body",

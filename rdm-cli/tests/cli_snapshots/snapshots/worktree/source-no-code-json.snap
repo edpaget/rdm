@@ -1,0 +1,42 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm review source --on task/fix-it --no-code --format json --project test
+status: 0
+--- stdout
+{
+  "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+  "baseNote": "no started_head recorded for this item; base defaulted to the merge-base with 'main'",
+  "branch": "task/fix-it",
+  "changedFiles": [],
+  "diffText": "",
+  "head": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+  "item": "task/fix-it",
+  "noCode": true,
+  "path": "<source>/repo__worktrees/task-fix-it",
+  "repository": "<source>/repo/.git"
+}
+--- stderr
+$ (in {repo}) rdm review source --on task/fix-it --no-code --expected-head deadbeefdeadbeefdeadbeefdeadbeefdeadbeef --format json --project test
+status: 0
+--- stdout
+{
+  "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+  "baseNote": "no started_head recorded for this item; base defaulted to the merge-base with 'main'",
+  "branch": "task/fix-it",
+  "changedFiles": [],
+  "diffText": "",
+  "head": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+  "headMovedFrom": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+  "item": "task/fix-it",
+  "noCode": true,
+  "path": "<source>/repo__worktrees/task-fix-it",
+  "repository": "<source>/repo/.git"
+}
+--- stderr
+--- end

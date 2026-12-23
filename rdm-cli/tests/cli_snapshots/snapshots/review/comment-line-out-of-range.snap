@@ -1,0 +1,32 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review comment 2026-01-10-1000-aaaa --line 99 --on-anchor-failure whole-document --body Falls back. --no-edit --format json --project test
+status: 0
+--- stdout
+{
+  "output": {
+    "anchor_state": "line-out-of-range",
+    "anchored": false,
+    "comment_id": 1,
+    "review_id": "2026-01-10-1000-aaaa"
+  },
+  "warnings": [
+    {
+      "code": "reviews.anchor-refused",
+      "message": "anchor refused (line 99 out of range — the current document has 4 line(s); pick a line of its current body, or omit `line` for a whole-document comment); stored whole-document"
+    }
+  ]
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review comment 2026-01-10-1000-aaaa --line 99 --on-anchor-failure whole-document --body Falls back. --no-edit --format human --project test
+status: 0
+--- stdout
+Added comment 2 to review '2026-01-10-1000-aaaa'
+
+Anchor state: line-out-of-range
+--- stderr
+warning: anchor refused (line 99 out of range — the current document has 4 line(s); pick a line of its current body, or omit `line` for a whole-document comment); stored whole-document
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

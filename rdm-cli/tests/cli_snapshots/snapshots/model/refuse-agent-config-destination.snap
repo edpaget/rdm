@@ -1,0 +1,37 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm agent-config claude --skills
+status: 1
+--- stdout
+--- stderr
+error: --skills requires --out or --user to specify the output directory
+$ rdm agent-config claude --plugin
+status: 1
+--- stdout
+--- stderr
+error: --plugin requires --out to specify the output directory
+$ rdm agent-config claude --user --out <root>/out
+status: 2
+--- stdout
+--- stderr
+error: the argument '--user' cannot be used with '--out <OUT>'
+
+Usage: rdm agent-config --user <PLATFORM>
+
+For more information, try '--help'.
+$ rdm agent-config claude --plugin --user
+status: 1
+--- stdout
+--- stderr
+error: --plugin cannot be combined with --user: a plugin reaches ~/.claude by installation (`claude plugin marketplace add` / `claude plugin install`), not by rdm writing into the user directory. Use --out <dir> and install the emitted tree instead.
+$ rdm agent-config claude --plugin --skills --out <root>/out
+status: 2
+--- stdout
+--- stderr
+error: the argument '--plugin' cannot be used with '--skills'
+
+Usage: rdm agent-config --plugin --out <OUT> <PLATFORM>
+
+For more information, try '--help'.
+--- end

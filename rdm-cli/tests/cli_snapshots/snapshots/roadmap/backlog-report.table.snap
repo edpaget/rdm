@@ -1,0 +1,16 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm backlog report --format table --project test
+status: 0
+--- stdout
+╭─────────────────────┬───────────────────────────────────────────────────────╮
+│ Field               │ Value                                                 │
+├─────────────────────┼───────────────────────────────────────────────────────┤
+│ archivable_roadmaps │ [{"phase_count":2,"roadmap":"gamma","title":"Gamma"}] │
+│ duplicate_clusters  │                                                       │
+│ stale_tasks         │                                                       │
+│ tag_clusters        │                                                       │
+╰─────────────────────┴───────────────────────────────────────────────────────╯
+--- stderr
+--- end

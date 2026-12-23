@@ -518,6 +518,32 @@ fn comment_on_anchor_failure() {
     ]));
 }
 
+/// A refused line stored whole-document: the JSON carries the refusal as a
+/// warning, the text prints it on stderr.
+#[test]
+fn comment_on_line_out_of_range() {
+    let comment = |format| {
+        [
+            "review",
+            "comment",
+            DRAFT_TASK,
+            "--line",
+            "99",
+            "--on-anchor-failure",
+            "whole-document",
+            "--body",
+            "Falls back.",
+            "--no-edit",
+            "--format",
+            format,
+        ]
+    };
+    SUITE.check(&[steps(
+        "comment-line-out-of-range",
+        &[&comment("json"), &comment("human")],
+    )]);
+}
+
 #[test]
 fn refuse_comment() {
     let mut cases = Vec::new();

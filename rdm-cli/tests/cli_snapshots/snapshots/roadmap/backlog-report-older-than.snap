@@ -1,0 +1,50 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm task create fresh --no-edit --project test
+status: 0
+--- stdout
+Created task 'fresh' in project 'test'.
+
+Next: rdm task show fresh --project test
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm backlog report --project test
+status: 0
+--- stdout
+## Stale tasks
+
+No stale tasks.
+
+## Duplicate clusters
+
+No duplicate clusters.
+
+## Tag clusters
+
+No tag clusters.
+
+## Archivable roadmaps
+
+gamma — Gamma (2 phases)
+--- stderr
+$ rdm backlog report --older-than 0 --project test
+status: 0
+--- stdout
+## Stale tasks
+
+fresh — fresh (open, 0 days old, created <today>)
+
+## Duplicate clusters
+
+No duplicate clusters.
+
+## Tag clusters
+
+No tag clusters.
+
+## Archivable roadmaps
+
+gamma — Gamma (2 phases)
+--- stderr
+--- end

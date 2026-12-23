@@ -1,0 +1,20 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve plan --format json
+status: 0
+--- stdout
+{
+  "agent": "rdm-effort-medium",
+  "effort": "medium",
+  "host": "claude",
+  "model": "opus",
+  "preset": null,
+  "provider": "opus",
+  "step": "plan",
+  "tier": "medium"
+}
+--- stderr
+warning: unknown key `models.smal` in rdm.toml is ignored — check its spelling
+warning: unknown key `models.profiles.claude.small.modle` in rdm.toml is ignored — check its spelling
+--- end
