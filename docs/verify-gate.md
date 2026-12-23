@@ -119,9 +119,9 @@ rdm neither installs nor requires one.
 
 ### Phase-time: slow, once
 
-`hk`'s pre-commit here deliberately does **not** run the expensive `suite-hygiene` nextest
-profile (whole-suite nested runs; it replaced the retired `scripts/verify-*.sh` harnesses),
-because a minutes-long suite has no business in a per-commit gate. That is exactly how the
+`hk`'s pre-commit here deliberately leaves out the checks that need builds of their own
+(the feature-matrix checks and tests, and the release build) and `cargo deny check`,
+because minutes of extra work have no business in a per-commit gate. That is exactly how the
 `review-gate-intent` land-time failures got through: phases 4, 5 and 7 all passed code
 review, two harnesses were red at land time, and **every commit had passed the hook**.
 Slow verification needs a once-per-phase home, and `dispatch.verify` is it.

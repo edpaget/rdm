@@ -127,7 +127,7 @@ the corresponding production repairs.
 `rust-test-suite-consolidation` phase 8 moved the last four suites, deleted them
 and deleted CI's separate `node --test` step. Every case is a named Rust test (P)
 or a documented duplicate of an existing one (D); none was retired. The full
-per-case table, the negative controls and timings are in
+per-case table and timings are in
 `docs/test-migration-inventory.md` § 11.
 
 | Previous suite | Cases | Rust module | P / D |
@@ -148,11 +148,6 @@ owner: `--all` and `--root` rejection are
 The spike entrypoint's re-export identity check became a behavioural test,
 `spike_entrypoint_runs_the_runtime_transport`, which imports
 `codex-spike-process.mjs` and drives `runCodex` and `boundedParallel` through it.
-
-The two opt-in mutation modes (`CODEX_QUEUE_TEST_MUTATION`,
-`CODEX_REVIEW_TEST_MUTATION`) are always-on negative controls in
-`codex_process::mutants`, each planting its edit in a private temp copy of the
-runtime's import closure.
 
 The review fixture supplies base/head only for code reviews; plan source pins
 require an explicit phase item, covered by

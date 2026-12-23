@@ -68,9 +68,7 @@ failure the decision record's stopping-rule asymmetry names as unacceptable,
 just reached through rung ordering rather than ancestor depth. Reproduced
 2026-09-01 and fixed by phase 10 of the `plan-repo-concurrency` roadmap; see
 `session_identity::harness_id_beats_an_inherited_ancestor_lease` in the
-`rdm-cli` `concurrency` test binary for the real-process regression, and
-`mutants::session_harness_check_removed_merges_children_onto_the_ancestor_lease`
-for its negative control.
+`rdm-cli` `concurrency` test binary for the real-process regression.
 
 The fix: a harness-published session id is an **explicit statement of session
 membership** and must outrank an inherited on-disk artifact that predates it.
@@ -375,9 +373,10 @@ processes a hot shared path to contend on* — with 40 parallel creates plus 6
 concurrent commits under one `RDM_SESSION`: all 40 tasks landed, but both
 `INDEX.md` files were left dirty, the changeset reported zero journaled paths,
 and the next `rdm commit` disowned the indexes as belonging to another
-changeset. Mutations write no index now, so the negative control
-`mutants::journal_rmw_truncate_strands_the_parked_fanout` reproduces the same
-loss at a pinned barrier seam rather than by relying on that contention.
+changeset. Mutations write no index now, so
+`journal_race::parked_commit_fanout_keeps_every_record` runs the fan-out while
+a commit is held inside `truncate` at a pinned barrier seam, rather than
+relying on that contention, and requires every record to survive.
 
 Making truncation an append closes it structurally rather than narrowing it:
 two single-line `O_APPEND` writes cannot destroy each other, so the window is
@@ -671,17 +670,13 @@ which lets `journal_race::records_appended_during_a_parked_truncate_survive`
 park a real `rdm commit` there, drive a full `rdm task create` in a second real
 process to completion, and only then release the first. In the shipped code the
 barrier sits just before truncation's single append, because there is no read →
-write window left to sit inside; the negative control
-`mutants::journal_rmw_truncate_loses_appends_made_while_parked` rebuilds the old
-read-modify-write `truncate` with the barrier planted *inside* that window and
-asserts the loss reappears.
+write window left to sit inside.
 
 `journal::discard_changeset` routes through `truncate`, so the same barrier
 parks a real `rdm session discard --force` between reading what a changeset
 claims and retiring it — which is what
-`journal_race::discard_keeps_a_concurrent_append` drives, against its control
-`mutants::journal_unlinking_discard_loses_a_concurrent_append` restoring the
-bare `remove_file`.
+`journal_race::discard_keeps_a_concurrent_append` drives. A discard that
+unlinked the file instead, as it once did, would lose that append.
 
 ### `RDM_HARNESS_APPEND_BARRIER`
 
@@ -702,11 +697,9 @@ so `journal_race::gc_is_excluded_by_a_parked_append` parks a real `rdm task
 create` there, runs `rdm session gc` from a second real process under a
 *different* session id (which shares no lease with the appender, and cannot,
 since rung 1 creates none), and asserts that the sweep left the journal
-exactly as it found it before releasing the appender. Its control,
-`mutants::journal_lockless_gc_rewrites_under_a_parked_append`, rebuilds the
-binary with the lock stripped from both sides and asserts the sweep rewrites
-the journal under the parked append and the record is lost, so the fixed test
-cannot pass vacuously.
+exactly as it found it before releasing the appender. Without the lock the
+sweep would rewrite the journal under the parked append and the record would be
+lost.
 
 ### `RDM_HARNESS_COMPACT_BARRIER`
 
@@ -724,11 +717,8 @@ being compacted, waits until that process has flushed its task file (so its
 append is next) and asserts it is still running — it cannot finish while the
 sweep holds the lock — and only then releases the sweep. The append must have
 waited: the rewritten journal must hold exactly the compacted line followed by
-the appended record, and the record must commit normally. Its control,
-`mutants::journal_lockless_append_lands_in_the_doomed_inode` — the same
-lock-stripped binary — waits instead for the appender to *exit* while the sweep
-is parked, so the append lands in the inode the sweep is about to rename over,
-and asserts the record is lost, so the fixed test cannot pass vacuously.
+the appended record, and the record must commit normally. Without the lock the
+append would land in the inode the sweep is about to rename over, and be lost.
 
 ## Degradation
 
@@ -983,11 +973,8 @@ applies to what a *write* action lands or destroys, never to what you can see.
   no merging between drivers, and the `RDM_HARNESS_SESSION_ID` remedy);
   `scoped_commit` (disjoint exact commits with explicit ids and from bare
   shells, rung-2 continuity, a legacy repo, scoped
-  discard, shared reads); `journal_race` and `lost_update` (the barrier
-  interleavings); and `mutants`, one negative control per planted regression —
-  silencing `continuity_advisory`, removing the create-path sweep, skipping the
-  harness check, and the journal and lost-update regressions — each rebuilt in
-  an isolated mirror of the working tree. The scoped-commit sections the
+  discard, shared reads); and `journal_race` and `lost_update` (the barrier
+  interleavings). The scoped-commit sections the
   retired `scripts/verify-scoped-commit.sh` shared with `cli_commit.rs`,
   `cli_status.rs` and `cli_init.rs` stay there; the full case map is
   [`test-migration-inventory.md`](test-migration-inventory.md) § 9.

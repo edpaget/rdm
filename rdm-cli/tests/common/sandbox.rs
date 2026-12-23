@@ -39,8 +39,8 @@ pub fn rdm() -> assert_cmd::Command {
 
 /// [`rdm`], reading the machine's global and system git config.
 ///
-/// For the suites `suite_hygiene::git_config` runs under a hostile git config
-/// to check that rdm's own git calls withstand it.
+/// For the gate, verify, worktree and change review tests: whoever runs them
+/// under an unusual git config finds out if rdm's own git calls trust it.
 pub fn rdm_with_host_git_config() -> assert_cmd::Command {
     let mut cmd = rdm();
     let global = std::env::var_os("GIT_CONFIG_GLOBAL").or_else(|| {
