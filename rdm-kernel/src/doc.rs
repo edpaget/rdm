@@ -7,8 +7,12 @@
 //! defines the kind, which reads the view from a [`Doc`] and renders it back
 //! into one.
 
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
 use crate::error::{Error, FrontmatterError, Result};
-use crate::frontmatter::{self, Entry, UnknownKeys};
+use crate::frontmatter::{self, Entry, FieldValue, UnknownKeys};
 use crate::markdown::{self, lines_before};
 
 /// A document seen generically: its top-level frontmatter entries in
@@ -151,6 +155,81 @@ impl Doc {
         &self.body
     }
 
+    /// Sets the frontmatter field `key` to `value`, written as rdm writes
+    /// YAML: in the place of the field's entry when it has one, any later
+    /// entry of the same key dropped, or after the last entry. The other
+    /// entries keep their text.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::doc::Doc;
+    ///
+    /// let mut doc = Doc::parse("---\ntitle: Fix it\nversion: 1.10\n---\n\nBody.\n").unwrap();
+    /// doc.set_field("acme_blocks", &["rdm:task/t2"]).unwrap();
+    /// assert_eq!(
+    ///     doc.render().unwrap(),
+    ///     "---\ntitle: Fix it\nversion: 1.10\nacme_blocks:\n- rdm:task/t2\n---\n\nBody.\n"
+    /// );
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::FrontmatterParse`] if `value` cannot be written as
+    /// YAML. The document is then as it was.
+    pub fn set_field<T: Serialize + ?Sized>(&mut self, key: &str, value: &T) -> Result<()> {
+        let field = BTreeMap::from([(key, value)]);
+        let entry = frontmatter::serialized_entries(&field)
+            .map_err(Error::FrontmatterParse)?
+            .pop();
+        self.set_entry(key, entry);
+        Ok(())
+    }
+
+    /// The value of each frontmatter field, as
+    /// [`read_values`](frontmatter::read_values) reads it: under its key, in
+    /// file order, a repeated key as often as it is written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::doc::Doc;
+    /// use rdm_kernel::frontmatter::FieldValue;
+    ///
+    /// let doc = Doc::parse("---\nversion: 1.10\n---\n").unwrap();
+    /// let version = FieldValue::Scalar { text: "1.10".to_string(), quoted: false };
+    /// assert_eq!(doc.values().unwrap(), [("version".to_string(), Ok(version))]);
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`render`](Self::render).
+    #[allow(clippy::type_complexity)]
+    pub fn values(
+        &self,
+    ) -> Result<Vec<(String, std::result::Result<FieldValue, FrontmatterError>)>> {
+        let yaml = frontmatter::write_entries(&self.entries).map_err(Error::FrontmatterParse)?;
+        frontmatter::read_values(&yaml).map_err(Error::FrontmatterParse)
+    }
+
+    /// Removes the frontmatter field `key`, every entry of it; nothing when
+    /// the document has none. An entry whose value refers by alias to an
+    /// anchor only the removed one defines makes [`render`](Self::render)
+    /// refuse the document.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::doc::Doc;
+    ///
+    /// let mut doc = Doc::parse("---\ntitle: Fix it\nversion: 1.10\n---\n").unwrap();
+    /// doc.remove_field("title");
+    /// assert_eq!(doc.keys().collect::<Vec<_>>(), ["version"]);
+    /// ```
+    pub fn remove_field(&mut self, key: &str) {
+        self.set_entry(key, None);
+    }
+
     /// Sets the entry under `key`: `Some(entry)` takes the place of the
     /// first entry whose key is `key`, any later ones dropped, or is
     /// appended after the last entry when there is none; `None` removes
@@ -187,6 +266,44 @@ mod tests {
         let doc = Doc::parse("---\ndup: 1\nother: x\ndup: 2\n---\n").unwrap();
         assert_eq!(doc.keys().filter(|key| *key == "dup").count(), 2);
         assert_eq!(doc.entry("dup"), Some("dup: 1"));
+    }
+
+    #[test]
+    fn setting_a_field_leaves_every_other_entry_as_written() {
+        let content = "---\na: 1.10\ndup: old\nb: 'x'  # why\ndup: older\nc: [1,2]\n---\n\nBody.\n";
+        let mut doc = Doc::parse(content).unwrap();
+        doc.set_field("dup", "1.10").unwrap();
+        doc.set_field("new", &serde_json::json!({ "k": [true, 7] }))
+            .unwrap();
+        let entries: Vec<&str> = doc.entries().iter().map(Entry::text).collect();
+        assert_eq!(entries[0], "a: 1.10");
+        assert_eq!(
+            Doc::parse(&doc.render().unwrap()).unwrap().entry("dup"),
+            Some(entries[1])
+        );
+        assert!(entries[2].starts_with("b: 'x'"), "{entries:?}");
+        assert_eq!(entries[3], "c: [1,2]");
+        assert_eq!(
+            doc.keys().collect::<Vec<_>>(),
+            ["a", "dup", "b", "c", "new"]
+        );
+        assert_eq!(doc.body(), "Body.\n");
+        let read = frontmatter::read_values("new:\n  k:\n  - true\n  - 7\n").unwrap();
+        assert_eq!(
+            frontmatter::read_values(doc.entry("new").unwrap()).unwrap(),
+            read
+        );
+
+        doc.remove_field("dup");
+        doc.remove_field("absent");
+        assert_eq!(doc.keys().collect::<Vec<_>>(), ["a", "b", "c", "new"]);
+    }
+
+    #[test]
+    fn a_field_replacing_an_anchor_another_entry_refers_to_is_not_written() {
+        let mut doc = Doc::parse("---\na: &x [1]\nb: *x\n---\n").unwrap();
+        doc.set_field("a", &1).unwrap();
+        assert!(matches!(doc.render(), Err(Error::FrontmatterParse(_))));
     }
 
     #[test]

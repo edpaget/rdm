@@ -75,9 +75,11 @@ use crate::error::FrontmatterError;
 
 mod nested;
 mod tree;
+mod values;
 
 use nested::NestedUnknown;
 pub use nested::{Nested, NestedKeys, Same};
+pub use values::{FieldValue, read_values};
 
 /// Reads `text`, the YAML between a document's `---` delimiters, into `T`.
 ///

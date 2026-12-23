@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use serde_saphyr::granit_parser::{Event, Parser, StructureStyle};
+use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, StructureStyle};
 
 use super::{Rewritten, scalar_end};
 use crate::error::FrontmatterError;
@@ -27,6 +27,8 @@ pub(super) enum NodeValue {
         text: String,
         /// Whether it reads as null.
         null: bool,
+        /// Whether it is a string whatever its text spells.
+        quoted: bool,
     },
     /// An alias of the anchor with this id.
     Alias(usize),
@@ -46,7 +48,9 @@ impl Node {
     /// null.
     pub(super) fn scalar(&self) -> Option<&str> {
         match &self.value {
-            NodeValue::Scalar { text, null: false } => Some(text),
+            NodeValue::Scalar {
+                text, null: false, ..
+            } => Some(text),
             _ => None,
         }
     }
@@ -120,6 +124,10 @@ impl Tree {
                     anchor,
                     value: NodeValue::Scalar {
                         null: super::reads_as_null(&value, style, tag.as_deref()),
+                        quoted: match &tag {
+                            Some(tag) => tag.is_yaml_core_schema_tag("str"),
+                            None => !matches!(style, ScalarStyle::Plain),
+                        },
                         text: value.to_string(),
                     },
                 },

@@ -10,7 +10,8 @@ use rdm_kernel::edge::{
 };
 use rdm_kernel::error::{Error, Result, ViewError};
 use rdm_kernel::kind::{
-    Backlink, DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles,
+    Backlink, ContributedField, DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts,
+    ReferenceField, Roles,
 };
 use rdm_kernel::link::Link;
 use rdm_kernel::store::{MemoryStore, RelPath, Store};
@@ -546,4 +547,62 @@ notes:
         )]
     );
     Ok(())
+}
+
+/// A gadget with links in fields its kind does not declare, at any depth.
+const CONTRIBUTED: &str = "---
+acme_blocks:
+- rdm:gadget/top/b
+- why: rdm:gadget/top/c
+- bolt
+acme_weight: rdm:gadget/top/d
+see_also: rdm:gadget/top/e
+---
+";
+
+#[test]
+fn a_contributed_reference_field_names_its_edges() {
+    let mut registry = registry();
+    let blocks = ContributedField {
+        extension: "acme-dag",
+        field: "acme_blocks",
+        rel: Some("blocks"),
+    };
+    let weight = ContributedField {
+        field: "acme_weight",
+        rel: None,
+        ..blocks
+    };
+    registry.contribute("gadget", blocks).unwrap();
+    registry.contribute("gadget", weight).unwrap();
+    let source = doc("gadget", "top/a");
+    assert_eq!(
+        document_edges(&registry, &source, CONTRIBUTED).unwrap(),
+        contributed_edges(&source, "blocks")
+    );
+    // On another kind the same key is nobody's field.
+    let source = doc("widget", "top/a");
+    assert_eq!(
+        document_edges(&registry, &source, CONTRIBUTED).unwrap(),
+        contributed_edges(&source, REFERS_TO)
+    );
+}
+
+#[test]
+fn without_the_contribution_the_same_edges_are_refers_to() {
+    let source = doc("gadget", "top/a");
+    assert_eq!(
+        document_edges(&registry(), &source, CONTRIBUTED).unwrap(),
+        contributed_edges(&source, REFERS_TO)
+    );
+}
+
+fn contributed_edges(source: &DocRef, rel: &'static str) -> Vec<Edge> {
+    let to = |id| to("gadget", id);
+    vec![
+        field(source, to("top/b"), rel, &["acme_blocks", "0"], None),
+        field(source, to("top/c"), rel, &["acme_blocks", "1", "why"], None),
+        field(source, to("top/d"), REFERS_TO, &["acme_weight"], None),
+        field(source, to("top/e"), REFERS_TO, &["see_also"], None),
+    ]
 }

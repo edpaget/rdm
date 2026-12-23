@@ -16,7 +16,8 @@ use rdm_host::{EdgeCache, EdgeQuery, ExtensionHost, Host, Ports};
 use rdm_kernel::edge::EdgeTable;
 use rdm_kernel::error::ViewError;
 use rdm_kernel::kind::{
-    Backlink, DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles,
+    Backlink, ContributedField, DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts,
+    ReferenceField, Roles,
 };
 use rdm_kernel::store::{DirEntry, MemoryStore, RelPath, Stamp};
 use rdm_kernel::{Doc, Store};
@@ -327,6 +328,28 @@ fn another_registry_does_not_reuse_a_table() {
         assert_eq!(read(&cache, &store).0, ["a -> rdm:item/b"]);
         let table = cache.read(&plain, &store, "p").unwrap();
         assert_eq!(edges(&table), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_registry_with_another_contribution_does_not_reuse_a_table() {
+    let cache = EdgeCache::new();
+    let mut store = MemoryStore::new();
+    put(&mut store, "a", "---\nacme_blocks: rdm:item/b\n---\n");
+    let plain = registry(ITEM);
+    let mut blocking = registry(ITEM);
+    let blocks = ContributedField {
+        extension: "acme-dag",
+        field: "acme_blocks",
+        rel: Some("blocks"),
+    };
+    blocking.contribute("item", blocks).unwrap();
+    for _ in 0..2 {
+        for (kinds, rel) in [(&plain, "refers-to"), (&blocking, "blocks")] {
+            let table = cache.read(kinds, &store, "p").unwrap();
+            let rels: Vec<&str> = table.edges().iter().map(|edge| edge.rel).collect();
+            assert_eq!(rels, [rel]);
+        }
     }
 }
 

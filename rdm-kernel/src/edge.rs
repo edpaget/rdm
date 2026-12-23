@@ -11,7 +11,8 @@
 //!   entry, an `rdm:` link or a bare value expanded through the field's
 //!   relative template, under the field's own relation;
 //! - every other frontmatter string, at any depth, that parses whole as an
-//!   `rdm:` link, under [`REFERS_TO`].
+//!   `rdm:` link, under [`REFERS_TO`], or under the relation of the
+//!   [contributed reference field](crate::kind::ContributedField) it is in.
 //!
 //! A kind may declare [`Parts`](crate::kind::Parts): numbered
 //! sub-documents in a frontmatter list, each with its own markdown body.
@@ -39,7 +40,7 @@ use crate::store::{RelPath, Store, read_listed};
 pub const LINKS_TO: &str = "links-to";
 
 /// The relation of an `rdm:` link written as a frontmatter value no
-/// reference field declares.
+/// reference field, declared or contributed, holds.
 pub const REFERS_TO: &str = "refers-to";
 
 /// One link from a document, or from a place inside it, to its target.
@@ -50,8 +51,8 @@ pub struct Edge {
     /// What the link names: a document, one part of one, a source path or a
     /// commit, as written.
     pub target: Link,
-    /// The relation: a declared reference field's, [`LINKS_TO`] or
-    /// [`REFERS_TO`].
+    /// The relation: a declared or contributed reference field's,
+    /// [`LINKS_TO`] or [`REFERS_TO`].
     pub rel: &'static str,
     /// Where in the source document the link is written.
     pub locator: Locator,
@@ -234,8 +235,9 @@ pub fn body_edges(registry: &KindRegistry, source: &DocRef, body: &str) -> Vec<E
 /// - it is the body of a part: each `rdm:` link in it is a
 ///   [`Locator::Part`] edge under [`LINKS_TO`];
 /// - it is any other value and parses whole as an `rdm:` link: a
-///   [`Locator::Field`] edge under [`REFERS_TO`]. Text that only contains a
-///   link is not one.
+///   [`Locator::Field`] edge under [`REFERS_TO`] or, when it is in a
+///   contributed reference field, at any depth, under that field's
+///   relation. Text that only contains a link is not one.
 ///
 /// # Errors
 ///
@@ -299,10 +301,15 @@ pub fn document_edges(registry: &KindRegistry, source: &DocRef, text: &str) -> R
             continue;
         }
         if let Ok(target) = link::parse_in(registry, &scalar.value) {
+            let contributed = match (kind, part, segments) {
+                (Some(kind), None, [PathSegment::Key(field), ..]) => kind.contributed_field(field),
+                _ => None,
+            };
+            let rel = contributed.and_then(|field| field.rel);
             edges.push(Edge {
                 source: source.clone(),
                 target,
-                rel: REFERS_TO,
+                rel: rel.unwrap_or(REFERS_TO),
                 locator: Locator::Field {
                     path: scalar.path,
                     part,

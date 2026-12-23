@@ -597,6 +597,25 @@ pub enum KindError {
         /// The repeated value.
         value: String,
     },
+    /// A field is contributed to a kind that is not registered.
+    UnknownKind(String),
+    /// A field is contributed under a name the kind itself uses
+    /// ([`Kind::own_field`]).
+    OwnField {
+        /// The kind.
+        kind: String,
+        /// The field.
+        field: String,
+    },
+    /// A field is contributed that another contribution already added.
+    DuplicateField {
+        /// The kind.
+        kind: String,
+        /// The field.
+        field: String,
+        /// The extension that contributed it first.
+        extension: String,
+    },
 }
 
 impl fmt::Display for KindError {
@@ -648,6 +667,18 @@ impl fmt::Display for KindError {
             KindError::DuplicateStatus { kind, value } => {
                 write!(f, "kind `{kind}`: status value `{value}` is declared twice")
             }
+            KindError::UnknownKind(kind) => write!(f, "no kind `{kind}` is registered"),
+            KindError::OwnField { kind, field } => {
+                write!(f, "kind `{kind}` declares the field `{field}` itself")
+            }
+            KindError::DuplicateField {
+                kind,
+                field,
+                extension,
+            } => write!(
+                f,
+                "extension `{extension}` already contributes the field `{field}` to kind `{kind}`"
+            ),
         }
     }
 }
@@ -818,12 +849,27 @@ fn lookup<'a>(bindings: &[(&str, &'a str)], var: &str) -> Option<&'a str> {
         .map(|(_, value)| *value)
 }
 
-/// A registered kind: its spec, with its templates parsed.
+/// A top-level frontmatter field an extension adds to a kind it does not
+/// own ([`KindRegistry::contribute`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContributedField {
+    /// The extension contributing it.
+    pub extension: &'static str,
+    /// The frontmatter key.
+    pub field: &'static str,
+    /// For a reference field, the relation of the links it holds; `None` for
+    /// any other.
+    pub rel: Option<&'static str>,
+}
+
+/// A registered kind: its spec, with its templates parsed, and the fields
+/// extensions contribute to it.
 #[derive(Clone, Debug)]
 pub struct Kind {
     spec: KindSpec,
     id: Template,
     layouts: Vec<(&'static str, Template)>,
+    contributed: Vec<ContributedField>,
 }
 
 impl Kind {
@@ -920,6 +966,41 @@ impl Kind {
             .iter()
             .find(|status| status.value == value)
             .map(|status| status.stage)
+    }
+
+    /// The fields extensions contribute to the kind, in the order they were
+    /// contributed.
+    #[must_use]
+    pub fn contributed(&self) -> &[ContributedField] {
+        &self.contributed
+    }
+
+    /// The contributed field under frontmatter key `field`.
+    #[must_use]
+    pub fn contributed_field(&self, field: &str) -> Option<&ContributedField> {
+        self.contributed.iter().find(|c| c.field == field)
+    }
+
+    /// Whether the kind itself uses the top-level frontmatter key `field`:
+    /// its typed view declares it ([`KindHooks::declared_keys`]), its title,
+    /// status or commit role, an alias, a reference field or its parts name
+    /// it, or it is `tags`, which every kind has.
+    #[must_use]
+    pub fn own_field(&self, field: &str) -> bool {
+        let spec = &self.spec;
+        let roles = [spec.roles.title, spec.roles.status, spec.roles.commit];
+        field == "tags"
+            || roles.contains(&Some(field))
+            || self.reference(field).is_some()
+            || spec.parts.is_some_and(|parts| parts.field == field)
+            || spec
+                .aliases
+                .iter()
+                .any(|alias| matches!(alias.form, AliasForm::U32 { field: own } if own == field))
+            || spec
+                .hooks
+                .declared_keys
+                .is_some_and(|keys| keys().contains(&field))
     }
 
     /// The reference field declared for frontmatter key `field`.
@@ -1354,7 +1435,80 @@ impl KindRegistry {
                 field: parts.field.to_string(),
             });
         }
-        self.kinds.push(Kind { spec, id, layouts });
+        self.kinds.push(Kind {
+            spec,
+            id,
+            layouts,
+            contributed: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Adds `field` to the registered kind `kind`, which the contributing
+    /// extension does not own. A link in a contributed reference field is an
+    /// edge under the field's relation; without the contribution it is one
+    /// under [`REFERS_TO`](crate::edge::REFERS_TO).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KindError::UnknownKind`] when no such kind is registered,
+    /// [`KindError::OwnField`] when the kind itself uses the key
+    /// ([`Kind::own_field`]), or [`KindError::DuplicateField`] when it is
+    /// contributed already.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::{
+    ///     ContributedField, KindError, KindHooks, KindRegistry, KindSpec, Layout, Roles,
+    /// };
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles { title: Some("title"), ..Roles::default() },
+    ///     references: &[],
+    ///     view_check: None,
+    ///     hooks: KindHooks::default(),
+    ///     parts: None,
+    /// }).unwrap();
+    /// let blocks = ContributedField {
+    ///     extension: "acme-dag",
+    ///     field: "acme_blocks",
+    ///     rel: Some("blocks"),
+    /// };
+    /// registry.contribute("widget", blocks).unwrap();
+    /// assert_eq!(registry.kind("widget").unwrap().contributed(), [blocks]);
+    /// assert!(matches!(
+    ///     registry.contribute("widget", ContributedField { field: "title", ..blocks }),
+    ///     Err(KindError::OwnField { .. })
+    /// ));
+    /// ```
+    pub fn contribute(
+        &mut self,
+        kind: &str,
+        field: ContributedField,
+    ) -> std::result::Result<(), KindError> {
+        let Some(found) = self.kinds.iter_mut().find(|found| found.name() == kind) else {
+            return Err(KindError::UnknownKind(kind.to_string()));
+        };
+        if found.own_field(field.field) {
+            return Err(KindError::OwnField {
+                kind: kind.to_string(),
+                field: field.field.to_string(),
+            });
+        }
+        if let Some(first) = found.contributed_field(field.field) {
+            return Err(KindError::DuplicateField {
+                kind: kind.to_string(),
+                field: field.field.to_string(),
+                extension: first.extension.to_string(),
+            });
+        }
+        found.contributed.push(field);
         Ok(())
     }
 
@@ -1505,7 +1659,8 @@ impl KindRegistry {
     }
 
     /// Whether `other` has the same kinds, registered in the same order from
-    /// the same declarations, and the same reserved names: whether what was
+    /// the same declarations, with the same contributed fields, and the same
+    /// reserved names: whether what was
     /// read over one registry can stand for a read over the other.
     ///
     /// Declarations are compared by value, and the functions they carry by
@@ -1541,7 +1696,7 @@ impl KindRegistry {
         self.reserved == other.reserved
             && self.kinds.len() == other.kinds.len()
             && (self.kinds.iter().zip(&other.kinds))
-                .all(|(a, b)| a.spec().same_declaration(b.spec()))
+                .all(|(a, b)| a.contributed == b.contributed && a.spec().same_declaration(b.spec()))
     }
 
     /// The note `name` was [`reserve`](Self::reserve)d with, or `None` when

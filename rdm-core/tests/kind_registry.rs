@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 
 use rdm_core::vocabulary::ACTIVE;
 use rdm_kernel::kind::{
-    Alias, AliasForm, DocRef, Found, KindError, KindHooks, KindRegistry, KindSpec, Layout, Roles,
+    Alias, AliasForm, ContributedField, DocRef, Found, KindError, KindHooks, KindRegistry,
+    KindSpec, Layout, Parts, ReferenceField, Roles,
 };
 use rdm_kernel::link::{self, Link, LinkParseError};
 use rdm_kernel::store::{MemoryStore, RelPath, Store};
@@ -299,4 +300,125 @@ fn a_reserved_kind_name_is_neither_registrable_nor_linkable() {
         link::parse_in(&reg, "rdm:gizmo/x").unwrap_err().to_string(),
         "'rdm:gizmo/x' names a gizmo, not a document"
     );
+}
+
+/// [`WIDGET`] using a key in every way a kind can.
+const OWNING: KindSpec = KindSpec {
+    aliases: &[
+        Alias {
+            var: "widget",
+            form: AliasForm::U32 { field: "number" },
+        },
+        Alias {
+            var: "widget",
+            form: AliasForm::NumberedPrefix { prefix: "widget" },
+        },
+    ],
+    roles: Roles {
+        title: Some("name"),
+        status: Some("state"),
+        searchable: false,
+        ref_keys: &[],
+        commit: Some("sha"),
+        statuses: &[],
+    },
+    references: &[ReferenceField {
+        field: "follows",
+        rel: "follows",
+        relative: "widget/{value}",
+        backlinks: rdm_kernel::kind::Backlink::Hidden,
+        link_floor: false,
+    }],
+    hooks: KindHooks {
+        declared_keys: Some(|| &["name", "colour"]),
+        ..KindHooks::NONE
+    },
+    parts: Some(Parts {
+        field: "notes",
+        name: "note",
+        number: "n",
+        body: "text",
+        fragment: None,
+    }),
+    ..WIDGET
+};
+
+fn blocks(extension: &'static str) -> ContributedField {
+    ContributedField {
+        extension,
+        field: "acme_blocks",
+        rel: Some("blocks"),
+    }
+}
+
+#[test]
+fn a_field_is_contributed_to_a_kind_that_does_not_use_its_name() {
+    let mut reg = KindRegistry::new();
+    reg.register(OWNING).unwrap();
+    let own = [
+        "name", "state", "sha", "number", "follows", "notes", "tags", "colour",
+    ];
+    for field in own {
+        assert!(reg.kind("widget").unwrap().own_field(field), "{field}");
+        assert_eq!(
+            reg.contribute(
+                "widget",
+                ContributedField {
+                    field,
+                    ..blocks("acme")
+                }
+            ),
+            Err(KindError::OwnField {
+                kind: "widget".to_string(),
+                field: field.to_string()
+            })
+        );
+    }
+
+    let weight = ContributedField {
+        field: "acme_weight",
+        rel: None,
+        ..blocks("acme")
+    };
+    reg.contribute("widget", blocks("acme")).unwrap();
+    reg.contribute("widget", weight).unwrap();
+    assert_eq!(
+        reg.contribute("widget", blocks("acme-dag")),
+        Err(KindError::DuplicateField {
+            kind: "widget".to_string(),
+            field: "acme_blocks".to_string(),
+            extension: "acme".to_string()
+        })
+    );
+    assert_eq!(
+        reg.contribute("gizmo", weight),
+        Err(KindError::UnknownKind("gizmo".to_string()))
+    );
+    let widget = reg.kind("widget").unwrap();
+    assert_eq!(widget.contributed(), [blocks("acme"), weight]);
+    assert_eq!(widget.contributed_field("acme_weight"), Some(&weight));
+    assert_eq!(widget.contributed_field("name"), None);
+    assert!(!widget.own_field("acme_blocks"), "it is the extension's");
+}
+
+#[test]
+fn registries_with_other_contributions_are_not_the_same() {
+    let with = |fields: &[ContributedField]| {
+        let mut reg = KindRegistry::new();
+        reg.register(WIDGET).unwrap();
+        for field in fields {
+            reg.contribute("widget", *field).unwrap();
+        }
+        reg
+    };
+    let renamed = ContributedField {
+        rel: Some("precedes"),
+        ..blocks("acme")
+    };
+    let plain = with(&[]);
+    let blocking = with(&[blocks("acme")]);
+    assert!(blocking.same_declarations(&with(&[blocks("acme")])));
+    assert!(!blocking.same_declarations(&plain));
+    assert!(!plain.same_declarations(&blocking));
+    assert!(!blocking.same_declarations(&with(&[renamed])));
 }
