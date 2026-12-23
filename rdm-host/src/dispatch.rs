@@ -33,7 +33,9 @@ use crate::manifest::{Manifest, RenderFormat};
 use crate::registry::{CallGuard, ExtensionHost, OpEntry, Slot};
 use crate::schema::Violation;
 use crate::view::View;
-use crate::workspace::{RepoFacet, RepoLocation, RepoRole, Workspace};
+use crate::workspace::{
+    CallWorkspace, FindWorkspace, RepoFacet, RepoLocation, RepoRole, Workspace,
+};
 
 /// What a top-level call runs against: the store its writes are staged in,
 /// the workspace the caller attached (the repositories the workspace
@@ -42,7 +44,7 @@ pub struct Ports<'a, S> {
     /// The store. Nothing may be staged in it when the call begins.
     pub store: &'a mut S,
     /// The repositories the workspace methods read.
-    pub workspace: Workspace<'a>,
+    pub workspace: CallWorkspace<'a>,
     /// The call's context, which every operation and subscriber of the
     /// call reads.
     pub context: &'a CallContext,
@@ -56,7 +58,7 @@ impl<'a, S> Ports<'a, S> {
     pub fn new(store: &'a mut S, context: &'a CallContext) -> Ports<'a, S> {
         Ports {
             store,
-            workspace: Workspace::default(),
+            workspace: CallWorkspace::default(),
             context,
             edge_cache: None,
         }
@@ -65,7 +67,15 @@ impl<'a, S> Ports<'a, S> {
     /// These ports with `workspace` attached.
     #[must_use]
     pub fn with_workspace(mut self, workspace: Workspace<'a>) -> Ports<'a, S> {
-        self.workspace = workspace;
+        self.workspace = CallWorkspace::Found(workspace);
+        self
+    }
+
+    /// These ports with the workspace `finder` finds, each role when an
+    /// operation first reads it.
+    #[must_use]
+    pub fn with_workspace_on_demand(mut self, finder: &'a dyn FindWorkspace) -> Ports<'a, S> {
+        self.workspace = CallWorkspace::OnDemand(finder);
         self
     }
 
@@ -750,7 +760,7 @@ struct CallScope<'a, S> {
     slots: &'a mut [Slot],
     state: &'a mut CallState,
     store: &'a mut S,
-    workspace: &'a Workspace<'a>,
+    workspace: &'a CallWorkspace<'a>,
     context: &'a CallContext,
     /// Read through while nothing is staged.
     edge_cache: Option<&'a EdgeCache>,
@@ -1354,7 +1364,7 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
     }
 
     fn plan_location(&self) -> Option<RepoLocation> {
-        self.workspace.plan.cloned()
+        self.workspace.plan().cloned()
     }
 
     fn repo_rev_parse(&self, role: RepoRole, rev: &str) -> Result<Option<String>> {

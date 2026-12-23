@@ -19,6 +19,10 @@
 //! where each role's repository is, or why it could not be found; why the
 //! role's repository was refused as a distinct project repository; which
 //! plan item the checkout is a worktree for; and where the plan repo is.
+//!
+//! An adapter attaches a [`Workspace`] it has already found, or a
+//! [`FindWorkspace`] that finds each role when an operation first reads it,
+//! so a call that reads no repository costs nothing to find one.
 
 use rdm_kernel::kind::DocRef;
 use rdm_kernel::source::ChangeSource;
@@ -123,6 +127,62 @@ impl<'a> Workspace<'a> {
         match role {
             RepoRole::Source => &self.source,
             RepoRole::Checkout => &self.checkout,
+        }
+    }
+}
+
+/// Finds a call's workspace when an operation reads it.
+///
+/// Each answer must stay the same for as long as the finder lives: a call
+/// reads a role's facets and facts one at a time, and may read them again.
+pub trait FindWorkspace {
+    /// Role `role`'s repository, found now if it was not already.
+    fn role(&self, role: RepoRole) -> RepoPorts<'_>;
+
+    /// Where the plan repo is, when the adapter knows.
+    fn plan(&self) -> Option<&RepoLocation>;
+}
+
+/// The workspace attached to a call. [`Default`] is nothing attached.
+#[derive(Clone, Copy)]
+pub enum CallWorkspace<'a> {
+    /// Found before the call.
+    Found(Workspace<'a>),
+    /// Found by the adapter when an operation first reads it.
+    OnDemand(&'a dyn FindWorkspace),
+}
+
+impl<'a> CallWorkspace<'a> {
+    /// Role `role`'s repository.
+    #[must_use]
+    pub fn role(&self, role: RepoRole) -> RepoPorts<'a> {
+        match self {
+            CallWorkspace::Found(workspace) => *workspace.role(role),
+            CallWorkspace::OnDemand(finder) => finder.role(role),
+        }
+    }
+
+    /// Where the plan repo is, when the adapter knows.
+    #[must_use]
+    pub fn plan(&self) -> Option<&'a RepoLocation> {
+        match self {
+            CallWorkspace::Found(workspace) => workspace.plan,
+            CallWorkspace::OnDemand(finder) => finder.plan(),
+        }
+    }
+}
+
+impl Default for CallWorkspace<'_> {
+    fn default() -> Self {
+        CallWorkspace::Found(Workspace::default())
+    }
+}
+
+impl std::fmt::Debug for CallWorkspace<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CallWorkspace::Found(workspace) => f.debug_tuple("Found").field(workspace).finish(),
+            CallWorkspace::OnDemand(_) => f.debug_tuple("OnDemand").finish_non_exhaustive(),
         }
     }
 }

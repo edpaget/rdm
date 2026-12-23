@@ -455,7 +455,9 @@ An operation never runs git itself — except a local operation, which acts
 on the adapter's own machine: under a server, the process's own cwd
 is not the caller's checkout. The repositories beyond the plan repo reach
 it as **workspace ports** the adapter attaches, in `Ports::workspace`
-(`Ports::new(store, context).with_workspace(..)`; nothing by default):
+(`Ports::new(store, context).with_workspace(..)`; nothing by default), or
+finds when an operation first reads a role
+(`with_workspace_on_demand(&finder)`, a `FindWorkspace`):
 
 | Role | `changes` facet (`ChangeSource`) | `worktrees` facet (`WorktreeRepo`) |
 |---|---|---|

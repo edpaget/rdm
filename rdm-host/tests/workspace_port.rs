@@ -7,13 +7,14 @@
 
 mod support;
 
+use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use std::path::Path;
 
 use rdm_host::{
-    Error, ErrorClass, ExtensionError, ExtensionHost, Host, Ports, RepoFacet, RepoLocation,
-    RepoPorts, RepoRole, Workspace,
+    Error, ErrorClass, ExtensionError, ExtensionHost, FindWorkspace, Host, Ports, RepoFacet,
+    RepoLocation, RepoPorts, RepoRole, Workspace,
 };
 use rdm_kernel::source::{
     ChangeSource, ListedFile, ListedKind, SourceEntry, SourceListing, SourceRepo,
@@ -388,25 +389,28 @@ fn each_role_reads_only_its_own_changes_facet() {
     );
 }
 
+/// Every fact recorded about the workspace.
+fn facts(_: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
+    Ok(json!({
+        "attached": [
+            host.repo_attached(RepoRole::Source, RepoFacet::Changes),
+            host.repo_attached(RepoRole::Source, RepoFacet::Worktrees),
+            host.repo_attached(RepoRole::Checkout, RepoFacet::Changes),
+        ],
+        "source": host.repo_location(RepoRole::Source).map(|l| match l {
+            Ok(location) => json!({ "path": location.path, "git": location.git_checkout }),
+            Err(reason) => json!({ "error": reason }),
+        }),
+        "checkout": host.repo_location(RepoRole::Checkout).is_none(),
+        "distinct": host.repo_distinct_error(RepoRole::Source),
+        "plan": host.plan_location().map(|l| l.path),
+    }))
+}
+
 #[test]
 fn the_recorded_facts_answer_as_attached() {
     let kinds = support::kinds();
-    let facts = ScriptedExtension::new("alpha").op("alpha.facts", false, |_, host| {
-        Ok(json!({
-            "attached": [
-                host.repo_attached(RepoRole::Source, RepoFacet::Changes),
-                host.repo_attached(RepoRole::Source, RepoFacet::Worktrees),
-                host.repo_attached(RepoRole::Checkout, RepoFacet::Changes),
-            ],
-            "source": host.repo_location(RepoRole::Source).map(|l| match l {
-                Ok(location) => json!({ "path": location.path, "git": location.git_checkout }),
-                Err(reason) => json!({ "error": reason }),
-            }),
-            "checkout": host.repo_location(RepoRole::Checkout).is_none(),
-            "distinct": host.repo_distinct_error(RepoRole::Source),
-            "plan": host.plan_location().map(|l| l.path),
-        }))
-    });
+    let facts = ScriptedExtension::new("alpha").op("alpha.facts", false, facts);
     let mut host = ExtensionHost::builder(&kinds)
         .extension(facts.boxed())
         .build();
@@ -447,4 +451,93 @@ fn the_recorded_facts_answer_as_attached() {
             "plan": "/plan",
         })
     );
+}
+
+/// Hands out `workspace`, recording each thing it was asked for.
+struct Finder<'a> {
+    workspace: Workspace<'a>,
+    asked: RefCell<Vec<String>>,
+}
+
+impl FindWorkspace for Finder<'_> {
+    fn role(&self, role: RepoRole) -> RepoPorts<'_> {
+        self.asked.borrow_mut().push(role.to_string());
+        *self.workspace.role(role)
+    }
+
+    fn plan(&self) -> Option<&RepoLocation> {
+        self.asked.borrow_mut().push("plan".to_string());
+        self.workspace.plan
+    }
+}
+
+#[test]
+fn a_workspace_on_demand_is_found_only_by_a_call_that_reads_it() {
+    let kinds = support::kinds();
+    let alpha = ScriptedExtension::new("alpha")
+        .op("alpha.facts", false, facts)
+        .op("alpha.src", false, use_source)
+        .op("alpha.idle", false, |input, _| Ok(input));
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(alpha.boxed())
+        .build();
+    let source = RecordingSource::default();
+    let location = Ok(RepoLocation {
+        path: "/source".to_string(),
+        git_checkout: true,
+    });
+    let plan = RepoLocation {
+        path: "/plan".to_string(),
+        git_checkout: true,
+    };
+    let workspace = Workspace {
+        source: RepoPorts {
+            changes: Some(&source),
+            location: Some(&location),
+            distinct_error: Some("it is the plan repo"),
+            ..RepoPorts::default()
+        },
+        plan: Some(&plan),
+        ..Workspace::default()
+    };
+    let finder = Finder {
+        workspace,
+        asked: RefCell::default(),
+    };
+    let mut store = MemoryStore::new();
+    let mut on_demand = |op: &str, input: Value| {
+        host.call(
+            Ports::new(&mut store, support::context()).with_workspace_on_demand(&finder),
+            op,
+            input,
+        )
+        .unwrap()
+        .output
+    };
+
+    on_demand("alpha.idle", json!({}));
+    assert!(
+        finder.asked.borrow().is_empty(),
+        "{:?}",
+        finder.asked.borrow()
+    );
+
+    // One role is read without the other, or the plan repo, being found.
+    assert_eq!(
+        on_demand("alpha.src", json!({ "rev": "now" })),
+        answers("now")
+    );
+    assert!(finder.asked.borrow().iter().all(|asked| asked == "source"));
+
+    let found = on_demand("alpha.facts", json!({}));
+    let attached = host
+        .call(
+            Ports::new(&mut store, support::context()).with_workspace(workspace),
+            "alpha.facts",
+            json!({}),
+        )
+        .unwrap()
+        .output;
+    assert_eq!(found, attached);
+    assert_eq!(found["source"]["path"], "/source");
 }
