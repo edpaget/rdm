@@ -97,6 +97,8 @@
 //!   adapter's machine (`local`);
 //! - `<n>.gauge {status}` returns its input, and its command exits with
 //!   `status` when it is nonzero (`exits_with`);
+//! - `<n>.fragments {slot, project?, doc?, docs?, at?}` returns what the
+//!   extensions put in the slot ([`Host::fragments`]);
 //! - `<n>.catalog {}` returns `{commands}`, the call context's
 //!   `adapter.commands` entry (`null` when unset), which its command asks
 //!   the adapter for (`with_command_reference`);
@@ -117,7 +119,16 @@
 //!
 //! It contributes the scenario's `fields` to the kinds they name.
 //!
-//! It requires host API `^0.1.10`, the first that knows every host method it
+//! It fills each of the scenario's `slots` with an operation of its own,
+//! `<n>.slot-<slot>`, a `-` for the slot's `.`, which appends `call <slot>` to
+//! the start log and then does what the scenario says ([`SlotDoes`]).
+//!
+//! With the scenario's `pages`, it also declares two pages, `/board`
+//! ("Board") and `/projects/{project}/board` ("Project board"), both
+//! `<n>.board`, which link its assets `/assets/board.js` ([`BOARD_JS`]) and
+//! `/assets/board.css` ([`BOARD_CSS`]).
+//!
+//! It requires host API `^0.1.11`, the first that knows every host method it
 //! calls.
 //!
 //! Its event handler records the event, refuses a widget or a task whose title is
@@ -128,7 +139,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rdm_host::http::{request_schema, response_schema};
 use rdm_host::protocol::wire::{
@@ -136,12 +147,13 @@ use rdm_host::protocol::wire::{
     WireSourceEntry, WireSourceListing, WireTagUse, encode_doc, encode_path,
 };
 use rdm_host::semver::{Version, VersionReq};
+use rdm_host::ui::{slot_answer_schema, slot_request_schema};
 use rdm_host::{
     AdapterFlag, AdapterHints, AssetSpec, BodyInput, CommandHint, EdgeQuery, ErrorClass, Event,
     EventName, Extension, ExtensionError, FieldSpec, FlagHint, Host, Manifest, NextStep,
     OperationSpec, Reason, RenderFormat, RenderRequest, RepoFacet, RepoRole, RouteMethod,
-    RouteRequest, RouteResponse, RouteSpec, Subscription, TreeItem, Verdict, View, ViewRequest,
-    Warning,
+    RouteRequest, RouteResponse, RouteSpec, SlotQuery, SlotRequest, SlotSpec, Subscription,
+    TreeItem, Verdict, View, ViewRequest, Warning,
 };
 use rdm_kernel::kind::DocRef;
 use rdm_kernel::query::{self, DocQuery};
@@ -152,6 +164,12 @@ use serde_json::{Value, json};
 
 /// The text of the fixture's asset `/app.js`.
 pub const APP_JS: &str = "console.log(\"fixture\");\n";
+
+/// The text of the fixture's asset `/assets/board.js`.
+pub const BOARD_JS: &str = "document.body.dataset.board = \"ready\";\n";
+
+/// The text of the fixture's asset `/assets/board.css`.
+pub const BOARD_CSS: &str = ".board { display: grid; }\n";
 
 /// What a fixture extension does.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,6 +228,57 @@ pub struct Scenario {
     /// Whether it declares its routes and its asset.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routes: bool,
+    /// The slots it fills, and with what.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slots: Vec<SlotScenario>,
+    /// Whether it declares its pages and their assets.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pages: bool,
+}
+
+/// One slot the fixture fills.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlotScenario {
+    /// The slot.
+    pub slot: String,
+    /// What it does when asked.
+    pub does: SlotDoes,
+}
+
+impl SlotScenario {
+    /// Slot `slot`, which it fills by doing `does`.
+    pub fn new(slot: impl Into<String>, does: SlotDoes) -> SlotScenario {
+        SlotScenario {
+            slot: slot.into(),
+            does,
+        }
+    }
+}
+
+/// What the fixture does when asked to fill a slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SlotDoes {
+    /// Answers `<p>TEXT [SLOT PROJECT DOC AT]</p>`: the text, which is HTML,
+    /// and what it was sent, `-` for what it was not. For `search.result`,
+    /// one for each document sent, which it names as `DOC`.
+    Html(String),
+    /// Answers that it has nothing to show.
+    Nothing,
+    /// Fails with `<n>.failed`.
+    Fail,
+    /// Sleeps this many milliseconds, then answers.
+    Sleep(u64),
+    /// Panics: the executable's process ends; the built-in's test does not.
+    Crash,
+    /// Writes widget `slot`, and fails as the write does.
+    Write,
+    /// Answers with what its output schema does not allow.
+    BadOutput,
+    /// Makes this call through the host, then answers.
+    Calls(NestedCall),
+    /// Answers `<p>MS</p>`, how many milliseconds it has left.
+    TimeLeft,
 }
 
 /// What the fixture binary does instead of answering a request. Every mode
@@ -304,9 +373,9 @@ impl ScenarioExtension {
         }
     }
 
-    /// Appends `call wait` to the scenario's start log, if it names one:
-    /// the mark a test waits for to know a `wait` call is in flight.
-    fn log_wait(&self) {
+    /// Appends `call <what>` to the scenario's start log, if it names one:
+    /// the mark a test waits for to know such a call is in flight.
+    fn log_call(&self, what: &str) {
         use std::io::Write;
         if let Some(path) = &self.scenario.start_log
             && let Ok(mut file) = std::fs::OpenOptions::new()
@@ -314,7 +383,78 @@ impl ScenarioExtension {
                 .append(true)
                 .open(path)
         {
-            let _ = writeln!(file, "call wait");
+            let _ = writeln!(file, "call {what}");
+        }
+    }
+
+    /// The operation that fills `slot`, without the extension's name.
+    fn slot_verb(slot: &str) -> String {
+        format!("slot-{}", slot.replace('.', "-"))
+    }
+
+    /// Does what `filled` says, asked with `request`.
+    fn fill(
+        &self,
+        filled: &SlotScenario,
+        request: &SlotRequest,
+        host: &mut dyn Host,
+    ) -> Result<Value, ExtensionError> {
+        self.log_call(&filled.slot);
+        let html = |text: &str| json!({ "html": format!("<p>{text}</p>") });
+        match &filled.does {
+            SlotDoes::Html(text) => {
+                let SlotQuery {
+                    slot,
+                    project,
+                    doc,
+                    docs,
+                    at,
+                } = &request.query;
+                let sent = |value: Option<&str>| escaped(value.unwrap_or("-"));
+                let shown = |doc: Option<&str>| {
+                    format!(
+                        "<p>{text} [{} {} {} {}]</p>",
+                        escaped(slot),
+                        sent(project.as_deref()),
+                        sent(doc),
+                        sent(at.as_deref())
+                    )
+                };
+                if slot == "search.result" {
+                    let docs: BTreeMap<&str, String> = docs
+                        .iter()
+                        .map(|doc| (doc.as_str(), shown(Some(doc))))
+                        .collect();
+                    return Ok(json!({ "docs": docs }));
+                }
+                Ok(json!({ "html": shown(doc.as_deref()) }))
+            }
+            SlotDoes::Nothing => Ok(json!({})),
+            SlotDoes::Fail => Err(self.error(
+                "failed",
+                "the fixture fails on purpose",
+                ErrorClass::Conflict,
+            )),
+            SlotDoes::Sleep(ms) => {
+                std::thread::sleep(Duration::from_millis(*ms));
+                Ok(html("late"))
+            }
+            SlotDoes::Crash => panic!("the fixture crashes on purpose"),
+            SlotDoes::Write => {
+                host.put("p", &DocRef::new("widget", "slot"), &widget_doc("Slot"))?;
+                Ok(html("written"))
+            }
+            SlotDoes::BadOutput => Ok(json!({ "html": 3 })),
+            SlotDoes::Calls(NestedCall { op, input }) => {
+                host.call(op, input.clone())?;
+                Ok(html("called"))
+            }
+            SlotDoes::TimeLeft => {
+                let left = host.deadline().map_or(Duration::ZERO, |deadline| {
+                    deadline.saturating_duration_since(Instant::now())
+                });
+                Ok(html(&left.as_millis().to_string()))
+            }
         }
     }
 
@@ -328,6 +468,13 @@ impl ScenarioExtension {
     fn error(&self, verb: &str, message: impl Into<String>, class: ErrorClass) -> ExtensionError {
         ExtensionError::new(format!("{}.{verb}", self.scenario.name), message, class)
     }
+}
+
+/// `text` as HTML shows it.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// `<n>.compose`'s input: see the [module docs](self).
@@ -800,6 +947,33 @@ impl Extension for ScenarioExtension {
             }
             assets.push(AssetSpec::text("/app.js", "text/javascript", APP_JS));
         }
+        if self.scenario.pages {
+            let board = self.op("board", false, request_schema(), response_schema());
+            for (path, title) in [
+                ("/board", "Board"),
+                ("/projects/{project}/board", "Project board"),
+            ] {
+                routes.push(
+                    RouteSpec::new(RouteMethod::Get, path, board.name.clone())
+                        .produces(&["text/html"])
+                        .titled(title),
+                );
+            }
+            pages.push(board);
+            assets.push(AssetSpec::text(
+                "/assets/board.js",
+                "text/javascript",
+                BOARD_JS,
+            ));
+            assets.push(AssetSpec::text("/assets/board.css", "text/css", BOARD_CSS));
+        }
+        let mut slots = Vec::new();
+        for SlotScenario { slot, .. } in &self.scenario.slots {
+            let verb = Self::slot_verb(slot);
+            let fills = self.op(&verb, false, slot_request_schema(), slot_answer_schema());
+            slots.push(SlotSpec::new(slot, &fills.name));
+            pages.push(fills);
+        }
         let greet_input = json!({
             "type": "object",
             "required": ["name", "project"],
@@ -830,7 +1004,7 @@ impl Extension for ScenarioExtension {
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
-            api: VersionReq::parse("^0.1.10").expect("a valid range"),
+            api: VersionReq::parse("^0.1.11").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
                 self.op("echo", false, echo_input.clone(), object(&["text"])),
@@ -846,6 +1020,12 @@ impl Extension for ScenarioExtension {
                 self.op("nested", true, object(&["op"]), object(&[])),
                 self.op("sleep", true, object(&["ms"]), json!({})),
                 self.op("wait", false, object(&["ms"]), json!({})),
+                self.op(
+                    "fragments",
+                    false,
+                    object(&["slot"]),
+                    json!({ "type": "array" }),
+                ),
                 self.op("fail", false, object(&[]), json!({})),
                 self.op("bad-output", false, object(&[]), object(&["ok"])),
                 self.op("events", false, object(&[]), json!({ "type": "array" })),
@@ -1178,7 +1358,7 @@ impl Extension for ScenarioExtension {
             subscriptions: self.scenario.subscriptions.clone(),
             routes,
             assets,
-            slots: Vec::new(),
+            slots,
             fields: self.scenario.fields.clone(),
         })
     }
@@ -1195,6 +1375,14 @@ impl Extension for ScenarioExtension {
             op.strip_prefix(&format!("{}.", self.scenario.name))
                 .unwrap_or(op)
         };
+        if let Some(filled) = self
+            .scenario
+            .slots
+            .iter()
+            .find(|filled| Self::slot_verb(&filled.slot) == verb)
+        {
+            return self.fill(filled, &decode(input)?, host);
+        }
         match verb {
             "echo" => {
                 for NestedCall { op, input } in &self.scenario.op_calls {
@@ -1237,6 +1425,23 @@ impl Extension for ScenarioExtension {
                         .header("location", page)
                         .body(request.media_type, task.to_string())
                 ))
+            }
+            "board" => {
+                let request: RouteRequest = decode(input)?;
+                let RouteRequest { mount, params, .. } = &request;
+                let of = params.get("project").map_or("every project", String::as_str);
+                let html = format!(
+                    "<link rel=\"stylesheet\" href=\"{mount}/assets/board.css\">\
+                     <h1>Board of {}</h1><script src=\"{mount}/assets/board.js\" defer></script>",
+                    escaped(of)
+                );
+                Ok(json!(
+                    RouteResponse::new(200).body("text/html; charset=utf-8", html)
+                ))
+            }
+            "fragments" => {
+                let query: SlotQuery = decode(input)?;
+                Ok(json!(host.fragments(&query)?))
             }
             "nested-page" => {
                 let request: RouteRequest = decode(input)?;
@@ -1308,7 +1513,7 @@ impl Extension for ScenarioExtension {
                 Ok(json!({}))
             }
             "wait" => {
-                self.log_wait();
+                self.log_call("wait");
                 std::thread::sleep(Duration::from_millis(input["ms"].as_u64().unwrap_or(0)));
                 Ok(json!({}))
             }

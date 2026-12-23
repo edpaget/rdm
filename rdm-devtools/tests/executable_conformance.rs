@@ -10,11 +10,13 @@
 mod support;
 
 use std::path::Path;
+use std::time::Duration;
 
-use rdm_devtools::ext_fixture::{Misbehave, Scenario, ScenarioExtension};
+use rdm_devtools::ext_fixture::{Misbehave, Scenario, ScenarioExtension, SlotDoes, SlotScenario};
 use rdm_host::{
     CallOutcome, Error, EventDetail, EventName, ExecutableExtension, Extension, ExtensionError,
-    ExtensionHost, FieldReference, FieldSpec, ManifestCache, Ports, RenderFormat, Warning,
+    ExtensionHost, FailureKind, FieldReference, FieldSpec, Fragment, FragmentContent,
+    FragmentFailure, HttpMounts, ManifestCache, Ports, RenderFormat, SlotQuery, Warning,
 };
 use rdm_kernel::KindRegistry;
 use serde_json::{Value, json};
@@ -616,4 +618,164 @@ fn an_extension_sending_no_warnings_behaves_as_before() {
     assert!(actual.warnings.is_empty());
     assert_eq!(actual.output, json!({ "text": "hi", "actor": "tester" }));
     assert_eq!(actual.output, expected.output);
+}
+
+/// The mounts of a host that serves pages.
+fn mounts() -> HttpMounts {
+    HttpMounts::new("/x", "/projects/{project}/docs/{kind}/{id}")
+}
+
+/// A scenario of `name` that fills `slots`.
+fn filling(name: &str, slots: Vec<SlotScenario>) -> Scenario {
+    Scenario {
+        slots,
+        ..Scenario::new(name)
+    }
+}
+
+/// What `<asker>.fragments` returns for `query` on `host`.
+fn fragments(host: &mut ExtensionHost<'_>, asker: &str, query: &SlotQuery) -> Vec<Fragment> {
+    let mut store = CountingStore::new(store());
+    let outcome = host
+        .call(
+            Ports::new(&mut store, context()),
+            &format!("{asker}.fragments"),
+            json!(query),
+        )
+        .unwrap();
+    store.assert_nothing_staged();
+    serde_json::from_value(outcome.output).unwrap()
+}
+
+/// A task page's aside, asked for at a revision.
+fn aside() -> SlotQuery {
+    SlotQuery {
+        project: Some("p".to_string()),
+        doc: Some("widget/a".to_string()),
+        at: Some("mem-1".to_string()),
+        ..SlotQuery::new("task.aside")
+    }
+}
+
+/// What the fixture puts in the slot `query` names when it does `does`: as a
+/// built-in, then as an executable.
+fn filled_by(does: &SlotDoes, query: &SlotQuery) -> [Vec<Fragment>; 2] {
+    let dir = tempfile::tempdir().unwrap();
+    let kinds = kinds();
+    let fx = filling("fx", vec![SlotScenario::new(&query.slot, does.clone())]);
+    let exe = fixture_copy(dir.path(), "fx", &fx);
+    let transports: [Box<dyn Extension>; 2] = [
+        Box::new(ScenarioExtension::new(fx)),
+        Box::new(ExecutableExtension::new(&exe)),
+    ];
+    transports.map(|fx| {
+        // Far more than either needs: how late is too late is not asked here.
+        let long = Duration::from_secs(60);
+        let mut host = ExtensionHost::builder(&kinds)
+            .http(mounts())
+            .fragment_deadline(long)
+            .fragment_budget(long)
+            .extension(Box::new(ScenarioExtension::new(Scenario::new("other"))))
+            .extension(fx)
+            .build();
+        assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+        fragments(&mut host, "other", query)
+    })
+}
+
+#[test]
+fn a_slot_is_filled_alike_on_both_transports() {
+    let search = SlotQuery {
+        project: Some("p".to_string()),
+        docs: vec!["widget/a".to_string(), "widget/b".to_string()],
+        ..SlotQuery::new("search.result")
+    };
+    for (does, query) in [
+        (SlotDoes::Html("hi".to_string()), aside()),
+        (SlotDoes::Html("hit".to_string()), search),
+        (SlotDoes::Nothing, aside()),
+        (SlotDoes::Fail, aside()),
+        (SlotDoes::Write, aside()),
+        (SlotDoes::BadOutput, aside()),
+    ] {
+        let [builtin, executable] = filled_by(&does, &query);
+        assert_eq!(executable, builtin, "{does:?}");
+        match does {
+            SlotDoes::Html(_) if query.slot == "search.result" => {
+                let hit = |doc: &str| {
+                    let html = format!("<p>hit [search.result p {doc} -]</p>");
+                    (doc.to_string(), html)
+                };
+                let hits = ["widget/a", "widget/b"].map(hit).into();
+                assert_eq!(builtin[0].content, FragmentContent::Docs(hits));
+            }
+            SlotDoes::Html(_) => {
+                let html = "<p>hi [task.aside p widget/a mem-1]</p>".to_string();
+                assert_eq!(builtin[0].content, FragmentContent::Html(html));
+            }
+            SlotDoes::Nothing => assert!(builtin.is_empty(), "{builtin:?}"),
+            _ => assert_eq!(failure(&builtin).kind, FailureKind::Failed, "{does:?}"),
+        }
+    }
+}
+
+/// Why the one fragment of `found` failed.
+fn failure(found: &[Fragment]) -> &FragmentFailure {
+    match found {
+        [
+            Fragment {
+                content: FragmentContent::Failed(failure),
+                ..
+            },
+        ] => failure,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The message is each transport's own: a panic's text, or that the process
+/// exited.
+#[test]
+fn a_crash_while_filling_a_slot_is_one_on_both_transports() {
+    for found in filled_by(&SlotDoes::Crash, &aside()) {
+        assert_eq!(found[0].extension, "fx");
+        assert_eq!(failure(&found).kind, FailureKind::Crashed, "{found:?}");
+    }
+}
+
+#[test]
+fn an_executable_asks_for_fragments_as_a_built_in_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let kinds = kinds();
+    // It fills the slot too, but not while it is itself the one asking.
+    let html = |text: &str| {
+        vec![SlotScenario::new(
+            "task.aside",
+            SlotDoes::Html(text.to_string()),
+        )]
+    };
+    let fx = filling("fx", html("mine"));
+    let exe = fixture_copy(dir.path(), "fx", &fx);
+    let transports: [Box<dyn Extension>; 2] = [
+        Box::new(ScenarioExtension::new(fx)),
+        Box::new(ExecutableExtension::new(&exe)),
+    ];
+    let failing = vec![SlotScenario::new("task.aside", SlotDoes::Fail)];
+    let [builtin, executable] = transports.map(|fx| {
+        let mut host = ExtensionHost::builder(&kinds)
+            .http(mounts())
+            .extension(fx)
+            .extension(Box::new(ScenarioExtension::new(filling(
+                "one",
+                html("one"),
+            ))))
+            .extension(Box::new(ScenarioExtension::new(filling(
+                "two",
+                failing.clone(),
+            ))))
+            .build();
+        fragments(&mut host, "fx", &aside())
+    });
+    assert_eq!(executable, builtin);
+    let names: Vec<&str> = builtin.iter().map(|it| it.extension.as_str()).collect();
+    assert_eq!(names, ["one", "two"]);
 }

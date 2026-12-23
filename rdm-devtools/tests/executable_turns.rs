@@ -1,7 +1,8 @@
 //! Requests that meet at one shared executable's process: they take turns, a
 //! wait is refused at the deadline of the call that waits, and two requests
 //! that would wait for each other never do. What a request waited is not the
-//! child's time.
+//! child's time — but it is a page's, so a slot is filled by a deadline the
+//! wait does not move.
 //!
 //! A child is kept busy at the built-in `gate`, which its operation calls
 //! through the host and which lets it go on when the test says so.
@@ -13,12 +14,13 @@ use std::path::Path;
 use std::sync::{Arc, Barrier, Condvar, LazyLock, Mutex, mpsc};
 use std::time::Duration;
 
-use rdm_devtools::ext_fixture::{NestedCall, Scenario, ScenarioExtension};
+use rdm_devtools::ext_fixture::{NestedCall, Scenario, ScenarioExtension, SlotDoes, SlotScenario};
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
     AdapterHints, Error, ErrorClass, EventDetail, EventName, ExecutableExtension, Extension,
-    ExtensionError, ExtensionHost, ExtensionHostBuilder, Host, Manifest, ManifestCache,
-    OperationSpec, Ports, SharedExecutable, SubscriberFailure,
+    ExtensionError, ExtensionHost, ExtensionHostBuilder, FailureKind, Fragment, FragmentContent,
+    FragmentFailure, Host, HttpMounts, Manifest, ManifestCache, OperationSpec, Ports,
+    SharedExecutable, SlotQuery, SlotSpec, SubscriberFailure,
 };
 use rdm_kernel::KindRegistry;
 use serde_json::{Value, json};
@@ -70,7 +72,8 @@ impl Latch {
 }
 
 /// The built-in `gate`: `gate.enter` stops until the latch is open, and
-/// `gate.meet` until two calls have come to it.
+/// `gate.meet` until two calls have come to it. It fills the slot `nav` with
+/// nothing, but the latch counts that it was asked.
 struct Gate(Arc<Latch>);
 
 impl Extension for Gate {
@@ -90,21 +93,21 @@ impl Extension for Gate {
             version: Version::new(1, 0, 0),
             api: VersionReq::parse("^0.1").unwrap(),
             requires: BTreeMap::new(),
-            operations: vec![op("gate.enter"), op("gate.meet")],
+            operations: vec![op("gate.enter"), op("gate.meet"), op("gate.nav")],
             subscriptions: Vec::new(),
             routes: Vec::new(),
             assets: Vec::new(),
-            slots: Vec::new(),
+            slots: vec![SlotSpec::new("nav", "gate.nav")],
             fields: Vec::new(),
         })
     }
 
     fn call(&mut self, op: &str, _: Value, _: &mut dyn Host) -> Result<Value, ExtensionError> {
         self.0.come();
-        if op == "gate.meet" {
-            self.0.until("the other never came", |state| state.0 >= 2);
-        } else {
-            self.0.until("the gate was never opened", |state| state.1);
+        match op {
+            "gate.meet" => self.0.until("the other never came", |state| state.0 >= 2),
+            "gate.enter" => self.0.until("the gate was never opened", |state| state.1),
+            _ => {}
         }
         Ok(json!({}))
     }
@@ -364,4 +367,86 @@ fn a_busy_subscriber_refuses_the_write() {
     let (answer, commits) = server.request(|host| host, "other.write", put).answer();
     assert!(answer.is_ok(), "{answer:?}");
     assert_eq!(commits, 1);
+}
+
+/// Asks a server whose one executable, `fx`, is held by another request what
+/// goes in the slot `nav`, giving each fragment `deadline`. Returns the
+/// request that holds `fx` and the page's, once the page has asked `gate`,
+/// the extension before `fx`.
+fn nav_while_held(server: &Server, deadline: Duration) -> (Request, Request) {
+    let holder = server.hold();
+    let page = server.request(
+        move |host| {
+            let mounts = HttpMounts::new("/x", "/projects/{project}/docs/{kind}/{id}");
+            host.http(mounts)
+                .fragment_deadline(deadline)
+                .fragment_budget(2 * deadline)
+        },
+        "other.fragments",
+        json!(SlotQuery::new("nav")),
+    );
+    let asked = |state: &(usize, bool)| state.0 >= 2;
+    server.latch.until("the page asked nobody", asked);
+    (holder, page)
+}
+
+/// What `fx` put in the slot `page` asked for.
+fn filled(page: &Request) -> FragmentContent {
+    let mut found: Vec<Fragment> = serde_json::from_value(page.answer().0.unwrap()).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    found.remove(0).content
+}
+
+/// The fixture `fx` below `dir`, which fills the slot `nav`.
+fn fx_nav(dir: &Path, does: SlotDoes) -> Scenario {
+    Scenario {
+        slots: vec![SlotScenario::new("nav", does)],
+        ..fx(dir)
+    }
+}
+
+#[test]
+fn a_page_does_not_wait_out_a_busy_extension() {
+    let dir = tempfile::tempdir().unwrap();
+    let nav = fx_nav(dir.path(), SlotDoes::Html("nav".to_string()));
+    let server = Server::new(dir.path(), &[nav]);
+    let (holder, page) = nav_while_held(&server, Duration::from_secs(6));
+    // `fx` is held until the page has its answer.
+    let FragmentContent::Failed(FragmentFailure { kind, message }) = filled(&page) else {
+        panic!("it was filled");
+    };
+    assert_eq!(kind, FailureKind::Busy, "{message}");
+    // It waited for half its time, so that a child whose turn comes has the
+    // other half.
+    let waited = message.split(" ms this call").next().unwrap();
+    let waited: u64 = waited.rsplit(' ').next().unwrap().parse().unwrap();
+    assert!((3000..6000).contains(&waited), "{message}");
+
+    server.latch.open();
+    assert!(holder.answer().0.is_ok(), "the holder was not disturbed");
+    let log = dir.path().join("log");
+    let pid = server.shared[0].pid().expect("the child is running");
+    assert_eq!(starts(&log), [pid], "it is the child that was there before");
+}
+
+/// Whether, of the ten seconds `fx` has to fill a slot, the one it waited for
+/// its turn is gone. Not every try can tell: on a busy machine the page may
+/// only come to ask for `fx` when it is free again.
+fn a_wait_is_taken_from_the_time_left() -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::new(dir.path(), &[fx_nav(dir.path(), SlotDoes::TimeLeft)]);
+    let (holder, page) = nav_while_held(&server, Duration::from_secs(10));
+    std::thread::sleep(Duration::from_secs(1));
+    server.latch.open();
+    assert!(holder.answer().0.is_ok());
+    let FragmentContent::Html(html) = filled(&page) else {
+        panic!("it was not filled");
+    };
+    let left = html.trim_start_matches("<p>").trim_end_matches("</p>");
+    left.parse::<u64>().unwrap() <= 9500
+}
+
+#[test]
+fn a_page_s_wait_for_a_turn_is_not_given_back_to_the_child() {
+    assert!((0..3).any(|_| a_wait_is_taken_from_the_time_left()));
 }
