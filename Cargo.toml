@@ -11,7 +11,7 @@ repository = "https://github.com/edpaget/rdm"
 homepage = "https://github.com/edpaget/rdm"
 
 [workspace.dependencies]
-base64 = "0.22"
+base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "2.1.1", default-features = false, features = ["deserialize", "serialize"] }
 clap = { version = "4", features = ["derive", "env", "string"] }
