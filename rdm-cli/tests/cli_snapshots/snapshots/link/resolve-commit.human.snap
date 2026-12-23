@@ -1,0 +1,11 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link resolve rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96 --format human --project test
+status: 0
+--- stdout
+Kind: commit
+Rev: 02e5ccc709debb289c2e58be6b4016176cd9ac96
+Web URL: <source>/commit/02e5ccc709debb289c2e58be6b4016176cd9ac96
+--- stderr
+--- end

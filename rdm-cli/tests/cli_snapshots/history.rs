@@ -22,6 +22,7 @@ use crate::harness::{Case, Suite, World, rdm};
 
 const SUITE: Suite = Suite {
     name: "history",
+    env: &[],
     template,
     masks: |world| world.mask_paths(&[("{plan}", "<root>")]),
 };
@@ -57,8 +58,7 @@ fn template(world: &mut World) {
                 }
             }
         }
-        git(date, &["add", "-A"]);
-        git(date, &["commit", "-q", "-m", subject]);
+        world.commit("{plan}", date, subject);
     }
 }
 

@@ -1,0 +1,38 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm backlinks plan/plan-a --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "document": "plan/plan-b",
+    "kind": "plan",
+    "range_end": 33,
+    "range_start": 8,
+    "slug": "plan-b"
+  },
+  {
+    "document": "plan/plan-b",
+    "field": "implements",
+    "kind": "plan",
+    "slug": "plan-b"
+  },
+  {
+    "comment": null,
+    "document": "review/2026-01-10-1000-aaaa",
+    "field": "implements",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review"
+  },
+  {
+    "comment": 2,
+    "document": "review/2026-01-11-1000-bbbb#comment-2",
+    "id": "2026-01-11-1000-bbbb",
+    "kind": "review",
+    "range_end": 31,
+    "range_start": 4
+  }
+]
+--- stderr
+--- end

@@ -1,0 +1,10 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review delete 2026-01-11-1000-dddd --force --project test
+status: 0
+--- stdout
+Deleted review '2026-01-11-1000-dddd'.
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link check --format human --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to parse frontmatter in projects/test/tasks/unparseable.md: expected string scalar at line 2, column 8
+--- end

@@ -1,5 +1,0 @@
-$ rdm plan create plan-new --implements task/other --supersedes plan/plan-new --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: plan 'plan-new' cannot supersede itself — drop --supersedes, or name a different plan

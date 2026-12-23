@@ -1,0 +1,11 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm plan list --implements phase/alpha/1 --format human --project test
+status: 0
+--- stdout
+Slug      Title     Status      Implements
+plan-b    Plan B    draft       rdm:phase/alpha/phase-1-one
+plan-old  Old plan  superseded  rdm:phase/alpha/phase-1-one
+--- stderr
+--- end

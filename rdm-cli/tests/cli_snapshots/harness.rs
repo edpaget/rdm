@@ -12,6 +12,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use gix::date::{Time, time::format::SHORT};
 use tempfile::TempDir;
 
 use crate::process::isolated;
@@ -27,6 +28,8 @@ const END: &str = "--- end\n";
 pub struct Suite {
     /// The directory of its snapshots, and part of its `RDM_SESSION`.
     pub name: &'static str,
+    /// Variables its `rdm` runs have set.
+    pub env: &'static [(&'static str, &'static str)],
     /// Fills the world every case gets a copy of.
     pub template: fn(&mut World),
     /// What to replace in a record of this world.
@@ -113,6 +116,23 @@ impl Case {
         self.steps.push(step.into());
         self
     }
+}
+
+/// The case `case` makes of `args` once per format, named `<name>.<format>`.
+pub fn formats(
+    case: fn(&str, &[&str]) -> Case,
+    name: &str,
+    args: &[&str],
+    formats: &[&str],
+) -> Vec<Case> {
+    formats
+        .iter()
+        .map(|format| {
+            let mut full = args.to_vec();
+            full.extend_from_slice(&["--format", format]);
+            case(&format!("{name}.{format}"), &full)
+        })
+        .collect()
 }
 
 /// One thing a case does. Every text and path in it may name a value of its
@@ -212,8 +232,17 @@ pub struct Masks(Vec<(String, String)>);
 
 impl Masks {
     /// Replaces `text` with `placeholder`.
-    fn text(&mut self, text: &str, placeholder: &str) {
+    pub fn text(mut self, text: &str, placeholder: &str) -> Masks {
         self.0.push((regex::escape(text), placeholder.to_string()));
+        self
+    }
+
+    /// Replaces a timestamp of `today` with `<now>`, then the date itself with
+    /// `<today>`.
+    pub fn dates(mut self, today: &str) -> Masks {
+        let now = format!(r"{today}T\d{{2}}:\d{{2}}:\d{{2}}(\.\d+)?Z");
+        self.0.push((now, "<now>".to_string()));
+        self.text(today, "<today>")
     }
 }
 
@@ -221,11 +250,16 @@ impl Masks {
 /// in reach:
 ///
 /// - `{plan}`: the plan repo's root;
+/// - `{repo}`: a source repo, or an empty directory if the suite makes none;
+/// - `{source}`: the directory `{repo}` is in;
 /// - `{outside}`: an empty directory in no repository;
 /// - `{config}`: `XDG_CONFIG_HOME`.
 pub struct World {
     dir: TempDir,
     family: &'static str,
+    env: &'static [(&'static str, &'static str)],
+    /// The date the case runs on.
+    pub today: String,
     /// What `{name}` stands for in a case's texts and paths.
     values: BTreeMap<&'static str, String>,
 }
@@ -235,23 +269,46 @@ impl World {
         let dir = TempDir::new().expect("create a temp dir");
         fs::create_dir(dir.path().join("state")).expect("create the state dir");
         let mut values = BTreeMap::new();
-        for name in ["plan", "outside", "config"] {
-            let path = dir.path().join(name);
+        for (name, path) in [
+            ("plan", "plan"),
+            ("source", "source"),
+            ("repo", "source/repo"),
+            ("outside", "outside"),
+            ("config", "config"),
+        ] {
+            let path = dir.path().join(path);
             fs::create_dir(&path).expect("create a world's directory");
             values.insert(name, path.display().to_string());
         }
         World {
             dir,
             family: suite.name,
+            env: suite.env,
+            today: Time::now_utc().format_or_unix(SHORT),
             values,
         }
     }
 
-    /// A new world with this one's plan repo.
+    /// A new world with this one's repos and named values.
     fn copy(&self, suite: &Suite) -> World {
-        let world = World::new(suite);
-        copy_dir(&self.path("{plan}"), &world.path("{plan}"));
+        let mut world = World::new(suite);
+        for repo in ["{plan}", "{repo}"] {
+            copy_dir(&self.path(repo), &world.path(repo));
+        }
+        for (name, value) in &self.values {
+            world.values.entry(name).or_insert_with(|| value.clone());
+        }
         world
+    }
+
+    /// Makes `{name}` stand for `value` in the cases' texts and paths.
+    pub fn set(&mut self, name: &'static str, value: String) {
+        self.values.insert(name, value);
+    }
+
+    /// What `{name}` stands for.
+    pub fn value(&self, name: &str) -> &str {
+        &self.values[name]
     }
 
     /// `text` with each `{name}` replaced by the value of that name.
@@ -273,6 +330,13 @@ impl World {
         for (path, text) in files {
             let path = self.path("{plan}").join(dir).join(path);
             write_file(&path, &self.expand(text));
+        }
+    }
+
+    /// Writes files of the source repo, their paths relative to it.
+    pub fn write_repo(&self, files: &[(&str, &str)]) {
+        for (path, text) in files {
+            write_file(&self.path("{repo}").join(path), text);
         }
     }
 
@@ -300,6 +364,23 @@ impl World {
         )
     }
 
+    /// Commits everything in the repo `cwd`, dated `date`.
+    pub fn commit(&self, cwd: &str, date: &str, message: &str) {
+        self.git(cwd, date, &["add", "-A"]);
+        self.git(cwd, date, &["commit", "-q", "-m", message]);
+    }
+
+    /// The full SHA of the commit checked out in `cwd`.
+    pub fn head(&self, cwd: &str) -> String {
+        let out = succeed(
+            self.command("git")
+                .args(["rev-parse", "HEAD"])
+                .current_dir(self.path(cwd)),
+        );
+        let sha = String::from_utf8(out.stdout).expect("a SHA is UTF-8");
+        sha.trim().to_string()
+    }
+
     fn command(&self, program: &str) -> Command {
         let mut command = isolated(program);
         command
@@ -317,6 +398,7 @@ impl World {
             .env("XDG_STATE_HOME", self.dir.path().join("state"))
             .env("XDG_CONFIG_HOME", self.path("{config}"))
             .env("RDM_SESSION", format!("cli-{}-render-test", self.family))
+            .envs(self.env.iter().copied())
             .arg("--root")
             .arg(self.path("{plan}"));
         command
@@ -336,7 +418,7 @@ impl World {
         paths.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
         let mut masks = Masks::default();
         for (path, placeholder) in paths {
-            masks.text(&path, placeholder);
+            masks = masks.text(&path, placeholder);
         }
         masks
     }

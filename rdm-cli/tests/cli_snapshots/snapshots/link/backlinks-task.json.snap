@@ -1,0 +1,54 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm backlinks task/stamped --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "document": "roadmap/alpha",
+    "kind": "roadmap",
+    "range_end": 33,
+    "range_start": 6,
+    "roadmap": "alpha"
+  },
+  {
+    "document": "phase/alpha/phase-2-two",
+    "kind": "phase",
+    "range_end": 97,
+    "range_start": 70,
+    "roadmap": "alpha",
+    "stem": "phase-2-two"
+  },
+  {
+    "document": "task/pinned",
+    "kind": "task",
+    "range_end": 262,
+    "range_start": 235,
+    "slug": "pinned"
+  },
+  {
+    "document": "plan/plan-a",
+    "field": "implements",
+    "kind": "plan",
+    "slug": "plan-a"
+  },
+  {
+    "comment": null,
+    "document": "review/2026-01-10-1000-aaaa",
+    "field": "implements",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
+    "via": "rdm:plan/plan-a"
+  },
+  {
+    "comment": 1,
+    "document": "review/2026-01-10-1000-aaaa#comment-1",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
+    "range_end": 70,
+    "range_start": 43
+  }
+]
+--- stderr
+--- end

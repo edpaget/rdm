@@ -1,5 +1,0 @@
-$ rdm plan list --implements change/a1a1a1a --format json --project test
-status: 0
---- stdout
-[]
---- stderr

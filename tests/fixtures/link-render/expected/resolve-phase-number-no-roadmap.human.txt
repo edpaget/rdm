@@ -1,7 +1,0 @@
-$ rdm link resolve rdm:phase/orphan/3 --format human --project test
-status: 0
---- stdout
-Kind: item
-Path: projects/test/roadmaps/orphan/phase-3-three.md
-Exists: yes
---- stderr

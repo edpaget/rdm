@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm backlinks phase/alpha/2 --format human --project test
+status: 0
+--- stdout
+Kind    Document                               Where
+phase   phase/alpha/phase-10-ten               body
+task    task/broken                            body
+review  review/2026-01-10-1000-aaaa            body
+review  review/2026-01-11-1000-bbbb#comment-1  body
+--- stderr
+--- end

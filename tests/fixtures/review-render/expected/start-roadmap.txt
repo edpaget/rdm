@@ -1,6 +1,0 @@
-$ rdm review start --on roadmap/alpha --author tester --body Overall. --no-edit --project test
-status: 0
---- stdout
-Started review '<started>' on roadmap/alpha (draft)
---- stderr
-  (staged in this session's changeset — run `rdm commit` to persist)

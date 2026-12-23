@@ -1,0 +1,87 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm backlinks rdm:src/src/lib.rs#L4 --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "document": "phase/alpha/phase-10-ten",
+    "found_in": "body",
+    "kind": "phase",
+    "level": "file",
+    "link": "rdm:src/src/lib.rs@fecbcc45ba003595deba02c80490165c1ca177c3",
+    "path": "src/lib.rs",
+    "range_end": 33,
+    "range_start": 8,
+    "rev": "fecbcc45ba003595deba02c80490165c1ca177c3",
+    "roadmap": "alpha",
+    "stem": "phase-10-ten",
+    "unverified": false
+  },
+  {
+    "document": "task/pinned",
+    "found_in": "body",
+    "kind": "task",
+    "level": "range",
+    "lines": {
+      "end": 5,
+      "start": 3
+    },
+    "link": "rdm:src/src/lib.rs@fecbcc45ba003595deba02c80490165c1ca177c3#L3-L5",
+    "path": "src/lib.rs",
+    "range_end": 81,
+    "range_start": 7,
+    "rev": "fecbcc45ba003595deba02c80490165c1ca177c3",
+    "slug": "pinned",
+    "unverified": false
+  },
+  {
+    "document": "task/stamped",
+    "found_in": "body",
+    "kind": "task",
+    "level": "file",
+    "link": "rdm:src/src/lib.rs@fecbcc45ba003595deba02c80490165c1ca177c3",
+    "path": "src/lib.rs",
+    "range_end": 34,
+    "range_start": 9,
+    "rev": "fecbcc45ba003595deba02c80490165c1ca177c3",
+    "slug": "stamped",
+    "unverified": false
+  },
+  {
+    "comment": 1,
+    "document": "review/2026-01-10-1000-aaaa#comment-1",
+    "found_in": "body",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
+    "level": "range",
+    "lines": {
+      "end": 4,
+      "start": 4
+    },
+    "link": "rdm:src/src/lib.rs#L4",
+    "path": "src/lib.rs",
+    "range_end": 38,
+    "range_start": 4,
+    "unverified": false
+  },
+  {
+    "comment": 2,
+    "document": "review/2026-01-10-1000-aaaa#comment-2",
+    "found_in": "anchor",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
+    "level": "range",
+    "lines": {
+      "end": 4,
+      "start": 4
+    },
+    "link": "rdm:src/src/lib.rs@02e5ccc709debb289c2e58be6b4016176cd9ac96#L4",
+    "path": "src/lib.rs",
+    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "unverified": false
+  }
+]
+--- stderr
+--- end

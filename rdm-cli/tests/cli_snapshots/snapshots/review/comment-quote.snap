@@ -1,0 +1,76 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review comment 2026-01-10-1000-aaaa --quote drops tokens --occurrence 2 --body Which tokens? --no-edit --project test
+status: 0
+--- stdout
+Added comment 1 to review '2026-01-10-1000-aaaa'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review show 2026-01-10-1000-aaaa --format json --project test
+status: 0
+--- stdout
+{
+  "anchors_degraded": 0,
+  "author": "tester",
+  "body": "",
+  "comments": [
+    {
+      "anchor": {
+        "anchor_type": "text-quote",
+        "prefix": "e lexer drops tokens.\nThe lexer ",
+        "quote": "drops tokens",
+        "suffix": " again.\n"
+      },
+      "body": "Which tokens?",
+      "closed": false,
+      "id": 1,
+      "resolution": {
+        "body": "current",
+        "current": {
+          "range_end": 73,
+          "range_start": 61
+        },
+        "quote": "drops tokens",
+        "range_end": 73,
+        "range_start": 61,
+        "state": "resolved"
+      },
+      "status": "open",
+      "target": {
+        "level": "plan-item",
+        "link": "rdm:task/fix-it",
+        "unverified": false
+      }
+    }
+  ],
+  "created": "2026-01-10T10:00:00Z",
+  "id": "2026-01-10-1000-aaaa",
+  "state": "draft",
+  "target": {
+    "item_ref": "task/fix-it",
+    "kind": "task",
+    "ref": "task/fix-it",
+    "slug": "fix-it"
+  }
+}
+--- stderr
+$ rdm review show 2026-01-10-1000-aaaa --project test
+status: 0
+--- stdout
+# Review 2026-01-10-1000-aaaa
+
+Target: task/fix-it
+State: draft
+Author: tester
+Created: 2026-01-10T10:00:00Z
+
+## Comments
+
+### Comment 1 — open (resolved)
+
+  > drops tokens
+
+Which tokens?
+--- stderr
+--- end

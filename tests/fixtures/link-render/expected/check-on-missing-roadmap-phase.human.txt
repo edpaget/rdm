@@ -1,5 +1,0 @@
-$ rdm link check --on phase/missing/3 --format human --project test
-status: 1
---- stdout
---- stderr
-error: document not found: roadmap/missing

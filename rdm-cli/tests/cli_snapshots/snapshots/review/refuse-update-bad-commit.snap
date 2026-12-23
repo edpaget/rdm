@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review update 2026-01-11-1000-dddd --comment 1 --applied-commit deadbeef0 --project test
+status: 1
+--- stdout
+--- stderr
+error: `applied_commit` 'deadbeef0' does not resolve to a commit in the plan repo at '<root>' or in the project's configured source repo at '<source>' — if this is an abbreviated SHA, it may be ambiguous; try a longer prefix or the full SHA
+--- end

@@ -1,0 +1,71 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review show 2026-01-11-1000-dddd --no-body --format json --project test
+status: 0
+--- stdout
+{
+  "anchors_degraded": 0,
+  "author": "tester",
+  "body": "",
+  "comments": [
+    {
+      "anchor": {
+        "anchor_type": "text-quote",
+        "prefix": "",
+        "quote": "Fix the bug",
+        "suffix": " in the lexer."
+      },
+      "body": "",
+      "closed": false,
+      "id": 1,
+      "resolution": {
+        "body": "current",
+        "current": {
+          "range_end": 11,
+          "range_start": 0
+        },
+        "quote": "Fix the bug",
+        "range_end": 11,
+        "range_start": 0,
+        "state": "resolved"
+      },
+      "status": "open",
+      "target": {
+        "level": "plan-item",
+        "link": "rdm:task/fix-it",
+        "unverified": false
+      }
+    },
+    {
+      "anchor_state": "whole-document",
+      "body": "",
+      "closed": false,
+      "id": 2,
+      "resolution": {
+        "current": null,
+        "state": "unresolved"
+      },
+      "status": "open",
+      "target": {
+        "level": "plan-item",
+        "link": "rdm:task/fix-it",
+        "reason": "whole-document",
+        "unverified": false
+      }
+    }
+  ],
+  "created": "2026-01-11T10:00:00Z",
+  "id": "2026-01-11-1000-dddd",
+  "state": "submitted",
+  "submitted": "2026-01-11T10:05:00Z",
+  "target": {
+    "item_ref": "task/fix-it",
+    "kind": "task",
+    "ref": "task/fix-it",
+    "slug": "fix-it"
+  },
+  "verdict": "request-changes"
+}
+--- stderr
+--- end

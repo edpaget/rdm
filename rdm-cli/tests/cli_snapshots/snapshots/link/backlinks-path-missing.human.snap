@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm backlinks rdm:src/nope.rs --format human --project test
+status: 1
+--- stdout
+--- stderr
+error: 'nope.rs' does not exist at 02e5ccc709debb289c2e58be6b4016176cd9ac96 in the source repository — check the path (it is relative to the source repository root)
+--- end

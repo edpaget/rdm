@@ -1,5 +1,0 @@
-$ rdm plan list --implements change/a1a1a1a --format human --project test
-status: 0
---- stdout
-No plans found.
---- stderr

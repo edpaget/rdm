@@ -1,5 +1,0 @@
-$ rdm plan create plan-new --implements nonsense --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: implements 'nonsense' is not a valid item reference (invalid item reference: 'nonsense' (expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<sha>)) — pass phase/<roadmap>/<stem-or-number>, task/<slug>, or plan/<slug>

@@ -1,0 +1,80 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review comment 2026-01-10-1100-bbbb --doc phase/1 --quote Then test --body Test what? --no-edit --project test
+status: 0
+--- stdout
+Added comment 1 to review '2026-01-10-1100-bbbb'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review show 2026-01-10-1100-bbbb --format json --project test
+status: 0
+--- stdout
+{
+  "anchors_degraded": 0,
+  "author": "tester",
+  "body": "",
+  "comments": [
+    {
+      "anchor": {
+        "anchor_type": "text-quote",
+        "prefix": "Build the parser.\n",
+        "quote": "Then test",
+        "suffix": " the parser.\n"
+      },
+      "body": "Test what?",
+      "closed": false,
+      "doc": {
+        "kind": "phase",
+        "stem": "phase-1-one"
+      },
+      "id": 1,
+      "resolution": {
+        "body": "current",
+        "current": {
+          "range_end": 27,
+          "range_start": 18
+        },
+        "quote": "Then test",
+        "range_end": 27,
+        "range_start": 18,
+        "state": "resolved"
+      },
+      "status": "open",
+      "target": {
+        "level": "plan-item",
+        "link": "rdm:phase/alpha/phase-1-one",
+        "unverified": false
+      }
+    }
+  ],
+  "created": "2026-01-10T11:00:00Z",
+  "id": "2026-01-10-1100-bbbb",
+  "state": "draft",
+  "target": {
+    "item_ref": "alpha",
+    "kind": "roadmap",
+    "ref": "roadmap/alpha",
+    "roadmap": "alpha"
+  }
+}
+--- stderr
+$ rdm review show 2026-01-10-1100-bbbb --project test
+status: 0
+--- stdout
+# Review 2026-01-10-1100-bbbb
+
+Target: roadmap/alpha
+State: draft
+Author: tester
+Created: 2026-01-10T11:00:00Z
+
+## Comments
+
+### Comment 1 — open (resolved) [doc: phase/phase-1-one]
+
+  > Then test
+
+Test what?
+--- stderr
+--- end

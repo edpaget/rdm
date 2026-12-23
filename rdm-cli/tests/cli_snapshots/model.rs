@@ -9,6 +9,7 @@ use crate::harness::{Case, Step, Suite, file, rdm, tree, write};
 
 const SUITE: Suite = Suite {
     name: "model",
+    env: &[],
     template: |_| {},
     masks: |world| world.mask_paths(&[("{plan}", "<root>"), ("{config}", "<config>")]),
 };

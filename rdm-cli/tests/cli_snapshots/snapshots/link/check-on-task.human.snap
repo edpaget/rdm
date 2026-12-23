@@ -1,0 +1,18 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link check --on task/pinned --format human --project test
+status: 1
+--- stdout
+task/pinned: 5 link(s) checked (2 code link(s), 1 commit link(s)).
+
+## Dangling links
+
+Document     Link           Target
+task/pinned  rdm:task/nope  task/nope
+
+1 problem(s) found.
+
+Note: path verification skipped: not inside a source-repo checkout
+--- stderr
+--- end

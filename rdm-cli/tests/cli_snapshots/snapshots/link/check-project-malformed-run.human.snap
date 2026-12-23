@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link check --format human --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to parse frontmatter in projects/test/runs/2026-01-13-0900-dddd.md: unknown variant `sideways`, expected one of open, closed, abandoned at line 6, column 9
+--- end

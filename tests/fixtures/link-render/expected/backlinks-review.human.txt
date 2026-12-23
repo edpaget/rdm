@@ -1,8 +1,0 @@
-$ rdm backlinks review/2026-01-11-1000-bbbb --format human --project test
-status: 0
---- stdout
-Kind  Document           Where
-task  task/review-links  body
-task  task/review-links  body
-task  task/review-links  body
---- stderr

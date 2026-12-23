@@ -1,0 +1,23 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review show 2026-01-11-1000-dddd --format table --project test
+status: 0
+--- stdout
+╭──────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Field            │ Value                                                                                             │
+├──────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ anchors_degraded │ 0                                                                                                 │
+│ author           │ tester                                                                                            │
+│ body             │ Needs work.                                                                                       │
+│                  │                                                                                                   │
+│ comments         │ [{"anchor":{"anchor_type":"text-quote","prefix":"","quote":"Fix the bug","suffix":" in the lexer. │
+│ created          │ 2026-01-11T10:00:00Z                                                                              │
+│ id               │ 2026-01-11-1000-dddd                                                                              │
+│ state            │ submitted                                                                                         │
+│ submitted        │ 2026-01-11T10:05:00Z                                                                              │
+│ target           │ {"item_ref":"task/fix-it","kind":"task","ref":"task/fix-it","slug":"fix-it"}                      │
+│ verdict          │ request-changes                                                                                   │
+╰──────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────╯
+--- stderr
+--- end

@@ -1,0 +1,30 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link check --on task/pinned --format json --project test
+status: 1
+--- stdout
+{
+  "broken": true,
+  "code_links_checked": 2,
+  "commit_links_checked": 1,
+  "dangling": [
+    {
+      "document": "task/pinned",
+      "kind": "task",
+      "range_end": 230,
+      "range_start": 209,
+      "slug": "pinned",
+      "target": "task/nope",
+      "uri": "rdm:task/nope"
+    }
+  ],
+  "diagnostics": [],
+  "links_checked": 5,
+  "missing_at_rev": [],
+  "on": "task/pinned",
+  "path_verification_skipped": "not inside a source-repo checkout",
+  "unresolved_commits": []
+}
+--- stderr
+--- end

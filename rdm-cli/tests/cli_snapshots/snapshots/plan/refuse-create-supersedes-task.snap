@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm plan create plan-new --implements task/other --supersedes task/fix-it --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: 'task/fix-it' is not a plan and cannot be superseded — pass --supersedes plan/<slug> naming an existing plan
+--- end

@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review delete 2026-01-11-1000-dddd --project test
+status: 1
+--- stdout
+--- stderr
+error: review '2026-01-11-1000-dddd' is not a draft — comment structure, submission, and un-forced deletion all require the draft state
+--- end

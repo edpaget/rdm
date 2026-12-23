@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link resolve rdm:nope/x --format json --project test
+status: 1
+--- stdout
+--- stderr
+error: 'rdm:nope/x' is not a valid rdm: link: unknown link kind 'nope' in 'rdm:nope/x' — expected roadmap, phase, task, plan, review, run, or src
+--- end

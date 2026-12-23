@@ -1,0 +1,16 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link resolve rdm:src/src/lib.rs@fecbcc45ba003595deba02c80490165c1ca177c3#L3-L5 --format json --project test
+status: 0
+--- stdout
+{
+  "end_line": 5,
+  "kind": "code",
+  "line": 3,
+  "path": "src/lib.rs",
+  "rev": "fecbcc45ba003595deba02c80490165c1ca177c3",
+  "web_url": "<source>/blob/fecbcc45ba003595deba02c80490165c1ca177c3/src/lib.rs#L3-L5"
+}
+--- stderr
+--- end

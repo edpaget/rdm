@@ -1,0 +1,23 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review show 2026-01-10-1000-aaaa --format json --project test
+status: 0
+--- stdout
+{
+  "anchors_degraded": 0,
+  "author": "tester",
+  "body": "",
+  "comments": [],
+  "created": "2026-01-10T10:00:00Z",
+  "id": "2026-01-10-1000-aaaa",
+  "state": "draft",
+  "target": {
+    "item_ref": "task/fix-it",
+    "kind": "task",
+    "ref": "task/fix-it",
+    "slug": "fix-it"
+  }
+}
+--- stderr
+--- end

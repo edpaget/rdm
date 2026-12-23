@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link resolve rdm:review/2026-01-11-1000-bbbb#c2 --format human --project test
+status: 0
+--- stdout
+Kind: item
+Path: projects/test/reviews/2026-01-11-1000-bbbb.md
+Exists: yes
+Reviews: task/stamped
+Comment: 2: unresolved
+--- stderr
+--- end

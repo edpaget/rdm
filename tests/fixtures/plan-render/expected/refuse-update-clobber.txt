@@ -1,5 +1,0 @@
-$ rdm plan update plan-a --body  --project test
-status: 1
---- stdout
---- stderr
-error: refusing to overwrite non-empty body with an empty value without explicit opt-in

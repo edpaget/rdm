@@ -1,5 +1,0 @@
-$ rdm plan create plan-new --implements plan/plan-a --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: 'plan/plan-a' cannot be implemented by a plan — pass --implements phase/<roadmap>/<stem-or-number> or --implements task/<slug>

@@ -1,0 +1,41 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm backlinks phase/alpha/phase-2-two --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "document": "phase/alpha/phase-10-ten",
+    "kind": "phase",
+    "range_end": 116,
+    "range_start": 82,
+    "roadmap": "alpha",
+    "stem": "phase-10-ten"
+  },
+  {
+    "document": "task/broken",
+    "kind": "task",
+    "range_end": 109,
+    "range_start": 75,
+    "slug": "broken"
+  },
+  {
+    "comment": null,
+    "document": "review/2026-01-10-1000-aaaa",
+    "id": "2026-01-10-1000-aaaa",
+    "kind": "review",
+    "range_end": 46,
+    "range_start": 22
+  },
+  {
+    "comment": 1,
+    "document": "review/2026-01-11-1000-bbbb#comment-1",
+    "id": "2026-01-11-1000-bbbb",
+    "kind": "review",
+    "range_end": 72,
+    "range_start": 38
+  }
+]
+--- stderr
+--- end

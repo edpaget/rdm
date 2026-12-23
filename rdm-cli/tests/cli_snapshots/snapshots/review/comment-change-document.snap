@@ -1,0 +1,69 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review comment 2026-01-10-1200-cccc --document task/fix-it --body The task, too. --no-edit --project test
+status: 0
+--- stdout
+Added comment 1 to review '2026-01-10-1200-cccc'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review show 2026-01-10-1200-cccc --format json --project test
+status: 0
+--- stdout
+{
+  "anchors_degraded": 0,
+  "author": "tester",
+  "base_link": "rdm:src@c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+  "body": "",
+  "change_branch": "main",
+  "comments": [
+    {
+      "anchor_state": "whole-document",
+      "body": "The task, too.",
+      "closed": false,
+      "document": "rdm:task/fix-it",
+      "id": 1,
+      "resolution": {
+        "current": null,
+        "state": "unresolved"
+      },
+      "status": "open",
+      "target": {
+        "level": "plan-item",
+        "link": "rdm:task/fix-it",
+        "reason": "whole-document",
+        "unverified": false
+      }
+    }
+  ],
+  "created": "2026-01-10T12:00:00Z",
+  "head_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+  "id": "2026-01-10-1200-cccc",
+  "state": "draft",
+  "target": {
+    "base": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+    "head": "e86de0e6534c180068b653769108876d01138b9d",
+    "kind": "change",
+    "ref": "change/e86de0e6534c180068b653769108876d01138b9d"
+  }
+}
+--- stderr
+$ rdm review show 2026-01-10-1200-cccc --project test
+status: 0
+--- stdout
+# Review 2026-01-10-1200-cccc
+
+Target: change/e86de0e6534c180068b653769108876d01138b9d
+State: draft
+Author: tester
+Created: 2026-01-10T12:00:00Z
+Base: c0185beaf7f2634ee59a72bea3433c7d19ebe351
+Branch: main
+
+## Comments
+
+### Comment 1 — open (unresolved) [document: task/fix-it]
+
+The task, too.
+--- stderr
+--- end

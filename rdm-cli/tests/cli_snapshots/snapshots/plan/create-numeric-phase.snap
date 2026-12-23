@@ -1,0 +1,25 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm plan create plan-new --implements phase/alpha/2 --no-edit --format json --project test
+status: 0
+--- stdout
+{
+  "body": "",
+  "created": "<today>",
+  "implements": "rdm:phase/alpha/phase-2-two",
+  "project": "test",
+  "slug": "plan-new",
+  "status": "draft",
+  "title": "plan-new",
+  "updated": "<today>"
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm plan list --implements phase/alpha/phase-2-two --project test
+status: 0
+--- stdout
+Slug      Title     Status  Implements
+plan-new  plan-new  draft   rdm:phase/alpha/phase-2-two
+--- stderr
+--- end

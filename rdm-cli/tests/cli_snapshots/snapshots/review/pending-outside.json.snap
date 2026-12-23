@@ -1,0 +1,26 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review pending --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "branch": "main",
+    "identifier": "alpha/phase-1-one",
+    "kind": "phase",
+    "project": "test",
+    "review_sha": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+    "title": "One"
+  },
+  {
+    "branch": null,
+    "identifier": "fix-it",
+    "kind": "task",
+    "project": "test",
+    "review_sha": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+    "title": "Fix it"
+  }
+]
+--- stderr
+--- end

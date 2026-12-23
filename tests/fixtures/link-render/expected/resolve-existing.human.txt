@@ -1,7 +1,0 @@
-$ rdm link resolve rdm:task/stamped --format human --project test
-status: 0
---- stdout
-Kind: item
-Path: projects/test/tasks/stamped.md
-Exists: yes
---- stderr

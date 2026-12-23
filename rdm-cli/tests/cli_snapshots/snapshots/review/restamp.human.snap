@@ -1,0 +1,12 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review restamp --format human --project test
+status: 0
+--- stdout
+Kind   Item               Head
+phase  alpha/phase-1-one  e86de0e6534c180068b653769108876d01138b9d
+task   fix-it             e86de0e6534c180068b653769108876d01138b9d
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- end

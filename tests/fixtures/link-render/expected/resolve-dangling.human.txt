@@ -1,7 +1,0 @@
-$ rdm link resolve rdm:task/nope --format human --project test
-status: 0
---- stdout
-Kind: item
-Path: projects/test/tasks/nope.md
-Exists: no
---- stderr

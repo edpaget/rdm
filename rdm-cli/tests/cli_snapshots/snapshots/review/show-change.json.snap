@@ -1,0 +1,77 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review show 2026-01-11-1100-eeee --format json --project test
+status: 0
+--- stdout
+{
+  "anchors_degraded": 0,
+  "author": "tester",
+  "base_link": "rdm:src@c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+  "body": "The change.\n",
+  "change_branch": "main",
+  "comments": [
+    {
+      "anchor": {
+        "anchor_type": "file-quote",
+        "end_line": 4,
+        "occurrence": 1,
+        "path": "src/lib.rs",
+        "quote": "fn four_renamed() {}",
+        "start_line": 4
+      },
+      "body": "Rename it back.",
+      "closed": false,
+      "id": 1,
+      "resolution": {
+        "body": "original",
+        "current": null,
+        "quote": "fn four_renamed() {}",
+        "range_end": 58,
+        "range_start": 38,
+        "state": "resolved"
+      },
+      "source_link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4",
+      "status": "open",
+      "target": {
+        "level": "range",
+        "link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4",
+        "unverified": false
+      }
+    },
+    {
+      "anchor_state": "whole-document",
+      "applied_commit": "e86de0e6534c180068b653769108876d01138b9d",
+      "applied_commit_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+      "applied_commit_repo": "source",
+      "body": "Looks right otherwise.",
+      "closed": true,
+      "id": 2,
+      "resolution": {
+        "current": null,
+        "state": "unresolved"
+      },
+      "status": "addressed",
+      "target": {
+        "level": "commit",
+        "link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+        "reason": "whole-document",
+        "unverified": false
+      }
+    }
+  ],
+  "created": "2026-01-11T11:00:00Z",
+  "head_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+  "id": "2026-01-11-1100-eeee",
+  "state": "submitted",
+  "submitted": "2026-01-11T11:05:00Z",
+  "target": {
+    "base": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+    "head": "e86de0e6534c180068b653769108876d01138b9d",
+    "kind": "change",
+    "ref": "change/e86de0e6534c180068b653769108876d01138b9d"
+  },
+  "verdict": "comment"
+}
+--- stderr
+--- end

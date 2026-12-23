@@ -1,0 +1,14 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review show 2026-01-10-1000-aaaa --format markdown --project test
+status: 0
+--- stdout
+# Review 2026-01-10-1000-aaaa
+
+- **Target:** task/fix-it
+- **State:** draft
+- **Author:** tester
+- **Created:** 2026-01-10T10:00:00Z
+--- stderr
+--- end

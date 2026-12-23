@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm plan show plan-b --at deadbeef --project test
+status: 1
+--- stdout
+--- stderr
+error: revision 'deadbeef' is not known to the store
+--- end

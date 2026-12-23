@@ -11,8 +11,11 @@ mod sandbox;
 
 mod harness;
 mod history;
+mod link;
 mod migrate;
 mod model;
+mod plan;
 mod process;
+mod review;
 mod run;
 mod search;

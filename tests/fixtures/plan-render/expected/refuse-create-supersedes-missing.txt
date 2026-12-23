@@ -1,5 +1,0 @@
-$ rdm plan create plan-new --implements task/other --supersedes plan/nope --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: superseded plan not found: nope — pass --supersedes plan/<slug> naming an existing plan

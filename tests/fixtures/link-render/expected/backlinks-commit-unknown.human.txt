@@ -1,5 +1,0 @@
-$ rdm backlinks rdm:src@deadbeef0 --format human --project test
-status: 1
---- stdout
---- stderr
-error: 'deadbeef0' does not name a commit in the source repository (read from <source>) — fetch it, or name a revision this checkout has

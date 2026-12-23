@@ -1,6 +1,0 @@
-$ rdm plan list --status superseded --format human --project test
-status: 0
---- stdout
-Slug      Title     Status      Implements
-plan-old  Old plan  superseded  rdm:phase/alpha/phase-1-one
---- stderr

@@ -1,8 +1,0 @@
-$ rdm link resolve rdm:review/2026-01-11-1000-bbbb#c9 --format human --project test
-status: 0
---- stdout
-Kind: item
-Path: projects/test/reviews/2026-01-11-1000-bbbb.md
-Exists: no
-Reviews: task/stamped
---- stderr

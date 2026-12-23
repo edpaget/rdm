@@ -1,6 +1,0 @@
-$ rdm review blocked --format human --project test
-status: 0
---- stdout
-Phase              Title  Reason
-alpha/phase-2-two  Two    Waiting on the vendor.
---- stderr

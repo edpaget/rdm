@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm plan create plan-new --implements task/nope --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: plan target not found: task/nope — pass --implements with an existing phase or task
+--- end

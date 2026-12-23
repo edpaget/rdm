@@ -1,0 +1,23 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm plan update plan-a --body A new body. --project test
+status: 0
+--- stdout
+Updated plan 'plan-a' → status: approved (derived from reviews)
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm plan show plan-a --project test
+status: 0
+--- stdout
+# Plan A
+
+Slug: plan-a
+Status: approved
+Implements: rdm:task/fix-it
+Created: 2026-01-05
+Updated: <today>
+
+A new body.
+--- stderr
+--- end

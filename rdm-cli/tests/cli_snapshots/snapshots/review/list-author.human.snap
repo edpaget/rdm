@@ -1,0 +1,10 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review list --author someone-else --format human --project test
+status: 0
+--- stdout
+Id                    Target      State      Verdict  Author        Comments
+2026-01-09-1000-ffff  task/other  addressed  approve  someone-else  0/1 open
+--- stderr
+--- end

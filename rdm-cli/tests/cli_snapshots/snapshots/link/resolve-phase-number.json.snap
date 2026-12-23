@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link resolve rdm:phase/alpha/10 --format json --project test
+status: 0
+--- stdout
+{
+  "exists": true,
+  "kind": "item",
+  "path": "projects/test/roadmaps/alpha/phase-10-ten.md"
+}
+--- stderr
+--- end

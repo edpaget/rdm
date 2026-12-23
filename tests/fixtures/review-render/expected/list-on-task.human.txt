@@ -1,7 +1,0 @@
-$ rdm review list --on task/fix-it --format human --project test
-status: 0
---- stdout
-Id                    Target       State      Verdict          Author  Comments
-2026-01-11-1000-dddd  task/fix-it  submitted  request-changes  tester  2/2 open
-2026-01-10-1000-aaaa  task/fix-it  draft                       tester  0/0 open
---- stderr

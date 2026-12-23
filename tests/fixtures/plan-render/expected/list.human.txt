@@ -1,8 +1,0 @@
-$ rdm plan list --format human --project test
-status: 0
---- stdout
-Slug      Title     Status      Implements
-plan-a    Plan A    approved    rdm:task/fix-it
-plan-b    Plan B    draft       rdm:phase/alpha/phase-1-one
-plan-old  Old plan  superseded  rdm:phase/alpha/phase-1-one
---- stderr

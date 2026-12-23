@@ -1,5 +1,0 @@
-$ rdm link check --on bogus --format human --project test
-status: 1
---- stdout
---- stderr
-error: invalid review target 'bogus' — expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<head-sha>

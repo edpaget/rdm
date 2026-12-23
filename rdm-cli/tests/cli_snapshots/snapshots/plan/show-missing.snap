@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm plan show nope --project test
+status: 1
+--- stdout
+--- stderr
+error: plan not found: nope — list existing plans with `rdm plan list`
+--- end

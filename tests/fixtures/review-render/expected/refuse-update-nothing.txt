@@ -1,5 +1,0 @@
-$ rdm review update 2026-01-11-1000-dddd --project test
-status: 1
---- stdout
---- stderr
-error: nothing to update — pass state and/or comment with status, applied_commit or reply

@@ -1,5 +1,0 @@
-$ rdm plan delete nope --force --project test
-status: 1
---- stdout
---- stderr
-error: plan not found: nope — list existing plans with `rdm plan list`

@@ -1,8 +1,0 @@
-$ rdm review comment 2026-01-10-1000-aaaa --anchor-state outside-hunk --body x --no-edit --project test
-status: 0
---- stdout
-Added comment 1 to review '2026-01-10-1000-aaaa'
-
-Anchor state: outside-hunk
---- stderr
-  (staged in this session's changeset — run `rdm commit` to persist)

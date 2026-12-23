@@ -1,0 +1,18 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review list --format table --project test
+status: 0
+--- stdout
+╭──────────────────────┬───────────────────────────────────────┬───────────┬─────────────────┬──────────────┬──────────╮
+│ Id                   │ Target                                │ State     │ Verdict         │ Author       │ Comments │
+├──────────────────────┼───────────────────────────────────────┼───────────┼─────────────────┼──────────────┼──────────┤
+│ 2026-01-11-1100-eeee │ change/e86de0e6534c180068b65376910887 │ submitted │ comment         │ tester       │ 1/2 open │
+│ 2026-01-11-1000-dddd │ task/fix-it                           │ submitted │ request-changes │ tester       │ 2/2 open │
+│ 2026-01-10-1200-cccc │ change/e86de0e6534c180068b65376910887 │ draft     │                 │ tester       │ 0/0 open │
+│ 2026-01-10-1100-bbbb │ roadmap/alpha                         │ draft     │                 │ tester       │ 0/0 open │
+│ 2026-01-10-1000-aaaa │ task/fix-it                           │ draft     │                 │ tester       │ 0/0 open │
+│ 2026-01-09-1000-ffff │ task/other                            │ addressed │ approve         │ someone-else │ 0/1 open │
+╰──────────────────────┴───────────────────────────────────────┴───────────┴─────────────────┴──────────────┴──────────╯
+--- stderr
+--- end

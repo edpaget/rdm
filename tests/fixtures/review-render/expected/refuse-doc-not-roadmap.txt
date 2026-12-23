@@ -1,5 +1,0 @@
-$ rdm review comment 2026-01-10-1000-aaaa --doc phase/1 --body x --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: 'doc' can only be set on a roadmap review, to scope a comment to one of the roadmap's phases

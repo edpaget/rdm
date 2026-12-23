@@ -1,9 +1,0 @@
-$ rdm backlinks phase/alpha/phase-2-two --format human --project test
-status: 0
---- stdout
-Kind    Document                               Where
-phase   phase/alpha/phase-10-ten               body
-task    task/broken                            body
-review  review/2026-01-10-1000-aaaa            body
-review  review/2026-01-11-1000-bbbb#comment-1  body
---- stderr

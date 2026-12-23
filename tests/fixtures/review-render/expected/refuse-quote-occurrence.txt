@@ -1,5 +1,0 @@
-$ rdm review comment 2026-01-10-1000-aaaa --quote drops tokens --occurrence 3 --body x --no-edit --project test
-status: 1
---- stdout
---- stderr
-error: `occurrence` 3 is out of range for quote "drops tokens" — only 2 occurrence(s) found (valid: 1..=2)

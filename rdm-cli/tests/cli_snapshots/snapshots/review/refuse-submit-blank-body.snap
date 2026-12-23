@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review submit 2026-01-10-1000-aaaa --verdict approve --body   --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: review '2026-01-10-1000-aaaa' has no comments and no summary — add at least one before submitting
+--- end

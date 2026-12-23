@@ -1,7 +1,0 @@
-$ rdm link resolve rdm:phase/alpha/10 --format human --project test
-status: 0
---- stdout
-Kind: item
-Path: projects/test/roadmaps/alpha/phase-10-ten.md
-Exists: yes
---- stderr
