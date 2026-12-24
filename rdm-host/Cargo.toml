@@ -9,6 +9,7 @@ description = "rdm's extension host: the extension API, the operation registry a
 
 [dependencies]
 base64 = { workspace = true }
+gix-imara-diff = { workspace = true, features = ["unified_diff"] }
 percent-encoding = { workspace = true }
 rdm-kernel = { path = "../rdm-kernel" }
 serde = { workspace = true }

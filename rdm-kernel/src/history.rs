@@ -19,10 +19,16 @@
 //! later of the two places. A document whose only revisions are in its primary
 //! layout keeps the store's order.
 //!
+//! [`commits`] lists the commits alone, each once and in the same order,
+//! reading no text; [`stored_at`] reads the document as it was after one of
+//! them, wherever its kind's layouts put it. Together they are the history of
+//! the document rather than of its files: a move, in either direction, is one
+//! commit after which the document is somewhere else.
+//!
 //! Renames within a layout are not followed (see
 //! [`VersionedStore::revisions_of`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::kind::{DocRef, KindRegistry};
@@ -105,46 +111,161 @@ pub fn revisions(
     project: &str,
     doc: &DocRef,
 ) -> Result<Vec<RevisionText>> {
-    let kind = kinds
-        .kind(doc.kind())
-        .ok_or_else(|| Error::InvalidPath(doc.label()))?;
-    let Some(bindings) = kind.bind_id(doc.id()) else {
-        return Ok(Vec::new());
-    };
-    let mut pairs: Vec<(&str, &str)> = vec![("project", project)];
-    pairs.extend(bindings.iter().map(|(var, value)| (*var, value.as_str())));
-    let Some(paths) = kind
-        .layouts()
-        .iter()
-        .map(|layout| kinds.path(kind.name(), layout.name, &pairs))
-        .collect::<Option<Vec<RelPath>>>()
-    else {
-        return Ok(Vec::new());
-    };
-
     let mut layouts = Vec::new();
-    for path in &paths {
-        layouts.push(revisions_at(store, path)?);
+    for path in layout_paths(kinds, project, doc)? {
+        layouts.push(revisions_at(store, &path)?);
     }
     Ok(merged(layouts))
 }
 
+/// The commits that changed `doc` in project `project` in any of its kind's
+/// layouts, each once, oldest first, in the order [`revisions`] lists them. A
+/// commit that changed it in two layouts is at the later of its two places.
+/// No text is read.
+///
+/// An empty list means what [`revisions`]' does.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidPath`] naming `doc` when its kind is not
+/// registered, [`Error::HistoryUnavailable`] when the store has no history,
+/// or any other store error while reading it.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::history::{commits, stored_at};
+/// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::store::{MemoryStore, RelPath, Store};
+///
+/// let mut registry = KindRegistry::new();
+/// registry.register(KindSpec {
+///     name: "widget",
+///     id: "{widget}",
+///     layouts: &[
+///         Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" },
+///         Layout { name: "archive", template: "projects/{project}/archive/{widget}.md" },
+///     ],
+///     aliases: &[],
+///     roles: Roles::default(),
+///     references: &[],
+///     view_check: None,
+///     hooks: KindHooks::default(),
+///     parts: None,
+/// }).unwrap();
+/// let mut store = MemoryStore::new();
+/// let active = RelPath::new("projects/p/widgets/a.md").unwrap();
+/// let archived = RelPath::new("projects/p/archive/a.md").unwrap();
+/// store.write(&active, "text".to_string()).unwrap();
+/// store.commit().unwrap();
+/// store.delete(&active).unwrap();
+/// store.write(&archived, "text".to_string()).unwrap();
+/// store.commit().unwrap();
+///
+/// // The archiving changed two files and is one commit.
+/// let doc = DocRef::new("widget", "a");
+/// let history = commits(&registry, &store, "p", &doc).unwrap();
+/// assert_eq!(history.len(), 2);
+/// let stored = stored_at(&registry, &store, "p", &doc, &history[1].sha).unwrap().unwrap();
+/// assert_eq!(stored.path, archived);
+/// ```
+pub fn commits(
+    kinds: &KindRegistry,
+    store: &impl VersionedStore,
+    project: &str,
+    doc: &DocRef,
+) -> Result<Vec<Revision>> {
+    let mut layouts = Vec::new();
+    for path in layout_paths(kinds, project, doc)? {
+        layouts.push(store.revisions_of(&path)?);
+    }
+    if only_primary(&layouts) {
+        return Ok(layouts.into_iter().next().unwrap_or_default());
+    }
+    let mut listed = HashSet::new();
+    let mut commits: Vec<Revision> = placed(layouts, |revision| revision)
+        .into_iter()
+        .rev()
+        .map(|place| place.entry)
+        .filter(|revision| listed.insert(revision.sha.clone()))
+        .collect();
+    commits.reverse();
+    Ok(commits)
+}
+
+/// A document as a revision stored it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredDoc {
+    /// Where: the path in one of its kind's layouts.
+    pub path: RelPath,
+    /// Its text.
+    pub text: String,
+}
+
+/// `doc` in project `project` as it was at revision `sha`: in the first of
+/// its kind's layouts that held it then, or `None` when none did. An ID that
+/// does not fit its kind names no stored document, as for [`revisions`].
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidPath`] naming `doc` when its kind is not
+/// registered, [`Error::RevisionUnknown`] when `sha` names no revision,
+/// [`Error::HistoryUnavailable`] when the store has no history, or any other
+/// store error while reading it.
+pub fn stored_at(
+    kinds: &KindRegistry,
+    store: &impl VersionedStore,
+    project: &str,
+    doc: &DocRef,
+    sha: &str,
+) -> Result<Option<StoredDoc>> {
+    for path in layout_paths(kinds, project, doc)? {
+        match store.fetch_body_at(&path, sha) {
+            Ok(text) => return Ok(Some(StoredDoc { path, text })),
+            Err(Error::BodyAtRevisionMissing { .. }) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(None)
+}
+
+/// The path each of its kind's layouts gives `doc`, in declaration order;
+/// none when its ID does not fit the kind.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidPath`] naming `doc` when its kind is not
+/// registered.
+fn layout_paths(kinds: &KindRegistry, project: &str, doc: &DocRef) -> Result<Vec<RelPath>> {
+    if kinds.kind(doc.kind()).is_none() {
+        return Err(Error::InvalidPath(doc.label()));
+    }
+    let paths = kinds.layout_paths(doc, project).unwrap_or_default();
+    Ok(paths.into_iter().map(|(_, path)| path).collect())
+}
+
+/// Whether no layout but the primary one, the first, has an entry.
+fn only_primary<T>(layouts: &[Vec<T>]) -> bool {
+    layouts.iter().skip(1).all(Vec::is_empty)
+}
+
+/// An entry of one layout's history, with its place among those of all.
+struct Placed<T> {
+    at: Timestamp,
+    layout: usize,
+    entry: T,
+}
+
 /// The entries of every layout, given in declaration order and each oldest
-/// first, merged as the [module docs](self) describe.
-fn merged(mut layouts: Vec<Vec<RevisionText>>) -> Vec<RevisionText> {
-    if layouts.iter().skip(1).all(Vec::is_empty) {
-        return layouts.drain(..).next().unwrap_or_default();
-    }
-    struct Placed {
-        at: Timestamp,
-        layout: usize,
-        entry: RevisionText,
-    }
+/// first, in one order, each placed by the earliest commit time from it to
+/// the end of its own layout, as the [module docs](self) describe.
+/// `revision` gives the revision of an entry.
+fn placed<T>(layouts: Vec<Vec<T>>, revision: impl Fn(&T) -> &Revision) -> Vec<Placed<T>> {
     let mut placed = Vec::new();
     for (layout, entries) in layouts.into_iter().enumerate() {
         let start = placed.len();
         placed.extend(entries.into_iter().map(|entry| Placed {
-            at: entry.revision().committed_at,
+            at: revision(&entry).committed_at,
             layout,
             entry,
         }));
@@ -156,6 +277,16 @@ fn merged(mut layouts: Vec<Vec<RevisionText>>) -> Vec<RevisionText> {
     }
     // Stable: equal times keep the layouts' declaration order.
     placed.sort_by_key(|place| place.at);
+    placed
+}
+
+/// The entries of every layout, given in declaration order and each oldest
+/// first, merged as the [module docs](self) describe.
+fn merged(layouts: Vec<Vec<RevisionText>>) -> Vec<RevisionText> {
+    if only_primary(&layouts) {
+        return layouts.into_iter().next().unwrap_or_default();
+    }
+    let placed = placed(layouts, RevisionText::revision);
 
     // Where each commit's entry in another layout than the primary is, the
     // last one if it has several.

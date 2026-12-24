@@ -170,6 +170,7 @@ fn op_list_includes_builtin_operations() {
     for (name, extension, mutates) in [
         ("doc.list", "kernel", false),
         ("doc.get", "kernel", false),
+        ("doc.history", "kernel", false),
         ("edge.list", "kernel", false),
         ("doc.tags", "kernel", false),
         ("task.list", "tasks", false),

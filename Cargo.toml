@@ -46,6 +46,7 @@ rustix = { version = "1", features = ["process"] }
 minijinja = "3"
 flate2 = "1"
 gix = { version = "0.91", default-features = false }
+gix-imara-diff = { version = "0.3.4", default-features = false }
 tree-sitter = "0.27"
 tree-sitter-python = "0.25"
 

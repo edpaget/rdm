@@ -1474,7 +1474,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
 }
 
 /// `err` naming document `path`, when it is a frontmatter error.
-fn in_document(path: &RelPath) -> impl Fn(rdm_kernel::Error) -> Error + '_ {
+pub(crate) fn in_document(path: &RelPath) -> impl Fn(rdm_kernel::Error) -> Error + '_ {
     move |err| match err {
         rdm_kernel::Error::FrontmatterParse(problem) => Error::Kernel(
             rdm_kernel::Error::FrontmatterParse(problem.in_document(path.as_str())),

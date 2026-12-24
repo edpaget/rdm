@@ -1,9 +1,11 @@
 //! A document's history read across every layout of a made-up kind: each
 //! layout's revisions are merged, a move between layouts appears once, clocks
 //! that ran backwards reorder no layout's revisions, a single-layout history
-//! keeps the store's order, and a deleting revision is a removal.
+//! keeps the store's order, and a deleting revision is a removal. The commits
+//! alone are listed once each in the same order, and the document is read as
+//! it was after one of them in whichever layout held it.
 
-use rdm_kernel::history::{RevisionText, revisions};
+use rdm_kernel::history::{RevisionText, StoredDoc, commits, revisions, stored_at};
 use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
 
@@ -240,4 +242,116 @@ fn an_id_that_does_not_fit_the_kind_has_no_revisions() {
             "{id:?}"
         );
     }
+}
+
+/// The ids [`commits`] lists of widget `a`.
+fn commit_shas(store: &MemoryStore) -> Vec<String> {
+    commits(&registry(), store, "p", &DocRef::new("widget", "a"))
+        .unwrap()
+        .into_iter()
+        .map(|revision| revision.sha)
+        .collect()
+}
+
+#[test]
+fn a_commit_that_changed_two_layouts_is_listed_once() {
+    let mut store = MemoryStore::new();
+    let first = commit_write(&mut store, ACTIVE, "one\n");
+    let archived = commit_move(&mut store, ACTIVE, ARCHIVE);
+    let edited = commit_write(&mut store, ARCHIVE, "two\n");
+    let restored = commit_move(&mut store, ARCHIVE, ACTIVE);
+    store.delete(&path(ACTIVE)).unwrap();
+    store.commit().unwrap();
+    let deleted = store.head_sha().unwrap();
+    commit_write(&mut store, "projects/p/widgets/b.md", "other\n");
+    assert_eq!(
+        commit_shas(&store),
+        [first, archived, edited, restored, deleted]
+    );
+}
+
+#[test]
+fn commits_are_in_the_order_of_the_revisions() {
+    // Each history of the tests above whose clocks ran backwards, as the
+    // seconds of its writes in the active layout, of the move and of the
+    // edits in the archive.
+    for (active, moved, archive) in [
+        (&[30][..], 40, &[10, 20][..]),
+        (&[50, 10], 20, &[30]),
+        (&[20], 30, &[10]),
+        (&[10, 20], 30, &[]),
+    ] {
+        let mut store = MemoryStore::new();
+        for second in active {
+            at(&mut store, *second);
+            commit_write(&mut store, ACTIVE, &format!("active {second}\n"));
+        }
+        at(&mut store, moved);
+        commit_move(&mut store, ACTIVE, ARCHIVE);
+        for second in archive {
+            at(&mut store, *second);
+            commit_write(&mut store, ARCHIVE, &format!("archive {second}\n"));
+        }
+        assert_eq!(commit_shas(&store), shas(&store), "{active:?} {moved}");
+    }
+}
+
+#[test]
+fn a_single_layout_s_commits_keep_store_order() {
+    let mut store = MemoryStore::new();
+    let mut written = Vec::new();
+    for second in [30, 10, 20] {
+        at(&mut store, second);
+        written.push(commit_write(&mut store, ACTIVE, &format!("{second}\n")));
+    }
+    assert_eq!(commit_shas(&store), written);
+}
+
+#[test]
+fn a_document_is_read_at_a_revision_in_the_layout_that_held_it() {
+    let mut store = MemoryStore::new();
+    let before = commit_write(&mut store, "projects/p/widgets/b.md", "other\n");
+    let first = commit_write(&mut store, ACTIVE, "one\n");
+    let archived = commit_move(&mut store, ACTIVE, ARCHIVE);
+    store.delete(&path(ARCHIVE)).unwrap();
+    store.commit().unwrap();
+    let deleted = store.head_sha().unwrap();
+
+    let doc = DocRef::new("widget", "a");
+    let read = |sha: &str| stored_at(&registry(), &store, "p", &doc, sha);
+    let stored = |at: &str| {
+        Some(StoredDoc {
+            path: path(at),
+            text: "one\n".to_string(),
+        })
+    };
+    assert_eq!(read(&before).unwrap(), None);
+    assert_eq!(read(&first).unwrap(), stored(ACTIVE));
+    assert_eq!(read(&archived).unwrap(), stored(ARCHIVE));
+    assert_eq!(read(&deleted).unwrap(), None);
+    assert!(matches!(
+        read("nothing"),
+        Err(rdm_kernel::Error::RevisionUnknown { sha }) if sha == "nothing"
+    ));
+}
+
+#[test]
+fn commits_and_texts_of_no_document_are_as_its_revisions() {
+    let mut store = MemoryStore::new();
+    let head = commit_write(&mut store, ACTIVE, "one\n");
+    for id in ["a/b", ""] {
+        let doc = DocRef::new("widget", id);
+        assert_eq!(commits(&registry(), &store, "p", &doc).unwrap(), []);
+        let stored = stored_at(&registry(), &store, "p", &doc, &head).unwrap();
+        assert_eq!(stored, None);
+    }
+    let doc = DocRef::new("gadget", "a");
+    assert!(matches!(
+        commits(&registry(), &store, "p", &doc),
+        Err(rdm_kernel::Error::InvalidPath(label)) if label == doc.label()
+    ));
+    assert!(matches!(
+        stored_at(&registry(), &store, "p", &doc, &head),
+        Err(rdm_kernel::Error::InvalidPath(label)) if label == doc.label()
+    ));
 }

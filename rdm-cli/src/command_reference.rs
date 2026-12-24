@@ -53,9 +53,10 @@ mod tests {
     /// models, gates, reviews, worktrees, roadmaps and tasks extensions'
     /// operations other extensions call through the host, and the reviews
     /// and links operations only an adapter such as the server calls.
-    const OPERATION_ONLY: [&str; 27] = [
+    const OPERATION_ONLY: [&str; 28] = [
         "doc.list",
         "doc.get",
+        "doc.history",
         "edge.list",
         "doc.tags",
         "model.agents",

@@ -639,11 +639,12 @@ fn extensions_register_in_dependency_order() {
         .operations()
         .into_iter()
         .map(|(ext, spec)| (ext, spec.name.as_str()))
+        .skip_while(|(ext, _)| *ext == "kernel")
         .collect();
     assert_eq!(
-        &ops[4..],
+        ops,
         [("a", "a.run"), ("b", "b.run")],
-        "kernel's four operations come first"
+        "kernel's operations come first"
     );
 }
 

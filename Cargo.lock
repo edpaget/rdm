@@ -2563,6 +2563,7 @@ name = "rdm-host"
 version = "0.25.0"
 dependencies = [
  "base64 0.23.1",
+ "gix-imara-diff",
  "percent-encoding",
  "rdm-kernel",
  "rdm-store-fs",

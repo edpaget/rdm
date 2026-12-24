@@ -1340,6 +1340,7 @@ read-only, written only against `Host`:
 |---|---|---|
 | `doc.list` | `{project, kinds?, tags?, where?: [{field, equals}]}` | `[{kind, id, path, tags, entries: [{key, text, value}], body, contributed?: [{extension, field, value, problems?}]}]` |
 | `doc.get` | `{project, kind, id, at?}` | that document object, or `null` |
+| `doc.history` | `{project, kind, id, before?}` | `{kind, id, path, uncommitted, revisions: [{sha, committed_at, summary, path, moved_from?, problem?, diff}], next}`, or `null` |
 | `edge.list` | `{project, source_kind?, target_kind?, rel?, field?, from?, to?}` | `[{source, target, rel, locator}]` |
 | `doc.tags` | `{project, kinds?}` | `[{tag, count, kinds: {kind: n}}]` |
 
@@ -1349,6 +1350,35 @@ decoded — else null. `where` compares that value. `from`/`to` and `source` are
 `<kind>/<id>`; `target` is the `rdm:` link. `locator` says where the link is
 written: `{in: "body", start, end}`, `{in: "part", part, start, end}` or
 `{in: "field", path, part?}`.
+
+`doc.history` is the committed history of one document of any kind, newest
+first.
+
+- **One entry per commit that changed the document**, in any of its kind's
+  layouts: the document as it was after that commit, which is what `doc.get`
+  gives `at` its `sha`. `path` is where the commit left it, null when the
+  commit removed it, and `moved_from` where it was before when the commit
+  moved it. Renames are not followed: the list begins at the rename.
+- **`diff` is against the next older entry**, not against a git parent: the
+  hunks of a unified diff, without a file header. The oldest entry adds the
+  whole document, and the diffs applied oldest to newest give the text
+  committed last. Where a merge joined two branches that both changed the
+  document, their commits follow one another in the order of `git log`, so a
+  diff between two of them also shows what the other branch did not have. A
+  text that is not UTF-8 has U+FFFD for each bad sequence.
+- **`problem`** says why `doc.get` cannot read the document at that commit;
+  the entry has its diff all the same.
+- **The outer `path`** is where the document is now, null when it is no longer
+  stored, and `uncommitted` says whether it is now otherwise than HEAD has it.
+  A document never committed has no `revisions`. The answer is `null` only
+  when there is neither a document nor a commit that ever had one.
+- **Paging.** A page holds at most 20 revisions, and ends early rather than
+  hold more than 1 MiB of diffs, unless one diff alone is larger: every diff
+  is whole. When older revisions remain `next` is the last `sha` listed, to be
+  given as `before`. A `before` that is no commit of the document is refused
+  as invalid input, `kernel.unknown-revision`.
+- A plan repo without history, no git repository or one with no commit, is
+  refused with class `not-found`.
 
 ## Built-in extensions
 

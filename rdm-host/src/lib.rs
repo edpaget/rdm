@@ -50,6 +50,7 @@ pub mod context;
 mod contributed;
 /// The dispatcher: one top-level call, one changeset.
 pub mod dispatch;
+mod doc_history;
 /// Each project's edge table, kept between calls.
 pub mod edge_cache;
 /// The host's error type.
@@ -83,6 +84,7 @@ pub mod repo_ops;
 pub mod schema;
 /// A `Store` over a [`Host`].
 pub mod store_port;
+mod text_diff;
 /// UI contributions: the slots of the server's pages an extension fills.
 pub mod ui;
 /// The rendering vocabulary an operation's output is described in.

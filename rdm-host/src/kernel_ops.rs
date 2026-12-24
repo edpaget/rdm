@@ -1,5 +1,6 @@
 //! The built-in `kernel` extension: the kernel's own queries as
-//! operations, so adapters have one thing to render.
+//! operations, so adapters have one thing to render: documents and one
+//! document's history, links and tags.
 //!
 //! It is written only against [`Host`], like any other extension, which
 //! shows the host API is enough for them.
@@ -14,13 +15,14 @@ use semver::{Version, VersionReq};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::doc_history;
 use crate::extension::{ErrorClass, Extension, ExtensionError};
 use crate::host_api::{EdgeQuery, Host};
 use crate::manifest::{AdapterHints, Manifest, OperationSpec};
 use crate::protocol::wire::locator_json;
 
 /// The built-in `kernel` extension, always registered first: `doc.list`,
-/// `doc.get`, `edge.list` and `doc.tags`, all read-only.
+/// `doc.get`, `doc.history`, `edge.list` and `doc.tags`, all read-only.
 #[derive(Debug, Default)]
 pub struct KernelExtension;
 
@@ -69,6 +71,49 @@ fn doc_schema() -> Value {
                         "problems": { "type": "array" }
                     }
                 }
+            }
+        }
+    })
+}
+
+/// The schema of a page of a document's history, or null.
+fn history_schema() -> Value {
+    json!({
+        "type": ["object", "null"],
+        "required": ["kind", "id", "path", "uncommitted", "revisions", "next"],
+        "properties": {
+            "kind": { "type": "string" },
+            "id": { "type": "string" },
+            "path": { "type": ["string", "null"], "description": "Where the document is now." },
+            "uncommitted": { "type": "boolean" },
+            "revisions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["sha", "committed_at", "summary", "path", "diff"],
+                    "properties": {
+                        "sha": { "type": "string" },
+                        "committed_at": { "type": "string" },
+                        "summary": { "type": "string" },
+                        "path": {
+                            "type": ["string", "null"],
+                            "description": "Where the commit left it; null when it removed it."
+                        },
+                        "moved_from": { "type": "string" },
+                        "problem": {
+                            "type": "string",
+                            "description": "Why the document cannot be read at the commit."
+                        },
+                        "diff": {
+                            "type": "string",
+                            "description": "The unified diff against the next older revision."
+                        }
+                    }
+                }
+            },
+            "next": {
+                "type": ["string", "null"],
+                "description": "The `before` of the next page, when there are older revisions."
             }
         }
     })
@@ -137,6 +182,34 @@ fn operations() -> Vec<OperationSpec> {
                 "type": ["object", "null"],
                 "required": ["kind", "id", "path", "tags", "entries", "body"]
             }),
+            mutates: false,
+            hints: AdapterHints {
+                positional: vec!["kind".to_string(), "id".to_string()],
+                ..project_hints()
+            },
+            renders: Vec::new(),
+            view: false,
+        },
+        OperationSpec {
+            name: "doc.history".to_string(),
+            summary: "List the commits that changed a document, newest first, each with its diff"
+                .to_string(),
+            input: json!({
+                "type": "object",
+                "required": ["project", "kind", "id"],
+                "additionalProperties": false,
+                "properties": {
+                    "project": { "type": "string", "minLength": 1 },
+                    "kind": { "type": "string" },
+                    "id": { "type": "string" },
+                    "before": {
+                        "type": "string",
+                        "description": "A commit of the history: list those older than it, \
+                                        as `next` of the page before says."
+                    }
+                }
+            }),
+            output: history_schema(),
             mutates: false,
             hints: AdapterHints {
                 positional: vec!["kind".to_string(), "id".to_string()],
@@ -236,6 +309,15 @@ struct GetInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct HistoryInput {
+    project: String,
+    kind: String,
+    id: String,
+    before: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EdgesInput {
     project: String,
     source_kind: Option<String>,
@@ -274,7 +356,7 @@ fn output(value: impl serde::Serialize) -> Result<Value, ExtensionError> {
 /// followed, quoting and block styles removed — else null. Under
 /// `contributed`, when there are any, are the fields extensions add to the
 /// kind that `content` has.
-fn doc_json(
+pub(crate) fn doc_json(
     host: &dyn Host,
     doc: &DocRef,
     path: &str,
@@ -399,6 +481,17 @@ impl Extension for KernelExtension {
                 };
                 let path = path_of(host, &project, &doc, at.as_deref()).unwrap_or_default();
                 doc_json(host, &doc, &path, &content)
+            }
+            "doc.history" => {
+                let HistoryInput {
+                    project,
+                    kind,
+                    id,
+                    before,
+                } = input(raw)?;
+                let doc = doc_ref(host, &format!("{kind}/{id}"))?;
+                let page = doc_history::read(host, &project, &doc, before.as_deref())?;
+                Ok(page.unwrap_or(Value::Null))
             }
             "edge.list" => {
                 let EdgesInput {
