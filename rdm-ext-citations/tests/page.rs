@@ -2,10 +2,12 @@
 
 mod support;
 
-use rdm_host::ErrorClass;
+use rdm_ext_citations::tour_display;
+use rdm_ext_citations::tour_json::TourJson;
 use rdm_host::http::Pages;
+use rdm_host::{ErrorClass, NoSpell};
 use serde_json::{Value, json};
-use support::{BASE, HEAD, PROJECT, Tour, answered, html, pages, request};
+use support::{BASE, FORK, HEAD, PROJECT, Tour, answered, html, page, pages, request, rich};
 
 const LANDING: &str = "\n# Landing\n\n## Refuse\n\nStale ones.\n";
 const LAND: &str =
@@ -46,16 +48,152 @@ fn a_blank_revision_is_the_one_the_command_takes() {
     assert_eq!(serde_json::from_str::<Value>(&json).unwrap(), tour.show());
 }
 
+/// The attribute that leads to the page for `target`.
+fn source(target: String) -> String {
+    let page = pages().source(PROJECT, &target).unwrap();
+    format!("href=\"{page}\"")
+}
+
+/// The words of `html`, with a space between each two.
+fn words(html: &str) -> String {
+    let mut parts = html.split('<');
+    let mut text = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        text += part.split_once('>').map_or("", |(_, text)| text);
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What stands before the stops of `page`, each stop, and what follows them.
+fn sections(page: &str) -> Vec<&str> {
+    page.split("<section id=").collect()
+}
+
+/// The page and the command are two renderings of one tour.
+#[test]
+fn the_page_and_the_text_say_the_same_of_each_stop_and_in_each_list() {
+    let mut tour = rich();
+    let input = json!({ "base": BASE });
+    let shown = |tour: &Tour| {
+        let output = tour.answer(input.clone()).output;
+        let text = tour_display::show(&output).unwrap().text(&NoSpell);
+        let (status, page) = html(tour, &[("base", BASE)]);
+        assert_eq!(status, 200, "{page}");
+        let text: Vec<String> = text.split("\n## ").map(words).collect();
+        let page: Vec<String> = sections(&page).into_iter().map(words).collect();
+        [text, page]
+    };
+    let expected: [&[&str]; 6] = [
+        &[FORK, "11 of code a citation explains"],
+        &[
+            "docs/a.md#shared — Shared (text unchanged)",
+            "src/nested.rs: module outer (1-6) Line 1: cited without a word of its own \
+             -5 fn other() { 1 } +5 fn other() { 2 } \
+             Changed lines in it shown with a nearer citation: 2.",
+            "src/shared.rs: function shared (1-4) Line 1: Both. \
+             -4 fn shared() { 1 } +4 fn shared() { 2 } Linked from: note/a",
+        ],
+        &[
+            "docs/a.md#gone — Gone (removed)",
+            "Lines 5-8, all removed.",
+            "src/gone.rs: function gone (1-3), gone at the head Line 1: Goes with it. \
+             -1 // docs/a.md#gone -2 // Goes with it. -3 fn gone() {}",
+        ],
+        &[
+            "docs/a.md#nearer — Nearer (text unchanged)",
+            "src/nested.rs: function outer::inner (3-4) Line 3: cited without a word of its own \
+             -4 fn inner() { 1 } +4 fn inner() { 2 }",
+            "src/shared.rs: function shared (1-4) Line 2: Both. \
+             Its changes are shown at docs/a.md#shared.",
+            "src/whole.rs: the whole file Line 1: cited without a word of its own \
+             Covered only by a citation of the whole file: \
+             in within: -3 fn within() { 1 } +3 fn within() { 2 }",
+        ],
+        &[
+            "docs/a.md#alone — Alone (text changed)",
+            "Its text",
+            "-15 Four. +11 4.",
+        ],
+        &[
+            "Changed code no citation covers src/part.rs: function a (1-1) \
+             -1 fn a() {} +1 fn a() { 1 }",
+            "Changed files not analysed notes.txt: no language definition: +1",
+            "Files changed as a whole src/new.rs: moved, unchanged, from src/old.rs",
+            "Citations that name no section \
+             src/citing.rs:3 cites docs/a.md#never: no such heading",
+            "Sections changed without the code citing them \
+             docs/a.md#alone: cited at src/citing.rs:1 function alone (1-2)",
+            "Covered only by a citation of the whole file \
+             src/whole.rs: 2 changed lines, by docs/a.md#nearer",
+            "Files read in part src/part.rs: its line 2 is not understood",
+            "Files not searched for citations no language definition: 1 `.txt` file",
+        ],
+    ];
+    for parts in shown(&tour) {
+        assert_eq!(parts.len(), expected.len(), "{parts:?}");
+        for (part, expected) in parts.iter().zip(expected) {
+            for said in expected {
+                assert!(part.contains(said), "{said}: {part}");
+            }
+        }
+    }
+
+    // A document that cannot be read may link to any of them.
+    let unreadable = "---\ntitle: [\n---\n".to_string();
+    tour.notes.push(("c", unreadable));
+    for parts in shown(&tour) {
+        assert!(parts[0].contains("unavailable: "), "{}", parts[0]);
+        for stop in &parts[1..5] {
+            assert!(stop.contains("Linked from: unavailable"), "{stop}");
+        }
+    }
+}
+
+#[test]
+fn it_leads_from_stop_to_stop_and_to_the_revision_that_has_the_section() {
+    let tour = rich();
+    let page = page(&tour);
+    let stops = tour.show();
+    let stops: TourJson = serde_json::from_value(stops).unwrap();
+    let parts = sections(&page);
+    let lines = [
+        (HEAD, "L1-L4", "text unchanged"),
+        (BASE, "L5-L8", "removed"),
+        (HEAD, "L5-L8", "text unchanged"),
+        (HEAD, "L9-L11", "text changed"),
+    ];
+    assert_eq!(stops.stops.len(), lines.len());
+    let mut navigation = parts[0];
+    for ((n, stop), (rev, lines, status)) in (1..).zip(&stops.stops).zip(lines) {
+        let heading = stop.heading.as_deref().unwrap();
+        let entry = format!("<a href=\"#stop-{n}\">docs/a.md#{heading}</a> ({status})");
+        let (_, rest) = navigation
+            .split_once(&entry)
+            .unwrap_or_else(|| panic!("no {entry}: {navigation}"));
+        navigation = rest;
+        let href = source(format!("rdm:src/docs/a.md@{rev}#{lines}"));
+        let title = format!("\"stop-{n}\">\n  <h2><a {href}>docs/a.md#{heading}</a>");
+        assert!(parts[n].starts_with(&title), "{title}: {}", parts[n]);
+    }
+    assert!(navigation.contains("<a href=\"#not-explained\">"));
+    assert!(parts[5].starts_with("\"not-explained\">"), "{}", parts[5]);
+
+    // The code two sections share is at the first, and the second leads there.
+    let there = "Its changes are shown at <a href=\"#stop-1\">docs/a.md#shared</a>.";
+    assert!(parts[3].contains(there), "{}", parts[3]);
+    assert_eq!(page.matches("Its changes are shown at").count(), 1);
+    // What the head no longer has is linked where it was.
+    let gone = source(format!("rdm:src/src/gone.rs@{BASE}#L1-L3"));
+    let gone = format!("<a {gone}>src/gone.rs</a>: function gone");
+    assert!(parts[2].contains(&gone), "{gone}: {}", parts[2]);
+}
+
 #[test]
 fn it_leads_to_the_source_and_the_documents() {
     let mut tour = landing();
     let link = "---\ntitle: A\n---\n\n[one](rdm:src/docs/landing.md#refuse)\n";
     tour.notes = vec![("a", link.to_string())];
     let (_, page) = html(&tour, &[("base", BASE), ("head", "HEAD")]);
-    let source = |target: String| {
-        let page = pages().source(PROJECT, &target).unwrap();
-        format!("href=\"{page}\"")
-    };
     for (line, target) in [
         (
             "the section",

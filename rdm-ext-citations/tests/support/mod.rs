@@ -115,6 +115,7 @@ pub fn call_with(
         repo: repo.clone(),
         merge_bases: Vec::new(),
         unreachable: Vec::new(),
+        without_ids: false,
     };
     let location = Ok(RepoLocation {
         path: "/src/demo".to_string(),
@@ -190,6 +191,8 @@ struct Source {
     merge_bases: Vec<[&'static str; 3]>,
     /// The commits on no branch or tag.
     unreachable: Vec<&'static str>,
+    /// Whether a listing has no object IDs.
+    without_ids: bool,
 }
 
 impl SourceRepo for Source {
@@ -202,7 +205,11 @@ impl SourceRepo for Source {
     }
 
     fn list_at(&self, rev: &str, dir: &str) -> rdm_kernel::Result<SourceListing> {
-        self.repo.list_at(rev, dir)
+        let mut listing = self.repo.list_at(rev, dir)?;
+        if let (true, SourceListing::Files(files)) = (self.without_ids, &mut listing) {
+            files.iter_mut().for_each(|file| file.id = None);
+        }
+        Ok(listing)
     }
 
     fn unified_diff(
@@ -250,6 +257,8 @@ pub struct Tour {
     pub merge_bases: Vec<[&'static str; 3]>,
     /// The commits on no branch or tag.
     pub unreachable: Vec<&'static str>,
+    /// Whether the source lists its files without their object IDs.
+    pub without_ids: bool,
     /// What `review.source` answers, over a source with worktrees; no
     /// extension offers it when absent.
     pub review_source: Option<Result<Value, ExtensionError>>,
@@ -277,6 +286,7 @@ impl Tour {
             repo: repo.with_rev("main", BASE),
             merge_bases: vec![["main", HEAD, BASE], [BASE, HEAD, BASE]],
             unreachable: Vec::new(),
+            without_ids: false,
             review_source: None,
             worktrees: true,
             notes: Vec::new(),
@@ -289,6 +299,7 @@ impl Tour {
             repo: self.repo.clone(),
             merge_bases: self.merge_bases.clone(),
             unreachable: self.unreachable.clone(),
+            without_ids: self.without_ids,
         };
         let location = Ok(RepoLocation {
             path: "/src/demo".to_string(),
@@ -338,6 +349,73 @@ impl Tour {
         self.call("tour.show", input).unwrap_err()
     }
 }
+
+/// A change with all that a stop and the lists after them can have, from a base
+/// the head does not contain.
+pub fn rich() -> Tour {
+    const DOCUMENT: &str = "\
+# Shared
+
+One.
+
+## Gone
+
+Two.
+
+# Nearer
+
+Three.
+
+# Alone
+
+Four.
+";
+    let shared = |body: &str| {
+        format!("// docs/a.md#shared\n// docs/a.md#nearer\n// Both.\nfn shared() {{ {body} }}\n")
+    };
+    let nested = |body: &str| {
+        format!(
+            "// docs/a.md#shared\nmod outer {{\n    // docs/a.md#nearer\n    \
+             fn inner() {{ {body} }}\n    fn other() {{ {body} }}\n}}\n"
+        )
+    };
+    let whole = |body: &str| format!("//! docs/a.md#nearer\n\nfn within() {{ {body} }}\n");
+    let gone = "// docs/a.md#gone\n// Goes with it.\nfn gone() {}\n";
+    let citing = "// docs/a.md#alone\nfn alone() {}\n// docs/a.md#never\nfn never() {}\n";
+    let head = DOCUMENT
+        .replace("## Gone\n\nTwo.\n\n", "")
+        .replace("Four", "4");
+    let part = "fn a() {}\nfn (\n";
+    let mut tour = Tour::new(
+        &[
+            ("docs/a.md", DOCUMENT),
+            ("src/citing.rs", citing),
+            ("src/gone.rs", gone),
+            ("src/nested.rs", &nested("1")),
+            ("src/old.rs", "fn moved() {}\n"),
+            ("src/part.rs", part),
+            ("src/shared.rs", &shared("1")),
+            ("src/whole.rs", &whole("1")),
+        ],
+        &[
+            ("docs/a.md", &head),
+            ("notes.txt", "a\n"),
+            ("src/citing.rs", citing),
+            ("src/nested.rs", &nested("2")),
+            ("src/new.rs", "fn moved() {}\n"),
+            ("src/part.rs", &part.replace("{}", "{ 1 }")),
+            ("src/shared.rs", &shared("2")),
+            ("src/whole.rs", &whole("2")),
+        ],
+    );
+    tour.merge_bases = vec![["main", HEAD, BASE], [BASE, HEAD, FORK]];
+    let note = "---\ntitle: A\n---\n\n[one](rdm:src/docs/a.md#shared)\n";
+    tour.notes = vec![("a", note.to_string())];
+    tour
+}
+
+/// The commit the head of [`rich`] left the base at.
+pub const FORK: &str = "3333333333333333333333333333333333333333";
 
 /// The request for the page with `query`, answered in `media_type`.
 pub fn request(media_type: &str, query: &[(&str, &str)]) -> Value {

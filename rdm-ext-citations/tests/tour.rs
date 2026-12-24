@@ -12,7 +12,7 @@ use rdm_ext_citations::tour_json::{AtHead, List, RunJson, SectionRefJson, TourJs
 use rdm_host::{ErrorClass, ExtensionError, NoSpell, Workspace};
 use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 use serde_json::{Value, json};
-use support::{Answer, BASE, HEAD, Tour, call_over, page, python, store};
+use support::{Answer, BASE, FORK, HEAD, Tour, call_over, page, python, store};
 
 /// `files` as [`Tour::new`] takes them.
 fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
@@ -541,6 +541,77 @@ fn a_change_of_a_file_not_analysed_is_listed_with_the_reason_and_no_text() {
 }
 
 #[test]
+fn a_changed_document_too_large_or_not_text_is_not_analysed() {
+    let long = |text: &str| format!("# Long\n{text}\n{}", "x".repeat(MIB));
+    let latin = |text: &[u8]| [b"# Latin\n\xe9\n", text].concat();
+    let citing = "// docs/long.md#long\nfn a() { 1 }\n";
+    let repo = support::repo(&[
+        ("docs/long.md", &long("b")),
+        ("a.rs", &citing.replace("1", "2")),
+    ])
+    .with_rev(BASE, BASE)
+    .with_file(BASE, "docs/long.md", &long("a"))
+    .with_file(BASE, "a.rs", citing)
+    .with_bytes(BASE, "docs/latin.md", &latin(b"a\n"))
+    .with_bytes(HEAD, "docs/latin.md", &latin(b"a\nb\n"));
+    let output = Tour::of(repo).show();
+    let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
+    assert_eq!(
+        not_analysed(&shown),
+        [
+            ("latin.md".to_string(), Reason::NotText, 1, true),
+            ("long.md".to_string(), Reason::TooLarge, 2, true),
+        ]
+    );
+    // The change may be in the section cited.
+    assert_eq!(
+        stops(&output),
+        ["docs/long.md#long unknown", "  function a: -2-2, +2-2"]
+    );
+}
+
+/// The search of the head for citations says nothing of a file without one, or
+/// of what the base had.
+#[test]
+fn a_changed_file_read_in_part_is_listed_though_it_cites_nothing() {
+    let whole = "fn a() {}\n";
+    let base = [("base.rs", "fn a() {}\n\nfn (\n"), ("head.rs", whole)];
+    let head = [("base.rs", whole), ("head.rs", "fn a() {}\nfn (\n")];
+    let output = Tour::new(&base, &head).show();
+    assert_eq!(
+        output["not_explained"]["partly_parsed"],
+        json!([{ "path": "base.rs", "line": 3 }, { "path": "head.rs", "line": 2 }])
+    );
+}
+
+/// A listing need not say what names the content of a file.
+#[test]
+fn a_source_without_object_ids_has_the_same_tour() {
+    let binary = b"\0same";
+    let repo = support::repo(&[
+        ("docs/landing.md", LANDING),
+        ("src/land.rs", &LAND.replace("1;", "2;")),
+        ("same.rs", LAND),
+        ("empty.txt", ""),
+    ])
+    .with_rev(BASE, BASE)
+    .with_file(BASE, "docs/landing.md", LANDING)
+    .with_file(BASE, "src/land.rs", LAND)
+    .with_file(BASE, "same.rs", LAND)
+    .with_file(BASE, "empty.txt", "")
+    .with_bytes(BASE, "same.png", binary)
+    .with_bytes(HEAD, "same.png", binary)
+    .with_symlink(BASE, "link", "same.rs")
+    .with_symlink(HEAD, "link", "same.rs");
+    let mut tour = Tour::of(repo);
+    let with_ids = tour.show();
+    assert_eq!(stops(&with_ids).len(), 2);
+    assert_eq!(with_ids["not_explained"]["whole_files"], json!([]));
+    tour.without_ids = true;
+    assert_eq!(tour.show(), with_ids);
+}
+
+#[test]
 fn the_plan_documents_linking_a_section_are_with_it() {
     let base = [("docs/landing.md", LANDING), ("src/land.rs", LAND)];
     let head = [
@@ -594,7 +665,8 @@ fn a_text_the_output_has_no_room_for_is_left_out_and_counted() {
         .zip(&texts)
         .map(|(path, text)| (path.as_str(), text.as_str()))
         .collect();
-    let answer = Tour::new(&base, &head).answer(json!({}));
+    let tour = Tour::new(&base, &head);
+    let answer = tour.answer(json!({}));
     // Two documents and their changes, then nothing the size of one.
     assert_eq!(
         answer.output["omitted"],
@@ -612,7 +684,13 @@ fn a_text_the_output_has_no_room_for_is_left_out_and_counted() {
     assert_eq!(there[..2], [(true, true), (true, true)]);
     assert_eq!(there[2..], [(false, false); 3]);
     assert_eq!(answer.warnings.len(), 1);
-    assert!(answer.warnings[0].contains("3 changed lines and 3 sections"));
+    let said = "Too much changed to show whole: 3 changed lines and 3 sections are named";
+    assert!(answer.warnings[0].contains(said), "{}", answer.warnings[0]);
+    for shown in [text(&answer.output), page(&tour)] {
+        assert_eq!(shown.matches(said).count(), 1);
+        assert_eq!(shown.matches("Lines 1-2, too much to show.").count(), 3);
+        assert_eq!(shown.matches("  (too much to show)").count(), 3);
+    }
 }
 
 /// How many changed lines `runs` are.
@@ -955,7 +1033,6 @@ fn a_base_the_head_does_not_contain_is_noted() {
     let mut tour = Tour::new(&[("a.txt", "a\n")], &[]);
     let input = json!({ "base": BASE, "head": HEAD });
     assert_eq!(tour.answer(input.clone()).output["note"], Value::Null);
-    const FORK: &str = "3333333333333333333333333333333333333333";
     tour.merge_bases = vec![[BASE, HEAD, FORK]];
     let output = tour.answer(input.clone()).output;
     assert!(output["note"].as_str().unwrap().contains(FORK));

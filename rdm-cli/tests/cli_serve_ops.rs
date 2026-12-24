@@ -733,9 +733,15 @@ fn the_tour_page_shows_the_commands_tour() {
     assert_eq!(html.status, 200, "{}", html.body);
     let stops = tour["stops"].as_array().unwrap();
     assert_eq!(stops.len(), 2, "{tour:#}");
-    let ids = (1..=stops.len()).map(|n| format!("id=\"stop-{n}\""));
-    let at: Vec<_> = ids.map(|id| html.body.find(&id).unwrap()).collect();
-    assert!(at.is_sorted(), "{at:?}");
+    let mut rest = html.body.as_str();
+    for (n, stop) in (1..).zip(stops) {
+        let section = format!("<section id=\"stop-{n}\">");
+        rest = rest.split_once(&section).expect("the stops in order").1;
+        let title = rest.split("</h2>").next().unwrap();
+        let [document, heading] = ["document", "heading"].map(|key| stop[key].as_str().unwrap());
+        let name = format!(">{document}#{heading}</a>");
+        assert!(title.contains(&name), "{name}: {title}");
+    }
     // What no citation covers: its file, its item and its lines.
     for text in [
         ">src/other.rs: function other (1-3)</a>",
