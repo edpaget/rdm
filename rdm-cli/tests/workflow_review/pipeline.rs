@@ -460,12 +460,24 @@ fn the_ac_reviewer_is_asked_for_a_table_of_criteria() {
             "no other finder is asked for a table"
         );
 
-        let plan = js.review_ok(
-            "plan",
-            &Agent::planted(plan_findings(), plan_verdicts()),
-            ctx(),
-        )?;
+        let agent = Agent::planted(plan_findings(), plan_verdicts());
+        let plan = js.review_ok("plan", &agent, ctx())?;
         check_eq!(plan["acTable"], json!([]), "a plan review has one too");
+        let asked = agent.calls_with("find:plan:acceptance-criteria");
+        check_eq!(asked.len(), 1, "one reviewer of the criteria");
+        let schema = &asked[0].opts["schema"];
+        check_eq!(schema["required"], json!(["ac"]), "it owes the table");
+        let row = &schema["properties"]["ac"]["items"];
+        check_eq!(
+            row["required"],
+            json!(["criterion", "verdict"]),
+            "of verdicts on criteria"
+        );
+        let other = agent.calls_with("find:plan:specification");
+        check!(
+            other[0].opts["schema"]["properties"].get("ac").is_none(),
+            "no other plan reviewer is asked for one"
+        );
         Ok(())
     });
 }

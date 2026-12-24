@@ -1279,6 +1279,135 @@ fn one_failure_from_two_reviewers_gates_once() {
     });
 }
 
+/// The code engine on `fx` whose `ac` reviewer reports the table `rows` and
+/// whose `correctness` reviewer reports `found`; the consolidator answers
+/// `clusters`, lists of the pipeline's references.
+fn grouped(
+    lib: &Lib,
+    fx: &Fx,
+    rows: Value,
+    found: Value,
+    clusters: Value,
+) -> Result<(Value, Agent), Failure> {
+    let base = panel_with_ac(rows, json!({ "correctness": found }), json!({}), None);
+    let agent = Agent::scripted(move |call| {
+        if !call.label.starts_with("consolidate:") {
+            return base.reply_for(call);
+        }
+        let lists = clusters.as_array().into_iter().flatten();
+        let clusters: Vec<Value> = lists
+            .map(|ids| json!({ "ids": ids, "why": "one failure" }))
+            .collect();
+        Reply::Value(json!({ "clusters": clusters }))
+    });
+    Ok((drive_as(lib, persist_args(&fx.roadmap_pin), &agent)?, agent))
+}
+
+/// A row of the table quotes no code, so its unit is anchored where the other
+/// report of the failure is, and checked with the other defects of that file.
+#[test]
+fn a_merged_criterion_is_anchored_where_the_other_report_is() {
+    const FILE: &str = "roadmap-work.txt";
+    const OTHER: &str = "dir/roadmap-work.txt";
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let fx = fixture()?;
+        let quoted = |id: &str, location: &str| {
+            let at = json!({ "location": location, "path": FILE, "quote": "shipped" });
+            defect(id, at)
+        };
+        let beside = defect("beside", json!({ "location": format!("{FILE}:1") }));
+        let unplaced = without(failed(FAILS, ""), "location");
+        let elsewhere = defect("elsewhere", json!({ "location": format!("{OTHER}:1") }));
+        for (what, row, found, clusters) in [
+            (
+                "the row names the file",
+                failed(FAILS, &format!("{FILE}:1")),
+                vec![quoted("claim", "the first line"), beside.clone()],
+                json!([["c0", "c1"], ["c2"]]),
+            ),
+            (
+                "the row names no place",
+                unplaced.clone(),
+                vec![quoted("claim", &format!("{FILE}:1")), beside.clone()],
+                json!([["c0", "c1"], ["c2"]]),
+            ),
+            (
+                "the first report that has a location is about another file",
+                unplaced,
+                vec![elsewhere, quoted("claim", &format!("{FILE}:1")), beside],
+                json!([["c0", "c1", "c2"], ["c3"]]),
+            ),
+        ] {
+            let (r, agent) = grouped(lib, &fx, json!([row]), json!(found), clusters)?;
+            check_eq!(ids(&r, "findings"), ["criterion-1", "beside"], "{what}");
+            let handed: Vec<Vec<Value>> = agent
+                .calls_with("refute:")
+                .iter()
+                .map(|call| listed(call).iter().map(|f| f["id"].clone()).collect())
+                .collect();
+            check_eq!(
+                handed,
+                [[json!("criterion-1"), json!("beside")]],
+                "{what}: one call for the file"
+            );
+            let (review, _) = land(&fx, &r)?;
+            let comments = recorded(&mut js, &review)?;
+            let stored = &comments["criterion-1"];
+            let anchor = &stored.comment["anchor"];
+            check_eq!(
+                (&stored.header["anchor"], &anchor["path"], &anchor["quote"]),
+                (&json!("path"), &json!(FILE), &json!("shipped")),
+                "{what}: {}",
+                stored.comment
+            );
+            has_lines(what, stored.body(), &[format!("Location: {FILE}:1")])?;
+        }
+        Ok(())
+    });
+}
+
+/// A finding about a plan document names it in `path` and quotes nothing.
+#[test]
+fn a_merged_criterion_stays_linked_to_the_document_the_other_report_is_about() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let fx = fixture()?;
+        let wording = json!({ "location": "the criteria", "path": "phase/rm-rev/phase-2-dirty" });
+        let rows = json!([not_demonstrable(RECORD, REWRITE)]);
+        let found = json!([observation("wording", wording)]);
+        let (r, _) = grouped(lib, &fx, rows, found, json!([["c0", "c1"]]))?;
+        let (review, _) = land(&fx, &r)?;
+        let stored = &recorded(&mut js, &review)?["criterion-1"];
+        check_eq!(stored.header["anchor"], json!("document"), "{review}");
+        check_eq!(
+            stored.comment["target"]["link"],
+            json!("rdm:phase/rm-rev/dirty"),
+            "it links the document"
+        );
+        Ok(())
+    });
+}
+
+/// An anchor in another file than the one the row names would contradict it.
+#[test]
+fn a_merged_criterion_takes_no_anchor_from_another_file() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let quoted = json!({ "path": "dir/roadmap-work.txt", "quote": "shipped" });
+        let rows = json!([failed(FAILS, "roadmap-work.txt:1")]);
+        let found = json!([defect("claim", quoted)]);
+        let (r, _) = grouped(lib, &fx, rows, found, json!([["c0", "c1"]]))?;
+        let unit = reported(&r, "criterion-1")?;
+        check_eq!(
+            (&unit["location"], unit.get("path"), unit.get("quote")),
+            (&json!("roadmap-work.txt:1"), None, None),
+            "{unit}"
+        );
+        Ok(())
+    });
+}
+
 /// Two criteria that fail for one reason: the one finding settles both rows.
 #[test]
 fn a_merged_unit_keeps_every_members_criteria() {

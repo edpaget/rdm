@@ -2389,11 +2389,52 @@ function checkPartition(reply, ids) {
   return { ok: true, clusters: clusters.map((cl) => ({ ids: cl.ids.slice(), why: cl.why })) };
 }
 
+// findingFile(finding) — the file a finding is about, that of its `location`, else its
+// `path`, or '' when neither names one. `src/a.rs:12:5` and `./src/a.rs` are the file
+// `src/a.rs` too. Pure.
+function findingFile(finding) {
+  const stated = pathFromLocation(finding.location) || finding.path;
+  return stated ? ruleSource(stated).replace(/(?::\d+(?:-\d+)?)+$/, '') : '';
+}
+
+// mergedAnchor(findings) — what a merged unit takes from its other members because the
+// first of `findings`, its representative, lacks it: a row on an acceptance criterion
+// quotes no code and need not say where the fault is. `path` and `quote` come from one
+// member, and so does a line span. Nothing taken is about another file than the rest of
+// the anchor, and a `location` never joins a line span it was not stated with. Pure.
+function mergedAnchor(findings) {
+  const rep = findings[0];
+  const own = findingFile(rep);
+  const taken = {};
+  let quoted;
+  if (!(rep.quote && own)) {
+    const placed = findings.filter((f) => f.path && (!own || findingFile({ path: f.path }) === own));
+    // A finding about a plan document has a `path` and no `quote`.
+    quoted = placed.filter((f) => f.quote)[0] || (own || rep.quote ? undefined : placed[0]);
+    if (quoted) taken.path = quoted.path;
+    if (quoted && quoted.quote) taken.quote = quoted.quote;
+  }
+  const spanned = findings.filter((f) => findingLineSpan(f) !== null)[0];
+  if (spanned) {
+    const span = findingLineSpan(spanned);
+    taken.start_line = span.start;
+    taken.end_line = span.end;
+  }
+  if (!rep.location) {
+    const file = own || findingFile(taken);
+    const located = (spanned ? [spanned] : [quoted].concat(findings)).filter(
+      (f) => f && f.location && (!file || findingFile({ location: f.location }) === file)
+    )[0];
+    if (located) taken.location = located.location;
+  }
+  return taken;
+}
+
 // mergeCluster(members, why) — assemble ONE unit from two or more ORIGINAL candidate
 // records of one kind (see `splitByKind`). Pure; never mutates a member.
 //
 // The EARLIEST member represents the unit: its `concern`, its narrative, its evidence
-// and its anchor are the unit's. Nothing ranks one report above another, and
+// and its anchor are the unit's, and `mergedAnchor` fills in an anchor it lacks. Nothing ranks one report above another, and
 // corroboration adds nothing, however many dimensions agree: reviewers that read the
 // same text are correlated by construction.
 //
@@ -2418,6 +2459,7 @@ function mergeCluster(members, why) {
   }
   const finding = {
     ...rep.finding,
+    ...mergedAnchor(sorted.map((m) => m.finding)),
     concerns: concerns,
     mergedFrom: sorted.map(candidateId),
     mergedMembers: sorted.slice(1).map((m) => m.finding),
@@ -4428,13 +4470,11 @@ function workflowReviewWorktree(opts) {
 
 // defectBundles(units) — the defects of one file go to one refuter, which then reads
 // and builds that file once. A finding that names no file is a bundle of its own.
-// The file is that of `location`, else `path`. Pure.
+// Pure.
 function defectBundles(units) {
   const bundles = new Map();
   for (const unit of units) {
-    const stated = pathFromLocation(unit.finding.location) || unit.finding.path;
-    // `src/a.rs:12:5` and `./src/a.rs` are the file `src/a.rs` too.
-    const file = stated ? ruleSource(stated).replace(/(?::\d+(?:-\d+)?)+$/, '') : '';
+    const file = findingFile(unit.finding);
     const key = file ? 'file ' + file : 'finding ' + candidateId(unit);
     bundles.set(key, (bundles.get(key) || []).concat(unit));
   }

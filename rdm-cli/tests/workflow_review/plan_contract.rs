@@ -286,10 +286,15 @@ fn the_prompts_name_a_command_that_prints_the_items_tags() {
 // --- Acceptance criteria --------------------------------------------------------------------------
 
 /// The plan engine on the document `target` whose reviewer of the criteria
-/// reports the table `rows`.
-fn judged(lib: &Lib, target: &Value, rows: Value) -> Result<(Value, Agent), Failure> {
+/// reports the table `rows`; the refuter answers `verdicts` by finding.
+fn judged(
+    lib: &Lib,
+    target: &Value,
+    rows: Value,
+    verdicts: Value,
+) -> Result<(Value, Agent), Failure> {
     let axes = json!({ "rdmBin": rdm_bin(), "project": "prv", "persist": true });
-    let agent = panel_with_ac(rows, json!({}), json!({}), None);
+    let agent = panel_with_ac(rows, json!({}), verdicts, None);
     let args = merge(&[axes, target.clone()]);
     let result = run_driver(lib, PLAN_ENGINE, args, &agent)?.map_err(Failure::Js)?;
     Ok((result, agent))
@@ -303,9 +308,16 @@ fn items() -> [Value; 2] {
     ]
 }
 
+const BOTH: &str = "AC3: the file is gone and still read";
+
+/// A row that says the document makes [`BOTH`] impossible, with both passages.
+fn impossible() -> Value {
+    json!({ "criterion": BOTH, "verdict": "failed", "why": "both cannot be true",
+            "places": [place("phase/r/phase-1-x", "delete it"), place("phase/r/phase-1-x", "read it")] })
+}
+
 #[test]
 fn only_a_failed_criterion_gates_a_plan_review() {
-    const BOTH: &str = "AC3: the file is gone and still read";
     const PAST: &str = "AC2: phase 6 was approved";
     const REWRITE: &str = "`rdm review list` prints an approved review of phase 6";
     run_real(|lib| {
@@ -315,11 +327,10 @@ fn only_a_failed_criterion_gates_a_plan_review() {
             not_demonstrable(PAST, REWRITE),
         ];
         let mut unmet = calm.clone();
-        unmet.push(json!({ "criterion": BOTH, "verdict": "failed", "why": "both cannot be true",
-            "places": [place("phase/r/phase-1-x", "delete it"), place("phase/r/phase-1-x", "read it")] }));
+        unmet.push(impossible());
         for target in items() {
             for (rows, outcome, refuters) in [(&calm, "reviewed", 0), (&unmet, "rework", 1)] {
-                let (r, agent) = judged(lib, &target, json!(rows))?;
+                let (r, agent) = judged(lib, &target, json!(rows), json!({}))?;
                 check_eq!(r["outcome"], json!(outcome), "{target}: {r}");
                 check_eq!(
                     agent.calls_with("refute:plan:reading").len(),
@@ -367,11 +378,125 @@ fn only_a_failed_criterion_gates_a_plan_review() {
     });
 }
 
+/// The reviewer and the refuter disagree about a criterion, which the author of
+/// the document has to see, so the claim stays open.
+#[test]
+fn a_criterion_whose_failure_is_rejected_stays_an_open_observation() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let said = "the two steps are about different files";
+        for target in items() {
+            let verdict = json!({ "criterion-1": { "verdict": "not-reproduced", "found": said, "evidence": [] } });
+            let (r, agent) = judged(lib, &target, json!([impossible()]), verdict)?;
+            check_eq!(r["outcome"], json!("reviewed"), "{target}: {r}");
+            check_eq!(agent.refuted_ids(), ["criterion-1"], "{target}: checked");
+            let row = &r["acTable"][0];
+            check_eq!(
+                (&row["verdict"], &row["claimed"], &row["found"]),
+                (&json!("not-demonstrable"), &json!("failed"), &json!(said)),
+                "{target}: {row}"
+            );
+            let review = land_plan(&plan_repo()?, &r)?;
+            check_eq!(
+                fates(&recorded(&mut js, &review)?),
+                json!({ "criterion-1": ["observation", "open"] }),
+                "{target}: {review}"
+            );
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_plan_row_without_its_evidence_does_not_gate() {
+    run_real(|lib| {
+        let mut one_place = impossible();
+        one_place["places"] = json!([place("phase/r/phase-1-x", "delete it")]);
+        let rows = json!([one_place, { "criterion": "AC1: it works", "verdict": "demonstrated" }]);
+        for target in items() {
+            let (r, agent) = judged(lib, &target, rows.clone(), json!({}))?;
+            check_eq!(r["outcome"], json!("reviewed"), "{target}: {r}");
+            check!(
+                agent.calls_with("refute:").is_empty(),
+                "{target}: nothing to check: {:?}",
+                agent.labels()
+            );
+            for (n, claimed) in ["failed", "demonstrated"].iter().enumerate() {
+                let row = &r["acTable"][n];
+                check_eq!(
+                    (&row["verdict"], &row["claimed"], &row["disposition"]),
+                    (
+                        &json!("not-demonstrable"),
+                        &json!(claimed),
+                        &json!("observation")
+                    ),
+                    "{target}: {row}"
+                );
+            }
+        }
+        Ok(())
+    });
+}
+
+/// A plan comment is anchored by lines. A row that names none takes those of the
+/// other report, with the place that report states, and one that names its own
+/// keeps them and takes neither.
+#[test]
+fn a_merged_criterion_is_anchored_at_the_other_reports_lines() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let own = json!({ "start_line": 1, "end_line": 1 });
+        for (what, lines, anchor, location) in [
+            ("no lines", json!({}), (3, 4), "Location: Step 1"),
+            ("its own", own, (1, 1), "Location: lines 1-1"),
+        ] {
+            let rows = json!([merge(&[impossible(), lines])]);
+            let spanned = json!({ "start_line": 3, "end_line": 4 });
+            let found = json!({ "acceptance-criteria": [contradiction("claim", spanned)] });
+            let agent = panel_with_ac(rows, found, json!({}), Some(vec!["c0", "c1"]));
+            let args = json!({ "rdmBin": rdm_bin(), "project": "prv", "persist": true,
+                               "task": "lines", "priorReviews": [] });
+            let repo = plan_repo()?;
+            let body = "One.\nTwo.\nThree.\nFour.";
+            repo.seed(&[&[
+                "task",
+                "create",
+                "lines",
+                "--title",
+                "Lines",
+                "--body",
+                body,
+                "--no-edit",
+                "--project",
+                "prv",
+            ]])?;
+            let r = run_driver(lib, PLAN_ENGINE, args, &agent)?.map_err(Failure::Js)?;
+            let review = land_plan(&repo, &r)?;
+            let comments = recorded(&mut js, &review)?;
+            check_eq!(comments.len(), 1, "{what}: one comment: {review}");
+            let stored = &comments["criterion-1"];
+            let at = &stored.comment["anchor"];
+            check_eq!(
+                (&stored.header["anchor"], &at["start_line"], &at["end_line"]),
+                (&json!("line"), &json!(anchor.0), &json!(anchor.1)),
+                "{what}: {}",
+                stored.comment
+            );
+            check!(
+                stored.body().lines().any(|l| l == location),
+                "{what}: {location}: {}",
+                stored.body()
+            );
+        }
+        Ok(())
+    });
+}
+
 #[test]
 fn a_document_without_criteria_has_an_empty_table() {
     run_real(|lib| {
         for target in items() {
-            let (r, _) = judged(lib, &target, json!([]))?;
+            let (r, _) = judged(lib, &target, json!([]), json!({}))?;
             check_eq!(r["outcome"], json!("reviewed"), "{target}: {r}");
             check_eq!(r["acTable"], json!([]), "{target}: {r}");
             let coverage = &r["coverage"];

@@ -2577,7 +2577,9 @@ the earliest member is the representative and supplies the unit's `concern`,
 narrative, evidence and anchor, whatever the others say, because nothing ranks one
 report above another. The unit carries `concerns` / `mergedFrom` / `clusterWhy`, and
 its refuter is handed every member. `assumed_attacker` is taken from another member
-when the representative names none. A singleton passes through unchanged. Fewer than two
+when the representative names none, and so is an anchor it lacks (`mergedAnchor`): `path`
+and `quote` together, a line span, or the `location`, never of another file than the one
+the representative names. A singleton passes through unchanged. Fewer than two
 candidates skip the agent; a null or thrown reply is retried once; any failure falls
 back to all singletons and is recorded in `consolidation.clustering`.
 
