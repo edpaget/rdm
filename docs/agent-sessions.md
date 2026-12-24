@@ -136,7 +136,8 @@ several sessions match, the one that is alive is meant; if that does not leave
 one, the command lists their ids and does nothing.
 
 `focus` selects the session's window. If that window is in another tmux session
-than the one you run the command from, your client is switched to it.
+than the one you run the command from, your client is switched to it. A window
+that is in your session as well is selected there.
 
 `stop` closes the agent's pane, which ends the agent, and removes the session
 from the list. It does not touch the directory or anything in it. It ends only

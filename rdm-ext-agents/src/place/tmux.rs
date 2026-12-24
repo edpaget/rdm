@@ -130,6 +130,23 @@ impl Tmux {
         }
     }
 
+    /// The tmux session the caller is in, if its pane is one of `rows`, those
+    /// of the server at `socket`. That pane can be in several as well, and
+    /// tmux then says which of them was used last.
+    fn callers_session<'r>(&self, socket: &str, rows: &'r [Row]) -> Option<&'r str> {
+        let pane = self.pane.as_deref().filter(|_| self.is_in(socket))?;
+        let ask = ["display-message", "-p", "-t"].map(OsStr::new);
+        let answer = self
+            .run(
+                socket,
+                ask.into_iter().chain([pane, OsStr::new("#{session_id}")]),
+            )
+            .ok()?;
+        rows.iter()
+            .find(|row| pane == OsStr::new(&row.pane) && row.session == answer.trim_end())
+            .map(|row| row.session.as_str())
+    }
+
     /// The panes of `session`'s server, or the error of a session that is not
     /// there to act on.
     fn rows_for(&self, session: Located<'_>) -> Result<Vec<Row>> {
@@ -228,14 +245,9 @@ impl Place for Tmux {
     fn focus(&self, session: Located<'_>) -> Result<Option<String>> {
         let Handle::Tmux { socket } = session.handle;
         let rows = self.rows_for(session)?;
-        // The tmux session the caller is in. A window can be linked into
-        // several, and the caller's own is then the one to select it in.
-        let here = self
-            .pane
-            .as_deref()
-            .filter(|_| self.is_in(socket))
-            .and_then(|pane| rows.iter().find(|row| pane == OsStr::new(&row.pane)))
-            .map(|row| row.session.as_str());
+        // A window can be linked into several tmux sessions, and the caller's
+        // own is then the one to select it in.
+        let here = self.callers_session(socket, &rows);
         let row = rows
             .iter()
             .filter(|row| row.holds(session.id))

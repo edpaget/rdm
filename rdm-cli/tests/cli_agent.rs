@@ -154,6 +154,23 @@ impl Server {
         self.run(&["display-message", "-p", "-t", session, "#{window_name}"])
     }
 
+    /// Starts the session `other` with one window, `sleep`.
+    fn new_other_session(&self) {
+        self.run(&[
+            "new-session",
+            "-d",
+            "-s",
+            "other",
+            "-x",
+            "80",
+            "-y",
+            "24",
+            "--",
+            "/bin/sleep",
+            "1000",
+        ]);
+    }
+
     /// `TMUX` and `TMUX_PANE` as a program in `session`'s pane has them.
     fn inside(&self, session: &str) -> [(&'static str, OsString); 2] {
         let format = "#{pid},0 #{pane_id}";
@@ -608,6 +625,12 @@ fn focus_selects_the_window() {
     json_of(fx.user.agent(&["focus", "One"]));
     assert_eq!(fx.server.current_window("main"), "One");
 
+    // A caller whose pane is gone is in no session, and has no client.
+    let mut command = fx.agent(&["focus", "Two"]);
+    let out = command.env("TMUX_PANE", "%999").output().unwrap();
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(fx.server.current_window("main"), "Two");
+
     let said = refusal_of(fx.agent(&["focus", "Three"]));
     assert!(said.contains("Three"), "{said}");
 }
@@ -616,19 +639,7 @@ fn focus_selects_the_window() {
 fn focus_brings_a_client_of_another_session_along() {
     let Some(fx) = Fixture::new() else { return };
     fx.launch(&["--name", "Fixer"]);
-    fx.server.run(&[
-        "new-session",
-        "-d",
-        "-s",
-        "other",
-        "-x",
-        "80",
-        "-y",
-        "24",
-        "--",
-        "/bin/sleep",
-        "1000",
-    ]);
+    fx.server.new_other_session();
     let focus = || {
         let mut command = fx.user.agent(&["focus", "Fixer"]);
         command.envs(fx.server.inside("other"));
@@ -661,6 +672,82 @@ fn focus_brings_a_client_of_another_session_along() {
     wait_for("the client", || (clients() == "other").then_some(()));
     assert_eq!(focus(), "");
     assert_eq!(clients(), "main");
+}
+
+/// tmux lists the windows of `main` first, so the caller's own session is not
+/// the first one that has the agent's window.
+#[test]
+fn focus_selects_a_window_of_several_sessions_in_the_callers() {
+    let linked = |server: &Server| {
+        server.new_other_session();
+        server.run(&["link-window", "-d", "-s", "main:Fixer", "-t", "other:"]);
+    };
+    // The caller's own window is in both sessions too.
+    let grouped = |server: &Server| {
+        server.run(&["new-session", "-d", "-s", "other", "-t", "main"]);
+        server.run(&["select-window", "-t", "other:operator"]);
+    };
+    for share in [&linked as &dyn Fn(&Server), &grouped] {
+        let Some(fx) = Fixture::new() else { return };
+        fx.launch(&["--name", "Fixer"]);
+        share(&fx.server);
+        assert_ne!(fx.server.current_window("other"), "Fixer");
+
+        let mut command = fx.user.agent(&["focus", "Fixer"]);
+        command.envs(fx.server.inside("other"));
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(fx.server.current_window("other"), "Fixer");
+        assert_eq!(fx.server.current_window("main"), "operator");
+        // It is the caller's session, so there is no client to bring along.
+        assert_eq!(text(&out.stderr), "");
+    }
+}
+
+/// Every server numbers its panes from `%0`, so the caller's pane has the id
+/// of one on the session's server, in another tmux session than the agent's.
+#[test]
+fn a_caller_on_another_server_is_not_taken_for_a_pane_of_this_one() {
+    let Some(fx) = Fixture::new() else { return };
+    fx.server.new_other_session();
+    let mut launch = fx.launch_command("fix it", &["--name", "Fixer"]);
+    launch.envs(fx.server.inside("other"));
+    let session = json_of(launch)["session"].clone();
+    let elsewhere = Server::start(&fx.server.tmux, fx.user.dir.path().join("elsewhere"));
+    let caller = elsewhere.inside("main");
+    assert_eq!(caller[1], fx.server.inside("main")[1]);
+
+    // tmux reads the two variables itself, so they must not reach it.
+    let program = fx.user.bin().join("tmux");
+    let seen = fx.user.dir.path().join("seen");
+    std::fs::remove_file(&program).unwrap();
+    write_script(
+        &program,
+        &format!(
+            "echo \"$TMUX$TMUX_PANE\" >>'{}'\n\
+             exec '{}' \"$@\"\n",
+            seen.display(),
+            fx.server.tmux.display()
+        ),
+    );
+    let agent = |args: &[&str]| {
+        let mut command = fx.user.agent(args);
+        command.envs(caller.clone());
+        command
+    };
+
+    let out = agent(&["focus", "Fixer"]).output().unwrap();
+    assert_eq!(text(&out.stderr), "");
+    assert!(out.status.success());
+    assert_eq!(fx.server.current_window("other"), "Fixer");
+    assert_eq!(fx.server.current_window("main"), "operator");
+    assert_eq!(json_of(agent(&["list"]))["sessions"], json!([session]));
+    assert_eq!(json_of(agent(&["stop", "Fixer"]))["stopped"], true);
+    assert_eq!(fx.list(), Vec::<Value>::new());
+    assert_eq!(elsewhere.windows(), ["operator"]);
+
+    let seen = std::fs::read_to_string(&seen).unwrap();
+    assert!(!seen.is_empty() && seen.trim().is_empty(), "{seen}");
 }
 
 #[test]
