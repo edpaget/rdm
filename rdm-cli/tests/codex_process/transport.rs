@@ -20,10 +20,8 @@ use std::time::Duration;
 use rdm_devtools::workflow::{Host, WorkflowError};
 use serde_json::{Value, json};
 
-use crate::support::{
-    Call, FAKE_CODEX, Reaper, Root, alive, calls, gone_within, host, js_err, js_ok, read_pid,
-    until, write_exec,
-};
+use crate::node_process::{Reaper, Root, alive, gone_within, host, js_err, js_ok, read_pid, until};
+use crate::support::{Call, FAKE_CODEX, calls, write_exec};
 
 const TRANSPORT: &str = "scripts/lib/codex-process.mjs";
 const SPIKE: &str = "scripts/lib/codex-spike-process.mjs";

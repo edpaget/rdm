@@ -1272,7 +1272,7 @@ reason). Totals: **P 50, D 9, R 20** (rows counted as grouped below).
 | 5g dogfood `.claude/skills` set | R: guard over the deliberately divergent local lane; the shipped inventory is §2 |
 | 5j | P `superseded::skills_reemit_removes_fingerprinted_orphans`; negative control `superseded::a_tampered_superseded_body_survives_the_cleanup` replaces the re-plant self-test |
 | 5k | P `superseded::plugin_reemit_removes_fingerprinted_orphans` (seeds all four bodies, not just the retired dispatch engine) |
-| 6a, 6b | P `claude_skills::pi_and_user_emissions_write_no_runtime_and_run_no_cleanup` (directory absence also D `agent_config_pi_skills_does_not_write_workflows`/`agent_config_user_skills_does_not_write_workflows`) |
+| 6a, 6b | P `claude_skills::pi_and_user_emissions_write_no_claude_runtime` (directory absence also D `agent_config_pi_skills_writes_nothing_for_claude`/`agent_config_user_skills_does_not_write_workflows`) |
 | 6c | P `claude_skills::skills_emission_ignores_a_missing_rdm_root` |
 | 7a fixture | P `downstream::Downstream::new` (the docs-only/CHANGELOG-only branches and the Rust-token scan served the retired `deriveSignals`/`selectDimensions`) |
 | 7b | P `downstream::{emitted_engine_helpers_round_trip_to_the_emitted_bytes, raw_emitted_engine_does_not_import}`; its shim/invocation re-checks R (no-grep) |

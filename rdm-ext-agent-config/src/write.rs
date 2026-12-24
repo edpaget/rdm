@@ -18,7 +18,8 @@ use crate::{
     AgentConfigOptions, CommandReference, ModelAgentFile, Platform, SkillOptions,
     SupersededOutcome, SupersededWorkflow, generate_agent_config, generate_agents,
     generate_codex_runtime, generate_codex_skills, generate_guidance_starters,
-    generate_plugin_files, generate_skills, generate_workflows, resolve_superseded_workflows,
+    generate_pi_extension, generate_pi_workflows, generate_plugin_files, generate_skills,
+    generate_workflows, resolve_superseded_workflows,
 };
 
 /// Why an emission stopped.
@@ -98,13 +99,13 @@ impl Emission {
     /// Runs superseded-workflow cleanup over `workflows_dir`, recording one
     /// outcome per file it concerns.
     ///
-    /// Shared by both emissions that write workflows ([`write_skills`] and
-    /// [`write_plugin`]), so the two implement the same retirement over
-    /// the same decision table: an engine retired from the table is pruned
-    /// from a re-emitted raw-skills tree and a re-emitted plugin tree
-    /// alike. Recorded, never fatal: a removal failure does not abort an
-    /// otherwise successful emission, per [`resolve_superseded_workflows`]'s
-    /// contract.
+    /// Shared by every emission that writes workflows ([`write_skills`], for
+    /// Claude and for Pi, and [`write_plugin`]), so all implement the same
+    /// retirement over the same decision table: an engine retired from the
+    /// table is pruned from a re-emitted raw-skills tree, pi extension and
+    /// plugin tree alike. Recorded, never fatal: a removal failure does not
+    /// abort an otherwise successful emission, per
+    /// [`resolve_superseded_workflows`]'s contract.
     fn clean(&mut self, workflows_dir: &Path, superseded_table: &[SupersededWorkflow]) {
         for outcome in resolve_superseded_workflows(workflows_dir, superseded_table) {
             self.cleanup.push(match outcome {
@@ -193,10 +194,14 @@ pub(crate) fn write_model_agents(
 /// agent definitions under `<out>/.claude/agents/` — the static ones
 /// ([`generate_agents`]) followed by `model_agents`, the model-specific
 /// ones the plan repo's `[models]` policy needs — then runs the
-/// superseded-workflow cleanup over the workflows directory. Pi has no
-/// Workflow-tool runtime, and the scripts drive one checked-out repo and
-/// its worktrees, so neither `--user` nor Pi gets them. A Codex emission
-/// also writes the Node runtime beside its skills.
+/// superseded-workflow cleanup over the workflows directory. The scripts
+/// drive one checked-out repo and its worktrees, so `--user` does not get
+/// them. A Codex emission also writes the Node runtime beside its skills.
+///
+/// A Pi emission, for a project or a user, also writes the extension
+/// `extensions/rdm/` beside its skills, with the scripts it runs in its
+/// `workflows/`, and runs the same cleanup there: the extension offers every
+/// script it finds.
 ///
 /// `superseded_table` is a parameter, not [`crate::SUPERSEDED_WORKFLOWS`]
 /// read directly, so a test can inject a table; the operation passes the
@@ -257,6 +262,26 @@ pub(crate) fn write_skills(
                 asset.content.as_bytes(),
             )?;
         }
+    }
+    if platform == Platform::Pi {
+        let extension_dir = skills_root
+            .parent()
+            .expect("skills have a parent")
+            .join("extensions/rdm");
+        for file in generate_pi_extension() {
+            emission.write(
+                &extension_dir.join(file.relative_path),
+                file.content.as_bytes(),
+            )?;
+        }
+        let workflows_dir = extension_dir.join("workflows");
+        for workflow in generate_pi_workflows() {
+            emission.write(
+                &workflows_dir.join(workflow.relative_path),
+                workflow.content.as_bytes(),
+            )?;
+        }
+        emission.clean(&workflows_dir, superseded_table);
     }
     if platform == Platform::Claude && !user {
         let workflows_dir = base_dir.join(".claude/workflows");

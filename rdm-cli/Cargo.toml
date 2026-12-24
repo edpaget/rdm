@@ -346,6 +346,9 @@ required-features = ["ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps", "
 name = "codex_runtime"
 required-features = ["git", "ext-projects", "ext-plans", "ext-roadmaps", "ext-models", "ext-guidance"]
 [[test]]
+name = "pi_workflow_host"
+required-features = ["git", "ext-tasks", "ext-projects", "ext-plans", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees", "ext-guidance"]
+[[test]]
 name = "concurrency"
 required-features = ["ext-tasks", "ext-projects", "ext-search", "ext-roadmaps", "ext-reviews", "ext-worktrees"]
 [[test]]

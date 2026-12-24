@@ -269,7 +269,8 @@ a pi session moves to that session's own.
   serve both directions: with pi first, all Claude Code sessions started from
   one pi shell would share pi's changeset, and one would commit the other's
   work. Start pi with `env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_SESSION_ID pi`
-  to keep the two apart.
+  to keep the two apart. rdm's pi extension, which `rdm agent-config pi
+  --skills` installs, removes both variables from pi's environment itself.
 - **`RDM_SESSION` still wins**, in pi as everywhere.
 
 ## On-disk layout

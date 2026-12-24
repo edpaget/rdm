@@ -419,6 +419,78 @@ pub fn generate_codex_runtime() -> Vec<WorkflowFile> {
     .collect()
 }
 
+/// Returns rdm's extension for the pi coding agent, whose `Workflow` tool runs
+/// the scripts of [`generate_pi_workflows`].
+///
+/// Paths are relative to the extension's own directory, `.pi/extensions/rdm`
+/// in a project and `~/.pi/agent/extensions/rdm` for a user. The files import
+/// only each other and Node built-ins.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_ext_agent_config::generate_pi_extension;
+///
+/// // pi loads the `index.js` of each directory under `extensions/`.
+/// let files = generate_pi_extension();
+/// assert!(files.iter().any(|file| file.relative_path == "index.js"));
+/// ```
+pub fn generate_pi_extension() -> Vec<WorkflowFile> {
+    [
+        ("index.js", include_str!("templates/pi/index.js")),
+        ("workflow.mjs", include_str!("templates/pi/workflow.mjs")),
+        ("agent.mjs", include_str!("templates/pi/agent.mjs")),
+        ("child.mjs", include_str!("templates/pi/child.mjs")),
+        ("processes.mjs", include_str!("templates/pi/processes.mjs")),
+        (
+            "json-schema.mjs",
+            include_str!("templates/codex-runtime/lib/json-schema.mjs"),
+        ),
+    ]
+    .into_iter()
+    .map(|(relative_path, content)| WorkflowFile {
+        relative_path,
+        content,
+    })
+    .collect()
+}
+
+/// Returns the workflow scripts that run in pi, the bytes
+/// [`generate_workflows`] returns for them.
+///
+/// Paths are relative to `workflows/` in the directory of
+/// [`generate_pi_extension`]: its `Workflow` tool offers every script there.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_ext_agent_config::generate_pi_workflows;
+///
+/// let names: Vec<_> = generate_pi_workflows()
+///     .iter()
+///     .map(|script| script.relative_path)
+///     .collect();
+/// assert_eq!(
+///     names,
+///     [
+///         "rdm-wf-review-refute-fix.js",
+///         "rdm-wf-plan-review.js",
+///         "rdm-wf-estimate.js"
+///     ]
+/// );
+/// ```
+pub fn generate_pi_workflows() -> Vec<WorkflowFile> {
+    const NAMES: [&str; 3] = [
+        "rdm-wf-review-refute-fix.js",
+        "rdm-wf-plan-review.js",
+        "rdm-wf-estimate.js",
+    ];
+    generate_workflows()
+        .into_iter()
+        .filter(|script| NAMES.contains(&script.relative_path))
+        .collect()
+}
+
 /// The single canonical list of shipped engine names.
 ///
 /// One entry per engine, pairing the emitted `relative_path` with the

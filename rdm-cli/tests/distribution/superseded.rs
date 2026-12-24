@@ -1,6 +1,7 @@
 //! Re-emitting into a stale downstream tree removes the workflow engines rdm
-//! once shipped and has since renamed or retired, through both the
-//! `--skills` and the `--plugin` adapter, and leaves everything else alone.
+//! once shipped and has since renamed or retired, through the `--skills`
+//! adapter, for Claude and for pi, and the `--plugin` adapter, and leaves
+//! everything else alone.
 //!
 //! The cleanup is gated by content fingerprint (`SUPERSEDED_WORKFLOWS` in
 //! `rdm-ext-agent-config/src/emit.rs` records the SHA-256 of every body each
@@ -61,7 +62,7 @@ fn seed(dir: &Path) {
     }
 }
 
-/// The removal, survivor and byte-identity checks shared by both adapters.
+/// The removal, survivor and byte-identity checks shared by the adapters.
 fn assert_cleaned(workflows: &Path, report: &[String]) {
     let left = entries(workflows);
     for name in SUPERSEDED {
@@ -104,6 +105,22 @@ fn skills_reemit_removes_fingerprinted_orphans() {
     let workflows = emit.path("stale/.claude/workflows");
     seed(&workflows);
     let (_, out) = emit.skills("stale");
+    assert_cleaned(&workflows, &cleanup_report(&out));
+}
+
+#[test]
+fn pi_reemit_removes_fingerprinted_orphans() {
+    let emit = Emit::new();
+    let out_dir = emit.path("stale-pi");
+    let workflows = out_dir.join(".pi/extensions/rdm/workflows");
+    seed(&workflows);
+    let out = emit.ok(&[
+        "agent-config",
+        "pi",
+        "--skills",
+        "--out",
+        &out_dir.to_string_lossy(),
+    ]);
     assert_cleaned(&workflows, &cleanup_report(&out));
 }
 

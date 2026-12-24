@@ -21,11 +21,11 @@ test-group = "server-integration"
 filter = "package(rdm-devtools)"
 slow-timeout = { period = "20s", terminate-after = 3 }
 
-# The workflow component tests and the Codex runtime process tests drive a
-# Node child per test through rdm_devtools::workflow; a hung host must fail
-# the run rather than hang it.
+# The workflow component tests, the Codex runtime process tests and the pi
+# extension's tests drive a Node child per test through
+# rdm_devtools::workflow; a hung host must fail the run rather than hang it.
 [[profile.default.overrides]]
-filter = "package(rdm-cli) & (binary(workflow_review) | binary(workflow_passes) | binary(distribution) | binary(codex_process))"
+filter = "package(rdm-cli) & (binary(workflow_review) | binary(workflow_passes) | binary(distribution) | binary(codex_process) | binary(pi_workflow_host))"
 slow-timeout = { period = "30s", terminate-after = 4 }
 
 # The concurrency binary parks real processes at harness barriers; a hung

@@ -86,7 +86,7 @@ fn reemit_is_idempotent_and_spares_user_files() {
 }
 
 #[test]
-fn pi_and_user_emissions_write_no_runtime_and_run_no_cleanup() {
+fn pi_and_user_emissions_write_no_claude_runtime() {
     let emit = Emit::new();
     let pi_out = emit.path("pi");
     let pi = emit.ok(&[
@@ -98,8 +98,8 @@ fn pi_and_user_emissions_write_no_runtime_and_run_no_cleanup() {
         "--out",
         &pi_out.to_string_lossy(),
     ]);
-    assert!(!pi_out.join(".claude/workflows").exists());
-    assert!(!pi_out.join(".claude/agents").exists());
+    assert!(!pi_out.join(".claude").exists());
+    assert!(pi_out.join(".pi/extensions/rdm/workflows").is_dir());
     assert!(cleanup_report(&pi).is_empty(), "{:?}", cleanup_report(&pi));
 
     let user = emit.ok(&["agent-config", "claude", "--skills", "--user"]);

@@ -31,6 +31,9 @@ mod sandbox;
 #[path = "../common/plan_fixture.rs"]
 mod plan_fixture;
 
+#[path = "../common/node_process.rs"]
+mod node_process;
+
 mod runner;
 mod state;
 mod support;

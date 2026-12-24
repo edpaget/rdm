@@ -518,11 +518,7 @@ fn agent_config_agents_are_byte_identical_to_source() {
 }
 
 #[test]
-fn agent_config_pi_skills_does_not_write_workflows() {
-    // Pi has no Workflow-tool runtime, so --skills against Pi must not emit
-    // a workflows directory at all. The same gate covers .claude/agents/,
-    // which exists only to resolve agentType references from the
-    // Workflow-tool scripts.
+fn agent_config_pi_skills_writes_nothing_for_claude() {
     let dir = TempDir::new().unwrap();
     rdm()
         .arg("agent-config")
@@ -533,10 +529,7 @@ fn agent_config_pi_skills_does_not_write_workflows() {
         .assert()
         .success();
 
-    assert!(!dir.path().join(".claude/workflows").exists());
-    assert!(!dir.path().join(".pi/workflows").exists());
-    assert!(!dir.path().join(".claude/agents").exists());
-    assert!(!dir.path().join(".pi/agents").exists());
+    assert!(!dir.path().join(".claude").exists());
 }
 
 #[test]
@@ -822,7 +815,7 @@ fn agent_config_pi_user_writes_to_dot_pi_agent() {
 }
 
 #[test]
-fn agent_config_pi_skills_out_writes_ten_files() {
+fn agent_config_pi_skills_out_writes_skills_scripts_and_extension() {
     let dir = TempDir::new().unwrap();
     rdm()
         .arg("agent-config")
@@ -832,8 +825,11 @@ fn agent_config_pi_skills_out_writes_ten_files() {
         .arg(dir.path())
         .assert()
         .success()
-        .stdout(predicate::str::contains("Wrote").count(11));
+        .stdout(predicate::str::contains("Wrote").count(20));
 
+    let extension = dir.path().join(".pi/extensions/rdm");
+    assert!(extension.join("index.js").exists());
+    assert!(extension.join("workflows/rdm-wf-estimate.js").exists());
     let skills_dir = dir.path().join(".pi/skills");
     assert!(skills_dir.join("rdm-roadmap/SKILL.md").exists());
     assert!(skills_dir.join("rdm-do/SKILL.md").exists());
@@ -930,8 +926,11 @@ fn agent_config_pi_skills_user_writes_to_pi_agent_skills() {
         .arg("--user")
         .assert()
         .success()
-        .stdout(predicate::str::contains("Wrote").count(11));
+        .stdout(predicate::str::contains("Wrote").count(20));
 
+    let extension = home.path().join(".pi/agent/extensions/rdm");
+    assert!(extension.join("index.js").exists());
+    assert!(extension.join("workflows/rdm-wf-estimate.js").exists());
     let skills_dir = home.path().join(".pi/agent/skills");
     assert!(skills_dir.join("rdm-roadmap/SKILL.md").exists());
     assert!(skills_dir.join("rdm-do/SKILL.md").exists());
