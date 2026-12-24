@@ -1,11 +1,14 @@
 //! `rdm agent launch`, `list`, `focus` and `stop`, against a real tmux and a
-//! stand-in for the agent.
+//! stand-in for each agent.
 //!
 //! Every test has a tmux server of its own, on a socket inside its `TempDir`,
 //! which it ends with that socket; none touches the machine's default server.
-//! The stand-in `claude` records every call. In a window it then sleeps; its
-//! background sessions are files that its other commands read and change. The
+//! A stand-in records every call, and in a window it then sleeps. Claude's
+//! background sessions are files that its other commands read and change; the
 //! tests of the background need no tmux.
+//!
+//! What does not depend on the agent is tested for each one, in the module
+//! that has its name.
 //!
 //! Without a `tmux` on `PATH` a test that needs one prints a skip notice and
 //! passes, unless `RDM_TMUX_REQUIRED` is set (CI), when it fails.
@@ -198,20 +201,15 @@ impl Drop for Server {
     }
 }
 
-/// The stand-in for `claude`, after a line that sets `root` to a directory of
-/// its own. A script `on/<first argument>` there runs first, to misbehave.
-///
-/// `sessions/<id>` holds what the listing says of a session. One in a window
-/// is listed only when a test writes that file. With `CLAUDE_CONFIG_DIR` they
-/// are kept there instead, and a relative one counts from where it runs.
-const CLAUDE: &str = r#"
+/// How every stand-in begins, after a line that sets `root` to a directory of
+/// its own: it writes down the call. `record` then writes down how a session
+/// was started, one in a window under the process id of the stand-in: not
+/// every agent is told an id.
+const RECORD: &str = r#"
 printf '%s|' "$@" >>"$root/calls"
 echo >>"$root/calls"
-sessions="${CLAUDE_CONFIG_DIR-$root}/sessions"
-/bin/mkdir -p "$sessions"
-if [ -f "$root/on/$1" ]; then . "$root/on/$1"; fi
 
-# record <id> <argument>...
+# record <key> <argument>...
 record() {
     out="$root/started/$1"
     shift
@@ -223,10 +221,22 @@ record() {
     printf '%s' "$$" >"$out/pid.new"
     /bin/mv "$out/pid.new" "$out/pid"
 }
+"#;
+
+/// The stand-in for `claude`, after [`RECORD`]. A script
+/// `on/<first argument>` in its directory runs first, to misbehave.
+///
+/// `sessions/<id>` holds what the listing says of a session. One in a window
+/// is listed only when a test writes that file. With `CLAUDE_CONFIG_DIR` they
+/// are kept there instead, and a relative one counts from where it runs.
+const CLAUDE: &str = r#"
+sessions="${CLAUDE_CONFIG_DIR-$root}/sessions"
+/bin/mkdir -p "$sessions"
+if [ -f "$root/on/$1" ]; then . "$root/on/$1"; fi
 
 case "$1" in
 --session-id)
-    record "$2" "$@"
+    record "$$" "$@"
     exec /bin/sleep 1000
     ;;
 --bg)
@@ -264,7 +274,37 @@ rm)
 esac
 "#;
 
-/// How the stand-in was started.
+/// The stand-in for an agent that only runs in a window, after [`RECORD`].
+const WINDOW_ONLY: &str = r#"
+record "$$" "$@"
+exec /bin/sleep 1000
+"#;
+
+/// The arguments rdm is to start `agent` with in a window, as
+/// `docs/agent-sessions.md` has it: what each agent can be told of its
+/// session's id and name, and the prompt after `--`.
+fn arguments_of(
+    agent: &str,
+    id: &str,
+    name: Option<&str>,
+    model: Option<&str>,
+    prompt: &str,
+) -> Vec<String> {
+    let mut arguments = match agent {
+        "claude" => vec!["--session-id", id],
+        _ => panic!("nobody said how {agent} is started"),
+    };
+    if let Some(name) = name {
+        arguments.extend(["--name", name]);
+    }
+    if let Some(model) = model {
+        arguments.extend(["--model", model]);
+    }
+    arguments.extend(["--", prompt]);
+    arguments.into_iter().map(str::to_string).collect()
+}
+
+/// How a stand-in was started.
 struct Started {
     arguments: Vec<String>,
     directory: String,
@@ -281,18 +321,26 @@ struct User {
 }
 
 impl User {
-    /// A `bin` with the stand-in `claude` and no `tmux`.
+    /// A `bin` with a stand-in for every agent and no `tmux`.
     fn new() -> User {
         let dir = TempDir::new().unwrap();
         let sandbox = Sandbox::new(dir.path()).unwrap();
         let user = User { dir, sandbox };
         std::fs::create_dir(user.bin()).unwrap();
         std::fs::create_dir(user.dir.path().join("work")).unwrap();
-        for directory in ["started", "sessions", "on"] {
-            std::fs::create_dir_all(user.claude(directory)).unwrap();
+        for (agent, script) in [
+            ("claude", CLAUDE),
+            ("codex", WINDOW_ONLY),
+            ("pi", WINDOW_ONLY),
+        ] {
+            let root = user.file_of(agent, "");
+            std::fs::create_dir_all(root.join("started")).unwrap();
+            let program = format!("root='{}'\n{RECORD}{script}", root.display());
+            write_script(&user.bin().join(agent), &program);
         }
-        let root = format!("root='{}'\n", user.claude("").display());
-        write_script(&user.bin().join("claude"), &(root + CLAUDE));
+        for directory in ["sessions", "on"] {
+            std::fs::create_dir(user.claude(directory)).unwrap();
+        }
         user
     }
 
@@ -300,34 +348,44 @@ impl User {
         self.dir.path().join("bin")
     }
 
-    /// The file `name` of the stand-in.
-    fn claude(&self, name: &str) -> PathBuf {
-        self.dir.path().join("claude").join(name)
+    /// The file `name` of the stand-in for `agent`.
+    fn file_of(&self, agent: &str, name: &str) -> PathBuf {
+        self.dir.path().join(agent).join(name)
     }
 
-    /// Makes the stand-in run `script` when it is called with `command`.
+    /// The file `name` of the stand-in for Claude.
+    fn claude(&self, name: &str) -> PathBuf {
+        self.file_of("claude", name)
+    }
+
+    /// Makes Claude's stand-in run `script` when it is called with `command`.
     fn on(&self, command: &str, script: &str) {
         std::fs::write(self.claude("on").join(command), script).unwrap();
     }
 
-    /// Makes the stand-in list `entry` as the session `id`.
+    /// Makes Claude's stand-in list `entry` as the session `id`.
     fn report(&self, id: &str, entry: &Value) {
         std::fs::write(self.claude("sessions").join(id), entry.to_string()).unwrap();
     }
 
-    /// The calls of the stand-in, each argument followed by `|`.
-    fn calls(&self) -> Vec<String> {
-        let calls = std::fs::read_to_string(self.claude("calls")).unwrap_or_default();
+    /// The calls of the stand-in for `agent`, each argument followed by `|`.
+    fn calls_of(&self, agent: &str) -> Vec<String> {
+        let calls = std::fs::read_to_string(self.file_of(agent, "calls")).unwrap_or_default();
         calls.lines().map(str::to_string).collect()
     }
 
-    /// The first argument of each call.
+    /// The calls of Claude's stand-in.
+    fn calls(&self) -> Vec<String> {
+        self.calls_of("claude")
+    }
+
+    /// The first argument of each call of Claude's stand-in.
     fn commands(&self) -> Vec<String> {
         let first = |call: &String| call.split('|').next().unwrap().to_string();
         self.calls().iter().map(first).collect()
     }
 
-    /// Forgets the calls so far.
+    /// Forgets the calls of Claude's stand-in so far.
     fn forget_calls(&self) {
         std::fs::write(self.claude("calls"), "").unwrap();
     }
@@ -397,9 +455,11 @@ impl User {
             .collect()
     }
 
-    /// How the stand-in that has `id` was started, once it was.
-    fn started(&self, id: &str) -> Started {
-        let dir = self.claude("started").join(id);
+    /// How the stand-in for `agent` was started that recorded itself under
+    /// `key`, once it was: a window's under its process id, and a background
+    /// session of Claude under `bg<n>`.
+    fn started(&self, agent: &str, key: &str) -> Started {
+        let dir = self.file_of(agent, "started").join(key);
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
         let pid = wait_for("the agent to start", || {
             std::fs::read_to_string(dir.join("pid")).ok()
@@ -436,21 +496,27 @@ fn refusal_of(mut command: Command) -> String {
     said
 }
 
-/// A user inside the session `main` of a private tmux server.
+/// A user inside the session `main` of a private tmux server, who launches one
+/// agent.
 struct Fixture {
     // Dropped before the directory its socket is in.
     server: Server,
     user: User,
+    agent_name: &'static str,
 }
 
 impl Fixture {
     /// `None`, after a skip notice, on a machine without tmux.
-    fn new() -> Option<Fixture> {
+    fn new(agent_name: &'static str) -> Option<Fixture> {
         let tmux = find_tmux()?;
         let user = User::new();
         symlink(&tmux, user.bin().join("tmux")).unwrap();
         let server = Server::start(&tmux, user.dir.path().join("s"));
-        Some(Fixture { server, user })
+        Some(Fixture {
+            server,
+            user,
+            agent_name,
+        })
     }
 
     /// `rdm agent <args>`, from the operator's window.
@@ -460,12 +526,17 @@ impl Fixture {
         command
     }
 
-    /// `rdm agent launch` of `prompt` in the work directory.
-    fn launch_command(&self, prompt: &str, more: &[&str]) -> Command {
-        let work = self.user.work();
-        let mut command = self.agent(&["launch", "--dir", &work, "--prompt", prompt]);
+    /// `rdm agent launch` of the agent on `prompt` in `directory`.
+    fn launch_in(&self, directory: &str, prompt: &str, more: &[&str]) -> Command {
+        let mut command = self.agent(&["launch", "--agent", self.agent_name]);
+        command.args(["--dir", directory, "--prompt", prompt]);
         command.args(more);
         command
+    }
+
+    /// The same in the work directory.
+    fn launch_command(&self, prompt: &str, more: &[&str]) -> Command {
+        self.launch_in(&self.user.work(), prompt, more)
     }
 
     /// Launches a session and returns it.
@@ -488,6 +559,19 @@ impl Fixture {
         session["state"].as_str().unwrap().to_string()
     }
 
+    /// How the stand-in in the window of the session `id` was started, once it
+    /// was. The launch has tagged its pane with the id and the process.
+    fn started(&self, id: &str) -> Started {
+        let tags = ["list-panes", "-a", "-F", "#{@rdm_agent_session}"];
+        let tags = self.server.run(&tags);
+        let pid = tags.lines().find_map(|tag| {
+            let (tagged, pid) = tag.split_once(' ')?;
+            (tagged == id).then_some(pid)
+        });
+        let pid = pid.unwrap_or_else(|| panic!("no pane has {id} in {tags:?}"));
+        self.user.started(self.agent_name, pid)
+    }
+
     /// Asserts that a refused launch opened no window and left no record.
     fn assert_nothing_started(&self) {
         assert_eq!(self.server.windows(), ["operator"]);
@@ -499,9 +583,52 @@ fn id_of(session: &Value) -> &str {
     session["id"].as_str().unwrap()
 }
 
-#[test]
-fn launch_opens_a_window_in_the_directory_with_the_prompt_unchanged() {
-    let Some(fx) = Fixture::new() else { return };
+/// Makes each function named in it a test of each agent it is given, in a
+/// module called after the agent.
+macro_rules! tests_of_every_agent {
+    ($($agent:ident)*) => { $(
+        mod $agent {
+            use super::Fixture;
+            tests_of_every_agent! { @ stringify!($agent) =>
+                launch_opens_a_window_in_the_directory_with_the_prompt_unchanged
+                launch_passes_name_and_model_when_given
+                launch_takes_a_prompt_that_begins_with_a_dash
+                launch_in_a_directory_named_like_a_tmux_format_runs_nothing
+                launch_with_a_live_label_returns_that_session
+                launches_at_once_with_one_label_start_one_session
+                launch_replaces_a_session_that_is_gone_under_its_label
+                launch_without_the_agent_names_it
+                launch_with_a_missing_directory_is_refused
+                launch_in_a_directory_that_cannot_be_entered_is_refused
+                launch_with_too_long_a_prompt_is_refused
+                launch_that_fails_after_its_window_opened_leaves_nothing
+                launch_that_cannot_close_the_window_it_opened_says_so
+                list_reports_every_field_and_a_closed_window_as_gone
+                a_restarted_server_or_a_respawned_pane_is_gone
+                a_session_is_unknown_while_tmux_cannot_be_asked
+                focus_selects_the_window
+                focus_brings_a_client_of_another_session_along
+                focus_selects_a_window_of_several_sessions_in_the_callers
+                a_caller_on_another_server_is_not_taken_for_a_pane_of_this_one
+                stop_ends_the_session_and_leaves_its_directory
+                stop_keeps_the_record_of_a_session_that_does_not_end
+                stop_refuses_a_session_it_did_not_start
+            }
+        }
+    )* };
+    (@ $agent:expr => $($test:ident)*) => { $(
+        #[test]
+        fn $test() {
+            if let Some(fx) = Fixture::new($agent) {
+                super::$test(&fx);
+            }
+        }
+    )* };
+}
+
+tests_of_every_agent! { claude }
+
+fn launch_opens_a_window_in_the_directory_with_the_prompt_unchanged(fx: &Fixture) {
     let prompt = "say \"it's\"\n\n\t$HOME `id` #{pid} \\ é %s;";
     let launched = json_of(fx.launch_command(prompt, &[]));
     assert_eq!(launched["started"], true);
@@ -509,20 +636,37 @@ fn launch_opens_a_window_in_the_directory_with_the_prompt_unchanged() {
     assert_eq!(session["state"], "alive");
     assert_eq!(session["directory"], fx.user.work());
 
-    let started = fx.user.started(id_of(session));
+    let started = fx.started(id_of(session));
     assert_eq!(
         started.arguments,
-        ["--session-id", id_of(session), "--", prompt]
+        arguments_of(fx.agent_name, id_of(session), None, None, prompt)
     );
     assert_eq!(started.directory, fx.user.work());
     assert_eq!(Path::new(&started.path), fx.user.bin());
-    assert_eq!(fx.server.windows(), ["operator", "claude"]);
+    assert_eq!(fx.server.windows(), ["operator", fx.agent_name]);
     assert_eq!(fx.server.current_window("main"), "operator");
 }
 
+fn launch_passes_name_and_model_when_given(fx: &Fixture) {
+    let session = fx.launch(&["--name", "The fixer", "--model", "some/model"]);
+    assert_eq!(
+        fx.started(id_of(&session)).arguments,
+        arguments_of(
+            fx.agent_name,
+            id_of(&session),
+            Some("The fixer"),
+            Some("some/model"),
+            "fix it"
+        )
+    );
+    assert_eq!(fx.server.windows(), ["operator", "The fixer"]);
+}
+
 #[test]
-fn launch_passes_name_model_and_permission_mode_when_given() {
-    let Some(fx) = Fixture::new() else { return };
+fn launch_passes_a_permission_mode_claude_has_and_refuses_another() {
+    let Some(fx) = Fixture::new("claude") else {
+        return;
+    };
     let session = fx.launch(&[
         "--name",
         "The fixer",
@@ -532,7 +676,7 @@ fn launch_passes_name_model_and_permission_mode_when_given() {
         "plan",
     ]);
     assert_eq!(
-        fx.user.started(id_of(&session)).arguments,
+        fx.started(id_of(&session)).arguments,
         [
             "--session-id",
             id_of(&session),
@@ -553,17 +697,17 @@ fn launch_passes_name_model_and_permission_mode_when_given() {
     assert_eq!(fx.server.windows().len(), 2);
 }
 
-#[test]
-fn launch_takes_a_prompt_that_begins_with_a_dash() {
-    let Some(fx) = Fixture::new() else { return };
-    let launched = json_of(fx.launch_command("--help me with this", &[]));
-    let started = fx.user.started(id_of(&launched["session"]));
-    assert_eq!(started.arguments[2..], ["--", "--help me with this"]);
+fn launch_takes_a_prompt_that_begins_with_a_dash(fx: &Fixture) {
+    let prompt = "--help me with this";
+    let launched = json_of(fx.launch_command(prompt, &[]));
+    let id = id_of(&launched["session"]);
+    assert_eq!(
+        fx.started(id).arguments,
+        arguments_of(fx.agent_name, id, None, None, prompt)
+    );
 }
 
-#[test]
-fn launch_in_a_directory_named_like_a_tmux_format_runs_nothing() {
-    let Some(fx) = Fixture::new() else { return };
+fn launch_in_a_directory_named_like_a_tmux_format_runs_nothing(fx: &Fixture) {
     for name in [
         "a#(: >$MARK)b",
         "a#{pid}b",
@@ -577,39 +721,38 @@ fn launch_in_a_directory_named_like_a_tmux_format_runs_nothing() {
         std::fs::create_dir(&directory).unwrap();
         // tmux 3.4 puts a `\` before the `$` of a variable in any window's name.
         let window = &name.replace('$', "");
-        let launch = [
-            "launch", "--prompt", "fix it", "--name", window, "--dir", name,
-        ];
-        let launched = json_of(fx.agent(&launch));
-        let started = fx.user.started(id_of(&launched["session"]));
+        let launched = json_of(fx.launch_in(name, "fix it", &["--name", window]));
+        let started = fx.started(id_of(&launched["session"]));
         assert_eq!(started.directory, directory);
         assert_eq!(fx.server.windows().last().unwrap(), window);
     }
     assert!(!fx.server.mark.exists(), "a directory's name was run");
 }
 
-#[test]
-fn launch_with_a_live_label_returns_that_session() {
-    let Some(fx) = Fixture::new() else { return };
+fn launch_with_a_live_label_returns_that_session(fx: &Fixture) {
     let first = fx.launch(&["--label", "fix"]);
     let again = json_of(fx.launch_command("something else", &["--label", "fix"]));
     assert_eq!(again, json!({ "session": first, "started": false }));
 
-    let work = fx.user.work();
-    let outside = [
-        "launch", "--dir", &work, "--prompt", "x y", "--label", "fix",
-    ];
-    let again = json_of(fx.user.agent(&outside));
-    assert_eq!(again, json!({ "session": first, "started": false }));
+    let outside = fx.user.launch_command(&[
+        "--agent",
+        fx.agent_name,
+        "--place",
+        "tmux",
+        "--label",
+        "fix",
+    ]);
+    assert_eq!(
+        json_of(outside),
+        json!({ "session": first, "started": false })
+    );
     assert_eq!(fx.server.windows().len(), 2);
 
     fx.launch(&["--label", "other"]);
     assert_eq!(fx.server.windows().len(), 3);
 }
 
-#[test]
-fn launches_at_once_with_one_label_start_one_session() {
-    let Some(fx) = Fixture::new() else { return };
+fn launches_at_once_with_one_label_start_one_session(fx: &Fixture) {
     let running: Vec<_> = (0..4)
         .map(|_| {
             fx.launch_command("fix it", &["--label", "fix", "--format", "json"])
@@ -633,20 +776,16 @@ fn launches_at_once_with_one_label_start_one_session() {
     assert_eq!(fx.server.windows().len(), 2);
 }
 
-#[test]
-fn launch_replaces_a_session_that_is_gone_under_its_label() {
-    let Some(fx) = Fixture::new() else { return };
+fn launch_replaces_a_session_that_is_gone_under_its_label(fx: &Fixture) {
     let first = fx.launch(&["--label", "fix"]);
-    let window = fx.server.window("claude");
+    let window = fx.server.window(fx.agent_name);
     fx.server.run(&["kill-window", "-t", &window]);
     let second = fx.launch(&["--label", "fix"]);
     assert_ne!(first["id"], second["id"]);
     assert_eq!(fx.list(), [second]);
 }
 
-#[test]
-fn list_reports_every_field_and_a_closed_window_as_gone() {
-    let Some(fx) = Fixture::new() else { return };
+fn list_reports_every_field_and_a_closed_window_as_gone(fx: &Fixture) {
     assert_eq!(fx.list(), Vec::<Value>::new());
     assert!(
         !fx.user.sandbox.xdg_state.join("rdm/agents").exists(),
@@ -661,7 +800,7 @@ fn list_reports_every_field_and_a_closed_window_as_gone() {
     };
     let expected = |session: &Value, name: Value, label: Value, state: &str| {
         json!({
-            "id": session["id"], "agent": "claude", "place": "tmux",
+            "id": session["id"], "agent": fx.agent_name, "place": "tmux",
             "directory": fx.user.work(), "name": name, "label": label, "state": state,
             "activity": "unknown", "started_at": session["started_at"],
         })
@@ -676,8 +815,6 @@ fn list_reports_every_field_and_a_closed_window_as_gone() {
     );
     assert!(started_at(&listed[0]) <= started_at(&listed[1]));
     assert!(started_at(&listed[1]) <= jiff::Timestamp::now());
-    // The stand-in was given that id, so it is the agent's own.
-    fx.user.started(id_of(&second));
 
     let window = fx.server.window("Fixer");
     fx.server.run(&["kill-window", "-t", &window]);
@@ -690,9 +827,7 @@ fn list_reports_every_field_and_a_closed_window_as_gone() {
     );
 }
 
-#[test]
-fn a_restarted_server_or_a_respawned_pane_is_gone() {
-    let Some(fx) = Fixture::new() else { return };
+fn a_restarted_server_or_a_respawned_pane_is_gone(fx: &Fixture) {
     let first = fx.launch(&[]);
     fx.server.kill();
     assert_eq!(fx.state(id_of(&first)), "gone");
@@ -701,7 +836,7 @@ fn a_restarted_server_or_a_respawned_pane_is_gone() {
         "new-window",
         "-d",
         "-n",
-        "claude",
+        fx.agent_name,
         "--",
         "/bin/sleep",
         "1000",
@@ -726,9 +861,7 @@ fn a_restarted_server_or_a_respawned_pane_is_gone() {
     assert!(said.contains(&remedy), "{said}");
 }
 
-#[test]
-fn focus_selects_the_window() {
-    let Some(fx) = Fixture::new() else { return };
+fn focus_selects_the_window(fx: &Fixture) {
     let first = fx.launch(&["--name", "One"]);
     fx.launch(&["--name", "Two", "--label", "second"]);
     assert_eq!(fx.server.current_window("main"), "operator");
@@ -742,7 +875,7 @@ fn focus_selects_the_window() {
     assert_eq!(json_of(fx.agent(&["focus", id_of(&first)])), focused);
     assert_eq!(fx.server.current_window("main"), "One");
     let shown = ["display-message", "-p", "-t", "main", "#{pane_pid}"];
-    assert_eq!(fx.server.run(&shown), fx.user.started(id_of(&first)).pid);
+    assert_eq!(fx.server.run(&shown), fx.started(id_of(&first)).pid);
     json_of(fx.agent(&["focus", "second"]));
     assert_eq!(fx.server.current_window("main"), "Two");
     json_of(fx.user.agent(&["focus", "One"]));
@@ -758,9 +891,7 @@ fn focus_selects_the_window() {
     assert!(said.contains("Three"), "{said}");
 }
 
-#[test]
-fn focus_brings_a_client_of_another_session_along() {
-    let Some(fx) = Fixture::new() else { return };
+fn focus_brings_a_client_of_another_session_along(fx: &Fixture) {
     fx.launch(&["--name", "Fixer"]);
     fx.server.new_other_session();
     let focus = || {
@@ -799,8 +930,7 @@ fn focus_brings_a_client_of_another_session_along() {
 
 /// tmux lists the windows of `main` first, so the caller's own session is not
 /// the first one that has the agent's window.
-#[test]
-fn focus_selects_a_window_of_several_sessions_in_the_callers() {
+fn focus_selects_a_window_of_several_sessions_in_the_callers(fx: &Fixture) {
     let linked = |server: &Server| {
         server.new_other_session();
         server.run(&["link-window", "-d", "-s", "main:Fixer", "-t", "other:"]);
@@ -811,7 +941,6 @@ fn focus_selects_a_window_of_several_sessions_in_the_callers() {
         server.run(&["select-window", "-t", "other:operator"]);
     };
     for share in [&linked as &dyn Fn(&Server), &grouped] {
-        let Some(fx) = Fixture::new() else { return };
         fx.launch(&["--name", "Fixer"]);
         share(&fx.server);
         assert_ne!(fx.server.current_window("other"), "Fixer");
@@ -824,14 +953,16 @@ fn focus_selects_a_window_of_several_sessions_in_the_callers() {
         assert_eq!(fx.server.current_window("main"), "operator");
         // It is the caller's session, so there is no client to bring along.
         assert_eq!(text(&out.stderr), "");
+
+        fx.server.run(&["kill-session", "-t", "other"]);
+        json_of(fx.agent(&["stop", "Fixer"]));
+        assert_eq!(fx.server.windows(), ["operator"]);
     }
 }
 
 /// Every server numbers its panes from `%0`, so the caller's pane has the id
 /// of one on the session's server, in another tmux session than the agent's.
-#[test]
-fn a_caller_on_another_server_is_not_taken_for_a_pane_of_this_one() {
-    let Some(fx) = Fixture::new() else { return };
+fn a_caller_on_another_server_is_not_taken_for_a_pane_of_this_one(fx: &Fixture) {
     fx.server.new_other_session();
     let mut launch = fx.launch_command("fix it", &["--name", "Fixer"]);
     launch.envs(fx.server.inside("other"));
@@ -873,14 +1004,12 @@ fn a_caller_on_another_server_is_not_taken_for_a_pane_of_this_one() {
     assert!(!seen.is_empty() && seen.trim().is_empty(), "{seen}");
 }
 
-#[test]
-fn stop_ends_the_session_and_leaves_its_directory() {
-    let Some(fx) = Fixture::new() else { return };
+fn stop_ends_the_session_and_leaves_its_directory(fx: &Fixture) {
     let kept = Path::new(&fx.user.work()).join("kept");
     std::fs::write(&kept, "x").unwrap();
     let first = fx.launch(&["--name", "One"]);
     let second = fx.launch(&["--name", "Two"]);
-    let pid = fx.user.started(id_of(&first)).pid;
+    let pid = fx.started(id_of(&first)).pid;
     assert!(is_running(&pid));
     let window = fx.server.window("One");
     let split = fx.server.run(&[
@@ -919,11 +1048,9 @@ fn stop_ends_the_session_and_leaves_its_directory() {
 }
 
 /// Waits as long as `stop` does for a pane to go.
-#[test]
-fn stop_keeps_the_record_of_a_session_that_does_not_end() {
-    let Some(fx) = Fixture::new() else { return };
+fn stop_keeps_the_record_of_a_session_that_does_not_end(fx: &Fixture) {
     let session = fx.launch(&["--name", "Fixer"]);
-    let pid = fx.user.started(id_of(&session)).pid;
+    let pid = fx.started(id_of(&session)).pid;
     let program = fx.user.bin().join("tmux");
     std::fs::remove_file(&program).unwrap();
     write_script(
@@ -948,30 +1075,31 @@ fn stop_keeps_the_record_of_a_session_that_does_not_end() {
     assert_eq!(fx.list(), Vec::<Value>::new());
 }
 
-#[test]
-fn stop_refuses_a_session_it_did_not_start() {
-    let Some(fx) = Fixture::new() else { return };
-    let claude = fx.user.bin().join("claude");
-    let window = fx.server.run(&[
+fn stop_refuses_a_session_it_did_not_start(fx: &Fixture) {
+    let program = fx.user.bin().join(fx.agent_name);
+    let arguments = arguments_of(fx.agent_name, "by-hand", None, None, "fix it");
+    let mut open = vec![
         "new-window",
         "-d",
         "-n",
         "mine",
         "-P",
         "-F",
-        "#{window_id}",
+        "#{window_id} #{pane_pid}",
         "--",
-        claude.to_str().unwrap(),
-        "--session-id",
-        "by-hand",
-    ]);
-    let pid = fx.user.started("by-hand").pid;
-    for selector in ["mine", "by-hand", &window] {
+        program.to_str().unwrap(),
+    ];
+    open.extend(arguments.iter().map(String::as_str));
+    // Its pane has no tag, so the process is known only from here.
+    let opened = fx.server.run(&open);
+    let (window, pid) = opened.split_once(' ').unwrap();
+    fx.user.started(fx.agent_name, pid);
+    for selector in ["mine", "by-hand", window] {
         let said = refusal_of(fx.agent(&["stop", selector]));
         assert!(said.contains("rdm agent launch"), "{said}");
         assert!(said.contains(selector), "{said}");
     }
-    assert!(is_running(&pid));
+    assert!(is_running(pid));
     assert_eq!(fx.server.windows(), ["operator", "mine"]);
 }
 
@@ -1000,28 +1128,22 @@ fn launch_outside_tmux_is_refused() {
     assert_eq!(user.records(), Vec::<PathBuf>::new());
 }
 
-#[test]
-fn launch_without_the_agent_names_it() {
-    let Some(fx) = Fixture::new() else { return };
-    std::fs::remove_file(fx.user.bin().join("claude")).unwrap();
+fn launch_without_the_agent_names_it(fx: &Fixture) {
+    std::fs::remove_file(fx.user.bin().join(fx.agent_name)).unwrap();
     let said = refusal_of(fx.launch_command("fix it", &[]));
-    assert!(said.contains("`claude` was not found on PATH"), "{said}");
+    let missing = format!("`{}` was not found on PATH", fx.agent_name);
+    assert!(said.contains(&missing), "{said}");
     fx.assert_nothing_started();
 }
 
-#[test]
-fn launch_with_a_missing_directory_is_refused() {
-    let Some(fx) = Fixture::new() else { return };
-    let launch = ["launch", "--prompt", "fix it", "--dir", "nowhere"];
-    let said = refusal_of(fx.agent(&launch));
+fn launch_with_a_missing_directory_is_refused(fx: &Fixture) {
+    let said = refusal_of(fx.launch_in("nowhere", "fix it", &[]));
     assert!(said.contains("nowhere"), "{said}");
     fx.assert_nothing_started();
 }
 
 /// tmux would open the window in the server's home directory and say nothing.
-#[test]
-fn launch_in_a_directory_that_cannot_be_entered_is_refused() {
-    let Some(fx) = Fixture::new() else { return };
+fn launch_in_a_directory_that_cannot_be_entered_is_refused(fx: &Fixture) {
     if rustix::process::geteuid().is_root() {
         eprintln!("SKIP: root may enter every directory");
         return;
@@ -1034,8 +1156,7 @@ fn launch_in_a_directory_that_cannot_be_entered_is_refused() {
     // The second can be listed, but not entered.
     for bits in [0o000, 0o600] {
         mode(bits);
-        let launch = ["launch", "--prompt", "fix it", "--dir", "locked"];
-        let said = refusal_of(fx.agent(&launch));
+        let said = refusal_of(fx.launch_in("locked", "fix it", &[]));
         mode(0o700);
         assert!(said.contains("`locked`"), "{said}");
         assert!(said.contains("cannot be entered"), "{said}");
@@ -1043,17 +1164,13 @@ fn launch_in_a_directory_that_cannot_be_entered_is_refused() {
     }
 }
 
-#[test]
-fn launch_with_too_long_a_prompt_is_refused() {
-    let Some(fx) = Fixture::new() else { return };
+fn launch_with_too_long_a_prompt_is_refused(fx: &Fixture) {
     let said = refusal_of(fx.launch_command(&"word ".repeat(5_000), &[]));
     assert!(said.contains("too long") && said.contains("file"), "{said}");
     fx.assert_nothing_started();
 }
 
-#[test]
-fn launch_that_fails_after_its_window_opened_leaves_nothing() {
-    let Some(fx) = Fixture::new() else { return };
+fn launch_that_fails_after_its_window_opened_leaves_nothing(fx: &Fixture) {
     let real = fx.server.tmux.display();
     let program = fx.user.bin().join("tmux");
     // Of the launch's commands, separated by `;`: only the first, then all.
@@ -1086,9 +1203,7 @@ fn launch_that_fails_after_its_window_opened_leaves_nothing() {
 }
 
 /// The record is gone then, so the message is all that tells of the window.
-#[test]
-fn launch_that_cannot_close_the_window_it_opened_says_so() {
-    let Some(fx) = Fixture::new() else { return };
+fn launch_that_cannot_close_the_window_it_opened_says_so(fx: &Fixture) {
     let real = fx.server.tmux.display();
     let program = fx.user.bin().join("tmux");
     // The window cannot be closed, or nobody can say whether it is.
@@ -1115,9 +1230,7 @@ fn launch_that_cannot_close_the_window_it_opened_says_so() {
     }
 }
 
-#[test]
-fn a_session_is_unknown_while_tmux_cannot_be_asked() {
-    let Some(fx) = Fixture::new() else { return };
+fn a_session_is_unknown_while_tmux_cannot_be_asked(fx: &Fixture) {
     let session = fx.launch(&["--label", "fix"]);
     let program = fx.user.bin().join("tmux");
     std::fs::remove_file(&program).unwrap();
@@ -1143,7 +1256,9 @@ fn a_session_is_unknown_while_tmux_cannot_be_asked() {
 
 #[test]
 fn a_launch_without_a_place_uses_tmux_inside_it_and_the_background_outside() {
-    let Some(fx) = Fixture::new() else { return };
+    let Some(fx) = Fixture::new("claude") else {
+        return;
+    };
     assert_eq!(fx.launch(&[])["place"], "tmux");
     assert_eq!(fx.server.windows(), ["operator", "claude"]);
 
@@ -1156,7 +1271,9 @@ fn a_launch_without_a_place_uses_tmux_inside_it_and_the_background_outside() {
 
 #[test]
 fn a_configured_place_goes_before_the_rule_and_a_flag_before_both() {
-    let Some(fx) = Fixture::new() else { return };
+    let Some(fx) = Fixture::new("claude") else {
+        return;
+    };
     fx.user
         .configure("[agents]\ndefault_place = \"background\"\n");
     assert_eq!(fx.launch(&[])["place"], "background");
@@ -1167,7 +1284,7 @@ fn a_configured_place_goes_before_the_rule_and_a_flag_before_both() {
 
     fx.user.configure("[agents]\ndefault_place = \"tmux\"\n");
     // It makes its call after the launch has returned.
-    fx.user.started(id_of(&in_tmux));
+    fx.started(id_of(&in_tmux));
     fx.user.forget_calls();
     let records = fx.user.records().len();
     let said = refusal_of(fx.user.launch_command(&[]));
@@ -1238,7 +1355,7 @@ fn a_background_launch_gives_claude_the_directory_the_options_and_the_prompt() {
         })
     );
 
-    let started = user.started("bg1");
+    let started = user.started("claude", "bg1");
     assert_eq!(
         started.arguments,
         [
@@ -1288,7 +1405,9 @@ fn a_background_launch_does_not_wait_for_what_claude_leaves_running() {
 
 #[test]
 fn list_shows_both_places_with_the_activity_claude_reports() {
-    let Some(fx) = Fixture::new() else { return };
+    let Some(fx) = Fixture::new("claude") else {
+        return;
+    };
     let first = fx.launch(&["--name", "Front"]);
     let second = fx.launch(&[]);
     let third = fx.user.launch(&["--name", "Back"]);
@@ -1311,7 +1430,7 @@ fn list_shows_both_places_with_the_activity_claude_reports() {
     };
     // Those in tmux make their calls after their launches have returned.
     for session in [&first, &second] {
-        fx.user.started(id_of(session));
+        fx.started(id_of(session));
     }
     fx.user.forget_calls();
     assert_eq!(
@@ -1353,9 +1472,11 @@ fn list_shows_both_places_with_the_activity_claude_reports() {
 
 #[test]
 fn a_launch_and_a_focus_in_tmux_do_not_ask_for_the_listing() {
-    let Some(fx) = Fixture::new() else { return };
+    let Some(fx) = Fixture::new("claude") else {
+        return;
+    };
     let session = fx.launch(&["--name", "Fixer"]);
-    fx.user.started(id_of(&session));
+    fx.started(id_of(&session));
     json_of(fx.agent(&["focus", "Fixer"]));
     assert_eq!(fx.server.current_window("main"), "Fixer");
     assert_eq!(fx.user.commands(), ["--session-id"]);
