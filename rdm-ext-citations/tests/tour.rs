@@ -324,6 +324,26 @@ fn code_is_gone_only_when_the_head_is_known_not_to_have_it() {
     }
 }
 
+/// The next item of its name begins where its last line was, and has none of
+/// its lines.
+#[test]
+fn a_removed_item_is_not_taken_for_the_next_one_of_its_name() {
+    let first = "fn same() {\n    // docs/landing.md#refuse\n    1;\n}\n";
+    let next = "fn same() {\n    // docs/landing.md#notes\n    2;\n}\n";
+    let base = [first, next].concat();
+    let head = [&first.replace("same", "other"), next].concat();
+    let landing = ("docs/landing.md", LANDING);
+    let tour = Tour::new(&[landing, ("a.rs", &base)], &[landing, ("a.rs", &head)]);
+    assert_eq!(
+        stops(&tour.show()),
+        [
+            "docs/landing.md#refuse unchanged",
+            "  gone  function same: -1-1",
+            "  function other: +1-1",
+        ]
+    );
+}
+
 #[test]
 fn a_document_added_or_removed_is_a_stop_per_section() {
     let one = [("docs/a.md", "# One\nx\n## Two\ny\n")];
@@ -688,6 +708,38 @@ fn a_file_that_cannot_be_read_is_said_to_be_missing_from_the_count() {
             assert!(shown.contains(said), "{said}: {shown}");
         }
         assert!(!shown.contains("Files changed as a whole: "), "{shown}");
+    }
+}
+
+/// Each number by itself: what changed in one way only did change.
+#[test]
+fn the_summary_has_the_lines_of_each_kind_apart() {
+    let changed = |path, was, is| Tour::new(&[(path, was)], &[(path, is)]);
+    let cited = LAND.replacen("1;", "2;", 1);
+    let landing = ("docs/landing.md", LANDING);
+    let code = Tour::new(
+        &[landing, ("a.rs", LAND)],
+        &[landing, ("a.rs", cited.as_str())],
+    );
+    for (tour, lines) in [
+        (
+            changed("docs/a.md", "# A\na\n", "# A\nb\nc\n"),
+            [3, 0, 0, 0],
+        ),
+        (code, [0, 2, 0, 0]),
+        (changed("a.rs", "struct A;\n", "struct B;\n"), [0, 0, 2, 0]),
+        (changed("a.txt", "a\n", "b\n"), [0, 0, 0, 2]),
+        (Tour::new(&[], &[("a.txt", "")]), [0; 4]),
+    ] {
+        let [text_lines, explained, unexplained, not_analysed] = lines;
+        let said = format!(
+            "Changed lines: {text_lines} of the documents, {explained} of code a citation \
+             explains, {unexplained} of code none explains, {not_analysed} not analysed."
+        );
+        for shown in [text(&tour.show()), page(&tour)] {
+            assert!(shown.contains(&said), "{said}: {shown}");
+            assert!(!shown.contains("No content changed"), "{shown}");
+        }
     }
 }
 
@@ -1197,8 +1249,8 @@ fn the_files_read_in_part_are_counted_where_there_is_no_room_to_name_them() {
 #[test]
 fn a_file_too_costly_to_compare_is_shown_whole_between_its_ends() {
     let lines = |of: &str| -> String {
-        let middle: String = (0..100_001).map(|n| format!("{of}{n}\n")).collect();
-        format!("first\n{middle}last\n")
+        let middle: String = (0..100_000).map(|n| format!("{of}{n}\n")).collect();
+        format!("first\n{of}\nsame\n{middle}last\n")
     };
     let (was, is) = (lines("a"), lines("b"));
     let base = [("big.txt", was.as_str()), ("small.txt", "a\nb\nc\n")];
@@ -1211,7 +1263,7 @@ fn a_file_too_costly_to_compare_is_shown_whole_between_its_ends() {
         let file = &answer.output["not_explained"]["not_analysed"][at];
         runs(&serde_json::from_value::<Vec<RunJson>>(file["changes"].clone()).unwrap())
     };
-    assert_eq!(changes(0), "-2-100002, +2-100002");
+    assert_eq!(changes(0), "-2-100003, +2-100003");
     assert_eq!(changes(1), "-1-1, +1-1, -3-3, +3-3");
 }
 
@@ -1484,6 +1536,19 @@ fn lines_of_another_section_are_not_said_to_be_added_with_the_ones_around_them()
     assert!(shown.contains("+6  last\n"), "{shown}");
 }
 
+/// Its heading is what makes it new.
+#[test]
+fn lines_an_added_section_took_over_are_not_said_to_be_added() {
+    let base = [("docs/a.md", "# One\nfirst\nkept\n")];
+    let head = [("docs/a.md", "# One\nfirst\n# Two\nkept\n")];
+    let tour = Tour::new(&base, &head);
+    assert_eq!(stops(&tour.show()), ["docs/a.md#two added", "  text: +3-3"]);
+    for shown in [text(&tour.show()), page(&tour)] {
+        assert!(!shown.contains("all added"), "{shown}");
+        assert_eq!(shown.matches("+3").count(), 1, "{shown}");
+    }
+}
+
 #[test]
 fn a_control_character_is_written_out_in_the_text_and_kept_in_the_json() {
     let head = [("a.rs", "fn a() {\n    \"\u{1b}[2J\u{202e}\";\r\n}")];
@@ -1510,6 +1575,14 @@ fn the_text_says_what_was_left_out() {
     });
     output["not_explained"]["code"][0]["items"][0]["changes"][0]["text"] = Value::Null;
     output["links_note"] = json!("unreadable");
+    // One of the two is enough to say it.
+    for (lines, sections) in [(7, 0), (0, 2)] {
+        let mut one = output.clone();
+        one["omitted"]["lines"] = json!(lines);
+        one["omitted"]["sections"] = json!(sections);
+        let said = format!("{lines} changed lines and {sections} sections are named without");
+        assert!(text(&one).contains(&said), "{said}");
+    }
     let shown = text(&output);
     for said in [
         "3 files are listed as not analysed",
@@ -1770,7 +1843,8 @@ fn a_tour_that_reaches_its_limits_names_all_that_one_without_them_does() {
             let (was, is) = (seeded.file(text), seeded.file(text));
             let sides = (some(&mut seeded, was), some(&mut seeded, is));
             code.push((format!("b{n}.txt"), sides.0, sides.1));
-            let calm = "// docs/calm.md#calm\nfn a() {}\n// docs/calm.md#gone\n".to_string();
+            let gone = "// docs/calm.md#gone\n".repeat(1 + n % 2);
+            let calm = format!("// docs/calm.md#calm\nfn a() {{}}\n{gone}");
             code.push((format!("c{n}.rs"), Some(calm.clone()), Some(calm)));
             code.push((format!("d{n}.png"), None, Some(format!("\0{n}"))));
             code.push((format!("e{n}.txt"), Some(format!("moved {n}")), None));
@@ -1869,7 +1943,13 @@ fn a_tour_that_reaches_its_limits_names_all_that_one_without_them_does() {
             .map(|file| format!("{}: ", file.path));
         let cites = "too many to show what each cites: line";
         let broken = not.more_broken.iter();
-        let broken = broken.map(|found| format!("{}: {cites}", found.path));
+        let broken = broken.map(|found| {
+            let more = if found.lines.len() == 1 { "" } else { "s" };
+            format!("{}: {cites}{more} {}", found.path, found.lines[0])
+        });
+        // A file is there once, with all its lines.
+        let once: BTreeSet<&str> = not.more_broken.iter().map(|file| &file.path[..]).collect();
+        assert_eq!(once.len(), not.more_broken.len());
         let cited = "too many to show what cites each: ";
         let sections = not.more_sections.iter();
         let sections = sections.map(|found| format!("{}: {cited}", found.document));

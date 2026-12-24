@@ -517,6 +517,7 @@ fn a_question_that_has_no_answer_is_refused() {
         ),
         (target("#x"), "invalid-path", ErrorClass::InvalidInput),
         (path("src/gone.rs"), "file-missing", ErrorClass::NotFound),
+        (path("src/land.rs/"), "file-missing", ErrorClass::NotFound),
         (path("src"), "not-a-file", ErrorClass::InvalidInput),
         (path("src/"), "not-a-file", ErrorClass::InvalidInput),
         (path("src/link.rs"), "not-a-file", ErrorClass::InvalidInput),

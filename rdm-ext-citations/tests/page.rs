@@ -56,13 +56,19 @@ fn source(target: String) -> String {
     format!("href=\"{page}\"")
 }
 
-/// The words of `html`, with a space between each two.
-fn words(html: &str) -> String {
+/// `html` without its tags.
+fn plain(html: &str) -> String {
     let mut parts = html.split('<');
     let mut text = parts.next().unwrap_or_default().to_string();
     for part in parts {
         text += part.split_once('>').map_or("", |(_, text)| text);
     }
+    text
+}
+
+/// The words of `html`, with a space between each two.
+fn words(html: &str) -> String {
+    let text = plain(html);
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -149,6 +155,51 @@ fn the_page_and_the_text_say_the_same_of_each_stop_and_in_each_list() {
             assert!(stop.contains("Linked from: unavailable"), "{stop}");
         }
     }
+}
+
+/// Lines of code are read by their place, so spaces count too.
+#[test]
+fn the_page_has_the_changed_lines_in_the_columns_of_the_text() {
+    let whole = |n: u32| {
+        let before = "\n".repeat(5);
+        let parts = [format!("fn a() {{\n    {n}\n}}"), format!("use b{n};")];
+        format!("//! docs/landing.md#refuse\n{before}{}", parts.join("\n\n"))
+    };
+    let [was, is] = [1, 2].map(whole);
+    let landing = ("docs/landing.md", LANDING);
+    let numbers = Tour::new(
+        &[landing, ("a.rs", &was)],
+        &[landing, ("a.rs", &format!("{is}\n"))],
+    );
+    let mut blocks = Vec::new();
+    for tour in [rich(), numbers] {
+        let shown = tour_display::show(&tour.show()).unwrap().text(&NoSpell);
+        let mut text = vec![String::new()];
+        for line in shown.lines() {
+            match line.strip_prefix("    ") {
+                Some(line) => *text.last_mut().unwrap() += &format!("{line}\n"),
+                None if text.last().unwrap().is_empty() => {}
+                None => text.push(String::new()),
+            }
+        }
+        text.retain(|block| !block.is_empty());
+        let page = page(&tour);
+        let page: Vec<String> = page
+            .split("<pre>\n<code>")
+            .skip(1)
+            .map(|block| plain(block.split_once("</code>").unwrap().0))
+            .collect();
+        assert_eq!(page, text);
+        blocks.extend(page);
+    }
+    let last = "in a:\n -8      1\n +8      2\nbetween items:\n\
+                -11  use b1;\n     (no line feed at the end)\n+11  use b2;\n";
+    assert_eq!(blocks.last().unwrap(), last);
+    // The heading is there for what follows it alone.
+    let tour = rich();
+    let shown = tour_display::show(&tour.show()).unwrap().text(&NoSpell);
+    let its_text = shown.matches("### Its text").count();
+    assert_eq!(page(&tour).matches("<h3>Its text</h3>").count(), its_text);
 }
 
 /// The words of `tour` as the command prints it, and as its page has it.
