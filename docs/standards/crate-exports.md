@@ -16,4 +16,4 @@ reviewers: [api-docs, architecture, architectural-fit]
 
 #### Why
 
-Consolidated re-exports make the crate easier to use, reduce import churn when internals are reorganized, and make the public API surface visible at a glance in `lib.rs`. When every import goes through the crate root, it's straightforward to audit what's exposed.
+An import from the owning module names the item's owner, so a reader knows where to look and which crate to change. Because `rdm-core` re-exports nothing, each of its items has one path, and a search for that path finds every use. When an item moves, every consumer's import changes with it: the move shows up as the API change it is, where a re-export would hide it.

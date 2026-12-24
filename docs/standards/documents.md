@@ -22,14 +22,16 @@ Every persistent item — roadmaps, phases, tasks, projects — is stored as a m
 
 Markdown with YAML frontmatter is human-readable, diff-friendly, and git-native. Typed frontmatter catches schema errors at parse time rather than at use time. A conventional file layout means the filesystem *is* the database — no separate index to keep in sync (INDEX.md was a convenience view, not a source of truth; that framing is what motivated removing it as a generated artifact entirely — see [`docs/index-removal.md`](../index-removal.md)).
 
-### PRINCIPLE-7 — Status Enums Encode Valid Transitions
+### PRINCIPLE-7 — Statuses Are Typed Enums
 
-Status types (`PhaseStatus`, `TaskStatus`) are enums with `Display` and `FromStr` implementations. Valid transitions are enforced — terminal states cannot be exited.
+Status types (`PhaseStatus`, `TaskStatus`) are enums with `Display` and `FromStr` implementations. The enum fixes which statuses exist, not how an item moves between them.
 
 - **Kebab-case serialization.** Statuses serialize as `"not-started"`, `"in-progress"`, `"done"` — matching the YAML frontmatter convention. Use `#[serde(rename_all = "kebab-case")]` for consistency.
-- **Terminal states are documented.** `done` and `wont-fix` are terminal for tasks; `done` and `wont-fix` are terminal for phases. The roadmaps extension (`rdm-ext-roadmaps`) enforces these constraints for phases, and the tasks extension (`rdm-ext-tasks`) for tasks; each owns its kind's status and transition logic.
+- **Transitions are guidance.** The intended order is documented, and any status can move to any other. Only the [`reviewed` gate](../core-enforced-gates.md) refuses a move.
+- **`done` and `wont-fix` are called terminal because work ends there,** not because rdm enforces it. An item can leave either.
+- **The owner of a kind owns its statuses:** `rdm-ext-roadmaps` those of phases, `rdm-ext-tasks` those of tasks.
 - **FromStr errors are actionable.** An invalid status string produces an error message listing all valid options, not just "parse error."
 
 #### Why
 
-Encoding status rules in the type system prevents invalid states from being representable. A phase cannot be "done" and then moved back to "in-progress" without the system explicitly allowing it. This is cheaper to enforce at the type level than with runtime checks scattered across the codebase.
+With an enum, a misspelled status is refused where it is parsed, and code that handles statuses must handle all of them. Transitions stay open because work does not always move forward: a finished phase turns out to be incomplete, or a declined task is taken up after all. A rule against that would only make people edit the file by hand.
