@@ -58,7 +58,7 @@ fn edges() -> Vec<Edge> {
             Link::Code {
                 path: "src/lib.rs".to_string(),
                 rev: Some("abc1234".to_string()),
-                lines: Some((3, Some(9))),
+                fragment: Some(CodeFragment::Lines(3, Some(9))),
             },
             Locator::Part {
                 number: 2,
@@ -69,7 +69,7 @@ fn edges() -> Vec<Edge> {
             Link::Code {
                 path: "src/main.rs".to_string(),
                 rev: None,
-                lines: Some((7, None)),
+                fragment: Some(CodeFragment::Lines(7, None)),
             },
             Locator::Field {
                 path: FieldPath::new(vec![
@@ -84,12 +84,20 @@ fn edges() -> Vec<Edge> {
             Link::Code {
                 path: "README".to_string(),
                 rev: None,
-                lines: None,
+                fragment: None,
             },
             Locator::Field {
                 path: FieldPath::new(vec![PathSegment::Key("depends".to_string())]),
                 part: None,
             },
+        ),
+        edge(
+            Link::Code {
+                path: "docs/guide.md".to_string(),
+                rev: None,
+                fragment: Some(CodeFragment::Heading("some-heading".to_string())),
+            },
+            Locator::Body { byte_range: 0..9 },
         ),
         edge(
             Link::Commit {
@@ -126,6 +134,26 @@ fn a_part_link_on_the_wire_names_its_document_fragment_and_number() {
     )
     .unwrap();
     assert!(zero.decode().is_err());
+}
+
+#[test]
+fn a_heading_link_on_the_wire_names_its_heading_and_no_lines() {
+    let link = Link::Code {
+        path: "docs/guide.md".to_string(),
+        rev: Some("abc1234".to_string()),
+        fragment: Some(CodeFragment::Heading("some-heading".to_string())),
+    };
+    assert_eq!(
+        serde_json::to_value(WireLink::encode(&link)).unwrap(),
+        json!({ "code": {
+            "path": "docs/guide.md", "rev": "abc1234", "heading": "some-heading",
+        } })
+    );
+    let both: WireLink = serde_json::from_value(json!({ "code": {
+        "path": "docs/guide.md", "lines": { "start": 3 }, "heading": "some-heading",
+    } }))
+    .unwrap();
+    assert!(both.decode().is_err());
 }
 
 #[test]

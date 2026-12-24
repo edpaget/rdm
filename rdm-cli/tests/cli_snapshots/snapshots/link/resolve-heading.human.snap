@@ -1,0 +1,13 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link resolve rdm:src/docs/guide.md@fecbcc45ba003595deba02c80490165c1ca177c3#set-up --format human --project test
+status: 0
+--- stdout
+Kind: code
+Path: docs/guide.md
+Rev: fecbcc45ba003595deba02c80490165c1ca177c3
+Heading: set-up
+Web URL: <source>/blob/fecbcc45ba003595deba02c80490165c1ca177c3/docs/guide.md#set-up
+--- stderr
+--- end

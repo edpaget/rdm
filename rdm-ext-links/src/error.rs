@@ -68,6 +68,16 @@ pub enum Error {
         /// The object kind it actually named.
         found: rdm_kernel::source::SourceObjectKind,
     },
+    /// A source-side lookup named a heading its file does not have at the
+    /// revision it was checked at.
+    SourceHeadingNotFound {
+        /// Repo-relative path of the file.
+        path: String,
+        /// The slug of the heading that was looked up.
+        heading: String,
+        /// The revision it was checked at.
+        rev: String,
+    },
 }
 
 /// A `Result` whose error is the links extension's [`Error`].
@@ -107,6 +117,12 @@ impl fmt::Display for Error {
                 };
                 write!(f, "'{path}' is {noun} at {rev} — name a file")
             }
+            Error::SourceHeadingNotFound { path, heading, rev } => {
+                write!(
+                    f,
+                    "'{path}' has no heading '#{heading}' at {rev} in the source repository — name a heading by its slug (lowercase, spaces as '-', punctuation dropped)"
+                )
+            }
         }
     }
 }
@@ -142,16 +158,16 @@ impl From<std::io::Error> for Error {
 
 impl Error {
     /// The class this error had as an `rdm_core` error, from the one table
-    /// `rdm_extkit::class_of` keeps for core errors: a missing revision or
-    /// path is `not-found`, a reference or lookup the caller cannot make
+    /// `rdm_extkit::class_of` keeps for core errors: a missing revision,
+    /// path or heading is `not-found`, a reference or lookup the caller cannot make
     /// `invalid-input`.
     #[must_use]
     pub fn class(&self) -> ErrorClass {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
-            Error::SourceRevisionNotFound { .. } | Error::SourcePathNotFound { .. } => {
-                ErrorClass::NotFound
-            }
+            Error::SourceRevisionNotFound { .. }
+            | Error::SourcePathNotFound { .. }
+            | Error::SourceHeadingNotFound { .. } => ErrorClass::NotFound,
             Error::InvalidBacklinkTarget { .. }
             | Error::UnregisteredKind(_)
             | Error::SourcePathNotAFile { .. } => ErrorClass::InvalidInput,
@@ -204,9 +220,10 @@ mod tests {
 
     /// Every refusal that moved here from `rdm_core::error::Error` keeps its
     /// text, the class `rdm_extkit::class_of` gave it there, and the code
-    /// `links.<variant>` the `links` kit gave it.
+    /// `links.<variant>` the `links` kit gave it; one added here follows the
+    /// same rule.
     #[test]
-    fn every_moved_refusal_keeps_its_text_code_and_class() {
+    fn every_refusal_has_its_text_code_and_class() {
         let cases = [
             (
                 Error::InvalidBacklinkTarget {
@@ -270,6 +287,16 @@ mod tests {
                 ErrorClass::InvalidInput,
                 "'vendor/lib' is a submodule at main — name a file",
             ),
+            (
+                Error::SourceHeadingNotFound {
+                    path: "docs/guide.md".to_string(),
+                    heading: "setup".to_string(),
+                    rev: "main".to_string(),
+                },
+                "links.source-heading-not-found",
+                ErrorClass::NotFound,
+                "'docs/guide.md' has no heading '#setup' at main in the source repository — name a heading by its slug (lowercase, spaces as '-', punctuation dropped)",
+            ),
         ];
         for (err, code, class, message) in cases {
             assert_eq!(err.to_string(), message);
@@ -318,6 +345,15 @@ mod tests {
                     path: "src".to_string(),
                     rev: "a".repeat(40),
                     found: rdm_kernel::source::SourceObjectKind::Tree,
+                }
+                .to_string(),
+            ),
+            (
+                "SourceHeadingNotFound",
+                Error::SourceHeadingNotFound {
+                    path: "docs/guide.md".to_string(),
+                    heading: "setup".to_string(),
+                    rev: "a".repeat(40),
                 }
                 .to_string(),
             ),

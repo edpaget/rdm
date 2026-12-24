@@ -16,7 +16,7 @@ use rdm_ext_reviews::model::{Anchor, Review, ReviewComment, ReviewCommentStatus,
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use rdm_kernel::kind::DocRef;
-use rdm_kernel::link::Link;
+use rdm_kernel::link::{CodeFragment, Link};
 use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind, SourceRepo};
 use rdm_kernel::store::MemoryStore;
 
@@ -239,7 +239,7 @@ fn code_target(path: &str, rev: Option<&str>, lines: Option<(u32, Option<u32>)>)
     BacklinkTarget::Code {
         path: path.to_string(),
         rev: rev.map(str::to_string),
-        lines,
+        fragment: lines.map(|(start, end)| CodeFragment::Lines(start, end)),
     }
 }
 
@@ -247,7 +247,7 @@ fn lib_link(rev: Option<&str>, lines: Option<(u32, Option<u32>)>) -> Link {
     Link::Code {
         path: LIB.to_string(),
         rev: rev.map(str::to_string),
-        lines,
+        fragment: lines.map(|(start, end)| CodeFragment::Lines(start, end)),
     }
 }
 

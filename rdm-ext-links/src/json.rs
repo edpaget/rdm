@@ -9,11 +9,12 @@ use serde::Serialize;
 
 use crate::ops::{BacklinkEntry, ReferringDoc, Resolved};
 use rdm_core::json::target_reason_json;
+use rdm_kernel::link::CodeFragment;
 
 /// The documented JSON shape for a resolved `rdm:` link: `kind` is always
 /// present, every other field is present only when it applies to that kind
-/// (`path`/`exists` for `"item"`; `path`/`rev`/`line`/`end_line`/`web_url`
-/// for `"code"`; `rev`/`web_url` for `"commit"`) — see [`resolved_to_json`].
+/// (`path`/`exists` for `"item"`; `path`/`rev`/`line`/`end_line`/`heading`/
+/// `web_url` for `"code"`; `rev`/`web_url` for `"commit"`) — see [`resolved_to_json`].
 #[derive(Debug, Clone, Serialize)]
 pub struct ResolvedLinkJson {
     /// `"item"`, `"code"`, `"commit"`, or `"broken"`.
@@ -32,6 +33,9 @@ pub struct ResolvedLinkJson {
     /// Code kind only: the end line, if the link named a range.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end_line: Option<u32>,
+    /// Code kind only: the slug of the heading, if the link named one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
     /// Code and commit kinds: the GitHub-style web URL (`/blob/…` for code,
     /// `/commit/<sha>` for a commit), if the project has a `source`
     /// configured.
@@ -61,6 +65,7 @@ pub fn resolved_to_json(resolved: &Resolved, item_path: Option<&str>) -> Resolve
             rev: None,
             line: None,
             end_line: None,
+            heading: None,
             web_url: None,
             exists: Some(*exists),
             reason: None,
@@ -68,24 +73,29 @@ pub fn resolved_to_json(resolved: &Resolved, item_path: Option<&str>) -> Resolve
         Resolved::Code {
             path,
             rev,
-            lines,
+            fragment,
             web_url,
-        } => ResolvedLinkJson {
-            kind: "code",
-            path: Some(path.clone()),
-            rev: rev.clone(),
-            line: lines.map(|(start, _)| start),
-            end_line: lines.and_then(|(_, end)| end),
-            web_url: web_url.clone(),
-            exists: None,
-            reason: None,
-        },
+        } => {
+            let lines = fragment.as_ref().and_then(CodeFragment::lines);
+            ResolvedLinkJson {
+                kind: "code",
+                path: Some(path.clone()),
+                rev: rev.clone(),
+                line: lines.map(|(start, _)| start),
+                end_line: lines.and_then(|(_, end)| end),
+                heading: heading_of(fragment.as_ref()),
+                web_url: web_url.clone(),
+                exists: None,
+                reason: None,
+            }
+        }
         Resolved::Commit { rev, web_url } => ResolvedLinkJson {
             kind: "commit",
             path: None,
             rev: Some(rev.clone()),
             line: None,
             end_line: None,
+            heading: None,
             web_url: web_url.clone(),
             exists: None,
             reason: None,
@@ -96,11 +106,17 @@ pub fn resolved_to_json(resolved: &Resolved, item_path: Option<&str>) -> Resolve
             rev: None,
             line: None,
             end_line: None,
+            heading: None,
             web_url: None,
             exists: None,
             reason: Some(reason.clone()),
         },
     }
+}
+
+/// The slug of the heading `fragment` names, if it names one.
+fn heading_of(fragment: Option<&CodeFragment>) -> Option<String> {
+    fragment.and_then(CodeFragment::heading).map(str::to_string)
 }
 
 /// One outgoing link from a document, resolved — the JSON shape `rdm-cli`'s
@@ -237,7 +253,11 @@ pub struct CodeAnnotationJson {
     /// one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lines: Option<LineRangeJson>,
-    /// `range`, `file` or `commit`. Always present.
+    /// The slug of the annotated heading. Present exactly when the
+    /// annotation names one, never beside `lines`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heading: Option<String>,
+    /// `range`, `heading`, `file` or `commit`. Always present.
     pub level: &'static str,
     /// Why a review comment's target is coarser than an intact anchor: its
     /// stored `anchor_state`, `not-recorded`, or `ineligible`. Absent when
@@ -271,18 +291,21 @@ pub fn code_annotation_to_json(annotation: &crate::ops::CodeAnnotation) -> CodeA
         field,
         via,
     } = backlink_ref_json_parts(&annotation.reference);
-    let (path, rev, lines) = match &annotation.link {
-        rdm_kernel::link::Link::Code { path, rev, lines } => (
-            Some(path.clone()),
-            rev.clone(),
-            lines.map(|(start, end)| LineRangeJson {
-                start,
-                end: end.unwrap_or(start),
-            }),
-        ),
+    let (path, rev, fragment) = match &annotation.link {
+        rdm_kernel::link::Link::Code {
+            path,
+            rev,
+            fragment,
+        } => (Some(path.clone()), rev.clone(), fragment.as_ref()),
         rdm_kernel::link::Link::Commit { rev } => (None, Some(rev.clone()), None),
         rdm_kernel::link::Link::Doc(_) | rdm_kernel::link::Link::Part { .. } => (None, None, None),
     };
+    let lines = fragment
+        .and_then(CodeFragment::lines)
+        .map(|(start, end)| LineRangeJson {
+            start,
+            end: end.unwrap_or(start),
+        });
     let (reason, reason_note) = target_reason_json(annotation.reason.as_ref());
     CodeAnnotationJson {
         document: annotation.document.clone(),
@@ -295,6 +318,7 @@ pub fn code_annotation_to_json(annotation: &crate::ops::CodeAnnotation) -> CodeA
         path,
         rev,
         lines,
+        heading: heading_of(fragment),
         level: annotation.level.as_str(),
         reason,
         reason_note,
@@ -368,6 +392,25 @@ pub struct MissingAtRevJson {
     pub rev: String,
 }
 
+/// One code link to a heading its file lacks at its pinned revision, in
+/// JSON.
+#[derive(Debug, Clone, Serialize)]
+pub struct MissingHeadingJson {
+    /// The document the link was found in.
+    #[serde(flatten)]
+    pub document: ReferringDoc,
+    /// Byte offset of the link's start within that document's body.
+    pub range_start: usize,
+    /// Byte offset of the link's end within that document's body.
+    pub range_end: usize,
+    /// Path to the file, relative to the source repository root.
+    pub path: String,
+    /// The slug of the heading the link names.
+    pub heading: String,
+    /// The revision the file was read at.
+    pub rev: String,
+}
+
 /// One commit link (`rdm:src@<sha>`) whose revision did not resolve in the
 /// verifying checkout, in JSON. Reported, never failing.
 ///
@@ -420,6 +463,9 @@ pub struct LinkCheckReportJson {
     /// `dangling` (an item-link concern) and `diagnostics` (a parse-error
     /// concern).
     pub missing_at_rev: Vec<MissingAtRevJson>,
+    /// Code links to a heading their file lacks at the pinned revision.
+    /// Always serialized (empty when none).
+    pub missing_headings: Vec<MissingHeadingJson>,
     /// Commit links whose revision did not resolve in the verifying checkout.
     /// Always serialized (empty when none). Non-fatal: never counted toward
     /// the check's exit status.
@@ -475,6 +521,18 @@ pub fn link_check_report_to_json(
                 range_start: m.byte_range.start,
                 range_end: m.byte_range.end,
                 path: m.path.clone(),
+                rev: m.rev.clone(),
+            })
+            .collect(),
+        missing_headings: report
+            .missing_headings
+            .iter()
+            .map(|m| MissingHeadingJson {
+                document: m.document.clone(),
+                range_start: m.byte_range.start,
+                range_end: m.byte_range.end,
+                path: m.path.clone(),
+                heading: m.heading.clone(),
                 rev: m.rev.clone(),
             })
             .collect(),
@@ -680,6 +738,7 @@ mod tests {
                 },
             }],
             missing_at_rev: Vec::new(),
+            missing_headings: Vec::new(),
             commit_links: Vec::new(),
             unresolved_commits: Vec::new(),
             path_verification_skipped: None,
@@ -796,7 +855,7 @@ mod tests {
             link: rdm_kernel::link::Link::Code {
                 path: "src/lib.rs".to_string(),
                 rev: Some("a".repeat(40)),
-                lines,
+                fragment: lines.map(|(start, end)| CodeFragment::Lines(start, end)),
             },
             level,
             reason,
@@ -887,7 +946,7 @@ mod tests {
             link: rdm_kernel::link::Link::Code {
                 path: "src/lib.rs".to_string(),
                 rev: None,
-                lines: Some((1, None)),
+                fragment: Some(CodeFragment::Lines(1, None)),
             },
             level: rdm_core::kind_links::TargetLevel::Range,
             reason: None,
@@ -906,6 +965,31 @@ mod tests {
                 "path": "src/lib.rs",
                 "lines": { "start": 1, "end": 1 },
                 "level": "range",
+                "unverified": false,
+            })
+        );
+
+        let heading = crate::ops::CodeAnnotation {
+            link: rdm_kernel::link::Link::Code {
+                path: "docs/guide.md".to_string(),
+                rev: None,
+                fragment: Some(CodeFragment::Heading("usage".to_string())),
+            },
+            level: rdm_core::kind_links::TargetLevel::Heading,
+            ..body
+        };
+        assert_eq!(
+            serde_json::to_value(code_annotation_to_json(&heading)).unwrap(),
+            serde_json::json!({
+                "kind": "ticket",
+                "slug": "t",
+                "found_in": "body",
+                "range_start": 4,
+                "range_end": 30,
+                "link": "rdm:src/docs/guide.md#usage",
+                "path": "docs/guide.md",
+                "heading": "usage",
+                "level": "heading",
                 "unverified": false,
             })
         );

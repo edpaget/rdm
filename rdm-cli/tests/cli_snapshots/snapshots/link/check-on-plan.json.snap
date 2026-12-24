@@ -22,6 +22,7 @@ status: 1
   "diagnostics": [],
   "links_checked": 2,
   "missing_at_rev": [],
+  "missing_headings": [],
   "on": "plan/plan-a",
   "path_verification_skipped": "not inside a source-repo checkout",
   "unresolved_commits": []

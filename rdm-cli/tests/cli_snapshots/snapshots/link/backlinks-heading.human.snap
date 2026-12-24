@@ -1,0 +1,10 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm backlinks rdm:src/docs/guide.md#set-up --format human --project test
+status: 0
+--- stdout
+Document            Where  Link                          Level
+task/heading-links  body   rdm:src/docs/guide.md#set-up  heading
+--- stderr
+--- end

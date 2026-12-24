@@ -5966,7 +5966,7 @@ mod resolve_review_tests {
             Link::Code {
                 path: "src/lib.rs".to_string(),
                 rev: Some(HEAD.to_string()),
-                lines: None,
+                fragment: None,
             }
         );
         assert!(target.unverified);

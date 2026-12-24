@@ -1203,6 +1203,10 @@ fn resolving_corpus() -> Vec<(&'static str, Value)> {
             json!({"kind": "code", "path": "a/b.rs", "line": 4}),
         ),
         (
+            "rdm:src/docs/guide.md#some-heading",
+            json!({"kind": "code", "path": "docs/guide.md", "heading": "some-heading"}),
+        ),
+        (
             "rdm:src@abc1234",
             json!({"kind": "commit", "rev": "abc1234"}),
         ),
@@ -1216,13 +1220,15 @@ fn web_url_for(uri: &str) -> Option<&'static str> {
         "rdm:src/a/b.rs" => "https://example.com/org/repo/blob/main/a/b.rs",
         "rdm:src/a/b.rs@abc1234#L3-L9" => "https://example.com/org/repo/blob/abc1234/a/b.rs#L3-L9",
         "rdm:src/a/b.rs#L4" => "https://example.com/org/repo/blob/main/a/b.rs#L4",
+        "rdm:src/docs/guide.md#some-heading" => {
+            "https://example.com/org/repo/blob/main/docs/guide.md#some-heading"
+        }
         "rdm:src@abc1234" => "https://example.com/org/repo/commit/abc1234",
         _ => return None,
     })
 }
 
-/// The link forms that fail to parse with an unchanged message, each with
-/// that message.
+/// The link forms that fail to parse, each with its message.
 fn refused_corpus() -> Vec<(String, String)> {
     let change = format!("rdm:change/{CHANGE_SHA}");
     vec![
@@ -1234,11 +1240,11 @@ fn refused_corpus() -> Vec<(String, String)> {
         ),
         (
             "rdm:src@abc1234#L1".to_string(),
-            "'rdm:src@abc1234#L1' puts a line range '#L1' on a commit link — a line range needs a file: rdm:src/<path>@<rev>#L1".to_string(),
+            "'rdm:src@abc1234#L1' puts '#L1' on a commit link — a line range or a heading needs a file: rdm:src/<path>@<rev>#L<n>[-L<n>] or rdm:src/<path>.md@<rev>#<heading>".to_string(),
         ),
         (
             "rdm:src/a#Lx".to_string(),
-            "invalid line range 'Lx' in 'rdm:src/a#Lx' — expected L<n> or L<n>-L<n>".to_string(),
+            "invalid line range 'Lx' in 'rdm:src/a#Lx' — expected L<n> or L<n>-L<n>; a heading can be named only in a .md or .markdown file".to_string(),
         ),
         (
             "rdm:src/a#L5-L2".to_string(),
@@ -1247,6 +1253,22 @@ fn refused_corpus() -> Vec<(String, String)> {
         (
             change.clone(),
             format!("'{change}' names a change/<sha> review target, not a linkable document — link the commit with rdm:src@<sha>, or code at it with rdm:src/<path>@<sha>"),
+        ),
+        (
+            "rdm:src/docs/guide.md#Some-Heading".to_string(),
+            "invalid fragment '#Some-Heading' in 'rdm:src/docs/guide.md#Some-Heading' — expected #L<n>, #L<n>-L<n>, or a heading as its slug (lowercase, spaces as '-', punctuation dropped), such as #some-heading".to_string(),
+        ),
+        (
+            "rdm:src/a/b.rs#some-heading".to_string(),
+            "invalid line range 'some-heading' in 'rdm:src/a/b.rs#some-heading' — expected L<n> or L<n>-L<n>; a heading can be named only in a .md or .markdown file".to_string(),
+        ),
+        (
+            "rdm:src/docs/guide.md#".to_string(),
+            "invalid fragment '#' in 'rdm:src/docs/guide.md#' — expected #L<n>, #L<n>-L<n>, or a heading as its slug (lowercase, spaces as '-', punctuation dropped)".to_string(),
+        ),
+        (
+            "rdm:src@abc1234#some-heading".to_string(),
+            "'rdm:src@abc1234#some-heading' puts '#some-heading' on a commit link — a line range or a heading needs a file: rdm:src/<path>@<rev>#L<n>[-L<n>] or rdm:src/<path>.md@<rev>#<heading>".to_string(),
         ),
     ]
 }
@@ -1303,6 +1325,13 @@ fn resolve_reports_the_same_result_for_every_link_form() {
             )
         };
         assert_eq!(text("rdm:src/a/b.rs@abc1234#L3"), code);
+        let mut heading = "Kind: code\nPath: docs/guide.md\nHeading: some-heading\n".to_string();
+        if with_source {
+            heading.push_str(
+                "Web URL: https://example.com/org/repo/blob/main/docs/guide.md#some-heading\n",
+            );
+        }
+        assert_eq!(text("rdm:src/docs/guide.md#some-heading"), heading);
         assert_eq!(text("rdm:src@abc1234"), commit);
     }
 }
@@ -1371,32 +1400,28 @@ fn check_reports_the_same_findings_for_every_link_form() {
         refused_corpus().into_iter().collect();
     let message = |uri: &str| Some(messages[uri].clone());
     let change = format!("rdm:change/{CHANGE_SHA}");
+    let refused =
+        |start: usize, end: usize, uri: &str| diagnostic(start, end, uri, message(uri).as_deref());
     let expected_diagnostics = vec![
-        diagnostic(351, 363, "rdm:src", message("rdm:src").as_deref()),
-        diagnostic(366, 379, "rdm:src/", message("rdm:src/").as_deref()),
-        diagnostic(382, 399, "rdm:src@main", message("rdm:src@main").as_deref()),
-        diagnostic(
-            402,
-            425,
-            "rdm:src@abc1234#L1",
-            message("rdm:src@abc1234#L1").as_deref(),
-        ),
-        diagnostic(428, 445, "rdm:src/a#Lx", message("rdm:src/a#Lx").as_deref()),
-        diagnostic(
-            448,
-            468,
-            "rdm:src/a#L5-L2",
-            message("rdm:src/a#L5-L2").as_deref(),
-        ),
-        diagnostic(471, 527, &change, message(&change).as_deref()),
-        diagnostic(530, 547, "rdm:roadmap/", None),
-        diagnostic(550, 569, "rdm:phase/auth", None),
-        diagnostic(572, 589, "rdm:task/a/b", None),
-        diagnostic(592, 609, "rdm:widget/x", None),
+        refused(393, 405, "rdm:src"),
+        refused(408, 421, "rdm:src/"),
+        refused(424, 441, "rdm:src@main"),
+        refused(444, 467, "rdm:src@abc1234#L1"),
+        refused(470, 487, "rdm:src/a#Lx"),
+        refused(490, 510, "rdm:src/a#L5-L2"),
+        refused(513, 569, &change),
+        refused(572, 611, "rdm:src/docs/guide.md#Some-Heading"),
+        refused(614, 646, "rdm:src/a/b.rs#some-heading"),
+        refused(649, 676, "rdm:src/docs/guide.md#"),
+        refused(679, 712, "rdm:src@abc1234#some-heading"),
+        diagnostic(715, 732, "rdm:roadmap/", None),
+        diagnostic(735, 754, "rdm:phase/auth", None),
+        diagnostic(757, 774, "rdm:task/a/b", None),
+        diagnostic(777, 794, "rdm:widget/x", None),
     ];
     let expected = json!({
-        "links_checked": 14,
-        "code_links_checked": 3,
+        "links_checked": 15,
+        "code_links_checked": 4,
         "commit_links_checked": 1,
         "dangling": [
             dangling(33, 54, "rdm:roadmap/nope"),
@@ -1407,6 +1432,7 @@ fn check_reports_the_same_findings_for_every_link_form() {
         ],
         "diagnostics": expected_diagnostics,
         "missing_at_rev": [],
+        "missing_headings": [],
         "unresolved_commits": [],
         "path_verification_skipped": "not inside a source-repo checkout",
         "broken": true
@@ -2181,11 +2207,20 @@ fn missing_finding(slug: &str, start: usize, end: usize, path: &str, rev: &str) 
                        "range_start": start, "range_end": end, "path": path, "rev": rev})
 }
 
-/// `expected`, a `link check` report, with `broken` as the findings say.
+/// `expected`, a `link check` report, with no missing heading unless it
+/// names some, and with `broken` as the findings say.
 fn with_broken(mut expected: Value) -> Value {
-    let broken = ["dangling", "diagnostics", "missing_at_rev"]
-        .iter()
-        .any(|key| !expected[key].as_array().unwrap().is_empty());
+    if expected.get("missing_headings").is_none() {
+        expected["missing_headings"] = serde_json::json!([]);
+    }
+    let broken = [
+        "dangling",
+        "diagnostics",
+        "missing_at_rev",
+        "missing_headings",
+    ]
+    .iter()
+    .any(|key| !expected[key].as_array().unwrap().is_empty());
     expected["broken"] = Value::Bool(broken);
     expected
 }
@@ -2329,6 +2364,114 @@ fn check_with_a_project_default_branch_verifies_unpinned_links_there_as_before()
          task/unpinned  gone.rs  topic\n\n\
          1 problem(s) found.\n"
     );
+}
+
+/// A source repository whose `docs/guide.md` gains the heading `Later` in
+/// its second commit, and the SHA of its first.
+fn guide_source() -> (TempDir, String) {
+    let dir = TempDir::new().unwrap();
+    let p = dir.path();
+    git(p, &["init", "-b", "main"]);
+    std::fs::create_dir_all(p.join("docs")).unwrap();
+    std::fs::write(
+        p.join("docs/guide.md"),
+        "# Guide\n\n## Some Heading\n\ntext\n",
+    )
+    .unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-m", "base"]);
+    let first = String::from_utf8(git(p, &["rev-parse", "HEAD"]).stdout).unwrap();
+    std::fs::write(
+        p.join("docs/guide.md"),
+        "# Guide\n\n## Some Heading\n\ntext\n\n## Later\n",
+    )
+    .unwrap();
+    git(p, &["commit", "-am", "later"]);
+    (dir, first.trim().to_string())
+}
+
+#[test]
+fn check_looks_for_a_linked_heading_in_the_file_at_the_links_revision() {
+    let (src, first) = guide_source();
+    let plan = init_plan_repo();
+    set_project_source(plan.path(), "demo", &src.path().to_string_lossy());
+    for (slug, uri) in [
+        ("present", "rdm:src/docs/guide.md#some-heading".to_string()),
+        ("absent", "rdm:src/docs/guide.md#no-such".to_string()),
+        ("later", "rdm:src/docs/guide.md#later".to_string()),
+        ("early", format!("rdm:src/docs/guide.md@{first}#later")),
+    ] {
+        create_task(plan.path(), slug, slug, &format!("See [it]({uri})."));
+    }
+
+    for slug in ["present", "later"] {
+        let on = format!("task/{slug}");
+        let (code, json, text) = link_check_both(plan.path(), src.path(), Some(&on));
+        assert_eq!(code, 0, "{slug}: {text}");
+        assert_eq!(json["missing_headings"], serde_json::json!([]), "{slug}");
+        assert!(json.get("path_verification_skipped").is_none(), "{json}");
+    }
+
+    let (code, json, text) = link_check_both(plan.path(), src.path(), Some("task/absent"));
+    assert_eq!(code, 1);
+    let missing = json["missing_headings"].as_array().unwrap();
+    assert_eq!(missing.len(), 1, "{json}");
+    assert_eq!(missing[0]["document"], "task/absent");
+    assert_eq!(missing[0]["path"], "docs/guide.md");
+    assert_eq!(missing[0]["heading"], "no-such");
+    assert_eq!(json["missing_at_rev"], serde_json::json!([]));
+    assert_eq!(json["broken"], true);
+    assert!(
+        text.lines()
+            .any(|line| line.contains("docs/guide.md") && line.contains("no-such")),
+        "{text}"
+    );
+
+    let (code, json, _) = link_check_both(plan.path(), src.path(), Some("task/early"));
+    assert_eq!(code, 1);
+    assert_eq!(json["missing_headings"][0]["heading"], "later");
+    assert_eq!(json["missing_headings"][0]["rev"], first);
+
+    // Outside the checkout nothing is read, and the report says so.
+    let outside = TempDir::new().unwrap();
+    let (code, json, _) = link_check_both(plan.path(), outside.path(), Some("task/absent"));
+    assert_eq!(code, 0);
+    assert_eq!(json["missing_headings"], serde_json::json!([]));
+    assert_eq!(
+        json["path_verification_skipped"],
+        "not inside a source-repo checkout"
+    );
+}
+
+#[test]
+fn backlinks_of_a_heading_list_the_links_to_it_and_not_to_another() {
+    let (src, _) = guide_source();
+    let plan = init_plan_repo();
+    set_project_source(plan.path(), "demo", &src.path().to_string_lossy());
+    for (slug, heading) in [("first", "some-heading"), ("second", "later")] {
+        let body = format!("See [it](rdm:src/docs/guide.md#{heading}).");
+        create_task(plan.path(), slug, slug, &body);
+    }
+    let backlinks = |heading: &str| {
+        let target = format!("src/docs/guide.md#{heading}");
+        rdm_in(
+            plan.path(),
+            &["backlinks", target.as_str(), "--format", "json"],
+        )
+    };
+
+    let json = json_stdout(&mut backlinks("some-heading"));
+    let entries = json.as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{json}");
+    assert_eq!(entries[0]["document"], "task/first");
+    assert_eq!(entries[0]["heading"], "some-heading");
+    assert_eq!(entries[0]["level"], "heading");
+
+    backlinks("no-such")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("'docs/guide.md'"))
+        .stderr(predicate::str::contains("'#no-such'"));
 }
 
 #[test]

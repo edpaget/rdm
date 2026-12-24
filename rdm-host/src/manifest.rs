@@ -19,7 +19,7 @@ use crate::ui::SlotSpec;
 
 /// The version of the host API this host implements, versioned separately
 /// from rdm releases. An extension's [`Manifest::api`] must match it.
-pub const API_VERSION: &str = "0.1.13";
+pub const API_VERSION: &str = "0.1.14";
 
 /// The host API version as a [`Version`].
 ///

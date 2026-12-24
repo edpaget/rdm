@@ -46,7 +46,7 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.13` (`0.1.1` added an operation's
+  `rdm_host::API_VERSION`, `0.1.14` (`0.1.1` added an operation's
   `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
   carry, `0.1.3` the link declarations of each wire kind — a part's
   `name`, the `ref_keys` and `commit` roles, a reference field's
@@ -62,7 +62,8 @@ An extension describes itself with a `Manifest`, read once, at registration:
   revision, `0.1.10` a manifest's `fields` and each registry kind's
   `contributed`, `0.1.11` a manifest's `slots` and a route's `title`,
   `0.1.12` `last_changes`, the last commit of each of several documents,
-  `0.1.13` the error class `upstream`;
+  `0.1.13` the error class `upstream`, `0.1.14` the `heading` of an edge's
+  `code` target;
   `^0.1` still matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, and one that decodes edges against the
   `0.1.4` schema on a `part` target; see

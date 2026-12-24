@@ -181,13 +181,9 @@ fn every_annotation_links_out_to_the_forge_at_its_pinned_revision() {
         let link = annotation["link"].as_str().unwrap();
         let expected_href = match &rdm_kernel::link::parse_in(crate::test_kinds(), link).unwrap() {
             Link::Code {
-                lines: Some((a, None)),
+                fragment: Some(fragment),
                 ..
-            } => format!("{blob}#L{a}"),
-            Link::Code {
-                lines: Some((a, Some(b))),
-                ..
-            } => format!("{blob}#L{a}-L{b}"),
+            } => format!("{blob}#{fragment}"),
             _ => blob.clone(),
         };
         assert!(

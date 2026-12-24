@@ -2,8 +2,8 @@
 //! any kind registered in a [kind registry](crate::kind), and
 //! `rdm:<kind>/<id>#<fragment><n>` for one numbered part of a document whose
 //! kind makes its parts linkable), code references
-//! (`rdm:src/<path>[@<rev>][#L<start>[-L<end>]]`), and commit references
-//! (`rdm:src@<sha>`), plus [`extract_links_in`] to find them inside a
+//! (`rdm:src/<path>[@<rev>][#L<start>[-L<end>]]`, or `#<heading>` in a
+//! markdown file), and commit references (`rdm:src@<sha>`), plus [`extract_links_in`] to find them inside a
 //! markdown body.
 //!
 //! A document reference is checked against a
@@ -19,8 +19,62 @@
 use std::ops::Range;
 
 use pulldown_cmark::{Event, Options, Parser, Tag};
+use serde::Serialize;
 
+use crate::heading::{is_markdown_path, slug};
 use crate::kind::{DocRef, KindRegistry, SRC};
+
+/// What a [`Link::Code`] names inside its file, what it writes after `#`.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::link::CodeFragment;
+///
+/// assert_eq!(CodeFragment::Lines(5, None).to_string(), "L5");
+/// assert_eq!(CodeFragment::Lines(5, Some(9)).to_string(), "L5-L9");
+/// assert_eq!(CodeFragment::Heading("usage".to_string()).to_string(), "usage");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CodeFragment {
+    /// A line range: `(start, None)` for a single line,
+    /// `(start, Some(end))` for an inclusive range.
+    Lines(u32, Option<u32>),
+    /// A heading of a markdown file, by its slug
+    /// ([`Heading::slug`](crate::heading::Heading::slug)).
+    Heading(String),
+}
+
+impl CodeFragment {
+    /// The line range, `(start, end)`; `None` for a heading.
+    #[must_use]
+    pub fn lines(&self) -> Option<(u32, Option<u32>)> {
+        match self {
+            CodeFragment::Lines(start, end) => Some((*start, *end)),
+            CodeFragment::Heading(_) => None,
+        }
+    }
+
+    /// The heading's slug; `None` for a line range.
+    #[must_use]
+    pub fn heading(&self) -> Option<&str> {
+        match self {
+            CodeFragment::Lines(..) => None,
+            CodeFragment::Heading(slug) => Some(slug),
+        }
+    }
+}
+
+impl std::fmt::Display for CodeFragment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CodeFragment::Lines(start, None) => write!(f, "L{start}"),
+            CodeFragment::Lines(start, Some(end)) => write!(f, "L{start}-L{end}"),
+            CodeFragment::Heading(slug) => f.write_str(slug),
+        }
+    }
+}
 
 /// A parsed `rdm:` link destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,9 +100,9 @@ pub enum Link {
         /// resolved against. `None` means the project's configured default
         /// branch.
         rev: Option<String>,
-        /// Optional line range within the file: `(start, None)` for a
-        /// single line, `(start, Some(end))` for an inclusive range.
-        lines: Option<(u32, Option<u32>)>,
+        /// Optional place within the file: a line range, or a heading of a
+        /// markdown file.
+        fragment: Option<CodeFragment>,
     },
     /// A reference to a whole commit in the source repository:
     /// `rdm:src@<sha>`, the path-less rung of the `src` ladder.
@@ -152,9 +206,9 @@ pub enum LinkParseError {
         rev: String,
     },
     /// An `rdm:src@<rev>` commit link carrying a `#`-fragment — a line
-    /// range needs a file, so any fragment on the path-less form is
-    /// refused.
-    CommitLineRange {
+    /// range or a heading needs a file, so any fragment on the path-less
+    /// form is refused.
+    CommitFragment {
         /// The full URI that failed to parse.
         uri: String,
         /// The offending fragment (the text after `#`).
@@ -182,8 +236,17 @@ pub enum LinkParseError {
         expected: String,
     },
     /// An `rdm:src/` URI's `#`-fragment was not a valid `L<n>` or
-    /// `L<n>-L<n>` line range.
+    /// `L<n>-L<n>` line range, and its file is not markdown, so it cannot
+    /// name a heading either.
     InvalidLineRange {
+        /// The full URI that failed to parse.
+        uri: String,
+        /// The offending fragment (the text after `#`).
+        fragment: String,
+    },
+    /// The `#`-fragment of an `rdm:src/` URI to a markdown file was neither
+    /// a line range nor written as a heading's slug.
+    InvalidHeading {
         /// The full URI that failed to parse.
         uri: String,
         /// The offending fragment (the text after `#`).
@@ -226,10 +289,10 @@ impl std::fmt::Display for LinkParseError {
                     "'{uri}' is not a commit link — rdm:src@<rev> takes a 7–64 character hex commit SHA, got '{rev}' (git rev-parse <rev>); to link a branch or tag tip, link a file with rdm:src/<path>@<rev>"
                 )
             }
-            LinkParseError::CommitLineRange { uri, fragment } => {
+            LinkParseError::CommitFragment { uri, fragment } => {
                 write!(
                     f,
-                    "'{uri}' puts a line range '#{fragment}' on a commit link — a line range needs a file: rdm:src/<path>@<rev>#{fragment}"
+                    "'{uri}' puts '#{fragment}' on a commit link — a line range or a heading needs a file: rdm:src/<path>@<rev>#L<n>[-L<n>] or rdm:src/<path>.md@<rev>#<heading>"
                 )
             }
             LinkParseError::InvalidDocRef { uri, expected, .. } => {
@@ -248,8 +311,18 @@ impl std::fmt::Display for LinkParseError {
             LinkParseError::InvalidLineRange { uri, fragment } => {
                 write!(
                     f,
-                    "invalid line range '{fragment}' in '{uri}' — expected L<n> or L<n>-L<n>"
+                    "invalid line range '{fragment}' in '{uri}' — expected L<n> or L<n>-L<n>; a heading can be named only in a .md or .markdown file"
                 )
+            }
+            LinkParseError::InvalidHeading { uri, fragment } => {
+                write!(
+                    f,
+                    "invalid fragment '#{fragment}' in '{uri}' — expected #L<n>, #L<n>-L<n>, or a heading as its slug (lowercase, spaces as '-', punctuation dropped)"
+                )?;
+                match slug(fragment) {
+                    slug if slug.is_empty() => Ok(()),
+                    slug => write!(f, ", such as #{slug}"),
+                }
             }
             LinkParseError::InvertedLineRange { uri, start, end } => {
                 write!(
@@ -277,7 +350,11 @@ impl std::error::Error for LinkParseError {}
 ///
 /// Code form: `rdm:src/<path>[@<rev>][#L<start>[-L<end>]]`. The split
 /// assumes a source path never itself contains a literal `@` or `#` — the
-/// path is everything up to the first of either character.
+/// path is everything up to the first of either character. In a markdown
+/// file (`.md` or `.markdown`, in any case) a fragment that is not a line
+/// range names a heading by its slug
+/// ([`Heading::slug`](crate::heading::Heading::slug)), so `#L5` is always a
+/// line and `#l5` a heading. Nothing in it is percent-decoded.
 ///
 /// Commit form: `rdm:src@<rev>`, where `<rev>` is a 7–64 character hex
 /// commit SHA. It takes no `#`-fragment.
@@ -293,9 +370,11 @@ impl std::error::Error for LinkParseError {}
 /// part in a kind with linkable parts,
 /// [`LinkParseError::EmptyPath`] if a `src` form has no path,
 /// [`LinkParseError::InvalidLineRange`] if a `src` form's `#`-fragment is
-/// not `L<n>` or `L<n>-L<n>`, or [`LinkParseError::InvertedLineRange`] if
+/// not `L<n>` or `L<n>-L<n>` and its file is not markdown,
+/// [`LinkParseError::InvalidHeading`] if it is neither a line range nor a
+/// slug in a markdown file, or [`LinkParseError::InvertedLineRange`] if
 /// the range's end is before its start. A commit form returns
-/// [`LinkParseError::CommitLineRange`] if it carries any `#`-fragment, or
+/// [`LinkParseError::CommitFragment`] if it carries any `#`-fragment, or
 /// [`LinkParseError::InvalidCommitRev`] if its revision is not 7–64 hex
 /// characters.
 ///
@@ -414,29 +493,50 @@ fn parse_code(uri: &str, rest: &str) -> Result<Link, LinkParseError> {
         (None, None)
     };
 
-    let lines = match fragment {
-        Some(fragment) => Some(parse_line_range(uri, fragment)?),
-        None => None,
-    };
+    let fragment = fragment
+        .map(|fragment| parse_code_fragment(uri, path, fragment))
+        .transpose()?;
 
     Ok(Link::Code {
         path: path.to_string(),
         rev: rev.map(str::to_string),
-        lines,
+        fragment,
     })
+}
+
+/// Parses the `fragment` (the text after `#`) of an `rdm:src/` URI to
+/// `path`: a line range, else a heading of a markdown file.
+fn parse_code_fragment(
+    uri: &str,
+    path: &str,
+    fragment: &str,
+) -> Result<CodeFragment, LinkParseError> {
+    match parse_line_range(uri, fragment) {
+        Ok((start, end)) => Ok(CodeFragment::Lines(start, end)),
+        Err(LinkParseError::InvalidLineRange { .. }) if is_markdown_path(path) => {
+            if fragment.is_empty() || slug(fragment) != fragment {
+                return Err(LinkParseError::InvalidHeading {
+                    uri: uri.to_string(),
+                    fragment: fragment.to_string(),
+                });
+            }
+            Ok(CodeFragment::Heading(fragment.to_string()))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// Parses the `<rev>[#fragment]` remainder of an `rdm:src@` commit URI.
 ///
-/// Any fragment is refused first, so a line range on a commit link always
-/// reports [`LinkParseError::CommitLineRange`] regardless of the rev.
+/// Any fragment is refused first, so one on a commit link always reports
+/// [`LinkParseError::CommitFragment`] regardless of the rev.
 fn parse_commit(uri: &str, rest: &str) -> Result<Link, LinkParseError> {
     let (rev, fragment) = match rest.split_once('#') {
         Some((rev, fragment)) => (rev, Some(fragment)),
         None => (rest, None),
     };
     if let Some(fragment) = fragment {
-        return Err(LinkParseError::CommitLineRange {
+        return Err(LinkParseError::CommitFragment {
             uri: uri.to_string(),
             fragment: fragment.to_string(),
         });
@@ -491,16 +591,17 @@ impl std::fmt::Display for Link {
                 fragment,
                 part,
             } => write!(f, "rdm:{}#{fragment}{part}", doc.label()),
-            Link::Code { path, rev, lines } => {
+            Link::Code {
+                path,
+                rev,
+                fragment,
+            } => {
                 write!(f, "rdm:src/{path}")?;
                 if let Some(rev) = rev {
                     write!(f, "@{rev}")?;
                 }
-                if let Some((start, end)) = lines {
-                    write!(f, "#L{start}")?;
-                    if let Some(end) = end {
-                        write!(f, "-L{end}")?;
-                    }
+                if let Some(fragment) = fragment {
+                    write!(f, "#{fragment}")?;
                 }
                 Ok(())
             }
@@ -522,12 +623,12 @@ pub struct LinkDiagnostic {
     pub error: LinkParseError,
 }
 
-/// The pulldown-cmark options this module parses markdown bodies with.
+/// The pulldown-cmark options the kernel parses markdown with.
 ///
 /// The GFM flags (`ENABLE_TABLES | ENABLE_STRIKETHROUGH |
-/// ENABLE_TASKLISTS | ENABLE_GFM`), so a link is found wherever a
-/// GFM renderer of the same body would render one.
-fn markdown_options() -> Options {
+/// ENABLE_TASKLISTS | ENABLE_GFM`), so a link or a heading is found
+/// wherever a GFM renderer of the same text would render one.
+pub(crate) fn markdown_options() -> Options {
     Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
@@ -729,7 +830,7 @@ mod tests {
             Link::Code {
                 path: "a/b.rs".to_string(),
                 rev: None,
-                lines: None,
+                fragment: None,
             }
         );
         assert_eq!(parse_in(&registry(), &link.to_string()).unwrap(), link);
@@ -743,7 +844,7 @@ mod tests {
             Link::Code {
                 path: "a/b.rs".to_string(),
                 rev: Some("abc123".to_string()),
-                lines: None,
+                fragment: None,
             }
         );
         assert_eq!(parse_in(&registry(), &link.to_string()).unwrap(), link);
@@ -757,7 +858,7 @@ mod tests {
             Link::Code {
                 path: "a/b.rs".to_string(),
                 rev: None,
-                lines: Some((5, None)),
+                fragment: Some(CodeFragment::Lines(5, None)),
             }
         );
         assert_eq!(parse_in(&registry(), &link.to_string()).unwrap(), link);
@@ -771,10 +872,119 @@ mod tests {
             Link::Code {
                 path: "a/b.rs".to_string(),
                 rev: Some("abc123".to_string()),
-                lines: Some((5, Some(12))),
+                fragment: Some(CodeFragment::Lines(5, Some(12))),
             }
         );
         assert_eq!(parse_in(&registry(), &link.to_string()).unwrap(), link);
+    }
+
+    /// The fragment `uri`, a code link, parses to, once it is seen to be
+    /// written back as it was.
+    fn code_fragment(uri: &str) -> Option<CodeFragment> {
+        let link = parse_in(&registry(), uri).unwrap_or_else(|err| panic!("{uri}: {err}"));
+        assert_eq!(link.to_string(), uri);
+        match link {
+            Link::Code { fragment, .. } => fragment,
+            other => panic!("{uri} is not a code link: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_heading_of_a_markdown_file_round_trips() {
+        for (uri, heading) in [
+            ("rdm:src/docs/guide.md#some-heading", "some-heading"),
+            (
+                "rdm:src/docs/guide.md@v1.2#some-heading-1",
+                "some-heading-1",
+            ),
+            ("rdm:src/README.MD#usage", "usage"),
+            ("rdm:src/a.markdown#café--über", "café--über"),
+            ("rdm:src/a.md#-launch", "-launch"),
+            ("rdm:src/a.md#l5", "l5"),
+        ] {
+            assert_eq!(
+                code_fragment(uri),
+                Some(CodeFragment::Heading(heading.to_string())),
+                "{uri}"
+            );
+        }
+        assert_eq!(
+            parse_in(&registry(), "rdm:src/docs/guide.md@v1.2#some-heading"),
+            Ok(Link::Code {
+                path: "docs/guide.md".to_string(),
+                rev: Some("v1.2".to_string()),
+                fragment: Some(CodeFragment::Heading("some-heading".to_string())),
+            })
+        );
+    }
+
+    #[test]
+    fn a_line_range_of_a_markdown_file_stays_a_line_range() {
+        assert_eq!(
+            code_fragment("rdm:src/a.md#L5"),
+            Some(CodeFragment::Lines(5, None))
+        );
+        assert_eq!(
+            code_fragment("rdm:src/a.md#L5-L9"),
+            Some(CodeFragment::Lines(5, Some(9)))
+        );
+        assert!(matches!(
+            parse_in(&registry(), "rdm:src/a.md#L9-L5"),
+            Err(LinkParseError::InvertedLineRange {
+                start: 9,
+                end: 5,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_heading_not_written_as_its_slug_is_refused() {
+        for (fragment, suggestion) in [
+            ("Some Heading", ", such as #some-heading"),
+            ("Lx", ", such as #lx"),
+            ("caf%C3%A9", ", such as #cafc3a9"),
+            ("a#b", ", such as #ab"),
+            ("", ""),
+            ("?!", ""),
+        ] {
+            let uri = format!("rdm:src/a.md#{fragment}");
+            let err = parse_in(&registry(), &uri).unwrap_err();
+            assert_eq!(
+                err,
+                LinkParseError::InvalidHeading {
+                    uri: uri.clone(),
+                    fragment: fragment.to_string(),
+                }
+            );
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "invalid fragment '#{fragment}' in '{uri}' — expected #L<n>, #L<n>-L<n>, or a heading as its slug (lowercase, spaces as '-', punctuation dropped){suggestion}"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn a_heading_of_a_file_that_is_not_markdown_is_refused() {
+        let err = parse_in(&registry(), "rdm:src/a.rs#some-heading").unwrap_err();
+        assert!(matches!(err, LinkParseError::InvalidLineRange { .. }));
+        assert_eq!(
+            err.to_string(),
+            "invalid line range 'some-heading' in 'rdm:src/a.rs#some-heading' — expected L<n> or L<n>-L<n>; a heading can be named only in a .md or .markdown file"
+        );
+    }
+
+    #[test]
+    fn extract_links_finds_a_heading_link() {
+        let (links, diagnostics) = extract_links_in(
+            &registry(),
+            "See [the guide](rdm:src/docs/guide.md#some-heading).",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].1.to_string(), "rdm:src/docs/guide.md#some-heading");
     }
 
     #[test]
@@ -870,18 +1080,24 @@ mod tests {
     }
 
     #[test]
-    fn parse_rejects_line_range_on_commit_link() {
+    fn parse_rejects_a_fragment_on_a_commit_link() {
         for uri in [
             "rdm:src@a1b2c3d#L5",
             "rdm:src@a1b2c3d#L5-L9",
-            "rdm:src@a1b2c3d#bogus",
+            "rdm:src@a1b2c3d#some-heading",
         ] {
             let err = parse_in(&registry(), uri).unwrap_err();
             assert!(
-                matches!(err, LinkParseError::CommitLineRange { .. }),
-                "expected CommitLineRange for {uri}, got {err:?}"
+                matches!(err, LinkParseError::CommitFragment { .. }),
+                "expected CommitFragment for {uri}, got {err:?}"
             );
-            assert!(err.to_string().contains("rdm:src/<path>@"));
+            let message = err.to_string();
+            for form in [
+                "rdm:src/<path>@<rev>#L<n>[-L<n>]",
+                "rdm:src/<path>.md@<rev>#<heading>",
+            ] {
+                assert!(message.contains(form), "{message}");
+            }
         }
     }
 

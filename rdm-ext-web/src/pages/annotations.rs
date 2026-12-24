@@ -2,8 +2,8 @@
 //! code location.
 //!
 //! The one path-keyed resource: given a commit (`rdm:src@<sha>`) or a source
-//! path (`rdm:src/<path>[@<rev>][#L<a>[-L<b>]]`), it lists the documents and
-//! review comments that annotate it, exactly as `rdm backlinks <reference>`
+//! path (`rdm:src/<path>[@<rev>][#L<a>[-L<b>]]`, or `#<heading>` in a
+//! markdown file), it lists the documents and review comments that annotate it, exactly as `rdm backlinks <reference>`
 //! does, from one call of the links extension's `link.annotations`. It
 //! returns annotations only — never file contents: nothing here reads a file
 //! through the source repository.
@@ -25,9 +25,10 @@ use crate::templates::{AnnotationsPage, WidenLink};
 /// Query parameters of the annotations resource.
 #[derive(Debug, Deserialize, Default)]
 pub(crate) struct AnnotationsQuery {
-    /// The code location: `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]` or
-    /// `rdm:src@<sha>`, the `rdm:` prefix optional — the argument
-    /// `rdm backlinks` takes for a source-side target.
+    /// The code location: `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]`,
+    /// `rdm:src/<path>.md[@<rev>]#<heading>` or `rdm:src@<sha>`, the `rdm:`
+    /// prefix optional — the argument `rdm backlinks` takes for a
+    /// source-side target.
     pub(crate) target: Option<String>,
 }
 
@@ -58,7 +59,7 @@ pub(crate) fn get_annotations(reads: &mut Reads<'_>, request: &Request) -> Answe
     let Some(raw) = query.target.filter(|t| !t.trim().is_empty()) else {
         return Err(ExtensionError::new(
             "web.missing-target",
-            "target query parameter is required: rdm:src/<path>[@<rev>][#L<a>-L<b>] or rdm:src@<sha>",
+            "target query parameter is required: rdm:src/<path>[@<rev>][#L<a>-L<b>], rdm:src/<path>.md[@<rev>]#<heading> or rdm:src@<sha>",
             ErrorClass::InvalidInput,
         )
         .into());
@@ -154,9 +155,15 @@ fn href(pages: &Pages, project: &str, target: &str) -> String {
 }
 
 /// Links that widen a path query: "any revision" drops a `@rev`, "whole
-/// file" drops a line range. A commit query has nothing to widen.
+/// file" drops a line range or a heading. A commit query has nothing to
+/// widen.
 fn widen_links(pages: &Pages, project: &str, target: &Link) -> Vec<WidenLink> {
-    let Link::Code { path, rev, lines } = target else {
+    let Link::Code {
+        path,
+        rev,
+        fragment,
+    } = target
+    else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -169,13 +176,13 @@ fn widen_links(pages: &Pages, project: &str, target: &Link) -> Vec<WidenLink> {
                 &Link::Code {
                     path: path.clone(),
                     rev: None,
-                    lines: *lines,
+                    fragment: fragment.clone(),
                 }
                 .to_string(),
             ),
         });
     }
-    if lines.is_some() {
+    if fragment.is_some() {
         out.push(WidenLink {
             label: "whole file",
             href: href(
@@ -184,7 +191,7 @@ fn widen_links(pages: &Pages, project: &str, target: &Link) -> Vec<WidenLink> {
                 &Link::Code {
                     path: path.clone(),
                     rev: rev.clone(),
-                    lines: None,
+                    fragment: None,
                 }
                 .to_string(),
             ),
@@ -198,6 +205,7 @@ mod tests {
     use super::*;
     use rdm_host::PageOf;
     use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+    use rdm_kernel::link::CodeFragment;
 
     fn pages() -> Pages {
         Pages::fallback("/docs/{kind}/{id}")
@@ -223,7 +231,7 @@ mod tests {
         Link::Code {
             path: "src/lib.rs".to_string(),
             rev: rev.map(str::to_string),
-            lines,
+            fragment: lines.map(|(start, end)| CodeFragment::Lines(start, end)),
         }
     }
 
@@ -288,6 +296,22 @@ mod tests {
             vec![
                 ("any revision", "rdm:src/src/lib.rs#L2".to_string()),
                 ("whole file", "rdm:src/src/lib.rs@abc1234".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn widen_links_rev_and_heading_drop_one_each() {
+        let target = Link::Code {
+            path: "docs/guide.md".to_string(),
+            rev: Some("abc1234".to_string()),
+            fragment: Some(CodeFragment::Heading("usage".to_string())),
+        };
+        assert_eq!(
+            widened(&target),
+            vec![
+                ("any revision", "rdm:src/docs/guide.md#usage".to_string()),
+                ("whole file", "rdm:src/docs/guide.md@abc1234".to_string()),
             ]
         );
     }

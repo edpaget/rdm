@@ -108,7 +108,7 @@ pub(crate) struct AnnotationView {
     pub(crate) annotator: Option<ReferencedByEntry>,
     /// Where in that document: "linked in body", "[head]", "comment 2", …
     pub(crate) provenance: String,
-    /// `range`, `file` or `commit`.
+    /// `range`, `heading`, `file` or `commit`.
     pub(crate) level: String,
     /// The comment's degradation badge, when its target is not an intact
     /// anchor.
@@ -221,22 +221,23 @@ pub(crate) fn strip_paragraph(html: &str) -> String {
 }
 
 /// The short display text of an annotated location:
-/// `{path}@{rev7}#L{a}[-L{b}]`, `{path}@{rev7}`, `{path}`, or
-/// `commit {rev7}`.
+/// `{path}@{rev7}#L{a}[-L{b}]`, `{path}@{rev7}#{heading}`, `{path}@{rev7}`,
+/// `{path}`, or `commit {rev7}`.
 fn short_display(link: &Link) -> String {
     let short = |rev: &str| rev.chars().take(7).collect::<String>();
     match link {
-        Link::Code { path, rev, lines } => {
+        Link::Code {
+            path,
+            rev,
+            fragment,
+        } => {
             let mut out = path.clone();
             if let Some(rev) = rev {
                 out.push('@');
                 out.push_str(&short(rev));
             }
-            if let Some((start, end)) = lines {
-                out.push_str(&format!("#L{start}"));
-                if let Some(end) = end {
-                    out.push_str(&format!("-L{end}"));
-                }
+            if let Some(fragment) = fragment {
+                out.push_str(&format!("#{fragment}"));
             }
             out
         }

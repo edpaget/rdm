@@ -1,0 +1,16 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm link check --on task/heading-links --format human --project test
+status: 1
+--- stdout
+task/heading-links: 2 link(s) checked (2 code link(s), 0 commit link(s)).
+
+## Missing headings
+
+Document            Path           Heading    Rev
+task/heading-links  docs/guide.md  tear-down  main
+
+1 problem(s) found.
+--- stderr
+--- end

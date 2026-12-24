@@ -13,7 +13,7 @@ use rdm_ext_links::ops::*;
 use rdm_ext_links::{Error, Result};
 use rdm_kernel::edge::EdgeTable;
 use rdm_kernel::kind::DocRef;
-use rdm_kernel::link::Link;
+use rdm_kernel::link::{CodeFragment, Link};
 use rdm_kernel::source::{SourceObjectKind, SourceRepo};
 use rdm_kernel::store::Store;
 use support::kinds;
@@ -151,13 +151,13 @@ fn backlink_target_label_for_item_and_commit() {
     let code = BacklinkTarget::Code {
         path: "src/lib.rs".to_string(),
         rev: Some("main".to_string()),
-        lines: Some((3, Some(4))),
+        fragment: Some(CodeFragment::Lines(3, Some(4))),
     };
     assert_eq!(code.label(), "src/src/lib.rs@main#L3-L4");
     let bare = BacklinkTarget::Code {
         path: "src/lib.rs".to_string(),
         rev: None,
-        lines: None,
+        fragment: None,
     };
     assert_eq!(bare.label(), "src/src/lib.rs");
 }
@@ -1176,7 +1176,7 @@ fn resolve_link_dispatches_code_links_and_threads_containing_commit() {
     let link = Link::Code {
         path: "src/a.rs".to_string(),
         rev: None,
-        lines: Some((5, Some(12))),
+        fragment: Some(CodeFragment::Lines(5, Some(12))),
     };
     let resolved = resolve_link(&store, "demo", Some("abc123"), &link).unwrap();
     assert_eq!(
@@ -1184,7 +1184,7 @@ fn resolve_link_dispatches_code_links_and_threads_containing_commit() {
         Resolved::Code {
             path: "src/a.rs".to_string(),
             rev: Some("abc123".to_string()),
-            lines: Some((5, Some(12))),
+            fragment: Some(CodeFragment::Lines(5, Some(12))),
             web_url: None,
         }
     );
@@ -1196,7 +1196,7 @@ fn resolve_link_dispatches_code_links_and_lets_explicit_rev_win_over_containing_
     let link = Link::Code {
         path: "src/a.rs".to_string(),
         rev: Some("def456".to_string()),
-        lines: None,
+        fragment: None,
     };
     let resolved = resolve_link(&store, "demo", Some("abc123"), &link).unwrap();
     assert_eq!(
@@ -1204,7 +1204,7 @@ fn resolve_link_dispatches_code_links_and_lets_explicit_rev_win_over_containing_
         Resolved::Code {
             path: "src/a.rs".to_string(),
             rev: Some("def456".to_string()),
-            lines: None,
+            fragment: None,
             web_url: None,
         }
     );
@@ -1216,7 +1216,7 @@ fn resolve_link_code_link_errors_project_not_found() {
     let link = Link::Code {
         path: "src/a.rs".to_string(),
         rev: None,
-        lines: None,
+        fragment: None,
     };
     let err = resolve_link(&store, "no-such-project", None, &link).unwrap_err();
     assert!(
@@ -1239,7 +1239,7 @@ fn resolve_code_link_falls_back_to_containing_commit() {
         Resolved::Code {
             path: "a/b.rs".to_string(),
             rev: Some("abc123".to_string()),
-            lines: None,
+            fragment: None,
             web_url: None,
         }
     );
@@ -1259,7 +1259,7 @@ fn resolve_code_link_explicit_rev_overrides_stamp() {
         Resolved::Code {
             path: "a/b.rs".to_string(),
             rev: Some("def456".to_string()),
-            lines: None,
+            fragment: None,
             web_url: None,
         }
     );
@@ -1278,7 +1278,7 @@ fn resolve_code_link_no_stamp_no_explicit_rev_is_none() {
         Resolved::Code {
             path: "a/b.rs".to_string(),
             rev: None,
-            lines: None,
+            fragment: None,
             web_url: None,
         }
     );
@@ -1301,7 +1301,7 @@ fn build_web_url_line_fragment_formats() {
             "https://github.com/org/repo",
             "main",
             "a.rs",
-            Some((5, None))
+            Some(&CodeFragment::Lines(5, None))
         ),
         "https://github.com/org/repo/blob/main/a.rs#L5"
     );
@@ -1310,7 +1310,7 @@ fn build_web_url_line_fragment_formats() {
             "https://github.com/org/repo",
             "main",
             "a.rs",
-            Some((5, Some(5)))
+            Some(&CodeFragment::Lines(5, Some(5)))
         ),
         "https://github.com/org/repo/blob/main/a.rs#L5"
     );
@@ -1319,9 +1319,41 @@ fn build_web_url_line_fragment_formats() {
             "https://github.com/org/repo",
             "main",
             "a.rs",
-            Some((5, Some(12)))
+            Some(&CodeFragment::Lines(5, Some(12)))
         ),
         "https://github.com/org/repo/blob/main/a.rs#L5-L12"
+    );
+}
+
+#[test]
+fn resolve_code_link_to_a_heading_ends_its_url_with_the_slug() {
+    let project = Project {
+        name: "demo".to_string(),
+        title: "Demo".to_string(),
+        source: Some(Source {
+            repo: "https://github.com/org/repo".to_string(),
+            default_branch: None,
+        }),
+    };
+    let heading = CodeFragment::Heading("getting-started-1".to_string());
+    assert_eq!(
+        resolve_code_link(
+            &project,
+            Some("abc123"),
+            "docs/guide.md",
+            None,
+            Some(&heading)
+        )
+        .unwrap(),
+        Resolved::Code {
+            path: "docs/guide.md".to_string(),
+            rev: Some("abc123".to_string()),
+            fragment: Some(heading),
+            web_url: Some(
+                "https://github.com/org/repo/blob/abc123/docs/guide.md#getting-started-1"
+                    .to_string()
+            ),
+        }
     );
 }
 
@@ -1351,7 +1383,7 @@ fn resolve_code_link_with_source_and_rev_builds_url() {
         Some("abc123"),
         "a/b.rs",
         None,
-        Some((5, Some(12))),
+        Some(&CodeFragment::Lines(5, Some(12))),
     )
     .unwrap();
     assert_eq!(
@@ -1359,7 +1391,7 @@ fn resolve_code_link_with_source_and_rev_builds_url() {
         Resolved::Code {
             path: "a/b.rs".to_string(),
             rev: Some("abc123".to_string()),
-            lines: Some((5, Some(12))),
+            fragment: Some(CodeFragment::Lines(5, Some(12))),
             web_url: Some("https://github.com/org/repo/blob/abc123/a/b.rs#L5-L12".to_string()),
         }
     );
@@ -1381,7 +1413,7 @@ fn resolve_code_link_with_source_no_rev_falls_back_to_default_branch() {
         Resolved::Code {
             path: "a/b.rs".to_string(),
             rev: None,
-            lines: None,
+            fragment: None,
             web_url: Some("https://github.com/org/repo/blob/develop/a/b.rs".to_string()),
         }
     );
@@ -1403,7 +1435,7 @@ fn resolve_code_link_with_source_no_rev_no_default_branch_falls_back_to_main() {
         Resolved::Code {
             path: "a/b.rs".to_string(),
             rev: None,
-            lines: None,
+            fragment: None,
             web_url: Some("https://github.com/org/repo/blob/main/a/b.rs".to_string()),
         }
     );
@@ -2689,7 +2721,7 @@ fn parse_backlink_target_accepts_normalized_code_links() {
         BacklinkTarget::Code {
             path: "src/lib.rs".to_string(),
             rev: Some("main".to_string()),
-            lines: Some((3, Some(4))),
+            fragment: Some(CodeFragment::Lines(3, Some(4))),
         }
     );
     assert_eq!(
@@ -2697,9 +2729,19 @@ fn parse_backlink_target_accepts_normalized_code_links() {
         BacklinkTarget::Code {
             path: "src/lib.rs".to_string(),
             rev: None,
-            lines: None,
+            fragment: None,
         }
     );
+    let heading = parse_backlink_target(&store, "demo", "src/./docs/guide.md@main#usage").unwrap();
+    assert_eq!(
+        heading,
+        BacklinkTarget::Code {
+            path: "docs/guide.md".to_string(),
+            rev: Some("main".to_string()),
+            fragment: Some(CodeFragment::Heading("usage".to_string())),
+        }
+    );
+    assert_eq!(heading.label(), "src/docs/guide.md@main#usage");
 }
 
 #[test]
@@ -2844,6 +2886,52 @@ fn verify_source_links_uses_the_default_rev_only_for_unpinned_links() {
     );
 }
 
+#[test]
+fn verify_source_links_looks_a_heading_up_at_the_links_revision() {
+    let mut store = setup();
+    seed_task(
+        &mut store,
+        SeedTask {
+            project: "demo",
+            slug: "headings",
+            title: "Headings",
+            priority: Priority::Medium,
+            tags: None,
+            body: Some(
+                "[a](rdm:src/docs/g.md#usage) [b](rdm:src/docs/g.md#usage-1) \
+                 [c](rdm:src/docs/g.md#usage-2) [d](rdm:src/docs/g.md@old#usage-1) \
+                 [e](rdm:src/docs/gone.md#usage) [f](rdm:src/docs/g.md@no-such-rev#nope)",
+            ),
+            close_reason: None,
+        },
+    )
+    .unwrap();
+    let source = MemorySourceRepo::new()
+        .with_file("main", "docs/g.md", "# Usage\n\n# Usage\n")
+        .with_file("old", "docs/g.md", "# Usage\n");
+
+    let mut report = check_project(&store, "demo").unwrap();
+    verify_source_links(&source, "main", &mut report);
+    let missing_headings: Vec<(&str, &str, &str)> = report
+        .missing_headings
+        .iter()
+        .map(|m| (m.path.as_str(), m.heading.as_str(), m.rev.as_str()))
+        .collect();
+    assert_eq!(
+        missing_headings,
+        [
+            ("docs/g.md", "usage-2", "main"),
+            ("docs/g.md", "usage-1", "old"),
+        ],
+        "an unreadable revision proves nothing"
+    );
+    assert_eq!(
+        report.missing_at_rev,
+        [missing(code_link(&report, "docs/gone.md", None), "main")],
+        "a missing file is reported once, as a file"
+    );
+}
+
 // --- reverse lookup from a code location: `code_annotations` ---
 //
 // The review comments anchored on a location are computed by the
@@ -2866,7 +2954,7 @@ fn code_target(path: &str, rev: Option<&str>, lines: Option<(u32, Option<u32>)>)
     BacklinkTarget::Code {
         path: path.to_string(),
         rev: rev.map(str::to_string),
-        lines,
+        fragment: lines.map(|(start, end)| CodeFragment::Lines(start, end)),
     }
 }
 
@@ -2904,7 +2992,7 @@ fn code_annotations_labels_each_given_part_and_sorts_it_among_document_links() {
     let range = Link::Code {
         path: LIB.to_string(),
         rev: Some(H1.to_string()),
-        lines: Some((3, Some(4))),
+        fragment: Some(CodeFragment::Lines(3, Some(4))),
     };
     let parts = vec![
         stand_in("r2", 1, range.clone(), TargetLevel::Range),
@@ -2978,6 +3066,198 @@ fn code_annotations_with_no_parts_and_no_links_checks_the_path() {
         matches!(err, rdm_ext_links::Error::SourcePathNotFound { .. }),
         "{err:?}"
     );
+}
+
+const H0: &str = "0000000000000000000000000000000000000000";
+const GUIDE: &str = "docs/guide.md";
+
+/// `docs/guide.md` at `H1`, which is `HEAD`, with `## Usage` on lines 3 to
+/// 5; and at `H0`, with `# Usage` on lines 1 to 2 and nothing after it.
+fn guide_source() -> MemorySourceRepo {
+    let guide = "# Guide\nintro\n## Usage\nrun it\nand again\n## Other\nlast\n";
+    MemorySourceRepo::new()
+        .with_file(H1, GUIDE, guide)
+        .with_file("HEAD", GUIDE, guide)
+        .with_rev(H0, H0)
+        .with_file(H0, GUIDE, "# Usage\nrun it\n")
+        .with_head(H1)
+}
+
+/// The documents annotating `target` when one task per `links` entry, named
+/// by its slug, links its URI, and `parts` annotate too.
+fn annotating(
+    source: &MemorySourceRepo,
+    links: &[(&str, &str)],
+    target: &str,
+    parts: Vec<PartAnnotation>,
+) -> Result<Vec<String>> {
+    let mut store = setup();
+    for (slug, uri) in links {
+        seed_task(
+            &mut store,
+            SeedTask {
+                project: "demo",
+                slug,
+                title: slug,
+                priority: Priority::Medium,
+                tags: None,
+                body: Some(&format!("See [it]({uri}).")),
+                close_reason: None,
+            },
+        )
+        .unwrap();
+    }
+    let target = parse_backlink_target(&store, "demo", target).unwrap();
+    let mut documents: Vec<String> = code_annotations(&store, source, "demo", &target, parts)?
+        .iter()
+        .map(|entry| entry.document.label())
+        .collect();
+    documents.sort();
+    Ok(documents)
+}
+
+#[test]
+fn code_annotations_narrow_lines_and_headings_against_each_other() {
+    let links = [
+        ("whole", "rdm:src/docs/guide.md"),
+        ("usage-line", "rdm:src/docs/guide.md#L4"),
+        ("last-line", "rdm:src/docs/guide.md#L7"),
+        ("usage", "rdm:src/docs/guide.md#usage"),
+        ("other", "rdm:src/docs/guide.md#other"),
+    ];
+    let part = |number, lines| {
+        let link = Link::Code {
+            path: GUIDE.to_string(),
+            rev: Some(H1.to_string()),
+            fragment: Some(CodeFragment::Lines(lines, None)),
+        };
+        stand_in("r", number, link, TargetLevel::Range)
+    };
+    let found = |target: &str| {
+        let parts = vec![part(1, 5), part(2, 7)];
+        annotating(&guide_source(), &links, target, parts).unwrap()
+    };
+    assert_eq!(
+        found("src/docs/guide.md"),
+        [
+            "review/r#comment-1",
+            "review/r#comment-2",
+            "task/last-line",
+            "task/other",
+            "task/usage",
+            "task/usage-line",
+            "task/whole",
+        ]
+    );
+    assert_eq!(
+        found("src/docs/guide.md#L4"),
+        ["task/usage", "task/usage-line", "task/whole"]
+    );
+    assert_eq!(
+        found("src/docs/guide.md#L5-L6"),
+        [
+            "review/r#comment-1",
+            "task/other",
+            "task/usage",
+            "task/whole"
+        ]
+    );
+    assert_eq!(
+        found("src/docs/guide.md#usage"),
+        [
+            "review/r#comment-1",
+            "task/usage",
+            "task/usage-line",
+            "task/whole",
+        ]
+    );
+    // An outer heading holds the lines of every section in it, but it is not
+    // those sections' heading.
+    assert_eq!(
+        found("src/docs/guide.md#guide"),
+        [
+            "review/r#comment-1",
+            "review/r#comment-2",
+            "task/last-line",
+            "task/usage-line",
+            "task/whole",
+        ]
+    );
+}
+
+#[test]
+fn a_section_is_read_at_the_annotating_links_own_revision() {
+    let at = |rev: &str, fragment: &str| format!("rdm:src/docs/guide.md@{rev}#{fragment}");
+    let links = [
+        ("old-line", at(H0, "L4")),
+        ("old-first-line", at(H0, "L1")),
+        ("old-usage", at(H0, "usage")),
+        // `H0` has no such heading, so it has no lines to overlap.
+        ("old-other", at(H0, "other")),
+        ("unreadable-line", at("no-such-rev", "L7")),
+        ("unreadable-usage", at("no-such-rev", "usage")),
+    ];
+    let links: Vec<(&str, &str)> = links.iter().map(|(s, uri)| (*s, uri.as_str())).collect();
+    let found = |target: &str| annotating(&guide_source(), &links, target, Vec::new()).unwrap();
+    assert_eq!(
+        found("src/docs/guide.md#usage"),
+        [
+            "task/old-first-line",
+            "task/old-usage",
+            "task/unreadable-line",
+            "task/unreadable-usage",
+        ]
+    );
+    assert_eq!(
+        found("src/docs/guide.md#L4"),
+        ["task/old-line", "task/unreadable-usage"]
+    );
+}
+
+#[test]
+fn a_heading_annotation_has_the_heading_level_and_its_link() {
+    let mut store = setup();
+    seed_task(
+        &mut store,
+        SeedTask {
+            project: "demo",
+            slug: "linking",
+            title: "Linking",
+            priority: Priority::Medium,
+            tags: None,
+            body: Some("See [x](rdm:src/docs/guide.md#usage)."),
+            close_reason: None,
+        },
+    )
+    .unwrap();
+    let target = code_target(GUIDE, None, None);
+    let entries = code_annotations(&store, &guide_source(), "demo", &target, Vec::new()).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].level, TargetLevel::Heading);
+    assert_eq!(entries[0].link.to_string(), "rdm:src/docs/guide.md#usage");
+}
+
+#[test]
+fn an_unannotated_heading_must_exist_at_the_checked_revision() {
+    let found = |target: &str| annotating(&guide_source(), &[], target, Vec::new());
+    assert!(found("src/docs/guide.md#other").unwrap().is_empty());
+    for (target, rev) in [
+        ("src/docs/guide.md#nope".to_string(), H1),
+        (format!("src/docs/guide.md@{H0}#other"), H0),
+    ] {
+        let err = found(&target).unwrap_err();
+        let Error::SourceHeadingNotFound {
+            path,
+            heading,
+            rev: at,
+        } = &err
+        else {
+            panic!("{target}: {err:?}");
+        };
+        assert_eq!((path.as_str(), at.as_str()), (GUIDE, rev), "{heading}");
+    }
+    let err = found("src/docs/nope.md#other").unwrap_err();
+    assert!(matches!(err, Error::SourcePathNotFound { .. }), "{err:?}");
 }
 
 #[test]

@@ -13,7 +13,7 @@ use rdm_kernel::kind::{
     Backlink, ContributedField, DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts,
     ReferenceField, Roles,
 };
-use rdm_kernel::link::Link;
+use rdm_kernel::link::{CodeFragment, Link};
 use rdm_kernel::store::{MemoryStore, RelPath, Store};
 
 const WIDGET: KindSpec = KindSpec {
@@ -211,7 +211,7 @@ fn expected_p() -> Vec<Edge> {
             Link::Code {
                 path: "a.rs".to_string(),
                 rev: Some("abc1234".to_string()),
-                lines: Some((2, None)),
+                fragment: Some(CodeFragment::Lines(2, None)),
             },
             range_in_body(WIDGET_A, "[code](rdm:src/a.rs@abc1234#L2)"),
         ),

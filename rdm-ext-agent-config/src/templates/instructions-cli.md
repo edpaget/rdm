@@ -207,13 +207,14 @@ Bodies can carry `rdm:` links — write them as ordinary Markdown links, e.g. `[
 - `rdm:review/<id>`
 - `rdm:run/<id>`
 
-And one pinned code-link form, for pointing at a specific file (and optionally a revision and line range) in the project's source repository:
+And one pinned code-link form, for pointing at a specific file (and optionally a revision and either a line range or, in a markdown file, a heading) in the project's source repository:
 
 - `rdm:src/<path>[@<rev>][#Lstart[-Lend]]` — e.g. `rdm:src/rdm-kernel/src/link.rs@a1b2c3d#L42-L58`
+- `rdm:src/<path>.md[@<rev>]#<heading>` — e.g. `rdm:src/docs/guide.md#getting-started`; `<heading>` is the heading's GitHub slug (lowercase, spaces as `-`, punctuation dropped)
 
 And a commit form, for pointing at a whole commit in the source repository:
 
-- `rdm:src@<sha>` — e.g. `rdm:src@a1b2c3d`; takes a 7–64 character hex SHA (never a branch or tag name) and no `#L` line range
+- `rdm:src@<sha>` — e.g. `rdm:src@a1b2c3d`; takes a 7–64 character hex SHA (never a branch or tag name) and no `#` line range or heading
 
 ```bash
 rdm link check {proj_flag}                       # validate every rdm: link in the project (CI-friendly, nonzero on anything broken)
@@ -223,13 +224,14 @@ rdm link resolve rdm:task/fix-login {proj_flag}  # resolve a single URI given on
 rdm backlinks task/fix-login {proj_flag}         # documents that reference this item
 rdm backlinks rdm:src@<sha> {proj_flag}          # reviews and documents that reference this commit
 rdm backlinks rdm:src/<path>[@<rev>][#L<a>-L<b>] {proj_flag}  # review comments and documents annotating this code (any revision unless @rev)
+rdm backlinks 'rdm:src/<path>.md#<heading>' {proj_flag}  # the same for one heading of a markdown file
 ```
 
 Rules:
 
 - Use exact slugs and stems as printed by rdm — never invent or paraphrase one. Run `rdm search <topic> {proj_flag}` first if you're not sure an item exists yet.
 - Pin a code link with the revision from `git rev-parse HEAD` in the source repo, or omit `@rev` inside a phase or task body to let it fall back to that item's own stamped `commit` field once one is recorded.
-- Before finalizing a body edit, run `rdm link check --on <ref> {proj_flag}` (e.g. `--on task/<slug>` or `--on phase/<roadmap-slug>/<stem>`) and treat a nonzero exit as a blocking issue — a dangling item link or a code link whose path doesn't exist at its pinned revision — to fix before proceeding. A commit link whose SHA isn't found in the source checkout is reported but does not make the exit nonzero.
+- Before finalizing a body edit, run `rdm link check --on <ref> {proj_flag}` (e.g. `--on task/<slug>` or `--on phase/<roadmap-slug>/<stem>`) and treat a nonzero exit as a blocking issue — a dangling item link, or a code link whose path or heading doesn't exist at its pinned revision — to fix before proceeding. A commit link whose SHA isn't found in the source checkout is reported but does not make the exit nonzero.
 
 ## Token spend
 

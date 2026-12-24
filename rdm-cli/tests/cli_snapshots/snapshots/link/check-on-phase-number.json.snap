@@ -23,6 +23,7 @@ status: 1
   "diagnostics": [],
   "links_checked": 3,
   "missing_at_rev": [],
+  "missing_headings": [],
   "on": "phase/alpha/phase-10-ten",
   "path_verification_skipped": "not inside a source-repo checkout",
   "unresolved_commits": []

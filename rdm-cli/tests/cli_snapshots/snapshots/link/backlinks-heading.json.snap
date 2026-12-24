@@ -1,0 +1,23 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm backlinks rdm:src/docs/guide.md#set-up --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "document": "task/heading-links",
+    "found_in": "body",
+    "heading": "set-up",
+    "kind": "task",
+    "level": "heading",
+    "link": "rdm:src/docs/guide.md#set-up",
+    "path": "docs/guide.md",
+    "range_end": 42,
+    "range_start": 5,
+    "slug": "heading-links",
+    "unverified": false
+  }
+]
+--- stderr
+--- end

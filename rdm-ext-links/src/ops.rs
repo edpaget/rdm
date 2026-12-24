@@ -28,10 +28,12 @@ use rdm_core::kind_links::{AnnotationQuery, PartAnnotation, TargetLevel};
 use rdm_core::model::{Project, revs_match};
 use rdm_kernel::Doc;
 use rdm_kernel::edge::{Edge, EdgeFilter, EdgeTable, LINKS_TO, Locator};
+use rdm_kernel::heading::{Heading, headings};
 use rdm_kernel::kind::{Backlink, DocRef, FieldCommit, Found, Kind, KindRegistry, SRC};
-use rdm_kernel::link::{Link, LinkParseError};
+use rdm_kernel::link::{CodeFragment, Link, LinkParseError};
 use rdm_kernel::source::{
-    Presence, SourceObjectKind, SourceObjectLookup, SourceRepo, commit_presence, path_presence,
+    Presence, SourceEntry, SourceObjectKind, SourceObjectLookup, SourceRepo, commit_presence,
+    path_presence,
 };
 use rdm_kernel::store::Store;
 use serde::Serialize;
@@ -63,8 +65,9 @@ pub enum Resolved {
         /// explicit `@rev` nor a stamped commit was available (the web URL,
         /// if any, then falls back further to the project's default branch).
         rev: Option<String>,
-        /// The line range carried over from the link, unvalidated.
-        lines: Option<(u32, Option<u32>)>,
+        /// The line range or heading carried over from the link,
+        /// unvalidated.
+        fragment: Option<CodeFragment>,
         /// The GitHub-style web URL for this reference, or `None` when the
         /// project has no `source` configured.
         web_url: Option<String>,
@@ -106,20 +109,21 @@ pub enum BacklinkTarget {
         /// The commit SHA as given (7–64 hex characters).
         rev: String,
     },
-    /// A source path, optionally at a revision, optionally a line range —
-    /// the `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]` grammar, reused verbatim.
+    /// A source path, optionally at a revision, optionally a line range or a
+    /// heading of a markdown file — the
+    /// `rdm:src/<path>[@<rev>][#L<a>[-L<b>]|#<heading>]` grammar, reused
+    /// verbatim.
     ///
-    /// A missing `rev` or `lines` means "no narrowing": any revision, and
-    /// the whole file.
+    /// A missing `rev` or `fragment` means "no narrowing": any revision,
+    /// and the whole file.
     Code {
         /// Repo-relative path, normalized by
         /// [`rdm_core::paths::normalize_source_path`].
         path: String,
         /// Revision (SHA, branch or tag) to narrow to, as written.
         rev: Option<String>,
-        /// Line range to narrow to: `(start, None)` for a single line,
-        /// `(start, Some(end))` for an inclusive range.
-        lines: Option<(u32, Option<u32>)>,
+        /// Line range or heading to narrow to.
+        fragment: Option<CodeFragment>,
     },
 }
 
@@ -132,18 +136,22 @@ impl From<DocRef> for BacklinkTarget {
 impl BacklinkTarget {
     /// A human label for the target: [`DocRef::label`] for a document
     /// (`task/<slug>`, …), `src@<rev>` for a commit, and
-    /// `src/<path>[@<rev>][#L<a>[-L<b>]]` for a path — each the same
-    /// reference syntax `rdm backlinks` accepts.
+    /// `src/<path>[@<rev>][#L<a>[-L<b>]|#<heading>]` for a path — each the
+    /// same reference syntax `rdm backlinks` accepts.
     #[must_use]
     pub fn label(&self) -> String {
         match self {
             BacklinkTarget::Item(doc) => doc.label(),
             BacklinkTarget::Commit { rev } => format!("src@{rev}"),
-            BacklinkTarget::Code { path, rev, lines } => {
+            BacklinkTarget::Code {
+                path,
+                rev,
+                fragment,
+            } => {
                 let link = Link::Code {
                     path: path.clone(),
                     rev: rev.clone(),
-                    lines: *lines,
+                    fragment: fragment.clone(),
                 }
                 .to_string();
                 link.strip_prefix("rdm:").unwrap_or(&link).to_string()
@@ -441,10 +449,11 @@ pub struct CodeAnnotation {
     /// else its document's stamped commit), or none when it is floating.
     pub link: Link,
     /// How specific the annotation is: [`TargetLevel::Range`],
-    /// [`TargetLevel::File`] or [`TargetLevel::Commit`] — never
-    /// [`TargetLevel::PlanItem`].
+    /// [`TargetLevel::Heading`], [`TargetLevel::File`] or
+    /// [`TargetLevel::Commit`] — never [`TargetLevel::PlanItem`].
     ///
     /// [`TargetLevel::Range`]: rdm_core::kind_links::TargetLevel::Range
+    /// [`TargetLevel::Heading`]: rdm_core::kind_links::TargetLevel::Heading
     /// [`TargetLevel::File`]: rdm_core::kind_links::TargetLevel::File
     /// [`TargetLevel::Commit`]: rdm_core::kind_links::TargetLevel::Commit
     /// [`TargetLevel::PlanItem`]: rdm_core::kind_links::TargetLevel::PlanItem
@@ -624,26 +633,21 @@ pub fn item_ref_path(
 /// `repo` may or may not end with a trailing `/` — exactly one is trimmed
 /// before appending `/blob/{rev}/{path}`, so
 /// `https://github.com/org/repo` and `https://github.com/org/repo/` produce
-/// byte-identical output. `lines` appends a `#L<start>[-L<end>]` fragment in
-/// GitHub's own format (1-based, inclusive): omitted when `lines` is
-/// `None`, `#L<start>` (not `#L<start>-L<start>`) when the range's start and
-/// end are equal, `#L<start>-L<end>` otherwise.
+/// byte-identical output. `fragment` appends GitHub's own fragment, and is
+/// omitted when `None`. For lines (1-based, inclusive) that is `#L<start>`
+/// (not `#L<start>-L<start>`) when the range's start and end are equal,
+/// `#L<start>-L<end>` otherwise; for a heading, `#<heading>`.
 #[must_use]
-pub fn build_web_url(
-    repo: &str,
-    rev: &str,
-    path: &str,
-    lines: Option<(u32, Option<u32>)>,
-) -> String {
+pub fn build_web_url(repo: &str, rev: &str, path: &str, fragment: Option<&CodeFragment>) -> String {
     let repo = repo.strip_suffix('/').unwrap_or(repo);
-    let mut url = format!("{repo}/blob/{rev}/{path}");
-    if let Some((start, end)) = lines {
-        match end {
-            Some(end) if end != start => url.push_str(&format!("#L{start}-L{end}")),
-            _ => url.push_str(&format!("#L{start}")),
+    let url = format!("{repo}/blob/{rev}/{path}");
+    match fragment {
+        None => url,
+        Some(CodeFragment::Lines(start, Some(end))) if start == end => {
+            format!("{url}#{}", CodeFragment::Lines(*start, None))
         }
+        Some(fragment) => format!("{url}#{fragment}"),
     }
-    url
 }
 
 /// Resolves a code reference (`rdm:src/...`) against a project's `source`
@@ -678,8 +682,9 @@ pub fn build_web_url(
 ///
 /// Does not fail today — path/rev validity is out of scope here: this
 /// resolves from `project.source` alone and reads no repository. Verifying a
-/// path against a source repository is [`verify_source_links`]'s job, when a
-/// caller hands it a [`SourceRepo`]. Returns [`Result`] for API symmetry with
+/// path or a heading against a source repository is
+/// [`verify_source_links`]'s job, when a caller hands it a [`SourceRepo`].
+/// Returns [`Result`] for API symmetry with
 /// [`resolve_item_link`]/[`resolve_link`] and so a future validating
 /// variant is a non-breaking change.
 #[allow(clippy::unnecessary_wraps)]
@@ -688,7 +693,7 @@ pub fn resolve_code_link(
     containing_commit: Option<&str>,
     path: &str,
     explicit_rev: Option<&str>,
-    lines: Option<(u32, Option<u32>)>,
+    fragment: Option<&CodeFragment>,
 ) -> Result<Resolved> {
     let rev = explicit_rev
         .map(String::from)
@@ -698,12 +703,12 @@ pub fn resolve_code_link(
             .clone()
             .or_else(|| source.default_branch.clone())
             .unwrap_or_else(|| "main".to_string());
-        build_web_url(&source.repo, &rev_or_default, path, lines)
+        build_web_url(&source.repo, &rev_or_default, path, fragment)
     });
     Ok(Resolved::Code {
         path: path.to_string(),
         rev,
-        lines,
+        fragment: fragment.cloned(),
         web_url,
     })
 }
@@ -800,14 +805,18 @@ pub fn resolve_link(
             }
             Ok(resolved)
         }
-        Link::Code { path, rev, lines } => {
+        Link::Code {
+            path,
+            rev,
+            fragment,
+        } => {
             let project_doc = rdm_core::io::load_project(store, project)?;
             resolve_code_link(
                 &project_doc.frontmatter,
                 containing_commit,
                 path,
                 rev.as_deref(),
-                *lines,
+                fragment.as_ref(),
             )
         }
         Link::Commit { rev } => {
@@ -1130,13 +1139,21 @@ fn body_link(kinds: &KindRegistry, edge: &Edge) -> Option<(ReferringDoc, Range<u
 ///   sides resolved through [`SourceRepo::rev_parse`] at query time; a
 ///   floating document link is excluded.
 /// - `#L<a>[-L<b>]` keeps a range-level entry whose inclusive range overlaps
-///   the query's, and always keeps a file-level entry (it annotates every
-///   line). Ranges are compared by number as recorded, never translated
-///   across revisions.
+///   the query's, a heading-level entry whose heading's section does, and
+///   always a file-level entry (it annotates every line). Ranges are
+///   compared by number as recorded, never translated across revisions.
+/// - `#<heading>` keeps a heading-level entry that names the same heading, a
+///   range-level entry that overlaps that heading's section, and always a
+///   file-level entry.
+/// - A heading's section is read at the entry's own revision, or at the
+///   source's `HEAD` for a floating link. An entry to compare with a heading
+///   its revision lacks is dropped; one whose revision cannot be read is
+///   kept, since nothing shows that it does not match.
 /// - A path with no annotations is `Ok(vec![])` only when it is a file at
-///   the query's revision (or the source's `HEAD`); see `# Errors` for the
-///   rest. Existence is checked only for an empty answer, so a path absent
-///   at `HEAD` but annotated at an older commit still returns its entries.
+///   the query's revision (or the source's `HEAD`), one that has the queried
+///   heading, if any; see `# Errors` for the rest. Existence is checked only
+///   for an empty answer, so a path absent at `HEAD` but annotated at an
+///   older commit still returns its entries.
 ///
 /// Results are sorted like [`backlinks`]: by [`ReferringDoc`], then within one
 /// document body links, then fields, then the anchor.
@@ -1156,6 +1173,8 @@ fn body_link(kinds: &KindRegistry, edge: &Edge) -> Option<(ReferringDoc, Range<u
 ///   nothing and the path does not exist at the checked revision.
 /// - [`crate::error::Error::SourcePathNotAFile`] when a path query finds
 ///   nothing and the path is a directory or a submodule there.
+/// - [`crate::error::Error::SourceHeadingNotFound`] when a heading query
+///   finds nothing and the file has no such heading there.
 /// - Any error `source` itself returns (the repository is unreadable), and
 ///   the store errors [`backlinks`] documents.
 pub fn code_annotations(
@@ -1173,9 +1192,17 @@ pub fn code_annotations(
         (BacklinkTarget::Commit { .. }, AnnotationQuery::Commit { rev }) => {
             commit_annotations(kinds, store, table, project, rev, parts)?
         }
-        (BacklinkTarget::Code { lines, .. }, AnnotationQuery::Path { path, pinned }) => {
+        (BacklinkTarget::Code { fragment, .. }, AnnotationQuery::Path { path, pinned }) => {
             path_annotations(
-                kinds, store, table, source, project, &path, pinned, *lines, parts,
+                kinds,
+                store,
+                table,
+                source,
+                project,
+                &path,
+                pinned,
+                fragment.as_ref(),
+                parts,
             )?
         }
         // `annotation_query` answers a commit for a commit and a path for a
@@ -1291,7 +1318,7 @@ fn path_annotations(
     project: &str,
     path: &str,
     pinned: Option<String>,
-    lines: Option<(u32, Option<u32>)>,
+    fragment: Option<&CodeFragment>,
     parts: Vec<CodeAnnotation>,
 ) -> Result<Vec<CodeAnnotation>> {
     let mut out = Vec::new();
@@ -1305,7 +1332,7 @@ fn path_annotations(
         let Link::Code {
             path: found,
             rev: found_rev,
-            lines: found_lines,
+            fragment: found_fragment,
         } = &edge.target
         else {
             continue;
@@ -1320,7 +1347,6 @@ fn path_annotations(
         let Some((document, range)) = body_link(kinds, edge) else {
             continue;
         };
-        let found_lines = *found_lines;
         let effective = match found_rev {
             Some(found_rev) => Some(found_rev.clone()),
             None => match stamped.get(&edge.source) {
@@ -1359,12 +1385,12 @@ fn path_annotations(
             link: Link::Code {
                 path: path.to_string(),
                 rev: effective,
-                lines: found_lines,
+                fragment: found_fragment.clone(),
             },
-            level: if found_lines.is_some() {
-                TargetLevel::Range
-            } else {
-                TargetLevel::File
+            level: match found_fragment {
+                Some(CodeFragment::Lines(..)) => TargetLevel::Range,
+                Some(CodeFragment::Heading(_)) => TargetLevel::Heading,
+                None => TargetLevel::File,
             },
             reason: None,
             unverified: false,
@@ -1374,39 +1400,107 @@ fn path_annotations(
     // Parts: range- and file-level anchors on this path.
     out.extend(parts);
 
-    if let Some(query) = lines {
-        let query = inclusive_lines(query);
-        out.retain(|entry| match (entry.level, &entry.link) {
-            (
-                TargetLevel::Range,
-                Link::Code {
-                    lines: Some(found), ..
-                },
-            ) => {
-                let found = inclusive_lines(*found);
-                found.0 <= query.1 && query.0 <= found.1
-            }
-            // A file-level entry annotates every line.
+    if let Some(query) = fragment {
+        let mut files = HeadingReads::new(source);
+        out.retain(|entry| match &entry.link {
+            Link::Code {
+                rev,
+                fragment: Some(found),
+                ..
+            } => fragments_meet(&mut files, path, rev.as_deref(), query, found),
+            // A file-level entry annotates every line and heading.
             _ => true,
         });
     }
 
     if out.is_empty() {
-        classify_empty_path(source, path, pinned)?;
+        let heading = fragment.and_then(CodeFragment::heading);
+        classify_empty_path(source, path, pinned, heading)?;
     }
     Ok(out)
 }
 
-/// A `(start, end?)` line range as an inclusive `(start, end)` pair — a
-/// single line `L<n>` is `(n, n)`.
-fn inclusive_lines((start, end): (u32, Option<u32>)) -> (u32, u32) {
-    (start, end.unwrap_or(start))
+/// Whether an entry on `found` of `path` at `rev` (`HEAD` for a floating
+/// one) annotates what the query `query` names: overlapping lines, the same
+/// heading, or lines that overlap a heading's section at `rev`. A section
+/// that cannot be read counts as met, since nothing shows that it is not.
+fn fragments_meet(
+    files: &mut HeadingReads<'_, impl SourceRepo>,
+    path: &str,
+    rev: Option<&str>,
+    query: &CodeFragment,
+    found: &CodeFragment,
+) -> bool {
+    let (start, end, heading) = match (query, found) {
+        (CodeFragment::Heading(query), CodeFragment::Heading(found)) => return query == found,
+        (CodeFragment::Lines(a, b), CodeFragment::Lines(c, d)) => {
+            return *c <= b.unwrap_or(*a) && *a <= d.unwrap_or(*c);
+        }
+        (CodeFragment::Lines(start, end), CodeFragment::Heading(heading))
+        | (CodeFragment::Heading(heading), CodeFragment::Lines(start, end)) => {
+            (*start, end.unwrap_or(*start), heading)
+        }
+    };
+    match files.at(rev.unwrap_or("HEAD"), path) {
+        FileHeadings::Read(headings) => headings
+            .iter()
+            .find(|h| h.slug == *heading)
+            .is_some_and(|h| h.lines.0 <= end && start <= h.lines.1),
+        FileHeadings::NoFile => false,
+        FileHeadings::Unreadable => true,
+    }
+}
+
+/// The headings of one path at one revision, as far as a read can tell.
+enum FileHeadings {
+    /// The headings of what the path holds: none for a directory.
+    Read(Vec<Heading>),
+    /// The revision was read, and it holds nothing readable at the path:
+    /// nothing at all, or a submodule.
+    NoFile,
+    /// The revision does not resolve, or the read failed.
+    Unreadable,
+}
+
+/// The [`FileHeadings`] of a source repository, each path read once per
+/// revision.
+struct HeadingReads<'s, S> {
+    source: &'s S,
+    read: HashMap<(String, String), FileHeadings>,
+}
+
+impl<'s, S: SourceRepo> HeadingReads<'s, S> {
+    fn new(source: &'s S) -> Self {
+        HeadingReads {
+            source,
+            read: HashMap::new(),
+        }
+    }
+
+    fn at(&mut self, rev: &str, path: &str) -> &FileHeadings {
+        self.read
+            .entry((rev.to_string(), path.to_string()))
+            .or_insert_with(|| match self.source.read_at(rev, path) {
+                Ok(SourceEntry::Blob(bytes)) => {
+                    FileHeadings::Read(headings(&String::from_utf8_lossy(&bytes)))
+                }
+                Ok(SourceEntry::Tree) => FileHeadings::Read(Vec::new()),
+                Ok(SourceEntry::PathMissing | SourceEntry::Gitlink) => FileHeadings::NoFile,
+                Ok(SourceEntry::RevMissing) | Err(_) => FileHeadings::Unreadable,
+            })
+    }
 }
 
 /// Tells an empty path query's "nothing annotates this file" apart from
-/// "there is no such file": `Ok(())` only when `path` is a file at `pinned`
-/// (or, with no revision, at the source's `HEAD`).
-fn classify_empty_path(source: &impl SourceRepo, path: &str, pinned: Option<String>) -> Result<()> {
+/// "there is no such file" and "the file has no such heading": `Ok(())` only
+/// when `path` is a file at `pinned` (or, with no revision, at the source's
+/// `HEAD`) and has `heading`, if one was asked for.
+fn classify_empty_path(
+    source: &impl SourceRepo,
+    path: &str,
+    pinned: Option<String>,
+    heading: Option<&str>,
+) -> Result<()> {
     let rev = match pinned {
         Some(pinned) => pinned,
         None => source
@@ -1416,7 +1510,19 @@ fn classify_empty_path(source: &impl SourceRepo, path: &str, pinned: Option<Stri
                 location: source.location(),
             })?,
     };
-    match source.read_at(&rev, path)?.lookup() {
+    let entry = source.read_at(&rev, path)?;
+    if let (SourceEntry::Blob(bytes), Some(heading)) = (&entry, heading)
+        && !headings(&String::from_utf8_lossy(bytes))
+            .iter()
+            .any(|h| h.slug == heading)
+    {
+        return Err(Error::SourceHeadingNotFound {
+            path: path.to_string(),
+            heading: heading.to_string(),
+            rev,
+        });
+    }
+    match entry.lookup() {
         SourceObjectLookup::Kind(SourceObjectKind::Blob) => Ok(()),
         SourceObjectLookup::Kind(found) => Err(Error::SourcePathNotAFile {
             path: path.to_string(),
@@ -1441,8 +1547,8 @@ fn classify_empty_path(source: &impl SourceRepo, path: &str, pinned: Option<Stri
 /// one starting with `src@` or `src/`, names the source repository and is
 /// parsed with the link grammar over `kinds`: a commit link (`src@<sha>`,
 /// abbreviated or full) becomes [`BacklinkTarget::Commit`], and a code link
-/// (`src/<path>[@<rev>][#L<a>[-L<b>]]`) becomes [`BacklinkTarget::Code`]
-/// with its path normalized by [`rdm_core::paths::normalize_source_path`].
+/// (`src/<path>[@<rev>][#L<a>[-L<b>]|#<heading>]`) becomes
+/// [`BacklinkTarget::Code`] with its path normalized by [`rdm_core::paths::normalize_source_path`].
 /// Anything else is a document reference, wrapped in
 /// [`BacklinkTarget::Item`]. A document of a kind `kinds` registers that is
 /// not a plan item (a review, a run) is named as a link names it; every
@@ -1477,13 +1583,21 @@ pub fn parse_backlink_target(
         };
         return match rdm_kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
             Ok(Link::Commit { rev }) => Ok(BacklinkTarget::Commit { rev }),
-            Ok(Link::Code { path, rev, lines }) => {
+            Ok(Link::Code {
+                path,
+                rev,
+                fragment,
+            }) => {
                 if rev.as_deref() == Some("") {
                     return Err(invalid("empty revision after '@'".to_string()));
                 }
                 let path = rdm_core::paths::normalize_source_path(&path)
                     .map_err(|e| invalid(e.to_string()))?;
-                Ok(BacklinkTarget::Code { path, rev, lines })
+                Ok(BacklinkTarget::Code {
+                    path,
+                    rev,
+                    fragment,
+                })
             }
             Ok(Link::Doc(_) | Link::Part { .. }) => Err(invalid(
                 "not a source-repository reference — expected rdm:src@<sha> or rdm:src/<path>"
@@ -1875,8 +1989,8 @@ pub struct DanglingLink {
 
 /// One `rdm:src/` code link found while checking a project or document,
 /// carried forward so [`verify_source_links`] can additionally verify the
-/// path exists at the pinned revision, when the caller has a source
-/// repository to hand it.
+/// path, and the heading it names, exist at the pinned revision, when the
+/// caller has a source repository to hand it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeLinkFinding {
     /// The document the link was found in.
@@ -1889,6 +2003,8 @@ pub struct CodeLinkFinding {
     /// `None` when neither an explicit `@rev` nor a stamped commit was
     /// available.
     pub rev: Option<String>,
+    /// The slug of the heading the link names, if it names one.
+    pub heading: Option<String>,
 }
 
 /// One `rdm:src@<sha>` commit link found while checking a project or
@@ -1939,16 +2055,33 @@ pub struct MissingAtRevFinding {
     pub rev: String,
 }
 
+/// A code link to a heading its file does not have at its pinned revision,
+/// found by [`verify_source_links`]. A link whose file is missing there is a
+/// [`MissingAtRevFinding`] instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingHeadingFinding {
+    /// The document the link was found in.
+    pub document: ReferringDoc,
+    /// Byte range of the link within that document's body.
+    pub byte_range: Range<usize>,
+    /// Path to the file, relative to the source repository root.
+    pub path: String,
+    /// The slug of the heading the link names.
+    pub heading: String,
+    /// The revision the file was read at.
+    pub rev: String,
+}
+
 /// The result of checking a project (or one document) for broken `rdm:`
 /// links — the aggregation [`check_project`]/[`check_document`] build by
 /// resolving every link [`rdm_kernel::link::extract_links`] finds.
 ///
-/// `missing_at_rev`, `unresolved_commits`, and `path_verification_skipped`
-/// are never populated by
+/// `missing_at_rev`, `missing_headings`, `unresolved_commits`, and
+/// `path_verification_skipped` are never populated by
 /// [`check_project`]/[`check_document`] themselves: they read the plan repo
 /// only. A caller with a source repository — the links extension's
 /// `link.check` — hands it to [`verify_source_links`], which
-/// fills in `missing_at_rev` and `unresolved_commits` from
+/// fills in the first three from
 /// [`code_links`](Self::code_links) and [`commit_links`](Self::commit_links)
 /// through the read-only [`SourceRepo`] port; a caller with none sets
 /// `path_verification_skipped` instead. This keeps one
@@ -1980,6 +2113,10 @@ pub struct LinkCheckReport {
     /// checkout-aware verification pass. Always empty from
     /// [`check_project`]/[`check_document`] themselves.
     pub missing_at_rev: Vec<MissingAtRevFinding>,
+    /// Code links to a heading their file lacks at the pinned revision,
+    /// found by the same pass and broken as a missing path is. Always empty
+    /// from [`check_project`]/[`check_document`] themselves.
+    pub missing_headings: Vec<MissingHeadingFinding>,
     /// Commit links whose revision did not resolve in the verifying
     /// checkout — a dangling rev and an inconclusive one (e.g. a shallow
     /// clone lacking the commit) are the same observation here. **Non-fatal**:
@@ -2079,12 +2216,16 @@ pub fn item_path_for(
 
 /// Verifies a report's code and commit links against a source repository,
 /// read only through the [`SourceRepo`] port, filling in
-/// [`LinkCheckReport::missing_at_rev`] and
+/// [`LinkCheckReport::missing_at_rev`],
+/// [`LinkCheckReport::missing_headings`] and
 /// [`LinkCheckReport::unresolved_commits`].
 ///
 /// Each code link is checked at its own revision, or at `default_rev` when
 /// it carries none, with [`path_presence`]: a missing path, or a submodule,
-/// is recorded in `missing_at_rev`. Each commit link is checked with
+/// is recorded in `missing_at_rev`. A link that names a heading is recorded
+/// in `missing_headings` instead when the path is there but has no such
+/// heading ([`rdm_kernel::heading::headings`]); each file is read once per
+/// revision for that. Each commit link is checked with
 /// [`commit_presence`]: a revision that does not resolve is recorded in
 /// `unresolved_commits`. An inconclusive answer — a revision this repository
 /// cannot resolve, or a read that fails — is skipped, fail-open, never
@@ -2116,30 +2257,53 @@ pub fn item_path_for(
 /// }).unwrap();
 /// let source = MemorySourceRepo::new()
 ///     .with_rev("main", &"a".repeat(40))
-///     .with_file("main", "src/lib.rs", "fn main() {}\n");
-/// let link = |path: &str| CodeLinkFinding {
+///     .with_file("main", "guide.md", "# Usage\n");
+/// let link = |path: &str, heading: &str| CodeLinkFinding {
 ///     document: ReferringDoc::new(&kinds, &DocRef::new("widget", "w"), None).unwrap(),
 ///     byte_range: 0..1,
 ///     path: path.to_string(),
 ///     rev: None,
+///     heading: Some(heading.to_string()),
 /// };
 /// let mut report = LinkCheckReport {
-///     code_links: vec![link("src/lib.rs"), link("gone.rs")],
+///     code_links: vec![link("guide.md", "usage"), link("guide.md", "setup"), link("gone.md", "x")],
 ///     ..LinkCheckReport::default()
 /// };
 /// verify_source_links(&source, "main", &mut report);
 /// assert_eq!(report.missing_at_rev.len(), 1);
-/// assert_eq!(report.missing_at_rev[0].path, "gone.rs");
+/// assert_eq!(report.missing_at_rev[0].path, "gone.md");
 /// assert_eq!(report.missing_at_rev[0].rev, "main");
+/// assert_eq!(report.missing_headings.len(), 1);
+/// assert_eq!(report.missing_headings[0].heading, "setup");
 /// ```
 pub fn verify_source_links(
     source: &impl SourceRepo,
     default_rev: &str,
     report: &mut LinkCheckReport,
 ) {
+    let mut files = HeadingReads::new(source);
     for link in &report.code_links {
         let rev = link.rev.clone().unwrap_or_else(|| default_rev.to_string());
-        if path_presence(source, &rev, &link.path) == Presence::Missing {
+        let path_missing = match &link.heading {
+            None => path_presence(source, &rev, &link.path) == Presence::Missing,
+            Some(heading) => match files.at(&rev, &link.path) {
+                FileHeadings::Read(headings) => {
+                    if !headings.iter().any(|h| h.slug == *heading) {
+                        report.missing_headings.push(MissingHeadingFinding {
+                            document: link.document.clone(),
+                            byte_range: link.byte_range.clone(),
+                            path: link.path.clone(),
+                            heading: heading.clone(),
+                            rev: rev.clone(),
+                        });
+                    }
+                    false
+                }
+                FileHeadings::NoFile => true,
+                FileHeadings::Unreadable => false,
+            },
+        };
+        if path_missing {
             report.missing_at_rev.push(MissingAtRevFinding {
                 document: link.document.clone(),
                 byte_range: link.byte_range.clone(),
@@ -2192,12 +2356,24 @@ fn check_body(
                     target: link.doc_label().unwrap_or_default(),
                 });
             }
-            (Link::Code { .. }, Resolved::Code { path, rev, .. }) => {
+            (
+                Link::Code { .. },
+                Resolved::Code {
+                    path,
+                    rev,
+                    fragment,
+                    ..
+                },
+            ) => {
                 report.code_links.push(CodeLinkFinding {
                     document: doc_ref.clone(),
                     byte_range: range,
                     path,
                     rev,
+                    heading: fragment
+                        .as_ref()
+                        .and_then(CodeFragment::heading)
+                        .map(str::to_string),
                 });
             }
             (Link::Commit { .. }, Resolved::Commit { rev, .. }) => {

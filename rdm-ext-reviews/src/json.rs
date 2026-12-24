@@ -1268,7 +1268,7 @@ mod tests {
                 link: rdm_kernel::link::Link::Code {
                     path: "src/lib.rs".to_string(),
                     rev: Some(head.clone()),
-                    lines: Some((2, None)),
+                    fragment: Some(rdm_kernel::link::CodeFragment::Lines(2, None)),
                 },
                 level: TargetLevel::Range,
                 reason: None,

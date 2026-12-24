@@ -25,6 +25,8 @@ pub mod view {
         #[serde(default)]
         missing_at_rev: Vec<Finding>,
         #[serde(default)]
+        missing_headings: Vec<Finding>,
+        #[serde(default)]
         unresolved_commits: Vec<Finding>,
         #[serde(default)]
         path_verification_skipped: Option<String>,
@@ -43,6 +45,8 @@ pub mod view {
         error: String,
         #[serde(default)]
         path: String,
+        #[serde(default)]
+        heading: String,
         #[serde(default)]
         rev: String,
         #[serde(default)]
@@ -64,6 +68,8 @@ pub mod view {
         line: Option<u64>,
         #[serde(default)]
         end_line: Option<u64>,
+        #[serde(default)]
+        heading: Option<String>,
         #[serde(default)]
         web_url: Option<String>,
         #[serde(default)]
@@ -158,7 +164,8 @@ pub mod view {
 
     /// `link.check`: how many links were checked, then a heading and a table
     /// for each kind of finding — dangling links, parse errors, code links
-    /// missing at their revision, and commit links that did not resolve
+    /// missing at their revision, code links to a heading their file lacks
+    /// there, and commit links that did not resolve
     /// (reported, never failing) — then how many problems were found, or
     /// that every link resolves, and why path verification was skipped.
     ///
@@ -204,6 +211,23 @@ pub mod view {
         );
         view = section(
             view,
+            "Missing headings",
+            &["Document", "Path", "Heading", "Rev"],
+            report
+                .missing_headings
+                .iter()
+                .map(|m| {
+                    vec![
+                        m.document.clone(),
+                        m.path.clone(),
+                        m.heading.clone(),
+                        m.rev.clone(),
+                    ]
+                })
+                .collect(),
+        );
+        view = section(
+            view,
             "Unresolved commits (reported, not failing)",
             &["Document", "Link", "Rev"],
             report
@@ -218,7 +242,10 @@ pub mod view {
                 })
                 .collect(),
         );
-        let broken = report.dangling.len() + report.diagnostics.len() + report.missing_at_rev.len();
+        let broken = report.dangling.len()
+            + report.diagnostics.len()
+            + report.missing_at_rev.len()
+            + report.missing_headings.len();
         view = if broken == 0 {
             view.paragraph("All links resolve cleanly.")
         } else {
@@ -231,7 +258,7 @@ pub mod view {
     }
 
     /// Where a resolved link points: an item's path, a code link's
-    /// `path@rev#La-Lb`, a commit's revision, or why it did not resolve —
+    /// `path@rev#La-Lb` or `path@rev#heading`, a commit's revision, or why it did not resolve —
     /// with its web URL, when it has one.
     fn target(resolved: &Resolved) -> String {
         let mut text = match resolved.kind.as_str() {
@@ -241,8 +268,8 @@ pub mod view {
                 if let Some(rev) = &resolved.rev {
                     text.push_str(&format!("@{rev}"));
                 }
-                if let Some(lines) = lines(resolved) {
-                    text.push_str(&format!("#{lines}"));
+                if let Some(fragment) = lines(resolved).or_else(|| resolved.heading.clone()) {
+                    text.push_str(&format!("#{fragment}"));
                 }
                 text
             }
@@ -298,7 +325,7 @@ pub mod view {
     }
 
     /// `link.resolve`: the link's kind and every part of its resolution it
-    /// has — path, revision, lines, whether it exists, its web URL, why it
+    /// has — path, revision, lines or heading, whether it exists, its web URL, why it
     /// did not resolve — and, for a link to a review, what the review is of
     /// and the resolution of the comment it names.
     ///
@@ -316,6 +343,9 @@ pub mod view {
         }
         if let Some(lines) = lines(&resolved) {
             fields.push(("Lines", lines));
+        }
+        if let Some(heading) = &resolved.heading {
+            fields.push(("Heading", heading.clone()));
         }
         if let Some(exists) = resolved.exists {
             fields.push(("Exists", yes_no(exists).to_string()));
@@ -522,6 +552,7 @@ pub mod view {
                 "dangling": [finding("task/a", json!({ "uri": "rdm:task/gone", "target": "task/gone" }))],
                 "diagnostics": [finding("task/b", json!({ "uri": "rdm:foo/bar", "error": "unknown kind" }))],
                 "missing_at_rev": [finding("task/c", json!({ "path": "src/x.rs", "rev": "abc" }))],
+                "missing_headings": [finding("task/d", json!({ "path": "docs/g.md", "heading": "setup", "rev": "abc" }))],
                 "unresolved_commits": [finding("review/r1", json!({ "uri": "rdm:src@dead", "rev": "dead", "field": "applied_commit" }))],
             }))
             .unwrap();
@@ -533,9 +564,11 @@ pub mod view {
                 "unknown kind",
                 "## Missing at revision",
                 "src/x.rs",
+                "## Missing headings",
+                "task/d    docs/g.md  setup    abc",
                 "## Unresolved commits (reported, not failing)",
                 "review/r1 [applied_commit]",
-                "3 problem(s) found.",
+                "4 problem(s) found.",
             ] {
                 assert!(text.contains(expected), "{expected:?} not in\n{text}");
             }
@@ -556,6 +589,8 @@ pub mod view {
                 { "uri": "rdm:task/a", "kind": "item", "path": "projects/p/tasks/a.md", "exists": true },
                 { "uri": "rdm:src/x.rs@abc#L2-L4", "kind": "code", "path": "x.rs", "rev": "abc",
                   "line": 2, "end_line": 4, "web_url": "https://w/x" },
+                { "uri": "rdm:src/g.md@abc#usage", "kind": "code", "path": "g.md", "rev": "abc",
+                  "heading": "usage" },
                 { "uri": "rdm:src@abc", "kind": "commit", "rev": "abc" },
                 { "uri": "rdm:task/b", "kind": "broken", "reason": "no project" },
             ]))
@@ -566,6 +601,7 @@ pub mod view {
                 "projects/p/tasks/a.md",
                 "yes",
                 "x.rs@abc#L2-L4 (https://w/x)",
+                " g.md@abc#usage",
                 "commit abc",
                 "unresolved (no project)",
             ] {
@@ -595,6 +631,10 @@ pub mod view {
                 .unwrap()
                 .text(&NoSpell);
             assert_eq!(code, "Kind: code\nPath: a.rs\nRev: abc\nLines: L5\n");
+            let heading = resolve(&json!({ "kind": "code", "path": "g.md", "heading": "usage" }))
+                .unwrap()
+                .text(&NoSpell);
+            assert_eq!(heading, "Kind: code\nPath: g.md\nHeading: usage\n");
         }
 
         #[test]

@@ -14,6 +14,8 @@ jiff = { workspace = true }
 sha2 = { workspace = true }
 serde-saphyr = { workspace = true }
 pulldown-cmark = { workspace = true }
+# The Unicode classes a heading's slug keeps (`src/heading.rs`).
+regex = { workspace = true, features = ["unicode-bool", "unicode-gencat"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }

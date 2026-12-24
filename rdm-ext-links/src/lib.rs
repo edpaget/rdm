@@ -142,7 +142,8 @@ fn operations() -> Vec<OperationSpec> {
                         "Reports dangling item links (a target that doesn't exist) and parse \
                          diagnostics (a malformed `rdm:` destination). Inside a source-repo \
                          checkout, also verifies each code link's path exists at its pinned \
-                         revision, reported as a distinct \"missing at rev\" finding; outside \
+                         revision, reported as a distinct \"missing at rev\" finding, and that \
+                         a markdown file has the heading a link names there; outside \
                          a checkout, path verification is skipped and the report says so. \
                          Exits nonzero when anything is broken — CI-friendly.",
                     ),
@@ -202,7 +203,8 @@ fn operations() -> Vec<OperationSpec> {
                          `phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`, `plan/<slug>`, \
                          `review/<id>`, or `run/<id>` — or a source-repo commit as \
                          `rdm:src@<sha>`, abbreviated or full, or a source path as \
-                         `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]` (the `rdm:` prefix is \
+                         `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]`, or a heading of a markdown \
+                         file as `rdm:src/<path>.md[@<rev>]#<heading>` (the `rdm:` prefix is \
                          optional). A path without `@<rev>` matches annotations at any revision"),
                 }),
             ),
@@ -253,8 +255,9 @@ fn operations() -> Vec<OperationSpec> {
                 json!({
                     "project": described(project(), "Project the location belongs to"),
                     "reference": described(slug(),
-                        "The code location: `rdm:src@<sha>` or \
-                         `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]` (the `rdm:` prefix is optional)"),
+                        "The code location: `rdm:src@<sha>`, \
+                         `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]` or \
+                         `rdm:src/<path>.md[@<rev>]#<heading>` (the `rdm:` prefix is optional)"),
                 }),
             ),
             object_with(&["target"]),
@@ -311,7 +314,7 @@ fn labelled(mut value: Value, labels: impl IntoIterator<Item = String>) -> Value
 
 /// `link.check`'s output: the report as JSON, each finding labelled with
 /// its document, and `broken` — whether anything dangles, fails to parse or
-/// is missing at its revision. A commit link that does not resolve is
+/// is missing at its revision, a file or a heading. A commit link that does not resolve is
 /// reported, never broken.
 fn check_output(
     report: &crate::ops::LinkCheckReport,
@@ -345,6 +348,14 @@ fn check_output(
                 .collect(),
         ),
         (
+            "missing_headings",
+            report
+                .missing_headings
+                .iter()
+                .map(|m| label(&m.document))
+                .collect(),
+        ),
+        (
             "unresolved_commits",
             report
                 .unresolved_commits
@@ -358,7 +369,8 @@ fn check_output(
     output["broken"] = Value::Bool(
         !report.dangling.is_empty()
             || !report.diagnostics.is_empty()
-            || !report.missing_at_rev.is_empty(),
+            || !report.missing_at_rev.is_empty()
+            || !report.missing_headings.is_empty(),
     );
     Ok(output)
 }
@@ -932,6 +944,7 @@ mod tests {
     fn a_report_is_broken_by_a_dangling_unparsable_or_missing_link_never_by_a_commit() {
         use crate::ops::{
             BacklinkRef, CommitLinkFinding, DanglingLink, LinkCheckReport, MissingAtRevFinding,
+            MissingHeadingFinding,
         };
         let doc = referring;
         let commit = CommitLinkFinding {
@@ -971,6 +984,20 @@ mod tests {
             ..LinkCheckReport::default()
         };
         assert_eq!(check_output(&missing, None).unwrap()["broken"], true);
+        let heading = LinkCheckReport {
+            missing_headings: vec![MissingHeadingFinding {
+                document: doc(),
+                byte_range: 0..4,
+                path: "docs/guide.md".to_string(),
+                heading: "setup".to_string(),
+                rev: "abc".to_string(),
+            }],
+            ..LinkCheckReport::default()
+        };
+        let output = check_output(&heading, None).unwrap();
+        assert_eq!(output["broken"], true);
+        assert_eq!(output["missing_headings"][0]["document"], "roadmap/r");
+        assert_eq!(output["missing_headings"][0]["heading"], "setup");
         let (_, found) = rdm_kernel::link::extract_links_in(&kinds(), "See [bad](rdm:nope/x).");
         let diagnostics = LinkCheckReport {
             diagnostics: found

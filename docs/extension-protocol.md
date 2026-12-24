@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.13`.** It is the host API version,
+**Protocol version: `0.1.14`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -132,6 +132,12 @@ that fails with it should require `"^0.1.13"`. A child
 that calls another extension's operations can be answered with it, and one that
 decodes `class` against the `0.1.12` schema then fails; as with `0.1.4`, no
 released extension does.
+
+`0.1.14` adds links to a heading of a markdown file: an edge's `code` target
+may carry `heading`, the heading's slug, where a line range carries `lines`,
+and never both. It is absent from every other edge, so the change is additive;
+an extension that does not know the key reads such a link as one to the whole
+file.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -864,7 +870,8 @@ indexes (integers), and is what decodes.
                 "start": { "type": "integer", "minimum": 1 },
                 "end": { "type": "integer", "minimum": 1 }
               }
-            }
+            },
+            "heading": { "type": "string", "$comment": "0.1.14; never beside lines" }
           }
         },
         "commit": {
@@ -1603,7 +1610,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.13"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.14"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

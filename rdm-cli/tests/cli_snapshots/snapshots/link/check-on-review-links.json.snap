@@ -41,6 +41,7 @@ status: 1
   ],
   "links_checked": 4,
   "missing_at_rev": [],
+  "missing_headings": [],
   "on": "task/review-links",
   "path_verification_skipped": "not inside a source-repo checkout",
   "unresolved_commits": []

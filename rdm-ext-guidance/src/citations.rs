@@ -99,9 +99,9 @@ mod tests {
         assert_eq!(
             cited(
                 "[a](rdm:src/src/lib.rs@deadbee#L3-L9) and [b](rdm:src/src/new.rs) in \
-                 [c](rdm:src/docs/)"
+                 [c](rdm:src/docs/) under [d](rdm:src/docs/guide.md#usage)"
             ),
-            ["docs/", "src/lib.rs", "src/new.rs"]
+            ["docs/", "docs/guide.md", "src/lib.rs", "src/new.rs"]
         );
     }
 

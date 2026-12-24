@@ -79,7 +79,7 @@ use crate::error::{Error, Result};
 use crate::model::{Anchor, Review, ReviewComment};
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::ReviewTarget;
-use rdm_kernel::link::Link;
+use rdm_kernel::link::{CodeFragment, Link};
 use rdm_kernel::source::{
     SourceEntry, SourceListing, SourceObjectKind, SourceObjectLookup, SourceRepo,
 };
@@ -1418,7 +1418,7 @@ pub fn permalink_for(head: &str, anchor: &Anchor) -> Option<Link> {
     Some(Link::Code {
         path: path.clone(),
         rev: Some(head.to_string()),
-        lines: Some((
+        fragment: Some(CodeFragment::Lines(
             *start_line,
             if end_line > start_line {
                 Some(*end_line)
@@ -2188,7 +2188,7 @@ mod tests {
                 let Link::Code {
                     path: got_path,
                     rev: got_rev,
-                    lines,
+                    fragment,
                 } = parsed
                 else {
                     panic!("expected a code link for {path:?}");
@@ -2196,8 +2196,11 @@ mod tests {
                 assert_eq!(got_path, normalized, "path did not round-trip: {path:?}");
                 assert_eq!(got_rev.as_deref(), Some(head));
                 assert_eq!(
-                    lines,
-                    Some((start_line, (end_line > start_line).then_some(end_line)))
+                    fragment,
+                    Some(CodeFragment::Lines(
+                        start_line,
+                        (end_line > start_line).then_some(end_line)
+                    ))
                 );
             }
         }

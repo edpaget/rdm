@@ -118,6 +118,9 @@ impl TryFrom<AnnotationQueryWire> for AnnotationQuery {
 pub enum TargetLevel {
     /// A line range of a source file at the reviewed head.
     Range,
+    /// A heading of a markdown source file: the level of a document's link
+    /// to one, never of a review comment.
+    Heading,
     /// A whole source file at the reviewed head.
     File,
     /// The reviewed head commit itself.
@@ -129,8 +132,8 @@ pub enum TargetLevel {
 }
 
 impl TargetLevel {
-    /// The level's JSON/text spelling: `range`, `file`, `commit` or
-    /// `plan-item`.
+    /// The level's JSON/text spelling: `range`, `heading`, `file`, `commit`
+    /// or `plan-item`.
     ///
     /// ```
     /// use rdm_core::kind_links::TargetLevel;
@@ -141,6 +144,7 @@ impl TargetLevel {
     pub fn as_str(self) -> &'static str {
         match self {
             TargetLevel::Range => "range",
+            TargetLevel::Heading => "heading",
             TargetLevel::File => "file",
             TargetLevel::Commit => "commit",
             TargetLevel::PlanItem => "plan-item",

@@ -11,7 +11,7 @@
 
 use rdm_host::{ExtensionError, Pages};
 use rdm_kernel::kind::{DocRef, KindRegistry};
-use rdm_kernel::link::Link;
+use rdm_kernel::link::{CodeFragment, Link};
 use serde_json::{Value, json};
 
 use crate::hal::HalLink;
@@ -207,15 +207,22 @@ fn classify_item(
 fn code_link(resolved: &Value) -> Option<Link> {
     let path = resolved["path"].as_str()?.to_string();
     let rev = resolved["rev"].as_str().map(str::to_string);
-    let lines = resolved["line"].as_u64().map(|start| {
-        (
+    let fragment = match resolved["line"].as_u64() {
+        Some(start) => Some(CodeFragment::Lines(
             u32::try_from(start).unwrap_or(u32::MAX),
             resolved["end_line"]
                 .as_u64()
                 .map(|end| u32::try_from(end).unwrap_or(u32::MAX)),
-        )
-    });
-    Some(Link::Code { path, rev, lines })
+        )),
+        None => resolved["heading"]
+            .as_str()
+            .map(|heading| CodeFragment::Heading(heading.to_string())),
+    };
+    Some(Link::Code {
+        path,
+        rev,
+        fragment,
+    })
 }
 
 /// Classifies a resolved code reference into its [`RenderAction`].
@@ -448,8 +455,13 @@ mod tests {
             "start": 0, "end": 3, "uri": "rdm:src@abc",
             "resolved": { "kind": "commit", "rev": "abc", "web_url": "https://e.org/commit/abc" },
         });
+        let heading = json!({
+            "start": 0, "end": 3, "uri": "rdm:src/g.md#usage",
+            "resolved": { "kind": "code", "path": "g.md", "rev": "abc", "heading": "usage" },
+        });
         for (entry, target) in [
             (code, "rdm%3Asrc/a.rs%40abc%23L2"),
+            (heading, "rdm%3Asrc/g.md%40abc%23usage"),
             (commit, "rdm%3Asrc%40abc"),
         ] {
             let mut reads = Canned::new(json!([entry]));

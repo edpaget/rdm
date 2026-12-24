@@ -2595,6 +2595,7 @@ version = "0.25.0"
 dependencies = [
  "jiff",
  "pulldown-cmark",
+ "regex",
  "serde",
  "serde-saphyr",
  "serde_json",

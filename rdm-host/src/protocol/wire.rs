@@ -25,6 +25,7 @@ use rdm_kernel::kind::{
     Alias, AliasForm, Backlink, ContributedField, DocRef, KindHooks, KindRegistry, KindSpec,
     Layout, Lifecycle, Parts, ReferenceField, Roles, StatusValue,
 };
+use rdm_kernel::link::CodeFragment;
 use rdm_kernel::query::ListedDoc;
 use rdm_kernel::source::{LinkedWorktree, ListedFile, ListedKind, SourceEntry, SourceListing};
 use rdm_kernel::store::{DirEntry, DirEntryKind, RelPath, Revision};
@@ -182,7 +183,8 @@ impl WireListedDoc {
 // Edges
 
 /// A link target: `{doc}`, `{part: {doc, fragment, number}}`, `{code:
-/// {path, rev?, lines?}}` or `{commit: {rev}}`.
+/// {path, rev?, lines?}}`, `{code: {path, rev?, heading?}}` or `{commit:
+/// {rev}}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum WireLink {
@@ -207,6 +209,10 @@ pub enum WireLink {
         /// The line range, if any.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lines: Option<WireLines>,
+        /// The slug of the heading it names in a markdown file, if any;
+        /// never beside `lines` (protocol 0.1.14).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        heading: Option<String>,
     },
     /// A whole commit.
     Commit {
@@ -240,11 +246,29 @@ impl WireLink {
                 fragment: (*fragment).to_string(),
                 number: *part,
             },
-            Link::Code { path, rev, lines } => WireLink::Code {
-                path: path.clone(),
-                rev: rev.clone(),
-                lines: lines.map(|(start, end)| WireLines { start, end }),
-            },
+            Link::Code {
+                path,
+                rev,
+                fragment,
+            } => {
+                let (lines, heading) = match fragment {
+                    Some(CodeFragment::Lines(start, end)) => (
+                        Some(WireLines {
+                            start: *start,
+                            end: *end,
+                        }),
+                        None,
+                    ),
+                    Some(CodeFragment::Heading(heading)) => (None, Some(heading.clone())),
+                    None => (None, None),
+                };
+                WireLink::Code {
+                    path: path.clone(),
+                    rev: rev.clone(),
+                    lines,
+                    heading,
+                }
+            }
             Link::Commit { rev } => WireLink::Commit { rev: rev.clone() },
         }
     }
@@ -253,7 +277,8 @@ impl WireLink {
     ///
     /// # Errors
     ///
-    /// When a document reference does not decode, or a part's number is 0.
+    /// When a document reference does not decode, a part's number is 0, or a
+    /// source path carries both lines and a heading.
     pub fn decode(self) -> Result<Link, DecodeError> {
         Ok(match self {
             WireLink::Doc(doc) => Link::Doc(decode_doc_ref(&doc)?),
@@ -271,11 +296,27 @@ impl WireLink {
                     part: number,
                 }
             }
-            WireLink::Code { path, rev, lines } => Link::Code {
+            WireLink::Code {
                 path,
                 rev,
-                lines: lines.map(|lines| (lines.start, lines.end)),
-            },
+                lines,
+                heading,
+            } => {
+                let fragment = match (lines, heading) {
+                    (Some(_), Some(_)) => {
+                        return Err(format!(
+                            "a link to both lines and a heading of `{path}`: it names one of them"
+                        ));
+                    }
+                    (Some(lines), None) => Some(CodeFragment::Lines(lines.start, lines.end)),
+                    (None, heading) => heading.map(CodeFragment::Heading),
+                };
+                Link::Code {
+                    path,
+                    rev,
+                    fragment,
+                }
+            }
             WireLink::Commit { rev } => Link::Commit { rev },
         })
     }

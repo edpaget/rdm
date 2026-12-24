@@ -11,7 +11,7 @@
 
 use std::fs;
 
-use crate::harness::{Case, Files, Suite, World, formats_of, in_project, write};
+use crate::harness::{Case, Files, Suite, World, formats_of, git, in_project, write};
 
 const SUITE: Suite = Suite {
     name: "link",
@@ -507,6 +507,54 @@ fn backlinks_to_source() {
         ("backlinks-path-missing", "rdm:src/nope.rs"),
         ("backlinks-commit-unknown", "rdm:src@deadbeef0"),
     ]));
+    SUITE.check(&cases);
+}
+
+/// A task linking a heading of `docs/guide.md` and one the file lacks.
+const HEADING_LINKS: (&str, &str) = (
+    "tasks/heading-links.md",
+    "---
+project: test
+title: Heading links
+status: open
+priority: low
+created: 2026-01-14
+---
+
+From [setup](rdm:src/docs/guide.md#set-up) to [teardown](rdm:src/docs/guide.md#tear-down).
+",
+);
+
+/// Links to a heading of a markdown file, which the last two cases commit to
+/// the source repository.
+#[test]
+fn heading_links() {
+    let mut cases = resolve(&[("resolve-heading", "rdm:src/docs/guide.md@{first}#set-up")]);
+    let committed = |cwd: &'static str, name: &str, args: &[&str]| -> Vec<Case> {
+        let (path, text) = HEADING_LINKS;
+        ["human", "json"]
+            .iter()
+            .map(|format| {
+                let mut full = args.to_vec();
+                full.extend_from_slice(&["--format", format]);
+                case_in(cwd, &format!("{name}.{format}"), &full)
+                    .after(write(&format!("{{plan}}/projects/test/{path}"), text))
+                    .after(write("{repo}/docs/guide.md", "# Guide\n\n## Set Up\n"))
+                    .after(git("{repo}", &["add", "docs/guide.md"]).unrecorded())
+                    .after(git("{repo}", &["commit", "-q", "-m", "guide"]).unrecorded())
+            })
+            .collect()
+    };
+    cases.extend(committed(
+        "{repo}",
+        "check-heading-missing",
+        &["link", "check", "--on", "task/heading-links"],
+    ));
+    cases.extend(committed(
+        "{outside}",
+        "backlinks-heading",
+        &["backlinks", "rdm:src/docs/guide.md#set-up"],
+    ));
     SUITE.check(&cases);
 }
 

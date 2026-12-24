@@ -283,7 +283,7 @@ fn a_comment_anchor_annotates_code_as_its_comment() {
         &BacklinkTarget::Code {
             path: "src/lib.rs".to_string(),
             rev: None,
-            lines: None,
+            fragment: None,
         },
     )
     .unwrap();

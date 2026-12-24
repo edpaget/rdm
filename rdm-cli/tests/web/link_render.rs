@@ -380,6 +380,22 @@ fn code_link_with_source_resolves_to_live_github_permalink_html() {
 }
 
 #[test]
+fn heading_link_with_source_renders_a_permalink_to_the_heading() {
+    let (_dir, mut store) = tmp_store();
+    seed_project_source(&mut store, "demo", "https://github.com/acme/demo");
+
+    let body = "See [how](rdm:src/docs/guide.md@abc123#getting-started).";
+    let links = resolve_body_links(&mut session(&store), "demo", None, body).unwrap();
+    let html = rdm_html::markdown::render_markdown_with_links(body, &links);
+    assert!(
+        html.contains(
+            r#"href="https://github.com/acme/demo/blob/abc123/docs/guide.md#getting-started""#
+        ),
+        "got: {html}"
+    );
+}
+
+#[test]
 fn commit_link_with_source_renders_commit_permalink() {
     let (_dir, mut store) = tmp_store();
     seed_project_source(&mut store, "demo", "https://github.com/acme/demo");

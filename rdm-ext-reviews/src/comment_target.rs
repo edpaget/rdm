@@ -230,7 +230,7 @@ fn change_target(
         link: Link::Code {
             path: path.to_string(),
             rev: Some(head.to_string()),
-            lines: None,
+            fragment: None,
         },
         level: TargetLevel::File,
         reason: Some(reason.clone()),
@@ -439,7 +439,7 @@ mod tests {
             Link::Code {
                 path: "src/lib.rs".to_string(),
                 rev: Some(HEAD.to_string()),
-                lines: None,
+                fragment: None,
             }
         );
         assert_eq!(

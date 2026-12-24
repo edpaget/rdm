@@ -85,8 +85,9 @@ already means git hooks and `.claude/hooks`. Neither word is used below.
 - **The kind registry.** For each kind: path templates, an ID template, a
   schema, and which fields hold references.
 - **Links.** `rdm:<kind>/<id>` for documents, and the existing source-repo
-  forms `rdm:src/<path>[@rev][#L..]` and `rdm:src@<sha>`. The kernel extracts
-  edges from bodies and from declared reference fields.
+  forms `rdm:src/<path>[@rev][#L..]`, `rdm:src/<path>.md[@rev]#<heading>` and
+  `rdm:src@<sha>`. The kernel extracts edges from bodies and from declared
+  reference fields.
 - **The edge table.** A bulk, filterable read of every edge in a project. This
   is wider than the hypothesis ("what does X link to / what links to X"); see
   [finding 1](#1-backlink-queries-alone-are-not-enough-for-a-graph-extension).

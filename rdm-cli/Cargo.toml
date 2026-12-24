@@ -96,7 +96,7 @@ predicates = "3"
 # The recorded command output (`tests/cli_snapshots`).
 insta = { workspace = true }
 # Masking (`tests/cli_snapshots`, `tests/common/redact.rs`).
-regex = "1"
+regex = { workspace = true, features = ["unicode-perl"] }
 # A pseudo-terminal for stdin, for what a command does only at a terminal
 # (`tests/cli_review.rs`).
 rustix = { workspace = true, features = ["fs", "pty"] }

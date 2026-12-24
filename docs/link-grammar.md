@@ -19,6 +19,7 @@ the web UI's renderer) goes through it.
 | `rdm:review/<id>#c<n>` | one comment of a review | `rdm:review/2026-01-01-1200-ab12#c3` |
 | `rdm:run/<id>` | an autopilot or dispatch run record | `rdm:run/2026-01-01-1200-cd34` |
 | `rdm:src/<path>[@<rev>][#L<start>[-L<end>]]` | a file (optionally at a revision, optionally a line range) in the project's source repo | `rdm:src/rdm-kernel/src/link.rs@a1b2c3d#L42-L58` |
+| `rdm:src/<path>.md[@<rev>]#<heading>` | a heading of a markdown file in the project's source repo, named by its slug | `rdm:src/docs/link-grammar.md@a1b2c3d#the-src-ladder` |
 | `rdm:src@<sha>` | a whole commit in the project's source repo | `rdm:src@a1b2c3d` |
 
 The document forms are not a fixed list: every kind registered in the kind
@@ -67,6 +68,7 @@ The source forms make one coarse-to-fine ladder over one repository:
 rdm:src@<sha>                        the commit
 rdm:src/<path>@<sha>                 a file at that commit
 rdm:src/<path>@<sha>#L<n>-L<m>       lines of that file at that commit
+rdm:src/<path>.md@<sha>#<heading>    a heading of that file at that commit
 ```
 
 - `rdm:src@<sha>` takes a 7–64 character ASCII hex SHA (7 is git's default
@@ -75,10 +77,39 @@ rdm:src/<path>@<sha>#L<n>-L<m>       lines of that file at that commit
 - A branch or tag name is a moving target, not a commit, so `rdm:src@main` is
   refused (`LinkParseError::InvalidCommitRev`). To link a branch or tag tip,
   link a file: `rdm:src/<path>@main`.
-- A line range needs a file, so any `#` fragment on the commit form is
-  refused with its own error (`LinkParseError::CommitLineRange`), even when
-  the fragment is a well-formed `L<n>`.
+- A line range or a heading needs a file, so any `#` fragment on the commit
+  form is refused with its own error (`LinkParseError::CommitFragment`), even
+  when the fragment is a well-formed `L<n>`.
 - `rdm:src` and `rdm:src/` with no path remain `LinkParseError::EmptyPath`.
+
+### Headings of a markdown file
+
+In a file whose extension is `.md` or `.markdown`, in any case, a fragment
+that is not a line range names a heading by its **slug**, the fragment GitHub
+gives it. The same fragment therefore works in the permalink. The slug is the
+heading's rendered text, with:
+
+- upper case written as lower case;
+- everything but letters, combining marks, digits, `_`-like connectors, `-`
+  and spaces dropped (``## What's `new`?`` is `whats-new`);
+- each space written as `-`, one for one (`A & B` is `a--b`);
+- `-1`, `-2`, … added to a repeated slug, in file order.
+
+A fragment is read as a line range first: `#L5` is line 5, and `#l5` is the
+heading `L5`, since no slug holds an upper-case letter. A fragment that is
+neither, such as `#Some-Heading` or an empty one, is refused with
+`LinkParseError::InvalidHeading`, whose message suggests the slug. In any
+other file a fragment that is no line range is refused with
+`LinkParseError::InvalidLineRange`.
+
+ATX (`## Title`) and setext (underlined) headings count, also inside block
+quotes and list items. A `#` line in a code block or in the file's YAML
+frontmatter is not a heading. Headings written as raw HTML (`<h2>`,
+`<a name>`) are not found, and a symlink to a markdown file is not followed,
+so a link to a heading through one is reported missing.
+
+A heading's **section** runs from its own line to the line before the next
+heading of the same or a higher level, else to the end of the file.
 
 ### Not a link: `rdm:change/<sha>`
 
@@ -103,6 +134,18 @@ supplies the refusal's note.
 `rdm:src/<path>`, a commit link never falls back to the containing phase or
 task's stamped `commit`: the SHA is part of the link. Resolution reads no
 repository.
+
+A link to a heading resolves as a file link does, with `heading` where a line
+range has `line` and `end_line`:
+
+```json
+{
+  "kind": "code", "path": "docs/link-grammar.md", "heading": "the-src-ladder",
+  "web_url": "<repo>/blob/main/docs/link-grammar.md#the-src-ladder"
+}
+```
+
+It does not say whether the file has that heading: `rdm link check` does.
 
 A link to a review resolves as any document link does and also says what it
 points at. `rdm link resolve rdm:review/<id>#c2` reports:
@@ -135,8 +178,9 @@ task/fix-login` and `Comment: 2: resolved 8..22`.
 ## `rdm link check`
 
 `link check` resolves every link and exits nonzero on anything broken: a
-dangling item link, a parse error (including a malformed commit link), or a
-code link whose path does not exist at its pinned revision.
+dangling item link, a parse error (including a malformed commit link), a
+code link whose path does not exist at its pinned revision, or a link to a
+heading the file does not have there.
 
 Path verification reads the source repository through the read-only source
 port (`rdm_ext_links::ops::verify_source_links`). A path resolves from the
@@ -145,6 +189,12 @@ current directory, as in git's `<rev>:<path>`. A file or a directory is
 present. A submodule path reports missing, since its commit belongs to
 another repository. A revision the checkout cannot resolve is inconclusive
 and never reported.
+
+A linked heading is looked up in the file at the same revision its path is
+checked at. One the file lacks is an entry under `missing_headings` (document,
+byte range, `path`, `heading`, `rev`; the array is always present) and a row
+of the "Missing headings" table in text. A file that is missing altogether is
+reported once, under `missing_at_rev`.
 
 Commit links are verified only when the command runs inside the project's
 configured source checkout (the same condition as code-link path
@@ -186,8 +236,8 @@ reference takes one of three forms (an `rdm:` prefix is optional on each):
   `review/<id>#c<n>` is refused, and links to a review's comments are listed
   with those to the review. A document that does not exist is not an error;
 - a source-repo commit: `src@<sha>`, abbreviated or full;
-- a source path: `src/<path>[@<rev>][#L<a>[-L<b>]]`, the same grammar as a
-  code link. The path is normalized the way `--path` is (a leading `./` is
+- a source path: `src/<path>[@<rev>][#L<a>[-L<b>]]`, or
+  `src/<path>.md[@<rev>]#<heading>`, the same grammar as a code link. The path is normalized the way `--path` is (a leading `./` is
   dropped; `..`, an absolute path, and an `@` or `#` in the path are
   refused), and an empty `@` is refused.
 
@@ -238,7 +288,8 @@ The matching rules:
 - A plan-document review's comments are never code annotations.
 
 Each entry carries a link `rdm link resolve` accepts, its level (`range`,
-`file` or `commit`), its line range when it has one, its revision when it is
+`heading`, `file` or `commit`; a review comment is never at `heading`), its
+line range or heading when it has one, its revision when it is
 pinned to one, and — for a comment — why its target is coarser than an
 intact anchor and whether that was verified.
 
@@ -279,11 +330,22 @@ intact anchor and whether that was verified.
    answering without a repository would change the result set with the
    environment.
 
-#### Line-range narrowing
+#### Line-range and heading narrowing
 
-With `#L<a>[-L<b>]`, a range-level entry is kept when its inclusive range
-overlaps the query's (a single line `L<n>` is `L<n>-L<n>`). A file-level entry
-is always kept: it annotates every line.
+| Query | File-level entry | Entry on lines | Entry on a heading |
+|-------|------------------|----------------|--------------------|
+| no fragment | kept | kept | kept |
+| `#L<a>[-L<b>]` | kept | kept when the lines overlap | kept when the lines overlap the heading's section |
+| `#<heading>` | kept | kept when the lines overlap that heading's section | kept when it is the same heading |
+
+- Ranges are inclusive, and a single line `L<n>` is `L<n>-L<n>`.
+- A file-level entry annotates every line and every heading.
+- A section's lines are read from the file at the **entry's** own revision, or
+  at the checkout's `HEAD` for a floating link, since that is the file its
+  lines count in. An entry is dropped when the file has no such heading there,
+  and kept when that revision cannot be read.
+- Headings are compared by slug. A query for an outer heading does not return
+  links to the headings inside its section.
 
 #### Empty, missing, unresolvable, unreadable
 
@@ -291,6 +353,7 @@ is always kept: it annotates every line.
 |---------|------|--------|
 | The path is a file (at `@<rev>`, else at the checkout's `HEAD`) and nothing annotates it | 0 | `[]`, or `<target>: no annotations found.` |
 | The path does not exist there | non-zero | `'<path>' does not exist at <rev> in the source repository — …` |
+| The file exists there but has no heading `#<heading>` | non-zero | `'<path>' has no heading '#<heading>' at <rev> in the source repository — …` |
 | The path is a directory or a submodule | non-zero | `'<path>' is a directory at <rev> — name a file` |
 | The revision (or an unborn `HEAD`) does not resolve | non-zero | `'<rev>' does not name a commit in the source repository — …` |
 | The source repository cannot be read | non-zero | the git error |
@@ -336,7 +399,8 @@ document then position (body links, then fields, then the anchor):
 | `path` | unless the entry is commit-level |
 | `rev` | when pinned; absent for a floating document link |
 | `lines` | exactly when the entry has a range: `{ "start", "end" }`, `end == start` for one line |
-| `level` | always: `range`, `file` or `commit` |
+| `heading` | exactly when the entry names a heading: its slug |
+| `level` | always: `range`, `heading`, `file` or `commit` |
 | `reason` | for a comment coarser than an intact anchor: its `anchor_state`, `not-recorded`, or `ineligible` |
 | `reason_note` | with `ineligible` only: why the path is not a file at the head |
 | `unverified` | always: `true` when the checkout could not confirm the path at the review's head |

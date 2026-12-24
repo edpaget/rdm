@@ -882,7 +882,8 @@ against). A follow-up is started with the CLI.
 `GET /projects/:project/annotations?target=<reference>` is the web UI's reverse
 lookup from code: the documents and review comments that annotate a commit or a
 source path. `target` takes exactly what `rdm backlinks` takes for a source-side
-target — `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]` or `rdm:src@<sha>`, the `rdm:`
+target — `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]`,
+`rdm:src/<path>.md[@<rev>]#<heading>` or `rdm:src@<sha>`, the `rdm:`
 prefix optional, percent-encoded in the query. The grammar and matching rules
 are core's: see [`link-grammar.md` § "Reverse lookup from a code
 location"](link-grammar.md#reverse-lookup-from-a-code-location).
@@ -902,7 +903,7 @@ The HAL+JSON representation:
 | `_links.rdm:code` | one link per entry with a navigable forge permalink, titled with the entry's `link` |
 
 The HTML representation lists each annotation with its pinned permalink, its
-level (`range`/`file`/`commit`), where it was found (a body link, a
+level (`range`/`heading`/`file`/`commit`), where it was found (a body link, a
 `[head]`/`[base]`/`[applied_commit]` field, or a comment's anchor), and why a
 comment is coarser than an intact anchor — a deliberate whole-document comment
 is labelled differently from a lost anchor, and both differently from a legacy
@@ -922,7 +923,7 @@ distinct code or commit link in the body.
 |--------|------|
 | `200` | the annotations, or — with no readable source repository — the fail-open note and no list |
 | `400` | `target` missing or empty, not a source-side reference (e.g. `task/x`), or malformed; or the path is a directory or a submodule |
-| `404` | the revision does not resolve in the source repository, or the path does not exist there |
+| `404` | the revision does not resolve in the source repository, or the path does not exist there, or nothing annotates the queried heading and the file does not have it there |
 
 **No source repository fails open.** The server reads only a project's
 configured local `source.repo` (never its own working directory or the plan

@@ -98,6 +98,7 @@ status: 1
   ],
   "links_checked": 33,
   "missing_at_rev": [],
+  "missing_headings": [],
   "path_verification_skipped": "not inside a source-repo checkout",
   "unresolved_commits": []
 }

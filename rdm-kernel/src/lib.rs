@@ -32,6 +32,9 @@ pub mod error;
 /// The YAML frontmatter reader and writer every document read and write
 /// goes through.
 pub mod frontmatter;
+/// The headings of a markdown file: their text, the fragment a git forge
+/// gives each one, and where each one's section ends.
+pub mod heading;
 /// The committed history of one document, read across every layout of its
 /// kind.
 pub mod history;
@@ -77,8 +80,9 @@ pub use commit_log::{CommitLog, LoggedChange, LoggedCommit};
 pub use doc::Doc;
 pub use edge::{Edge, EdgeFilter, EdgeTable};
 pub use error::{Error, FrontmatterError, Result, SyncError, SyncStep, ViewError};
+pub use heading::{Heading, headings};
 pub use kind::{DocRef, Kind, KindRegistry, KindSpec};
-pub use link::{Link, LinkParseError};
+pub use link::{CodeFragment, Link, LinkParseError};
 pub use lock::AdvisoryLock;
 pub use query::{DocQuery, FieldPredicate, ListedDoc};
 pub use session::{SessionId, SessionPaths};

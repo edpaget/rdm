@@ -110,6 +110,7 @@ fn link_corpus() -> Vec<String> {
         "rdm:src/a/b.rs",
         "rdm:src/a/b.rs@abc1234#L3-L9",
         "rdm:src/a/b.rs#L4",
+        "rdm:src/docs/guide.md#some-heading",
         "rdm:src@abc1234",
         "rdm:src",
         "rdm:src/",
@@ -117,6 +118,7 @@ fn link_corpus() -> Vec<String> {
         "rdm:src@abc1234#L1",
         "rdm:src/a#Lx",
         "rdm:src/a#L5-L2",
+        "rdm:src/docs/guide.md#Some-Heading",
     ]
     .map(String::from)
     .to_vec();
@@ -267,13 +269,15 @@ async fn a_body_renders_every_link_form_as_before() {
         json!({"kind": "code", "path": "a/b.rs", "uri": "rdm:src/a/b.rs", "web_url": "https://example.com/org/repo/blob/main/a/b.rs"}),
         json!({"end_line": 9, "kind": "code", "line": 3, "path": "a/b.rs", "rev": "abc1234", "uri": "rdm:src/a/b.rs@abc1234#L3-L9", "web_url": "https://example.com/org/repo/blob/abc1234/a/b.rs#L3-L9"}),
         json!({"kind": "code", "line": 4, "path": "a/b.rs", "uri": "rdm:src/a/b.rs#L4", "web_url": "https://example.com/org/repo/blob/main/a/b.rs#L4"}),
+        json!({"kind": "code", "heading": "some-heading", "path": "docs/guide.md", "uri": "rdm:src/docs/guide.md#some-heading", "web_url": "https://example.com/org/repo/blob/main/docs/guide.md#some-heading"}),
         json!({"kind": "commit", "rev": "abc1234", "uri": "rdm:src@abc1234", "web_url": "https://example.com/org/repo/commit/abc1234"}),
         json!({"kind": "broken", "reason": "'rdm:src' has an empty src path", "uri": "rdm:src"}),
         json!({"kind": "broken", "reason": "'rdm:src/' has an empty src path", "uri": "rdm:src/"}),
         json!({"kind": "broken", "reason": "'rdm:src@main' is not a commit link — rdm:src@<rev> takes a 7–64 character hex commit SHA, got 'main' (git rev-parse <rev>); to link a branch or tag tip, link a file with rdm:src/<path>@<rev>", "uri": "rdm:src@main"}),
-        json!({"kind": "broken", "reason": "'rdm:src@abc1234#L1' puts a line range '#L1' on a commit link — a line range needs a file: rdm:src/<path>@<rev>#L1", "uri": "rdm:src@abc1234#L1"}),
-        json!({"kind": "broken", "reason": "invalid line range 'Lx' in 'rdm:src/a#Lx' — expected L<n> or L<n>-L<n>", "uri": "rdm:src/a#Lx"}),
+        json!({"kind": "broken", "reason": "'rdm:src@abc1234#L1' puts '#L1' on a commit link — a line range or a heading needs a file: rdm:src/<path>@<rev>#L<n>[-L<n>] or rdm:src/<path>.md@<rev>#<heading>", "uri": "rdm:src@abc1234#L1"}),
+        json!({"kind": "broken", "reason": "invalid line range 'Lx' in 'rdm:src/a#Lx' — expected L<n> or L<n>-L<n>; a heading can be named only in a .md or .markdown file", "uri": "rdm:src/a#Lx"}),
         json!({"kind": "broken", "reason": "line range 5-2 in 'rdm:src/a#L5-L2' is inverted — end must be >= start", "uri": "rdm:src/a#L5-L2"}),
+        json!({"kind": "broken", "reason": "invalid fragment '#Some-Heading' in 'rdm:src/docs/guide.md#Some-Heading' — expected #L<n>, #L<n>-L<n>, or a heading as its slug (lowercase, spaces as '-', punctuation dropped), such as #some-heading", "uri": "rdm:src/docs/guide.md#Some-Heading"}),
         json!({"kind": "broken", "reason": "'rdm:change/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' names a change/<sha> review target, not a linkable document — link the commit with rdm:src@<sha>, or code at it with rdm:src/<path>@<sha>", "uri": "rdm:change/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}),
     ];
     assert_eq!(json["_embedded"]["links"], Value::Array(expected_links));
@@ -293,13 +297,15 @@ async fn a_body_renders_every_link_form_as_before() {
         r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/blob/main/a/b.rs">"#,
         r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/blob/abc1234/a/b.rs#L3-L9">"#,
         r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/blob/main/a/b.rs#L4">"#,
+        r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/blob/main/docs/guide.md#some-heading">"#,
         r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/commit/abc1234">"#,
         r#"<span class="rdm-link-broken" title="&#39;rdm:src&#39; has an empty src path">"#,
         r#"<span class="rdm-link-broken" title="&#39;rdm:src/&#39; has an empty src path">"#,
         r#"<span class="rdm-link-broken" title="&#39;rdm:src@main&#39; is not a commit link — rdm:src@&lt;rev&gt; takes a 7–64 character hex commit SHA, got &#39;main&#39; (git rev-parse &lt;rev&gt;); to link a branch or tag tip, link a file with rdm:src/&lt;path&gt;@&lt;rev&gt;">"#,
-        r#"<span class="rdm-link-broken" title="&#39;rdm:src@abc1234#L1&#39; puts a line range &#39;#L1&#39; on a commit link — a line range needs a file: rdm:src/&lt;path&gt;@&lt;rev&gt;#L1">"#,
-        r#"<span class="rdm-link-broken" title="invalid line range &#39;Lx&#39; in &#39;rdm:src/a#Lx&#39; — expected L&lt;n&gt; or L&lt;n&gt;-L&lt;n&gt;">"#,
+        r#"<span class="rdm-link-broken" title="&#39;rdm:src@abc1234#L1&#39; puts &#39;#L1&#39; on a commit link — a line range or a heading needs a file: rdm:src/&lt;path&gt;@&lt;rev&gt;#L&lt;n&gt;[-L&lt;n&gt;] or rdm:src/&lt;path&gt;.md@&lt;rev&gt;#&lt;heading&gt;">"#,
+        r#"<span class="rdm-link-broken" title="invalid line range &#39;Lx&#39; in &#39;rdm:src/a#Lx&#39; — expected L&lt;n&gt; or L&lt;n&gt;-L&lt;n&gt;; a heading can be named only in a .md or .markdown file">"#,
         r#"<span class="rdm-link-broken" title="line range 5-2 in &#39;rdm:src/a#L5-L2&#39; is inverted — end must be &gt;= start">"#,
+        r#"<span class="rdm-link-broken" title="invalid fragment &#39;#Some-Heading&#39; in &#39;rdm:src/docs/guide.md#Some-Heading&#39; — expected #L&lt;n&gt;, #L&lt;n&gt;-L&lt;n&gt;, or a heading as its slug (lowercase, spaces as &#39;-&#39;, punctuation dropped), such as #some-heading">"#,
         r#"<span class="rdm-link-broken" title="&#39;rdm:change/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&#39; names a change/&lt;sha&gt; review target, not a linkable document — link the commit with rdm:src@&lt;sha&gt;, or code at it with rdm:src/&lt;path&gt;@&lt;sha&gt;">"#,
     ];
     assert_eq!(expected_tags.len(), corpus.len());

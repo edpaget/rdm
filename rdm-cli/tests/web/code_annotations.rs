@@ -763,6 +763,61 @@ async fn annotations_errors_map_to_problem_details() {
     }
 }
 
+/// A heading of a markdown file is a location like any other: its page and
+/// its HAL document list the task linking it, and a heading the file lacks
+/// is not found.
+#[cfg(feature = "git")]
+#[tokio::test]
+async fn a_heading_lists_the_documents_linking_it() {
+    let (src, base, head) = seed_source_repo();
+    let p = src.path();
+    std::fs::create_dir_all(p.join("docs")).unwrap();
+    std::fs::write(p.join("docs/guide.md"), "# Guide\n\n## Getting Started\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-m", "a guide"]);
+    let plan = seed_plan_repo(&base, &head);
+    set_project_source(plan.path(), Some(&p.to_string_lossy()));
+    let mut store = FsStore::new(plan.path());
+    seed_task(
+        &mut store,
+        SeedTask {
+            project: PROJECT,
+            slug: "guided",
+            title: "Guided",
+            priority: Priority::Medium,
+            body: Some("See [it](rdm:src/docs/guide.md#getting-started).\n"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    rdm_kernel::store::Store::commit(&mut store).unwrap();
+    let (addr, client) = spawn(plan.path()).await;
+
+    let path = annotations_path("rdm:src/docs/guide.md#getting-started");
+    let hal = get_hal(addr, &client, &path).await;
+    let listed = hal["_embedded"]["annotations"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{hal}");
+    assert_eq!(listed[0]["document"], "task/guided");
+    assert_eq!(listed[0]["level"], "heading");
+    assert_eq!(listed[0]["heading"], "getting-started");
+
+    let html = get_html(addr, &client, &path).await;
+    assert!(
+        html.contains(&format!(r#"href="/projects/{PROJECT}/tasks/guided""#)),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"<span class="badge badge-level-heading">heading</span>"#),
+        "{html}"
+    );
+
+    let path = annotations_path("rdm:src/docs/guide.md#no-such");
+    for accept in ["application/hal+json", "text/html"] {
+        let (status, _, body) = get(addr, &client, &path, accept).await;
+        assert_eq!(status, 404, "{accept}: {body}");
+    }
+}
+
 /// AC4, the roadmap's principal non-goal: rdm never serves source file
 /// contents. The annotations resource — the only route that reads the source
 /// repository — returns none of the source file's text in either
