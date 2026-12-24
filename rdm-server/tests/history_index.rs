@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use rdm_host::{
     AdapterHints, Extension, ExtensionError, HistoryIndex, Host, LastChanges, Manifest,
-    OperationSpec,
+    OperationSpec, RouteMethod, RouteResponse, RouteSpec,
 };
 use rdm_kernel::Result as KernelResult;
 use rdm_kernel::commit_log::{CommitLog, LoggedCommit};
@@ -23,35 +23,44 @@ use support::host_with;
 use support::server::Server;
 
 /// The `dates` extension: `dates.last` answers what the host says of note
-/// `first`.
+/// `first`, and so does the page `GET /last`.
 struct Dates;
 
 impl Extension for Dates {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        let operation = |name: &str| OperationSpec {
+            name: name.to_string(),
+            summary: "The last commit of the note".to_string(),
+            input: json!({ "type": "object" }),
+            output: json!({}),
+            mutates: false,
+            hints: AdapterHints::default(),
+            renders: Vec::new(),
+            view: false,
+        };
+        let page = RouteSpec::new(RouteMethod::Get, "/last", "dates.page");
         Ok(Manifest {
-            operations: vec![OperationSpec {
-                name: "dates.last".to_string(),
-                summary: "The last commit of the note".to_string(),
-                input: json!({ "type": "object" }),
-                output: json!({}),
-                mutates: false,
-                hints: AdapterHints::default(),
-                renders: Vec::new(),
-                view: false,
-            }],
+            operations: vec![operation("dates.last"), operation("dates.page")],
+            routes: vec![page.produces(&["application/json"])],
             ..manifest("dates")
         })
     }
 
-    fn call(&mut self, _: &str, _: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
+    fn call(&mut self, op: &str, _: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
         let notes = [DocRef::new("note", "first")];
-        Ok(match host.last_changes("demo", &notes)? {
+        let answer = match host.last_changes("demo", &notes)? {
             LastChanges::NotIndexed => json!("not indexed"),
             LastChanges::Reading => json!("reading"),
             LastChanges::Known(changes) => json!({
                 "commit": changes[0].commit.as_ref().map(|commit| &commit.sha),
                 "uncommitted": changes[0].uncommitted,
             }),
+        };
+        Ok(match op {
+            "dates.page" => {
+                json!(RouteResponse::new(200).body("application/json", answer.to_string()))
+            }
+            _ => answer,
         })
     }
 }
@@ -102,6 +111,21 @@ async fn the_call_after_a_commit_names_it() {
     assert_eq!(commit.status(), 200);
     let committed = json!({ "commit": head(&server), "uncommitted": false });
     assert_eq!(last(&server).await, committed);
+}
+
+#[tokio::test]
+async fn an_extension_s_page_is_told_what_a_call_is() {
+    let host = host_with(|| vec![Box::new(Dates)]);
+    let server = Server::start_with(host, AppState::with_history_index).await;
+    create(&server).await;
+    let commit = server.post("/ops/repo.commit", &json!({})).await;
+    assert_eq!(commit.status(), 200);
+    let committed = json!({ "commit": head(&server), "uncommitted": false });
+    assert_eq!(known(&server).await, committed);
+
+    let page = server.get("/x/dates/last", "application/json").await;
+    assert_eq!(page.status(), 200);
+    assert_eq!(page.json::<Value>().await.unwrap(), committed);
 }
 
 #[tokio::test]
