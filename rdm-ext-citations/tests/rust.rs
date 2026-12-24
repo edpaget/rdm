@@ -152,6 +152,10 @@ impl Gate for &mut other::Landing {
     // by reference
     fn refuse(&self) {}
 }
+impl<T> Gate for &Landing<T> {
+    // by generic reference
+    fn refuse(&self) {}
+}
 ",
     );
     assert_eq!(covers(&outline, "inherent"), "function Landing::refuse 2-3");
@@ -162,6 +166,10 @@ impl Gate for &mut other::Landing {
     assert_eq!(
         covers(&outline, "by reference"),
         "function other::Landing::refuse 10-11"
+    );
+    assert_eq!(
+        covers(&outline, "by generic reference"),
+        "function Landing::refuse 14-15"
     );
 }
 
@@ -204,12 +212,12 @@ fn every_kind_of_item_is_found() {
 struct S { a: u8 }
 enum E { A, B { b: u8 } }
 union U { c: u8 }
-trait T { type O; const K: u8; fn f(); }
-impl S { const L: u8 = 1; }
+trait T { type O; const K: u8; fn f(); in_trait!(); }
+impl S { const L: u8 = 1; in_impl!(); }
 type A = u8;
 const C: u8 = 1;
 static G: u8 = 1;
-mod m { fn f() {} }
+mod m { fn f() {} in_mod! {} }
 macro_rules! mac { () => {} }
 bitflags! { struct F; }
 mac!();
@@ -236,13 +244,16 @@ struct P(u8);
             "type T::O",
             "const T::K",
             "function T::f",
+            "macro-call T::in_trait",
             "impl S",
             "const S::L",
+            "macro-call S::in_impl",
             "type A",
             "const C",
             "static G",
             "module m",
             "function m::f",
+            "macro-call m::in_mod",
             "macro mac",
             "macro-call bitflags",
             "macro-call mac",
