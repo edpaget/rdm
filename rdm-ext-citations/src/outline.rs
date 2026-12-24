@@ -19,6 +19,8 @@
 use std::cmp::Reverse;
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
+
 use crate::language::{Comment, Parsed, RawItem};
 use crate::lines::Lines;
 
@@ -28,7 +30,7 @@ use crate::lines::Lines;
 const QUALIFIED_BY: usize = 32;
 
 /// The first and last line of something, 1-based and inclusive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineRange {
     /// The first line.
     pub start: u32,

@@ -1,0 +1,330 @@
+//! [`CitationsExtension`]: the citation lookups as host operations.
+
+use rdm_core::config::resolve_citations_documents;
+use rdm_core::paths::project_md_path;
+use rdm_extkit::glob::Pattern;
+use rdm_extkit::schema::{
+    array_of, described, enum_of, integer, object, object_with, project, string, strings,
+};
+use rdm_extkit::source::attached;
+use rdm_extkit::status::{global_config, repo_config};
+use rdm_host::semver::VersionReq;
+use rdm_host::{
+    AdapterHints, CommandHint, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec,
+    View, ViewRequest,
+};
+use rdm_kernel::store::Store;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::error::{Error, Result};
+use crate::json::{Broken, TargetJson};
+use crate::language::Languages;
+use crate::lookup::{self, Target};
+use crate::scan::Scan;
+use crate::{KIT, display};
+
+/// The built-in `citations` extension, over the languages it reads.
+#[derive(Debug)]
+pub struct CitationsExtension {
+    languages: Languages,
+}
+
+impl CitationsExtension {
+    /// The extension's name.
+    pub const NAME: &'static str = "citations";
+
+    /// The extension, reading the languages rdm ships.
+    #[must_use]
+    pub fn new() -> CitationsExtension {
+        CitationsExtension::with_languages(Languages::shipped())
+    }
+
+    /// The extension, reading `languages`.
+    #[must_use]
+    pub fn with_languages(languages: Languages) -> CitationsExtension {
+        CitationsExtension { languages }
+    }
+}
+
+impl Default for CitationsExtension {
+    fn default() -> CitationsExtension {
+        CitationsExtension::new()
+    }
+}
+
+/// `rdm citation`'s help line.
+const CITATION_ABOUT: &str = "Find which code comments cite which sections of the documents";
+
+/// What every command's help says of the revision it reads.
+const COMMITTED: &str = "Reads the project's source repository at one committed revision, its \
+     HEAD unless `--at` names another: inside a worktree of the project, that is the worktree's \
+     own commit. Uncommitted changes are not seen.";
+
+/// The output's schema for a citation.
+fn citation_schema() -> Value {
+    object_with(&[
+        "path", "line", "document", "heading", "title", "text", "covers", "broken",
+    ])
+}
+
+/// The output's schema for a group of files not analysed.
+fn skipped_schema() -> Value {
+    json!({
+        "type": "object",
+        "required": ["reason", "extension", "count"],
+        "properties": {
+            "reason": enum_of(&["no-language", "not-text", "too-large"]),
+            "extension": { "type": ["string", "null"] },
+            "count": integer(1),
+            "paths": strings()
+        }
+    })
+}
+
+/// Operation `name` with `own`, its input beside the project and the
+/// revision, given as the command's positional; `output` is what it returns
+/// beside the revision and the glob.
+fn operation(
+    name: &str,
+    summary: &str,
+    about: &str,
+    own: Option<(&str, &str)>,
+    output: Value,
+) -> OperationSpec {
+    let mut input = json!({
+        "project": described(project(), "Project whose source repository holds the code"),
+        "at": described(
+            string(),
+            "The source revision to read; the source repository's HEAD when absent"
+        ),
+    });
+    let mut required = vec!["project"];
+    let mut positional = Vec::new();
+    if let Some((property, help)) = own {
+        input[property] = described(string(), help);
+        required.push(property);
+        positional.push(property);
+    }
+    let mut properties = output;
+    properties["revision"] = string();
+    properties["documents"] = string();
+    let returned: Vec<&str> = properties
+        .as_object()
+        .into_iter()
+        .flat_map(|properties| properties.keys().map(String::as_str))
+        .collect();
+    let output = json!({ "type": "object", "required": returned, "properties": properties });
+    OperationSpec {
+        name: name.to_string(),
+        summary: summary.to_string(),
+        input: object(&required, input),
+        output,
+        mutates: false,
+        hints: AdapterHints::default()
+            .project("project")
+            .positional(&positional)
+            .command(
+                CommandHint::default()
+                    .about(format!("{about} {COMMITTED}"))
+                    .group_about(CITATION_ABOUT)
+                    .warnings_on_stderr(),
+            ),
+        renders: Vec::new(),
+        view: true,
+    }
+}
+
+fn operations() -> Vec<OperationSpec> {
+    let partly_parsed = || array_of(object_with(&["path", "line"]));
+    vec![
+        operation(
+            "citation.to",
+            "List the code comments citing a document or one of its sections",
+            "A citation is `<path>.md#<heading>` in a code comment. Each is listed with its file \
+             and line, the function or type its comment covers, and the comment's text.",
+            Some((
+                "target",
+                "The document, `<path>[#<heading>]` from the source repository's root, among \
+                 those `citations.documents` matches",
+            )),
+            json!({
+                "target": object_with(&["document", "heading", "title", "broken"]),
+                "citations": array_of(citation_schema()),
+                "not_analysed": array_of(skipped_schema()),
+                "partly_parsed": partly_parsed()
+            }),
+        ),
+        operation(
+            "citation.from",
+            "List the document sections a source file cites",
+            "Lists the citations in the file's comments, or says why the file was not analysed.",
+            Some(("path", "The source file, from the source repository's root")),
+            json!({
+                "path": string(),
+                "not_analysed": {
+                    "enum": ["no-language", "not-text", "too-large", "markdown", null]
+                },
+                "citations": array_of(citation_schema()),
+                "partly_parsed": partly_parsed()
+            }),
+        ),
+        operation(
+            "citation.list",
+            "List every citation, the broken ones, and the sections nothing cites",
+            "Also lists the files that were not analysed. It exits zero whatever it finds: a \
+             broken citation is one whose document or heading does not exist.",
+            None,
+            json!({
+                "citations": array_of(citation_schema()),
+                "uncited": array_of(object_with(&["document", "heading", "title", "lines"])),
+                "not_analysed": array_of(skipped_schema()),
+                "partly_parsed": partly_parsed()
+            }),
+        ),
+    ]
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToInput {
+    project: String,
+    target: String,
+    at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FromInput {
+    project: String,
+    path: String,
+    at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListInput {
+    project: String,
+    at: Option<String>,
+}
+
+/// The documents the code of `project` can cite.
+fn documents(store: &HostStore<'_>, project: &str) -> Result<Pattern> {
+    // Checked first: the source repository falls back to the checkout the
+    // command runs in, which would answer for any name.
+    if !store.exists(&project_md_path(project)) {
+        return Err(rdm_core::error::Error::ProjectNotFound(project.to_string()).into());
+    }
+    let configured = resolve_citations_documents(
+        Some(project),
+        &repo_config(store),
+        &global_config(),
+        |key| std::env::var(key).ok(),
+    )?;
+    Pattern::new(&configured.value).map_err(|err| Error::InvalidLocation {
+        pattern: err.pattern,
+        reason: err.reason,
+    })
+}
+
+/// What `target` lacks, for the reader of a list of citations of it.
+fn missing(target: &TargetJson, revision: &str) -> Option<(&'static str, String)> {
+    let TargetJson {
+        document, heading, ..
+    } = target;
+    Some(match target.broken? {
+        Broken::DocumentMissing => (
+            "document-missing",
+            format!("`{document}` is not a document of revision {revision}"),
+        ),
+        Broken::HeadingMissing => (
+            "heading-missing",
+            format!(
+                "`{document}` has no heading `{}` at revision {revision}",
+                heading.as_deref().unwrap_or_default()
+            ),
+        ),
+    })
+}
+
+impl CitationsExtension {
+    fn to(
+        &self,
+        input: &ToInput,
+        host: &mut dyn Host,
+    ) -> std::result::Result<Value, ExtensionError> {
+        let documents = documents(&HostStore::new(host), &input.project)?;
+        let target = Target::parse(&input.target, &documents)?;
+        let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
+        let scan = Scan::open(&source, &self.languages, &documents, input.at.as_deref())?;
+        let found = lookup::to(&scan, &documents, target)?;
+        if let Some((code, message)) = missing(&found.target, &found.revision) {
+            host.warn(KIT.warning(code, message));
+        }
+        KIT.output(found)
+    }
+
+    fn from(
+        &self,
+        input: &FromInput,
+        host: &mut dyn Host,
+    ) -> std::result::Result<Value, ExtensionError> {
+        let documents = documents(&HostStore::new(host), &input.project)?;
+        let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
+        let scan = Scan::open(&source, &self.languages, &documents, input.at.as_deref())?;
+        KIT.output(lookup::from(&scan, &documents, &input.path)?)
+    }
+
+    fn list(
+        &self,
+        input: &ListInput,
+        host: &mut dyn Host,
+    ) -> std::result::Result<Value, ExtensionError> {
+        let documents = documents(&HostStore::new(host), &input.project)?;
+        let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
+        let scan = Scan::open(&source, &self.languages, &documents, input.at.as_deref())?;
+        KIT.output(lookup::list(&scan, &documents)?)
+    }
+}
+
+impl Extension for CitationsExtension {
+    fn manifest(&mut self) -> std::result::Result<Manifest, ExtensionError> {
+        let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), operations())?;
+        // Listing a source revision's files is new in 0.1.9.
+        manifest.api =
+            VersionReq::parse("^0.1.9").map_err(|err| KIT.internal("manifest", err.to_string()))?;
+        Ok(manifest)
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        raw: Value,
+        host: &mut dyn Host,
+    ) -> std::result::Result<Value, ExtensionError> {
+        match op {
+            "citation.to" => self.to(&KIT.input(raw)?, host),
+            "citation.from" => self.from(&KIT.input(raw)?, host),
+            "citation.list" => self.list(&KIT.input(raw)?, host),
+            other => Err(KIT.unknown_operation(other)),
+        }
+    }
+
+    fn view(&mut self, request: &ViewRequest<'_>) -> std::result::Result<View, ExtensionError> {
+        let built = match request.op {
+            "citation.to" => display::to(request.output),
+            "citation.from" => display::from(request.output),
+            "citation.list" => display::list(request.output),
+            other => return Err(KIT.unknown_operation(other)),
+        };
+        built.map_err(|err| {
+            KIT.internal(
+                "unreadable-output",
+                format!(
+                    "`{}` returned output its view cannot read: {err}",
+                    request.op
+                ),
+            )
+        })
+    }
+}

@@ -23,10 +23,36 @@
 //!
 //! [`citation`] finds the citations in a comment and the text that goes with
 //! each.
+//!
+//! [`CitationsExtension`] offers three lookups over one committed revision of
+//! the source repository as the host operations `citation.to`,
+//! `citation.from` and `citation.list`, from which the commands `rdm citation
+//! to`, `from` and `list` are generated: their JSON is [`json`]'s and their
+//! text [`display`]'s. [`Error`] is what they refuse.
+//!
+//! The source paths a *plan item* cites are something else, and the guidance
+//! extension's (`rdm_ext_guidance::citations`): there a document of the plan
+//! repo names code, here code names a document of its own repository.
+//!
+//! The crate depends on `rdm-host`, `rdm-core`, `rdm-kernel` and the shared
+//! `rdm-extkit`, and on no other extension crate. The `rdm` binary compiles it
+//! in behind its default `ext-citations` cargo feature.
 
 pub mod citation;
+pub mod display;
+mod error;
+mod extension;
+pub mod json;
 pub mod language;
 mod lines;
+mod lookup;
 pub mod outline;
 pub mod rust;
+mod scan;
 pub mod tree_sitter;
+
+pub use error::{Error, Result};
+pub use extension::CitationsExtension;
+
+/// The helpers that namespace this extension's errors and warnings.
+pub(crate) const KIT: rdm_extkit::Kit = rdm_extkit::Kit::new(CitationsExtension::NAME);

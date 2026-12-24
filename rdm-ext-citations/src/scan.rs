@@ -1,0 +1,286 @@
+//! [`Scan`]: the citations and documents of one revision of a source
+//! repository.
+//!
+//! The revision's files are listed once and read one by one, and only a file
+//! that may hold a citation is parsed: reading is cheap next to parsing.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use rdm_extkit::glob::Pattern;
+use rdm_kernel::heading::{Heading, headings, is_markdown_path};
+use rdm_kernel::source::{ListedKind, SourceEntry, SourceListing, SourceRepo};
+
+use crate::citation::{Citation, find, may_cite};
+use crate::error::{Error, Result};
+use crate::json::{CoversJson, PartlyParsedJson, Reason, SkippedJson};
+use crate::language::Languages;
+use crate::outline::{Covered, LineRange, Outline};
+
+/// The largest file a parser is given, in bytes. Source text is not trusted,
+/// and parsing is what takes time and memory.
+const LARGEST: usize = 1024 * 1024;
+
+/// One revision of a source repository, as the citations of its code are
+/// looked up in it.
+pub(crate) struct Scan<'a, S> {
+    source: &'a S,
+    languages: &'a Languages,
+    /// What matches the documents that can be cited.
+    documents: &'a Pattern,
+    revision: String,
+    files: BTreeMap<String, ListedKind>,
+}
+
+/// One citation with the code its comment covers.
+pub(crate) struct Found {
+    pub(crate) path: String,
+    pub(crate) citation: Citation,
+    pub(crate) covers: CoversJson,
+}
+
+/// What reading one file gave.
+enum Read {
+    /// Nothing: it was not analysed.
+    Skipped(Reason),
+    /// Its citations, and the first line the parser could not read.
+    Analysed(Vec<Found>, Option<u32>),
+}
+
+/// Everything found in one or more files.
+#[derive(Default)]
+pub(crate) struct Findings {
+    /// The citations, by path and line.
+    pub(crate) citations: Vec<Found>,
+    /// The files read in part.
+    pub(crate) partly_parsed: Vec<PartlyParsedJson>,
+    skipped: BTreeMap<(Reason, Option<String>), Vec<String>>,
+}
+
+impl<'a, S: SourceRepo> Scan<'a, S> {
+    /// The files of `source` at `rev`, or at its `HEAD`.
+    pub(crate) fn open(
+        source: &'a S,
+        languages: &'a Languages,
+        documents: &'a Pattern,
+        rev: Option<&str>,
+    ) -> Result<Scan<'a, S>> {
+        let rev = rev.unwrap_or("HEAD");
+        let missing = || Error::RevisionMissing {
+            rev: rev.to_string(),
+            location: source
+                .location()
+                .unwrap_or_else(|| "the source repository".to_string()),
+        };
+        let revision = source.rev_parse(rev)?.ok_or_else(missing)?;
+        let files = match source.list_at(&revision, "")? {
+            SourceListing::Files(files) => files,
+            SourceListing::RevMissing => return Err(missing()),
+            // The root is always a directory; an empty commit may be
+            // reported as having none.
+            SourceListing::PathMissing | SourceListing::NotADirectory => Vec::new(),
+        };
+        Ok(Scan {
+            source,
+            languages,
+            documents,
+            revision,
+            files: files
+                .into_iter()
+                .map(|file| (file.path, file.kind))
+                .collect(),
+        })
+    }
+
+    /// The full SHA of the revision.
+    pub(crate) fn revision(&self) -> &str {
+        &self.revision
+    }
+
+    /// Refuses `path` unless it names a file of the revision.
+    pub(crate) fn check_file(&self, path: &str) -> Result<()> {
+        let named = path.strip_suffix('/').unwrap_or(path);
+        let beneath = format!("{named}/");
+        let what = match self.files.get(named) {
+            Some(ListedKind::File) if named == path => return Ok(()),
+            Some(ListedKind::Symlink) => "a symlink",
+            Some(ListedKind::Gitlink) => "a submodule",
+            _ if self
+                .files
+                .range(beneath.clone()..)
+                .next()
+                .is_some_and(|(file, _)| file.starts_with(&beneath)) =>
+            {
+                "a directory"
+            }
+            _ => {
+                return Err(Error::FileMissing {
+                    path: path.to_string(),
+                    revision: self.revision.clone(),
+                });
+            }
+        };
+        Err(Error::NotAFile {
+            path: path.to_string(),
+            what,
+        })
+    }
+
+    /// The paths of the documents that can be cited, in order.
+    pub(crate) fn documents(&self) -> impl Iterator<Item = &str> {
+        self.files
+            .iter()
+            .filter(|(path, kind)| self.is_document(path, **kind))
+            .map(|(path, _)| path.as_str())
+    }
+
+    fn is_document(&self, path: &str, kind: ListedKind) -> bool {
+        kind == ListedKind::File && is_markdown_path(path) && self.documents.matches(path)
+    }
+
+    /// The headings of the document at `path`; `None` when the revision has
+    /// no such document.
+    pub(crate) fn headings(&self, path: &str) -> Result<Option<Vec<Heading>>> {
+        let there = self
+            .files
+            .get(path)
+            .is_some_and(|kind| self.is_document(path, *kind));
+        if !there {
+            return Ok(None);
+        }
+        let bytes = self.content(path)?;
+        Ok(Some(headings(&String::from_utf8_lossy(&bytes))))
+    }
+
+    /// What every source file of the revision holds.
+    pub(crate) fn all(&self) -> Result<Findings> {
+        let mut findings = Findings::default();
+        for (path, kind) in &self.files {
+            // A link's target is read under its own path, and a submodule is
+            // another repository.
+            if *kind == ListedKind::File && !is_markdown_path(path) {
+                let read = self.read(path)?;
+                findings.add(path, read);
+            }
+        }
+        Ok(findings)
+    }
+
+    /// What the file at `path` holds, and why it was not analysed when it was
+    /// not.
+    pub(crate) fn one(&self, path: &str) -> Result<(Findings, Option<Reason>)> {
+        let mut findings = Findings::default();
+        if is_markdown_path(path) {
+            return Ok((findings, Some(Reason::Markdown)));
+        }
+        let read = self.read(path)?;
+        let skipped = match &read {
+            Read::Skipped(reason) => Some(*reason),
+            Read::Analysed(..) => None,
+        };
+        findings.add(path, read);
+        Ok((findings, skipped))
+    }
+
+    fn read(&self, path: &str) -> Result<Read> {
+        let Some(language) = self.languages.for_path(path) else {
+            return Ok(Read::Skipped(Reason::NoLanguage));
+        };
+        let Ok(text) = String::from_utf8(self.content(path)?) else {
+            return Ok(Read::Skipped(Reason::NotText));
+        };
+        if !may_cite(&text, self.documents) {
+            return Ok(Read::Analysed(Vec::new(), None));
+        }
+        if text.len() > LARGEST {
+            return Ok(Read::Skipped(Reason::TooLarge));
+        }
+        let outline = Outline::new(&text, language.parse(&text)?, language.separator());
+        let found = self.cited(path, &text, &outline);
+        Ok(Read::Analysed(found, outline.first_error()))
+    }
+
+    /// The citations in the comments of `outline`, the outline of the file
+    /// `text` at `path`.
+    fn cited(&self, path: &str, text: &str, outline: &Outline) -> Vec<Found> {
+        let mut found = Vec::new();
+        for placed in outline.comments() {
+            for citation in find(&placed.comment.lines, self.documents) {
+                let covers = match placed.covers {
+                    Covered::File => CoversJson {
+                        kind: "file".to_string(),
+                        name: path.to_string(),
+                        lines: LineRange {
+                            start: 1,
+                            end: u32::try_from(text.lines().count()).unwrap_or(u32::MAX),
+                        },
+                    },
+                    Covered::Item(index) => {
+                        let item = &outline.items()[index];
+                        CoversJson {
+                            kind: item.kind.clone(),
+                            name: item.name.clone(),
+                            lines: item.lines,
+                        }
+                    }
+                };
+                found.push(Found {
+                    path: path.to_string(),
+                    citation,
+                    covers,
+                });
+            }
+        }
+        found
+    }
+
+    /// The bytes of the file at `path`, one the listing names.
+    fn content(&self, path: &str) -> Result<Vec<u8>> {
+        match self.source.read_at(&self.revision, path)? {
+            SourceEntry::Blob(bytes) => Ok(bytes),
+            _ => Err(Error::FileMissing {
+                path: path.to_string(),
+                revision: self.revision.clone(),
+            }),
+        }
+    }
+}
+
+impl Findings {
+    fn add(&mut self, path: &str, read: Read) {
+        match read {
+            Read::Skipped(reason) => {
+                let extension = Path::new(path)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(str::to_ascii_lowercase);
+                self.skipped
+                    .entry((reason, extension))
+                    .or_default()
+                    .push(path.to_string());
+            }
+            Read::Analysed(citations, first_error) => {
+                self.citations.extend(citations);
+                self.partly_parsed
+                    .extend(first_error.map(|line| PartlyParsedJson {
+                        path: path.to_string(),
+                        line,
+                    }));
+            }
+        }
+    }
+
+    /// The files not analysed, by reason and extension, with their paths
+    /// under `with_paths`.
+    pub(crate) fn not_analysed(&self, with_paths: bool) -> Vec<SkippedJson> {
+        self.skipped
+            .iter()
+            .map(|((reason, extension), paths)| SkippedJson {
+                reason: *reason,
+                extension: extension.clone(),
+                count: paths.len(),
+                paths: with_paths.then(|| paths.clone()),
+            })
+            .collect()
+    }
+}

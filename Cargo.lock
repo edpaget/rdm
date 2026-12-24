@@ -2331,10 +2331,15 @@ dependencies = [
 name = "rdm-ext-citations"
 version = "0.25.0"
 dependencies = [
+ "rdm-core",
  "rdm-extkit",
+ "rdm-host",
  "rdm-kernel",
+ "serde",
+ "serde_json",
  "tree-sitter",
  "tree-sitter-language",
+ "tree-sitter-python",
  "tree-sitter-rust",
 ]
 
