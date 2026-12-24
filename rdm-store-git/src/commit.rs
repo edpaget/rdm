@@ -1480,12 +1480,15 @@ fn parse_revision_line(line: &str) -> Result<Revision> {
     let sha = parts.next().ok_or_else(malformed)?;
     let date = parts.next().ok_or_else(malformed)?;
     let summary = parts.next().unwrap_or_default();
-    let committed_at = date
-        .parse::<rdm_kernel::Timestamp>()
-        .map_err(|_| malformed())?;
-    Ok(Revision {
+    revision(sha, date, summary).ok_or_else(malformed)
+}
+
+/// The revision git describes as `%H`, `%cI` and `%s`; `None` when `date` is
+/// not a date.
+pub(crate) fn revision(sha: &str, date: &str, summary: &str) -> Option<Revision> {
+    Some(Revision {
         sha: sha.to_string(),
-        committed_at,
+        committed_at: date.parse::<rdm_kernel::Timestamp>().ok()?,
         summary: summary.to_string(),
     })
 }

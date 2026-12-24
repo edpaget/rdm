@@ -10,8 +10,8 @@
 //! the [`worktree`] lifecycle — live here too, so neither set leaks into the
 //! other crate's API.
 //!
-//! All process spawning routes through a single private `git_command` spawner;
-//! the path-taking [`run_git`]/[`run_git_at`] wrappers map the raw
+//! All process spawning is set up in the private `process` module; the
+//! [`run_git`]/[`run_git_at`]/[`run_git_at_with_input`] wrappers map the raw
 //! [`std::io::Result`] into [`rdm_kernel::error::Error`].
 //!
 //! Every child `git` process spawned here is hardened to be strictly
@@ -74,13 +74,7 @@ pub fn gix_error_text(error: &gix::Error) -> String {
 ///
 /// Returns [`Error::Git`] if git is not installed or the spawn fails.
 pub fn run_git(args: &[&str]) -> Result<std::process::Output> {
-    match process::git_command(None, args) {
-        Ok(o) => Ok(o),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Git(
-            "git is not installed — install git to use remote features".to_string(),
-        )),
-        Err(e) => Err(Error::Git(format!("failed to run git: {e}"))),
-    }
+    process::git_command(None, args).map_err(|e| spawn_failure(&e))
 }
 
 /// Run a git command in the working directory of the repository containing
@@ -90,13 +84,29 @@ pub fn run_git(args: &[&str]) -> Result<std::process::Output> {
 ///
 /// Returns [`Error::Git`] if git is not installed or the spawn fails.
 pub fn run_git_at(path: &Path, args: &[&str]) -> Result<std::process::Output> {
-    match process::git_command(Some(path), args) {
-        Ok(o) => Ok(o),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Git(
-            "git is not installed — install git to use remote features".to_string(),
-        )),
-        Err(e) => Err(Error::Git(format!("failed to run git: {e}"))),
+    process::git_command(Some(path), args).map_err(|e| spawn_failure(&e))
+}
+
+/// Run a git command as [`run_git_at`] does, with `input` as its standard
+/// input. Of any size: it is written while the output is read.
+///
+/// # Errors
+///
+/// Returns [`Error::Git`] if git is not installed or the spawn fails.
+pub fn run_git_at_with_input(
+    path: &Path,
+    args: &[&str],
+    input: &[u8],
+) -> Result<std::process::Output> {
+    process::git_command_with_input(Some(path), args, input).map_err(|e| spawn_failure(&e))
+}
+
+/// The error of a git command that could not be run at all.
+fn spawn_failure(error: &std::io::Error) -> Error {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        return Error::Git("git is not installed — install git to use remote features".to_string());
     }
+    Error::Git(format!("failed to run git: {error}"))
 }
 
 /// Discover the git directory for the repository containing `path`.
@@ -354,6 +364,29 @@ mod tests {
         git(dir, &["commit", "-m", name]);
         let out = git(dir, &["rev-parse", "HEAD"]);
         String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// More than a pipe holds each way, so writing all of it before reading
+    /// would never end.
+    #[test]
+    fn a_large_input_is_written_while_the_output_is_read() {
+        let dir = init_repo();
+        let sha = commit_file(dir.path(), "base.md", "base");
+        let input = format!("{sha}\n").repeat(50_000);
+        let asked = ["cat-file", "--batch-check=%(objectname) %(objecttype)"];
+        let output = run_git_at_with_input(dir.path(), &asked, input.as_bytes()).unwrap();
+        assert!(output.status.success());
+        let answers = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(answers.lines().count(), 50_000);
+        assert_eq!(answers.lines().last(), Some(&*format!("{sha} commit")));
+    }
+
+    #[test]
+    fn a_git_that_does_not_read_its_input_answers_with_its_status() {
+        let dir = init_repo();
+        let input = vec![b'x'; 1 << 20];
+        let output = run_git_at_with_input(dir.path(), &["no-such-command"], &input).unwrap();
+        assert!(!output.status.success());
     }
 
     #[test]

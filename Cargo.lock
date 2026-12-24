@@ -2639,6 +2639,7 @@ dependencies = [
  "jiff",
  "rdm-core",
  "rdm-git",
+ "rdm-host",
  "rdm-kernel",
  "rdm-store-fs",
  "static_assertions",

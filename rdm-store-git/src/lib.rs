@@ -52,12 +52,14 @@ mod commit;
 #[cfg(test)]
 #[path = "../../rdm-git/src/git_test_support.rs"]
 mod git_test_support;
+mod log;
 mod merge;
 mod plan_repo;
 mod remote;
 mod repo;
 
 pub use commit::{ChangesetScope, CommitReport, CommitScope};
+pub use log::GitCommitLog;
 pub use plan_repo::whole_tree_commit;
 /// HEAD/commit info, re-exported from [`rdm_git`] as the return type of
 /// [`GitRepo::head_commit_info`].

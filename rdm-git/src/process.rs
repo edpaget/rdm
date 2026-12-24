@@ -1,7 +1,8 @@
 //! Single git-subprocess spawner shared by every git call site in the crate.
 //!
-//! All process spawning routes through [`git_command`], which builds the
-//! `git` command, scrubs the ambient `GIT_DIR`/`GIT_WORK_TREE`/
+//! All process spawning routes through [`git_command`], or through
+//! [`git_command_with_input`] where git reads its standard input. Both build
+//! the `git` command in one place, which scrubs the ambient `GIT_DIR`/`GIT_WORK_TREE`/
 //! `GIT_INDEX_FILE` environment variables once, and hardens every child to be
 //! strictly non-interactive. The two error domains in this crate
 //! ([`rdm_kernel::error::Error`] for the primitives and the source port, and
@@ -9,8 +10,9 @@
 //! the raw [`std::io::Result`] themselves, so behavior is identical to the
 //! previously duplicated spawners.
 
+use std::io::Write;
 use std::path::Path;
-use std::process::Output;
+use std::process::{Command, Output, Stdio};
 
 /// Spawns `git` with `args`, optionally in `cwd`, returning the raw output.
 ///
@@ -51,7 +53,35 @@ use std::process::Output;
 ///   an askpass helper, it returns empty input immediately rather than
 ///   blocking. `PATH` is left untouched so `true` resolves normally.
 pub(crate) fn git_command(cwd: Option<&Path>, args: &[&str]) -> std::io::Result<Output> {
-    let mut cmd = std::process::Command::new("git");
+    command(cwd, args).output()
+}
+
+/// Spawns `git` as [`git_command`] does, with `input` as its standard input,
+/// returning the raw output.
+///
+/// The input is written while the output is read, so neither pipe can fill up
+/// and leave both sides waiting. A git that ends without reading all of it
+/// says why in its status and its error output, so that is no error here.
+pub(crate) fn git_command_with_input(
+    cwd: Option<&Path>,
+    args: &[&str],
+    input: &[u8],
+) -> std::io::Result<Output> {
+    let mut child = command(cwd, args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdin = child.stdin.take();
+    std::thread::scope(|scope| {
+        scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input)));
+        child.wait_with_output()
+    })
+}
+
+/// `git` with `args` in `cwd`, in the environment [`git_command`] describes.
+fn command(cwd: Option<&Path>, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
     cmd.args(args)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -65,7 +95,7 @@ pub(crate) fn git_command(cwd: Option<&Path>, args: &[&str]) -> std::io::Result<
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    cmd.output()
+    cmd
 }
 
 #[cfg(test)]

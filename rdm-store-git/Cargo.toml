@@ -16,4 +16,5 @@ static_assertions = "1.1"
 [dev-dependencies]
 jiff = { workspace = true }
 rdm-core = { path = "../rdm-core" }
+rdm-host = { path = "../rdm-host" }
 tempfile = { workspace = true }
