@@ -1,9 +1,15 @@
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
+use rdm_core::config::{GlobalAccessConfig, env_key, repo_access_keys};
+use rdm_host::adapter::AccessLevel;
+use rdm_server::access::{AccessPolicy, Grant, ProxyHeader};
 use rdm_server::forgery::AllowedHost;
 use rdm_server::state::ServerOptions;
+
+use crate::cli::AccessArgs;
 
 /// The environment variable of the allowed hosts, comma-separated.
 const ALLOWED_HOSTS_ENV: &str = "RDM_SERVER_ALLOWED_HOSTS";
@@ -16,6 +22,8 @@ pub struct ServeOptions {
     pub bind: String,
     /// The `--allowed-host` names.
     pub allowed_host: Vec<String>,
+    /// The `--access-*` settings.
+    pub access: AccessArgs,
     /// The `--quick-filter` chips.
     pub quick_filter: Vec<String>,
     /// `--autocommit`.
@@ -34,11 +42,17 @@ pub struct ServeOptions {
 /// a repo requiring an absent one never starts a server. An extension the
 /// server's host refused and the repo does not require is named on stderr.
 ///
+/// `global` must have been loaded strictly
+/// ([`load_global_config_strict`](crate::paths::load_global_config_strict)):
+/// defaults in place of a file that restricts access would lift it.
+///
 /// # Errors
 ///
 /// Returns an error if an allowed host or a quick filter is invalid, the
-/// repo requires an extension the server's host does not have, the tokio
-/// runtime cannot be created, the listener cannot bind, or the server errors.
+/// access settings are not valid together ([`access_policy`]) or believe a
+/// proxy on a bind that is not loopback, the repo requires an extension the
+/// server's host does not have, the tokio runtime cannot be created, the
+/// listener cannot bind, or the server errors.
 pub fn run(
     root: PathBuf,
     global: &rdm_core::config::GlobalConfig,
@@ -48,11 +62,23 @@ pub fn run(
         port,
         bind,
         allowed_host,
+        access,
         quick_filter,
         autocommit,
         changeset,
     } = options;
     let loopback_only = is_loopback(&bind);
+    let configured = global.server.as_ref().and_then(|s| s.access.as_ref());
+    let access = access_policy(&access, |key| std::env::var_os(key), configured)?;
+    let proxied = matches!(access, AccessPolicy::ProxyHeaders { .. });
+    if proxied && !loopback_only {
+        bail!(PROXY_NEEDS_LOOPBACK);
+    }
+    // Text that cannot be read sets nothing, here as elsewhere.
+    let repo_config = std::fs::read_to_string(root.join(rdm_core::config::REPO_CONFIG_FILE));
+    if let Some(notice) = repo_access_notice(&repo_config.unwrap_or_default()) {
+        eprintln!("{notice}");
+    }
     let env = std::env::var(ALLOWED_HOSTS_ENV).ok();
     let allowed_hosts = allowed_hosts(&allowed_host, env.as_deref())?;
     if let Some(notice) = allowed_hosts_notice(loopback_only, &allowed_hosts) {
@@ -85,6 +111,7 @@ pub fn run(
             plan_root: root.clone(),
             loopback_only,
             allowed_hosts,
+            access,
             mutation_policy: options.mutation_policy,
             host,
             ..Default::default()
@@ -94,12 +121,17 @@ pub fn run(
         if let Some(notice) = state.boot_notice() {
             eprintln!("{notice}");
         }
+        eprintln!("{}", access_notice(&state.access));
         let app = rdm_server::router::build_router(state);
         let addr = format!("{bind}:{port}");
         let listener = tokio::net::TcpListener::bind(&addr)
             .await
             .with_context(|| format!("failed to bind to {addr}"))?;
         let local_addr = listener.local_addr()?;
+        // `localhost` is whatever this machine resolves it to.
+        if proxied && !local_addr.ip().is_loopback() {
+            bail!(PROXY_NEEDS_LOOPBACK);
+        }
         eprintln!("rdm serve listening on http://{local_addr}");
         axum::serve(listener, app)
             .with_graceful_shutdown(shutdown_signal())
@@ -108,6 +140,154 @@ pub fn run(
         Ok::<(), anyhow::Error>(())
     })?;
     Ok(())
+}
+
+/// Why a server that believes a proxy's headers is bound to loopback only.
+const PROXY_NEEDS_LOOPBACK: &str = "the proxy's headers are only believed on a loopback bind, \
+     because anyone who can reach this server directly could write them; use --bind 127.0.0.1";
+
+/// What each request may do: every one everything, or what a proxy's headers
+/// say, when any `server.access.*` setting is given. Each setting is its flag,
+/// else its environment variable, read with `env`, else `configured`, the
+/// user's own configuration. Never the plan repo's `rdm.toml`, which a pull
+/// could change to widen access.
+///
+/// # Errors
+///
+/// No case that is unclear leaves the server open. Refused are a setting
+/// without a user header; a user header with neither a level nor a
+/// capability, or with both; a capability without its header, or the reverse;
+/// a header that is no name a proxy could use, or named for both; an unknown
+/// level; a blank capability; and a variable that is set but blank, or not
+/// UTF-8, even when a flag replaces it.
+fn access_policy(
+    flags: &AccessArgs,
+    env: impl Fn(&str) -> Option<OsString>,
+    configured: Option<&GlobalAccessConfig>,
+) -> Result<AccessPolicy> {
+    let setting = |name: &str, flag: &Option<String>, configured: Option<&String>| {
+        let key = format!("server.access.{name}");
+        let variable = env_key(&key);
+        let given = match env(&variable) {
+            None => None,
+            Some(value) => Some(
+                value
+                    .into_string()
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+                    .with_context(|| {
+                        format!("{variable} is set, but blank or not UTF-8: give it a value, or unset it")
+                    })?,
+            ),
+        };
+        let flagged = flag.clone().map(|value| {
+            let flag = format!("--access-{}", name.replace('_', "-"));
+            (flag, value)
+        });
+        let configured =
+            configured.map(|value| (format!("{key} in your configuration"), value.clone()));
+        Ok::<_, anyhow::Error>(
+            flagged
+                .or_else(|| given.map(|value| (variable, value)))
+                .or(configured),
+        )
+    };
+    let of = |field: fn(&GlobalAccessConfig) -> &Option<String>| {
+        configured.and_then(|access| field(access).as_ref())
+    };
+    let user = setting("user_header", &flags.user_header, of(|a| &a.user_header))?;
+    let header = setting(
+        "capability_header",
+        &flags.capability_header,
+        of(|a| &a.capability_header),
+    )?;
+    let capability = setting("capability", &flags.capability, of(|a| &a.capability))?;
+    let level = setting("level", &flags.level, of(|a| &a.level))?;
+
+    let Some(user) = user else {
+        return match header.or(capability).or(level) {
+            None => Ok(AccessPolicy::default()),
+            Some((source, _)) => Err(anyhow!(
+                "{source} needs the header the proxy names the user in: set \
+                 --access-user-header too"
+            )),
+        };
+    };
+    let user_header = proxy_header(&user)?;
+    let grant = match (level, header, capability) {
+        (Some((source, level)), None, None) => Grant::Level(
+            AccessLevel::from_str(&level).with_context(|| format!("invalid {source}"))?,
+        ),
+        (None, Some(header), Some((source, name))) => {
+            if name.trim().is_empty() {
+                bail!("{source} is blank: it must name a capability");
+            }
+            let header = proxy_header(&header)?;
+            if header == user_header {
+                bail!(
+                    "`{header}` is given both for the user and for the capabilities: they are \
+                     two headers"
+                );
+            }
+            Grant::Capability { header, name }
+        }
+        (None, None, None) => bail!(
+            "{} names the user but not what a user may do: set --access-level, or \
+             --access-capability-header and --access-capability",
+            user.0
+        ),
+        (None, Some((source, _)), None) => bail!("{source} needs --access-capability too"),
+        (None, None, Some((source, _))) => {
+            bail!("{source} needs --access-capability-header too")
+        }
+        (Some((level, _)), Some((other, _)), _) | (Some((level, _)), None, Some((other, _))) => {
+            bail!(
+                "{level} gives every user one level and {other} takes it from a capability: set \
+                 one of them"
+            )
+        }
+    };
+    Ok(AccessPolicy::ProxyHeaders { user_header, grant })
+}
+
+/// The header `value` names, which `source` gave.
+fn proxy_header((source, value): &(String, String)) -> Result<ProxyHeader> {
+    ProxyHeader::from_str(value).with_context(|| format!("invalid {source}"))
+}
+
+/// What the server says of `access` when it starts, whatever it is, so that a
+/// misspelled variable shows.
+fn access_notice(access: &AccessPolicy) -> String {
+    match access {
+        AccessPolicy::Open(_) => "rdm serve: every request may read, write and commit".to_string(),
+        AccessPolicy::ProxyHeaders { user_header, grant } => {
+            let levels = match grant {
+                Grant::Level(level) => format!("level `{level}` for every user"),
+                Grant::Capability { header, name } => {
+                    format!("levels from capability `{name}` in `{header}`")
+                }
+            };
+            format!("rdm serve: access from the proxy header `{user_header}`, {levels}")
+        }
+    }
+}
+
+/// The warning that the access settings of `rdm_toml`, the plan repo's
+/// configuration, do nothing; `None` when it has none.
+fn repo_access_notice(rdm_toml: &str) -> Option<String> {
+    let keys = repo_access_keys(rdm_toml);
+    if keys.is_empty() {
+        return None;
+    }
+    let (keys, have) = (
+        keys.join(", "),
+        if keys.len() == 1 { "has" } else { "have" },
+    );
+    Some(format!(
+        "WARN: rdm.toml sets {keys}, which {have} no effect: access is set with --access-* \
+         flags, RDM_SERVER_ACCESS_* variables or your own configuration \
+         (~/.config/rdm/config.toml), never by the plan repo"
+    ))
 }
 
 /// Whether `bind` names a loopback address: `localhost`, or an IP address
@@ -305,6 +485,199 @@ mod allowed_hosts {
         let notice = allowed_hosts_notice(false, &given).unwrap();
         assert!(notice.starts_with("WARN: "), "{notice}");
         assert!(notice.contains("rdm.example"), "{notice}");
+    }
+}
+
+#[cfg(test)]
+mod access {
+    use super::*;
+
+    const USER: &str = "Tailscale-User-Login";
+    const CAPABILITIES: &str = "Tailscale-App-Capabilities";
+
+    /// The settings `given`, by the names the configuration has for them.
+    fn configured(given: &[(&str, &str)]) -> GlobalAccessConfig {
+        let mut config = GlobalAccessConfig::default();
+        for (name, value) in given {
+            let field = match *name {
+                "user_header" => &mut config.user_header,
+                "capability_header" => &mut config.capability_header,
+                "capability" => &mut config.capability,
+                "level" => &mut config.level,
+                other => panic!("{other}"),
+            };
+            *field = Some(value.to_string());
+        }
+        config
+    }
+
+    fn flags(given: &[(&str, &str)]) -> AccessArgs {
+        let GlobalAccessConfig {
+            user_header,
+            capability_header,
+            capability,
+            level,
+        } = configured(given);
+        AccessArgs {
+            user_header,
+            capability_header,
+            capability,
+            level,
+        }
+    }
+
+    /// The policy of the same settings `given` in one place: by flag, by
+    /// variable, or in the user's configuration.
+    fn everywhere(given: &[(&str, &str)]) -> [Result<AccessPolicy>; 3] {
+        let variable = |key: &str| {
+            let found = given
+                .iter()
+                .find(|(name, _)| key == format!("RDM_SERVER_ACCESS_{}", name.to_uppercase()));
+            found.map(|(_, value)| OsString::from(value))
+        };
+        [
+            access_policy(&flags(given), |_| None, None),
+            access_policy(&flags(&[]), variable, None),
+            access_policy(&flags(&[]), |_| None, Some(&configured(given))),
+        ]
+    }
+
+    fn level(level: AccessLevel) -> AccessPolicy {
+        AccessPolicy::ProxyHeaders {
+            user_header: USER.parse().unwrap(),
+            grant: Grant::Level(level),
+        }
+    }
+
+    #[test]
+    fn settings_are_taken_from_each_of_their_places() {
+        for policy in everywhere(&[]) {
+            assert_eq!(policy.unwrap(), AccessPolicy::Open(AccessLevel::Commit));
+        }
+        for policy in everywhere(&[("user_header", USER), ("level", "write")]) {
+            let policy = policy.unwrap();
+            assert_eq!(policy, level(AccessLevel::Write));
+            assert_eq!(
+                access_notice(&policy),
+                "rdm serve: access from the proxy header `Tailscale-User-Login`, level `write` \
+                 for every user"
+            );
+        }
+        for policy in everywhere(&[
+            ("user_header", USER),
+            ("capability_header", CAPABILITIES),
+            ("capability", "example.com/cap/rdm"),
+        ]) {
+            assert_eq!(
+                access_notice(&policy.unwrap()),
+                "rdm serve: access from the proxy header `Tailscale-User-Login`, levels from \
+                 capability `example.com/cap/rdm` in `Tailscale-App-Capabilities`"
+            );
+        }
+    }
+
+    #[test]
+    fn a_flag_wins_over_a_variable_over_the_configuration() {
+        let config = configured(&[("user_header", USER), ("level", "read")]);
+        let variable = |key: &str| (key == "RDM_SERVER_ACCESS_LEVEL").then(|| "write".into());
+        let none = flags(&[]);
+        let resolved = access_policy(&none, |_| None, Some(&config)).unwrap();
+        assert_eq!(resolved, level(AccessLevel::Read));
+        let resolved = access_policy(&none, variable, Some(&config)).unwrap();
+        assert_eq!(resolved, level(AccessLevel::Write));
+        let flag = flags(&[("level", "commit")]);
+        let resolved = access_policy(&flag, variable, Some(&config)).unwrap();
+        assert_eq!(resolved, level(AccessLevel::Commit));
+    }
+
+    #[test]
+    fn half_a_configuration_is_refused() {
+        let user = ("user_header", USER);
+        let header = ("capability_header", CAPABILITIES);
+        let capability = ("capability", "example.com/cap/rdm");
+        let level = ("level", "read");
+        for (given, says) in [
+            (&[level][..], "--access-user-header too"),
+            (&[header], "--access-user-header too"),
+            (&[capability], "--access-user-header too"),
+            (&[header, capability], "--access-user-header too"),
+            (&[user], "not what a user may do"),
+            (&[user, header], "--access-capability too"),
+            (&[user, capability], "--access-capability-header too"),
+            (&[user, level, header, capability], "one of them"),
+            (&[user, level, header], "one of them"),
+            (&[user, level, capability], "one of them"),
+            (&[user, ("level", "admin")], "read, write, commit, sync"),
+            (&[user, ("level", "Read")], "read, write, commit, sync"),
+            (&[("user_header", "User Login"), level], "not the name"),
+            (&[("user_header", "Host"), level], "of its own"),
+            (&[("user_header", "X-Rdm-Actor"), level], "of its own"),
+            (
+                &[user, ("capability_header", "Cookie"), capability],
+                "of its own",
+            ),
+            (
+                &[
+                    user,
+                    ("capability_header", "tailscale-user-login"),
+                    capability,
+                ],
+                "two headers",
+            ),
+        ] {
+            for policy in everywhere(given) {
+                let said = format!("{:#}", policy.expect_err(says));
+                assert!(said.contains(says), "{given:?}: {said}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_blank_setting_is_not_an_unset_one() {
+        for name in ["user_header", "capability_header", "capability", "level"] {
+            for blank in ["", "  "] {
+                for policy in everywhere(&[(name, blank)]) {
+                    assert!(policy.is_err(), "{name}: {policy:?}");
+                }
+            }
+            // Even where a flag replaces it.
+            let variable = env_key(&format!("server.access.{name}"));
+            let given = flags(&[("user_header", USER), ("level", "read")]);
+            let blank = |key: &str| (key == variable).then(OsString::new);
+            let said = access_policy(&given, blank, None).unwrap_err().to_string();
+            assert!(said.contains(&variable), "{said}");
+        }
+        let capability = [
+            ("user_header", USER),
+            ("capability_header", CAPABILITIES),
+            ("capability", " "),
+        ];
+        for policy in everywhere(&capability) {
+            assert!(policy.is_err(), "{policy:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_variable_that_is_not_utf_8_is_refused() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let variable = |key: &str| {
+            (key == "RDM_SERVER_ACCESS_USER_HEADER").then(|| OsString::from_vec(vec![0xff]))
+        };
+        let said = access_policy(&flags(&[]), variable, None).unwrap_err();
+        assert!(said.to_string().contains("RDM_SERVER_ACCESS_USER_HEADER"));
+    }
+
+    #[test]
+    fn a_plan_repo_s_settings_are_said_to_have_no_effect() {
+        assert_eq!(repo_access_notice("default_project = \"p\"\n"), None);
+        let said = repo_access_notice("[server.access]\nlevel = \"sync\"\n").unwrap();
+        assert!(
+            said.starts_with("WARN: rdm.toml sets server.access.level, which has no effect: "),
+            "{said}"
+        );
+        assert!(!said.contains("sync"), "{said}");
     }
 }
 

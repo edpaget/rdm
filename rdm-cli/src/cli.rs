@@ -122,6 +122,8 @@ pub(crate) enum Command {
         /// which answers for any host.
         #[arg(long = "allowed-host", value_name = "HOST")]
         allowed_host: Vec<String>,
+        #[command(flatten)]
+        access: AccessArgs,
         /// Quick-filter chip to render on list pages.
         ///
         /// Format: `Label:tag` (e.g. `Bugs:bug`). Repeat to add more.
@@ -258,4 +260,36 @@ impl std::fmt::Display for OutputFormat {
             Self::Markdown => write!(f, "markdown"),
         }
     }
+}
+
+/// Whose word `rdm serve` takes for what a request may do. Without any of
+/// these every request may read, write and commit.
+#[cfg(feature = "server")]
+#[derive(clap::Args, Debug, Default)]
+pub struct AccessArgs {
+    /// Header a proxy on this machine names the user in, such as
+    /// `Tailscale-User-Login`.
+    ///
+    /// Turns access levels on: a request without it is refused, and one with
+    /// it may do what `--access-capability` or `--access-level` gives the
+    /// user. Needs a loopback `--bind`, since whoever reaches the server
+    /// directly could write the header. Overrides the
+    /// `RDM_SERVER_ACCESS_USER_HEADER` env var, which overrides
+    /// `server.access.user_header` in your own configuration; the plan
+    /// repo's is never read. The other `--access-*` flags do the same.
+    #[arg(long = "access-user-header", value_name = "NAME")]
+    pub user_header: Option<String>,
+    /// Header the proxy lists the user's capabilities in, such as
+    /// `Tailscale-App-Capabilities`: a JSON object. Needs
+    /// `--access-capability`.
+    #[arg(long = "access-capability-header", value_name = "NAME")]
+    pub capability_header: Option<String>,
+    /// Capability whose entries hold the user's level, as
+    /// `{"level": "write"}`; the highest counts.
+    #[arg(long = "access-capability", value_name = "NAME")]
+    pub capability: Option<String>,
+    /// Level of every user the proxy names, instead of a capability: `read`,
+    /// `write`, `commit` or `sync`, each including the ones before it.
+    #[arg(long = "access-level", value_name = "LEVEL")]
+    pub level: Option<String>,
 }

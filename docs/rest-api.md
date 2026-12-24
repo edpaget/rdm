@@ -22,6 +22,15 @@ variable; the two do not merge. A value that is not a plain hostname (one with
 a scheme, port, path or wildcard, or an IPv6 address) stops the start. See
 [Request-forgery check](#request-forgery-check).
 
+`--access-user-header`, `--access-capability-header`, `--access-capability` and
+`--access-level` limit what each request may do by what a proxy in front of the
+server says of its user. Without them, every request may do everything the
+server does. See [Access levels](#access-levels).
+
+`rdm serve` does not start while your own configuration
+(`~/.config/rdm/config.toml`) is malformed or cannot be read, since that file
+can limit access too.
+
 The server serves the same extensions the CLI runs: every built-in this build
 compiles in, then each executable extension the global config trusts. It
 refuses to start, naming what is unmet, on a plan repo whose `rdm.toml`
@@ -123,7 +132,9 @@ subscriber sees `web`'s as the event's `operation`.
   `rdm <kind> show --format json` prints, and `last_changed` and
   `uncommitted` (below), which a command never prints.
 - **`X-Rdm-Actor: <name>`** names the actor of every call the request makes
-  (trimmed; blank is none). `review.start` takes it as the author when none
+  (trimmed; blank is none). It is the client's own word: with
+  [access levels](#access-levels) on, it is ignored, and the actor is the user
+  the proxy names. `review.start` takes it as the author when none
   is given (`POST /projects/:project/reviews` still defaults a blank
   `author` to `api`), `review.list`'s `mine` reads it, and a gate override
   records it.
@@ -204,7 +215,7 @@ and HTML. An unregistered name is `404`.
 - **Session.** Every call is one top-level call over the server's own
   changeset — the one its mutations journal to and `x-rdm-changeset` names —
   so `repo.commit` and `repo.discard` land or drop what HTTP clients staged,
-  and nothing else. Its actor is the request's `X-Rdm-Actor`, and, when the
+  and nothing else. Its actor is the request's, and, when the
   input's `project` is a string, it is given that project's workspace (see
   [Routes run host operations](#routes-run-host-operations)); an operation
   that reads a checkout fails as the host defines.
@@ -230,45 +241,50 @@ In order:
 3. An operation whose hints set `local` acts on the machine it runs on
    (`agent-config.emit`, `config.set`, `worktree.*`, `verify.run`), so it is
    `403`, its detail naming the `rdm` command to run at the server's shell.
-4. `project.update` with a `source_repo` that is not plainly a remote URL
+4. An operation above the request's [access level](#access-levels) is `403`,
+   naming the level it needs, before its input is looked at: the one below for
+   a plan-repo operation, else `write` for one that mutates (`commit` under
+   `--autocommit`) and `read` for any other.
+5. `project.update` with a `source_repo` that is not plainly a remote URL
    (`https`, `http`, `ssh` or `git` with a host, or `user@host:path`) is
    `403` and writes nothing: the server opens a project's local source
    repository, so only the operator, at the server's shell, may name one.
    That covers absolute, relative and `~` paths and `file:` URLs, whether or
    not they exist. A remote URL, `source_branch` and `clear_source` are
    served.
-5. Every other operation runs.
+6. Every other operation runs.
 
-Rules 3 and 4 hold at every depth, not only for the operation named in the
+Rules 3, 4 and 5 hold at every depth, not only for the operation named in the
 request: an operation run through `/ops` or a route that calls
 `project.update` or a `local` operation itself, built in or executable, is
 refused the same way, `403`, and nothing is written
 ([Guarding calls](extension-host.md#guarding-calls)). Rule 2 needs no such
 check, since the host runs its plan-repo operations only as a top-level
-call. The policy covers operations, not what a trusted executable does with
-its own process or writes through the store port: trusting one gives it the
-server user's authority.
+call. A write through the store port needs the level a write needs, whatever
+the operation that makes it declares. The policy does not cover what a trusted
+executable does with its own process: trusting one gives it the server user's
+authority.
 
 **`/ops` clients can read the configured source repository.** A call on a
 project whose `source.repo` the operator set to a local directory is given
 that repository, and operations answer with content from it: a
 `review.comment` with `path` and `quote`, for one, reports the text around
 each match of an ambiguous quote, at any revision a `change/` review names.
-Whoever can reach the server can read that repository's committed files, so
+Whoever may read from the server can read that repository's committed files, so
 configure a local `source.repo` on a server only when its clients may.
 
 A refusal is `403`, and its detail names the command to run at the server's
 shell instead. The plan-repo allowlist:
 
-| Operation | Over HTTP | Why |
-|---|---|---|
-| `repo.status` | allowed, reporting sync against the plan repo's `remote.default` as `rdm status` does; `fetch: true` is `403` | read-only; a fetch is network access from the server process |
-| `repo.commit` | allowed for the server's own changeset; `all` or `changeset` is `403`, and so is any commit while a merge is in progress | landing what HTTP clients staged is what `--autocommit` already does; another session's changeset, or the whole tree, is the operator's call at a shell, and a commit ends the merge in progress, which the operator finishes with `rdm resolve <file>` |
-| `repo.discard` | allowed for the server's own changeset with `force: true`; `all` is `403`, and so is any discard while a merge is in progress | the clients that staged it may drop it; `all` destroys every session's work, and a discard aborts the merge in progress, which is the operator's (the server never starts one), with every resolution made in the tree |
-| `repo.conflicts`, `session.id`, `session.journal`, `session.list` | allowed | read-only |
-| `repo.resolve` | `403` | completes or edits a merge the operator is running in the working tree |
-| `session.adopt`, `session.discard`, `session.gc` | `403` | they re-point or delete changeset state that CLI sessions own |
-| `remote.add`, `remote.remove`, `remote.list`, `remote.fetch`, `remote.push`, `remote.pull` | `403` (current policy, pending task `remote-commands-over-http`) | add followed by push exfiltrates the plan repo, fetch and pull pull foreign content in, every one is network access, and remote URLs can embed tokens. Task `remote-commands-over-http` tracks serving fetch, push, pull and list over HTTP |
+| Operation | Level | Over HTTP | Why |
+|---|---|---|---|
+| `repo.status` | `read` | allowed, reporting sync against the plan repo's `remote.default` as `rdm status` does; `fetch: true` is `403` | read-only; a fetch is network access from the server process |
+| `repo.commit` | `commit` | allowed for the server's own changeset; `all` or `changeset` is `403`, and so is any commit while a merge is in progress | landing what HTTP clients staged is what `--autocommit` already does; another session's changeset, or the whole tree, is the operator's call at a shell, and a commit ends the merge in progress, which the operator finishes with `rdm resolve <file>` |
+| `repo.discard` | `commit` | allowed for the server's own changeset with `force: true`; `all` is `403`, and so is any discard while a merge is in progress | the clients that staged it may drop it; `all` destroys every session's work, and a discard aborts the merge in progress, which is the operator's (the server never starts one), with every resolution made in the tree |
+| `repo.conflicts`, `session.id`, `session.journal`, `session.list` | `read` | allowed | read-only |
+| `repo.resolve` | | `403` | completes or edits a merge the operator is running in the working tree |
+| `session.adopt`, `session.discard`, `session.gc` | | `403` | they re-point or delete changeset state that CLI sessions own |
+| `remote.add`, `remote.remove`, `remote.list`, `remote.fetch`, `remote.push`, `remote.pull` | | `403` (current policy, pending task `remote-commands-over-http`) | add followed by push exfiltrates the plan repo, fetch and pull pull foreign content in, every one is network access, and remote URLs can embed tokens. Task `remote-commands-over-http` tracks serving fetch, push, pull and list over HTTP |
 
 A build without the `git` feature registers no plan-repo operation, so each
 is `404` there.
@@ -389,8 +405,8 @@ checks, and refuses with `403` problem details, whatever the `Accept` header:
   `localhost`, a loopback address (`127.0.0.0/8` or `[::1]`) and each
   [allowed host](#allowed-hosts), on any port. A request that names no host is
   refused too. Binding `rdm serve --bind` to a non-loopback address turns this
-  check off: it is the operator opting into network exposure, under the
-  server's existing model of no authentication.
+  check off: it is the operator opting into network exposure, without any
+  check of who is calling.
 - **Cross-site writes.** Whatever the bind address, a request with an unsafe
   method (anything but `GET`, `HEAD` and `OPTIONS`) that does not declare a
   JSON body is `403` when it is cross-site: its `Sec-Fetch-Site` is
@@ -421,6 +437,118 @@ rdm serve --port 8400 --allowed-host devbox.example.ts.net   # behind a proxy to
   run; the server warns so at start.
 - Allowed hosts come from `--allowed-host` and `RDM_SERVER_ALLOWED_HOSTS` only,
   never from the plan repo's `rdm.toml`, where a pull could widen access.
+
+## Access levels
+
+By default the server asks nobody who they are: every request that passes the
+[request-forgery check](#request-forgery-check) may read, write and commit.
+Behind a proxy that knows its users, such as
+[Tailscale Serve](https://tailscale.com/kb/1312/serve), it can give each user a
+level instead. Each level includes the ones before it:
+
+| Level | Allows |
+|---|---|
+| `read` | every page, resource, asset and document, `GET /ops`, and every operation that changes nothing |
+| `write` | staging changes: every route and operation that writes |
+| `commit` | `repo.commit` and `repo.discard`, which land or drop what every client staged |
+| `sync` | nothing more yet; it is for exchanging commits with a remote |
+
+- **What a request does decides, not its method.** A route that says it only
+  reads and then writes is refused like any other, with nothing staged.
+- **Under `--autocommit` a write needs `commit`**, because it is committed at
+  once. A user with only `write` can only read there.
+- **A request without the level it needs is `403`**, naming that level. One that
+  has not even `read` is refused everywhere, alike for what exists and what does
+  not.
+- **`GET /healthz` alone needs no level.** It says that a server runs, and
+  nothing else.
+- **The web pages** offer to commit and discard only to a request that may.
+  Forms that edit stay, and show the refusal.
+- **The user the proxy names is the actor** of every call the request makes,
+  and `X-Rdm-Actor` is ignored. A review's `author` is a field of the document:
+  it is still what the client or the form gives.
+
+### Access settings
+
+Each setting is its flag, else its environment variable, else what your own
+configuration, `~/.config/rdm/config.toml`, has under `[server.access]`:
+
+| Flag | Variable | `[server.access]` | |
+|---|---|---|---|
+| `--access-user-header <NAME>` | `RDM_SERVER_ACCESS_USER_HEADER` | `user_header` | the header that names the user; turns access levels on |
+| `--access-capability-header <NAME>` | `RDM_SERVER_ACCESS_CAPABILITY_HEADER` | `capability_header` | the header with what the user was granted |
+| `--access-capability <NAME>` | `RDM_SERVER_ACCESS_CAPABILITY` | `capability` | the capability in it that holds the level |
+| `--access-level <LEVEL>` | `RDM_SERVER_ACCESS_LEVEL` | `level` | one level for every named user, instead of a capability |
+
+- Give the user header with either the capability and its header, or a level.
+  Anything else stops the start, as does a header, level or capability that is
+  not valid and a variable that is set but blank. No mistake here leaves the
+  server open.
+- The server says at start which of the two it does, open or by proxy. Check
+  that line after a change.
+- The plan repo's `rdm.toml` cannot set any of this, since a pull could widen
+  access. The server warns about a setting it finds there, and ignores it.
+- For a service, prefer the flags. A service started without `HOME` does not
+  find your configuration, and then has no settings.
+
+### Behind Tailscale Serve
+
+Grant the level in the tailnet policy, under a capability named after a domain
+of yours:
+
+```json
+{
+  "src": ["group:dev"],
+  "dst": ["tag:rdm"],
+  "ip":  ["tcp:443"],
+  "app": { "example.com/cap/rdm": [ { "level": "write" } ] }
+}
+```
+
+Then, on the machine the server runs on (`--accept-app-caps` needs Tailscale
+1.92 or later):
+
+```bash
+rdm serve --port 8400 \
+  --allowed-host devbox.example.ts.net \
+  --access-user-header Tailscale-User-Login \
+  --access-capability-header Tailscale-App-Capabilities \
+  --access-capability example.com/cap/rdm
+tailscale serve --bg --accept-app-caps=example.com/cap/rdm 8400
+```
+
+To give everybody on the tailnet the same level, use `--access-level read` in
+place of the two capability flags, and leave out `--accept-app-caps`.
+
+What the server makes of the headers, with a capability:
+
+| The request has | It gets |
+|---|---|
+| a user, and one entry or more of the capability | the highest level of the entries |
+| a user, but no such capability, or no permissions header | no access |
+| no user header, as from a tagged device or through Tailscale Funnel | no access, whatever it was granted |
+| a header twice, blank, too long (1 KiB for the user, 16 KiB for the capabilities), not visible ASCII, or in an encoding other than RFC 2047's `Q` over UTF-8 | no access |
+| capabilities that are no JSON object, or an entry of the capability without one of the four levels, beside whatever other entry | no access |
+
+For the last two the server also prints a `WARN:` line that names the header and
+what is wrong with it, not its value: look there when a grant does not work.
+
+### Who can still get in
+
+The headers are only as good as the way to the server:
+
+- **Only the proxy may reach the server.** It believes the headers only while it
+  is bound to loopback, and does not start on any other `--bind` with them.
+- **Every program on the server's machine can write the headers itself**, under
+  any user of that machine, and then has whatever access it claims. Access
+  levels separate the users of the proxy, not those of the machine.
+- **The proxy must remove these headers from what clients send**, as Tailscale
+  Serve does. Behind one that passes them on, anybody can be anybody.
+- **Do not expose the server publicly**, through Tailscale Funnel or otherwise.
+  It limits what a known user may do; it is not made to face strangers.
+- **A trusted executable extension runs as the server's user**, whoever the
+  request is from. What it does through rdm is held to the request's level;
+  what it does by itself is not.
 
 ## Review comments
 
@@ -716,6 +844,8 @@ An operation's error carries a class, and the status follows from it:
 and `refused` (a rule's or a subscriber's refusal) `409`, and `internal`
 `500`, whose detail is withheld. The `detail` is the operation's message,
 which names input properties (`` `near_line` ``), not CLI flags. A request
+without the [access level](#access-levels) for what it asks is `403`, and its
+`detail` names the level. A request
 a route cannot read at all — a malformed JSON body — is `422`, and a form
 post of another content type `415`; both are Problem Details, as every error
 is.

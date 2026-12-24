@@ -162,6 +162,9 @@ required-features = ["ext-tasks", "ext-projects", "ext-runs", "ext-roadmaps", "e
 name = "cli_ext"
 required-features = ["server", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-worktrees", "ext-web", "ext-guidance"]
 [[test]]
+name = "cli_serve_access"
+required-features = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees", "ext-web", "ext-guidance"]
+[[test]]
 name = "cli_serve_ops"
 required-features = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees", "ext-web", "ext-guidance"]
 [[test]]

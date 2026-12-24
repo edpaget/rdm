@@ -3,7 +3,8 @@
 
 use std::path::PathBuf;
 
-use rdm_core::config::{GlobalConfig, KNOWN_KEYS, REPO_ONLY_KEYS};
+use rdm_core::config::{GlobalAccessConfig, GlobalConfig, KNOWN_KEYS, REPO_ONLY_KEYS};
+use rdm_host::adapter::AccessLevel;
 
 /// Whether `key` may be set only in a plan repo's `rdm.toml`, never in the
 /// global config.
@@ -55,6 +56,22 @@ pub fn set_field(config: &mut GlobalConfig, key: &str, value: &str) -> Result<()
                 rdm_core::config::parse_max_refutations(key, value).map_err(|e| e.to_string())?,
             );
         }
+        "server.access.user_header" => {
+            access(config).user_header = Some(header_name(key, value)?);
+        }
+        "server.access.capability_header" => {
+            access(config).capability_header = Some(header_name(key, value)?);
+        }
+        "server.access.capability" => {
+            if value.trim().is_empty() {
+                return Err(format!("{key} must name a capability"));
+            }
+            access(config).capability = Some(value.to_string());
+        }
+        "server.access.level" => {
+            let level: AccessLevel = value.parse().map_err(|e| format!("invalid {key}: {e}"))?;
+            access(config).level = Some(level.to_string());
+        }
         _ if is_repo_only(key) => {
             return Err(format!(
                 "'{key}' can only be set in repo config — omit --global"
@@ -68,4 +85,23 @@ pub fn set_field(config: &mut GlobalConfig, key: &str, value: &str) -> Result<()
         }
     }
     Ok(())
+}
+
+/// The `[server.access]` table of `config`, made when it has none.
+fn access(config: &mut GlobalConfig) -> &mut GlobalAccessConfig {
+    let server = config.server.get_or_insert_with(Default::default);
+    server.access.get_or_insert_with(Default::default)
+}
+
+/// `value`, when it is written as the name of an HTTP header.
+///
+/// `rdm serve` refuses more: a header clients send for a purpose of its own.
+fn header_name(key: &str, value: &str) -> Result<String, String> {
+    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+    if value.is_empty() || !value.bytes().all(token) {
+        return Err(format!(
+            "invalid {key}: `{value}` is not the name of a header, such as `Tailscale-User-Login`"
+        ));
+    }
+    Ok(value.to_string())
 }

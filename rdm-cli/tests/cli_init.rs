@@ -460,3 +460,57 @@ fn init_remote_repo_is_usable() {
         .assert()
         .success();
 }
+
+/// Rewriting a configuration rdm could not read would drop what it holds:
+/// access settings that restrict `rdm serve`, say.
+#[test]
+fn init_leaves_a_global_config_it_cannot_read() {
+    for broken in [
+        &b"[server.access]\nuser_heade = \"X-User\"\nlevel = \"read\"\n"[..],
+        b"[server.access\n",
+        b"\xff",
+    ] {
+        let dir = TempDir::new().unwrap();
+        let xdg = TempDir::new().unwrap();
+        let global = xdg.path().join("rdm/config.toml");
+        std::fs::create_dir_all(global.parent().unwrap()).unwrap();
+        std::fs::write(&global, broken).unwrap();
+        let init = |args: &[&str]| {
+            let mut cmd = rdm(&xdg);
+            cmd.arg("--root").arg(dir.path().join("repo")).arg("init");
+            cmd.args(args).assert()
+        };
+        // A format it could not save stops it before it makes anything.
+        init(&["--default-format", "json"])
+            .failure()
+            .stderr(predicate::str::contains("config.toml"));
+        assert!(!dir.path().join("repo").exists());
+        assert_eq!(std::fs::read(&global).unwrap(), broken);
+        // Without one it has nothing to save there.
+        init(&[])
+            .success()
+            .stdout(predicate::str::contains("global config:").not());
+        assert!(dir.path().join("repo/rdm.toml").exists());
+        assert_eq!(std::fs::read(&global).unwrap(), broken);
+    }
+}
+
+/// So does the init that clones a plan repo.
+#[cfg(feature = "git")]
+#[test]
+fn init_remote_leaves_a_global_config_it_cannot_read() {
+    let (_source, bare) = setup_remote_source(&TempDir::new().unwrap());
+    let (dir, xdg) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let global = xdg.path().join("rdm/config.toml");
+    let broken = "[server.access]\nuser_heade = \"X-User\"\nlevel = \"read\"\n";
+    std::fs::create_dir_all(global.parent().unwrap()).unwrap();
+    std::fs::write(&global, broken).unwrap();
+    rdm(&xdg)
+        .arg("--root")
+        .arg(dir.path().join("repo"))
+        .args(["init", "--remote"])
+        .arg(bare.path().join("repo.git"))
+        .assert()
+        .success();
+    assert_eq!(std::fs::read_to_string(&global).unwrap(), broken);
+}

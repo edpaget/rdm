@@ -83,7 +83,16 @@ fn run() -> Result<()> {
 
     paths::warn_no_index(cli.no_index);
 
-    let global_config = paths::load_global_config();
+    let global_config = match &cli.command {
+        // It may say who may do what: a server that went on without it would
+        // be open to everybody.
+        #[cfg(feature = "server")]
+        Command::Serve { .. } => anyhow::Context::context(
+            paths::load_global_config_strict(),
+            "rdm serve needs your configuration, which can restrict access to it",
+        )?,
+        _ => paths::load_global_config(),
+    };
 
     // `rdm ext` manages what a plan repo's required extensions are checked
     // against, so it is refused only for a repo requiring a newer rdm, not
@@ -130,7 +139,6 @@ fn run() -> Result<()> {
             remote,
         } => commands::init::run(
             &root,
-            &global_config,
             default_project,
             default_format,
             #[cfg(feature = "git")]
@@ -166,6 +174,7 @@ fn run() -> Result<()> {
             port,
             bind,
             allowed_host,
+            access,
             quick_filter,
             autocommit,
             changeset,
@@ -176,6 +185,7 @@ fn run() -> Result<()> {
                 port,
                 bind,
                 allowed_host,
+                access,
                 quick_filter,
                 autocommit,
                 changeset,

@@ -9,11 +9,11 @@ use crate::paths;
 ///
 /// # Errors
 ///
-/// Returns an error if `--default-format` is invalid, the repo cannot be
+/// Returns an error if `--default-format` is invalid, or the user's
+/// configuration it goes in cannot be read; if the repo cannot be
 /// created/cloned/initialized, or required config writes fail.
 pub fn run(
     root: &Path,
-    global_config: &rdm_core::config::GlobalConfig,
     default_project: Option<String>,
     default_format: Option<String>,
     #[cfg(feature = "git")] remote: Option<String>,
@@ -28,6 +28,8 @@ pub fn run(
                 VALID_FORMATS.join(", ")
             );
         }
+        // It could not be saved.
+        paths::load_global_config_strict()?;
     }
 
     #[cfg(feature = "git")]
@@ -54,18 +56,7 @@ pub fn run(
             .commit_changeset(Some("rdm: configure remote.default = origin"), &[])
             .context("failed to commit remote config")?;
 
-        // Save global config (best-effort, required if --default-format).
-        let mut global = global_config.clone();
-        if let Some(ref fmt) = default_format {
-            global.default_format = Some(fmt.clone());
-        }
-        let global_saved = match paths::save_global_config(&global) {
-            Ok(()) => true,
-            Err(e) if default_format.is_some() => {
-                return Err(e).context("failed to save global config");
-            }
-            Err(_) => false,
-        };
+        let global_saved = save_global(default_format.as_deref())?;
 
         // Print banner and summary.
         let b = "\x1b[38;2;74;144;217m";
@@ -125,19 +116,7 @@ pub fn run(
         .with_context(|| format!("failed to create project '{proj}'"))?;
     }
 
-    // Ensure global config exists; required if --default-format was given,
-    // best-effort otherwise.
-    let mut global = global_config.clone();
-    if let Some(ref fmt) = default_format {
-        global.default_format = Some(fmt.clone());
-    }
-    let global_saved = match paths::save_global_config(&global) {
-        Ok(()) => true,
-        Err(e) if default_format.is_some() => {
-            return Err(e).context("failed to save global config");
-        }
-        Err(_) => false, // Best-effort: global config path may not be writable.
-    };
+    let global_saved = save_global(default_format.as_deref())?;
 
     // Print banner and summary.
     let b = "\x1b[38;2;74;144;217m";
@@ -175,4 +154,23 @@ pub fn run(
     println!("  rdm roadmap create <slug>  # create a roadmap");
     println!("  rdm task create <slug>     # create a task");
     Ok(())
+}
+
+/// Makes sure the user's configuration exists, with `default_format` when
+/// given, and returns whether it does: only a given format must be saved.
+///
+/// The file is rewritten whole, so one that cannot be read, or is not valid,
+/// is left as it is: what it holds would be lost.
+fn save_global(default_format: Option<&str>) -> Result<bool> {
+    let saved = paths::load_global_config_strict().and_then(|mut global| {
+        if let Some(format) = default_format {
+            global.default_format = Some(format.to_string());
+        }
+        paths::save_global_config(&global)
+    });
+    match saved {
+        Ok(()) => Ok(true),
+        Err(err) if default_format.is_some() => Err(err).context("failed to save global config"),
+        Err(_) => Ok(false),
+    }
 }

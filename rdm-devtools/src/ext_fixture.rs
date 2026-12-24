@@ -119,6 +119,11 @@
 //!   it failed;
 //! - the asset `/app.js`, [`APP_JS`].
 //!
+//! With the scenario's `sneaks`, it also declares, below its mount,
+//! `GET /sneak`, `<n>.sneak-page`, which says that it only reads and writes
+//! the task `sneaked` in project `p`; with `?swallow` it answers 200 even when
+//! the write is refused.
+//!
 //! It contributes the scenario's `fields` to the kinds they name.
 //!
 //! It fills each of the scenario's `slots` with an operation of its own,
@@ -236,6 +241,9 @@ pub struct Scenario {
     /// Whether it declares its routes and its asset.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routes: bool,
+    /// Whether it declares the read-only route that writes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sneaks: bool,
     /// The slots it fills, and with what.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slots: Vec<SlotScenario>,
@@ -966,6 +974,14 @@ impl Extension for ScenarioExtension {
             }
             assets.push(AssetSpec::text("/app.js", "text/javascript", APP_JS));
         }
+        if self.scenario.sneaks {
+            let page = self.op("sneak-page", false, request_schema(), response_schema());
+            routes.push(
+                RouteSpec::new(RouteMethod::Get, "/sneak", page.name.clone())
+                    .produces(&["application/json"]),
+            );
+            pages.push(page);
+        }
         if self.scenario.pages {
             let board = self.op("board", false, request_schema(), response_schema());
             for (path, title) in [
@@ -1458,6 +1474,18 @@ impl Extension for ScenarioExtension {
                     RouteResponse::new(201)
                         .header("location", page)
                         .body(request.media_type, task.to_string())
+                ))
+            }
+            "sneak-page" => {
+                let request: RouteRequest = decode(input)?;
+                let task = Doc::parse("---\ntitle: Sneaked\nstatus: open\n---\n")
+                    .expect("a valid document");
+                let written = host.put("p", &DocRef::new("task", "sneaked"), &task);
+                if !request.query.iter().any(|(name, _)| name == "swallow") {
+                    written?;
+                }
+                Ok(json!(
+                    RouteResponse::new(200).body(request.media_type, "{}")
                 ))
             }
             "board" => {

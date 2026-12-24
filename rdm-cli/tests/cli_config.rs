@@ -1515,3 +1515,121 @@ fn config_get_gates_reviewed_prefers_rdm_reviewed_gate_and_validates_the_generic
         .failure()
         .stderr(predicate::str::contains("RDM_GATES_REVIEWED"));
 }
+
+/// The user's configuration of [`setup_repo`].
+fn global_config(config_dir: &TempDir) -> std::path::PathBuf {
+    config_dir.path().join("rdm").join("config.toml")
+}
+
+/// What a request to `rdm serve` may do is the operator's to say, so the plan
+/// repo cannot, and a value `rdm serve` would refuse is refused here.
+#[test]
+fn access_settings_go_in_the_global_config_only() {
+    let (config_dir, root_dir) = setup_repo();
+    let rdm_toml = root_dir.path().join("rdm.toml");
+    let (repo, global) = (
+        std::fs::read_to_string(&rdm_toml).unwrap(),
+        std::fs::read_to_string(global_config(&config_dir)).unwrap(),
+    );
+    let keys = [
+        (
+            "server.access.user_header",
+            "Tailscale-User-Login",
+            &["", "User Login"][..],
+        ),
+        (
+            "server.access.capability_header",
+            "Tailscale-App-Capabilities",
+            &["", "a:b"],
+        ),
+        (
+            "server.access.capability",
+            "example.com/cap/rdm",
+            &["", " "],
+        ),
+        ("server.access.level", "write", &["", "admin", "Write"]),
+    ];
+    for (key, value, invalid) in keys {
+        rdm_in(&config_dir)
+            .args(["config", "set", key, value])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("--global"));
+        for value in invalid {
+            rdm_in(&config_dir)
+                .args(["config", "set", key, value, "--global"])
+                .assert()
+                .failure()
+                .stderr(predicate::str::contains(key));
+        }
+    }
+    let now = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+    assert_eq!(now(&rdm_toml), repo);
+    assert_eq!(now(&global_config(&config_dir)), global);
+
+    let get = |key: &str| {
+        let out = rdm_in(&config_dir)
+            .args(["config", "get", key, "--raw"])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    for (key, value, _) in keys {
+        rdm_in(&config_dir)
+            .args(["config", "set", key, value, "--global"])
+            .assert()
+            .success();
+        assert_eq!(get(key), value);
+    }
+
+    // Another command that rewrites the file keeps them all.
+    rdm_in(&config_dir)
+        .args(["ext", "trust", "acme", "--path", sandbox::rdm_bin()])
+        .assert()
+        .success();
+    assert!(now(&global_config(&config_dir)).contains("trusted.acme"));
+    for (key, value, _) in keys {
+        assert_eq!(get(key), value, "after `rdm ext trust`");
+    }
+
+    // The plan repo's are not what is reported.
+    std::fs::write(
+        &rdm_toml,
+        format!("{repo}\n[server.access]\nlevel = \"sync\"\n"),
+    )
+    .unwrap();
+    assert_eq!(get("server.access.level"), "write");
+}
+
+/// Rewriting a configuration rdm could not read would drop what it holds:
+/// access settings that restrict `rdm serve`, say.
+#[test]
+fn config_set_global_leaves_a_configuration_it_cannot_read() {
+    let (config_dir, root_dir) = setup_repo();
+    let global = global_config(&config_dir);
+    let set = || {
+        let mut cmd = rdm_in(&config_dir);
+        cmd.arg("--root").arg(root_dir.path());
+        cmd.args(["config", "set", "default_format", "json", "--global"]);
+        cmd.assert()
+    };
+    for broken in [
+        "[server.access]\nuser_heade = \"X-User\"\nlevel = \"read\"\n",
+        "[server.access\n",
+        "default_format = \"xml\"\n\n[server.access]\nlevel = \"read\"\n",
+    ] {
+        std::fs::write(&global, broken).unwrap();
+        set()
+            .failure()
+            .stderr(predicate::str::contains("left as it is"));
+        assert_eq!(std::fs::read_to_string(&global).unwrap(), broken);
+    }
+    // Not even text.
+    std::fs::write(&global, b"\xff").unwrap();
+    set().failure();
+    assert_eq!(std::fs::read(&global).unwrap(), b"\xff");
+    // One that is not there is made.
+    std::fs::remove_file(&global).unwrap();
+    set().success();
+    assert!(std::fs::read_to_string(&global).unwrap().contains("json"));
+}

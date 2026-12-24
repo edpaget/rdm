@@ -41,7 +41,9 @@ pub fn load_global_config() -> GlobalConfig {
 /// that cannot be read, parsed, or validated is an error.
 ///
 /// Used by `rdm ext trust` and `rdm ext untrust`, which rewrite the file:
-/// rewriting one that does not parse would lose what it holds.
+/// rewriting one that does not parse would lose what it holds. So does
+/// `rdm init`. `rdm serve` uses it because the file can restrict access
+/// (`[server.access]`).
 ///
 /// # Errors
 ///

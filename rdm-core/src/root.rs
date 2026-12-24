@@ -67,7 +67,7 @@ pub fn extension_cache_dir() -> Option<PathBuf> {
 pub enum GlobalConfigFile {
     /// No global config path can be determined, or nothing is at it.
     Missing,
-    /// The file exists but could not be read.
+    /// The file could not be read, or not told to be missing.
     Unreadable {
         /// The file's path.
         path: PathBuf,
@@ -103,7 +103,7 @@ impl GlobalConfigFile {
 pub enum GlobalConfigText {
     /// No global config path can be determined, or nothing is at it.
     Missing,
-    /// The file exists but could not be read.
+    /// The file could not be read, or not told to be missing.
     Unreadable {
         /// The file's path.
         path: PathBuf,
@@ -125,17 +125,23 @@ pub enum GlobalConfigText {
 /// [`read_global_config`] parses what this reads, so a caller that reads a
 /// section core does not interpret (the `[models]` table, which core keeps
 /// opaque) reads the same file the same way.
+///
+/// A file is [`Missing`](GlobalConfigText::Missing) only when that is known:
+/// one in a directory that may not be searched, or behind a link to nothing,
+/// is [`Unreadable`](GlobalConfigText::Unreadable).
 pub fn read_global_config_text() -> GlobalConfigText {
     let Some(path) = global_config_path() else {
         return GlobalConfigText::Missing;
     };
-    // `exists()` is false for any unreachable path (e.g. a parent that is
-    // not a directory), which, like `NotFound`, means "no global config".
-    if !path.exists() {
-        return GlobalConfigText::Missing;
-    }
+    use std::io::ErrorKind::{NotADirectory, NotFound};
     match std::fs::read_to_string(&path) {
         Ok(text) => GlobalConfigText::Read { path, text },
+        Err(error)
+            if matches!(error.kind(), NotFound | NotADirectory)
+                && !path.ancestors().any(|at| at.is_symlink() && !at.exists()) =>
+        {
+            GlobalConfigText::Missing
+        }
         Err(error) => GlobalConfigText::Unreadable { path, error },
     }
 }
@@ -479,6 +485,75 @@ mod tests {
             std::env::remove_var("HOME");
         }
         assert_eq!(extension_cache_dir(), None);
+    }
+
+    /// What reading the global config finds with `XDG_CONFIG_HOME` at `dir`.
+    fn global_config_in(dir: &Path) -> GlobalConfigFile {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = EnvGuard::capture(&["XDG_CONFIG_HOME"]);
+        // SAFETY: ENV_LOCK is held above, so no other thread reads or writes
+        // the variable while it is changed; the guard restores it.
+        unsafe { std::env::set_var("XDG_CONFIG_HOME", dir) };
+        read_global_config()
+    }
+
+    #[test]
+    fn a_global_config_is_missing_only_where_nothing_is() {
+        let dir = tempfile::TempDir::new().unwrap();
+        assert!(matches!(
+            global_config_in(dir.path()),
+            GlobalConfigFile::Missing
+        ));
+        // A parent that is a file holds nothing.
+        std::fs::write(dir.path().join("rdm"), "").unwrap();
+        assert!(matches!(
+            global_config_in(dir.path()),
+            GlobalConfigFile::Missing
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_global_config_behind_a_link_to_nothing_is_unreadable() {
+        for (link, inside) in [("rdm/config.toml", true), ("rdm", false)] {
+            let dir = tempfile::TempDir::new().unwrap();
+            if inside {
+                std::fs::create_dir(dir.path().join("rdm")).unwrap();
+            }
+            std::os::unix::fs::symlink(dir.path().join("gone"), dir.path().join(link)).unwrap();
+            assert!(
+                matches!(
+                    global_config_in(dir.path()),
+                    GlobalConfigFile::Unreadable { .. }
+                ),
+                "{link}"
+            );
+        }
+    }
+
+    /// As root, which may search every directory, the file is simply read.
+    #[cfg(unix)]
+    #[test]
+    fn a_global_config_that_cannot_be_told_to_exist_is_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let shut = dir.path().join("rdm");
+        std::fs::create_dir(&shut).unwrap();
+        std::fs::write(shut.join("config.toml"), "").unwrap();
+        let mode = |bits| std::fs::set_permissions(&shut, PermissionsExt::from_mode(bits)).unwrap();
+        mode(0o000);
+        let searchable = std::fs::metadata(shut.join("config.toml")).is_ok();
+        let found = global_config_in(dir.path());
+        mode(0o700);
+        if searchable {
+            assert!(matches!(found, GlobalConfigFile::Loaded(_)), "{found:?}");
+        } else {
+            assert!(
+                matches!(found, GlobalConfigFile::Unreadable { .. }),
+                "{found:?}"
+            );
+        }
     }
 
     #[test]

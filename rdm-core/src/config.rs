@@ -23,10 +23,23 @@ pub const KNOWN_KEYS: &[&str] = &[
     "gates.reviewed",
     "guidance.documents",
     "min_rdm_version",
+    "server.access.user_header",
+    "server.access.capability_header",
+    "server.access.capability",
+    "server.access.level",
 ];
 
 /// Keys that may only be set in the global config (not in a repo `rdm.toml`).
-pub const GLOBAL_ONLY_KEYS: &[&str] = &["root"];
+///
+/// What `rdm serve` lets a request do (`server.access.*`) is the operator's
+/// decision: anyone who can change the plan repo could widen it there.
+pub const GLOBAL_ONLY_KEYS: &[&str] = &[
+    "root",
+    "server.access.user_header",
+    "server.access.capability_header",
+    "server.access.capability",
+    "server.access.level",
+];
 
 /// Keys that may only be set in the repo config (not in the global config).
 pub const REPO_ONLY_KEYS: &[&str] = &[
@@ -293,6 +306,82 @@ pub struct GlobalConfig {
     /// ([`Config::extensions`]) but never make one runnable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extensions: Option<GlobalExtensionsConfig>,
+
+    /// What `rdm serve` lets each request do (`[server.access]`).
+    ///
+    /// Global-only ([`GLOBAL_ONLY_KEYS`]): a plan repo that sets it is warned
+    /// about ([`repo_access_keys`]) and otherwise ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<GlobalServerConfig>,
+}
+
+/// The global config's `[server]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalServerConfig {
+    /// `[server.access]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<GlobalAccessConfig>,
+}
+
+/// The global config's `[server.access]` table: how `rdm serve` tells what a
+/// request may do. Kept as written; `rdm serve` checks the values, and that
+/// they make sense together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalAccessConfig {
+    /// The header a trusted proxy names the user in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_header: Option<String>,
+    /// The header it lists the user's capabilities in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_header: Option<String>,
+    /// The capability whose entries hold the user's level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability: Option<String>,
+    /// The level of every user the proxy names, instead of a capability.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+}
+
+impl GlobalAccessConfig {
+    /// The setting of the key `server.access.<name>`, or `None` for another
+    /// name.
+    fn field(&self, name: &str) -> Option<&Option<String>> {
+        match name {
+            "user_header" => Some(&self.user_header),
+            "capability_header" => Some(&self.capability_header),
+            "capability" => Some(&self.capability),
+            "level" => Some(&self.level),
+            _ => None,
+        }
+    }
+}
+
+/// The keys `toml`, a plan repo's `rdm.toml`, sets under `[server.access]`,
+/// which have no effect there ([`GLOBAL_ONLY_KEYS`]): each of the table's,
+/// one that no rdm knows included. Text that is not TOML has none.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::repo_access_keys;
+///
+/// let toml = "[server.access]\nlevel = \"sync\"\n";
+/// assert_eq!(repo_access_keys(toml), ["server.access.level"]);
+/// assert!(repo_access_keys("default_project = \"p\"\n").is_empty());
+/// ```
+#[must_use]
+pub fn repo_access_keys(toml: &str) -> Vec<String> {
+    let config: toml::Table = toml.parse().unwrap_or_default();
+    match config.get("server").and_then(|server| server.get("access")) {
+        Some(toml::Value::Table(access)) => access
+            .keys()
+            .map(|key| format!("server.access.{key}"))
+            .collect(),
+        Some(_) => vec!["server.access".to_string()],
+        None => Vec::new(),
+    }
 }
 
 /// The global config's `[extensions]` table.
@@ -1653,7 +1742,11 @@ pub fn global_value(config: &GlobalConfig, key: &str) -> Option<String> {
         "remote.default" => config.remote.as_ref().and_then(|r| r.default.clone()),
         "default_branch" => config.default_branch.clone(),
         "max_refutations" => config.max_refutations.map(|n| n.to_string()),
-        _ => None,
+        _ => {
+            let name = key.strip_prefix("server.access.")?;
+            let access = config.server.as_ref()?.access.as_ref()?;
+            access.field(name)?.clone()
+        }
     }
 }
 
@@ -1845,7 +1938,7 @@ fn set_repo_field(config: &mut Config, key: &str, value: &str) -> Result<()> {
                 .get_or_insert_with(Default::default)
                 .documents = Some(documents);
         }
-        "root" => {
+        _ if is_global_only(key) => {
             return Err(Error::ConfigKeyGlobalOnly {
                 key: key.to_string(),
             });
@@ -2160,6 +2253,68 @@ mod tests {
         let toml_str = r#"default_project = "fbm""#;
         let config = Config::from_toml(toml_str).unwrap();
         assert_eq!(config.remote, None);
+    }
+
+    #[test]
+    fn a_plan_repo_s_access_keys_are_listed_whatever_they_are() {
+        for (toml, keys) in [
+            ("", &[][..]),
+            ("[server]\nquick_filters = []\n", &[]),
+            ("[server.access]\n", &[]),
+            (
+                "[server.access]\nlevel = \"sync\"\nuser_header = 3\nlevle = \"read\"\n",
+                &[
+                    "server.access.level",
+                    "server.access.levle",
+                    "server.access.user_header",
+                ],
+            ),
+            ("server.access.level = \"x\"\n", &["server.access.level"]),
+            ("[server]\naccess = \"open\"\n", &["server.access"]),
+            ("server = \"open\"\n", &[]),
+            ("[server.access]\nlevel =\n", &[]),
+        ] {
+            let mut listed = repo_access_keys(toml);
+            listed.sort();
+            assert_eq!(listed, keys, "{toml}");
+        }
+    }
+
+    #[test]
+    fn access_settings_are_read_from_the_global_config_only() {
+        let text = "[server.access]\nuser_header = \"X-User\"\ncapability_header = \"X-Caps\"\n\
+                    capability = \"example.com/cap/rdm\"\nlevel = \"read\"\n";
+        let global = GlobalConfig::from_toml(text).unwrap();
+        let again = GlobalConfig::from_toml(&global.to_toml().unwrap()).unwrap();
+        assert_eq!(again, global, "rewriting the file keeps it");
+
+        let repo = Config::from_toml(&text.replace("X-", "Repo-")).unwrap();
+        let none = |_: &str| None;
+        for (key, value) in [
+            ("server.access.user_header", "X-User"),
+            ("server.access.capability_header", "X-Caps"),
+            ("server.access.capability", "example.com/cap/rdm"),
+            ("server.access.level", "read"),
+        ] {
+            let resolved = resolve_key(key, None, || repo.clone(), &global, none)
+                .unwrap()
+                .unwrap();
+            assert_eq!(resolved.value, value);
+            assert_eq!(resolved.source, ConfigSource::Global);
+            let unset = GlobalConfig::default();
+            let resolved = resolve_key(key, None, || repo.clone(), &unset, none).unwrap();
+            assert_eq!(resolved, None, "{key} from the plan repo");
+            assert!(matches!(
+                set_key(&mut repo.clone(), key, value, None),
+                Err(Error::ConfigKeyGlobalOnly { .. })
+            ));
+        }
+        for typo in [
+            "[server.access]\nlevle = \"read\"\n",
+            "[server.acess]\nlevel = \"read\"\n",
+        ] {
+            assert!(GlobalConfig::from_toml(typo).is_err(), "{typo}");
+        }
     }
 
     #[test]

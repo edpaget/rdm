@@ -36,7 +36,8 @@
 
 use std::collections::BTreeMap;
 
-use rdm_core::config::Config;
+use rdm_core::config::{Config, GlobalConfig};
+use rdm_core::root::GlobalConfigFile;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, described, object, project, slug, string, strings};
 use rdm_host::{
@@ -461,7 +462,9 @@ fn env(key: &str) -> Option<String> {
 ///
 /// An unknown or retired key, a repo-only one, a value the key refuses and
 /// a `project` beside `global` are invalid input, refused before the file is
-/// touched; a file that cannot be written is internal.
+/// touched. The file is rewritten whole, so one that cannot be read, or is
+/// not valid, is left as it is and is internal: what it holds, the server's
+/// access settings among it, would be lost. So is one that cannot be written.
 fn set_global(
     key: &str,
     value: &str,
@@ -476,7 +479,23 @@ fn set_global(
             "'{key}' can only be set in repo config — omit --global"
         )));
     }
-    let mut config = rdm_core::root::load_global_config();
+    let unreadable = |path: std::path::PathBuf, error: String| {
+        let path = path.display();
+        KIT.internal(
+            "global-config-unreadable",
+            format!("{path} was left as it is, because it could not be read: {error}"),
+        )
+    };
+    let mut config = match rdm_core::root::read_global_config() {
+        GlobalConfigFile::Missing => GlobalConfig::default(),
+        GlobalConfigFile::Loaded(config) => *config,
+        GlobalConfigFile::Unreadable { path, error } => {
+            return Err(unreadable(path, error.to_string()));
+        }
+        GlobalConfigFile::Invalid { path, error } => {
+            return Err(unreadable(path, error.to_string()));
+        }
+    };
     global::set_field(&mut config, key, value).map_err(|e| KIT.invalid_input(e))?;
     rdm_core::root::write_global_config(&config)
         .map_err(|e| KIT.internal("global-config-unwritable", e.to_string()))?;
