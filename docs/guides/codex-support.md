@@ -1,7 +1,7 @@
 # Codex setup
 
-rdm gives Codex four manual skills, which plan, implement, revise and land work
-with a person approving each review. It also installs a [runtime](../codex-runtime.md)
+rdm gives Codex four manual skills, which plan, implement, revise and land work.
+They leave each review to a person or to another host. rdm also installs a [runtime](../codex-runtime.md)
 that reviews a plan or a change and estimates a roadmap when you start it
 yourself. The skills do not call the runtime. The [support matrix](#support-matrix)
 says what each skill does under Codex.
