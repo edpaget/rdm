@@ -2900,7 +2900,8 @@ fn verify_source_links_looks_a_heading_up_at_the_links_revision() {
             body: Some(
                 "[a](rdm:src/docs/g.md#usage) [b](rdm:src/docs/g.md#usage-1) \
                  [c](rdm:src/docs/g.md#usage-2) [d](rdm:src/docs/g.md@old#usage-1) \
-                 [e](rdm:src/docs/gone.md#usage) [f](rdm:src/docs/g.md@no-such-rev#nope)",
+                 [e](rdm:src/docs/gone.md#usage) [f](rdm:src/docs/g.md@no-such-rev#nope) \
+                 [g](rdm:src/docs/dir.md#usage) [h](rdm:src/vendor/sub.md#usage)",
             ),
             close_reason: None,
         },
@@ -2908,7 +2909,9 @@ fn verify_source_links_looks_a_heading_up_at_the_links_revision() {
     .unwrap();
     let source = MemorySourceRepo::new()
         .with_file("main", "docs/g.md", "# Usage\n\n# Usage\n")
-        .with_file("old", "docs/g.md", "# Usage\n");
+        .with_file("old", "docs/g.md", "# Usage\n")
+        .with_object_kind("main", "docs/dir.md", SourceObjectKind::Tree)
+        .with_object_kind("main", "vendor/sub.md", SourceObjectKind::Gitlink);
 
     let mut report = check_project(&store, "demo").unwrap();
     verify_source_links(&source, "main", &mut report);
@@ -2922,13 +2925,17 @@ fn verify_source_links_looks_a_heading_up_at_the_links_revision() {
         [
             ("docs/g.md", "usage-2", "main"),
             ("docs/g.md", "usage-1", "old"),
+            ("docs/dir.md", "usage", "main"),
         ],
-        "an unreadable revision proves nothing"
+        "a directory is there and has no heading; an unreadable revision proves nothing"
     );
     assert_eq!(
         report.missing_at_rev,
-        [missing(code_link(&report, "docs/gone.md", None), "main")],
-        "a missing file is reported once, as a file"
+        [
+            missing(code_link(&report, "docs/gone.md", None), "main"),
+            missing(code_link(&report, "vendor/sub.md", None), "main"),
+        ],
+        "a missing file or a submodule is reported once, as a file"
     );
 }
 
@@ -3187,6 +3194,8 @@ fn code_annotations_narrow_lines_and_headings_against_each_other() {
 
 #[test]
 fn a_section_is_read_at_the_annotating_links_own_revision() {
+    const NO_GUIDE: &str = "2222222222222222222222222222222222222222";
+    let source = guide_source().with_rev(NO_GUIDE, NO_GUIDE);
     let at = |rev: &str, fragment: &str| format!("rdm:src/docs/guide.md@{rev}#{fragment}");
     let links = [
         ("old-line", at(H0, "L4")),
@@ -3194,11 +3203,13 @@ fn a_section_is_read_at_the_annotating_links_own_revision() {
         ("old-usage", at(H0, "usage")),
         // `H0` has no such heading, so it has no lines to overlap.
         ("old-other", at(H0, "other")),
+        // `NO_GUIDE` resolves and has no such file, so no section either.
+        ("fileless-line", at(NO_GUIDE, "L4")),
         ("unreadable-line", at("no-such-rev", "L7")),
         ("unreadable-usage", at("no-such-rev", "usage")),
     ];
     let links: Vec<(&str, &str)> = links.iter().map(|(s, uri)| (*s, uri.as_str())).collect();
-    let found = |target: &str| annotating(&guide_source(), &links, target, Vec::new()).unwrap();
+    let found = |target: &str| annotating(&source, &links, target, Vec::new()).unwrap();
     assert_eq!(
         found("src/docs/guide.md#usage"),
         [
@@ -3210,7 +3221,12 @@ fn a_section_is_read_at_the_annotating_links_own_revision() {
     );
     assert_eq!(
         found("src/docs/guide.md#L4"),
-        ["task/old-line", "task/unreadable-usage"]
+        [
+            "task/fileless-line",
+            "task/old-line",
+            "task/unreadable-usage"
+        ],
+        "two line ranges are compared without reading the file"
     );
 }
 
