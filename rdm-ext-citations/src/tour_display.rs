@@ -8,8 +8,8 @@ use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::present::{
-    BY_FILE, Changed, TEXT_CHANGES_LEFT_OUT, at_head, covers, lists, numbered, omitted, place,
-    said, section, section_ref, sign, status, summary, text_changes, visible, visible_lines,
+    BY_FILE, Changed, TEXT_CHANGES_LEFT_OUT, at_head, covers, item_lines, lists, numbered, omitted,
+    place, said, section, section_ref, sign, status, summary, text_changes, visible, visible_lines,
     whole_text, without_blank,
 };
 use crate::tour_json::{CodeJson, RunJson, StopJson, TourJson};
@@ -141,16 +141,10 @@ fn changes<'r>(runs: impl IntoIterator<Item = &'r RunJson>) -> String {
     let last = runs.iter().map(|run| run.end).max().unwrap_or(0);
     let width = last.to_string().len() + 1;
     let mut out = String::new();
-    let mut item = None;
-    for run in runs {
-        if run.item.is_some() && run.item != item {
-            let _ = writeln!(
-                out,
-                "    in {}:",
-                visible(run.item.as_deref().unwrap_or(""))
-            );
+    for (run, item) in runs.iter().zip(item_lines(&runs)) {
+        if let Some(item) = item {
+            let _ = writeln!(out, "    {item}");
         }
-        item.clone_from(&run.item);
         match numbered(run) {
             Some(lines) => {
                 let sign = sign(run.side);

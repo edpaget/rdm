@@ -358,6 +358,29 @@ pub(crate) fn sign(side: Side) -> char {
     }
 }
 
+/// What stands above each of `runs` to say which item it is in: `None` above one
+/// that is where the run before it is, and above all when none names an item,
+/// as in code that is one item itself.
+pub(crate) fn item_lines(runs: &[&RunJson]) -> Vec<Option<String>> {
+    let named = runs.iter().any(|run| run.item.is_some());
+    let mut before = None;
+    runs.iter()
+        .map(|run| {
+            // A run without its text does not say whether it is in one.
+            let at = (
+                run.item.as_deref(),
+                run.item.is_none() && run.text.is_none(),
+            );
+            let new = named && before.replace(at) != Some(at);
+            new.then(|| match at {
+                (Some(item), _) => format!("in {}:", visible(item)),
+                (None, true) => "item not shown:".to_string(),
+                (None, false) => "between items:".to_string(),
+            })
+        })
+        .collect()
+}
+
 /// `runs` without those of nothing but blank lines, and those.
 pub(crate) fn without_blank<'r>(
     runs: impl IntoIterator<Item = &'r RunJson>,

@@ -151,6 +151,90 @@ fn the_page_and_the_text_say_the_same_of_each_stop_and_in_each_list() {
     }
 }
 
+/// The words of `tour` as the command prints it, and as its page has it.
+fn told(tour: &Tour) -> [String; 2] {
+    let text = tour_display::show(&tour.show()).unwrap().text(&NoSpell);
+    [words(&text), words(&page(tour))]
+}
+
+/// A header holds for the lines beneath it up to the next one.
+#[test]
+fn a_change_between_items_is_not_shown_as_one_in_the_item_before_it() {
+    let code = |n: u32, uses: &str| {
+        let parts = [
+            format!("fn foo() {{ {n} }}"),
+            format!("use a::b{n};"),
+            format!("use a::c{n};"),
+            format!("fn bar() {{ {n} }}"),
+            format!("// {n}"),
+        ];
+        format!(
+            "//! docs/landing.md#landing\n\n{uses}{}\n",
+            parts.join("\n\n")
+        )
+    };
+    let tour = |uses: [&str; 2]| {
+        let [base, head] = [code(1, uses[0]), code(2, uses[1])];
+        Tour::new(
+            &[("docs/landing.md", LANDING), ("a.rs", &base)],
+            &[("docs/landing.md", LANDING), ("a.rs", &head)],
+        )
+    };
+    for shown in told(&tour(["", ""])) {
+        let expected = "whole file: in foo: -3 fn foo() { 1 } +3 fn foo() { 2 } \
+                        between items: -5 use a::b1; +5 use a::b2; -7 use a::c1; +7 use a::c2; \
+                        in bar: -9 fn bar() { 1 } +9 fn bar() { 2 } \
+                        between items: -11 // 1 +11 // 2";
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+    // Also above the first item.
+    for shown in told(&tour(["use x;\n\n", "use y;\n\n"])) {
+        let expected = "whole file: between items: -3 use x; +3 use y; in foo: -5 fn foo()";
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+    // Where no item is named there is none to tell the lines from.
+    let uses = |n: u32| format!("//! docs/landing.md#landing\n\nuse a::b{n};\n");
+    let tour = Tour::new(
+        &[("docs/landing.md", LANDING), ("a.rs", &uses(1))],
+        &[("docs/landing.md", LANDING), ("a.rs", &uses(2))],
+    );
+    for shown in told(&tour) {
+        let expected = "whole file: -3 use a::b1; +3 use a::b2;";
+        assert!(shown.contains(expected), "{expected}: {shown}");
+    }
+}
+
+/// The name of its item goes with the text, so it is not known to be in none.
+#[test]
+fn a_change_without_its_text_is_not_said_to_be_in_an_item_or_between_two() {
+    let long = "x".repeat(900_000);
+    let document = |n: u32| format!("# H\n{n}{long}\n");
+    let code = |n: u32| {
+        format!(
+            "//! docs/z.md#z\n\nfn a() {{ {n} }}\n\n\
+             fn b() {{ \"{n}{long}\" }}\n\nfn c() {{ {n} }}\n"
+        )
+    };
+    let [was, is] = [code(1), code(2)];
+    let documents = [document(1), document(2)];
+    let tour = Tour::new(
+        &[("docs/z.md", "# Z\n"), ("a.rs", &was)],
+        &[
+            ("docs/1.md", &documents[0]),
+            ("docs/2.md", &documents[1]),
+            ("docs/z.md", "# Z\n"),
+            ("a.rs", &is),
+        ],
+    );
+    for shown in told(&tour) {
+        let expected = "in a: -3 fn a() { 1 } +3 fn a() { 2 } \
+                        item not shown: -5 (too much to show) +5 (too much to show) \
+                        in c: -7 fn c() { 1 } +7 fn c() { 2 }";
+        let from = shown.find("whole file: in a:").unwrap_or_default();
+        assert!(shown.contains(expected), "{:.300}", &shown[from..]);
+    }
+}
+
 /// It is not found by what its name reads as.
 #[test]
 fn a_file_whose_name_is_not_utf8_leads_nowhere() {

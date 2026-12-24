@@ -18,7 +18,7 @@ use crate::KIT;
 use crate::diff::Side;
 use crate::outline::LineRange;
 use crate::present::{
-    self, Changed, Source, covers, numbered, place, section, section_ref, sign, status,
+    self, Changed, Source, covers, item_lines, numbered, place, section, section_ref, sign, status,
     text_changes, visible, visible_lines, whole_text, without_blank,
 };
 use crate::range::Asked;
@@ -212,7 +212,7 @@ impl Block {
 
 /// Consecutive changed lines.
 struct Lines {
-    /// The item they are in, when that is another than the one before.
+    /// What says which item they are in.
     item: Option<String>,
     /// The space before the first line's number.
     pad: String,
@@ -267,13 +267,11 @@ impl Links<'_> {
             let RunJson { start, end, .. } = *run;
             self.lines(text, path, run.side, LineRange { start, end })
         };
-        let mut before: Option<&str> = None;
+        let items = item_lines(&runs);
         let runs = runs
             .into_iter()
-            .map(|run| {
-                let item = run.item.as_deref();
-                let new = item.filter(|_| item != before);
-                before = item;
+            .zip(items)
+            .map(|(run, item)| {
                 let (first, mut rest) = match numbered(run) {
                     None => (place(run), "  (too much to show)".to_string()),
                     Some(mut lines) => {
@@ -291,7 +289,7 @@ impl Links<'_> {
                     rest += &format!("\n{:width$}  (no line feed at the end)", "");
                 }
                 Lines {
-                    item: new.map(|item| visible(item).into_owned()),
+                    item,
                     pad: " ".repeat(width.saturating_sub(first.len())),
                     first: run_link(first, run),
                     rest,

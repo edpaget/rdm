@@ -61,7 +61,7 @@ A stop shows:
 - the section's title and whether the range left it `unchanged`, or it was `changed`, `added` or `removed`. It is `unknown` when the document changed and the tour cannot say in which sections, such as a document that became binary. In a document that moved every section is `added`, at the new path;
 - its own text at the head, or at the base when it was removed, and the names of the sections beneath it;
 - the changed lines of its text, unless it was added or removed as a whole. When there is no [room](#bounds) for them it says so, and its document is one of the files not analysed;
-- each item citing it, with the text of the citations and the changed lines;
+- each item citing it, with the text of the citations and the changed lines. Lines that only a citation of the whole file explains are under the item they are in, such as `in Landing::refuse:`, or `between items:`. `item not shown:` stands above those whose text there is no room for;
 - the plan documents that link to the section with a [heading link](link-grammar.md#headings-of-a-markdown-file).
 
 Code that the head no longer has is marked `gone at the head`. When the head's file was not analysed, or only in part, it may still have the code: then the tour says that it shows the code as the base has it.
@@ -209,7 +209,7 @@ Every key is always there. Lines count from 1.
 - `text_changes` is `null` when the text changed and there is no room to say where.
 - `side` says which revision an item's name and lines are of: `head` when the head is known to have it, else `base`. The `at_head` of cited code is `there`, `gone`, or `unknown` when the head's file was not analysed or only in part. The `side` of a run is `base` for lines removed and `head` for lines added.
 - A run is consecutive lines of one side. Its `text` includes the line feeds, and is `null` when the output limit left it out. `no_newline` is true when the last line of the file is in it and has no line feed.
-- A run's `item` is the function or type it is in, where only a citation of the whole file explains it. `shown_at` is `{ "document", "heading" }` of the stop that has the changes, and `narrower_lines` how many lines a nearer citation explains.
+- A run's `item` is the function or type it is in, where only a citation of the whole file explains it. It is `null` between items, and when the run is without its text. `shown_at` is `{ "document", "heading" }` of the stop that has the changes, and `narrower_lines` how many lines a nearer citation explains.
 
 In `not_explained`:
 

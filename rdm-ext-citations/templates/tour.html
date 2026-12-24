@@ -7,7 +7,7 @@
 <pre>
 <code>
 {%- for run in block.runs -%}
-{%- if let Some(item) = run.item -%}in {{ item }}:{{ "\n" }}{%- endif -%}
+{%- if let Some(item) = run.item -%}{{ item }}{{ "\n" }}{%- endif -%}
 {{ run.pad }}{%- call link(run.first) -%}{%- endcall -%}{{ run.rest }}{{ "\n" }}
 {%- endfor -%}
 {%- if !block.blank.is_empty() -%}
