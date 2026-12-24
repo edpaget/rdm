@@ -8,15 +8,13 @@ description = "Repo-agnostic git primitives for rdm: run-at-a-path helpers, HEAD
 
 [dependencies]
 rdm-kernel = { path = "../rdm-kernel" }
+rdm-process = { path = "../rdm-process" }
 gix = { workspace = true, features = ["basic", "index", "revision", "parallel", "sha1"] }
 percent-encoding = { workspace = true }
 sha2 = { workspace = true }
-tempfile = { workspace = true }
-
-[target.'cfg(unix)'.dependencies]
-rustix = { workspace = true }
 
 [dev-dependencies]
 # The tests check these primitives against rdm-core's errors; the library
-# itself depends on the kernel only.
+# itself depends on the kernel and rdm-process only.
 rdm-core = { path = "../rdm-core" }
+tempfile = { workspace = true }

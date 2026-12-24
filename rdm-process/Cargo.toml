@@ -1,0 +1,13 @@
+[package]
+name = "rdm-process"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Running a program with a limit: rdm's one way to start a command that must end in time"
+
+[dependencies]
+tempfile = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true }

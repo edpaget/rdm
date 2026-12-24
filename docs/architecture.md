@@ -7,6 +7,7 @@ rdm is a Rust workspace with a layered architecture. Each domain rule lives in t
 ```
 rdm (workspace)
 ├── rdm-kernel/       # library: the document kernel — documents, kinds, links, edges, tags, source port, store/session/lock machinery
+├── rdm-process/      # library: runs a program until it ends, a limit is over or it is told to stop, and gives what it printed (over no rdm crate)
 ├── rdm-host/         # library: the extension host — extension API, operation registry and dispatcher, built-in transport, kernel query operations (over rdm-kernel)
 ├── rdm-html/         # library: the rendering the server's generic pages and the web extension share — markdown, `rdm:` links, HAL, the base template and the stylesheet (over rdm-host and rdm-kernel; not an extension)
 ├── rdm-extkit/       # library: glue the built-in extensions share — input/output, core-error mapping, schema fragments, the status-write environment, path globs over a source repository (not an extension)
@@ -51,13 +52,14 @@ New interfaces — whether an editor integration or a WASM module — build an e
 
 ```
 rdm-kernel            (no rdm dependency)
+rdm-process           (no rdm dependency)
 rdm-host          -> rdm-kernel
 rdm-core          -> rdm-kernel
 rdm-extkit        -> rdm-host, rdm-core, rdm-kernel
 rdm-html          -> rdm-host, rdm-kernel
 rdm-ext-*         -> rdm-host, rdm-core, rdm-kernel, rdm-extkit (rdm-ext-agent-config not rdm-kernel; rdm-ext-agents not rdm-core; rdm-ext-runs also rdm-transcript; rdm-ext-web also rdm-html; rdm-ext-worktrees also rdm-git)
 rdm-store-fs      -> rdm-kernel
-rdm-git           -> rdm-kernel
+rdm-git           -> rdm-kernel, rdm-process
 rdm-store-git     -> rdm-kernel, rdm-git, rdm-store-fs
 rdm-transcript    (no rdm dependency)
 rdm-cli           -> rdm-core, rdm-host, rdm-kernel, each rdm-ext-* (feature `ext-*`), rdm-server (feature `server`) and the backends
@@ -67,7 +69,7 @@ rdm-devtools      -> rdm-core, rdm-host, rdm-kernel, rdm-ext-{models,plans,revie
 
 **The extension host.** `rdm-host` sits beside `rdm-core`, over the kernel alone, so it cannot see a domain kind: an extension is written against the same API whether it is compiled in or, later, a separate program. It holds the extension API (`Manifest`, `OperationSpec`, the `Extension` and `Host` traits), the operation registry and dispatcher (`ExtensionHost`), and the built-in `kernel` extension. A first-party extension is an `rdm-ext-*` crate over `rdm-host`, `rdm-core`, `rdm-kernel` and the shared `rdm-extkit` (not an extension), never over another extension crate, compiled into `rdm` behind a cargo feature; every first-party command family is one. The repositories an operation reads beyond the plan repo reach it as workspace ports the adapter attaches. See [`extension-host.md`](extension-host.md).
 
-`rdm-core` re-exports no kernel module. Every crate that names a kernel item (`rdm-extkit`, the CLI, the server, the devtools and every extension) depends on `rdm-kernel` and imports it from there; `rdm-ext-agent-config` names kernel items only in its tests, so it takes `rdm-kernel` as a dev-dependency. `rdm-ext-agents` takes `rdm-core` as one in the same way: it reads no plan data. The backends implement the kernel's traits and so depend on `rdm-kernel` directly. `rdm-store-fs` depends on the kernel only: it names a document in an error message through the kind registry its caller attaches (`FsStore::with_kinds`, `KindRegistry::label_path`). `rdm-store-git` depends on the kernel, `rdm-git` and `rdm-store-fs` only: it names documents in errors through the registry its caller attaches (`GitStore::with_kinds`), returns merge conflicts as raw paths that the host's `repo.conflicts` operation classifies and words, and leaves the `--format json` documents to the CLI. `rdm-git` depends on the kernel only: it implements the kernel's source ports (`GitSourceRepo` for `SourceRepo` and `ChangeSource`, `GitWorktreeRepo` for `WorktreeRepo`) and keeps its own worktree naming, while which plan items exist, which are done and how a review source is chosen live in the worktrees extension (`rdm-ext-worktrees`) over those ports. So all three adapters — `rdm-store-fs`, `rdm-store-git` and `rdm-git` — depend on the kernel and each other only, and every git process still runs in `rdm-git`.
+`rdm-core` re-exports no kernel module. Every crate that names a kernel item (`rdm-extkit`, the CLI, the server, the devtools and every extension) depends on `rdm-kernel` and imports it from there; `rdm-ext-agent-config` names kernel items only in its tests, so it takes `rdm-kernel` as a dev-dependency. `rdm-ext-agents` takes `rdm-core` as one in the same way: it reads no plan data. The backends implement the kernel's traits and so depend on `rdm-kernel` directly. `rdm-store-fs` depends on the kernel only: it names a document in an error message through the kind registry its caller attaches (`FsStore::with_kinds`, `KindRegistry::label_path`). `rdm-store-git` depends on the kernel, `rdm-git` and `rdm-store-fs` only: it names documents in errors through the registry its caller attaches (`GitStore::with_kinds`), returns merge conflicts as raw paths that the host's `repo.conflicts` operation classifies and words, and leaves the `--format json` documents to the CLI. `rdm-git` depends on the kernel and on `rdm-process`, which runs its commands that must end in time: it implements the kernel's source ports (`GitSourceRepo` for `SourceRepo` and `ChangeSource`, `GitWorktreeRepo` for `WorktreeRepo`) and keeps its own worktree naming, while which plan items exist, which are done and how a review source is chosen live in the worktrees extension (`rdm-ext-worktrees`) over those ports. So all three adapters — `rdm-store-fs`, `rdm-store-git` and `rdm-git` — reach no rdm crate but the kernel, `rdm-process` and each other, and every git process is still built in `rdm-git`.
 
 **Errors.** `rdm_kernel::Error` is a closed enum of what the kernel and its trait implementations raise. `rdm_core::Error` converts each kernel variant into a like-named variant with the same message, so `?` carries a kernel error into core unchanged and the server's exhaustive mapping over `rdm_core::Error` covers it. A kind's view check returns a `ViewError` wrapping its own error; the kernel raises it as `Error::ViewRefused`, and the conversion downcasts it back into the `rdm_core::Error` the check raised.
 

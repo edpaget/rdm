@@ -1,5 +1,5 @@
 [workspace]
-members = ["rdm-kernel", "rdm-host", "rdm-html", "rdm-extkit", "rdm-ext-tasks", "rdm-ext-reviews", "rdm-ext-roadmaps", "rdm-ext-links", "rdm-ext-runs", "rdm-ext-agent-config", "rdm-ext-plans", "rdm-ext-search", "rdm-ext-projects", "rdm-ext-models", "rdm-ext-gates", "rdm-ext-worktrees", "rdm-ext-web", "rdm-ext-guidance", "rdm-ext-citations", "rdm-ext-agents", "rdm-core", "rdm-cli", "rdm-server", "rdm-store-fs", "rdm-git", "rdm-store-git", "rdm-devtools", "rdm-transcript"]
+members = ["rdm-kernel", "rdm-process", "rdm-host", "rdm-html", "rdm-extkit", "rdm-ext-tasks", "rdm-ext-reviews", "rdm-ext-roadmaps", "rdm-ext-links", "rdm-ext-runs", "rdm-ext-agent-config", "rdm-ext-plans", "rdm-ext-search", "rdm-ext-projects", "rdm-ext-models", "rdm-ext-gates", "rdm-ext-worktrees", "rdm-ext-web", "rdm-ext-guidance", "rdm-ext-citations", "rdm-ext-agents", "rdm-core", "rdm-cli", "rdm-server", "rdm-store-fs", "rdm-git", "rdm-store-git", "rdm-devtools", "rdm-transcript"]
 resolver = "3"
 
 [workspace.package]

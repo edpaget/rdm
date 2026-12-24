@@ -631,7 +631,8 @@ independently revertible. The operator has committed to the whole sequence
    carrying its own error, which converts back into the `rdm_core::Error`
    it raised. The fs and git store backends and `rdm-git` implement the
    kernel's traits and stay outside it, but depend only on `rdm-kernel`
-   (and each other), not on `rdm-core`: a store names a document in its
+   (and each other, and `rdm-git` on `rdm-process`, which depends on no
+   rdm crate), not on `rdm-core`: a store names a document in its
    errors through a kind registry the caller attaches (`with_kinds`), the
    git backend reports conflicts as raw paths for `rdm-core` to classify,
    and `rdm-git` answers the kernel's `ChangeSource` and `WorktreeRepo`

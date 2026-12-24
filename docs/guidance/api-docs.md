@@ -2,7 +2,7 @@
 title: Public API documentation
 kind: architecture
 stages: [plan, implement, review]
-scope: ["rdm-{core,devtools,extkit,git,host,html,kernel,server,transcript}/**", "rdm-ext-*/**", "rdm-store-*/**"]
+scope: ["rdm-{core,devtools,extkit,git,host,html,kernel,process,server,transcript}/**", "rdm-ext-*/**", "rdm-store-*/**"]
 reviewers: [api-docs, architectural-fit]
 ---
 

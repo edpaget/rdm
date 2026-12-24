@@ -2591,7 +2591,7 @@ dependencies = [
  "percent-encoding",
  "rdm-core",
  "rdm-kernel",
- "rustix",
+ "rdm-process",
  "sha2",
  "tempfile",
 ]
@@ -2634,6 +2634,14 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "rdm-process"
+version = "0.1.0"
+dependencies = [
+ "rustix",
  "tempfile",
 ]
 
