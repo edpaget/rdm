@@ -13,9 +13,7 @@
 //! ladders — are executed with `PATH=/usr/bin:/bin` against
 //! `CARGO_BIN_EXE_rdm` in a per-test plan repo whose default project is the
 //! decoy (project `prv`: roadmap `r` with `phase-1-x`/`phase-2-y`, task `t`,
-//! plan `p`), and the resulting state is read back. Ported from a retired
-//! Node test of the plan-review hoist; see
-//! `docs/test-migration-inventory.md` § "Phase 3".
+//! plan `p`), and the resulting state is read back.
 
 use std::cell::RefCell;
 use std::rc::Rc;

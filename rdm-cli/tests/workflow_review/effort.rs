@@ -9,8 +9,7 @@
 //! the real `buildReviewPipeline` (both modes) and the real plan-review driver
 //! against a recording agent and reading the options each call received.
 //!
-//! Ported from a retired Node test of review effort (see
-//! `docs/test-migration-inventory.md` § 2(b)); the review-engine driver arm is
+//! The same for the review engine's driver is
 //! `driver::find_and_verify_effort_reach_every_finder_and_refuter`.
 
 use serde_json::{Value, json};

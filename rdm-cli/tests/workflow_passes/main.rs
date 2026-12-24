@@ -8,9 +8,7 @@
 //! assertion; the JavaScript under test is the real canonical module or the
 //! real `.claude/workflows` engine. Every command a pass returns or names is
 //! executed against `CARGO_BIN_EXE_rdm` in a per-test plan repo (see
-//! `plan_fixture.rs`). No live agent, no `claude`, no network. See
-//! `docs/test-migration-inventory.md` § "Phase 3" for the mapping from the
-//! retired shell suites and JavaScript tests.
+//! `plan_fixture.rs`). No live agent, no `claude`, no network.
 
 #[macro_use]
 #[path = "../common/workflow_support.rs"]

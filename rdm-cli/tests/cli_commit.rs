@@ -1186,8 +1186,9 @@ fn a_legacy_repo_commits_only_the_authored_path() {
     );
 }
 
-/// Locks the phase 16 retry-attribution decision recorded in
-/// `docs/lost-update-evaluation.md` § "Retry attribution (phase 16)".
+/// A command run again after a refusal keeps both edits, under the message of
+/// the session that commits: the accepted consequence in
+/// `docs/decisions/refuse-stale-writes-by-content.md`.
 ///
 /// Drives the full A-edits, B-edits, A-refused, A-retries-and-commits,
 /// B-nothing-to-commit sequence end to end via two real subprocesses (each

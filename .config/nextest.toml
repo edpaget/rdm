@@ -2,7 +2,7 @@
 # A profile-wide backstop for any test the overrides below do not bound: a
 # hung test fails the run instead of hanging it. Sized from the slowest test
 # of a `--test-threads 2` run (a stand-in for a 2-core CI runner) with ample
-# headroom; docs/test-migration-inventory.md § 10 records the measurement.
+# headroom.
 slow-timeout = { period = "60s", terminate-after = 5 }
 # Repeated at the end, because `rdm verify run` keeps only the tail of the
 # output.

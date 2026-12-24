@@ -1,5 +1,5 @@
 {
-  "note": "Raw trials from the recorded bounded two-tier run behind docs/refuter-model-tiering.md. Rationale text is stripped; the decision does not rest on it.",
+  "note": "Raw trials from the recorded bounded two-tier run behind docs/decisions/refuters-stay-on-the-strongest-model.md. Rationale text is stripped; the decision does not rest on it.",
   "label": "bounded-8x2x2",
   "corpusSha256": "688444b48d19c39c7fef6d6d559953460718a93531706e7958478df4d04ad1d3",
   "baselineTier": "opus",

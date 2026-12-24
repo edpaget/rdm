@@ -1,6 +1,6 @@
 //! The write-time **`reviewed` transition gate**.
 //!
-//! `docs/subagent-dispatch-enforcement.md` records why this lives in core
+//! `docs/decisions/reviewed-is-gated-by-rdm.md` records why this lives in core
 //! rather than in prose: a weaker model collapses the planner, reviewer and
 //! implementer roles inline, and prose cannot prevent it. If rdm refuses the
 //! terminal write unless the review records exist, a model that skipped a gate

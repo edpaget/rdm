@@ -2,9 +2,7 @@
 //! within a long-lived parent and distinctness between parents, rung 1 and
 //! rung 3 precedence, stale-lease rejection, invisibility of session state to
 //! `rdm status` and a whole-tree commit, a harness id beating an inherited
-//! ancestor lease (§ J), and the per-call wrapper topology (§ K). Ported from
-//! a retired shell harness; the case map is
-//! `docs/test-migration-inventory.md` § 9.
+//! ancestor lease (§ J), and the per-call wrapper topology (§ K).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

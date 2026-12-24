@@ -8,9 +8,7 @@
 //! inherited `RDM_*`, git config isolated) and writes only under the test's
 //! temp directory; generators run from scratch copies. Node is required by
 //! [`downstream`] (resolved by `rdm_devtools::workflow`, an actionable error
-//! when missing, never a skip). Ported from three retired shell harnesses
-//! (agent-config distribution, plugin distribution and plugin install); see
-//! `docs/test-migration-inventory.md` § 8.
+//! when missing, never a skip).
 
 #[macro_use]
 #[path = "../common/workflow_support.rs"]

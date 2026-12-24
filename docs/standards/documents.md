@@ -14,13 +14,13 @@ Every persistent item — roadmaps, phases, tasks, projects — is stored as a m
 - **Parse and render are symmetric.** `Document::parse(content)` splits frontmatter from body; `doc.render()` joins them back. Round-tripping preserves content.
 - **Every document is read into a generic `Doc`.** `rdm_kernel::doc::Doc` holds the frontmatter as its top-level entries in file order, each kept as its source text, plus the markdown body; it knows no kind and parses no value, and renders a document in rdm's on-disk format back byte for byte.
 - **`Document<T>` is a typed view of a `Doc`.** It is parsed from one (`Document::parse`, `Document::from_doc`) and rendered into one (`Document::to_doc`, `Document::render`); the entries `T` does not declare ride along in `Document::unknown`.
-- **No derived index exists.** rdm no longer generates `INDEX.md` at all — the `rdm index` command and the per-mutation regeneration it superseded have both been removed (see [`docs/index-removal.md`](../index-removal.md)). `rdm list --format markdown` produces a browsable snapshot on demand instead.
+- **No derived index exists.** rdm no longer generates `INDEX.md` at all — the `rdm index` command and the per-mutation regeneration it superseded have both been removed ([why](../decisions/no-generated-index.md)). `rdm list --format markdown` produces a browsable snapshot on demand instead.
 - **File layout is declared per kind.** `projects/<name>/roadmaps/<slug>/roadmap.md`, `projects/<name>/tasks/<slug>.md` — the path encodes the hierarchy. Each kind's layouts are declared in the kind registry, `rdm_kernel::kind`: each extension declares its kinds' layouts, and the host assembles the registry; core functions resolve, enumerate and classify paths through it, and consumers never construct paths manually.
 - **Identity never encodes order.** A document's stem is its identity; a phase's number lives only in its `phase:` field, and nothing derives a number from a stem (the phase kind's legacy alias strips a `phase-<n>-` prefix only to find a bare file).
 
 #### Why
 
-Markdown with YAML frontmatter is human-readable, diff-friendly, and git-native. Typed frontmatter catches schema errors at parse time rather than at use time. A conventional file layout means the filesystem *is* the database — no separate index to keep in sync (INDEX.md was a convenience view, not a source of truth; that framing is what motivated removing it as a generated artifact entirely — see [`docs/index-removal.md`](../index-removal.md)).
+Markdown with YAML frontmatter is human-readable, diff-friendly, and git-native. Typed frontmatter catches schema errors at parse time rather than at use time. A conventional file layout means the filesystem *is* the database — no separate index to keep in sync (INDEX.md was a convenience view, not a source of truth; that framing is what motivated removing it as a generated artifact entirely — see [No generated index](../decisions/no-generated-index.md)).
 
 ### PRINCIPLE-7 — Statuses Are Typed Enums
 

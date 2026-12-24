@@ -99,10 +99,10 @@ The server supports content negotiation: `application/hal+json` for API consumer
 
 Every persistent item (roadmaps, phases, tasks, projects) is stored as a markdown file with YAML frontmatter. The `Document<T>` generic wrapper enforces this structure. `Document::parse()` and `doc.render()` are symmetric — round-tripping preserves content.
 
-rdm generates no derived index file. `rdm list --format markdown` produces a browsable snapshot on demand instead — see [`docs/index-removal.md`](index-removal.md) for the removal decision.
+rdm generates no derived index file. `rdm list --format markdown` produces a browsable snapshot on demand instead — [No generated index](decisions/no-generated-index.md) says why.
 
 ## Further Reading
 
 - [File Formats](file-formats.md) — directory layout, frontmatter fields, and file conventions
 - [Standards](standards/README.md) — the rules, practices and premises that govern the codebase, one document per topic
-- [gix Migration Spike](gix-migration-spike.md) — evaluation of consolidating `rdm-git`/`rdm-store-git`'s CLI shell-outs onto `gix` alone (no-go, as of 2026-07-16)
+- [The `git` command for remotes and merges](decisions/git-command-for-remotes-and-merges.md) — why some git operations run `git` and not a library

@@ -260,4 +260,5 @@ them. They come from the Workflow-lane autopilot run `wf_a0402a3d-697`, as recor
   left out cache reads entirely.
 
 That run is why costing is per model **and** per token class, and why `totalTokens` is never a
-cost basis. `docs/token-baseline.md` records the wider multi-run survey.
+cost basis. [Token cost is counted from transcripts](decisions/token-cost-basis.md) has the
+figures of a survey over many runs.

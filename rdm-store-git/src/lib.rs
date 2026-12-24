@@ -3313,9 +3313,7 @@ with its new content identity: {after:?}"
     /// commit time therefore holds content this session did not put there, and
     /// applying the delete would destroy it with exit 0 on both sides.
     ///
-    /// This replaces `a_stale_delete_still_destroys_a_concurrently_recreated_path`,
-    /// which locked the pre-guard behavior. See docs/lost-update-evaluation.md
-    /// § Selected mechanism.
+    /// See `docs/decisions/refuse-stale-writes-by-content.md`.
     ///
     /// No `serial_scoped()` guard: that helper serializes only tests that pin
     /// `RDM_SESSION` process-globally, and this one passes its changeset

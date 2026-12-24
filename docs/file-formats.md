@@ -871,8 +871,7 @@ search has nothing useful to match. Find them with
 
 rdm no longer generates `INDEX.md` files. The `rdm index` command, and the
 per-mutation regeneration that used to run alongside it, have both been
-removed — see [`docs/index-removal.md`](index-removal.md) for the decision
-and its rationale. For a browsable snapshot of the plan repo, run:
+removed. [No generated index](decisions/no-generated-index.md) says why. For a browsable snapshot of the plan repo, run:
 
 ```bash
 rdm list --format markdown

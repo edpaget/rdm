@@ -8,10 +8,7 @@
 //!
 //! Rust owns every fixture, command sequence, assertion and teardown; the
 //! only scripts executed are the shipped `SessionStart.sh` template and
-//! `install.sh`. All but [`install_script`] were ported from five retired
-//! shell harnesses (the plugin, Claude Code web, backlog-groom,
-//! review-revision and worktree-review loops); see
-//! `docs/test-migration-inventory.md` § 8.
+//! `install.sh`.
 
 #[macro_use]
 #[path = "../common/workflow_support.rs"]

@@ -17,9 +17,7 @@ Each directory holds one kind of document. [`DOC-1`](standards/documentation.md#
 | [Autonomous roadmap loop](autonomous-loop.md) | How `rdm-autopilot` drives a roadmap to `reviewed`, and when it stops |
 | [Change reviews](change-reviews.md) | Reviews of code: `change/<sha>` targets, anchors, recorded guidance |
 | [Citing documents from code](citations.md) | How a comment cites a document section, and `rdm citation` |
-| [Codex execution spike](codex-orchestration-spike.md) | The experiment that showed Codex can run the review logic |
 | [Codex runtime](codex-runtime.md) | The Node runner for reviews and estimates on Codex |
-| [Codex regression tests](codex-test-migration.md) | Which Rust tests own the Codex scenarios |
 | [Core-enforced gates](core-enforced-gates.md) | The `reviewed` gate: what it checks, and how to override it |
 | [Escalation protocol](escalation-protocol.md) | When an autonomous run asks a person, and what it records |
 | [Estimator history eval](estimator-history-eval.md) | Whether difficulty ratings predict outcomes |
@@ -28,35 +26,17 @@ Each directory holds one kind of document. [`DOC-1`](standards/documentation.md#
 | [The extension host](extension-host.md) | The contract an extension is written against |
 | [The executable extension protocol](extension-protocol.md) | The messages between rdm and an extension that is its own program |
 | [File formats](file-formats.md) | Every file of a plan repo, and its fields |
-| [Collapsing the plan finders](finder-collapse.md) | A measurement of one plan finder against three |
-| [Consolidating git on `gix`](gix-migration-spike.md) | Why some git operations still run the `git` command |
-| [Reftable support in `gix`](gix-reftable-status.md) | What the reftable ref format needs from `gix` |
 | [Guidance documents](guidance.md) | Writing, scoping and selecting guidance with `rdm guidance` |
-| [Index removal](index-removal.md) | Why rdm generates no `INDEX.md` |
 | [Landing reviewed work](landing.md) | How `rdm-land` merges a reviewed item and removes its worktree |
 | [`rdm:` link grammar](link-grammar.md) | The links a plan document can carry |
-| [Lost-update evaluation](lost-update-evaluation.md) | How two sessions are kept from overwriting each other |
-| [The mechanical-agent sweep](mechanical-agent-inventory.md) | Why workflows contain only agents that judge |
 | [Model and effort profiles](model-profiles.md) | How `rdm model resolve` picks a model and an effort |
 | [Phase identity](phase-identity.md) | How a phase is named, and why reordering renames nothing |
 | [Plan review and the `planned` status](plan-review-gate-policy.md) | Why there is no plan-review tag gate and no `planned` status |
 | [Plugin distribution](plugin-distribution.md) | How the Claude Code plugin is laid out, named and generated |
-| [Refuter batching](refuter-batching.md) | A measurement of how many findings one refuter takes |
-| [Refuter model tiering](refuter-model-tiering.md) | A measurement of cheaper models for refuters |
 | [REST API](rest-api.md) | Endpoints, content negotiation and errors |
-| [Review-evidence closeout](review-evidence-closeout.md) | A reconciliation of the review records of one past roadmap |
 | [Run accounting](run-accounting.md) | What `rdm cost` counts, and how |
-| [Scoping model decision](scoping-model-decision.md) | Why a commit covers one session's changes |
 | [Session identity](session-identity.md) | How rdm tells sessions apart, and the changeset journal |
-| [Specs and standards](specs-and-standards.md) | The proposal for documents that outlive roadmaps |
-| [Subagent dispatch enforcement](subagent-dispatch-enforcement.md) | Making the dispatch skills use subagents |
-| [Test migration inventory](test-migration-inventory.md) | Where each former shell harness is now tested |
-| [Token baseline](token-baseline.md) | A measurement of what the autonomous lane spends |
 | [Tours of a change](tours.md) | `rdm tour`: a change in the order of the sections that explain it |
 | [The verify gate](verify-gate.md) | `dispatch.verify`: the command that must pass before review |
 | [Workflow schemas](workflow-schemas.md) | Conventions of the workflow scripts, and the data they exchange |
 | [Workflow or prose](workflow-vs-prose-boundary.md) | What makes a unit a workflow or a skill |
-| [Refuter effort](bench/refuter-effort.md) | A measurement of two effort settings for the refuter |
-| [Refuter precision](bench/refuter-precision.md) | How historical findings are labelled by a judge |
-| [Refuter precision corpus](bench/refuter-precision-corpus.md) | How the corpus of historical findings is mined |
-| [Refuter replay](bench/refuter-replay.md) | How two refuter profiles are compared on that corpus |

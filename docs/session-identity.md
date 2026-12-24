@@ -1,35 +1,38 @@
 # Session Identity and the Changeset Journal (Implementation Record)
 
-This is the **implementation** record for the identity half of session-scoped
-changesets. The **decision** record — the four-rung chain, the three properties
-(stable / distinct / automatic), the asymmetric-failure principle, and the
-evidence behind them — is
-[`docs/scoping-model-decision.md`](scoping-model-decision.md) and remains
-binding. This document covers only what that record explicitly delegated: the
-stopping rule that ships, the on-disk layout, the serialization format, the
-lifecycle, the CLI surface, and the measured cost.
+rdm records which session wrote each file, so that a commit carries the changes
+of one session. This document says how a session is told apart from others, how
+the record is kept on disk, and what the commands do with it. Two decisions stand
+behind it:
+[commit one session's changes](decisions/commit-one-sessions-changes.md) and
+[prefer splitting a session](decisions/prefer-splitting-a-session.md).
 
-**Boundary note: commit behavior is now built on this.** Through phase 4 it was
-not — nothing routed a committer through the journal, and
-the since-deleted `scripts/verify-session-identity.sh` § I gated that
-`rdm-store-git/src/commit.rs` stayed uncoupled. The *scoped commit choke point* phase is that later work, and
-it inverted the boundary: `GitRepo::create_git_commit` now takes an explicit
-commit scope, `commit_now` is gone in favor of `GitStore::commit_changeset` /
-`commit_whole_tree`, `git_status` is now the three-bucket `git_status_report`,
-and all three committers — `rdm commit`, `bootstrap`, and `init` — build their tree
-from a changeset. The coupling *is* present, and `commit.rs` still resolves no
-session identity of its own — that harness's § I, which
-statically gated that, was itself retired by the operator amendment to the
-`retire-static-grep-harnesses` plan (2026-09-23; grep-only-harness retirement
-extended to Rust-source greps as well as prose). What
-each surface does with a changeset is described under
+## The four rungs
+
+Every command resolves the id of its session. It takes the first of these that
+gives one, and the last always does:
+
+| Order | Rung | Source |
+| --- | --- | --- |
+| 1 | 1, explicit | `RDM_SESSION` |
+| 2 | 3, harness | The first variable of `HARNESS_SESSION_VARS` that is not empty: `CLAUDE_CODE_SESSION_ID`, `CLAUDE_SESSION_ID`, `RDM_HARNESS_SESSION_ID` |
+| 3 | 2, lease | The lease of the nearest ancestor process that holds one. If none does, a new lease for the immediate parent |
+| 4 | 4, per process | An id made for this process alone |
+
+The numbers are names that commands print, and not the order:
+[rung 3 is checked before rung 2](#why-rung-3-now-precedes-rung-2-and-lease-creation-still-defers-to-it).
+An id must be the same for a whole session, differ between sessions, and need
+nobody to set it.
+
+`rdm commit`, `rdm init` and `rdm bootstrap` build their commit from a changeset,
+and a commit always states its scope (`CommitScope`).
 [*What a changeset does at commit / status / discard time*](#what-a-changeset-does-at-commit--status--discard-time)
-below; the commit-side design record is
-[`docs/scoping-model-decision.md`](scoping-model-decision.md).
+describes each command.
 
 ## The shipped stopping rule
 
-The decision record fixed the asymmetry and left the rule to this phase:
+[Prefer splitting a session](decisions/prefer-splitting-a-session.md) fixes the
+asymmetry:
 
 > Stopping too **high** merges concurrent sessions into one identity — this
 > reintroduces the race. Stopping too **low** fragments one session's work
@@ -89,7 +92,7 @@ lease bootstrap (step 4) is reached only once both explicit and harness have
 already been ruled out, there is no order in which a lease could be created
 ahead of a harness check that would still apply. The rung *numbers* are
 unaffected — `Rung::Lease` is still rung 2 and `Rung::Harness` is still rung
-3, matching `docs/scoping-model-decision.md`'s binding vocabulary; only the
+3; only the
 order `resolve_id` evaluates them in has changed.
 
 ## Continuity across ephemeral wrapper shells (phase 11)
@@ -162,7 +165,7 @@ script B: sh(48793) -> bash(48791) -> bash(48750) -> claude(70969) -> ...
 A shell-crossing ascent walks both scripts past three shells to the **same**
 `claude` process and mints one anchor for both — merging two independent
 sessions. That is precisely the "stopping too high" direction
-`docs/scoping-model-decision.md` declares unacceptable. A deny-list of
+[the decision](decisions/prefer-splitting-a-session.md) declares unacceptable. A deny-list of
 never-anchor command names does not rescue it: it would have to enumerate every
 agent, editor, IDE, runner and supervisor that can sit above a user's shells,
 and the one guard that handles them generically is the session boundary that
@@ -343,11 +346,10 @@ One line per `Store::commit` batch:
 `kind` is `write` or `delete`. Recording a delete as a delete is load-bearing:
 a scoped tree build cannot reproduce a removal it was told was a write.
 
-`digest` is the sha256 of the bytes that batch flushed to the path — base-blob
-identity, added in phase 6 so a scoped commit can tell "the content this
+`digest` is the sha256 of the bytes that batch flushed to the path, so a scoped commit can tell "the content this
 changeset wrote" from "whatever is at that path now" and refuse to land another
-session's bytes under this changeset's message (see
-[`lost-update-evaluation.md`](lost-update-evaluation.md)). It is **optional**,
+session's bytes under this changeset's message 
+([why](decisions/refuse-stale-writes-by-content.md)). It is **optional**,
 in both directions:
 
 - absent on a `delete`, which has no bytes to identify;
@@ -553,17 +555,12 @@ A journal names whatever paths its session wrote, and nothing else. There is
 no class of path rdm treats specially here: `INDEX.md` is journaled if and
 only if that session wrote it. Since `retire-generated-index` phase 5 deleted
 `rdm index` and the post-merge / post-pull reconciliation that used to call
-it (see [`index-removal.md`](index-removal.md)), nothing in rdm writes an
+it ([why](decisions/no-generated-index.md)), nothing in rdm writes an
 INDEX.md any longer, so no session's journal can name one. A mutation
 journals only the paths it authored, so
 `cli_session::concurrent_journals_never_contain_each_others_paths` and
 `cli_session::journal_lists_exactly_the_mutations_paths` assert each journal
 names exactly its own mutation's paths — no `INDEX.md` at all.
-
-*Historically* the two indexes landed in **every** session's journal, because
-`ops::mutate` regenerated them on every mutation. `retire-generated-index`
-phase 2 cut that write path and phase 4 deleted the derived-path class it
-justified; see [`index-removal.md`](index-removal.md).
 
 ## Lifecycle
 
@@ -664,8 +661,7 @@ until that file exists, or 60 seconds pass — whichever comes first. It exists
 because the read → write window inside one `rdm` invocation is sub-millisecond,
 so two racing processes cannot be made to interleave at it by timing alone, and
 the lost-update tests (`lost_update::*` in the `concurrency` test binary) need
-a *deterministic* interleave of two real processes. See
-[`lost-update-evaluation.md`](lost-update-evaluation.md) § "Harness design".
+a *deterministic* interleave of two real processes.
 
 **Readiness.** All five barriers share one implementation,
 `rdm_kernel::session::harness_barrier`. Before it starts polling for `<file>`, a
@@ -864,11 +860,7 @@ structurally unreachable, not filtered out late.
 
 Nothing is reconciled or regenerated at commit time. An `INDEX.md` enters a
 commit only as a path some session wrote, carrying the bytes that session put
-on disk. (Until `retire-generated-index` phase 4 the commit rebuilt the
-indexes in memory from HEAD plus the changeset, which bought a deliberate
-one-directional `tree ⊇ index` divergence; that mechanism, and the divergence
-with it, no longer exist — see `docs/scoping-model-decision.md`
-§ "INDEX.md Consistency in Partial Commits", kept as a historical record.)
+on disk.
 
 | Flag | Meaning |
 | --- | --- |
@@ -990,9 +982,8 @@ response header on every mutating response carrying the same text — because
 that has been up for a week. Every response also carries `X-Rdm-Changeset`,
 so the id needed for `rdm commit --changeset <id>` is always in reach.
 `--autocommit` (or `RDM_SERVER_AUTOCOMMIT=1`) makes each mutation land a
-scoped commit instead. The full disposition, including the alternatives
-rejected, is in `docs/scoping-model-decision.md` § "Which Interaction Layers
-Are Covered".
+scoped commit instead. [The server stages by default](decisions/server-stages-by-default.md)
+says why.
 
 `rdm serve` resolves its changeset the same way at startup (`RDM_SESSION`,
 else the rung chain), and the host's plan-repo operations it offers at
@@ -1027,7 +1018,5 @@ applies to what a *write* action lands or destroys, never to what you can see.
   `scoped_commit` (disjoint exact commits with explicit ids and from bare
   shells, rung-2 continuity, a legacy repo, scoped
   discard, shared reads); and `journal_race` and `lost_update` (the barrier
-  interleavings). The scoped-commit sections the
-  retired `scripts/verify-scoped-commit.sh` shared with `cli_commit.rs`,
-  `cli_status.rs` and `cli_init.rs` stay there; the full case map is
-  [`test-migration-inventory.md`](test-migration-inventory.md) § 9.
+  interleavings). More of the scoped commit is covered in `cli_commit.rs`,
+  `cli_status.rs` and `cli_init.rs`.

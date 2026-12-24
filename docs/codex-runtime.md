@@ -364,7 +364,7 @@ emitting the local skill/runtime tree. Never edit generated runtime copies.
 Credential-free Rust tests own fixtures, scripted judgments and assertions:
 
 ```sh
-cargo nextest run -p rdm-core -E 'test(codex)'
+cargo nextest run -p rdm-ext-agent-config -E 'test(codex)'
 cargo nextest run -p rdm-cli --test codex_runtime --test codex_estimate --test codex_estimate_interruption --test codex_distribution
 ```
 
@@ -374,5 +374,5 @@ ownership; they are separate from those behavioral tests. Missing Node fails
 with setup guidance. These tests exercise contracts and isolated fixtures. Live authenticated
 runs have separate evidence; passing fixtures alone does not establish a
 successful account/model invocation or completed independent review.
-The [migration map](codex-test-migration.md) accounts for retired tests and the
-legacy suites that remain pending migration.
+[Workflow JavaScript is tested under Node](decisions/workflow-javascript-is-tested-under-node.md)
+says why Rust owns these tests.

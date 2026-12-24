@@ -48,7 +48,8 @@ must run exactly when the extension is absent (§ "Fail closed: the implied
 
 ## Why this is in core
 
-`docs/subagent-dispatch-enforcement.md` records the operator's decision. Weaker
+This is the decision of
+[rdm itself refuses `reviewed`](decisions/reviewed-is-gated-by-rdm.md). Weaker
 models collapse the planner, reviewer and implementer roles inline, and prose
 cannot prevent it — a skipped gate leaves no trace, and the phase completes
 anyway. If rdm *refuses the terminal write* unless the review records exist, a
@@ -603,7 +604,7 @@ Each `*_with_gate_override` entry is a thin shell over a shared private
 `*_inner(…, gate_override: GateOverrideUpdate)`. A wrapper that called the ungated
 primitive and then wrote `gate_override` separately would journal the path
 twice and trip `rdm-store-fs`'s content-digest optimistic-concurrency
-precondition (`docs/lost-update-evaluation.md`). Single write is a hard
+precondition ([why there is one](decisions/refuse-stale-writes-by-content.md)). Single write is a hard
 requirement, not a style preference.
 
 The gate is decided **before** the load+write — `gate.check` is read-only and
@@ -689,5 +690,5 @@ green. It asserts the refusal an HTTP caller actually receives.
   the `rdm verify run` / `rdm verify resolve` CLI surface over it.
 - [`docs/plan-review-gate-policy.md`](plan-review-gate-policy.md) — the
   recorded `planned`-status decision.
-- [`docs/lost-update-evaluation.md`](lost-update-evaluation.md) — the
+- [Refuse stale writes by content](decisions/refuse-stale-writes-by-content.md) — the
   content-digest precondition the single-write requirement above protects.

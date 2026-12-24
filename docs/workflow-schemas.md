@@ -135,7 +135,7 @@ both generators and ~96 harness assertions for zero listing benefit:
 |---|---|
 | `>>> review-refute-fix:begin` / `:end`, `review-spec`, `estimate-core`, `dispatch-outcome`, `plan-review-driver`, `backlog-groom`, `document-core` | **Region marker names.** Internal identifiers naming a stamped or byte-copied block, consumed by the generators and their drift gates. |
 | `'review-refute-fix: …'` runtime error prefixes in `lib/review.mjs` | **Module-scoped error prefixes**, identifying which module raised — not a file path. |
-| `docs/token-baseline.json`'s bare per-engine record keys, and `docs/token-baseline.md`'s lane tables | **A frozen measurement corpus.** The figures are keyed to those names as recorded; rewriting them would cut them off from the runs they describe. The tool that computed them is retired. |
+| `docs/token-baseline.json`'s bare per-engine record keys | **A frozen measurement corpus.** The figures are keyed to those names as recorded; rewriting them would cut them off from the runs they describe. The tool that computed them is retired. |
 | `autopilot.js`, `lib/autopilot.mjs`, and the `autopilot` Workflow name | **Retired, with no successor.** `rdm-autopilot` survives as a prose skill with no engine behind it, so `autopilot` must never be prefixed — doing so would corrupt the one front door the rename must leave untouched. (The `scripts/verify-agent-config-distribution.sh` self-test that relied on `autopilot` naming a Workflow that does not resolve was a prose grep; it was retired with that script in `rust-test-suite-consolidation` phase 5.) |
 | Historical `CHANGELOG.md` entries | Descriptions of the pre-rename world; correct as written. |
 
@@ -223,8 +223,9 @@ Three consequences the dispatch path depends on:
 
 The caller resolves the models and passes them as `findModel` and `verifyModel`
 ([Arguments the caller supplies](#arguments-the-caller-supplies)). No workflow
-resolves one itself. Why a refuter keeps the strongest model is in
-[`docs/refuter-model-tiering.md`](refuter-model-tiering.md).
+resolves one itself. [Refuters stay on the strongest
+model](decisions/refuters-stay-on-the-strongest-model.md) says why a refuter's is not a
+cheaper one.
 
 Tier→model resolution itself belongs to `rdm-core` (`rdm model resolve <step>
 [--tier <t>]`). The hint is forwarded **only** for `plan`/`implement`, and only
@@ -1561,7 +1562,8 @@ as `found`; the findings of the other calls keep their verdicts.
 `rdm-measure refuter-agreement` and `replay-refuter-corpus` replay prompts recorded when
 each finding had a refuter of its own. They keep that contract, `refuted` and
 `confidence`, in `rdm_devtools::measure::refuter_agreement::recorded`; no review uses it.
-Whether to batch it was measured in [`refuter-batching.md`](refuter-batching.md).
+[Refuter calls are shared](decisions/refuter-calls-are-shared.md) says why reviews no longer
+work that way.
 
 ### What decides an outcome
 
@@ -2987,8 +2989,9 @@ resolve the same `{ findings }` shape, so merging them into one agent holding th
 lenses needs no schema change and was a live candidate. It was A/B'd against the
 current three-finder shape over real mined plan documents; the collapsed finder
 lost a material share of findings in **every** lens. The pre-registered decision
-rule, the run, the per-lens figures and the `no-ship` DECISION are in
-[`finder-collapse.md`](finder-collapse.md), with the machine-checkable figures in
+rule, the run and the per-lens figures are in
+[Each reviewer is an agent of its own](decisions/plan-reviewers-stay-separate.md), with the
+machine-checkable figures in
 [`token-baseline.json`](token-baseline.json) § `planFinderCollapse`. The
 instrument and its harness (`scripts/verify-finder-collapse.sh`) were retired
 on 2026-09-23 — the decision is closed, and the harness's corpus assumed three
@@ -3657,7 +3660,8 @@ test-side JavaScript is generic execution glue: every scenario, scripted
 fake-agent reply and assertion is Rust, and the fake `parallel` primitive is
 documented in that module. Node is resolved from `RDM_TEST_NODE`, `PATH`, or
 `mise which node`, and a missing runtime fails the run rather than skipping it.
-See `docs/test-migration-inventory.md` § "Phase 2".
+[Workflow JavaScript is tested under Node](decisions/workflow-javascript-is-tested-under-node.md)
+says why.
 
 ## Arguments the caller supplies
 

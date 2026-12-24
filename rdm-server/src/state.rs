@@ -134,11 +134,10 @@ pub struct AppState {
 
 /// What the server does with a mutation's writes once they are on disk.
 ///
-/// **The operator decision this phase records.** A server mutation must
+/// A server mutation must
 /// either reach a commit or fail loudly; what it must never do is sit on disk
 /// forever, readable by everyone and landed by no one, with nothing said
-/// about it. See `docs/scoping-model-decision.md` §
-/// "Which Interaction Layers Are Covered".
+/// about it. See `docs/decisions/server-stages-by-default.md`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MutationPolicy {
     /// **The default.** Writes are flushed and journaled to the server's

@@ -5,8 +5,6 @@
 //! refusal, and the delayed delete of a path
 //! another session recreated. An in-process test with two `Store` handles
 //! cannot stand in for these: the staging overlay does not span invocations.
-//! Ported from a retired shell harness; the case map is
-//! `docs/test-migration-inventory.md` § 9.
 
 use std::collections::BTreeMap;
 use std::path::Path;

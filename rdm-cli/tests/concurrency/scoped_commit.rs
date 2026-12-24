@@ -3,10 +3,8 @@
 //! from two bare shells), a rung-2 changeset carries across processes, a
 //! legacy repo gains no
 //! rdm-authored dirt, a scoped discard spares another session's work, and
-//! reads stay shared. Ported from a retired shell harness;
-//! the case map — including the sections owned by `cli_commit.rs`,
-//! `cli_status.rs` and `cli_init.rs` — is `docs/test-migration-inventory.md`
-//! § 9.
+//! reads stay shared. `cli_commit.rs`, `cli_status.rs` and `cli_init.rs`
+//! cover more of the same commands.
 
 use std::collections::BTreeSet;
 

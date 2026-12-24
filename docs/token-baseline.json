@@ -431,7 +431,7 @@
     "populationCaveat": "The corpus grew between phase 2's measurement (runSet.included: 40 runs / 1943 records) and this regeneration (44 runs / 2110 records) -- this is corpus growth between measurements, not a re-baseline; runSet/byAgentClass/agentContextFloor above remain byte-unchanged from phase 2. Summing n across every class below gives 2086, a 24-record gap against this regeneration's own recordCount of 2110 -- consistent with the 23-record gap phase 2 already noted between agentContextFloor.measuredFloor.n (1920) and runSet.included.totalAgentRecords (1943); in both cases the gap is exactly the count of cached/sidecarOnly records excluded from the floor population, not an error.",
     "mixedBucketCaveat": {
       "estimate": "Mixes mechanical (estimate:list/write:*/tier:*) and judgment (estimate:rate:*) sub-labels under one agentClass bucket, because agentClassFromLabel groups purely on the string before the first colon -- this figure must NOT be read as a clean mechanical-only floor.",
-      "act": "Mixes mechanical (act:round-note:*, irreducible per docs/mechanical-agent-inventory.md) and judgment (act:code, act:<kind>:<ident>) sub-labels under the same one-bucket-per-colon-split rule -- this figure must NOT be read as a clean mechanical-only floor either, mirroring the estimate caveat above."
+      "act": "Mixes mechanical (act:round-note:*, irreducible per docs/decisions/workflows-hold-only-judging-agents.md) and judgment (act:code, act:<kind>:<ident>) sub-labels under the same one-bucket-per-colon-split rule -- this figure must NOT be read as a clean mechanical-only floor either, mirroring the estimate caveat above."
     },
     "byClass": [
       {
@@ -1336,7 +1336,7 @@
       "correctionToTheEarlierPremise": "This roadmap's phase body and its approved plan both named plan-review's per-phase fan-out as a second instrument, describing its `gate:clear-tag:*` agent as sitting 'inside the parallel thunk'. It does not. lib/plan-review.mjs:849 fans out `reviewUnit`, which dispatches only JUDGMENT agents, and the act/gate half runs in a plain sequential `for` loop AFTER that barrier (gate:clear-tag at :902). rdm-wf-estimate.js has the same shape -- parallel() fans out the judgment `estimate:rate:*`, while the mechanical `estimate:write:*`/`tier:*` follow sequentially. A plan-review or estimate dispatch therefore produces NO evidence for this question, which is why the document lane was the one dispatched.",
       "corroboratingRunEvidence": "Independently visible in the corpus: across the eight multi-gate plan-review runs, ZERO of the 54 possible gate-agent pairs have overlapping [startedAt, lastProgressAt] windows. They are serialized, as the sequential-loop reading predicts.",
       "whatWasAlreadyKnown": "On the sequential path resolution is solid at scale: 138 agentType:'rdm-mechanical' agent records across 28 runs and 2026-07-28..2026-08-11, and the ONLY `agent type '...' not found` raise anywhere in the post-change corpus is spike case C's deliberate `no-such-agent-xyz`.",
-      "revertBranch": "ARMED BUT NOT TAKEN -- resolution succeeded. Had a gather:* thunk raised, the fix was to strip agentType from that ONE site and update, together: MECHANICAL_SITES and MECH_EXPECTED in verify-workflow-review.sh 2c, the derived THREADED == PINNED + MECH_BOOTSTRAPS identity (RE-DERIVED, not decremented -- removing a threaded site while leaving its model pin makes the two sides disagree), threadedSites.totalRecords/uniqueCallSites/byFile here, the table in docs/mechanical-agent-inventory.md, and a CHANGELOG entry."
+      "revertBranch": "ARMED BUT NOT TAKEN -- resolution succeeded. Had a gather:* thunk raised, the fix was to strip agentType from that ONE site and update, together: MECHANICAL_SITES and MECH_EXPECTED in verify-workflow-review.sh 2c, the derived THREADED == PINNED + MECH_BOOTSTRAPS identity (RE-DERIVED, not decremented -- removing a threaded site while leaving its model pin makes the two sides disagree), threadedSites.totalRecords/uniqueCallSites/byFile here, the table in the sweep record (docs/decisions/workflows-hold-only-judging-agents.md names it), and a CHANGELOG entry."
     }
   },
   "confounds": [
@@ -1351,7 +1351,7 @@
   "noBehaviorChange": {
     "statement": "measurement and documentation only; no file under .claude/workflows/, .claude/workflows/lib/, .claude/skills/, scripts/measure-lane-tokens.mjs, or scripts/lib/token-report.mjs was modified by this phase's commit",
     "filesTouchedByThisPhase": [
-      "docs/token-baseline.md",
+      "the survey that docs/decisions/token-cost-basis.md names as its original",
       "docs/token-baseline.json"
     ],
     "plusPlanRepoRoadmapBodyUpdate": true
@@ -1900,7 +1900,7 @@
   },
   "refuterModelTiering": {
     "question": "Must the autonomous lane's refuters stay on Opus? Measured against an adjudicated finding corpus with false-negative and false-positive rates reported separately.",
-    "doc": "docs/refuter-model-tiering.md",
+    "doc": "docs/decisions/refuters-stay-on-the-strongest-model.md",
     "measurementWindow": {
       "until": "2026-07-29T00:00:00Z"
     },
@@ -2207,7 +2207,7 @@
   },
   "refuterBatching": {
     "question": "Should stage 2 of buildReviewPipeline dispatch ONE refuter per dimension over that review unit's gating findings, instead of one refuter per finding? Measured for false negatives, false positives, self-consistency, anchoring and tokens per graded finding — never on the token argument alone.",
-    "doc": "docs/refuter-batching.md",
+    "doc": "docs/decisions/refuter-calls-are-shared.md",
     "instrument": "scripts/run-refuter-agreement.mjs --batch-power / --shape both (over scripts/lib/refuter-agreement.mjs)",
     "regenerateCommand": "node scripts/run-refuter-agreement.mjs --batch-power",
     "measurementWindow": {
@@ -2297,7 +2297,7 @@
     "followUpTasks": [
       {
         "task": "complete-refuter-batching-ab",
-        "why": "Adjudicate the 8 further findings the unit-scoped floor needs, regenerate every figure the grown corpus invalidates, then run the bounded two-arm A/B against the decision rule already fixed in docs/refuter-batching.md."
+        "why": "Adjudicate the 8 further findings the unit-scoped floor needs, regenerate every figure the grown corpus invalidates, then run the bounded two-arm A/B against the decision rule already fixed in decisionRule in this section."
       },
       {
         "task": "batched-refuters-break-corpus-mining",
@@ -2307,7 +2307,7 @@
   },
   "planFinderCollapse": {
     "question": "Can plan mode's THREE always-on finders (coherence, architectural-fit, restraint) be collapsed into ONE agent holding three lenses, without losing findings per lens?",
-    "doc": "docs/finder-collapse.md",
+    "doc": "docs/decisions/plan-reviewers-stay-separate.md",
     "instrument": [
       "scripts/lib/finder-collapse.mjs",
       "scripts/run-finder-collapse.mjs",

@@ -1,5 +1,5 @@
-//! Integration coverage for the server's mutation policy — the operator
-//! decision recorded in `docs/scoping-model-decision.md`.
+//! Integration coverage for the server's mutation policy, decided in
+//! `docs/decisions/server-stages-by-default.md`.
 //!
 //! The acceptance criterion this file answers to is "a server mutation
 //! reaches a commit or fails loudly". Both halves are exercised end-to-end

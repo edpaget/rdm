@@ -4,8 +4,7 @@
 //! `session gc` arriving while an append is parked, an append arriving while
 //! a compaction is parked, and an append during a parked `session discard`.
 //! Each scenario function returns what it observed, and its test asserts on
-//! that. Ported from a retired shell harness; the case map is
-//! `docs/test-migration-inventory.md` § 9.
+//! that.
 
 use std::collections::BTreeMap;
 use std::path::Path;

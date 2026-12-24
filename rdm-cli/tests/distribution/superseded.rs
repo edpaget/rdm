@@ -7,9 +7,11 @@
 //! `rdm-ext-agent-config/src/emit.rs` records the SHA-256 of every body each
 //! retired path ever held), so the seeds must be genuine historical bodies.
 //! They are committed under `tests/fixtures/superseded-workflows/` — one
-//! recorded body per retired name, extracted once with `git show`; the
-//! source commit and digest of each are recorded in
-//! `docs/test-migration-inventory.md` § 8. No test reads the checkout's git
+//! recorded body per retired name, extracted once with `git show`:
+//! `rdm-wf-dispatch-phase.js` from
+//! `0868c2a10c3fd2ca3c31c33248db0813e04fd1ff`, the other three from
+//! `0fb2bcaf07c3f5a05aa753a28eaf66833760a452`. A new entry of the table needs
+//! its body there and its name in [`SUPERSEDED`]. No test reads the checkout's git
 //! history, so a shallow clone runs this. A seed that were not a genuine
 //! body would survive the re-emit and fail the removal assertion; the
 //! negative control plants exactly that — a genuine body with one byte

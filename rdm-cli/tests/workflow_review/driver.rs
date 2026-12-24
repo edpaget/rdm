@@ -13,9 +13,7 @@
 //! `standalone-task` and plan `rev-verify-plan`; a source repo with the
 //! roadmap and task worktrees registered through `rdm worktree add` and one
 //! pinned commit on each. Scripts run with `PATH=/usr/bin:/bin`, so only the
-//! binary the engine was handed can run. Ported from a retired Node test of
-//! the review driver; see
-//! `docs/test-migration-inventory.md` § "Phase 3".
+//! binary the engine was handed can run.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

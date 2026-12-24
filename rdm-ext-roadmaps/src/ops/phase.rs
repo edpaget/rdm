@@ -430,7 +430,8 @@ pub fn update_phase(
 /// The gate is decided **before** this call, so a refusal leaves the phase
 /// file untouched. Exactly one store write happens per call — a second write
 /// would journal the path twice and trip the store's content-digest
-/// optimistic-concurrency precondition (`docs/lost-update-evaluation.md`).
+/// optimistic-concurrency precondition
+/// (`docs/decisions/refuse-stale-writes-by-content.md`).
 ///
 /// # Errors
 ///

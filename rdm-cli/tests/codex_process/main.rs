@@ -16,10 +16,7 @@
 //! JavaScript is driven through `rdm_devtools::workflow::Host` (held callback
 //! replies, detached calls, a real `AbortController`), not
 //! `tests/support/codex-bridge.mjs`, which answers one request per process and
-//! cannot act while a call is in flight. Ported from the retired
-//! `scripts/lib/codex-{spike-process,runtime-state,runtime-review-process,`
-//! `runtime-queue}.test.mjs`; the case map is `docs/test-migration-inventory.md`
-//! § 11.
+//! cannot act while a call is in flight.
 
 #[macro_use]
 #[path = "../common/workflow_support.rs"]

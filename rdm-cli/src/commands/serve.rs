@@ -113,9 +113,9 @@ pub fn run(
             "WARN: this rdm is built without its web extension, so no page shows the quick filters"
         );
     }
-    // The operator decision, wired: staging-only by default, autocommit as
-    // an explicit opt-in. The precedence rules live in
-    // `ServerOptions::resolve`. See `docs/scoping-model-decision.md`.
+    // Staging-only by default, autocommit as an explicit opt-in
+    // (`docs/decisions/server-stages-by-default.md`). The precedence rules
+    // live in `ServerOptions::resolve`.
     let options = ServerOptions::resolve(autocommit, changeset, |key| std::env::var(key).ok());
     let host = crate::extensions::server_host(global, quick_filters);
     let serving = host.host();
