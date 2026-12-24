@@ -32,3 +32,27 @@ A gate that only confirms a value already fetched or a guard keeping hand-writte
 #### Why
 
 Guards that re-read a value betray a false premise — that a second read is cheaper or more reliable than the first. Hand-written-prose guards are pretense that stale docs are worse than a brittle test; the test breaks on every refactor that doesn't touch the prose, and the prod bug happens anyway. Learning from defects (including documentation defects) is the right response; encoding the prose state in a test is not.
+
+### TEST-1 — Regression tests run under `cargo nextest run`
+
+`cargo nextest run` runs every regression test. Doctests are the exception, and run with `cargo test --doc --workspace`. There are no new shell test harnesses: a test that needs Node, Emacs or another program starts it from Rust.
+
+#### Why
+
+One command tells a contributor whether the change works. A harness beside it is forgotten, and repeats the setup and the reporting that the Rust tests already have.
+
+### TEST-2 — Tests pass on Linux and macOS, and touch only their own repositories
+
+A test creates the temporary repositories it needs and touches no other: not this repository, not the plan repo of the person who runs it.
+
+#### Why
+
+CI runs on Linux and much development happens on macOS, where tools such as `sed` behave differently. A test that reaches a real repository can destroy work, or pass only on one machine.
+
+### TEST-3 — The prose of a skill is not tested
+
+No test asserts what a skill says or runs an agent to see whether it obeys. The files generated from a skill's source are tested: they are generated again and compared, as [`GEN-1`](generated-files.md#gen-1--a-generated-file-is-never-edited-by-hand) needs.
+
+#### Why
+
+A check of the wording breaks when the wording improves, and says nothing about what an agent does with it. Using the skills shows that. A stale generated copy is a real defect that a comparison finds.
