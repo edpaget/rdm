@@ -5,6 +5,7 @@
 //! that may hold a citation is parsed: reading is cheap next to parsing.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::path::Path;
 
 use rdm_extkit::glob::Pattern;
@@ -104,15 +105,27 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
             // reported as having none.
             SourceListing::PathMissing | SourceListing::NotADirectory => Vec::new(),
         };
+        let mut listed: BTreeMap<String, Listed> = BTreeMap::new();
+        for ListedFile { path, kind, id } in files {
+            match listed.entry(path) {
+                Entry::Vacant(entry) => {
+                    entry.insert(Listed { kind, id });
+                }
+                // Names that are not UTF-8 can read the same. Such files cannot
+                // be told apart, so what names their content is that of all.
+                Entry::Occupied(mut entry) => {
+                    let first = &mut entry.get_mut().id;
+                    let both = first.take().zip(id);
+                    *first = both.map(|(first, id)| format!("{first}, {id}"));
+                }
+            }
+        }
         Ok(Scan {
             source,
             languages,
             documents,
             revision,
-            files: files
-                .into_iter()
-                .map(|ListedFile { path, kind, id }| (path, Listed { kind, id }))
-                .collect(),
+            files: listed,
         })
     }
 

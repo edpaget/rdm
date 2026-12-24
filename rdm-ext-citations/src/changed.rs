@@ -100,7 +100,11 @@ pub(crate) fn changed_files<'s, S: SourceRepo>(
         }
         let (old, new) = (old.flatten(), new.flatten());
         let sides = || [&old, &new].into_iter().flatten();
-        if !known && old == new {
+        if old == new {
+            // The IDs that differ are those of files whose names read the same.
+            if known {
+                changed(WholeChange::Unknown);
+            }
             continue;
         }
         if sides().any(|content| content.contains(&0)) {

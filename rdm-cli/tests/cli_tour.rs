@@ -2,7 +2,9 @@
 //! shows, which range is taken, and what is refused.
 
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::path::Path;
+use std::process::Stdio;
 
 use serde_json::{Value, json};
 
@@ -10,7 +12,7 @@ use serde_json::{Value, json};
 mod sandbox;
 #[path = "support/source_repos.rs"]
 mod source_repos;
-use sandbox::git_test_support::git;
+use sandbox::git_test_support::{git, git_command};
 use source_repos::{Repos, commit, head, json_of, write};
 
 const LANDING: &str = "\
@@ -412,6 +414,60 @@ fn a_file_that_moved_or_is_a_submodule_or_changed_its_mode_has_no_line() {
         json!(commit_id)
     );
     assert_eq!(lines(&tour), BTreeSet::new());
+}
+
+/// A name that is not UTF-8 can read like another. Which of the two files
+/// changed cannot be said, but that something under that name did can.
+#[test]
+fn a_change_of_a_file_whose_name_reads_like_another_is_shown() {
+    let repos = landing();
+    let blob = |text: &str| {
+        let beside = repos.sources.path();
+        write(beside, &[("blob", text)]);
+        let path = beside.join("blob");
+        let id = git(
+            &repos.source,
+            &["hash-object", "-w", path.to_str().unwrap()],
+        );
+        String::from_utf8(id.stdout).unwrap().trim().to_string()
+    };
+    let commit = |files: [(&[u8], &str); 2]| {
+        let mut entries = Vec::new();
+        for (last, id) in files {
+            entries.extend(format!("100644 {id}\tname-").into_bytes());
+            entries.extend(last);
+            entries.push(0);
+        }
+        let mut index = git_command()
+            .args(["update-index", "-z", "--index-info"])
+            .current_dir(&repos.source)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        index.stdin.take().unwrap().write_all(&entries).unwrap();
+        assert!(index.wait().unwrap().success());
+        git(&repos.source, &["commit", "-m", "names"]);
+    };
+    let [one, two, three] = ["one\n", "two\n", "three\n"].map(blob);
+    let (first, last): (&[u8], &[u8]) = (b"\xfe", b"\xff");
+    // It is what the others read as.
+    let readable = "\u{fffd}".as_bytes();
+    commit([(first, &one), (last, &two)]);
+    for files in [
+        [(first, &three), (last, &two)],
+        [(first, &three), (last, &one)],
+        [(first, &two), (readable, &two)],
+        [(first, &one), (readable, &two)],
+    ] {
+        commit(files.map(|(name, id)| (name, id.as_str())));
+        let tour = last_commit(&repos);
+        let whole = list(&tour["not_explained"]["whole_files"]);
+        let whole: Vec<_> = whole
+            .iter()
+            .map(|file| json!([file["path"], file["change"]]))
+            .collect();
+        assert_eq!(whole, [json!(["name-\u{fffd}", "unknown"])], "{tour:#}");
+    }
 }
 
 #[test]

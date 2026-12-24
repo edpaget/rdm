@@ -33,6 +33,7 @@ A base that is not an ancestor of the head has changes of its own, and the tour 
 | A file moved without an edit | One entry that names both paths, and no lines |
 | A file moved and edited | All lines removed at the old path, all lines added at the new one |
 | A binary file, a submodule, an empty file | One entry for the file |
+| A file whose name is not UTF-8 | One entry for the file, as `unknown`. Names that read the same are one file |
 | A file that became a symlink, or a symlink that became a file | A removal and an addition; the target of a symlink is its one line |
 | A line feed at the end of the file, gained or lost | A change of the last line, with a remark on the side that has none |
 | Only the mode, such as the executable bit | Not shown |
