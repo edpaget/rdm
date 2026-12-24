@@ -214,7 +214,7 @@ fn plain() -> Run {
     Run::bare().shell(Shell::Bash)
 }
 
-fn phase_status(fx: &Fx, stem: &str) -> Result<Value, Failure> {
+pub(crate) fn phase_status(fx: &Fx, stem: &str) -> Result<Value, Failure> {
     Ok(fx.repo.phase(PROJECT, ROADMAP, stem)?["status"].clone())
 }
 
@@ -2435,40 +2435,44 @@ impl Triaged {
         ])
     }
 
-    /// The source-bound terminal write for `phase-2-dirty` at the
-    /// post-triage head, run from the worktree.
+    /// [`mark_reviewed`] at the post-triage head.
     fn mark_reviewed(&self) -> Result<std::process::Output, Failure> {
-        let pin = self.pin();
-        self.fx.repo.rdm_in(
-            "gate",
-            &[
-                "phase",
-                "update",
-                "phase-2-dirty",
-                "--status",
-                "reviewed",
-                "--source",
-                &pin.source,
-                "--base",
-                &pin.base,
-                "--expected-head",
-                &pin.expected_head,
-                "--expected-branch",
-                &pin.expected_branch,
-                "--no-edit",
-                "--roadmap",
-                ROADMAP,
-                "--project",
-                PROJECT,
-            ],
-            &self.fx.roadmap_wt(),
-        )
+        mark_reviewed(&self.fx, &self.pin())
     }
+}
+
+/// The source-bound terminal write for `phase-2-dirty` at `pin`, run from the
+/// worktree.
+pub(crate) fn mark_reviewed(fx: &Fx, pin: &Pin) -> Result<std::process::Output, Failure> {
+    fx.repo.rdm_in(
+        "gate",
+        &[
+            "phase",
+            "update",
+            "phase-2-dirty",
+            "--status",
+            "reviewed",
+            "--source",
+            &pin.source,
+            "--base",
+            &pin.base,
+            "--expected-head",
+            &pin.expected_head,
+            "--expected-branch",
+            &pin.expected_branch,
+            "--no-edit",
+            "--roadmap",
+            ROADMAP,
+            "--project",
+            PROJECT,
+        ],
+        &fx.roadmap_wt(),
+    )
 }
 
 /// Runs `rdm <args>` in `session` from the roadmap worktree, requiring
 /// success.
-fn rdm_in_wt(fx: &Fx, session: &str, args: &[&str]) -> Result<String, Failure> {
+pub(crate) fn rdm_in_wt(fx: &Fx, session: &str, args: &[&str]) -> Result<String, Failure> {
     let out = fx.repo.rdm_in(session, args, &fx.roadmap_wt())?;
     check!(
         out.status.success(),
@@ -2476,6 +2480,56 @@ fn rdm_in_wt(fx: &Fx, session: &str, args: &[&str]) -> Result<String, Failure> {
         String::from_utf8_lossy(&out.stderr)
     );
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Turns `gates.reviewed` on for the project and approves the plan by a plan
+/// review.
+pub(crate) fn gate_on(fx: &Fx) -> Outcome {
+    fx.repo.ok(
+        "seed",
+        &[
+            "config",
+            "set",
+            "gates.reviewed",
+            "true",
+            "--project",
+            PROJECT,
+        ],
+    )?;
+    let started = fx.repo.ok(
+        "seed",
+        &[
+            "review",
+            "start",
+            "--on",
+            &format!("plan/{PLAN}"),
+            "--no-edit",
+            "--format",
+            "json",
+            "--project",
+            PROJECT,
+        ],
+    )?;
+    let started: Value = serde_json::from_str(&started).map_err(infra)?;
+    let plan_review = started["id"].as_str().unwrap_or_default().to_owned();
+    fx.repo.ok(
+        "seed",
+        &[
+            "review",
+            "submit",
+            &plan_review,
+            "--verdict",
+            "approve",
+            "--body",
+            "The plan is sound.",
+            "--no-edit",
+            "--project",
+            PROJECT,
+        ],
+    )?;
+    fx.repo
+        .ok("seed", &["commit", "-m", "chore(plan): approve the plan"])?;
+    Ok(())
 }
 
 /// See [`Triaged`]. With `gated`, the project runs with `gates.reviewed` on
@@ -2488,50 +2542,7 @@ fn triaged(lib: &Lib, gated: bool) -> Result<Triaged, Failure> {
 /// `roadmap_pin`.
 pub(crate) fn triaged_on(lib: &Lib, fx: Fx, gated: bool) -> Result<Triaged, Failure> {
     if gated {
-        fx.repo.ok(
-            "seed",
-            &[
-                "config",
-                "set",
-                "gates.reviewed",
-                "true",
-                "--project",
-                PROJECT,
-            ],
-        )?;
-        let started = fx.repo.ok(
-            "seed",
-            &[
-                "review",
-                "start",
-                "--on",
-                &format!("plan/{PLAN}"),
-                "--no-edit",
-                "--format",
-                "json",
-                "--project",
-                PROJECT,
-            ],
-        )?;
-        let started: Value = serde_json::from_str(&started).map_err(infra)?;
-        let plan_review = started["id"].as_str().unwrap_or_default().to_owned();
-        fx.repo.ok(
-            "seed",
-            &[
-                "review",
-                "submit",
-                &plan_review,
-                "--verdict",
-                "approve",
-                "--body",
-                "The plan is sound.",
-                "--no-edit",
-                "--project",
-                PROJECT,
-            ],
-        )?;
-        fx.repo
-            .ok("seed", &["commit", "-m", "chore(plan): approve the plan"])?;
+        gate_on(&fx)?;
     }
     let (r, _) = drive(
         lib,
@@ -2838,8 +2849,10 @@ fn prior_approve_at_the_current_head_reviews_nothing() {
     });
 }
 
+/// A review that asked for changes and marked no comment as gating, such as a
+/// person's, says nothing about what held the work back.
 #[test]
-fn prior_request_changes_runs_the_full_review() {
+fn prior_request_changes_without_gating_comments_runs_the_full_review() {
     run_real(|lib| {
         let t = triaged(lib, false)?;
         let (r, agent) = drive(

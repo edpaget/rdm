@@ -1030,12 +1030,12 @@ the rdm lane without a hand-written prompt or arm. It copies its base's
   `config` merges into its base's. It needs the rdm image, because only the
   rdm wrapper applies it. The
   `[models]` policy reaches the plan repo through `models` below.
-- **`dispatch`**: the shipped `rdm:dispatch-phase` flags, `max_plan_revise` and
-  `max_code_rework` (where `0` is a value) and `models`
+- **`dispatch`**: the shipped `rdm:dispatch-phase` flags, `max_plan_revise`
+  (where `0` is a value) and `models`
   (`[A-Za-z0-9_-]+`; rdm itself rejects an unknown preset, and it may name
   a preset the arm's own `models` table defines). They are
   rendered into the prompt's `@RDM_DISPATCH_FLAGS@` placeholder in a fixed
-  order (` --max-plan-revise 1 --max-code-rework 0 --models fable`), or as nothing when none is set. A variant's `dispatch`
+  order (` --max-plan-revise 1 --models fable`), or as nothing when none is set. A variant's `dispatch`
   merges into its base's. It needs `prompt_from = "manifest"`, and the run
   refuses an arm whose prompt has no `@RDM_DISPATCH_FLAGS@`, before
   anything is spawned. `full-lane.jinja` and `planned.jinja` carry the
@@ -1088,7 +1088,7 @@ sweep = { setting = "dispatch.max_plan_revise", values = [0, 2, 5] }
 ```
 
 The accepted settings are `config.dispatch.verify`,
-`dispatch.max_plan_revise`, `dispatch.max_code_rework`, `dispatch.models`,
+`dispatch.max_plan_revise`, `dispatch.models`,
 `step_limit`, `cost_limit` and `net_cost_limit`, plus any key inside the
 `models` table, written `models.<key>` or `models.<key>.<key>`:
 

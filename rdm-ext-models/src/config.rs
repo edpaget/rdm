@@ -86,7 +86,7 @@ pub struct EscalationConfig {
     /// Whether the escalating steps climb the ladder at all (default
     /// `true`). With `false`, `plan-revise` and `implement-rework` resolve
     /// their rung-0 profile on every round; the escalation count is still
-    /// reported, and the revise and rework budgets are unchanged.
+    /// reported, and the number of rounds does not depend on it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
 }

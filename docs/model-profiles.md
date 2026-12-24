@@ -278,7 +278,7 @@ highest accepted effort: `cap = "max"` reaches `max` on `claude` and stays
 ladder: `plan-revise` and `implement-rework` resolve their rung-0 profile on
 every round, whatever the count. The count is still computed and reported
 (`escalations` in the JSON), and a non-zero count on a non-escalating step is
-still an error. The revise and rework budgets are unchanged; only the profile
+still an error. The number of rounds does not depend on it; only the profile
 each round runs on stays put. The key defaults to `true`; a non-boolean value
 fails when `rdm.toml` loads.
 

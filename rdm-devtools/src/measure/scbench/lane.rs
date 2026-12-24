@@ -510,7 +510,6 @@ mod tests {
         let mut arm = manifest_arm();
         arm.dispatch = DispatchFlags {
             max_plan_revise: Some(1),
-            max_code_rework: Some(0),
             models: Some("fable".to_owned()),
         };
         arm.config.dispatch = Some(crate::measure::scbench::manifest::ConfigDispatch {
@@ -519,7 +518,7 @@ mod tests {
         assert_eq!(
             render_prompt(TEMPLATE, &rdm(), &arm),
             "rdm:dispatch-phase solution N --project bench --max-plan-revise 1 \
-             --max-code-rework 0 --models fable run `pytest -x` {{ spec }}"
+             --models fable run `pytest -x` {{ spec }}"
         );
         assert_eq!(dispatch_flags(&DispatchFlags::default()), "");
     }

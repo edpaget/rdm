@@ -15,7 +15,7 @@ A phase that cannot be advanced is parked `blocked`, not raised as a mid-run que
 
 ## Contract
 
-**Input** (`$ARGUMENTS`): a **required roadmap slug**, optionally followed by `--rdm-bin <path>`, `--project <name>`, `--max-phases N`, `--plan-only`, `--max-plan-revise N`, `--max-code-rework N`, and/or `--models <preset>`. The slug names the single roadmap this run drives. If no slug is given, stop before invoking anything and say so — do not attempt a partial estimate or drive-loop start. `--rdm-bin` is **optional** and has no pre-flight stop of its own; when it is not supplied, use `$RDM_BIN` if it is set, otherwise a plain `rdm` on `PATH`. `docs/workflow-schemas.md` § "Environment args: `rdmBin` and `project`" is the canonical resolution order — do not restate it here.
+**Input** (`$ARGUMENTS`): a **required roadmap slug**, optionally followed by `--rdm-bin <path>`, `--project <name>`, `--max-phases N`, `--plan-only`, `--max-plan-revise N`, and/or `--models <preset>`. The slug names the single roadmap this run drives. If no slug is given, stop before invoking anything and say so — do not attempt a partial estimate or drive-loop start. `--rdm-bin` is **optional** and has no pre-flight stop of its own; when it is not supplied, use `$RDM_BIN` if it is set, otherwise a plain `rdm` on `PATH`. `docs/workflow-schemas.md` § "Environment args: `rdmBin` and `project`" is the canonical resolution order — do not restate it here.
 
 Every Bash command and Workflow payload below is written against two placeholders resolved once in step 1: `<rdmBin>` — the executable resolved by that order — and `<proj-flag>` — ` --project <project>` for the project resolved there (never an empty `--project` value).
 
@@ -38,7 +38,6 @@ This skill is **non-interactive**.
 - `maxPhases` — the positive integer following `--max-phases`, when present (omit otherwise — unbounded by phase count).
 - `planOnly` — `true` when `--plan-only` is present (omit otherwise).
 - `maxPlanRevise` — the non-negative integer following `--max-plan-revise`, when present (omit otherwise — `dispatch-phase` applies its own default of 2). `0` is legal and distinct from unset: it means "terminate on the first blocking plan review, no revise round at all".
-- `maxCodeRework` — the non-negative integer following `--max-code-rework`, when present (omit otherwise — same default of 2, same `0`-is-legal rule).
 - `models` — `--models <preset>`, optional. The name of a model preset for this run. When given, every `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show` for the selectable names). The name is passed through verbatim and never interpreted here; an unknown name fails at the first resolve with rdm's own error. Forwarded unchanged to `dispatch-phase`.
 - `globalBudget` — **not** a user-facing flag. It stays an internal constant, `DEFAULT_GLOBAL_BUDGET = 50`, hardcoded in this loop (see step 4).
 
@@ -69,7 +68,7 @@ Maintain, in this skill's own working context (nothing here is persisted by rdm)
 
 Loop:
 
-1. **Budget check.** If `dispatchCount >= 50` (the internal `DEFAULT_GLOBAL_BUDGET`) or (`maxPhases` is set and `dispatchCount >= maxPhases`), stop with `stopReason: budget` and go to step 5. **This one counter is shared** between the global cap and `--max-phases`, and it increments on every dispatch — including a `rework` re-dispatch of the *same* phase, not just on distinct phases. `--max-phases 3` can therefore stop the run after as few as **one** distinct phase if it reworks twice. This is genuinely surprising but is the preserved, existing semantic — do not smooth it over when explaining a run to the user.
+1. **Budget check.** If `dispatchCount >= 50` (the internal `DEFAULT_GLOBAL_BUDGET`) or (`maxPhases` is set and `dispatchCount >= maxPhases`), stop with `stopReason: budget` and go to step 5. **This one counter is shared** between the global cap and `--max-phases`, and it increments on every dispatch. Both stop the *run* and say nothing about the work: a dispatch is never repeated for the same phase, because rework happens inside it.
 2. **Fetch the next phase.** Run `<rdmBin> next --roadmap <slug><proj-flag> --format json` directly via Bash and read its JSON output yourself — there is no fetch subagent.
 3. **Classify the result** (mirrors `interpretNext`):
    - `result: "phase"` with a non-empty `stem` → work it (go to 4).
@@ -87,10 +86,9 @@ Loop:
      ```
 
      where `flags` forwards, as ARGUMENTS text and only when this run's `$ARGUMENTS` set them:
-     `--plan-only`, `--max-plan-revise N`, `--max-code-rework N`, `--models <preset>`
-     (unchanged, so every phase of the run — rework re-dispatches included — is on the same preset),
-     `--rdm-bin <rdmBin>`, `--project <project>`, and, whenever `runId` was captured, **always** `--run <runId>`, including
-     on a rework re-dispatch. **Never** enter it with `Agent` — see the reachability note above. There
+     `--plan-only`, `--max-plan-revise N`, `--models <preset>`
+     (unchanged, so every phase of the run is on the same preset),
+     `--rdm-bin <rdmBin>`, `--project <project>`, and, whenever `runId` was captured, **always** `--run <runId>`. **Never** enter it with `Agent` — see the reachability note above. There
      is no `phaseMeta`/`alreadyInProgress`/`dispatch.verify` hoist to assemble: the orchestrator
      runs in this same session with Bash, so it reads what it needs itself. The orchestrator stamps
      the phase `in-progress` (skipped under `--plan-only`), pins the checkout identity, plans, waits
@@ -100,9 +98,8 @@ Loop:
    - **Interpret the outcome** (mirrors `interpretOutcome`):
      - `outcome: "reviewed"`, **not** plan-only → **advance**: run `<rdmBin> phase update S --status <OUTCOME.status || reviewed> --no-edit --roadmap <slug><proj-flag>`, then read it back with `<rdmBin> phase show S --roadmap <slug><proj-flag> --format json` and confirm `status` matches. Retry the write+read-back up to **2** times total (`DEFAULT_MAX_ADVANCE_ATTEMPTS`). On success: append `S` to `completed`, log `"phase S reviewed — advancing"`, continue the loop from step 1. On repeated failure: park `S` (below) with reason `"[code] advance to reviewed failed repeatedly"` — never report a false completion.
      - `outcome: "reviewed"`, plan-only → **noop-vetted**: add `S` to `planOnlySeen`, append `S` to `completed` (a plan-only pass records a vetted phase as completed, same bucket), log `"plan-only vetted S"`, continue the loop from step 1.
-     - `outcome: "rework"` → if this phase's own rework count so far is **<** `DEFAULT_MAX_REWORK = 1`, increment it and **retry**: dispatch the **same** stem `S` again (go back to the dispatch call above, still counting against the shared budget in step 1) — do not call `rdm next` again first. Once the count reaches 1, **park** with reason `"[code] rework budget exhausted"`. The re-dispatch reuses the same `--run <runId>`, so the orchestrator's `unit-start` on the same stem records **attempt 2** by itself; this loop tracks no attempt number.
      - `outcome: "escalated"` → **park** with `OUTCOME.reason` if present, else `"[plan] dispatch escalated at the plan gate"`.
-     - Anything else (a corrupted or unrecognized OUTCOME value) → **park** with reason `"[code] unrecognized dispatch outcome: <value>"` — never silently advance or silently stop.
+     - Anything else (a corrupted or unrecognized OUTCOME value; a dispatch reworks by itself and never returns `rework`) → **park** with reason `"[code] unrecognized dispatch outcome: <value>"` — never silently advance or silently stop.
    - **Park**: run `<rdmBin> phase update S --status blocked --reason "<reason>" --no-edit --roadmap <slug><proj-flag>`, then read it back with `<rdmBin> phase show S --roadmap <slug><proj-flag> --format json` and confirm `status: blocked`. Retry up to **2** times total (`DEFAULT_MAX_PARK_ATTEMPTS`). Whether or not the read-back ever confirms, append `{ stem: S, reason }` to `escalations`, set `stopReason: escalated`, and go to step 5 (stop) — do **not** continue the loop, regardless of whether the read-back confirmed. An unconfirmed park write must never abort the run before it can print its summary; log a loud warning in that case instead (the plan-repo status may not reflect the park, but the escalation is still recorded here). The parked phase's own commits stay right where they are, on the shared `roadmap/<slug>` branch; because this run stops here, nothing is dispatched on top of them in *this* run. A human who resolves the park and re-invokes autopilot (or `dispatch-phase` directly) resumes from `rdm next` exactly as before.
 5. **Stop.** Exit the loop and proceed to "Print the summary" below.
 
@@ -133,8 +130,8 @@ reviewed work is left on the roadmap/<slug> branch; main is never touched.
 
 - The stop-reason line is either `stop reason: <reason>` (a known-good reason) or, for anything else, the loud `*** ABNORMAL TERMINATION (stop reason: <reason>) — the roadmap was NOT driven to exhaustion; do not read this as a completed run.` The **known-good allowlist** is exactly: `nothing`, `blocked-on-dependencies`, `budget`, `plan-only-exhausted`, `escalated`. Anything else — including a hypothetical future reason, or literally `unparseable` — gets the abnormal banner, never the plain line. Treat this as an allowlist, not a denylist keyed on one literal, so an unrecognized future reason is fail-safe flagged rather than silently trusted. `escalated` is the one known-good reason whose line embeds an identifier: when `stopReason` is `escalated`, render it as `stop reason: escalated (<stem>)`, naming the phase that caused the stop.
 - `phases completed` lists stems in the order they completed (advance or noop-vetted), comma-joined, or `none`. Log each unit's `planId` and `reviewIds` alongside its stem as you go — they are pass-through fields the orchestrator returns, and they are the entry points into the persisted trail for whoever reads this summary. They add no branch: no decision in this loop reads them.
-- `escalations awaiting review` renders each entry as `<stem> [<stage>]: <reason>`, where `<stage>` is parsed from the reason's leading `[tag]` (defaulting to `code` if unparseable), followed by the `rdm review blocked` pointer line.
-- If **any** escalation is tagged `[fetch]`, add the loud note: `note: [fetch]-tagged entries above are summary-only — no phase is known to park against, so they will NOT appear in the` `rdm review blocked` `queue; act on them directly from this summary.` (Only a fetch-stage escalation, from step 4.3 above, is ever fetch-tagged — `[plan]`/`[code]` escalations always have a real stem and are genuinely queued.)
+- `escalations awaiting review` renders each entry as `<stem> [<stage>]: <reason>`, where `<stage>` is parsed from the reason's leading `[tag]` (`plan`, `code`, `replan` or `fetch`; defaulting to `code` if unparseable), followed by the `rdm review blocked` pointer line.
+- If **any** escalation is tagged `[fetch]`, add the loud note: `note: [fetch]-tagged entries above are summary-only — no phase is known to park against, so they will NOT appear in the` `rdm review blocked` `queue; act on them directly from this summary.` (Only a fetch-stage escalation, from step 4.3 above, is ever fetch-tagged — `[plan]`/`[code]`/`[replan]` escalations always have a real stem and are genuinely queued.)
 - The closing line is always present, regardless of outcome.
 
 ## Run modes
@@ -142,7 +139,7 @@ reviewed work is left on the roadmap/<slug> branch; main is never touched.
 - `--max-phases N` — bounded run: dispatch at most `N` phases this pass, then stop and summarize. Use it to take a roadmap a few phases at a time.
 - `--plan-only` — dry-run the planning half: each dispatch stops after its plan gate, so you get cheap plan vetting without writing any code.
 - `--models <preset>` — run the whole roadmap on one model preset: forwarded unchanged to every `dispatch-phase` unit, which adds `--preset <preset>` to each of its model resolutions. Absent, nothing is added and `RDM_MODEL_PRESET` / the `[models] preset` key still select.
-- `--max-plan-revise N` / `--max-code-rework N` — override the orchestrator's two **in-run** retry budgets, which are counted **independently** of each other and default to **2** each (budget N = N reworks after the original attempt, i.e. N + 1 attempts). `0` is legal and means "terminate on the first blocking review" — no revise/rework agent runs at all. These are distinct from autopilot's own roadmap-level rework re-dispatch budget (step 4, capped at 1 retry per phase) and its global step budget (step 4.1, default 50); see [`docs/escalation-protocol.md`](docs/escalation-protocol.md) § Budgets for all four.
+- `--max-plan-revise N` — override the orchestrator's **in-run** plan-revise budget, which defaults to **2** (N revise rounds after the original plan, i.e. N + 1 attempts). `0` is legal and means "terminate on the first blocking plan review". Code rework has no number: the orchestrator goes on while each round makes progress. The plan-revise budget is distinct from this skill's global step budget (step 4.1, default 50); see [`docs/escalation-protocol.md`](docs/escalation-protocol.md) § Budgets.
 
 ## Recovering a crashed dispatch
 

@@ -29,24 +29,19 @@ fn classify_outcome_and_status_mapping() {
         let gates = json!([graded("defect", "confirmed")]);
         let cases = [
             (
-                json!({ "planFindings": gates }),
-                "escalated",
-                "a confirmed plan finding escalates",
-            ),
-            (
-                json!({ "planFindings": [], "codeReviews": [gates, gates] }),
+                json!({ "codeReviews": [gates, gates] }),
                 "rework",
                 "a finding that gates on the last round is rework",
             ),
             (
-                json!({ "planFindings": [], "codeReviews": [[]] }),
+                json!({ "codeReviews": [[]] }),
                 "reviewed",
                 "a clean review is reviewed",
             ),
             (
-                json!({ "planFindings": [], "codeFindings": gates, "maxRework": 0 }),
-                "rework",
-                "budget 0 with a first pass that gates is rework",
+                json!({ "codeReviews": [] }),
+                "escalated",
+                "no round at all is no review",
             ),
         ];
         for (input, want, why) in cases {
@@ -252,7 +247,7 @@ fn classify_outcome_completeness_cases() {
         let blank = json!([demonstrated(" ")]);
         let criteria = json!(["AC1: works"]);
         let escalated = [
-            json!({ "planFindings": [], "codeReviews": [[]], "evidence": {
+            json!({ "codeReviews": [[]], "evidence": {
                 "coverage": with(&complete, json!({ "complete": false, "failed": ["ac"], "acDimensionRan": false })), "acTable": null } }),
             json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": null } }),
             json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": [] } }),
@@ -398,6 +393,100 @@ fn re_review_decision_table() {
                 json!(want),
                 "{why}"
             );
+        }
+
+        // After a request for changes, the review's own gating comments decide.
+        let graded = merge(&[
+            defect("bug", json!({})),
+            json!({ "disposition": "confirmed", "verdict": "confirmed", "found": "1" }),
+        ]);
+        let body = js.call("formatCommentBody", vec![graded])?;
+        let gate = json!({ "id": "review-gate", "kind": "gate", "concern": "ac",
+                           "disposition": "gate", "what_fails": "it escalated" });
+        let gate = js.call("formatCommentBody", vec![gate])?;
+        let own = "rdm:review/2026-11-11-0900-abcd#c1";
+        let entry = |link: &str, body: &Value| json!({ "comment": link, "body": body });
+        let bug = entry(own, &body);
+        let elsewhere = "rdm:review/2026-11-10-0900-abcd#c1";
+        let changes = |gating: Value| {
+            merge(&[
+                prior(json!("request-changes"), json!(PRIOR_HEAD), id.clone()),
+                json!({ "gating": gating }),
+            ])
+        };
+        for (gating, want, why) in [
+            (json!([bug]), "follow-up", "one that can be checked again"),
+            (
+                json!([entry(elsewhere, &gate), bug]),
+                "follow-up",
+                "another review's gate comment is not this one's",
+            ),
+            (json!([]), "full", "none"),
+            (
+                json!([entry(elsewhere, &body)]),
+                "full",
+                "only another review's",
+            ),
+            (
+                json!([bug, entry(own, &gate)]),
+                "full",
+                "a review that escalated",
+            ),
+            (
+                json!([bug, entry(own, &json!("Fix this."))]),
+                "full",
+                "a person's",
+            ),
+            (
+                json!([bug, entry(own, &json!(null))]),
+                "full",
+                "one without its body",
+            ),
+            (
+                json!([bug, { "body": body }]),
+                "full",
+                "one without its link",
+            ),
+            (json!([bug, null]), "full", "an entry that is nothing"),
+            (json!({ "0": bug }), "full", "no list"),
+            (json!("x"), "full", "no list at all"),
+        ] {
+            check_eq!(
+                js.call(
+                    "reReviewDecision",
+                    vec![changes(gating.clone()), json!(NEW_HEAD)]
+                )?,
+                json!(want),
+                "gating: {why}"
+            );
+            check_eq!(
+                js.call("reReviewDecision", vec![changes(gating), json!(PRIOR_HEAD)])?,
+                json!("full"),
+                "gating, at an unmoved head: {why}"
+            );
+        }
+
+        // A review of another plan answers another question.
+        for (before, now, same) in [
+            (json!("rdm:plan/a"), json!("plan/a"), true),
+            (json!("plan/a"), json!("plan/b"), false),
+            (json!("plan/a"), json!(null), true),
+            (json!(null), json!("plan/b"), true),
+            (json!(7), json!("plan/b"), true),
+        ] {
+            let approve = prior(json!("approve"), json!(PRIOR_HEAD), id.clone());
+            for (prior, head, want) in [
+                (approve.clone(), PRIOR_HEAD, "none"),
+                (approve, NEW_HEAD, "follow-up"),
+                (changes(json!([bug])), NEW_HEAD, "follow-up"),
+            ] {
+                let prior = merge(&[prior, json!({ "implements": before })]);
+                check_eq!(
+                    js.call("reReviewDecision", vec![prior, json!(head), now.clone()])?,
+                    json!(if same { want } else { "full" }),
+                    "from {before} to {now}, {want}"
+                );
+            }
         }
         Ok(())
     });

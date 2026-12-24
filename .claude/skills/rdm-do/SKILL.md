@@ -47,7 +47,7 @@ Workflow calls don't block on a prompt.
   rdm task list --project rdm
   ```
 
-`--plan-only`, `--max-plan-revise N`, `--max-code-rework N`, `--models <preset>`, `--rdm-bin <path>`
+`--plan-only`, `--max-plan-revise N`, `--models <preset>`, `--rdm-bin <path>`
 and `--project <name>` are passed straight through — the orchestrator resolves the last two into its
 own `rdmBin` and `<proj-flag>` placeholders.
 

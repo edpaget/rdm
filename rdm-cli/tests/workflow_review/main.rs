@@ -38,5 +38,6 @@ mod pipeline;
 mod plan;
 mod plan_contract;
 mod plan_driver;
+mod recheck;
 mod settled;
 mod worktree;

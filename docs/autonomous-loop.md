@@ -43,8 +43,7 @@ The mechanics that twin made explicit still hold for this prose driver:
   run skips that stamp, since it never implements) — and `rdm next` returns
   only `not-started`/`in-progress` phases, so the loop writes the terminal
   status itself: `reviewed` → `rdm phase update --status reviewed` (advance),
-  rework-exhausted or `escalated` → `--status blocked --reason "[code|plan] …"`
-  (park). `rdm next` reading that status back is what steps the loop forward
+  `escalated` → `--status blocked --reason "[code|plan|replan] …"` (park). `rdm next` reading that status back is what steps the loop forward
   and is the **normal-mode termination oracle** (it eventually returns
   `nothing`). There is no in-memory `seen` Set in normal mode.
 - **`--plan-only` uses a re-return guard.** Because a plan-only dispatch never
@@ -125,11 +124,14 @@ Skill(rdm-dispatch-phase)
      changes-requested → resolve plan-revise → Agent: plan-reviser runs rdm-revise → 6 again
   8  Agent: implementer in the pinned worktree → commit      (brief carries the approving plan
                                                               review's open comments)
-  9  verify run (exit 2 → the plan-recorded command, run in the pinned checkout)
+  9  verify run (exit 2 → the plan-recorded command, run in the pinned checkout);
+     a failure → rework implementer → 9 again; the same failing checks twice → park
  10  Workflow: rdm-wf-review-refute-fix persist → change/<head>, gate:false
  11  triage every comment: addressed(--applied-commit) | wont-fix, each with a reply
      (resolve implement-rework per code-rework round; Agent: rework implementer)
- 12  re-review by rule: the engine, given the prior review, returns none | follow-up | full
+     a finding against the plan itself → 5 with --supersedes, 6, 7, 8, then on to 12
+ 12  verify the new head, then re-review by rule: the engine, given the prior review and the
+     item's gating comments, returns none | follow-up | full
  13  resolve the approving plan review's open comments and close it (plan repo only), then
      phase/task update --status reviewed, source-bound, through the core gate
  14  return OUTCOME + planId + reviewIds
@@ -190,8 +192,8 @@ closed `wont-fix` with the proposed rewrite as the reply: a person changes the c
 the fix: `--applied-commit` accepts a source-repo or a plan-repo SHA and stores which repository
 it resolved in. What a code finding's comment asks for follows from its `disposition`. A `confirmed`
 one is fixed. An `out-of-scope` one is closed `wont-fix` as future work. An `advisory` one or an
-`observation` is fixed when the fix is small, else filed or closed with a reason, and never uses up a
-rework round of its own. A `could-not-run` one beside a finding that gates goes to the implementer as
+`observation` is fixed when the fix is small, else filed or closed with a reason, and gets at most one
+pass of its own per run. A `could-not-run` one beside a finding that gates goes to the implementer as
 unverified. A review whose only open question is a `could-not-run` claim escalates, and a person
 decides. A finding that repeats a comment already
 settled on the item is persisted with a `Repeats:` line naming that comment; it does not gate, and
@@ -201,6 +203,18 @@ finding: it never gates, and triage fixes it when the fix is small, files it, or
 with a reason. A finding that did not survive is on the review too, as a comment already closed when
 the review was written, and triage skips it.
 
+**Three routes out of a review that holds the work back.**
+
+- **Fix.** A confirmed finding goes to the rework implementer, and the next review checks it again. There
+  is no limit on the number of rounds, because each further one needs a finding that no earlier review
+  recorded, or one that now fails in another way.
+- **Re-plan.** A refuter marks a finding with a `Plan change:` line when no implementation of the approved
+  plan could avoid it. The planner then writes a plan that supersedes the current one, a plan review
+  approves it, and the implementer works from it on the same branch. The item's start commit does not
+  change.
+- **Escalate.** A finding that fails as before after a fix goes to a person, as does a claim nobody could
+  check and a new plan that would contradict the Intent or change an acceptance criterion.
+
 **Reproductions run in a throwaway worktree.** A claimed defect counts only when a refuter
 reproduced it. The dispatch always opts in to that, because it reviews its own implementer's commits:
 it picks a `worktreeId` for each engine call, passes the project's review rules beside it, and removes
@@ -208,17 +222,25 @@ the worktree as soon as the engine returns. The condition for opting in, and wha
 in [`docs/workflow-schemas.md`](workflow-schemas.md) § "Who may let a review run the change's code".
 
 **Re-review by rule.** After triage the orchestrator does not choose what to review again. It
-calls the code-review engine once more with the item's latest change review as `prior` (its id,
-verdict and head). Like every code-review call, this one also carries the item's settled findings
+calls the code-review engine once more with the item's latest change review as `prior`: its id,
+verdict, head and plan, and the item's gating comments as `rdm review gating --on <item>` prints them.
+Like every code-review call, this one also carries the item's settled findings
 (`rdm review settled`), read again after triage, so a finding just resolved `wont-fix` does not come
 back as a blocker. The engine returns one of three `reReview` results:
 
 - `none`: the prior review approved and HEAD has not moved. Triage committed nothing to source
   (replies, `wont-fix` resolutions, or plan-repo fixes), so the approval stands and no agent runs.
-- `follow-up`: the prior review approved and triage committed source fixes. One dedicated reviewer
-  looks at only the commits since the reviewed head and at the comments they were meant to address.
+- `follow-up`: triage committed source fixes, and the prior review approved or its gating comments say
+  what held the work back. One dedicated reviewer looks at only the commits since the reviewed head and
+  at the comments they were meant to address.
   The review is persisted as following the prior one, and the gate accepts it through that chain.
-- `full`: the prior review requested changes, so the whole change is reviewed again.
+- `full`: the whole change is reviewed again. That is so after a new plan, after an escalated review, when
+  HEAD did not move after a request for changes, and when the prior review has no gating comments the
+  engine can use (a person's review, for one).
+
+A `follow-up` and a `full` review both check every earlier gating finding again, with the refuters that
+check new ones. Fixed ones are recorded as closed comments, and the follow-up records which comments it
+checked, which is what lets the gate accept a chain through a review that requested changes.
 
 A follow-up that leaves comments is triaged like any other review and becomes the next `prior`.
 See [`docs/workflow-schemas.md`](workflow-schemas.md) § "Source-bound standalone code review" for
@@ -258,9 +280,6 @@ pick roadmap (human)
 │  └── returns {roadmap, phase, outcome, summary, findings} ┘  │
 │                                                              │
 │      outcome = reviewed  ──► advance (next steps past it)    │
-│      outcome = rework    ──► retry (new subagent); on budget │
-│                              exhaustion park blocked [code],  │
-│                              STOP (escalated)                 │
 │      outcome = escalated ──► already blocked, STOP (escalated)│
 └─────────────────────────────────────────────────────────────┘
       │ (repeat until a stop condition)
@@ -287,22 +306,19 @@ The result discriminates on `result`:
 `rdm next` is also the **termination oracle**. It returns the lowest-numbered
 `not-started`/`in-progress` phase and **skips** `needs-review`, `reviewed`,
 `done`, `blocked`, and `wont-fix`. So a reviewed phase is automatically stepped
-over, and a *parked* (`blocked`) phase is stepped over too — which is exactly
-how the loop makes progress past work it could not finish. A phase left
-`in-progress` (a rework) is returned **again**, so each phase carries a retry
-budget and, on exhaustion, is parked `blocked` so the selector moves past it.
+over, and a *parked* (`blocked`) phase is stepped over too by the next run.
 
 ### Interpreting a dispatch outcome
 
-Each phase is dispatched inside its own `Agent` subagent (estimation included),
-and every rework retry is a **fresh** subagent call — so all the loop ever sees
-per phase is the structured outcome the subagent returns, one of three:
+A phase is dispatched once. Rework happens inside the dispatch, so all the loop
+ever sees per phase is the structured outcome it returns, one of two:
 
 | Outcome | Phase state | Autopilot action |
 |---------|-------------|------------------|
 | `reviewed` | `reviewed` (`writesCompletion: true`; `rdm-land` marks it `done` after landing) | advance |
-| `rework` | back to `in-progress` (fixable defect) | re-dispatch (new subagent) within the rework-retry budget; on exhaustion park `blocked` with a `[code]` reason and stop the run — see "Budgets and stop conditions" |
-| `escalated` | already `blocked` (`[plan]`/`[code]`) | stop the run — see "Budgets and stop conditions" |
+| `escalated` | already `blocked` (`[plan]`/`[code]`/`[replan]`) | stop the run — see "Budgets and stop conditions" |
+
+Anything else is unrecognized: the phase is parked and the run stops.
 
 ### Context isolation
 
@@ -324,14 +340,13 @@ document.
 
 ## Budgets and stop conditions
 
-The per-phase **rework-retry budget** and what counts as an escalation are
+What bounds the rework of a phase and what counts as an escalation are
 defined once in [`docs/escalation-protocol.md`](./escalation-protocol.md) — the
 single shared source the dispatch flow and this loop both apply. Autopilot does
 not redefine them; it adds two run-level bounds on top:
 
 - **Global step budget** — a cap on total phase dispatches per run, so a
-  pathological roadmap can never loop forever even if every phase keeps
-  reworking.
+  pathological roadmap can never loop forever.
 - `--max-phases N` — a user-supplied bound applied the same way.
 
 The loop stops when **any** of these holds:
@@ -341,8 +356,7 @@ The loop stops when **any** of these holds:
 - `rdm next` returns `blocked-on-dependencies`.
 - All remaining work is `blocked`/escalated.
 - `--max-phases` or the global step budget is reached.
-- **Any park** — an `escalated` OUTCOME, an exhausted rework retry, a
-  repeatedly failing advance write, or an unrecognized OUTCOME — parks the
+- **Any park** — an `escalated` OUTCOME, a repeatedly failing advance write, or an unrecognized OUTCOME — parks the
   phase `blocked` exactly as before, and the run now stops immediately with
   `stopReason: escalated`, naming the parked stem. On the shared per-roadmap
   worktree model a parked phase's commits stay on `roadmap/<slug>` underneath
@@ -437,7 +451,7 @@ subagents don't block on permission prompts.
 
 Every run — whatever stopped it — ends with a summary: the phases completed
 this run, the tasks filed by the dispatched runs, and the escalations awaiting
-the user, each tagged `plan` vs `code`. Since a park now stops the run, a
+the user, each tagged `plan`, `code` or `replan`. Since a park now stops the run, a
 single run carries at most one escalation — the one that stopped it — plus
 however many phases completed before it. "Batching" describes not
 interrupting the user mid-phase for a routine decision, not accumulating

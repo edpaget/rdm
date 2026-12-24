@@ -168,7 +168,7 @@ fn emitted_template_helpers_run_without_driver() {
         let outcome = call(
             &mut host,
             "classifyOutcome",
-            vec![json!({ "planFindings": [], "codeReviews": [out["survivors"]] })],
+            vec![json!({ "codeReviews": [out["survivors"]] })],
         )?
         .map_err(Failure::Js)?;
         check_eq!(

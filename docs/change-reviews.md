@@ -726,16 +726,21 @@ A follow-up is otherwise an ordinary change review: comments anchor into its
 own range, so a quote must fall inside a hunk of `followed.head..head`.
 
 **How the review engine produces one.** The `rdm-wf-review-refute-fix` engine
-takes the earlier review as `prior: { review, verdict, head }` and decides the
-re-review itself. When that review approved and commits were made since, the
-run is a follow-up: one dedicated reviewer reads the range
-`prior.head..head` and the followed review's comments (through
+takes the earlier review as `prior: { review, verdict, head, implements, gating }`,
+`gating` being what `rdm review gating` printed, and decides the re-review
+itself. When commits were made since that review, and it approved or its gating
+comments can be checked again, the run is a follow-up: one dedicated reviewer
+reads the range `prior.head..head` and the followed review's comments (through
 `rdm review show <prior.review> --format json`, which it runs itself), and the
-returned persist script starts the review with `--follows <prior.review>` and
-no `--base`. `rdm-dispatch-phase` makes that call after triage, so a triage
-round that fixed comments ends with a follow-up on record instead of a second
-full review. A prior review that requested changes gets a full review, and one
-that approved the current head gets none. The engine side is in
+refuters check the item's gating findings again. The returned persist script
+starts the review with `--follows <prior.review>`, one `--rechecked` for each
+gating comment that was checked again, and no `--base`. `rdm-dispatch-phase`
+makes that call after triage, so a triage round that fixed comments ends with a
+follow-up on record instead of a second full review. A review that approved the
+current head needs none. A full review runs after a new plan, after an escalated
+review, when HEAD did not move after a request for changes, and when the prior
+review's gating comments are missing or not the engine's own. The engine side is
+in
 [`workflow-schemas.md`](workflow-schemas.md) § "Source-bound standalone code
 review".
 

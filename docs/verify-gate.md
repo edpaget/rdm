@@ -2,8 +2,8 @@
 
 The prose `rdm-dispatch-phase` orchestrator runs **one** project-supplied command once per
 implementation attempt — plus once more when the review's Act step changed code (§ 8) — and interprets its
-exit code. A non-zero exit sends the item back through the existing rework budget instead of
-reporting it `reviewed`.
+exit code. A non-zero exit sends the change back to an implementer. A code review runs only on a head
+that verifies.
 
 This document is canonical for what that command is, how it is resolved, what rdm
 deliberately does *not* do with it, and why a phase-time gate does not replace a
@@ -160,32 +160,25 @@ shell checks, the feature matrix and `cargo deny check`), `test` (the full suite
 doctests) and `release-build`. Each job keeps its own dependency cache, because the cache
 key includes the job id. The Emacs package suite runs in a separate job, `emacs`.
 
-## 5. Reconciliation: `rework` here, `blocked` upstream
+## 5. A failure is rework, until a fix changes nothing
 
-A failing verification is folded into the round as a synthesized **blocking** finding, so
-the untouched classifier resolves it. That means:
+A failing verification starts a rework round. The implementer gets the command and its output, and
+verification runs again at the new head. No review runs in between.
 
-- The OUTCOME vocabulary is unchanged: `reviewed | rework | escalated`. No new value, no
-  new `classifyOutcome` branch, no new `GATE_POLICY` row, no new `statusFor` mapping.
-- Repeated failures consume the **existing** `maxCodeRework` budget — there is no second
-  counter — and an exhausted budget returns `rework` (rdm status `in-progress`).
-- The `blocked` **park** is written by the invoking loop's existing
-  rework-retry-once-then-park policy (the prose `rdm-autopilot` skill's advance/park
-  steps, whose status writes are covered by
-  `rdm-cli/tests/cli_phase.rs::reviewed_and_blocked_reason_read_back_as_json`), not by
-  dispatch itself.
+- **The bound is progress, not a count.** The orchestrator takes the set of failing checks from the
+  output: each test, lint or file that failed, with its error. A set this run has already seen for the
+  item means that the last fix changed nothing. The item is then parked `blocked` with
+  `[code] verification fails as before: <checks>`, and the dispatch returns `escalated`. Any other set is
+  another round.
+- The OUTCOME vocabulary is unchanged, and a dispatch never returns `rework`: the round happens inside it.
 
-This is the only reading that keeps `maxCodeRework: 0` correct: with a zero budget a
-single failing attempt must still be `rework`, never `escalated`.
-
-`escalated` is reserved for the case where no command could be resolved at all (§ 2), which
-is a configuration failure rather than a code failure.
+A command that could not be resolved at all (§ 2) is a configuration failure rather than a code
+failure, and escalates at once.
 
 ## 6. Failure semantics
 
-- **Non-zero exit** → blocking finding → `rework`, with the command named in the OUTCOME
-  `summary` and `reason`, and the failing output tail rendered into the rework
-  implementer's prompt.
+- **Non-zero exit** → a rework round, with the command and the failing output tail in the rework
+  implementer's prompt. The same failing checks a second time → parked (§ 5).
 - **Fail-closed.** A verification agent that throws, resolves `null` (an unknown model id),
   or reports no integer exit status is treated as a failure. An unrunnable declared
   verification must never read as a pass.
@@ -213,8 +206,7 @@ bounded to the same last **4000** characters so both routes report the same shap
 
 The two terminal cases stay distinct:
 
-- a **non-zero exit** from either route is a blocking rework finding, bounded by the existing
-  `maxCodeRework` budget — no new OUTCOME value (§ 5);
+- a **non-zero exit** from either route is a rework round, bounded by progress (§ 5);
 - **neither source supplying a command** is an unresolved **escalation**: the item parks
   `blocked` with `[code] no verification command resolved from dispatch.verify or
   plan/<slug>`. An unverified pass is never reported as a pass.
@@ -262,7 +254,7 @@ Rejected, with reasons:
 
 Inside `runCodeGate`, the terminal tail runs in exactly this order:
 
-1. the bounded rework loop (implement → verify → review, `maxCodeRework` times);
+1. the rework loop (implement → verify → review);
 2. the **Act** step — fix the finding *and commit it*;
 3. a **post-act re-verify**, whenever the Act step changed code;
 4. the **cleanliness probe** (`clean:check`) — `git status --porcelain` in the item worktree;
@@ -309,8 +301,7 @@ Both terminal failures — a failing post-act re-verify and a dirty tree — are
 `dirtyWorktreeFinding`), so the *untouched* classifier resolves the unit to `rework`. No new
 OUTCOME value, no classifier branch.
 
-They deliberately do **not** re-enter the rework loop. `maxCodeRework` already bounded the
-implement/verify/review rounds; a second entry point would silently multiply that budget.
+They deliberately do **not** re-enter the rework loop, which would have had a second entry point.
 The fold **replaces** the last entry of `rounds` rather than pushing a new one, because
 `acRounds`/`budgetRounds`/`coverageRounds` are index-parallel to it and `reviewCount` is
 derived from its length — a push would manufacture a phantom review round.

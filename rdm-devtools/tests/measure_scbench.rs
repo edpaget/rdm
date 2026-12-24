@@ -4180,7 +4180,7 @@ const VARIANT_ARMS: &str = r#"
 [[arm]]
 name = "full-lane-fable"
 base = "full-lane"
-dispatch = { models = "fable", max_code_rework = 0 }
+dispatch = { models = "fable", max_plan_revise = 0 }
 
 [[arm]]
 base = "full-lane"
@@ -4248,12 +4248,12 @@ fn dry_run_lists_every_generated_arm_with_its_resolved_overrides() {
     assert_eq!(fable["base"], "full-lane");
     assert_eq!(
         fable["overrides"]["dispatch"],
-        json!({ "models": "fable", "max_code_rework": 0 })
+        json!({ "models": "fable", "max_plan_revise": 0 })
     );
     assert_eq!(fable["overrides"]["step_limit"], 4321, "inherited");
     let prompt = fable["prompt"].as_str().expect("variant prompt");
     assert!(
-        prompt.contains("`solution N --project bench --max-code-rework 0 --models fable`"),
+        prompt.contains("`solution N --project bench --max-plan-revise 0 --models fable`"),
         "{prompt}"
     );
     assert!(
@@ -4631,7 +4631,7 @@ fn committed_plan_floor_arms_load_and_set_their_models_tables() {
             .expect("RDM_SCBENCH_MODELS is TOML");
         let want: toml::Table = want.parse().expect("expected TOML");
         assert_eq!(models, want, "{name}");
-        // No dispatch flags: the revise and rework budgets are full-lane's own.
+        // No dispatch flags: the revise budget is full-lane's own.
         assert_eq!(arm["overrides"]["dispatch"], json!({}), "{name}");
         assert_eq!(
             arm["overrides"]["config"], lane_arm["overrides"]["config"],

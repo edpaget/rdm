@@ -140,7 +140,7 @@ The per-phase driver is **prose** — `.claude/skills/rdm-dispatch-phase/SKILL.m
 
 Every review-producing lane runs the canonical review before its finalize step returns and persists the resulting status itself, so nothing is left parked in `needs-review` — see [`docs/autonomous-loop.md`](docs/autonomous-loop.md) § "Relation to the retired needs-review safety net".
 
-The dispatch runs a phase-time verification gate through the repo-only `dispatch.verify` config key (with a documented discovery fallback and a bounded rework budget on failure) — see [`docs/verify-gate.md`](docs/verify-gate.md).
+The dispatch runs a phase-time verification gate through the repo-only `dispatch.verify` config key (with a documented discovery fallback, and rework on failure) — see [`docs/verify-gate.md`](docs/verify-gate.md).
 
 The dispatch also stamps the target phase/task `in-progress` itself, best-effort, before planning begins (skipped under `--plan-only`) — see [`docs/autonomous-loop.md`](docs/autonomous-loop.md).
 

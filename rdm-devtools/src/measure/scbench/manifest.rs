@@ -214,9 +214,6 @@ pub struct DispatchFlags {
     /// `--max-plan-revise <n>` (`0` is a value).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_plan_revise: Option<u64>,
-    /// `--max-code-rework <n>`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_code_rework: Option<u64>,
     /// `--models <preset>` (`[A-Za-z0-9_-]+`; rdm rejects an unknown preset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<String>,
@@ -229,17 +226,13 @@ impl DispatchFlags {
     }
 
     /// The flags as arguments, in a fixed order: `--max-plan-revise`,
-    /// `--max-code-rework`, `--models`.
+    /// `--models`.
     pub fn args(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (flag, value) in [
             (
                 "--max-plan-revise",
                 self.max_plan_revise.map(|n| n.to_string()),
-            ),
-            (
-                "--max-code-rework",
-                self.max_code_rework.map(|n| n.to_string()),
             ),
             ("--models", self.models.clone()),
         ] {
@@ -254,9 +247,6 @@ impl DispatchFlags {
     fn merge(&mut self, over: &Self) {
         if over.max_plan_revise.is_some() {
             self.max_plan_revise = over.max_plan_revise;
-        }
-        if over.max_code_rework.is_some() {
-            self.max_code_rework = over.max_code_rework;
         }
         if over.models.is_some() {
             self.models.clone_from(&over.models);
@@ -292,7 +282,6 @@ pub struct Overrides {
 pub const SWEEP_SETTINGS: &[&str] = &[
     "config.dispatch.verify",
     "dispatch.max_plan_revise",
-    "dispatch.max_code_rework",
     "dispatch.models",
     "step_limit",
     "cost_limit",
@@ -606,7 +595,6 @@ impl Fragment {
         match setting {
             "config.dispatch.verify" => self.config.verify().is_some(),
             "dispatch.max_plan_revise" => self.dispatch.max_plan_revise.is_some(),
-            "dispatch.max_code_rework" => self.dispatch.max_code_rework.is_some(),
             "dispatch.models" => self.dispatch.models.is_some(),
             "step_limit" => self.step_limit.is_some(),
             "cost_limit" => self.cost_limit.is_some(),
@@ -1696,7 +1684,6 @@ prompt = "configs/prompts/anti_slop.jinja"
             DispatchFlags {
                 max_plan_revise: Some(2),
                 models: Some("fable".to_owned()),
-                ..DispatchFlags::default()
             }
         );
         let o = v.overrides();
@@ -1844,7 +1831,7 @@ prompt = "configs/prompts/anti_slop.jinja"
     fn an_unsupported_dispatch_key_fails() {
         variant_fails(
             "[[arm]]\nname = \"v\"\nbase = \"full-lane\"\ndispatch.max_turns = 3\n",
-            &["max_turns", "max_code_rework"],
+            &["max_turns", "max_plan_revise"],
         );
     }
 
@@ -1970,16 +1957,16 @@ prompt = "configs/prompts/anti_slop.jinja"
         let m = parse(&variants(
             "[[arm]]\nname = \"fl-fable\"\nbase = \"full-lane\"\n\
              dispatch.models = \"fable\"\n\
-             sweep = { setting = \"dispatch.max_code_rework\", values = [0, 1] }\n",
+             sweep = { setting = \"dispatch.max_plan_revise\", values = [0, 1] }\n",
         ))
         .expect("valid");
-        let a = arm(&m, "fl-fable.max_code_rework-1");
-        assert_eq!(a.dispatch.max_code_rework, Some(1));
+        let a = arm(&m, "fl-fable.max_plan_revise-1");
+        assert_eq!(a.dispatch.max_plan_revise, Some(1));
         assert_eq!(a.dispatch.models.as_deref(), Some("fable"));
         assert!(
             m.arms
                 .iter()
-                .any(|a| a.name == "fl-fable.max_code_rework-0")
+                .any(|a| a.name == "fl-fable.max_plan_revise-0")
         );
     }
 

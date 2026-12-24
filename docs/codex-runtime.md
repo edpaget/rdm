@@ -191,6 +191,9 @@ its document is of kind `architecture`, and those of the stage `plan` for a plan
 where only such a rule can escalate. When the list cannot be read, no rule has a kind; the journal records
 that as `review-rules-unavailable`.
 
+Every code review here is a full one. The runtime takes no `prior` review, so it neither reviews only the
+new commits nor checks the findings of an earlier review again.
+
 ### Running reproductions
 
 A code review confirms a defect only by running its reproduction, and with it the

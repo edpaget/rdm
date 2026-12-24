@@ -728,7 +728,7 @@ fn decided(js: &mut Js, out: &Value) -> Result<Value, Failure> {
     let outcome = js.call(
         "classifyOutcome",
         vec![json!({
-            "planFindings": [], "codeReviews": [survivors], "evidence": evidence,
+            "codeReviews": [survivors], "evidence": evidence,
         })],
     )?;
     let ids: Vec<Value> = out["survivors"]

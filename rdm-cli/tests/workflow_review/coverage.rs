@@ -429,7 +429,7 @@ fn dead_dimension_does_not_gate() {
             let classify = |js: &mut Js, survivors: &Value| {
                 js.call(
                     "classifyOutcome",
-                    vec![json!({ "planFindings": [], "codeReviews": [survivors] })],
+                    vec![json!({ "codeReviews": [survivors] })],
                 )
             };
             let a = classify(&mut js, &with_dead["survivors"])?;
@@ -441,23 +441,16 @@ fn dead_dimension_does_not_gate() {
             );
         }
         let inputs = [
+            (json!({ "codeReviews": [[]] }), "reviewed"),
             (
-                json!({ "planFindings": [{ "disposition": "confirmed" }] }),
-                "escalated",
-            ),
-            (
-                json!({ "planFindings": [], "codeReviews": [[]] }),
-                "reviewed",
-            ),
-            (
-                json!({ "planFindings": [], "codeReviews": [[{ "disposition": "confirmed" }]] }),
+                json!({ "codeReviews": [[{ "disposition": "confirmed" }]] }),
                 "rework",
             ),
             (
-                json!({ "planFindings": [], "codeReviews": [[{ "disposition": "observation" }]] }),
+                json!({ "codeReviews": [[{ "disposition": "observation" }]] }),
                 "reviewed",
             ),
-            (json!({}), "reviewed"),
+            (json!({}), "escalated"),
         ];
         for (input, want) in inputs {
             let got = js.call("classifyOutcome", vec![input.clone()])?;

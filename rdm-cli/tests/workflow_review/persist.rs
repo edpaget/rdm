@@ -2106,6 +2106,27 @@ fn follows_is_refused_on_a_document_target_and_for_bad_values() {
             absent.is_ok() && absent.as_ref().ok() == undefined.as_ref().ok(),
             "an undefined follows emits what an absent one does"
         );
+
+        // What it checked again is named by comment links, and only by a follow-up.
+        let follows = "2026-11-11-0900-abcd";
+        let link = "rdm:review/2026-11-11-0900-abcd#c1";
+        for (opts, ok) in [
+            (json!({ "follows": follows, "rechecked": [link] }), true),
+            (json!({ "follows": follows, "rechecked": [] }), true),
+            (json!({ "rechecked": [link] }), false),
+            (json!({ "follows": follows, "rechecked": link }), false),
+            (json!({ "follows": follows, "rechecked": ["$(id)"] }), false),
+            (json!({ "follows": follows, "rechecked": [1] }), false),
+        ] {
+            let r = persist("change/abc123", opts.clone())?;
+            check!(
+                match &r {
+                    Ok(_) => ok,
+                    Err(e) => !ok && e.message.contains("opts.rechecked"),
+                },
+                "{opts}: {r:?}"
+            );
+        }
         Ok(())
     });
 }
@@ -2159,6 +2180,22 @@ fn persist_gate_finding_names_why_a_review_escalated() {
             g["why"].as_str().is_some_and(|w| w.ends_with(failure)),
             "the failure is carried verbatim, newlines and all: {g}"
         );
+        // A follow-up never has a table, so its absence is no cause, however
+        // the coverage is given.
+        let coverage = json!({ "total": 1, "ran": ["follow-up"], "failed": [], "complete": true,
+                               "acTableAbsent": false, "followUp": true });
+        for coverage in [coverage.clone(), json!({ "last": coverage })] {
+            let g = js.call(
+                "persistGateFinding",
+                vec![json!({ "mode": "code", "outcome": "escalated", "failure": "boom", "survivors": [],
+                             "evidence": { "coverage": coverage, "acTable": null } })],
+            )?;
+            let what = g["what_fails"].as_str().unwrap_or_default();
+            check!(
+                what.contains("boom") && !what.contains("criteria table"),
+                "a follow-up names no table: {what}"
+            );
+        }
         // Plan mode passes no evidence: the failure alone.
         let g = js.call(
             "persistGateFinding",

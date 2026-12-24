@@ -10,7 +10,7 @@ Autonomy is only useful if the human is interrupted for the *right* things.
 `rdm-review` already absorbs routine code findings, so those must never reach
 the user. What is left — genuine decisions and hard blockers — is what escalates.
 
-**Isolation note.** Both escalation stages (`plan` and `code`) are raised and
+**Isolation note.** Every escalation stage (`plan`, `code` and `replan`) is raised and
 recorded *inside* the per-phase `Agent` subagent that `rdm-autopilot` dispatches
 for each phase — not in the loop's own context. The subagent parks the phase
 `blocked` with a stage-tagged reason and returns only its structured outcome, so
@@ -24,7 +24,7 @@ own: a bug, a missing test, a doc gap, a style fix. These are fixed inline
 (small) or filed as a task (large) by the review skill and never surface to the
 user.
 
-**Escalations — surface or park.** Four kinds, none of which a dispatched run
+**Escalations — surface or park.** None of which a dispatched run
 can decide for itself:
 
 | Kind | Example |
@@ -34,23 +34,38 @@ can decide for itself:
 | **Contradicted Intent** | A plan review confirmed that the plan pursues a recorded non-goal, or excludes something the roadmap's Intent asks for. |
 | **Disputed architecture rule** | A plan breaks the same architecture rule in two review rounds, or its planner closed the finding `wont-fix` with a reason. |
 | **Unchecked claim** | Nobody could check a review finding that would have held the work back. |
-| **Exhausted budget** | The bounded plan-revise or rework-retry budget ran out without converging (see *Budgets*). |
+| **A fix that changed nothing** | A finding of an earlier code review was meant to be fixed and fails as before, or verification fails with a set of checks this run has already seen (see *Bounds*). |
+| **A plan that needs a person** | A finding shows that the approved plan itself is wrong, and the new plan would contradict the Intent, would change an acceptance criterion, or was reviewed and has the same defect. |
+| **Exhausted budget** | The plan-revise budget ran out without converging (see *Bounds*). |
 | **Hard blocker** | A missing dependency, an external credential, or a requirement that conflicts with another phase — work cannot proceed at all. |
 
 Every escalation is tagged with the **stage** that raised it:
 
 - **`plan`** — raised by the plan gate, before any code is written.
 - **`code`** — raised during or after `rdm-review`, once code exists.
+- **`replan`** — raised while a code finding was being turned into a new plan.
 
-## Budgets (the retry triggers)
+## Bounds
 
-The dispatch flow is bounded so it never loops indefinitely. Exhausting a budget
-is itself an escalation (kind: *exhausted budget*).
+Two different things end a run: a round that makes no progress, and a count.
 
-There are **four** distinct budgets. Two are *in-run* (inside a single
-`rdm-dispatch-phase` dispatch) and two are *roadmap-level* (autopilot's own).
+### Code rework is bounded by progress
 
-### 1. Plan-revise budget = 2 — in-run, per dispatch
+No number limits the rework rounds of a dispatch. A further round needs something new:
+
+- **After a code review.** The next review checks every finding that held the work back again. One that
+  fails as a record of it says escalates (stage `code`), because the last fix changed nothing. One that
+  fails in another way, or a new confirmed finding, is another round.
+- **After verification.** A failing command goes back to an implementer. A set of failing checks that this
+  run has already seen escalates (stage `code`).
+- **After a new plan.** When no implementation of the approved plan could avoid a finding, the plan is
+  replaced and implemented on the same branch. A finding of that kind that comes back unchanged, or that
+  the review of the new plan confirms, escalates (stage `replan`).
+
+An implementer that commits nothing leaves HEAD where it was. The full review that follows finds the same
+failures unchanged, and escalates.
+
+### Plan-revise budget = 2, per dispatch
 
 The plan gate allows at most **two** `revise` rounds. The attempt sequence is:
 
@@ -61,69 +76,17 @@ original plan → review → revise 1 → review → revise 2 → review → esc
 A budget of N means N revisions **after** the original attempt, i.e. N + 1 plan
 attempts in total. The loop breaks early the moment a review comes back with no
 `confirmed` finding, and when a review escalates. If the plan still does not satisfy the AC after the last
-revision, escalate (stage `plan`) rather than revising again.
+revision, escalate (stage `plan`) rather than revising again. A plan that replaces another starts at 0.
 
-### 2. Code-rework budget = 2 — in-run, per dispatch
+**0 is legal and meaningful**: no revision at all, terminate on the first plan review that requests changes.
+It is never confused with "unset". `--max-plan-revise N` sets the budget for one run, on
+`rdm-dispatch-phase` and on `rdm-autopilot`, which passes it on.
 
-A failing code review allows at most **two** rework passes, counted
-**independently** of the plan budget — a plan that took two revisions consumes no
-code-rework budget, and vice versa. The attempt sequence is:
+### Autopilot's step budget = 50, per run
 
-```
-implement → review → rework 1 → review → rework 2 → review → rework outcome
-```
-
-Same shape: budget N = N + 1 implementation attempts, with an early break on a
-clean review. If review still fails, the phase returns for rework (routine) — but
-if the *reason* review keeps failing is a decision/blocker rather than a fixable
-defect, escalate (stage `code`) instead of retrying.
-
-**0 is legal and meaningful** for either budget: no reworks at all — terminate on
-the first blocking review. It is never confused with "unset".
-
-**Early exit other than a clean review.** A plan or revise agent that resolves to
-`null` (an unknown or unavailable model id) short-circuits the whole dispatch to
-`escalated` via the `fetchError` path, consuming no further budget. The null
-document is never reviewed as an empty plan and never replaces the last good one.
-
-**Per-run overrides.** Both in-run budgets are overridable per run via the
-the orchestrator's `maxPlanRevise` and `maxCodeRework` budgets (non-negative
-integers; anything else is rejected at parse time, before any agent runs). They
-are threaded from autopilot's `--max-plan-revise` / `--max-code-rework`. An
-absurdly large override is accepted by validation but bounded in practice by the
-global step budget below.
-
-### 3. Autopilot rework re-dispatch budget = 1 — roadmap-level
-
-`DEFAULT_MAX_REWORK = 1`, stated in `.claude/skills/rdm-autopilot/SKILL.md` (the
-prose autopilot loop's own internal constant — there is no `lib/autopilot.mjs`
-anymore): how many times a `rework` OUTCOME is re-dispatched before the phase is
-parked `blocked [code]`. **Unchanged** by the in-run budget raise.
-
-### 4. Autopilot global step budget = 50 — roadmap-level
-
-`DEFAULT_GLOBAL_BUDGET = 50`, stated in the same skill: the maximum total phase
-dispatches per autopilot run, so a pathological roadmap can never loop forever.
-**Unchanged.**
-
-### Composed worst case
-
-At both in-run budgets = 2, a single dispatch runs up to **3 plan attempts and 3
-code attempts**, and autopilot may re-dispatch a `rework` outcome once more — so
-at most **2 dispatches per phase**, i.e. ≤ 2 × phase-count dispatches per run.
-`DEFAULT_GLOBAL_BUDGET = 50` therefore still bounds a 25-phase roadmap even in
-the fully-pathological case, and is confirmed as the intended backstop at the new
-rates rather than silently inherited.
-
-### Which lane these numbers describe
-
-**2 / independent / per-run-overridable describes the workflow lane**
-(`.claude/workflows/`: the review engines; autopilot itself is now
-the prose `rdm-autopilot` skill, not a workflow file). The shipped prose skill
-templates under `rdm-core/src/templates/`
-(`skill-dispatch-phase-cli.md`, which hardcodes "at most one
-revise round") **remains at 1** pending the distribution follow-up, so
-`agent-config` consumers still get 1/1 until those templates are updated.
+`DEFAULT_GLOBAL_BUDGET = 50`, stated in `.claude/skills/rdm-autopilot/SKILL.md`: the maximum number of phase
+dispatches of one autopilot run. It and `--max-phases` stop a run and say nothing about the work. Autopilot
+dispatches a phase once: rework happens inside the dispatch, which ends `reviewed` or `escalated`.
 
 ## Decision rule: auto-handle vs park vs raise
 
@@ -164,7 +127,7 @@ rdm phase update <phase> --status blocked \
   --no-edit --roadmap <slug> --project <project>
 ```
 
-Prefix the reason with the stage tag (`[plan]` or `[code]`) so the queue shows
+Prefix the reason with the stage tag (`[plan]`, `[code]` or `[replan]`) so the queue shows
 where it was raised. The reason is stored in the phase's frontmatter
 (`blocked_reason`), is visible in `rdm phase show` (human and `--format json`),
 and is **preserved across a later resume** — moving the phase back to
