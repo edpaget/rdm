@@ -2,12 +2,14 @@
 //! layout's revisions are merged, a move between layouts appears once, clocks
 //! that ran backwards reorder no layout's revisions, a single-layout history
 //! keeps the store's order, and a deleting revision is a removal. The commits
-//! alone are listed once each in the same order, and the document is read as
-//! it was after one of them in whichever layout held it.
+//! alone are listed once each, in an order that breaks no layout's own whatever
+//! the clocks said, and the document is read as it was after one of them in
+//! whichever layout held it.
 
+use rdm_kernel::Result;
 use rdm_kernel::history::{RevisionText, StoredDoc, commits, revisions, stored_at};
 use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
-use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
+use rdm_kernel::store::{DirEntry, MemoryStore, RelPath, Revision, Store, VersionedStore};
 
 const WIDGET: KindSpec = KindSpec {
     name: "widget",
@@ -244,7 +246,7 @@ fn an_id_that_does_not_fit_the_kind_has_no_revisions() {
     }
 }
 
-/// The ids [`commits`] lists of widget `a`.
+/// The ids [`commits`] lists of widget `a`, oldest first.
 fn commit_shas(store: &MemoryStore) -> Vec<String> {
     commits(&registry(), store, "p", &DocRef::new("widget", "a"))
         .unwrap()
@@ -271,29 +273,131 @@ fn a_commit_that_changed_two_layouts_is_listed_once() {
 }
 
 #[test]
-fn commits_are_in_the_order_of_the_revisions() {
-    // Each history of the tests above whose clocks ran backwards, as the
-    // seconds of its writes in the active layout, of the move and of the
-    // edits in the archive.
-    for (active, moved, archive) in [
-        (&[30][..], 40, &[10, 20][..]),
-        (&[50, 10], 20, &[30]),
-        (&[20], 30, &[10]),
-        (&[10, 20], 30, &[]),
+fn commits_made_on_top_of_a_move_are_listed_after_it() {
+    // The seconds of the archiving, of the return and of the edit after it:
+    // all apart, the last two in one second, all in one, the edit's clock
+    // behind, and every clock behind the one before.
+    for [archived, restored, edited] in [
+        [20, 30, 40],
+        [20, 30, 30],
+        [20, 20, 20],
+        [20, 30, 25],
+        [30, 20, 10],
     ] {
         let mut store = MemoryStore::new();
-        for second in active {
-            at(&mut store, *second);
-            commit_write(&mut store, ACTIVE, &format!("active {second}\n"));
-        }
-        at(&mut store, moved);
-        commit_move(&mut store, ACTIVE, ARCHIVE);
-        for second in archive {
-            at(&mut store, *second);
-            commit_write(&mut store, ARCHIVE, &format!("archive {second}\n"));
-        }
-        assert_eq!(commit_shas(&store), shas(&store), "{active:?} {moved}");
+        at(&mut store, 20);
+        let mut made = vec![commit_write(&mut store, ACTIVE, "one\n")];
+        at(&mut store, archived);
+        made.push(commit_move(&mut store, ACTIVE, ARCHIVE));
+        at(&mut store, restored);
+        made.push(commit_move(&mut store, ARCHIVE, ACTIVE));
+        at(&mut store, edited);
+        made.push(commit_write(&mut store, ACTIVE, "two\n"));
+        assert_eq!(commit_shas(&store), made, "{archived} {restored} {edited}");
     }
+}
+
+/// A store of which only the revisions of the widget's two files are known.
+struct Listed {
+    inner: MemoryStore,
+    active: Vec<Revision>,
+    archive: Vec<Revision>,
+}
+
+impl Store for Listed {
+    fn read(&self, path: &RelPath) -> Result<String> {
+        self.inner.read(path)
+    }
+
+    fn exists(&self, path: &RelPath) -> bool {
+        self.inner.exists(path)
+    }
+
+    fn list(&self, path: &RelPath) -> Result<Vec<DirEntry>> {
+        self.inner.list(path)
+    }
+
+    fn write(&mut self, path: &RelPath, content: String) -> Result<()> {
+        self.inner.write(path, content)
+    }
+
+    fn delete(&mut self, path: &RelPath) -> Result<()> {
+        self.inner.delete(path)
+    }
+
+    fn commit(&mut self) -> Result<()> {
+        self.inner.commit()
+    }
+
+    fn discard(&mut self) {
+        self.inner.discard();
+    }
+}
+
+impl VersionedStore for Listed {
+    fn head_sha(&self) -> Result<String> {
+        self.inner.head_sha()
+    }
+
+    fn fetch_body_at(&self, path: &RelPath, sha: &str) -> Result<String> {
+        self.inner.fetch_body_at(path, sha)
+    }
+
+    fn revisions_of(&self, path: &RelPath) -> Result<Vec<Revision>> {
+        Ok(match path.as_str() {
+            ACTIVE => self.active.clone(),
+            ARCHIVE => self.archive.clone(),
+            _ => Vec::new(),
+        })
+    }
+}
+
+/// The commits listed of a widget whose files have these revisions, each an
+/// id and the second it was made in.
+fn merged(active: &[(&str, u32)], archive: &[(&str, u32)]) -> Vec<String> {
+    let listed = |commits: &[(&str, u32)]| -> Vec<Revision> {
+        let revision = |(sha, second): &(&str, u32)| Revision {
+            sha: sha.to_string(),
+            committed_at: format!("2026-06-01T12:00:{second:02}Z").parse().unwrap(),
+            summary: String::new(),
+        };
+        commits.iter().map(revision).collect()
+    };
+    let store = Listed {
+        inner: MemoryStore::new(),
+        active: listed(active),
+        archive: listed(archive),
+    };
+    commits(&registry(), &store, "p", &DocRef::new("widget", "a"))
+        .unwrap()
+        .into_iter()
+        .map(|revision| revision.sha)
+        .collect()
+}
+
+#[test]
+fn time_orders_only_what_two_layouts_changed_between_shared_commits() {
+    // Between two commits that changed both files, each file's own order
+    // holds and time interleaves them; the active one's is first when equal.
+    assert_eq!(
+        merged(
+            &[("a1", 10), ("s", 5), ("a2", 40), ("a3", 20), ("t", 1)],
+            &[("b1", 9), ("s", 5), ("b2", 20), ("b3", 30), ("t", 1)],
+        ),
+        ["b1", "a1", "s", "a2", "a3", "b2", "b3", "t"]
+    );
+}
+
+#[test]
+fn layouts_that_disagree_on_shared_commits_follow_the_first() {
+    let shared = [("x", 20), ("y", 10), ("z", 30)];
+    assert_eq!(
+        merged(
+            &[("a", 50), shared[0], shared[1], shared[2]],
+            &[shared[1], ("b", 60), shared[0], shared[2], ("c", 1)],
+        ),
+        ["a", "x", "y", "b", "z", "c"]
+    );
 }
 
 #[test]

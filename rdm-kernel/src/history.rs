@@ -19,16 +19,23 @@
 //! later of the two places. A document whose only revisions are in its primary
 //! layout keeps the store's order.
 //!
-//! [`commits`] lists the commits alone, each once and in the same order,
-//! reading no text; [`stored_at`] reads the document as it was after one of
-//! them, wherever its kind's layouts put it. Together they are the history of
-//! the document rather than of its files: a move, in either direction, is one
-//! commit after which the document is somewhere else.
+//! [`commits`] lists the commits alone, each once, reading no text;
+//! [`stored_at`] reads the document as it was after one of them, wherever its
+//! kind's layouts put it. Together they are the history of the document rather
+//! than of its files: a move, in either direction, is one commit after which
+//! the document is somewhere else. Their order breaks no layout's own, whatever
+//! the clocks said: a commit that is in several layouts comes after everything
+//! before it in each of them and before everything after it. Only what the
+//! layouts have between two such commits is merged by commit time, each placed
+//! by the earliest from it to the next such commit, the first-declared layout's
+//! first when two are equal. Layouts may disagree on the order of the commits
+//! they share when those were made on parallel branches; the order of the
+//! first-declared layout is then kept.
 //!
 //! Renames within a layout are not followed (see
 //! [`VersionedStore::revisions_of`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::error::{Error, Result};
 use crate::kind::{DocRef, KindRegistry};
@@ -119,9 +126,8 @@ pub fn revisions(
 }
 
 /// The commits that changed `doc` in project `project` in any of its kind's
-/// layouts, each once, oldest first, in the order [`revisions`] lists them. A
-/// commit that changed it in two layouts is at the later of its two places.
-/// No text is read.
+/// layouts, each once, oldest first, in an order that breaks no layout's own,
+/// as the [module docs](self) describe. No text is read.
 ///
 /// An empty list means what [`revisions`]' does.
 ///
@@ -179,18 +185,7 @@ pub fn commits(
     for path in layout_paths(kinds, project, doc)? {
         layouts.push(store.revisions_of(&path)?);
     }
-    if only_primary(&layouts) {
-        return Ok(layouts.into_iter().next().unwrap_or_default());
-    }
-    let mut listed = HashSet::new();
-    let mut commits: Vec<Revision> = placed(layouts, |revision| revision)
-        .into_iter()
-        .rev()
-        .map(|place| place.entry)
-        .filter(|revision| listed.insert(revision.sha.clone()))
-        .collect();
-    commits.reverse();
-    Ok(commits)
+    Ok(merged_commits(layouts))
 }
 
 /// A document as a revision stored it.
@@ -244,28 +239,81 @@ fn layout_paths(kinds: &KindRegistry, project: &str, doc: &DocRef) -> Result<Vec
     Ok(paths.into_iter().map(|(_, path)| path).collect())
 }
 
-/// Whether no layout but the primary one, the first, has an entry.
-fn only_primary<T>(layouts: &[Vec<T>]) -> bool {
-    layouts.iter().skip(1).all(Vec::is_empty)
-}
+/// The commits of every layout, given in declaration order and each oldest
+/// first, each once, merged as the [module docs](self) describe.
+fn merged_commits(layouts: Vec<Vec<Revision>>) -> Vec<Revision> {
+    // How many layouts each commit changed the document in.
+    let mut holders: HashMap<String, usize> = HashMap::new();
+    for commit in layouts.iter().flatten() {
+        *holders.entry(commit.sha.clone()).or_default() += 1;
+    }
+    let shared = |commit: &Revision| holders[&commit.sha] > 1;
 
-/// An entry of one layout's history, with its place among those of all.
-struct Placed<T> {
-    at: Timestamp,
-    layout: usize,
-    entry: T,
+    // What is left of each layout, each commit placed by the earliest time
+    // from it to the next shared one.
+    let mut left: Vec<VecDeque<(Timestamp, Revision)>> = Vec::new();
+    for commits in layouts {
+        let mut placed = VecDeque::with_capacity(commits.len());
+        let mut earliest: Option<Timestamp> = None;
+        for commit in commits.into_iter().rev() {
+            let mut at = commit.committed_at;
+            if shared(&commit) {
+                earliest = None;
+            } else {
+                at = earliest.map_or(at, |earliest| at.min(earliest));
+                earliest = Some(at);
+            }
+            placed.push_front((at, commit));
+        }
+        left.push(placed);
+    }
+
+    let mut listed: HashSet<String> = HashSet::new();
+    let mut merged = Vec::new();
+    loop {
+        for commits in &mut left {
+            while commits
+                .front()
+                .is_some_and(|(_, commit)| listed.contains(&commit.sha))
+            {
+                commits.pop_front();
+            }
+        }
+        let fronts: Vec<&(Timestamp, Revision)> = left.iter().filter_map(VecDeque::front).collect();
+        // One that is next in every layout it is in: the first of the earliest.
+        let next = fronts
+            .iter()
+            .filter(|(_, commit)| {
+                let ready = fronts.iter().filter(|(_, front)| front.sha == commit.sha);
+                ready.count() == holders[&commit.sha]
+            })
+            .min_by_key(|(at, _)| *at)
+            // There is none when layouts disagree on the order of shared ones.
+            .or(fronts.first());
+        let Some((_, commit)) = next else {
+            return merged;
+        };
+        listed.insert(commit.sha.clone());
+        merged.push(commit.clone());
+    }
 }
 
 /// The entries of every layout, given in declaration order and each oldest
-/// first, in one order, each placed by the earliest commit time from it to
-/// the end of its own layout, as the [module docs](self) describe.
-/// `revision` gives the revision of an entry.
-fn placed<T>(layouts: Vec<Vec<T>>, revision: impl Fn(&T) -> &Revision) -> Vec<Placed<T>> {
+/// first, merged as the [module docs](self) describe.
+fn merged(mut layouts: Vec<Vec<RevisionText>>) -> Vec<RevisionText> {
+    if layouts.iter().skip(1).all(Vec::is_empty) {
+        return layouts.drain(..).next().unwrap_or_default();
+    }
+    struct Placed {
+        at: Timestamp,
+        layout: usize,
+        entry: RevisionText,
+    }
     let mut placed = Vec::new();
     for (layout, entries) in layouts.into_iter().enumerate() {
         let start = placed.len();
         placed.extend(entries.into_iter().map(|entry| Placed {
-            at: revision(&entry).committed_at,
+            at: entry.revision().committed_at,
             layout,
             entry,
         }));
@@ -277,16 +325,6 @@ fn placed<T>(layouts: Vec<Vec<T>>, revision: impl Fn(&T) -> &Revision) -> Vec<Pl
     }
     // Stable: equal times keep the layouts' declaration order.
     placed.sort_by_key(|place| place.at);
-    placed
-}
-
-/// The entries of every layout, given in declaration order and each oldest
-/// first, merged as the [module docs](self) describe.
-fn merged(layouts: Vec<Vec<RevisionText>>) -> Vec<RevisionText> {
-    if only_primary(&layouts) {
-        return layouts.into_iter().next().unwrap_or_default();
-    }
-    let placed = placed(layouts, RevisionText::revision);
 
     // Where each commit's entry in another layout than the primary is, the
     // last one if it has several.

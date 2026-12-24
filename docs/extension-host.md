@@ -1364,6 +1364,10 @@ first.
   gives `at` its `sha`. `path` is where the commit left it, null when the
   commit removed it, and `moved_from` where it was before when the commit
   moved it. Renames are not followed: the list begins at the rename.
+- **The order is that of `git log`** for the file of each layout, whatever the
+  commit times say. A commit that changed the document in two layouts, as a
+  move does, is after what came before it in both and before what came after;
+  times only order what two layouts have between two such commits.
 - **`diff` is against the next older entry**, not against a git parent: the
   hunks of a unified diff, without a file header. The oldest entry adds the
   whole document, and the diffs applied oldest to newest give the text

@@ -816,7 +816,9 @@ independently revertible. The operator has committed to the whole sequence
    `rdm_kernel::history` walks a document's revisions across its kind's
    layouts (merged by commit time, without reordering the revisions of one
    layout, whenever a non-primary layout has any; a commit that moved the
-   document between layouts is listed once), with the typed parse left to the caller; `rdm_kernel::migrate`
+   document between layouts is listed once; `commits`, which `doc.history`
+   lists, holds such a commit fixed and goes by time only between two of
+   them), with the typed parse left to the caller; `rdm_kernel::migrate`
    respells a document's declared reference fields in place, which let
    `reference_scalars`, `ReferenceScalar`, `ReferenceStyle` and `Sharing`
    become crate-private, and `Doc::from_view` let `UnknownKeys::entries`

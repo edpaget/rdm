@@ -184,6 +184,44 @@ fn every_change_of_a_document_is_one_entry_with_its_diff() {
 }
 
 #[test]
+fn an_edit_after_a_return_shows_its_own_change_whatever_the_clocks_said() {
+    // The second of the return, and of the edit after it.
+    for (returned, edit) in [(30, 30), (30, 25)] {
+        let mut store = MemoryStore::new();
+        let at = |second: u32| format!("2026-06-01T12:00:{second}Z").parse().unwrap();
+        store.set_next_commit_time(at(10));
+        let created = write(&mut store, ACTIVE, &widget("A", "One.\n"));
+        store.set_next_commit_time(at(20));
+        let archived = relocate(&mut store, ACTIVE, ARCHIVE);
+        store.set_next_commit_time(at(returned));
+        let restored = relocate(&mut store, ARCHIVE, ACTIVE);
+        store.set_next_commit_time(at(edit));
+        let edited = write(&mut store, ACTIVE, &widget("A", "Two.\n"));
+
+        let page = history(&mut store);
+        assert_eq!(
+            each(&page, "sha"),
+            [&edited, &restored, &archived, &created]
+        );
+        assert_eq!(
+            each(&page, "diff"),
+            [
+                "@@ -1,4 +1,4 @@\n ---\n title: A\n ---\n-One.\n+Two.\n",
+                "",
+                "",
+                "@@ -0,0 +1,4 @@\n+---\n+title: A\n+---\n+One.\n",
+            ]
+        );
+        let moved: Vec<Option<&Value>> = revisions(&page)
+            .iter()
+            .map(|revision| revision.get("moved_from"))
+            .collect();
+        let (active, archive) = (json!(ACTIVE), json!(ARCHIVE));
+        assert_eq!(moved, [None, Some(&archive), Some(&active), None]);
+    }
+}
+
+#[test]
 fn an_entry_has_its_commit_s_date_and_summary() {
     let mut store = MemoryStore::new();
     store.set_next_commit_time("2026-03-02T04:30:00Z".parse().unwrap());
