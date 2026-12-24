@@ -16,6 +16,10 @@ use regex::Regex;
 use crate::link::markdown_options;
 use crate::markdown::split_frontmatter;
 
+/// The mark some editors write at the start of a UTF-8 file. It is not
+/// whitespace, so it would hide a heading or frontmatter on the first line.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
 /// One heading of a markdown file, as [`headings`] lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heading {
@@ -44,7 +48,8 @@ pub struct Heading {
 /// ATX (`## Title`) and setext (underlined) headings count, also inside block
 /// quotes and list items. A `#` line in a code block does not, nor does
 /// anything in the file's leading YAML frontmatter, and headings written as
-/// raw HTML are not found.
+/// raw HTML are not found. A byte-order mark at the start of the file is
+/// skipped, and no section holds it.
 ///
 /// # Examples
 ///
@@ -61,7 +66,12 @@ pub struct Heading {
 /// ```
 #[must_use]
 pub fn headings(content: &str) -> Vec<Heading> {
-    let body_start = body_start(content);
+    let prefix = if content.starts_with(BYTE_ORDER_MARK) {
+        BYTE_ORDER_MARK.len_utf8()
+    } else {
+        0
+    };
+    let body_start = prefix + body_start(&content[prefix..]);
     let lines = LineIndex::new(content);
     let mut slugs = Slugs::default();
     let mut found: Vec<Heading> = Vec::new();
@@ -84,7 +94,7 @@ pub fn headings(content: &str) -> Vec<Heading> {
             }
             Event::Start(Tag::Heading { level, .. }) => {
                 let level = level as u8;
-                let line_start = lines.start_of_line_at(range.start);
+                let line_start = lines.start_of_line_at(range.start).max(prefix);
                 if let Some(open) = open.last_mut() {
                     // A deeper heading is always above a shallower one here,
                     // so the sections this heading ends are the last ones.
@@ -308,6 +318,34 @@ mod tests {
             ["one", "title-x", "two"]
         );
         assert_eq!(slugs("-----\n\n# One\n\n---\n"), ["one"]);
+    }
+
+    #[test]
+    fn a_leading_byte_order_mark_hides_no_heading() {
+        let content = "\u{feff}# Title\n\n## B\n";
+        assert_eq!(
+            sections(content),
+            [section("title", (1, 3)), section("b", (3, 3))]
+        );
+        let found = headings(content);
+        assert_eq!(&content[found[0].section.clone()], "# Title\n\n## B\n");
+        assert_eq!(&content[found[1].section.clone()], "## B\n");
+
+        let indented = "\u{feff}  # Title\ntext\n";
+        let found = headings(indented);
+        assert_eq!(&indented[found[0].section.clone()], "  # Title\ntext\n");
+    }
+
+    #[test]
+    fn frontmatter_after_a_byte_order_mark_holds_no_heading() {
+        let content = "\u{feff}---\ntitle: x\n---\n\n# A\n\ntext\n\n# B\n";
+        assert_eq!(
+            sections(content),
+            [section("a", (5, 8)), section("b", (9, 9))]
+        );
+        let found = headings(content);
+        assert_eq!(&content[found[0].section.clone()], "# A\n\ntext\n\n");
+        assert_eq!(&content[found[1].section.clone()], "# B\n");
     }
 
     #[test]
