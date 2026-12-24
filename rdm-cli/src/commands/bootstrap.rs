@@ -472,11 +472,24 @@ fn update_existing(target: &Path, mode: BootstrapRenderMode) -> Result<Bootstrap
             }
         }
         PullOutcome::Conflict(conflict) => {
+            let at = target.display();
+            let what = format!(
+                "merge conflict while updating the plan repo at {at}: both it and {}/{} changed {}",
+                conflict.remote,
+                conflict.branch,
+                conflict.conflicted_files.join(", ")
+            );
+            // The merge is started only over a tree with nothing uncommitted.
+            if !conflict.merge_started {
+                bail!(
+                    "{what}. Nothing was changed. To resolve the conflict, commit or discard \
+                     what is uncommitted there, then run `rdm --root \"{at}\" remote pull {}`",
+                    conflict.remote
+                );
+            }
             bail!(
-                "merge conflict while updating plan repo ({} file(s) need resolution). \
-                 Resolve conflicts in {} manually before re-running.",
-                conflict.conflicted_files.len(),
-                target.display()
+                "{what}. The merge is in progress there: edit each of these files, run \
+                 `rdm --root \"{at}\" resolve <file>` for it, then run `rdm bootstrap` again"
             );
         }
     };

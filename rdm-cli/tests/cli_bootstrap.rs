@@ -764,6 +764,79 @@ fn bootstrap_format_json_reports_up_to_date() {
     assert!(json["commits_merged"].is_null());
 }
 
+/// `rdm bootstrap` of `url` at `target`.
+fn bootstrap(url: &std::path::Path, target: &std::path::Path) -> assert_cmd::Command {
+    let mut command = rdm();
+    command.arg("bootstrap").arg("--plan-repo").arg(url);
+    command.arg("--path").arg(target);
+    command
+}
+
+/// What `git` prints for `args` in `dir`, trimmed.
+#[track_caller]
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let output = git_command().arg("-C").arg(dir).args(args).output();
+    let output = output.unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "git {args:?}: {stderr}");
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+/// Whether there is a merge to resolve depends on whether the plan repo has
+/// uncommitted changes, and what the message says to do has to work.
+#[test]
+fn bootstrap_says_what_to_do_about_a_conflict() {
+    let (source, bare) = make_plan_repo_with_bare();
+    let target_parent = TempDir::new().unwrap();
+    let target = target_parent.path().join("plan");
+    bootstrap(bare.path(), &target).assert().success();
+    for (clone, text) in [(source.path(), "theirs"), (&target, "ours")] {
+        std::fs::write(clone.join("notes.md"), text).unwrap();
+        git(clone, &["add", "notes.md"]);
+        git(clone, &["commit", "-q", "-m", text]);
+    }
+    let at = format!("rdm --root \"{}\"", target.display());
+    let url = bare.path().to_str().unwrap();
+    git(source.path(), &["push", "-q", url, "HEAD:refs/heads/main"]);
+    let ours = git(&target, &["rev-parse", "HEAD"]);
+    std::fs::write(target.join("draft.md"), "draft").unwrap();
+
+    // What is uncommitted keeps the merge from starting, every time.
+    for _ in 0..2 {
+        bootstrap(bare.path(), &target)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("notes.md"))
+            .stderr(predicate::str::contains("Nothing was changed"))
+            .stderr(predicate::str::contains("commit or discard"))
+            .stderr(predicate::str::contains(format!(
+                "`{at} remote pull origin`"
+            )));
+        assert_eq!(git(&target, &["status", "--porcelain"]), "?? draft.md");
+        assert_eq!(git(&target, &["rev-parse", "HEAD"]), ours);
+    }
+
+    std::fs::remove_file(target.join("draft.md")).unwrap();
+    bootstrap(bare.path(), &target)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("notes.md"))
+        .stderr(predicate::str::contains("Nothing was changed").not())
+        .stderr(predicate::str::contains(format!("`{at} resolve <file>`")));
+    assert_eq!(git(&target, &["status", "--porcelain"]), "AA notes.md");
+    std::fs::write(target.join("notes.md"), "both").unwrap();
+    rdm()
+        .arg("--root")
+        .arg(&target)
+        .args(["resolve", "notes.md"])
+        .assert()
+        .success();
+    bootstrap(bare.path(), &target)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Already up to date"));
+}
+
 #[test]
 fn bootstrap_format_json_reports_no_remote() {
     let target_parent = TempDir::new().unwrap();
