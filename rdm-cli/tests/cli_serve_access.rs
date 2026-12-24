@@ -20,7 +20,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 
-use ext_fixture::{Fixture, trusted_routes};
+use ext_fixture::{Fixture, path_str, trusted_routes};
+use sandbox::git_test_support::git;
 use serve::{Response, Served};
 
 const USER: &str = "Tailscale-User-Login";
@@ -224,6 +225,51 @@ fn an_executable_is_told_the_proxy_s_user() {
     // Nobody but the proxy is asked who calls.
     let claimed = served.request("GET", "/x/fx/echo/a", &[("X-Rdm-Actor", "mallory")], "");
     assert_eq!(claimed.status, 403, "{}", claimed.body);
+}
+
+/// A tour and the citations hold text of the source repository: `read` is
+/// enough for them, and without it there is none of it.
+#[test]
+fn the_source_a_tour_shows_takes_read() {
+    let fx = Fixture::new();
+    let source = fx.dir("source");
+    std::fs::create_dir_all(source.join("docs")).unwrap();
+    std::fs::write(source.join("docs/door.md"), "# Door\n").unwrap();
+    git(&source, &["init", "-b", "main"]);
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "-m", "door"]);
+    let code = "// docs/door.md#door: sesame opens it.\nfn open() {}\n";
+    std::fs::write(source.join("door.rs"), code).unwrap();
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "-m", "open"]);
+    fx.run_ok(&["project", "update", "p", "--source-repo", path_str(&source)]);
+    let served = Served::start(&fx, &PROXIED);
+
+    let none = Value::Null;
+    let range = json!({ "project": "p", "base": "main~1", "head": "main" });
+    let page = "/x/citations/projects/p/tour?base=main~1&head=main";
+    for request in [
+        ("GET", page, &none),
+        ("POST", "/ops/tour.show", &range),
+        ("POST", "/ops/citation.list", &json!({ "project": "p" })),
+        (
+            "POST",
+            "/ops/citation.from",
+            &json!({ "project": "p", "path": "door.rs" }),
+        ),
+        (
+            "POST",
+            "/ops/citation.to",
+            &json!({ "project": "p", "target": "docs/door.md#door" }),
+        ),
+    ] {
+        let refused = granted(&served, None, request);
+        assert_eq!(refused.status, 403, "{request:?}: {}", refused.body);
+        assert!(!refused.body.contains("sesame"), "{}", refused.body);
+        let shown = granted(&served, Some("read"), request);
+        assert_eq!(shown.status, 200, "{request:?}: {}", shown.body);
+        assert!(shown.body.contains("sesame"), "{request:?}: {}", shown.body);
+    }
 }
 
 /// What a write records of who made it is the proxy's user too.

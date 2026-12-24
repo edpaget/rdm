@@ -118,6 +118,15 @@ fn the_hook_is_asked_about_each_request() {
             Some("fx.echo-page"),
             200,
         ),
+        // The project has no source repository to show a tour of.
+        (
+            ("GET", "/x/citations/projects/p/tour"),
+            JSON,
+            &none,
+            "read",
+            Some("tour.page"),
+            409,
+        ),
         (
             ("POST", "/x/fx/tasks?project=p"),
             JSON,
