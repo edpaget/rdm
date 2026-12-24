@@ -108,6 +108,7 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
             "text": null
           }
         ],
+        "lines": 1,
         "path": "src/land.py",
         "reason": "no-language"
       }
@@ -137,9 +138,11 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
   },
   "note": null,
   "omitted": {
+    "files": 0,
     "lines": 0,
     "sections": 0,
-    "undiffed": []
+    "undiffed": [],
+    "unlisted": []
   },
   "stops": [
     {

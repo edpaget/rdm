@@ -367,7 +367,10 @@ impl Shown {
             stops,
             unexplained,
             lists: lists.into(),
-            omitted: present::omitted(&tour.omitted),
+            omitted: present::omitted(&tour.omitted)
+                .into_iter()
+                .map(|(_, said)| said)
+                .collect(),
         }
     }
 }

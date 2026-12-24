@@ -68,6 +68,8 @@ pub struct StopJson {
 pub enum Status {
     /// Nothing.
     Unchanged,
+    /// It cannot be told: where the document changed is not known.
+    Unknown,
     /// Changed some of its lines.
     Changed,
     /// Added the section.
@@ -221,7 +223,10 @@ pub struct NotAnalysedJson {
     pub path: String,
     /// Why.
     pub reason: Reason,
-    /// The lines, without their text.
+    /// How many lines changed.
+    pub lines: u32,
+    /// The lines, without their text; empty when there are too many places to
+    /// name.
     pub changes: Vec<RunJson>,
 }
 
@@ -307,11 +312,53 @@ pub struct FileCitationJson {
 /// What the bounds of a tour left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OmittedJson {
+    /// How many changed files have too many changes to show where each one is,
+    /// and are among those not analysed.
+    pub files: u32,
     /// How many changed lines are without their text.
     pub lines: u32,
-    /// How many sections are without their text.
+    /// How many sections are without their text and the names of those beneath
+    /// them.
     pub sections: u32,
     /// The files whose lines were not compared one by one: all between the
     /// first and the last changed line is shown as changed.
     pub undiffed: Vec<String>,
+    /// The lists that are cut, and what is not in them.
+    pub unlisted: Vec<UnlistedJson>,
+}
+
+/// A list with an entry for each of many files or citations, by its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum List {
+    /// [`NotExplainedJson::not_analysed`].
+    NotAnalysed,
+    /// [`NotExplainedJson::whole_files`].
+    WholeFiles,
+    /// [`NotExplainedJson::broken`].
+    Broken,
+    /// The citations of all of [`NotExplainedJson::sections`].
+    Citing,
+    /// [`NotExplainedJson::partly_parsed`].
+    PartlyParsed,
+    /// [`NotExplainedJson::skipped`].
+    Skipped,
+    /// [`OmittedJson::undiffed`].
+    Undiffed,
+}
+
+/// The end of a list, which there was no room for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnlistedJson {
+    /// The list.
+    pub list: List,
+    /// How many files, or citations, are not in it.
+    pub count: u32,
+    /// How many changed lines they have; only those not analysed have any.
+    pub lines: u32,
+    /// The first of them, by its path, or its extension where files are only
+    /// counted; the end of a long one.
+    pub first: String,
+    /// The last.
+    pub last: String,
 }

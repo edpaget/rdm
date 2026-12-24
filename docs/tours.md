@@ -1,6 +1,6 @@
 # Tours of a change
 
-`rdm tour` shows a change in the order of the documents that explain it. Each section that the changed code [cites](citations.md) is one stop: the section's text, the citation, and the changed lines it explains. Whatever no citation explains comes last, under its own heading. No changed line is left out.
+`rdm tour` shows a change in the order of the documents that explain it. Each section that the changed code [cites](citations.md) is one stop: the section's text, the citation, and the changed lines it explains. Whatever no citation explains comes last, under its own heading. Every changed line is accounted for: what a very large change has [no room for](#bounds) is counted.
 
 ```bash
 rdm tour --project web                                     # what HEAD changed since it left the default branch
@@ -43,7 +43,7 @@ A line that moved is a line removed and a line added.
 
 The head decides, and what is gone answers for itself. The first of these that applies:
 
-1. **The file cannot be analysed**, for a reason `rdm citation` [gives too](citations.md#which-files-are-read), or because it is a symlink or a markdown file that is not one of the project's documents. The tour lists its path, the reason and the line numbers. The head and the base of a file are judged separately.
+1. **The file cannot be analysed**, for a reason `rdm citation` [gives too](citations.md#which-files-are-read), or because it is a symlink or a markdown file that is not one of the project's documents. The tour lists its path, the reason and the line numbers. The head and the base of a file are judged separately. A file with more changes than there is [room](#bounds) for is listed there too.
 2. **The file is a document.** The line belongs to the innermost section around it. The text above the first heading is a section without a heading.
 3. **The line was added.** It belongs to the innermost item around it that has a citation, and so to the section cited. The file is the outermost item. A comment, an attribute or an empty line in an item is a line like any other.
 4. **The line was removed.** The items around it are asked in turn, from the innermost. An item that the head still has hands over to rule 3, so a citation the change removed explains nothing and one it added explains the old lines too. An item that is gone answers with its own citations: a deleted function is shown at the section it cited.
@@ -57,7 +57,7 @@ A section is a stop when a citation of it covers changed code, or when its own t
 
 A stop shows:
 
-- the section's title and whether the range left it `unchanged`, or it was `changed`, `added` or `removed`;
+- the section's title and whether the range left it `unchanged`, or it was `changed`, `added` or `removed`. It is `unknown` when lines of the document changed and the tour cannot say in which sections;
 - its own text at the head, or at the base when it was removed, and the names of the sections beneath it;
 - the changed lines of its text, unless it was added or removed as a whole;
 - each item citing it, with the text of the citations and the changed lines;
@@ -88,9 +88,15 @@ The end of every tour has these lists, with `None.` under an empty one:
 
 Source text is not trusted, so a tour has limits. None depends on time: the same range gives the same tour on every machine.
 
-- **Reading.** A file is read as `rdm citation` reads it, with the same limits on size, steps and citations. A document over 1 MiB is not analysed; the state of its sections then says only what the lines that were placed show.
+- **Reading.** A file is read as `rdm citation` reads it, with the same limits on size, steps and citations. A document over 1 MiB is not analysed.
 - **Comparing.** Finding which lines of a file changed can take the product of its two line counts, without the start and end they share. A tour spends at most 10^10 on that, on the cheapest files first. In a file that is not reached, everything between the first and the last change is shown as changed. The tour names the file, and a warning goes to stderr. Such a file is over 100,000 lines long on both sides, or one of very many.
-- **Output.** At most 4 MiB of sections and changed lines are printed, in the order of the tour. A text that no longer fits is replaced by its line numbers, while a shorter one after it may still fit. The tour counts what was left out, and warns.
+- **Text.** At most 4 MiB of sections and changed lines are shown, in the order of the tour. A text that no longer fits is replaced by its line numbers, while a shorter one after it may still fit. A section without its text is without the names of the sections beneath it too.
+- **Places.** Where the changed lines are can take more than their text: each run of lines has a link that repeats the path of its file. All of it, with the names of the stops and of the code citing them, may come to 8 MiB, as the longest it can be on the page. The files are taken in path order. One that does not fit is listed as not analysed, with the reason `too-many-changes`, and a later one may still fit. No section is said to have changed without its code when such a file cites it.
+- **Lists.** Each list of files or citations ends at 1 MiB, and so do the line numbers of the files not analysed. A file whose line numbers do not fit has the number of its changed lines instead. What a list leaves out is counted, with its changed lines and the first and the last name.
+
+Whatever these three leave out is counted in the tour, and a warning says it. The page and the JSON stay under 40 MiB each, without the links of the plan documents, which are your own and not limited. A file with some 5000 changed functions, or 20,000 separate changes, still fits.
+
+The memory it takes to make a tour is not limited as a whole. It holds the list of files of both revisions, one changed file at a time whatever its size, and the headings of every document that is cited or changed. Those are little for real documents, but 1 MiB of nothing but headings takes about 250 MB.
 
 A tour of 115 files and 9400 changed lines, in a repository of 2150 files, takes about half a second.
 
@@ -167,7 +173,7 @@ It shows the source to whoever may read from the server, the [level](rest-api.md
     "partly_parsed": [],
     "skipped": [{ "reason": "no-language", "extension": "py", "count": 12 }]
   },
-  "omitted": { "lines": 0, "sections": 0, "undiffed": [] }
+  "omitted": { "files": 0, "lines": 0, "sections": 0, "undiffed": [], "unlisted": [] }
 }
 ```
 
@@ -183,14 +189,19 @@ Every key is always there. Lines count from 1.
 In `not_explained`:
 
 - `code`: `{ "path", "items": [{ "item", "side", "changes" }] }`. `item` is as `covers`, and `null` between items. The name of an item longer than 200 characters is cut, and starts with `…`.
-- `not_analysed`: `{ "path", "reason", "changes" }`. The runs never have a text, and `omitted` does not count them. The reason is `symlink`, `markdown`, or one of `rdm citation`'s.
+- `not_analysed`: `{ "path", "reason", "lines", "changes" }`, `lines` being how many changed. The runs never have a text, and `omitted.lines` does not count them; there are none when their numbers do not fit. The reason is `symlink`, `markdown`, `too-many-changes`, or one of `rdm citation`'s.
 - `whole_files`: `{ "path", "change", "from", "base", "head" }`. `change` is `moved`, `binary`, `submodule`, `empty`, or `unknown` for a file that could not be compared. `from` is where a moved file was; `base` and `head` are the git objects.
 - `broken`: a citation as `rdm citation` prints it, and `by_this_range`.
 - `sections`: `{ "document", "heading", "title", "citations" }`, with `{ "path", "line", "covers" }` of each citation. Each one is a stop as well.
 - `file_citations`: `{ "path", "lines", "sections" }`, `lines` being how many.
 - `partly_parsed` and `skipped`: as `rdm citation` prints them. The line is that of the head, or of the base when only the base has a syntax error.
 
-`omitted` counts the lines and the sections without their text, and names the files of the [comparing](#bounds) limit.
+`omitted` is what the [bounds](#bounds) left out:
+
+- `files`: how many files have the reason `too-many-changes`.
+- `lines` and `sections`: how many are without their text.
+- `undiffed`: the files of the comparing limit.
+- `unlisted`: `{ "list", "count", "lines", "first", "last" }` of each list that is cut. `list` is its key, or `citing` for the citations of all `sections` together. `count` is how many files or citations are not in it, and `lines` how many changed lines those files have. `first` and `last` are paths, or extensions for `skipped`; a long one is cut, and starts with `…`.
 
 The text output and the page show control characters, and those that change the direction of text, as an escape such as `\u{1b}`. JSON has them as they are.
 

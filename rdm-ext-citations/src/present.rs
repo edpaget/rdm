@@ -10,8 +10,8 @@ use crate::diff::Side;
 use crate::json::{Broken, CitationJson, CoversJson, SkippedJson};
 use crate::outline::LineRange;
 use crate::tour_json::{
-    AtHead, BrokenJson, NotExplainedJson, OmittedJson, RunJson, SectionRefJson, Status, StopJson,
-    TourJson, UnexplainedItemJson, UnexplainedJson, WholeChange, WholeFileJson,
+    AtHead, BrokenJson, List, NotExplainedJson, OmittedJson, RunJson, SectionRefJson, Status,
+    StopJson, TourJson, UnexplainedItemJson, UnexplainedJson, WholeChange, WholeFileJson,
 };
 
 /// `text` with every control character but tab written out, and those that
@@ -103,6 +103,7 @@ pub(crate) const BY_FILE: &str = "Covered only by a citation of the whole file:"
 pub(crate) fn status(status: Status) -> &'static str {
     match status {
         Status::Unchanged => "text unchanged",
+        Status::Unknown => "text not compared",
         Status::Changed => "text changed",
         Status::Added => "added",
         Status::Removed => "removed",
@@ -156,10 +157,13 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Ite
                             end: run.end,
                         }),
                     }),
-                    ..file(
-                        &found.path,
-                        format!(": {}: {}", found.reason, places(&found.changes)),
-                    )
+                    ..file(&found.path, {
+                        let changed = match &found.changes[..] {
+                            [] => counted(found.lines, "changed line"),
+                            changes => places(changes),
+                        };
+                        format!(": {}: {changed}", found.reason)
+                    })
                 })
                 .collect(),
         ),
@@ -230,14 +234,10 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Ite
                 .iter()
                 .map(|found| {
                     let sections: Vec<String> = found.sections.iter().map(section_ref).collect();
-                    let lines = if found.lines == 1 { "line" } else { "lines" };
+                    let lines = counted(found.lines, "changed line");
                     file(
                         &found.path,
-                        format!(
-                            ": {} changed {lines}, by {}",
-                            found.lines,
-                            sections.join(", ")
-                        ),
+                        format!(": {lines}, by {}", sections.join(", ")),
                     )
                 })
                 .collect(),
@@ -269,6 +269,12 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Ite
                 .collect()
         }),
     ]
+}
+
+/// `count` of the things named `one`.
+fn counted(count: u32, one: &str) -> String {
+    let more = if count == 1 { "" } else { "s" };
+    format!("{count} {one}{more}")
 }
 
 /// How many places [`places`] names.
@@ -396,7 +402,9 @@ pub(crate) fn summary(tour: &TourJson) -> String {
     let explained = count(code.flat_map(|code| &code.changes));
     let items = left.code.iter().flat_map(|file| &file.items);
     let unexplained = count(items.flat_map(|item| &item.changes));
-    let not_analysed = count(left.not_analysed.iter().flat_map(|file| &file.changes));
+    let listed = left.not_analysed.iter().map(|file| file.lines);
+    let unlisted = tour.omitted.unlisted.iter().map(|rest| rest.lines);
+    let not_analysed: u32 = listed.chain(unlisted).sum();
     if text + explained + unexplained + not_analysed == 0 && left.whole_files.is_empty() {
         return "Nothing changed.".to_string();
     }
@@ -407,26 +415,64 @@ pub(crate) fn summary(tour: &TourJson) -> String {
     )
 }
 
-/// What the bounds left out, a sentence each; none when that is nothing.
-pub(crate) fn omitted(omitted: &OmittedJson) -> Vec<String> {
+/// What the bounds left out: a code and a sentence each; none when that is
+/// nothing.
+pub(crate) fn omitted(omitted: &OmittedJson) -> Vec<(&'static str, String)> {
     let OmittedJson {
+        files,
         lines,
         sections,
         undiffed,
+        unlisted,
     } = omitted;
     let mut said = Vec::new();
+    if *files > 0 {
+        said.push(format!(
+            "Too many changes to say where each one is: of {} only the number of changed lines \
+             is given.",
+            counted(*files, "file")
+        ));
+    }
     if *lines > 0 || *sections > 0 {
         said.push(format!(
             "Too much changed to show whole: {lines} changed lines and {sections} sections are \
              named without their text."
         ));
     }
+    for rest in unlisted {
+        let what = match rest.list {
+            List::NotAnalysed => "changed files not analysed",
+            List::WholeFiles => "files changed as a whole",
+            List::Broken => "citations that name no section",
+            List::Citing => "citations of sections changed without the code citing them",
+            List::PartlyParsed => "files read in part",
+            List::Skipped => "files not searched for citations",
+            List::Undiffed => "files not compared line by line",
+        };
+        let lines = match rest.lines {
+            0 => String::new(),
+            lines => format!(", with {}", counted(lines, "changed line")),
+        };
+        said.push(format!(
+            "Too many {what} to list them all: {} more{lines}, from {} to {}.",
+            rest.count,
+            visible(&rest.first),
+            visible(&rest.last)
+        ));
+    }
+    let mut said: Vec<_> = said
+        .into_iter()
+        .map(|said| ("output-limit", said))
+        .collect();
     if !undiffed.is_empty() {
         let names: Vec<_> = undiffed.iter().map(|path| visible(path)).collect();
-        said.push(format!(
-            "Too much changed to compare line by line, so lines that did not change are shown as \
-             changed: {}.",
-            names.join(", ")
+        said.push((
+            "diff-budget",
+            format!(
+                "Too much changed to compare line by line, so lines that did not change are shown \
+                 as changed: {}.",
+                names.join(", ")
+            ),
         ));
     }
     said
@@ -438,7 +484,7 @@ pub(crate) fn whole_text(stop: &StopJson) -> Option<String> {
     let done = match stop.status {
         Status::Added => "added",
         Status::Removed => "removed",
-        Status::Unchanged | Status::Changed => return None,
+        Status::Unchanged | Status::Unknown | Status::Changed => return None,
     };
     let lines = stop.text.as_deref()?.split_inclusive('\n').count();
     let whole = usize::try_from(count(&stop.text_changes)) == Ok(lines);

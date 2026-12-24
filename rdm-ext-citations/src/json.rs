@@ -86,6 +86,9 @@ pub enum Reason {
     Markdown,
     /// It is a symlink, whose target is not its text. Only a tour says so.
     Symlink,
+    /// It was analysed, and has more changes than a tour has room for. Only a
+    /// tour says so.
+    TooManyChanges,
 }
 
 impl fmt::Display for Reason {
@@ -98,6 +101,7 @@ impl fmt::Display for Reason {
             Reason::TooManyCitations => "over 1 MiB of citations",
             Reason::Markdown => "a markdown file, which is not searched",
             Reason::Symlink => "a symlink",
+            Reason::TooManyChanges => "too many changes to show",
         })
     }
 }

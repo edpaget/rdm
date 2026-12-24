@@ -31,8 +31,8 @@ use crate::language::Languages;
 use crate::lookup::{self, Target};
 use crate::range::{self, Asked, Range};
 use crate::scan::Scan;
-use crate::tour_json::{LinkedFromJson, OmittedJson, TourJson};
-use crate::{KIT, display, page, revision, tour, tour_display};
+use crate::tour_json::{LinkedFromJson, TourJson};
+use crate::{KIT, display, page, present, revision, tour, tour_display};
 
 /// The built-in `citations` extension, over the languages it reads.
 #[derive(Debug)]
@@ -454,29 +454,8 @@ impl CitationsExtension {
                 }
             }
         }
-        let OmittedJson {
-            lines,
-            sections,
-            undiffed,
-        } = &tour.omitted;
-        if *lines > 0 || *sections > 0 {
-            host.warn(KIT.warning(
-                "output-limit",
-                format!(
-                    "the change is too large to show whole: {lines} changed lines and {sections} \
-                     sections are named without their text"
-                ),
-            ));
-        }
-        if !undiffed.is_empty() {
-            host.warn(KIT.warning(
-                "diff-budget",
-                format!(
-                    "too much changed to compare line by line, so lines that did not change are \
-                     shown as changed in {}",
-                    undiffed.join(", ")
-                ),
-            ));
+        for (code, said) in present::omitted(&tour.omitted) {
+            host.warn(KIT.warning(code, said));
         }
         Ok(tour)
     }

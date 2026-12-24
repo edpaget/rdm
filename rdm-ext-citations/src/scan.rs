@@ -183,13 +183,33 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
     /// What every source file of the revision holds, of its citations the
     /// `wanted` ones.
     pub(crate) fn all(&self, wanted: impl Fn(&Citation) -> bool) -> Result<Findings> {
+        let mut citations = Vec::new();
+        let findings = self.search(wanted, |found| {
+            citations.push(found);
+            Ok(())
+        })?;
+        Ok(Findings {
+            citations,
+            ..findings
+        })
+    }
+
+    /// [`Scan::all`], but each citation is given to `each`, and not kept.
+    pub(crate) fn search(
+        &self,
+        wanted: impl Fn(&Citation) -> bool,
+        mut each: impl FnMut(Found) -> Result<()>,
+    ) -> Result<Findings> {
         let mut findings = Findings::default();
         for (path, file) in &self.files {
             // docs/citations.md#which-files-are-read
             // A link's target is read under its own path, and a submodule is
             // another repository.
             if file.kind == ListedKind::File && !is_markdown_path(path) {
-                let read = self.read(path, &wanted)?;
+                let mut read = self.read(path, &wanted)?;
+                if let Read::Analysed(found, _) = &mut read {
+                    std::mem::take(found).into_iter().try_for_each(&mut each)?;
+                }
                 findings.add(path, read);
             }
         }

@@ -203,5 +203,5 @@ fn not_explained(view: View, tour: &TourJson) -> View {
     }
     omitted(&tour.omitted)
         .into_iter()
-        .fold(view, View::paragraph)
+        .fold(view, |view, (_, said)| view.paragraph(said))
 }
