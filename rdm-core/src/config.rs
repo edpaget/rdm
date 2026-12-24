@@ -28,6 +28,9 @@ pub const KNOWN_KEYS: &[&str] = &[
     "server.access.capability",
     "server.access.level",
     "server.access.cloudflare",
+    "server.access.hook",
+    "server.access.hook_headers",
+    "server.access.hook_timeout",
     "server.allow_sync",
     "server.sync_timeout",
 ];
@@ -44,6 +47,9 @@ pub const GLOBAL_ONLY_KEYS: &[&str] = &[
     "server.access.capability",
     "server.access.level",
     "server.access.cloudflare",
+    "server.access.hook",
+    "server.access.hook_headers",
+    "server.access.hook_timeout",
     "server.allow_sync",
     "server.sync_timeout",
 ];
@@ -53,6 +59,10 @@ pub const GLOBAL_ONLY_KEYS: &[&str] = &[
 ///
 /// Less than the 60 s after which many proxies give a request up.
 pub const DEFAULT_SYNC_TIMEOUT: u64 = 45;
+
+/// How many seconds the authorization hook of `rdm serve` has for an answer,
+/// without a `server.access.hook_timeout`.
+pub const DEFAULT_HOOK_TIMEOUT: u64 = 5;
 
 /// Keys that may only be set in the repo config (not in the global config).
 pub const REPO_ONLY_KEYS: &[&str] = &[
@@ -328,6 +338,20 @@ pub struct GlobalConfig {
     pub server: Option<GlobalServerConfig>,
 }
 
+/// `text` with `*` for each byte of a line after its `://`, so that an error
+/// that quotes the line in the same place shows no URL a secret is part of.
+fn without_urls(text: &str) -> String {
+    let hidden = text.split_inclusive('\n').map(|line| {
+        let Some(at) = line.find("://") else {
+            return line.to_string();
+        };
+        let (kept, url) = line.split_at(at + "://".len());
+        let (url, end) = url.split_at(url.trim_end_matches(['\r', '\n']).len());
+        format!("{kept}{}{end}", "*".repeat(url.len()))
+    });
+    hidden.collect()
+}
+
 /// The global config's `[server]` table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -365,6 +389,77 @@ pub struct GlobalAccessConfig {
     /// Whether the user is the one Cloudflare Access's token names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloudflare: Option<bool>,
+    /// The authorization hook, which decides instead of all of these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook: Option<HookUrl>,
+    /// The headers of a request the hook is sent, comma-separated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_headers: Option<String>,
+    /// How many seconds the hook has for an answer, as [`parse_hook_timeout`]
+    /// takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_timeout: Option<u64>,
+}
+
+/// The URL of the authorization hook of `rdm serve`, as it was given. It may
+/// be no URL at all: `rdm serve` checks it.
+///
+/// Its path and query may hold a secret, so only [`as_str`](Self::as_str) and
+/// the configuration file have them. Its [`Display`](fmt::Display) and
+/// [`Debug`](fmt::Debug) forms show the scheme, host and port, and that more
+/// is hidden.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::HookUrl;
+///
+/// let url = HookUrl::from("http://127.0.0.1:9000/authorize?key=secret".to_string());
+/// assert_eq!(url.to_string(), "http://127.0.0.1:9000/(hidden)");
+/// let url = HookUrl::from("http://127.0.0.1:9000".to_string());
+/// assert_eq!(url.to_string(), "http://127.0.0.1:9000");
+/// ```
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct HookUrl(String);
+
+impl HookUrl {
+    /// All of it.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<String> for HookUrl {
+    fn from(url: String) -> Self {
+        HookUrl(url)
+    }
+}
+
+impl fmt::Display for HookUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let origin = |url: &str| {
+            let rest = url.strip_prefix("http://")?;
+            let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
+            let (host, rest) = rest.split_at(end);
+            let plain = |b: u8| b.is_ascii_alphanumeric() || b".-:[]".contains(&b);
+            // Whatever else is before the path is no host: a password, say.
+            (!host.is_empty() && host.bytes().all(plain))
+                .then(|| (host.to_string(), !matches!(rest, "" | "/")))
+        };
+        match origin(&self.0) {
+            Some((host, false)) => write!(f, "http://{host}"),
+            Some((host, true)) => write!(f, "http://{host}/(hidden)"),
+            None => f.write_str("(hidden)"),
+        }
+    }
+}
+
+impl fmt::Debug for HookUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HookUrl({self})")
+    }
 }
 
 impl GlobalAccessConfig {
@@ -377,6 +472,9 @@ impl GlobalAccessConfig {
             "capability" => self.capability.clone(),
             "level" => self.level.clone(),
             "cloudflare" => self.cloudflare.map(|on| on.to_string()),
+            "hook" => self.hook.as_ref().map(ToString::to_string),
+            "hook_headers" => self.hook_headers.clone(),
+            "hook_timeout" => self.hook_timeout.map(|secs| secs.to_string()),
             _ => None,
         }
     }
@@ -459,7 +557,10 @@ impl GlobalConfig {
     /// not match the expected config schema. Returns [`Error::InvalidConfigValue`]
     /// if a field value fails validation.
     pub fn from_toml(s: &str) -> Result<Self> {
-        let config: Self = toml::from_str(s)?;
+        let config: Self = toml::from_str(s).map_err(|mut err| {
+            err.set_input(Some(&without_urls(s)));
+            err
+        })?;
         config.validate()?;
         Ok(config)
     }
@@ -1430,14 +1531,39 @@ pub fn parse_switch(key: &str, value: &str) -> Result<bool> {
 /// # Ok::<(), rdm_core::error::Error>(())
 /// ```
 pub fn parse_sync_timeout(key: &str, value: &str) -> Result<u64> {
+    parse_seconds(key, value, 3600)
+}
+
+/// Parses `value` as how many seconds the authorization hook of `rdm serve`
+/// has for an answer, from 1 to 60. `key` names the source in the error.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidConfigValue`] for anything else.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::parse_hook_timeout;
+///
+/// assert_eq!(parse_hook_timeout("server.access.hook_timeout", "10")?, 10);
+/// assert!(parse_hook_timeout("server.access.hook_timeout", "0").is_err());
+/// # Ok::<(), rdm_core::error::Error>(())
+/// ```
+pub fn parse_hook_timeout(key: &str, value: &str) -> Result<u64> {
+    parse_seconds(key, value, 60)
+}
+
+/// Parses `value` as a number of seconds from 1 to `most`.
+fn parse_seconds(key: &str, value: &str, most: u64) -> Result<u64> {
     value
         .parse()
         .ok()
-        .filter(|secs| (1..=3600).contains(secs))
+        .filter(|secs| (1..=most).contains(secs))
         .ok_or_else(|| Error::InvalidConfigValue {
             key: key.to_string(),
             value: value.to_string(),
-            valid: "a number of seconds from 1 to 3600".to_string(),
+            valid: format!("a number of seconds from 1 to {most}"),
         })
 }
 
@@ -1899,11 +2025,26 @@ pub fn resolve_key(
     }
     if let Some(value) = env(&env_key(key)) {
         return Ok(Some(ResolvedValue {
-            value,
+            value: shown(key, value),
             source: ConfigSource::Env,
         }));
     }
     Ok(resolve_unscoped(key, &repo(), global))
+}
+
+/// `value`, of `key`, without what may not be shown of it: the path and query
+/// of `server.access.hook` ([`HookUrl`]).
+///
+/// A value of the user's configuration or the environment is shown to more
+/// than the user: `rdm serve` answers `config.get` and `config.list` to
+/// whoever may read.
+#[must_use]
+pub fn shown(key: &str, value: String) -> String {
+    if key == "server.access.hook" {
+        HookUrl::from(value).to_string()
+    } else {
+        value
+    }
 }
 
 /// Resolves every key `rdm config list` lists, in its order, through
@@ -2386,7 +2527,8 @@ mod tests {
         let text = "[server]\nallow_sync = false\nsync_timeout = 90\n\
                     [server.access]\nuser_header = \"X-User\"\ncapability_header = \"X-Caps\"\n\
                     capability = \"example.com/cap/rdm\"\nlevel = \"read\"\n\
-                    cloudflare = false\n";
+                    cloudflare = false\nhook = \"http://127.0.0.1:9000/x?key=secret\"\n\
+                    hook_headers = \"Authorization, Cookie\"\nhook_timeout = 9\n";
         let global = GlobalConfig::from_toml(text).unwrap();
         let again = GlobalConfig::from_toml(&global.to_toml().unwrap()).unwrap();
         assert_eq!(again, global, "rewriting the file keeps it");
@@ -2399,6 +2541,9 @@ mod tests {
             ("server.access.capability", "example.com/cap/rdm"),
             ("server.access.level", "read"),
             ("server.access.cloudflare", "false"),
+            ("server.access.hook", "http://127.0.0.1:9000/(hidden)"),
+            ("server.access.hook_headers", "Authorization, Cookie"),
+            ("server.access.hook_timeout", "9"),
             ("server.allow_sync", "false"),
             ("server.sync_timeout", "90"),
         ] {
@@ -2421,6 +2566,74 @@ mod tests {
         ] {
             assert!(GlobalConfig::from_toml(typo).is_err(), "{typo}");
         }
+    }
+
+    #[test]
+    fn a_hook_s_path_and_query_are_shown_nowhere() {
+        for (url, shown) in [
+            ("http://127.0.0.1:9000", "http://127.0.0.1:9000"),
+            ("http://[::1]:9000/", "http://[::1]:9000"),
+            ("http://localhost/s3cret", "http://localhost/(hidden)"),
+            ("http://localhost?s3cret", "http://localhost/(hidden)"),
+            ("http://localhost#s3cret", "http://localhost/(hidden)"),
+            ("http://localhost\\s3cret", "http://localhost/(hidden)"),
+            ("http://ed:s3cret@localhost/", "(hidden)"),
+            ("https://localhost/s3cret", "(hidden)"),
+            ("s3cret", "(hidden)"),
+            ("http:///s3cret", "(hidden)"),
+            ("", "(hidden)"),
+        ] {
+            let access = GlobalAccessConfig {
+                hook: Some(url.to_string().into()),
+                ..Default::default()
+            };
+            assert!(!format!("{access:?}").contains("s3cret"), "{access:?}");
+            let global = GlobalConfig {
+                server: Some(GlobalServerConfig {
+                    access: Some(access),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            // The file keeps it whole.
+            let again = GlobalConfig::from_toml(&global.to_toml().unwrap()).unwrap();
+            assert_eq!(again, global);
+
+            let given = |key: &str| (key == "RDM_SERVER_ACCESS_HOOK").then(|| url.to_string());
+            let nothing = |_: &str| None;
+            let list = [
+                resolve_keys(None, &Config::default(), &global, nothing),
+                resolve_keys(None, &Config::default(), &GlobalConfig::default(), given),
+            ];
+            for keys in list {
+                let hook = keys
+                    .into_iter()
+                    .find(|(key, _)| *key == "server.access.hook")
+                    .unwrap();
+                assert_eq!(hook.1.unwrap().unwrap().value, shown, "{url}");
+            }
+        }
+    }
+
+    /// A mistake in the file is shown where it is, but not what it may hide.
+    #[test]
+    fn a_parse_error_shows_no_url() {
+        for (text, line) in [
+            (
+                "[server.access]\nhook = \"http://127.0.0.1:9000/s3cret\n",
+                "line 2",
+            ),
+            (
+                "[server.access]\n\nhok = \"http://127.0.0.1/\u{fc}s3cret\"\n",
+                "line 3",
+            ),
+        ] {
+            let said = GlobalConfig::from_toml(text).unwrap_err().to_string();
+            assert!(said.contains(line), "{said}");
+            assert!(!said.contains("s3cret"), "{said}");
+        }
+        let said = GlobalConfig::from_toml("default_format = 3\n").unwrap_err();
+        assert!(said.to_string().contains("default_format = 3"), "{said}");
     }
 
     #[test]

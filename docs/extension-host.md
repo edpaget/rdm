@@ -1126,7 +1126,10 @@ entry as none.
 An adapter that decides what each caller may do writes `adapter.access`
 (`rdm_host::adapter::ACCESS_CONTEXT`): the highest level the call's request
 can use, `"read"`, `"write"`, `"commit"` or `"sync"`, each including the ones
-before it. `rdm serve` sets it for every call. It is there for a page to leave
+before it. `rdm serve` sets it for every call. Where an
+[authorization hook](rest-api.md#authorization-hook) decides, a `GET` route
+answering in `text/html` is told the highest level the hook would allow for a
+later request, and every other call the level this one was allowed. It is there for a page to leave
 out a control that would be refused, and enforces nothing: what the request
 may not do is refused where it is done
 ([Guarding calls](#guarding-calls)). Read it with

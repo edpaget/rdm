@@ -26,8 +26,8 @@ a scheme, port, path or wildcard, or an IPv6 address) stops the start. See
 [Request-forgery check](#request-forgery-check).
 
 The `--access-*` flags limit what each request may do by what a proxy in front of
-the server says of its user. Without them, every request may do everything the
-server does. See [Access levels](#access-levels).
+the server says of its user, or by what a service of yours answers. Without
+them, every request may do everything the server does. See [Access levels](#access-levels).
 
 `--allow-sync` lets requests fetch, pull and push the plan repo's git remotes,
 and `--sync-timeout <SECONDS>` says how long one may wait. See
@@ -140,8 +140,8 @@ subscriber sees `web`'s as the event's `operation`.
 - **`X-Rdm-Actor: <name>`** names the actor of every call the request makes
   (trimmed; blank is none). It is the client's own word: with
   [access levels](#access-levels) on, it is ignored, and the actor is the user
-  the proxy names. `review.start` takes it as the author when none
-  is given (`POST /projects/:project/reviews` still defaults a blank
+  the proxy or the authorization hook names. `review.start` takes it as the
+  author when none is given (`POST /projects/:project/reviews` still defaults a blank
   `author` to `api`), `review.list`'s `mine` reads it, and a gate override
   records it.
 - **`override_gate: "<reason>"`** on `PATCH …/tasks/:task` and
@@ -454,7 +454,9 @@ By default the server asks nobody who they are: every request that passes the
 [request-forgery check](#request-forgery-check) may read, write and commit, and
 with [`--allow-sync`](#syncing-with-a-remote) also sync. Behind a proxy that
 knows its users, such as [Tailscale Serve](https://tailscale.com/kb/1312/serve)
-or [Cloudflare Access](#behind-cloudflare-access), it can give each user a level instead. Each level includes the ones before it:
+or [Cloudflare Access](#behind-cloudflare-access), it can give each user a level
+instead, and an [authorization hook](#authorization-hook) can decide about each
+request. Each level includes the ones before it:
 
 | Level | Allows |
 |---|---|
@@ -475,8 +477,9 @@ or [Cloudflare Access](#behind-cloudflare-access), it can give each user a level
 - **The web pages** offer to commit, discard, fetch, pull and push only to a
   request that may.
   Forms that edit stay, and show the refusal.
-- **The user the proxy names is the actor** of every call the request makes,
-  and `X-Rdm-Actor` is ignored. A review's `author` is a field of the document:
+- **The user the proxy or the hook names is the actor** of every call the
+  request makes, and `X-Rdm-Actor` is ignored. If the hook names none, there is
+  no actor. A review's `author` is a field of the document:
   it is still what the client or the form gives.
 
 ### Access settings
@@ -491,6 +494,9 @@ configuration, `~/.config/rdm/config.toml`, has under `[server.access]`:
 | `--access-capability <NAME>` | `RDM_SERVER_ACCESS_CAPABILITY` | `capability` | the capability in it that holds the level |
 | `--access-level <LEVEL>` | `RDM_SERVER_ACCESS_LEVEL` | `level` | one level for every named user, instead of a capability |
 | `--access-cloudflare` | `RDM_SERVER_ACCESS_CLOUDFLARE`, `1` or `0` | `cloudflare`, `true` or `false` | take the user from [Cloudflare Access's token](#behind-cloudflare-access); turns access levels on |
+| `--access-hook <URL>` | `RDM_SERVER_ACCESS_HOOK` | `hook` | ask the [authorization hook](#authorization-hook) at this URL; turns access levels on |
+| `--access-hook-headers <NAMES>` | `RDM_SERVER_ACCESS_HOOK_HEADERS` | `hook_headers` | the headers of a request that the hook is sent, with commas between them |
+| `--access-hook-timeout <SECONDS>` | `RDM_SERVER_ACCESS_HOOK_TIMEOUT` | `hook_timeout`, a number | how long the hook has for each answer, from 1 to 60; 5 when none is given |
 
 - The user comes from one place. Give one of these, and nothing else:
 
@@ -499,10 +505,11 @@ configuration, `~/.config/rdm/config.toml`, has under `[server.access]`:
   | a proxy's header | the user header, the capability and its header | the level the capability holds |
   | a proxy's header | the user header and a level | that level |
   | Cloudflare Access's token | `cloudflare` and a level | that level |
+  | the authorization hook | the hook and its headers, and its timeout if you like | what the hook allows |
 
 - Any other combination stops the start, wherever its parts were given, as does a
-  header, level or capability that is not valid and a variable that is set but
-  blank. No mistake here leaves the server open. A `cloudflare` that is off counts
+  header, level, capability, URL or timeout that is not valid and a variable that
+  is set but blank. No mistake here leaves the server open. A `cloudflare` that is off counts
   as not given.
 - The server says at start what it goes by. Check that line after a change.
 - The plan repo's `rdm.toml` cannot set any of this, since a pull could widen
@@ -585,9 +592,102 @@ without the token.
 `--access-capability` and its header do not go with it. Cloudflare sets no such
 header, so a client could send one and choose its own level.
 
+### Authorization hook
+
+With `--access-hook <URL> --access-hook-headers <NAMES>` the server asks an HTTP
+service of yours about each request, before it runs anything.
+[Running the server](running-the-server.md#asking-a-service-of-your-own) says when
+to use one.
+
+```bash
+rdm serve --port 8400 \
+  --access-hook http://127.0.0.1:9000/authorize \
+  --access-hook-headers Authorization
+```
+
+**The question** is a `POST` to the URL:
+
+```http
+POST /authorize HTTP/1.1
+Content-Type: application/json
+Accept: application/json
+Authorization: Bearer eyJhbGciOi...
+
+{"level": "write", "operation": "web.task-update"}
+```
+
+- Each header you named is there as the request had it, under the same name. One
+  the request lacks is left out, and the hook is still asked, so it can let
+  anonymous requests read. A request that has one twice is refused, and the hook
+  is not asked.
+- `level` is the [level](#access-levels) the request needs, and `operation` is
+  what it runs:
+
+  | The request | `level` | `operation` |
+  |---|---|---|
+  | `POST /ops/<name>` of an operation that is served | what the [policy of `/ops`](#policy) says | its name, such as `task.update` |
+  | a web page or another route of an extension | `write` if it writes, else `read` | the route's own, such as `web.task-update` for `PATCH /projects/:project/tasks/:task` |
+  | anything else: `GET /ops`, a document, an asset, a path or an operation that does not exist or is not served | `read` | `null` |
+
+  The web pages' operations are named `web.*`, and are not those of `/ops`, even
+  where they do the same. Under `--autocommit` a write is asked as `commit`.
+- **For a web page there are up to two more questions**, at the same time, once
+  the page itself is allowed: `commit`, and `sync` on a server with
+  [`--allow-sync`](#syncing-with-a-remote), each with `operation` `null`. They
+  only decide which buttons the page shows. Whoever presses one makes a request
+  of its own, which is asked about as any other.
+- A later version may add properties to the question. Ignore those you do not
+  know.
+
+**The answer** is `200` with a JSON object of `allow` and, if you like, `user`:
+
+| The hook answers | The request |
+|---|---|
+| `200` and `{"allow": true}` | runs, without an actor |
+| `200` and `{"allow": true, "user": "ed@example.com"}` | runs, with that user as the actor |
+| `200` and `{"allow": false}`, or `401` or `403` with whatever body | is refused |
+| any other status, a redirect included; a body longer than 4 KiB; anything but that JSON, with an unknown or repeated property too; a `user` that is blank, longer than 256 bytes, or holds a control character or line break | is refused |
+| nothing complete within the timeout, or cannot be reached | is refused |
+
+- A refusal is a `403`. Nothing was read, run or written.
+- For the last two rows the server also prints a `WARN:` line that says what was
+  wrong, without what the hook was sent or said. **While the hook is down, nobody
+  gets in.**
+- An allowed request may do what it was asked about, and no more: an operation
+  that says it only reads and then writes is refused.
+- **Never answer with a credential as `user`.** It is stored and shown.
+
+What to know when you write one:
+
+- **It is asked about every request**, those for a page's scripts and styles
+  included. Nothing is kept, so a permission that you take away is gone at the
+  next request. Keep it quick.
+- **Allow the levels below a level too.** Somebody who may `write` but not `read`
+  sees no page to write from.
+- **It runs on the same machine.** The URL is `http://` with `localhost` or a
+  loopback address, since the hook is sent credentials. To ask a service elsewhere,
+  or over TLS, run a small one here that does. Redirects are not followed, and the
+  proxies in `HTTP_PROXY` and similar variables are not used.
+- Any header can be sent, but for those that HTTP, browsers or rdm use themselves,
+  such as `Host`, `Origin`, `Content-Type`, `Sec-*` and `X-Rdm-*`.
+- **If its URL holds a secret**, in the path or the query, give it in your
+  configuration or the variable: other users of the machine can see a program's
+  arguments. rdm shows only the scheme, host and port, in `rdm config get` too.
+
+`GET /healthz` is answered without the hook, and a request that the checks for its
+[host](#allowed-hosts) or for [forgery](#request-forgery-check) refuse never reaches
+it.
+
+The server starts with a hook on any `--bind`, not only on loopback. On another
+address the headers must prove who is calling by themselves, as a token does and a
+plain user name does not. They also cross that network unencrypted, unless
+something in front of the server adds TLS.
+
 ### Who can still get in
 
-The headers are only as good as the way to the server:
+A proxy's headers, Cloudflare's token included, are only as good as the way to
+the server. What an [authorization hook](#authorization-hook) lets in is up to the
+hook. The first three of these are about the headers of a proxy:
 
 - **Only the proxy may reach the server.** It believes the headers only while it
   is bound to loopback, and does not start on any other `--bind` with them.
@@ -599,7 +699,7 @@ The headers are only as good as the way to the server:
   Cloudflare it is `cloudflared`'s validation that catches a forged token.
 - **Do not expose the server publicly**, through Tailscale Funnel or otherwise,
   except behind a Cloudflare Access application that covers its whole hostname.
-  It limits what a known user may do; it is not made to face strangers.
+  rdm limits what a known user may do; it is not made to face strangers.
 - **A trusted executable extension runs as the server's user**, whoever the
   request is from. What it does through rdm is held to the request's level;
   what it does by itself is not.

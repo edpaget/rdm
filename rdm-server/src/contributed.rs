@@ -4,7 +4,8 @@
 //! A host is built per request, and a trusted executable's manifest can
 //! change while the server runs, so the path is resolved on the request's
 //! own host ([`ExtensionHost::resolve`]) and never added to the axum
-//! router.
+//! router. When an authorization hook was asked about the request first, that
+//! is the host the question was made from ([`BuiltHost`]).
 //!
 //! - A **route** runs as one top-level call of its operation
 //!   ([`Session::serve_route`]): one changeset, one `validate`, one commit.
@@ -46,10 +47,11 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use percent_encoding::percent_decode_str;
+use rdm_host::adapter::AccessLevel;
 use rdm_host::ui::{LayoutAnswer, LayoutRequest};
 use rdm_host::{
-    AssetSpec, HttpBody, Resolved, RouteMethod, RouteRequest, RouteResponse, RouteSpec, SetCookie,
-    http,
+    AssetSpec, ExtensionHost, HttpBody, Resolved, RouteMethod, RouteRequest, RouteResponse,
+    RouteSpec, SetCookie, http,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -57,7 +59,8 @@ use sha2::{Digest, Sha256};
 use crate::access::Access;
 use crate::content_type::{self, ResponseFormat, negotiate};
 use crate::error::problem_response;
-use crate::host::{RequestCall, Session, home};
+use crate::hook::Question;
+use crate::host::{BuiltHost, RequestCall, Session, home};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
 use crate::state::AppState;
@@ -109,6 +112,48 @@ pub(crate) async fn serve(
     response
 }
 
+/// What an authorization hook is asked about a request for `path` that no
+/// route of the server's own answers: the level of the operation that serves
+/// it on `host`, and, when that makes a [page](makes_page), what else the page
+/// could offer. Anything but a route is a read of nothing.
+pub(crate) fn question(
+    state: &AppState,
+    host: &ExtensionHost<'_>,
+    method: &Method,
+    path: &str,
+    headers: &HeaderMap,
+) -> (Question, Vec<AccessLevel>) {
+    let Resolved::Route { route, .. } = host.resolve(method.as_str(), path) else {
+        return (Question::read(), Vec::new());
+    };
+    let mutates = host.operation(&route.op).is_none_or(|(_, op)| op.mutates);
+    let question = Question {
+        level: state.operation_level(mutates),
+        operation: Some(route.op.clone()),
+    };
+    let mut offers = Vec::new();
+    if makes_page(route, media_type(route, headers)) {
+        if host.operation("repo.commit").is_some() {
+            offers.push(AccessLevel::Commit);
+        }
+        if state.sync.is_some() && host.operation("remote.fetch").is_some() {
+            offers.push(AccessLevel::Sync);
+        }
+    }
+    (question, offers)
+}
+
+/// The media type `route` answers a request with `headers` in.
+fn media_type<'r>(route: &'r RouteSpec, headers: &HeaderMap) -> &'r str {
+    let produces: Vec<&str> = route.produces.iter().map(String::as_str).collect();
+    negotiate(headers, &produces)
+}
+
+/// Whether `route`, answering in `media_type`, makes a page.
+fn makes_page(route: &RouteSpec, media_type: &str) -> bool {
+    route.method == RouteMethod::Get && media_type == "text/html"
+}
+
 /// How long `body` is, when it is known.
 fn http_body_length(body: &Body) -> Option<u64> {
     axum::body::HttpBody::size_hint(body).exact()
@@ -123,7 +168,11 @@ fn answer(
     body: &Bytes,
     format: ResponseFormat,
 ) -> Response {
-    let host = state.host();
+    let built = parts
+        .extensions
+        .get::<BuiltHost>()
+        .and_then(BuiltHost::take);
+    let host = built.unwrap_or_else(|| state.host());
     let home = home(&host);
     let path = parts.uri.path();
     let (extension, route, params, mount) = match host.resolve(parts.method.as_str(), path) {
@@ -161,8 +210,7 @@ fn answer(
             return unwritten(problem(StatusCode::BAD_REQUEST, detail, format, home));
         }
     };
-    let produces: Vec<&str> = route.produces.iter().map(String::as_str).collect();
-    let media_type = negotiate(&parts.headers, &produces);
+    let media_type = media_type(&route, &parts.headers);
     let format = format_of(media_type);
     let query = match query_pairs(&parts.uri) {
         Ok(query) => query,
@@ -201,7 +249,7 @@ fn answer(
         pages: host.pages().clone(),
     };
     let mut session = Session::over(state, host, call);
-    if route.method == RouteMethod::Get && media_type == "text/html" {
+    if makes_page(&route, media_type) {
         session.note_uncommitted();
         session.note_sync();
     }

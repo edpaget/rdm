@@ -76,6 +76,27 @@ pub fn set_field(config: &mut GlobalConfig, key: &str, value: &str) -> Result<()
             let on = rdm_core::config::parse_switch(key, value).map_err(|e| e.to_string())?;
             access(config).cloudflare = Some(on);
         }
+        "server.access.hook" => {
+            // The value is not repeated: it may hold a secret.
+            if value.trim().is_empty() {
+                return Err(format!("{key} must be the URL of the hook"));
+            }
+            access(config).hook = Some(value.to_string().into());
+        }
+        "server.access.hook_headers" => {
+            if !value.split(',').map(str::trim).all(is_header_name) {
+                return Err(format!(
+                    "invalid {key}: it must hold names of headers, such as `Authorization`, \
+                     with commas between them"
+                ));
+            }
+            access(config).hook_headers = Some(value.to_string());
+        }
+        "server.access.hook_timeout" => {
+            let secs =
+                rdm_core::config::parse_hook_timeout(key, value).map_err(|e| e.to_string())?;
+            access(config).hook_timeout = Some(secs);
+        }
         "server.allow_sync" => {
             let on = rdm_core::config::parse_switch(key, value).map_err(|e| e.to_string())?;
             config
@@ -116,11 +137,16 @@ fn access(config: &mut GlobalConfig) -> &mut GlobalAccessConfig {
 ///
 /// `rdm serve` refuses more: a header clients send for a purpose of its own.
 fn header_name(key: &str, value: &str) -> Result<String, String> {
-    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-    if value.is_empty() || !value.bytes().all(token) {
+    if !is_header_name(value) {
         return Err(format!(
             "invalid {key}: `{value}` is not the name of a header, such as `Tailscale-User-Login`"
         ));
     }
     Ok(value.to_string())
+}
+
+/// Whether `value` is written as the name of an HTTP header.
+fn is_header_name(value: &str) -> bool {
+    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+    !value.is_empty() && value.bytes().all(token)
 }

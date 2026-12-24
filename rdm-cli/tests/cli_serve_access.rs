@@ -18,11 +18,9 @@ mod serve;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use rdm_devtools::ext_fixture::Scenario;
 use serde_json::{Value, json};
 
-use ext_fixture::{Fixture, path_str};
-use sandbox::git_test_support::git;
+use ext_fixture::{Fixture, trusted_routes};
 use serve::{Response, Served};
 
 const USER: &str = "Tailscale-User-Login";
@@ -97,45 +95,6 @@ fn granted(
     served.request(method, path, &headers, &body)
 }
 
-/// Installs the executable fixture `fx`, with its routes, and trusts it.
-fn trusted_routes(fx: &Fixture) {
-    let scenario = Scenario {
-        routes: true,
-        sneaks: true,
-        ..Scenario::new("fx")
-    };
-    let exe = fx.install("rdm-ext-fx", scenario);
-    fx.write_global(&format!(
-        "[extensions.trusted.fx]\npath = {:?}\n",
-        path_str(&exe)
-    ));
-}
-
-/// What git says of the plan repo's working tree and its last commit.
-fn state_of(fx: &Fixture) -> (String, String) {
-    let said = |args: &[&str]| String::from_utf8(git(fx.root.path(), args).stdout).unwrap();
-    (
-        said(&["status", "--porcelain", "--untracked-files=all"]),
-        said(&["log", "-1", "--format=%H %s"]),
-    )
-}
-
-/// Runs `rdm serve` with `args` and `env`, which must not start, and returns
-/// what it says.
-fn refused(fx: &Fixture, args: &[&str], env: &[(&str, &str)]) -> String {
-    let out = fx
-        .rdm()
-        .envs(env.iter().copied())
-        .args(["serve", "--port", "0"])
-        .args(args)
-        .output()
-        .unwrap();
-    let said = String::from_utf8(out.stderr).unwrap();
-    assert_eq!(out.status.code(), Some(1), "{args:?} {env:?}: {said}");
-    assert!(!said.contains("listening"), "{said}");
-    said
-}
-
 #[test]
 fn without_settings_a_loopback_request_reads_writes_and_commits() {
     let fx = Fixture::new();
@@ -164,7 +123,7 @@ fn without_settings_a_loopback_request_reads_writes_and_commits() {
     assert!(page.body.contains("Commit changes"), "{}", page.body);
     let committed = served.post("/ops/repo.commit", &json!({ "message": "edit it" }));
     assert_eq!(committed.status, 200, "{}", committed.body);
-    let (dirty, head) = state_of(&fx);
+    let (dirty, head) = fx.committed_and_not();
     assert_eq!(dirty, "");
     assert!(head.ends_with(" edit it\n"), "{head}");
 }
@@ -233,7 +192,7 @@ fn an_executable_s_write_from_a_read_only_route_is_refused() {
     let fx = Fixture::new();
     trusted_routes(&fx);
     let served = Served::start(&fx, &PROXIED);
-    let before = state_of(&fx);
+    let before = fx.committed_and_not();
     for path in ["/x/fx/sneak", "/x/fx/sneak?swallow"] {
         let answer = granted(&served, Some("read"), ("GET", path, &Value::Null));
         assert_eq!(answer.status, 403, "{path}: {}", answer.body);
@@ -244,7 +203,7 @@ fn an_executable_s_write_from_a_read_only_route_is_refused() {
         );
         assert_eq!(answer.header("x-rdm-staged"), None);
     }
-    assert_eq!(state_of(&fx), before, "something was written");
+    assert_eq!(fx.committed_and_not(), before, "something was written");
 }
 
 #[cfg(unix)]
@@ -315,22 +274,22 @@ fn a_cloudflare_user_has_the_operator_s_level() {
     let started = ask(("POST", "/ops/review.start", &input));
     assert_eq!(started.status, 200, "{}", started.body);
     assert_eq!(started.json()["output"]["author"], "ed@example.com");
-    let before = state_of(&fx);
+    let before = fx.committed_and_not();
     let message = json!({ "message": "m" });
     let commit = ask(("POST", "/ops/repo.commit", &message));
     assert_eq!(commit.status, 403, "{}", commit.body);
     assert!(commit.body.contains("needs the `commit` level"));
-    assert_eq!(state_of(&fx), before);
+    assert_eq!(fx.committed_and_not(), before);
 }
 
 #[test]
 fn a_request_without_a_usable_token_is_refused() {
     let fx = Fixture::new();
     let served = Served::start(&fx, &CLOUDFLARE);
-    let before = state_of(&fx);
+    let before = fx.committed_and_not();
     let good = token(&json!({ "email": "ed@example.com" }));
     let service = token(&json!({ "common_name": "e367.access", "sub": "", "type": "app" }));
-    let edit = json!({ "title": "Edited" });
+    let edit = json!({ "tags": ["edited"] });
     let new = json!({ "project": "p", "slug": "new", "title": "New" });
     for (tokens, says) in [
         (&[][..], "carries no Cloudflare Access token"),
@@ -348,7 +307,7 @@ fn a_request_without_a_usable_token_is_refused() {
             assert!(answer.body.contains(says), "{says}: {}", answer.body);
         }
     }
-    assert_eq!(state_of(&fx), before, "something was written");
+    assert_eq!(fx.committed_and_not(), before, "something was written");
 }
 
 #[test]
@@ -383,7 +342,7 @@ fn proxy_headers_need_a_loopback_bind() {
     for proxied in [&PROXIED[..], &CLOUDFLARE] {
         for bind in ["0.0.0.0", "::", "192.0.2.1", "rdm.example"] {
             let args = [proxied, &["--bind", bind]].concat();
-            let said = refused(&fx, &args, &[]);
+            let said = fx.refuses_to_serve(&args, &[]);
             assert!(
                 said.contains("only believed on a loopback bind")
                     && said.contains("--bind 127.0.0.1"),
@@ -432,7 +391,7 @@ fn access_settings_that_make_no_sense_stop_the_start() {
             "RDM_SERVER_ACCESS_CLOUDFLARE",
         ),
     ] {
-        let said = refused(&fx, args, env);
+        let said = fx.refuses_to_serve(args, env);
         assert!(said.contains(says), "{args:?} {env:?}: {said}");
     }
 }
@@ -487,11 +446,10 @@ fn a_user_configuration_that_cannot_be_read_stops_the_start() {
         "default_format = \"xml\"\n".to_string(),
     ] {
         fx.write_global(&broken);
-        let said = refused(&fx, &[], &[]);
+        let said = fx.refuses_to_serve(&[], &[]);
         assert!(said.contains("config.toml"), "{broken}: {said}");
         // Not even with settings of its own: which of them win is not known.
-        refused(
-            &fx,
+        fx.refuses_to_serve(
             &["--access-user-header", USER, "--access-level", "read"],
             &[],
         );
@@ -514,12 +472,12 @@ fn a_user_configuration_that_may_not_be_read_stops_the_start() {
     if std::fs::read(&global).is_ok() {
         return;
     }
-    assert!(refused(&fx, &[], &[]).contains("config.toml"));
+    assert!(fx.refuses_to_serve(&[], &[]).contains("config.toml"));
     mode(&global, 0o600);
     // Nor one that cannot even be told to exist.
     let dir = global.parent().unwrap();
     mode(dir, 0o000);
-    let said = refused(&fx, &[], &[]);
+    let said = fx.refuses_to_serve(&[], &[]);
     mode(dir, 0o700);
     assert!(said.contains("config.toml"), "{said}");
 }
@@ -560,5 +518,5 @@ fn access_settings_in_the_plan_repo_are_ignored_with_a_warning() {
     warned(&served, &["server.access.level"]);
     assert!(!may_write(&served));
     drop(served);
-    refused(&fx, &["--access-user-header", USER], &[]);
+    fx.refuses_to_serve(&["--access-user-header", USER], &[]);
 }

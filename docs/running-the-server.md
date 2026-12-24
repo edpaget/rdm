@@ -4,13 +4,14 @@
 repo your other `rdm` commands use. For a second plan repo, run a second server
 on another port.
 
-There are three ways to run it:
+There are four ways to run it:
 
 | | Who can reach it | What they may do |
 |---|---|---|
 | [On your own machine](#on-your-own-machine) | programs on that machine, your browser included | everything the server does |
 | [Shared over Tailscale Serve](#sharing-it-over-tailscale-serve) | also the people your tailnet policy lets in | what the policy grants each of them: read, write, commit or sync |
 | [Shared over Cloudflare Tunnel](#sharing-it-over-cloudflare-tunnel), not yet tried against a real tunnel | also the people your Cloudflare Access policy lets in | one level for all of them, which you choose |
+| [With a service of your own that decides](#asking-a-service-of-your-own) | whoever can reach the address you give the server | what the service answers for each request |
 
 This guide says how to set up each one. [REST API](rest-api.md) has the
 reference.
@@ -24,15 +25,17 @@ reference.
 - **Shared over Cloudflare, it has a public hostname.** Two things keep strangers
   out: a Cloudflare Access application in front of the whole hostname, and
   `cloudflared` checking the token of every request. Both must be on.
-- **Shared, programs on the machine can still claim to be anyone**, so you still
-  trust all of them.
+- **Shared in either way, programs on the machine can still claim to be anyone**,
+  so you still trust all of them.
+- **With a service of your own, it is as safe as that service.** It must check a
+  secret in each request, such as a token, and not believe a plain name.
 - **Web pages from elsewhere are not trusted.** When one is open in a browser on
   the machine and tries to change something, the server refuses. See
   [Request-forgery check](rest-api.md#request-forgery-check).
 - **The server is not meant for the public internet.** Do not put it behind
   Tailscale Funnel or a public proxy other than a Cloudflare Tunnel set up as
-  below. Do not share it by giving `--bind` another
-  address either: the server then asks nobody who they are.
+  below. Do not share it by giving `--bind` another address either: without a
+  service of your own, the server then asks nobody who they are.
 - **Whoever may read can read everything**: every project in the plan repo and,
   where a project's source repository is configured as a local path, possibly
   the files committed there. See the [policy of `/ops`](rest-api.md#policy).
@@ -321,7 +324,8 @@ It must print a line that begins with
 `--access-level` is what everyone the Access policy lets in may do: `read`,
 `write`, `commit` or `sync`, as in [the table above](#step-1-the-tailnet-policy).
 With `write`, people save edits, and you commit them at the shell with
-`rdm commit --changeset web-ui`. There is no level per person.
+`rdm commit --changeset web-ui`. There is no level per person: for that,
+[ask a service of your own](#asking-a-service-of-your-own).
 
 ### Step 3: the tunnel
 
@@ -374,10 +378,59 @@ cloudflared tunnel run <TUNNEL_UUID>
 
 - **A request without a token.**
 - **A program that logs in with a Cloudflare service token**: its token names no
-  user.
+  user. To let one in, [ask a service of your own](#asking-a-service-of-your-own)
+  instead.
 
 As with Tailscale, the server does not start with any other `--bind` than a
 loopback address.
+
+## Asking a service of your own
+
+Use this when something you run already decides who may do what, from an
+`Authorization` header, a session cookie or the like, or when neither setup above
+fits. It also suits one that is close: a hook that is sent
+`Cf-Access-Jwt-Assertion` can check that token's signature itself, and give each
+person a level.
+
+You write a small HTTP service, a hook, that runs on the server's machine. For
+each request rdm sends it the headers you name, and asks whether the request may
+have a level for an operation:
+
+```json
+{"level": "write", "operation": "web.task-update"}
+```
+
+It answers whether to allow it, and who it is:
+
+```json
+{"allow": true, "user": "ed@example.com"}
+```
+
+Then start rdm with the hook's address and the headers it needs:
+
+```bash
+rdm serve --port 8400 --changeset web-ui \
+  --access-hook http://127.0.0.1:9000/authorize \
+  --access-hook-headers Authorization
+```
+
+It must print a line that begins with
+`rdm serve: access from the authorization hook`. Behind a proxy, also set
+`--allowed-host` to the name in the browser's address bar.
+
+- **A browser does not send `Authorization` by itself**, and rdm never asks it to
+  log in: it answers `403`. So the header alone serves programs, not the web UI.
+  For the web UI, put a proxy in front that adds a header to each request, or
+  name `Cookie` if another service on the same hostname sets a session cookie.
+- **While the hook is down, too slow or answers something rdm does not
+  understand, every request is refused.** rdm prints a `WARN:` line that says
+  which.
+- **The hook is asked about every request**, so it must be quick.
+- With another `--bind` than loopback, the headers cross that network
+  unencrypted.
+
+[Authorization hook](rest-api.md#authorization-hook) has all the questions and
+answers.
 
 ## When it does not work
 
@@ -389,7 +442,9 @@ loopback address.
 | `403`, "carries no Cloudflare Access token" | the request did not come through the tunnel; or the hostname has no Access application; or `cloudflared` does not pass the token on |
 | `403`, "token names no user" | the request was made with a Cloudflare service token |
 | `403`, "could not read this request's … header" | the `WARN:` line the server printed, which says what is wrong |
-| No commit or sync buttons | whether anything is uncommitted, for the commit buttons; the user's level; `--allow-sync` for the sync buttons; JavaScript |
+| `403`, "authorization hook did not allow this request" | your hook said no; `Authorization` is missing if you use a browser without a proxy that adds it |
+| `403`, "authorization hook gave no answer this server can use" | whether the hook runs, and the `WARN:` line the server printed |
+| No commit or sync buttons | whether anything is uncommitted, for the commit buttons; the user's level, or what the hook answers for `commit` and `sync`; `--allow-sync` for the sync buttons; JavaScript |
 | A sync fails for want of a password or key | run `rdm remote fetch` at a shell as the user who runs the server |
 
 ## A plan directory that is not a git repository

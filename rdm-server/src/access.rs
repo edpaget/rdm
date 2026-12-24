@@ -2,10 +2,11 @@
 //!
 //! [`AccessPolicy::decide`] reads a request's headers and gives its
 //! [`Access`]: the highest [`AccessLevel`] it has, and who is calling. The
-//! router asks it in one layer in front of every route but `/healthz`, and
-//! refuses (403) a request that has not even `read`. Nothing else makes an
-//! [`Access`], and no [`Session`](crate::host::Session) opens without one, so
-//! a route added later cannot forget to ask.
+//! router asks it, or the operator's hook ([below](#an-authorization-hook)), in
+//! one layer in front of every route but `/healthz`, and refuses (403) a
+//! request that has not even `read`. Nothing else makes an [`Access`], and no
+//! [`Session`](crate::host::Session) opens without one, so a route added later
+//! cannot forget to ask.
 //!
 //! What a level allows is decided by what a request goes on to do, not by its
 //! path or its method:
@@ -27,25 +28,55 @@
 //! it or for whom: `cloudflared` does that before it passes the request on,
 //! when its `access.required` is set. Looking at one of them here, without the
 //! signature, would stop nobody who can write the header.
+//!
+//! # An authorization hook
+//!
+//! Under [`AccessPolicy::Hook`] a service of the operator's decides
+//! ([`crate::hook`]). The layer asks it once per request, before the body is
+//! read, a lock is taken or anything runs, whether the request may have the
+//! level that what it asks for takes:
+//!
+//! | The request | The level | The operation |
+//! |---|---|---|
+//! | `POST /ops/{name}` of an operation that is served | the operation's | `name` |
+//! | an extension's route, the web pages' included | what its operation takes | the route's |
+//! | anything else | `read` | none |
+//!
+//! It then has exactly that level, so an operation that does more than it
+//! declares is refused where it does it, as for everybody. To tell the
+//! operation, the layer builds the request's host, which the handler then
+//! runs it on ([`BuiltHost`]).
+//!
+//! A page is told what it may offer ([`AppState::usable_level`]). So for one
+//! that may be read the layer also asks for `commit`, and for `sync` when the
+//! server lets requests sync, with no operation. The answers decide what the
+//! page offers, and nothing about what the request may do.
 
 use std::fmt;
 use std::str::FromStr;
 
-use axum::extract::{FromRequestParts, Request, State};
+use axum::RequestPartsExt;
+use axum::extract::{FromRequestParts, MatchedPath, Path, Request, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderName, StatusCode};
+use axum::http::{HeaderMap, HeaderName, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use rdm_host::ExtensionError;
 use rdm_host::adapter::AccessLevel;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::content_type::{ResponseFormat, negotiate};
+use crate::contributed;
 use crate::error::problem_response;
+use crate::handlers::ops;
+use crate::hook::{AuthorizationHook, HookFailure, Question};
+use crate::host::BuiltHost;
 use crate::problem::ProblemDetail;
+use crate::router::OPERATION;
 use crate::state::{AppState, MutationPolicy};
 
 /// The header naming who is making a request, by the caller's own word: the
@@ -88,6 +119,11 @@ pub enum AccessPolicy {
     /// validated it: see the [module](self). A request without one, or whose
     /// token names no user, has no access.
     CloudflareAccess(AccessLevel),
+    /// A service of the operator's says, for each request, whether it may run
+    /// and whose it is: see [below](self#an-authorization-hook). It judges the
+    /// request's credentials itself, so the server need not be bound to
+    /// loopback.
+    Hook(AuthorizationHook),
 }
 
 /// What a user the proxy names may do.
@@ -214,14 +250,19 @@ const RESERVED: &[&str] = &[
     "via",
 ];
 
+/// Whether header `name` has a meaning of its own.
+pub(crate) fn is_reserved(name: &HeaderName) -> bool {
+    let name = name.as_str();
+    RESERVED.contains(&name) || name.starts_with("x-rdm-") || name.starts_with("sec-")
+}
+
 impl FromStr for ProxyHeader {
     type Err = InvalidProxyHeader;
 
     fn from_str(given: &str) -> Result<Self, Self::Err> {
         let name = HeaderName::from_bytes(given.as_bytes())
             .map_err(|_| InvalidProxyHeader::Malformed(given.to_string()))?;
-        let known = name.as_str();
-        if RESERVED.contains(&known) || known.starts_with("x-rdm-") || known.starts_with("sec-") {
+        if is_reserved(&name) {
             return Err(InvalidProxyHeader::Reserved(given.to_string()));
         }
         Ok(ProxyHeader {
@@ -231,8 +272,8 @@ impl FromStr for ProxyHeader {
     }
 }
 
-/// What one request may do and who makes it. Only [`AccessPolicy::decide`]
-/// makes one.
+/// What one request may do and who makes it. Only [`AccessPolicy::decide`] and
+/// the router's layer make one.
 ///
 /// A handler takes it as an extractor, which refuses (403) a request the
 /// router's layer never saw.
@@ -240,6 +281,9 @@ impl FromStr for ProxyHeader {
 pub struct Access {
     level: AccessLevel,
     actor: Option<String>,
+    /// The highest level a page may offer its reader, above `level`, which
+    /// alone says what the request may do.
+    offers: Option<AccessLevel>,
 }
 
 impl Access {
@@ -251,7 +295,8 @@ impl Access {
 
     /// Who is calling: under [`AccessPolicy::Open`] who the request says, if
     /// it says; under [`AccessPolicy::ProxyHeaders`] who the proxy says; under
-    /// [`AccessPolicy::CloudflareAccess`] who the token says.
+    /// [`AccessPolicy::CloudflareAccess`] who the token says; under
+    /// [`AccessPolicy::Hook`] who the hook says, if it says.
     #[must_use]
     pub fn actor(&self) -> Option<&str> {
         self.actor.as_deref()
@@ -282,6 +327,13 @@ pub enum Denied {
     /// The server is not bound to loopback, so its proxy's headers prove
     /// nothing.
     Exposed,
+    /// The authorization hook did not allow the request.
+    HookRefused,
+    /// The authorization hook gave no answer the server can use.
+    HookFailed(HookFailure),
+    /// The request was judged by its headers alone, on a server that asks an
+    /// authorization hook.
+    NotAsked,
 }
 
 impl fmt::Display for Denied {
@@ -305,6 +357,34 @@ impl fmt::Display for Denied {
                 "This server is not bound to loopback, so it does not believe its proxy's \
                  headers and this request has no access.",
             ),
+            Denied::HookRefused => {
+                f.write_str("The authorization hook did not allow this request.")
+            }
+            Denied::HookFailed(_) => f.write_str(
+                "The authorization hook gave no answer this server can use, so this request has \
+                 no access.",
+            ),
+            Denied::NotAsked => f.write_str(
+                "The authorization hook was not asked about this request, so it has no access.",
+            ),
+        }
+    }
+}
+
+impl Denied {
+    /// Tells the operator, on stderr, of a refusal that a mistake or a failure
+    /// may have caused.
+    fn warn(&self) {
+        match self {
+            Denied::Unreadable { header, why } => {
+                eprintln!(
+                    "WARN: refused a request whose `{header}` header could not be read: {why}"
+                );
+            }
+            Denied::HookFailed(failure) => {
+                eprintln!("WARN: the authorization hook gave no usable answer: {failure}");
+            }
+            _ => {}
         }
     }
 }
@@ -328,7 +408,7 @@ impl AccessPolicy {
     #[must_use]
     pub fn believes_proxy(&self) -> bool {
         match self {
-            AccessPolicy::Open(_) => false,
+            AccessPolicy::Open(_) | AccessPolicy::Hook(_) => false,
             AccessPolicy::ProxyHeaders { .. } | AccessPolicy::CloudflareAccess(_) => true,
         }
     }
@@ -364,6 +444,10 @@ impl AccessPolicy {
     ///   the token's `email` is no name the server takes.
     /// - [`Denied::NoEmail`] when the token has no `email`.
     ///
+    /// [`Denied::NotAsked`], always, under [`AccessPolicy::Hook`]: a hook is
+    /// asked by the router's layer, which knows what the request is for, so a
+    /// caller that skips the layer is refused.
+    ///
     /// A header that cannot be read refuses the request rather than grant
     /// nothing, so that a mistake in the proxy's configuration shows.
     pub fn decide(&self, headers: &HeaderMap, loopback_only: bool) -> Result<Access, Denied> {
@@ -386,8 +470,13 @@ impl AccessPolicy {
                 let token = read(headers, TOKEN_HEADER, token_email)?.ok_or(Denied::NoToken)?;
                 (*level, Some(token.ok_or(Denied::NoEmail)?))
             }
+            AccessPolicy::Hook(_) => return Err(Denied::NotAsked),
         };
-        Ok(Access { level, actor })
+        Ok(Access {
+            level,
+            actor,
+            offers: None,
+        })
     }
 }
 
@@ -446,7 +535,7 @@ fn user(value: &[u8]) -> Result<String, &'static str> {
 }
 
 /// The user `text` names, trimmed.
-fn user_name(text: &str) -> Result<String, &'static str> {
+pub(crate) fn user_name(text: &str) -> Result<String, &'static str> {
     let name = text.trim();
     if name.is_empty() {
         return Err("the user it names is empty");
@@ -496,7 +585,7 @@ fn token_email(value: &[u8]) -> Result<Option<String>, &'static str> {
 /// `json` as a `T`, a struct, when it is one JSON object in UTF-8 that holds
 /// none of its properties twice. An array of the struct's fields, which serde
 /// takes too, is none.
-fn json_object<T: DeserializeOwned>(json: &[u8]) -> Option<T> {
+pub(crate) fn json_object<T: DeserializeOwned>(json: &[u8]) -> Option<T> {
     let json = std::str::from_utf8(json).ok()?;
     let object = json.trim_start_matches([' ', '\t', '\r', '\n']);
     object
@@ -613,6 +702,17 @@ impl AppState {
         }
     }
 
+    /// The level an operation takes that the host's own policy does not name:
+    /// [`write_level`](Self::write_level) when it `mutates`, else
+    /// [`AccessLevel::Read`].
+    pub(crate) fn operation_level(&self, mutates: bool) -> AccessLevel {
+        if mutates {
+            self.write_level()
+        } else {
+            AccessLevel::Read
+        }
+    }
+
     /// Why a request of `access` may not write, or `None` when it may.
     pub(crate) fn refuses_writes(&self, access: &Access) -> Option<String> {
         let level = self.write_level();
@@ -626,58 +726,161 @@ impl AppState {
         })
     }
 
-    /// The highest level a request of `access` can use: one that has `write`
-    /// but not `commit` can only read where every write is committed, and
-    /// none goes beyond `commit` where no request may sync.
+    /// The highest level the calls of a request of `access` are told of: one
+    /// that has `write` but not `commit` can only read where every write is
+    /// committed, and none goes beyond `commit` where no request may sync.
+    ///
+    /// Where an [authorization hook](crate::access#an-authorization-hook)
+    /// decides, a page is told what its reader may ask for next, which is more
+    /// than the request for the page may do; every other request is told the
+    /// level it was allowed.
     pub(crate) fn usable_level(&self, access: &Access) -> AccessLevel {
-        if access.level < self.write_level() {
+        let level = access.level.max(access.offers.unwrap_or(access.level));
+        if level < self.write_level() {
             AccessLevel::Read
         } else if self.sync.is_none() {
-            access.level.min(AccessLevel::Commit)
+            level.min(AccessLevel::Commit)
         } else {
-            access.level
+            level
         }
     }
 }
 
 /// The layer: refuses a request without access, and gives every other one
 /// its [`Access`].
-pub(crate) async fn guard(
-    State(state): State<AppState>,
-    mut request: Request,
-    next: Next,
-) -> Response {
-    match state.access.decide(request.headers(), state.loopback_only) {
+pub(crate) async fn guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let (mut parts, body) = request.into_parts();
+    let decided = match &state.access {
+        AccessPolicy::Hook(hook) => ask(&state, hook, &mut parts).await,
+        policy => policy
+            .decide(&parts.headers, state.loopback_only)
+            .map_err(Refusal::Denied),
+    };
+    match decided {
         Ok(access) => {
-            request.extensions_mut().insert(access);
-            next.run(request).await
+            parts.extensions.insert(access);
+            next.run(Request::from_parts(parts, body)).await
         }
-        Err(denied) => {
-            if let Denied::Unreadable { header, why } = &denied {
-                eprintln!(
-                    "WARN: refused a request whose `{header}` header could not be read: {why}"
-                );
-            }
-            forbidden(request.headers(), denied.to_string())
+        Err(Refusal::Denied(denied)) => {
+            denied.warn();
+            forbidden(&parts.headers, denied.to_string())
         }
+        Err(Refusal::Failed(err)) => refusal(&parts.headers, ProblemDetail::from(&err)),
     }
 }
 
-/// The 403 saying `detail`, in the format `headers` ask for. Nothing in it
-/// depends on what is served, and its page links to one that every server
-/// has.
-fn forbidden(headers: &HeaderMap, detail: String) -> Response {
-    let available = ["text/html", "application/hal+json", "application/json"];
-    let format = match negotiate(headers, &available) {
-        "text/html" => ResponseFormat::Html,
-        _ => ResponseFormat::HalJson,
+/// Why a request is not let in.
+enum Refusal {
+    /// It has no access.
+    Denied(Denied),
+    /// What it asks for could not be told.
+    Failed(ExtensionError),
+}
+
+impl From<Denied> for Refusal {
+    fn from(denied: Denied) -> Self {
+        Refusal::Denied(denied)
+    }
+}
+
+/// What `hook` lets the request of `parts` do, as the [module](self) says.
+async fn ask(
+    state: &AppState,
+    hook: &AuthorizationHook,
+    parts: &mut Parts,
+) -> Result<Access, Refusal> {
+    let forwarded = hook.forwarded(&parts.headers)?;
+    let (question, offers) = question(state, parts).await.map_err(Refusal::Failed)?;
+    let actor = hook.ask(&forwarded, &question).await?;
+    let may_offer = async |level| {
+        if !offers.contains(&level) {
+            return false;
+        }
+        let question = Question {
+            level,
+            operation: None,
+        };
+        let answer = hook.ask(&forwarded, &question).await;
+        // It hides a control, and refuses nothing.
+        answer.inspect_err(Denied::warn).is_ok()
     };
+    let (commit, sync) = tokio::join!(may_offer(AccessLevel::Commit), may_offer(AccessLevel::Sync));
+    Ok(Access {
+        level: question.level,
+        actor,
+        offers: match (commit, sync) {
+            (true, true) => Some(AccessLevel::Sync),
+            (true, false) => Some(AccessLevel::Commit),
+            // A level includes the ones below it.
+            (false, _) => None,
+        },
+    })
+}
+
+/// What a hook is asked about the request of `parts`, and what else for a
+/// page. The host that was built to tell goes on with the request.
+///
+/// # Errors
+///
+/// An internal one when building the host panicked.
+async fn question(
+    state: &AppState,
+    parts: &mut Parts,
+) -> Result<(Question, Vec<AccessLevel>), ExtensionError> {
+    let nothing = (Question::read(), Vec::new());
+    let route = parts.extensions.get::<MatchedPath>().cloned();
+    let (asked, built) = match route.as_ref().map(MatchedPath::as_str) {
+        // No route of the server's own: an extension's, or none.
+        None => {
+            let (method, path) = (parts.method.clone(), parts.uri.path().to_string());
+            let headers = parts.headers.clone();
+            state
+                .blocking(move |state| {
+                    let host = state.host();
+                    let asked = contributed::question(state, &host, &method, &path, &headers);
+                    (asked, BuiltHost::new(host))
+                })
+                .await?
+        }
+        Some(OPERATION) if parts.method == Method::POST => {
+            // As its handler reads the name, which refuses one that is none.
+            let Ok(Path(name)) = parts.extract::<Path<String>>().await else {
+                return Ok(nothing);
+            };
+            state
+                .blocking(move |state| {
+                    let host = state.host();
+                    let asked = ops::question(state, &host, &name);
+                    ((asked, Vec::new()), BuiltHost::new(host))
+                })
+                .await?
+        }
+        Some(_) => return Ok(nothing),
+    };
+    parts.extensions.insert(built);
+    Ok(asked)
+}
+
+/// The 403 saying `detail`, in the format `headers` ask for.
+fn forbidden(headers: &HeaderMap, detail: String) -> Response {
     let detail = ProblemDetail {
         problem_type: "about:blank".to_string(),
         title: "Forbidden".to_string(),
         status: StatusCode::FORBIDDEN.as_u16(),
         detail: Some(detail),
         instance: None,
+    };
+    refusal(headers, detail)
+}
+
+/// The response of `detail`, in the format `headers` ask for. Nothing else in
+/// it depends on what is served, and its page links to one that every server
+/// has.
+fn refusal(headers: &HeaderMap, detail: ProblemDetail) -> Response {
+    let available = ["text/html", "application/hal+json", "application/json"];
+    let format = match negotiate(headers, &available) {
+        "text/html" => ResponseFormat::Html,
+        _ => ResponseFormat::HalJson,
     };
     problem_response(detail, format, "/ops")
 }
@@ -1176,7 +1379,11 @@ mod tests {
 
     #[test]
     fn a_write_takes_commit_where_every_write_is_committed() {
-        let has = |level| Access { level, actor: None };
+        let has = |level| Access {
+            level,
+            actor: None,
+            offers: None,
+        };
         let staging = AppState::default();
         assert_eq!(staging.write_level(), AccessLevel::Write);
         assert_eq!(staging.refuses_writes(&has(AccessLevel::Write)), None);

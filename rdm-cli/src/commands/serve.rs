@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use rdm_core::config::{
-    DEFAULT_SYNC_TIMEOUT, GlobalAccessConfig, GlobalServerConfig, env_key, parse_switch,
-    parse_sync_timeout, repo_server_keys,
+    DEFAULT_HOOK_TIMEOUT, DEFAULT_SYNC_TIMEOUT, GlobalAccessConfig, GlobalServerConfig, HookUrl,
+    env_key, parse_hook_timeout, parse_switch, parse_sync_timeout, repo_server_keys,
 };
 use rdm_host::adapter::AccessLevel;
 use rdm_kernel::store::repo::Unattended;
 use rdm_server::access::{AccessPolicy, Grant, ProxyHeader};
 use rdm_server::forgery::AllowedHost;
+use rdm_server::hook::{AuthorizationHook, ForwardedHeader, InvalidHook};
 use rdm_server::state::ServerOptions;
 
 use crate::cli::{AccessArgs, SyncArgs};
@@ -182,25 +183,26 @@ const PROXY_NEEDS_LOOPBACK: &str = "the proxy's headers are only believed on a l
 /// A setting: where it was given, and its value.
 type Setting = (String, String);
 
-/// What each request may do: every one everything, or what a proxy says, when
-/// any `server.access.*` setting is given. Each setting is its flag, else its
-/// environment variable, read with `env`, else `configured`, the user's own
-/// configuration. Never the plan repo's `rdm.toml`, which a pull could change
-/// to widen access.
+/// What each request may do: every one everything, or what a proxy or an
+/// authorization hook says, when any `server.access.*` setting is given. Each
+/// setting is its flag, else its environment variable, read with `env`, else
+/// `configured`, the user's own configuration. Never the plan repo's
+/// `rdm.toml`, which a pull could change to widen access.
 ///
 /// # Errors
 ///
 /// No case that is unclear leaves the server open. Refused are two sources of
-/// the user, whichever places they were given in; what [`proxy_policy`] and
-/// [`cloudflare_policy`] refuse; any other setting without a source; and a
-/// variable that is set but blank, or not UTF-8, even when a flag replaces it.
+/// the user, whichever places they were given in; what [`proxy_policy`],
+/// [`cloudflare_policy`] and [`hook_policy`] refuse; any other setting without
+/// a source; and a variable that is set but blank, or not UTF-8, even when a
+/// flag replaces it.
 fn access_policy(
     flags: &AccessArgs,
     env: impl Fn(&str) -> Option<OsString>,
     configured: Option<&GlobalAccessConfig>,
 ) -> Result<AccessPolicy> {
     let env = &env;
-    let setting = |name: &str, flag: &Option<String>, configured: Option<&String>| {
+    let setting = |name: &str, flag: &Option<String>, configured: Option<String>| {
         let key = format!("server.access.{name}");
         let variable = env_key(&key);
         let given = match env(&variable) {
@@ -219,45 +221,127 @@ fn access_policy(
             let flag = format!("--access-{}", name.replace('_', "-"));
             (flag, value)
         });
-        let configured =
-            configured.map(|value| (format!("{key} in your configuration"), value.clone()));
+        let configured = configured.map(|value| (format!("{key} in your configuration"), value));
         Ok::<_, anyhow::Error>(
             flagged
                 .or_else(|| given.map(|value| (variable, value)))
                 .or(configured),
         )
     };
-    let of = |field: fn(&GlobalAccessConfig) -> &Option<String>| {
-        configured.and_then(|access| field(access).as_ref())
-    };
-    let user = setting("user_header", &flags.user_header, of(|a| &a.user_header))?;
+    let of = |field: fn(&GlobalAccessConfig) -> Option<String>| configured.and_then(field);
+    let user = setting(
+        "user_header",
+        &flags.user_header,
+        of(|a| a.user_header.clone()),
+    )?;
     let header = setting(
         "capability_header",
         &flags.capability_header,
-        of(|a| &a.capability_header),
+        of(|a| a.capability_header.clone()),
     )?;
-    let capability = setting("capability", &flags.capability, of(|a| &a.capability))?;
-    let level = setting("level", &flags.level, of(|a| &a.level))?;
+    let capability = setting(
+        "capability",
+        &flags.capability,
+        of(|a| a.capability.clone()),
+    )?;
+    let level = setting("level", &flags.level, of(|a| a.level.clone()))?;
+    let url = |url: &HookUrl| url.as_str().to_string();
+    let hook = setting(
+        "hook",
+        &flags.hook.as_ref().map(url),
+        configured.and_then(|a| a.hook.as_ref()).map(url),
+    )?;
+    let hook_headers = setting(
+        "hook_headers",
+        &flags.hook_headers,
+        of(|a| a.hook_headers.clone()),
+    )?;
+    let hook_timeout = setting(
+        "hook_timeout",
+        &flags.hook_timeout,
+        of(|a| a.hook_timeout.map(|secs| secs.to_string())),
+    )?;
     let cloudflare = cloudflare(flags.cloudflare, env, configured)?;
 
-    match (user, cloudflare) {
-        (Some((user, _)), Some(cloudflare)) => Err(anyhow!(
-            "{user} and {cloudflare} each say who is calling, and may disagree: set one of them"
-        )),
-        (Some(user), None) => proxy_policy(user, header, capability, level),
-        (None, Some(cloudflare)) => cloudflare_policy(&cloudflare, header.or(capability), level),
-        (None, None) => match (header.or(capability), level) {
-            (None, None) => Ok(AccessPolicy::default()),
-            (Some((source, _)), _) => Err(anyhow!(
-                "{source} needs the header the proxy names the user in: set \
-                 --access-user-header too"
-            )),
-            (None, Some((source, _))) => Err(anyhow!(
-                "{source} says what a user may do, but nothing says who is calling: set \
-                 --access-user-header or --access-cloudflare too"
-            )),
-        },
+    let sources = [
+        user.as_ref().map(|(source, _)| source),
+        cloudflare.as_ref(),
+        hook.as_ref().map(|(source, _)| source),
+    ];
+    let sources: Vec<&String> = sources.into_iter().flatten().collect();
+    if let [one, other, ..] = sources[..] {
+        bail!("{one} and {other} each say who is calling, and may disagree: set one of them");
     }
+    if let Some(hook) = hook {
+        return hook_policy(
+            hook,
+            hook_headers,
+            hook_timeout,
+            header.or(capability).or(level),
+        );
+    }
+    if let Some((source, _)) = hook_headers.or(hook_timeout) {
+        bail!("{source} is about an authorization hook, and there is none: set --access-hook too");
+    }
+    if let Some(cloudflare) = cloudflare {
+        return cloudflare_policy(&cloudflare, header.or(capability), level);
+    }
+    if let Some(user) = user {
+        return proxy_policy(user, header, capability, level);
+    }
+    match (header.or(capability), level) {
+        (None, None) => Ok(AccessPolicy::default()),
+        (Some((source, _)), _) => Err(anyhow!(
+            "{source} needs the header the proxy names the user in: set --access-user-header too"
+        )),
+        (None, Some((source, _))) => Err(anyhow!(
+            "{source} says what a user may do, but nothing says who is calling: set \
+             --access-user-header or --access-cloudflare too"
+        )),
+    }
+}
+
+/// The policy of a server that asks the authorization hook at `hook`, sending
+/// it `headers`; `granting` is a setting that says what a user may do.
+///
+/// # Errors
+///
+/// No headers, one that cannot be sent or one named twice; a URL that is none
+/// of a hook on this machine, which the error does not repeat, since it may
+/// hold a secret; a time that is not from 1 to 60 seconds; and any `granting`.
+fn hook_policy(
+    (hook, url): Setting,
+    headers: Option<Setting>,
+    timeout: Option<Setting>,
+    granting: Option<Setting>,
+) -> Result<AccessPolicy> {
+    if let Some((granting, _)) = granting {
+        bail!("{granting} does not go with {hook}: the hook decides what each request may do");
+    }
+    let Some((source, headers)) = headers else {
+        bail!(
+            "{hook} needs the names of the headers that say who is calling: set \
+             --access-hook-headers too"
+        );
+    };
+    let headers = headers
+        .split(',')
+        .map(|name| ForwardedHeader::from_str(name.trim()))
+        .collect::<Result<Vec<_>, _>>()
+        .with_context(|| format!("invalid {source}"))?;
+    let timeout = match timeout {
+        Some((source, secs)) => parse_hook_timeout(&source, &secs)?,
+        None => DEFAULT_HOOK_TIMEOUT,
+    };
+    let made = AuthorizationHook::new(&url, headers, Duration::from_secs(timeout));
+    let made = made.map_err(|err| {
+        let about = match err {
+            InvalidHook::NoHeaders | InvalidHook::Repeated(_) => source,
+            _ => hook,
+        };
+        anyhow::Error::new(err).context(format!("invalid {about}"))
+    })?;
+    Ok(AccessPolicy::Hook(made))
 }
 
 /// Where the user is said to come from Cloudflare Access's token, or `None`
@@ -448,6 +532,14 @@ fn access_notice(access: &AccessPolicy) -> String {
              rdm does not check the token's signature, so cloudflared must validate it \
              (access.required)"
         ),
+        AccessPolicy::Hook(hook) => {
+            let headers = hook.headers().iter().map(|header| format!("`{header}`"));
+            format!(
+                "rdm serve: access from the authorization hook at {}, which is sent {}",
+                hook.origin(),
+                headers.collect::<Vec<_>>().join(", ")
+            )
+        }
     }
 }
 
@@ -683,8 +775,17 @@ mod access {
                 "capability_header" => &mut config.capability_header,
                 "capability" => &mut config.capability,
                 "level" => &mut config.level,
+                "hook_headers" => &mut config.hook_headers,
                 "cloudflare" => {
                     config.cloudflare = Some(*value == "true");
+                    continue;
+                }
+                "hook" => {
+                    config.hook = Some(value.to_string().into());
+                    continue;
+                }
+                "hook_timeout" => {
+                    config.hook_timeout = Some(value.parse().unwrap());
                     continue;
                 }
                 other => panic!("{other}"),
@@ -701,6 +802,9 @@ mod access {
             capability,
             level,
             cloudflare,
+            hook,
+            hook_headers,
+            hook_timeout,
         } = configured(given);
         AccessArgs {
             user_header,
@@ -708,6 +812,9 @@ mod access {
             capability,
             level,
             cloudflare: cloudflare == Some(true),
+            hook,
+            hook_headers,
+            hook_timeout: hook_timeout.map(|secs| secs.to_string()),
         }
     }
 
@@ -769,6 +876,25 @@ mod access {
                  (access.required)"
             );
         }
+        for (timeout, secs) in [(None, 5), (Some("60"), 60)] {
+            let mut given = vec![
+                ("hook", "http://localhost:9000/hunter2?key=swordfish"),
+                ("hook_headers", "Authorization, X-Key"),
+            ];
+            given.extend(timeout.map(|secs| ("hook_timeout", secs)));
+            for policy in everywhere(&given) {
+                let policy = policy.unwrap();
+                let headers = ["Authorization", "X-Key"].map(|name| name.parse().unwrap());
+                let hook =
+                    AuthorizationHook::new(given[0].1, headers.into(), Duration::from_secs(secs));
+                assert_eq!(policy, AccessPolicy::Hook(hook.unwrap()));
+                assert_eq!(
+                    access_notice(&policy),
+                    "rdm serve: access from the authorization hook at http://localhost:9000, \
+                     which is sent `Authorization`, `X-Key`"
+                );
+            }
+        }
         // Off is as if it were not given.
         for policy in everywhere(&[("cloudflare", "false")]) {
             assert_eq!(policy.unwrap(), AccessPolicy::default());
@@ -790,9 +916,18 @@ mod access {
         let cloudflare = ("cloudflare", "true");
         let user = ("user_header", USER);
         let read = ("level", "read");
-        for policy in everywhere(&[cloudflare, user, read]) {
-            let said = policy.unwrap_err().to_string();
-            assert!(said.contains("set one of them"), "{said}");
+        let hook = ("hook", "http://127.0.0.1:9000");
+        let headers = ("hook_headers", "Authorization");
+        for given in [
+            &[cloudflare, user, read][..],
+            &[cloudflare, hook, headers],
+            &[user, hook, headers],
+            &[user, cloudflare, hook, headers],
+        ] {
+            for policy in everywhere(given) {
+                let said = policy.unwrap_err().to_string();
+                assert!(said.contains("set one of them"), "{given:?}: {said}");
+            }
         }
         let config = configured(&[cloudflare, read]);
         let said = access_policy(&flags(&[user]), |_| None, Some(&config)).unwrap_err();
@@ -849,8 +984,25 @@ mod access {
         let capability = ("capability", "example.com/cap/rdm");
         let level = ("level", "read");
         let cloudflare = ("cloudflare", "true");
+        let hook = ("hook", "http://127.0.0.1:9000/s3cret");
+        let headers = ("hook_headers", "Authorization");
+        let timeout = ("hook_timeout", "9");
         for (given, says) in [
-            (&[level][..], "nothing says who is calling"),
+            (&[hook][..], "--access-hook-headers too"),
+            (&[hook, timeout], "--access-hook-headers too"),
+            (&[headers], "--access-hook too"),
+            (&[timeout], "--access-hook too"),
+            (&[user, level, headers], "--access-hook too"),
+            (&[cloudflare, level, timeout], "--access-hook too"),
+            (&[hook, headers, level], "does not go with"),
+            (&[hook, headers, header], "does not go with"),
+            (&[hook, headers, capability], "does not go with"),
+            (&[hook, ("hook_headers", "Cookie,cookie")], "named twice"),
+            (&[hook, ("hook_headers", "Cookie,")], "names of headers"),
+            (&[hook, ("hook_headers", "Cookie, Host")], "of its own"),
+            (&[hook, headers, ("hook_timeout", "0")], "from 1 to 60"),
+            (&[hook, headers, ("hook_timeout", "61")], "from 1 to 60"),
+            (&[level], "nothing says who is calling"),
             (&[cloudflare], "not what a user may do"),
             (&[cloudflare, header, level], "does not go with"),
             (&[cloudflare, capability, level], "does not go with"),
@@ -889,13 +1041,47 @@ mod access {
             for policy in everywhere(given) {
                 let said = format!("{:#}", policy.expect_err(says));
                 assert!(said.contains(says), "{given:?}: {said}");
+                assert!(!said.contains("s3cret"), "{given:?}: {said}");
+            }
+        }
+    }
+
+    /// Its path and query may hold a secret.
+    #[test]
+    fn an_invalid_hook_names_its_source_and_not_its_url() {
+        for url in [
+            "s3cret",
+            "https://127.0.0.1:9000/s3cret",
+            "http://hook.example/s3cret",
+            "http://localhost.evil.example/s3cret",
+            "http://ed:s3cret@127.0.0.1:9000/",
+            "http://127.0.0.1:9000/s3cret#s3cret",
+        ] {
+            let given = [("hook", url), ("hook_headers", "Authorization")];
+            let sources = [
+                "invalid --access-hook:",
+                "invalid RDM_SERVER_ACCESS_HOOK:",
+                "invalid server.access.hook in your configuration:",
+            ];
+            for (policy, source) in everywhere(&given).into_iter().zip(sources) {
+                let err = policy.unwrap_err();
+                let said = format!("{err:#}");
+                assert!(said.contains(source), "{said}");
+                assert!(!format!("{said}{err:?}").contains("s3cret"), "{said}");
             }
         }
     }
 
     #[test]
     fn a_blank_setting_is_not_an_unset_one() {
-        for name in ["user_header", "capability_header", "capability", "level"] {
+        for name in [
+            "user_header",
+            "capability_header",
+            "capability",
+            "level",
+            "hook",
+            "hook_headers",
+        ] {
             for blank in ["", "  "] {
                 for policy in everywhere(&[(name, blank)]) {
                     assert!(policy.is_err(), "{name}: {policy:?}");
@@ -908,6 +1094,12 @@ mod access {
             let said = access_policy(&given, blank, None).unwrap_err().to_string();
             assert!(said.contains(&variable), "{said}");
         }
+        // One that is a number in the configuration.
+        let blank = |key: &str| (key == "RDM_SERVER_ACCESS_HOOK_TIMEOUT").then(|| " ".into());
+        let given = flags(&[("hook_timeout", "9")]);
+        let said = access_policy(&given, blank, None).unwrap_err().to_string();
+        assert!(said.contains("RDM_SERVER_ACCESS_HOOK_TIMEOUT"), "{said}");
+
         let capability = [
             ("user_header", USER),
             ("capability_header", CAPABILITIES),

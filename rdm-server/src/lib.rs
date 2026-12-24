@@ -33,6 +33,8 @@ pub mod forgery;
 mod git_test_support;
 /// HTTP request handlers.
 pub mod handlers;
+/// The operator's service that says what each request may do.
+pub mod hook;
 /// The extension host the server is given, and handlers read plan items
 /// through.
 pub mod host;

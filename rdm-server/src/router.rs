@@ -34,6 +34,9 @@ pub const STAGED_HEADER: &str = "x-rdm-staged";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpMutates(pub bool);
 
+/// The route of one operation: `POST` runs it.
+pub(crate) const OPERATION: &str = "/ops/{name}";
+
 /// Whether a request method can have mutated the plan repo.
 ///
 /// The safe methods (RFC 9110 § 9.2.1) never reach a handler that calls
@@ -74,7 +77,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/ops", get(handlers::ops::list_operations))
         .route(
-            "/ops/{name}",
+            OPERATION,
             get(handlers::ops::describe_operation).post(handlers::ops::call_operation),
         )
         .fallback(crate::contributed::serve)

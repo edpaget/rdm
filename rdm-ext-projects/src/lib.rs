@@ -502,7 +502,7 @@ fn set_global(
     KIT.output(json::config_value_to_json(
         key,
         &rdm_core::config::ResolvedValue {
-            value: value.to_string(),
+            value: rdm_core::config::shown(key, value.to_string()),
             source: rdm_core::config::ConfigSource::Global,
         },
     ))

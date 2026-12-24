@@ -299,6 +299,9 @@ capability = "example.com/cap/rdm"
 | `server.access.capability` | string | The capability in it that holds the user's level |
 | `server.access.level` | string (`read`, `write`, `commit` or `sync`) | One level for every named user, instead of a capability |
 | `server.access.cloudflare` | boolean | Whether the user is the one [Cloudflare Access's token](rest-api.md#behind-cloudflare-access) names, instead of a header's. Needs `level`. `false` when absent |
+| `server.access.hook` | string (URL) | The [authorization hook](rest-api.md#authorization-hook) that is asked about each request, instead of all the above. `http://` on `localhost` or a loopback address. Its path and query may hold a secret: `rdm config` shows neither |
+| `server.access.hook_headers` | string (header names, comma-separated) | The headers of a request that the hook is sent. Needed with `hook` |
+| `server.access.hook_timeout` | integer (seconds, 1 to 60) | How long the hook has for each answer. `5` when absent |
 
 Set them with `rdm config set <key> <value> --global`. A flag of `rdm serve`, or its `RDM_SERVER_*` variable, overrides each. In `rdm.toml` they have no effect, and `rdm serve` warns about them. See [Access levels](rest-api.md#access-levels) for which of the access settings go together.
 

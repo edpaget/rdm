@@ -8,6 +8,8 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
+#[cfg(feature = "server")]
+use rdm_core::config::HookUrl;
 
 #[derive(Parser)]
 #[command(
@@ -296,8 +298,9 @@ pub struct AccessArgs {
     ///
     /// Turns access levels on: a request without it is refused, and one with
     /// it may do what `--access-capability` or `--access-level` gives the
-    /// user. Does not go with `--access-cloudflare`. Needs a loopback `--bind`, since whoever reaches the server
-    /// directly could write the header. Overrides the
+    /// user. Goes with neither `--access-cloudflare` nor `--access-hook`. Needs
+    /// a loopback `--bind`, since whoever reaches the server directly could
+    /// write the header. Overrides the
     /// `RDM_SERVER_ACCESS_USER_HEADER` env var, which overrides
     /// `server.access.user_header` in your own configuration; the plan
     /// repo's is never read. The other `--access-*` flags do the same.
@@ -327,4 +330,25 @@ pub struct AccessArgs {
     /// `server.access.cloudflare` in your own configuration.
     #[arg(long = "access-cloudflare")]
     pub cloudflare: bool,
+    /// Ask a service of your own on this machine what each request may do: the
+    /// URL of an authorization hook, such as `http://127.0.0.1:9000/authorize`.
+    ///
+    /// Before anything runs, the hook is sent the request's
+    /// `--access-hook-headers`, the level needed and the operation's name, and
+    /// answers whether to allow it, and whose it is. It must be `http` on
+    /// `localhost` or a loopback address. A hook that fails or does not answer
+    /// refuses the request. Goes with no other source of the user, and with no
+    /// level or capability. When its path or query holds a secret, use
+    /// `RDM_SERVER_ACCESS_HOOK` or `server.access.hook` in your own
+    /// configuration: other users can see a program's arguments.
+    #[arg(long = "access-hook", value_name = "URL")]
+    pub hook: Option<HookUrl>,
+    /// Headers of each request to send the hook, comma-separated, such as
+    /// `Authorization` or `Cookie`.
+    #[arg(long = "access-hook-headers", value_name = "NAMES")]
+    pub hook_headers: Option<String>,
+    /// How many seconds the hook has for each answer, from 1 to 60. Defaults
+    /// to 5.
+    #[arg(long = "access-hook-timeout", value_name = "SECONDS")]
+    pub hook_timeout: Option<String>,
 }

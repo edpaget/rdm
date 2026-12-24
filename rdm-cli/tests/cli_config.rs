@@ -1521,6 +1521,33 @@ fn global_config(config_dir: &TempDir) -> std::path::PathBuf {
     config_dir.path().join("rdm").join("config.toml")
 }
 
+/// Its path and query may hold a secret, so only the file has them.
+#[test]
+fn a_hook_s_url_is_kept_whole_and_not_shown() {
+    let (config_dir, _root_dir) = setup_repo();
+    let url = "http://127.0.0.1:9000/s3cret?key=s3cret";
+    let shown = "http://127.0.0.1:9000/(hidden)";
+    for args in [
+        &["set", "server.access.hook", url, "--global"][..],
+        &["get", "server.access.hook"],
+        &["get", "server.access.hook", "--format", "json"],
+        &["list"],
+    ] {
+        let out = rdm_in(&config_dir).arg("config").args(args).assert();
+        out.success()
+            .stdout(predicate::str::contains("s3cret").not())
+            .stderr(predicate::str::contains("s3cret").not())
+            .stdout(predicate::str::contains(shown).or(predicate::str::is_empty()));
+    }
+    // Another command that rewrites the file keeps it.
+    rdm_in(&config_dir)
+        .args(["config", "set", "server.access.level", "read", "--global"])
+        .assert()
+        .success();
+    let text = std::fs::read_to_string(global_config(&config_dir)).unwrap();
+    assert!(text.contains(&format!("hook = \"{url}\"")), "{text}");
+}
+
 /// What a request to `rdm serve` may do is the operator's to say, so the plan
 /// repo cannot, and a value `rdm serve` would refuse is refused here.
 #[test]
@@ -1549,6 +1576,13 @@ fn access_settings_go_in_the_global_config_only() {
         ),
         ("server.access.level", "write", &["", "admin", "Write"]),
         ("server.access.cloudflare", "true", &["", "yes"]),
+        ("server.access.hook", "http://127.0.0.1:9000", &["", " "]),
+        (
+            "server.access.hook_headers",
+            "Authorization, X-Key",
+            &["", "Cookie,", "Authorization: Bearer"],
+        ),
+        ("server.access.hook_timeout", "10", &["", "0", "61"]),
         ("server.allow_sync", "true", &["", "yes"]),
         ("server.sync_timeout", "90", &["", "0", "3601"]),
     ];

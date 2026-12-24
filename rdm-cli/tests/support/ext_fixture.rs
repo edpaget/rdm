@@ -149,6 +149,31 @@ impl Fixture {
         serde_json::from_str(&stdout).unwrap_or_else(|err| panic!("{args:?}: {err}: {stdout}"))
     }
 
+    /// What git says of the plan repo's working tree and its last commit.
+    pub fn committed_and_not(&self) -> (String, String) {
+        let said = |args: &[&str]| self.sandbox.git(self.root.path(), args).unwrap();
+        (
+            said(&["status", "--porcelain", "--untracked-files=all"]),
+            said(&["log", "-1", "--format=%H %s"]),
+        )
+    }
+
+    /// Runs `rdm serve` with `args` and `env`, which must not start, and
+    /// returns what it says.
+    pub fn refuses_to_serve(&self, args: &[&str], env: &[(&str, &str)]) -> String {
+        let out = self
+            .rdm()
+            .envs(env.iter().copied())
+            .args(["serve", "--port", "0"])
+            .args(args)
+            .output()
+            .unwrap();
+        let said = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?} {env:?}: {said}");
+        assert!(!said.contains("listening"), "{said}");
+        said
+    }
+
     /// Copies the fixture into `bin/<file>` and writes `scenario` as its
     /// sidecar, with its start log at `bin/<file>.log`.
     pub fn install(&self, file: &str, scenario: Scenario) -> PathBuf {
@@ -194,6 +219,20 @@ impl Fixture {
             })
             .collect()
     }
+}
+
+/// Installs the executable fixture `fx`, with its routes, and trusts it.
+pub fn trusted_routes(fx: &Fixture) {
+    let scenario = Scenario {
+        routes: true,
+        sneaks: true,
+        ..Scenario::new("fx")
+    };
+    let exe = fx.install("rdm-ext-fx", scenario);
+    fx.write_global(&format!(
+        "[extensions.trusted.fx]\npath = {:?}\n",
+        path_str(&exe)
+    ));
 }
 
 /// Writes `scenario`, with its start log beside `exe`, as `exe`'s sidecar.

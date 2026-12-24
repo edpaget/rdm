@@ -11,7 +11,7 @@
 //! registers ([`ServerHost::kinds`]): core's, and those the extensions on
 //! it declare.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rdm_core::vocabulary::base_registry;
 use rdm_host::adapter::{self, ACCESS_CONTEXT, SYNC_CONTEXT, UNCOMMITTED_CONTEXT, Uncommitted};
@@ -206,6 +206,40 @@ impl std::fmt::Debug for ServerHost {
 #[must_use]
 pub fn unknown_operation(name: &str) -> String {
     format!("no operation named `{name}` is registered — `GET /ops` lists them")
+}
+
+/// The host built to tell what a request would run, before the request is let
+/// in ([`crate::access`]): the handler that runs it takes this one, so what
+/// was asked about is what runs.
+///
+/// One that nobody takes is dropped on a blocking thread, since dropping a
+/// host may wait for an extension's process to end.
+#[derive(Clone)]
+pub struct BuiltHost(Arc<Kept>);
+
+struct Kept(Mutex<Option<ExtensionHost<'static>>>);
+
+impl BuiltHost {
+    pub(crate) fn new(host: ExtensionHost<'static>) -> BuiltHost {
+        BuiltHost(Arc::new(Kept(Mutex::new(Some(host)))))
+    }
+
+    /// The host, the first time.
+    pub(crate) fn take(&self) -> Option<ExtensionHost<'static>> {
+        let mut kept = self.0.0.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.take()
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let kept = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if let Some(host) = kept.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn_blocking(move || drop(host));
+        }
+    }
 }
 
 /// What one request's host calls share: what the request may do and who is

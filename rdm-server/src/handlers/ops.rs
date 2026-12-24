@@ -54,11 +54,11 @@
 //! guards every route.
 
 use askama::Template;
-use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use rdm_host::adapter::AccessLevel;
 use rdm_host::{CommandShape, ExtensionHost, OperationSpec, RepoExtension, Warning};
 use serde::Serialize;
@@ -67,7 +67,8 @@ use serde_json::{Value, json};
 use crate::access::{Access, lacks, sentence};
 use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
-use crate::host::{RequestCall, Session, home, unknown_operation};
+use crate::hook::Question;
+use crate::host::{BuiltHost, RequestCall, Session, home, unknown_operation};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
 use crate::source_repo::names_a_remote;
@@ -190,6 +191,23 @@ pub(crate) fn host_operation_level(op: &str, syncs: bool) -> Option<AccessLevel>
     }
 }
 
+/// What an authorization hook is asked about `POST /ops/{name}` on a server
+/// whose host is `host`: the level that [`call_operation`] holds operation
+/// `name` to. One it answers without running is a read of nothing.
+pub(crate) fn question(state: &AppState, host: &ExtensionHost<'_>, name: &str) -> Question {
+    let level = host.operation(name).and_then(|(extension, spec)| {
+        if extension == RepoExtension::NAME {
+            host_operation_level(name, state.sync.is_some())
+        } else {
+            (!spec.hints.local).then(|| state.operation_level(spec.mutates))
+        }
+    });
+    level.map_or_else(Question::read, |level| Question {
+        level,
+        operation: Some(name.to_string()),
+    })
+}
+
 /// `project.update`: a `source_repo` naming a path on the server's machine
 /// is the operator's to set, since the server opens the repository there and
 /// answers with its content. One that is not a string is the operation's own
@@ -273,11 +291,13 @@ struct OpResponse {
 pub async fn call_operation(
     State(state): State<AppState>,
     access: Access,
+    built: Option<Extension<BuiltHost>>,
     Path(name): Path<String>,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
     let answered = state.blocking(move |state| {
-        let host = state.host();
+        let built = built.and_then(|Extension(built)| built.take());
+        let host = built.unwrap_or_else(|| state.host());
         let Some((extension, spec)) = host
             .operation(&name)
             .map(|(extension, spec)| (extension.to_string(), spec.clone()))
