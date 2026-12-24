@@ -21,6 +21,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "dispatch.verify",
     "gates.reviewed",
     "guidance.documents",
+    "citations.documents",
     "min_rdm_version",
     "server.access.user_header",
     "server.access.capability_header",
@@ -69,6 +70,7 @@ pub const REPO_ONLY_KEYS: &[&str] = &[
     "dispatch.verify",
     "gates.reviewed",
     "guidance.documents",
+    "citations.documents",
     "min_rdm_version",
 ];
 
@@ -83,6 +85,7 @@ pub const PROJECT_SCOPABLE_KEYS: &[&str] = &[
     "gates.reviewed",
     "default_branch",
     "guidance.documents",
+    "citations.documents",
 ];
 
 /// Where a configuration value was resolved from.
@@ -204,6 +207,24 @@ pub struct GuidanceConfig {
     pub documents: Option<String>,
 }
 
+/// Configuration of the documents a project's code comments cite
+/// (`[citations]` table).
+///
+/// Repo-only: which documents describe a project is a property of the
+/// project, never of a user, so this table has no counterpart on
+/// [`GlobalConfig`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CitationsConfig {
+    /// The glob matching the documents code comments can cite, from the root
+    /// of the project's source repository; [`DEFAULT_CITATIONS_DOCUMENTS`]
+    /// when unset.
+    ///
+    /// Read it through [`resolve_citations_documents`]. See
+    /// `docs/citations.md`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documents: Option<String>,
+}
+
 /// Per-project overrides of the project-scopable keys (`[projects.<name>]`).
 ///
 /// Has the same TOML shape as the matching [`Config`] fields, so
@@ -228,6 +249,9 @@ pub struct ProjectOverrides {
     /// Per-project override of [`Config::guidance`] (`[projects.<name>.guidance]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guidance: Option<GuidanceConfig>,
+    /// Per-project override of [`Config::citations`] (`[projects.<name>.citations]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub citations: Option<CitationsConfig>,
 }
 
 impl ProjectOverrides {
@@ -245,6 +269,7 @@ impl ProjectOverrides {
                 dispatch: &self.dispatch,
                 gates: &self.gates,
                 guidance: &self.guidance,
+                citations: &self.citations,
             },
         )
     }
@@ -256,6 +281,7 @@ struct ScopableFields<'a> {
     dispatch: &'a Option<DispatchConfig>,
     gates: &'a Option<GatesConfig>,
     guidance: &'a Option<GuidanceConfig>,
+    citations: &'a Option<CitationsConfig>,
 }
 
 /// Reads one project-scopable key out of the fields [`Config`] and
@@ -270,6 +296,7 @@ fn scopable_field(key: &str, fields: ScopableFields<'_>) -> Option<String> {
             .and_then(|g| g.reviewed)
             .map(|b| b.to_string()),
         "guidance.documents" => fields.guidance.as_ref().and_then(|g| g.documents.clone()),
+        "citations.documents" => fields.citations.as_ref().and_then(|c| c.documents.clone()),
         _ => None,
     }
 }
@@ -850,6 +877,15 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guidance: Option<GuidanceConfig>,
 
+    /// Which documents the project's code comments cite (`[citations]`
+    /// table).
+    ///
+    /// Repo-only — deliberately absent from [`GlobalConfig`], and carried
+    /// through [`Config::with_global_defaults`] unchanged with no global
+    /// fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub citations: Option<CitationsConfig>,
+
     /// Per-project overrides of the project-scopable keys, keyed by project
     /// name (`[projects.<name>]` tables).
     ///
@@ -955,6 +991,7 @@ impl Config {
             dispatch: self.dispatch.clone(),
             gates: self.gates.clone(),
             guidance: self.guidance.clone(),
+            citations: self.citations.clone(),
             // The global config has no project layer.
             projects: self.projects.clone(),
             // Repo-only: a format floor describes the repo, not the machine.
@@ -978,6 +1015,7 @@ impl Config {
                 dispatch: &self.dispatch,
                 gates: &self.gates,
                 guidance: &self.guidance,
+                citations: &self.citations,
             },
         )
     }
@@ -1004,10 +1042,10 @@ impl Config {
 /// 4. `global`, only for keys not in [`REPO_ONLY_KEYS`].
 /// 5. `None` — typed defaults belong to the consumer.
 ///
-/// `dispatch.verify` and `guidance.documents` are trimmed at every layer
-/// (environment, project, repo), and a blank value at any layer counts as
-/// unset, so resolution falls through to the next layer; blank everywhere
-/// resolves to `None`.
+/// `dispatch.verify`, `guidance.documents` and `citations.documents` are
+/// trimmed at every layer (environment, project, repo), and a blank value at
+/// any layer counts as unset, so resolution falls through to the next layer;
+/// blank everywhere resolves to `None`.
 ///
 /// `repo` must be the repo config as read from `rdm.toml`, not one already
 /// merged with the global config, or step 4's repo-only rule is bypassed.
@@ -1043,9 +1081,10 @@ pub fn resolve_scoped_value(
     // Every layer's value passes through `present`: a blank `dispatch.verify`
     // at any layer is unset, so it falls through to the next layer instead of
     // letting a verification gate pass without running anything, and a blank
-    // `guidance.documents` likewise, since it could match nothing.
+    // `guidance.documents` or `citations.documents` likewise, since it could
+    // match nothing.
     let present = |v: String| match key {
-        "dispatch.verify" | "guidance.documents" => {
+        "dispatch.verify" | "guidance.documents" | "citations.documents" => {
             let t = v.trim();
             (!t.is_empty()).then(|| t.to_string())
         }
@@ -1359,17 +1398,24 @@ pub const DEFAULT_GUIDANCE_DOCUMENTS: &str = "docs/guidance/*.md";
 /// with `/` or `!`, or has an empty, `.` or `..` segment (one trailing `/`,
 /// meaning everything beneath, is allowed).
 pub fn check_guidance_documents(value: &str) -> Result<String> {
+    check_documents_glob("guidance.documents", DEFAULT_GUIDANCE_DOCUMENTS, value)
+}
+
+/// Checks `value` as the glob of `key`, a key naming files of the source
+/// repository, returning it trimmed; `example` is a glob the refusal
+/// suggests.
+fn check_documents_glob(key: &str, example: &str, value: &str) -> Result<String> {
     let glob = value.trim();
     let named = glob.strip_suffix('/').unwrap_or(glob);
     let matchless = glob.starts_with('!') || named.split('/').any(|s| matches!(s, "" | "." | ".."));
     if matchless {
         return Err(Error::InvalidConfigValue {
-            key: "guidance.documents".to_string(),
+            key: key.to_string(),
             value: value.to_string(),
-            valid: "a glob relative to the source repository's root, such as \
-                    docs/guidance/*.md, with no leading `/` or `!` and no empty, `.` or `..` \
-                    segment"
-                .to_string(),
+            valid: format!(
+                "a glob relative to the source repository's root, such as {example}, with no \
+                 leading `/` or `!` and no empty, `.` or `..` segment"
+            ),
         });
     }
     Ok(glob.to_string())
@@ -1414,16 +1460,109 @@ pub fn resolve_guidance_documents(
     global: &GlobalConfig,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<ResolvedValue<String>> {
-    match resolve_scoped_value("guidance.documents", project, repo, global, env)? {
+    resolve_documents_glob(
+        "guidance.documents",
+        DEFAULT_GUIDANCE_DOCUMENTS,
+        project,
+        repo,
+        global,
+        env,
+    )
+}
+
+/// Resolves the glob of `key`, a project-scopable key naming files of the
+/// source repository, to a checked value or `default`.
+fn resolve_documents_glob(
+    key: &str,
+    default: &str,
+    project: Option<&str>,
+    repo: &Config,
+    global: &GlobalConfig,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<ResolvedValue<String>> {
+    match resolve_scoped_value(key, project, repo, global, env)? {
         Some(ResolvedValue { value, source }) => Ok(ResolvedValue {
-            value: check_guidance_documents(&value)?,
+            value: check_documents_glob(key, default, &value)?,
             source,
         }),
         None => Ok(ResolvedValue {
-            value: DEFAULT_GUIDANCE_DOCUMENTS.to_string(),
+            value: default.to_string(),
             source: ConfigSource::Default,
         }),
     }
+}
+
+/// Which documents a project's code comments can cite when
+/// `citations.documents` is unset.
+pub const DEFAULT_CITATIONS_DOCUMENTS: &str = "docs/**/*.md";
+
+/// Checks a `citations.documents` value, returning it trimmed.
+///
+/// The value is a glob from the source repository's root, checked as
+/// [`check_guidance_documents`] checks its own.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::check_citations_documents;
+///
+/// assert_eq!(check_citations_documents(" specs/*.md ").unwrap(), "specs/*.md");
+/// assert!(check_citations_documents("../specs/*.md").is_err());
+/// ```
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidConfigValue`] for a value that is blank, starts
+/// with `/` or `!`, or has an empty, `.` or `..` segment (one trailing `/`,
+/// meaning everything beneath, is allowed).
+pub fn check_citations_documents(value: &str) -> Result<String> {
+    check_documents_glob("citations.documents", DEFAULT_CITATIONS_DOCUMENTS, value)
+}
+
+/// Resolves the glob matching the documents `project`'s code comments can
+/// cite, with its source.
+///
+/// The precedence is [`resolve_scoped_value`]'s: `RDM_CITATIONS_DOCUMENTS` →
+/// `[projects.<project>.citations] documents` → the plan-repo-wide
+/// `[citations] documents` → [`DEFAULT_CITATIONS_DOCUMENTS`] (reported as
+/// [`ConfigSource::Default`]). Everything else is as for
+/// [`resolve_guidance_documents`]: a blank value at any layer is unset, the
+/// key is repo-only, `repo` must not be merged with `global`, and `env` reads
+/// the environment.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::{resolve_citations_documents, Config, ConfigSource, GlobalConfig};
+///
+/// let repo = Config::from_toml("[projects.a.citations]\ndocuments = \"specs/*.md\"\n").unwrap();
+/// let global = GlobalConfig::default();
+///
+/// let a = resolve_citations_documents(Some("a"), &repo, &global, |_| None).unwrap();
+/// assert_eq!((a.value.as_str(), a.source), ("specs/*.md", ConfigSource::Project));
+///
+/// let b = resolve_citations_documents(Some("b"), &repo, &global, |_| None).unwrap();
+/// assert_eq!((b.value.as_str(), b.source), ("docs/**/*.md", ConfigSource::Default));
+/// ```
+///
+/// # Errors
+///
+/// The error of [`check_citations_documents`], from whichever layer the
+/// value came.
+pub fn resolve_citations_documents(
+    project: Option<&str>,
+    repo: &Config,
+    global: &GlobalConfig,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<ResolvedValue<String>> {
+    resolve_documents_glob(
+        "citations.documents",
+        DEFAULT_CITATIONS_DOCUMENTS,
+        project,
+        repo,
+        global,
+        env,
+    )
 }
 
 /// Resolves a boolean project-scopable key, mapping "unset everywhere" to
@@ -1834,9 +1973,11 @@ pub fn repo_value(config: &Config, key: &str) -> Option<String> {
         "default_project" => config.default_project.clone(),
         "default_format" => config.default_format.clone(),
         "remote.default" => config.remote.as_ref().and_then(|r| r.default.clone()),
-        "default_branch" | "dispatch.verify" | "gates.reviewed" | "guidance.documents" => {
-            config.scopable_value(key)
-        }
+        "default_branch"
+        | "dispatch.verify"
+        | "gates.reviewed"
+        | "guidance.documents"
+        | "citations.documents" => config.scopable_value(key),
         // NOTE: a malformed RDM_SERVER_QUICK_FILTERS env value is echoed
         // back raw with "(source: environment variable)" by the generic
         // resolution chain in [`resolve_key`] — a pre-existing quirk of how
@@ -2074,6 +2215,13 @@ fn set_repo_field(config: &mut Config, key: &str, value: &str) -> Result<()> {
                 .get_or_insert_with(Default::default)
                 .documents = Some(documents);
         }
+        "citations.documents" => {
+            let documents = check_citations_documents(value)?;
+            config
+                .citations
+                .get_or_insert_with(Default::default)
+                .documents = Some(documents);
+        }
         _ if is_global_only(key) => {
             return Err(Error::ConfigKeyGlobalOnly {
                 key: key.to_string(),
@@ -2109,6 +2257,13 @@ fn set_project_field(overrides: &mut ProjectOverrides, key: &str, value: &str) -
             let documents = check_guidance_documents(value)?;
             overrides
                 .guidance
+                .get_or_insert_with(Default::default)
+                .documents = Some(documents);
+        }
+        "citations.documents" => {
+            let documents = check_citations_documents(value)?;
+            overrides
+                .citations
                 .get_or_insert_with(Default::default)
                 .documents = Some(documents);
         }
@@ -3380,6 +3535,9 @@ reviewed = false
 [guidance]
 documents = "repo/*.md"
 
+[citations]
+documents = "repo/**/*.md"
+
 [projects.a]
 default_branch = "a-branch"
 plan_review = true
@@ -3392,6 +3550,9 @@ reviewed = true
 
 [projects.a.guidance]
 documents = "a/*.md"
+
+[projects.a.citations]
+documents = "a/**/*.md"
 "#,
         )
         .unwrap()
@@ -3419,7 +3580,8 @@ documents = "a/*.md"
                 "dispatch.verify",
                 "gates.reviewed",
                 "default_branch",
-                "guidance.documents"
+                "guidance.documents",
+                "citations.documents"
             ]
         );
         for key in PROJECT_SCOPABLE_KEYS {
@@ -3478,6 +3640,10 @@ documents = "a/*.md"
             config.scopable_value("guidance.documents").as_deref(),
             Some("repo/*.md")
         );
+        assert_eq!(
+            config.scopable_value("citations.documents").as_deref(),
+            Some("repo/**/*.md")
+        );
         assert_eq!(config.scopable_value("remote.default"), None);
         assert_eq!(config.scopable_value("plan_review"), None);
         let a = &config.projects["a"];
@@ -3486,6 +3652,7 @@ documents = "a/*.md"
         assert_eq!(a.value("plan_review"), None);
         assert_eq!(a.value("default_branch").as_deref(), Some("a-branch"));
         assert_eq!(a.value("guidance.documents").as_deref(), Some("a/*.md"));
+        assert_eq!(a.value("citations.documents").as_deref(), Some("a/**/*.md"));
         assert_eq!(ProjectOverrides::default().value("default_branch"), None);
     }
 
@@ -3498,12 +3665,14 @@ documents = "a/*.md"
             ("RDM_GATES_REVIEWED", "false"),
             ("RDM_DEFAULT_BRANCH", "env-branch"),
             ("RDM_GUIDANCE_DOCUMENTS", "env/*.md"),
+            ("RDM_CITATIONS_DOCUMENTS", "env/**/*.md"),
         ]);
         for (key, want) in [
             ("dispatch.verify", "env-verify"),
             ("gates.reviewed", "false"),
             ("default_branch", "env-branch"),
             ("guidance.documents", "env/*.md"),
+            ("citations.documents", "env/**/*.md"),
         ] {
             assert_eq!(
                 resolve_scoped_value(key, Some("a"), &config, &global, &env).unwrap(),
@@ -3569,6 +3738,7 @@ documents = "a/*.md"
             ("gates.reviewed", "true"),
             ("default_branch", "a-branch"),
             ("guidance.documents", "a/*.md"),
+            ("citations.documents", "a/**/*.md"),
         ] {
             assert_eq!(
                 resolve_scoped_value(key, Some("a"), &config, &global, no_env).unwrap(),
@@ -3588,6 +3758,7 @@ documents = "a/*.md"
                 ("gates.reviewed", "false"),
                 ("default_branch", "repo-branch"),
                 ("guidance.documents", "repo/*.md"),
+                ("citations.documents", "repo/**/*.md"),
             ] {
                 assert_eq!(
                     resolve_scoped_value(key, project, &config, &global, no_env).unwrap(),
@@ -3606,7 +3777,12 @@ documents = "a/*.md"
             resolve_scoped_value("default_branch", Some("a"), &config, &global, no_env).unwrap(),
             resolved("global-branch", ConfigSource::Global)
         );
-        for key in ["dispatch.verify", "gates.reviewed", "guidance.documents"] {
+        for key in [
+            "dispatch.verify",
+            "gates.reviewed",
+            "guidance.documents",
+            "citations.documents",
+        ] {
             assert_eq!(
                 resolve_scoped_value(key, Some("a"), &config, &global, no_env).unwrap(),
                 None,
@@ -3884,6 +4060,105 @@ documents = "a/*.md"
         // A value written into the file by hand is checked too.
         let absolute = Config::from_toml("[guidance]\ndocuments = \"/x\"\n").unwrap();
         assert!(resolve_guidance_documents(None, &absolute, &global, no_env).is_err());
+    }
+
+    #[test]
+    fn citations_documents_round_trip_and_survive_the_global_merge() {
+        let toml = "[citations]\ndocuments = \"specs/*.md\"\n";
+        let config = Config::from_toml(toml).unwrap();
+        assert_eq!(
+            config.citations,
+            Some(CitationsConfig {
+                documents: Some("specs/*.md".to_string())
+            })
+        );
+        let back = Config::from_toml(&config.to_toml().unwrap()).unwrap();
+        assert_eq!(back, config);
+        let merged = config.with_global_defaults(&GlobalConfig::default());
+        assert_eq!(merged.citations, config.citations);
+        assert!(!Config::default().to_toml().unwrap().contains("citations"));
+    }
+
+    #[test]
+    fn citations_documents_that_match_nothing_are_refused() {
+        for bad in [
+            "",
+            "  ",
+            "/docs/*.md",
+            "!docs/*.md",
+            "docs//a.md",
+            "../a.md",
+        ] {
+            let err = check_citations_documents(bad).unwrap_err();
+            assert!(
+                matches!(&err, Error::InvalidConfigValue { key, value, valid }
+                    if key == "citations.documents" && value == bad
+                        && valid.contains(DEFAULT_CITATIONS_DOCUMENTS)),
+                "{bad:?}: {err:?}"
+            );
+            for project in [None, Some("a")] {
+                let mut config = Config::default();
+                assert!(set_key(&mut config, "citations.documents", bad, project).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_citations_documents_precedence_and_default() {
+        let config = layered_config();
+        let global = GlobalConfig::default();
+        let resolve = |project, config: &Config, env: &dyn Fn(&str) -> Option<String>| {
+            let resolved = resolve_citations_documents(project, config, &global, env).unwrap();
+            (resolved.value, resolved.source)
+        };
+        let env = env_of(&[("RDM_CITATIONS_DOCUMENTS", " env/*.md ")]);
+        for (project, config, env, want) in [
+            (
+                Some("a"),
+                &config,
+                &env as &dyn Fn(&str) -> Option<String>,
+                ("env/*.md", ConfigSource::Env),
+            ),
+            (
+                Some("a"),
+                &config,
+                &no_env,
+                ("a/**/*.md", ConfigSource::Project),
+            ),
+            (
+                Some("b"),
+                &config,
+                &no_env,
+                ("repo/**/*.md", ConfigSource::Repo),
+            ),
+            (
+                None,
+                &Config::default(),
+                &no_env,
+                (DEFAULT_CITATIONS_DOCUMENTS, ConfigSource::Default),
+            ),
+        ] {
+            assert_eq!(
+                resolve(project, config, env),
+                (want.0.to_string(), want.1),
+                "{project:?}"
+            );
+        }
+
+        // Blank is unset, at every layer.
+        let blank = Config::from_toml(
+            "[citations]\ndocuments = \"\"\n[projects.a.citations]\ndocuments = \"  \"\n",
+        )
+        .unwrap();
+        let blank_env = env_of(&[("RDM_CITATIONS_DOCUMENTS", " ")]);
+        assert_eq!(
+            resolve(Some("a"), &blank, &blank_env).1,
+            ConfigSource::Default
+        );
+
+        // A value written into the file by hand is checked too.
+        let absolute = Config::from_toml("[citations]\ndocuments = \"/x\"\n").unwrap();
+        assert!(resolve_citations_documents(None, &absolute, &global, no_env).is_err());
     }
 
     #[test]

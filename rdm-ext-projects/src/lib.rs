@@ -134,7 +134,7 @@ const VERIFY_ABOUT: &str = "Resolve and run the project's configured verificatio
 /// from `RDM_PROJECT` or `default_project`.
 const CONFIG_PROJECT: &str = "Resolve the key for this project, reporting a `[projects.<name>]` \
      override when one is set. Only the project-scopable keys (dispatch.verify, gates.reviewed, \
-     default_branch, guidance.documents) are accepted. Never taken from \
+     default_branch, guidance.documents, citations.documents) are accepted. Never taken from \
      RDM_PROJECT or default_project.";
 
 /// `rdm <group> <verb>`, with `group_about` as its group's help line.
@@ -271,8 +271,9 @@ fn operations() -> Vec<OperationSpec> {
                     "project": described(
                         project(),
                         "List only the project-scopable keys (dispatch.verify, gates.reviewed, \
-                         default_branch, guidance.documents), each resolved \
-                         for this project. Never taken from RDM_PROJECT or default_project"
+                         default_branch, guidance.documents, citations.documents), each \
+                         resolved for this project. Never taken from RDM_PROJECT or \
+                         default_project"
                     )
                 }),
             ),
@@ -308,8 +309,8 @@ fn operations() -> Vec<OperationSpec> {
                         "Write a per-project override to `[projects.<name>]` in the repo \
                          config instead of the plan-repo-wide value. Only the project-scopable \
                          keys (dispatch.verify, gates.reviewed, default_branch, \
-                         guidance.documents) are accepted. Never taken from \
-                         RDM_PROJECT or default_project"
+                         guidance.documents, citations.documents) are accepted. Never taken \
+                         from RDM_PROJECT or default_project"
                     ),
                     "global": described(
                         boolean(),
