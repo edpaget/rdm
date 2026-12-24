@@ -82,6 +82,8 @@ struct Repo {
     commits: Vec<(String, MadeCommit)>,
     /// The commits dropped since.
     lost: BTreeSet<String>,
+    /// The commit a shallow history ends at: it reads as one without parents.
+    cut: Option<String>,
     faults: Vec<Fault>,
     /// Each `is_ancestor` and `commits` call.
     calls: Vec<String>,
@@ -120,6 +122,16 @@ impl MadeLog {
         self.repo.lock().unwrap().lost.insert(sha.to_string());
     }
 
+    /// Makes the history a shallow one that ends at `sha`.
+    fn cut(&self, sha: &str) {
+        self.repo.lock().unwrap().cut = Some(sha.to_string());
+    }
+
+    /// Brings the commits before the cut.
+    fn deepen(&self) {
+        self.repo.lock().unwrap().cut = None;
+    }
+
     fn fault(&self, fault: Fault) {
         self.repo.lock().unwrap().faults.push(fault);
     }
@@ -135,11 +147,19 @@ impl Repo {
         &self.commits.iter().find(|(id, _)| id == sha).unwrap().1
     }
 
+    /// The parents commit `sha` reads as having.
+    fn parents(&self, sha: &str) -> &[String] {
+        if self.cut.as_deref() == Some(sha) {
+            return &[];
+        }
+        &self.get(sha).parents
+    }
+
     fn reachable(&self, sha: &str) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
         let mut next = vec![sha.to_string()];
         while let Some(sha) = next.pop() {
-            next.extend(self.get(&sha).parents.iter().cloned());
+            next.extend(self.parents(&sha).iter().cloned());
             found.insert(sha);
         }
         found
@@ -190,17 +210,20 @@ impl CommitLog for MadeLog {
             wanted.remove(&sha);
         }
         let commits = repo.commits.iter().filter(|(sha, _)| wanted.contains(sha));
-        let logged = commits.map(|(sha, commit)| LoggedCommit {
-            revision: revision(sha, commit.at),
-            parents: commit.parents.clone(),
-            changes: if commit.parents.is_empty() {
-                vec![changes(&BTreeMap::new(), &commit.files)]
-            } else {
-                let parents = commit.parents.iter();
-                parents
-                    .map(|parent| changes(&repo.get(parent).files, &commit.files))
-                    .collect()
-            },
+        let logged = commits.map(|(sha, commit)| {
+            let parents = repo.parents(sha);
+            LoggedCommit {
+                revision: revision(sha, commit.at),
+                parents: parents.to_vec(),
+                changes: if parents.is_empty() {
+                    vec![changes(&BTreeMap::new(), &commit.files)]
+                } else {
+                    let parents = parents.iter();
+                    parents
+                        .map(|parent| changes(&repo.get(parent).files, &commit.files))
+                        .collect()
+                },
+            }
         });
         Ok(logged.collect())
     }
@@ -434,6 +457,39 @@ fn an_old_head_the_repository_lost_is_walked_afresh() {
     log.lose("two");
     assert_eq!(read(&index, &files, &["b"]), None);
     assert_eq!(wait(&index, &files, &["a", "b"]), ["one", "other"]);
+}
+
+/// The history was a shallow one that ended at `three`, and was deepened
+/// after the walk. `side` was made on `two`, which the log takes as read with
+/// `three` and never gave: the chain of `b` would end there, without a commit.
+#[test]
+fn a_new_commit_on_one_that_was_never_read_is_walked_afresh() {
+    let (log, index) = two_commits();
+    log.commit("three", &["two"], &[("a", "a3"), ("b", "b2")]);
+    log.cut("three");
+    let paths = ["a", "b", "c"];
+    let shallow = store(&[("a", "a3"), ("b", "b2")]);
+    assert_eq!(wait(&index, &shallow, &paths), ["three", "three", "-"]);
+    log.calls();
+
+    log.deepen();
+    log.commit("side", &["two"], &[("a", "a1"), ("b", "b2"), ("c", "c1")]);
+    let files = [("a", "a3"), ("b", "b2"), ("c", "c1")];
+    log.commit("merge", &["side", "three"], &files);
+    let store = store(&files);
+    assert_eq!(read(&index, &store, &paths), None);
+    let answers = wait(&index, &store, &paths);
+    assert_eq!(answers, ["three", "two", "side"]);
+    assert_eq!(
+        log.calls(),
+        [
+            "is_ancestor three merge",
+            "commits three..merge",
+            "commits the start..merge"
+        ]
+    );
+    let fresh = HistoryIndex::new(log);
+    assert_eq!(wait(&fresh, &store, &paths), answers);
 }
 
 /// The first read finds that the history must be walked again while others

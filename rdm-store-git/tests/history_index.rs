@@ -93,6 +93,16 @@ impl Repo {
         Repo::at(root, dir)
     }
 
+    /// A clone of `origin` that has its last commit alone. The URL is what
+    /// makes git heed the depth of a clone from a directory.
+    fn shallow_clone_of(origin: &Path) -> Repo {
+        let dir = TempDir::new().unwrap();
+        let origin = format!("file://{}", origin.display());
+        git(dir.path(), &["clone", "--depth", "1", &origin, "plan"]);
+        let root = dir.path().join("plan");
+        Repo::at(root, dir)
+    }
+
     fn git(&self, args: &[&str]) -> String {
         let output = git(&self.root, args);
         String::from_utf8(output.stdout).unwrap().trim().to_string()
@@ -653,6 +663,38 @@ fn a_head_whose_old_commit_git_no_longer_has_is_read_afresh() {
         .unwrap();
     assert!(!gone.status.success(), "the old HEAD is still there");
     afresh(&repo, &index, &old);
+}
+
+/// The commits before the old HEAD came after it was read. One of them is the
+/// parent of a new commit, and git leaves it out of what is new.
+#[test]
+fn a_merge_from_before_a_shallow_history_s_end_is_read_afresh() {
+    let origin = Repo::new();
+    for id in ["a", "b", "c"] {
+        origin.write(&active(id), "one\n");
+    }
+    let made = origin.commit("make them");
+    origin.commit_file(&active("a"), "two\n");
+    let old = origin.commit_file(&active("b"), "two\n");
+    let repo = Repo::shallow_clone_of(&origin.root);
+    let (index, log) = repo.index();
+    let store = repo.store();
+    let ids = ["a", "b", "c"];
+    let shallow = ask(&index, &store, &ids).unwrap();
+    assert_eq!(brief(&shallow), [&*old, &old, &old]);
+
+    repo.git(&["fetch", "--unshallow"]);
+    repo.git(&["checkout", "-b", "side", "HEAD~1"]);
+    let side = repo.commit_file(&active("a"), "three\n");
+    repo.git(&["checkout", "main"]);
+    repo.git(&["merge", "-m", "merge the side", "side"]);
+    assert_eq!(ask(&index, &store, &ids), None);
+    let changes = wait(&index, &store, &ids);
+    assert_eq!(brief(&changes), [side, old, made]);
+    assert_eq!(log.read(), [2, 5], "the new commits, then all of them");
+    agrees(&index, &store, &ids, "after a shallow history was deepened");
+    let (fresh, _) = repo.index();
+    assert_eq!(wait(&fresh, &store, &ids), changes);
 }
 
 // What is not committed.
