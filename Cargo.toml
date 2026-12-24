@@ -1,5 +1,5 @@
 [workspace]
-members = ["rdm-kernel", "rdm-host", "rdm-html", "rdm-extkit", "rdm-ext-tasks", "rdm-ext-reviews", "rdm-ext-roadmaps", "rdm-ext-links", "rdm-ext-runs", "rdm-ext-agent-config", "rdm-ext-plans", "rdm-ext-search", "rdm-ext-projects", "rdm-ext-models", "rdm-ext-gates", "rdm-ext-worktrees", "rdm-ext-web", "rdm-ext-guidance", "rdm-ext-citations", "rdm-core", "rdm-cli", "rdm-server", "rdm-store-fs", "rdm-git", "rdm-store-git", "rdm-devtools", "rdm-transcript"]
+members = ["rdm-kernel", "rdm-host", "rdm-html", "rdm-extkit", "rdm-ext-tasks", "rdm-ext-reviews", "rdm-ext-roadmaps", "rdm-ext-links", "rdm-ext-runs", "rdm-ext-agent-config", "rdm-ext-plans", "rdm-ext-search", "rdm-ext-projects", "rdm-ext-models", "rdm-ext-gates", "rdm-ext-worktrees", "rdm-ext-web", "rdm-ext-guidance", "rdm-ext-citations", "rdm-ext-agents", "rdm-core", "rdm-cli", "rdm-server", "rdm-store-fs", "rdm-git", "rdm-store-git", "rdm-devtools", "rdm-transcript"]
 resolver = "3"
 
 [workspace.package]
@@ -45,6 +45,7 @@ signal-hook = "0.4"
 rustix = { version = "1", features = ["process"] }
 minijinja = "3"
 flate2 = "1"
+uuid = "1"
 gix = { version = "0.91", default-features = false }
 gix-imara-diff = { version = "0.3.4", default-features = false }
 regex = { version = "1", default-features = false, features = ["std"] }

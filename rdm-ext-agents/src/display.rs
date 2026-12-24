@@ -1,0 +1,180 @@
+//! The output of the `rdm agent` commands in the shared rendering
+//! vocabulary: each builder reads what its operation returned.
+
+use rdm_host::View;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::sessions::Session;
+
+/// `agent.launch`: whether a session was started, and the session.
+///
+/// # Errors
+///
+/// The decode error, when `output` is not a launch's.
+pub fn launch(output: &Value) -> Result<View, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct Launched {
+        session: Session,
+        started: bool,
+    }
+    let Launched { session, started } = serde_json::from_value(output.clone())?;
+    let said = if started {
+        format!("Started session {}.", session.id)
+    } else {
+        format!(
+            "Session {} already runs under that label: nothing was started.",
+            session.id
+        )
+    };
+    let mut fields = vec![
+        ("Agent", session.agent),
+        ("Place", session.place),
+        ("Directory", session.directory),
+    ];
+    fields.extend(session.name.map(|name| ("Name", name)));
+    fields.extend(session.label.map(|label| ("Label", label)));
+    Ok(View::new().paragraph(said).fields(fields))
+}
+
+/// `agent.list`: a table of the sessions, each directory last so that no
+/// column is padded to its length, or that there are none.
+///
+/// # Errors
+///
+/// The decode error, when `output` is not a list of sessions.
+pub fn list(output: &Value) -> Result<View, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct Listed {
+        sessions: Vec<Session>,
+    }
+    let Listed { sessions } = serde_json::from_value(output.clone())?;
+    let or_dash = |value: Option<String>| value.unwrap_or_else(|| "-".to_string());
+    Ok(View::new().table(
+        [
+            "ID",
+            "Agent",
+            "Place",
+            "State",
+            "Name",
+            "Label",
+            "Directory",
+        ]
+        .map(String::from)
+        .to_vec(),
+        sessions
+            .into_iter()
+            .map(|session| {
+                vec![
+                    session.id,
+                    session.agent,
+                    session.place,
+                    session.state,
+                    or_dash(session.name),
+                    or_dash(session.label),
+                    session.directory,
+                ]
+            })
+            .collect(),
+        Some("No launched sessions.".to_string()),
+    ))
+}
+
+/// `agent.focus`: which session came to the front.
+///
+/// # Errors
+///
+/// The decode error, when `output` is not a session.
+pub fn focus(output: &Value) -> Result<View, serde_json::Error> {
+    let session: Session = serde_json::from_value(output.clone())?;
+    Ok(View::new().paragraph(format!("Session {} is in front.", session.id)))
+}
+
+/// `agent.stop`: whether the session was ended or had ended before.
+///
+/// # Errors
+///
+/// The decode error, when `output` is not a stopped session.
+pub fn stop(output: &Value) -> Result<View, serde_json::Error> {
+    #[derive(Deserialize)]
+    struct Stopped {
+        #[serde(flatten)]
+        session: Session,
+        stopped: bool,
+    }
+    let Stopped { session, stopped } = serde_json::from_value(output.clone())?;
+    Ok(View::new().paragraph(if stopped {
+        format!("Stopped session {}.", session.id)
+    } else {
+        format!(
+            "Session {} had already ended: its record is removed.",
+            session.id
+        )
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rdm_host::view::NoSpell;
+    use serde_json::json;
+
+    fn session() -> Value {
+        json!({
+            "id": "the-id", "agent": "claude", "place": "tmux", "directory": "/work",
+            "name": "Fixer", "label": null, "state": "alive",
+            "started_at": "2026-12-24T10:00:00Z"
+        })
+    }
+
+    #[test]
+    fn a_launch_says_whether_it_started_the_session() {
+        let text = |started: bool| {
+            launch(&json!({ "session": session(), "started": started }))
+                .unwrap()
+                .text(&NoSpell)
+        };
+        let started = text(true);
+        assert!(started.starts_with("Started session the-id."), "{started}");
+        assert!(
+            started.contains("/work") && started.contains("Fixer"),
+            "{started}"
+        );
+        assert!(!started.contains("Label"), "{started}");
+        assert!(text(false).contains("nothing was started"));
+    }
+
+    #[test]
+    fn a_list_is_a_table_or_says_that_it_is_empty() {
+        let view = list(&json!({ "sessions": [session()] })).unwrap();
+        assert!(matches!(
+            view.blocks.as_slice(),
+            [rdm_host::Block::Table { rows, .. }]
+                if rows == &[vec!["the-id", "claude", "tmux", "alive", "Fixer", "-", "/work"]]
+        ));
+        let empty = list(&json!({ "sessions": [] })).unwrap();
+        assert_eq!(empty.text(&NoSpell), "No launched sessions.\n");
+    }
+
+    #[test]
+    fn focus_and_stop_name_the_session() {
+        assert_eq!(
+            focus(&session()).unwrap().text(&NoSpell),
+            "Session the-id is in front.\n"
+        );
+        let text = |stopped: bool| {
+            let mut output = session();
+            output["stopped"] = json!(stopped);
+            stop(&output).unwrap().text(&NoSpell)
+        };
+        assert_eq!(text(true), "Stopped session the-id.\n");
+        assert!(text(false).contains("already ended"));
+    }
+
+    #[test]
+    fn another_shape_is_an_error() {
+        for view in [launch, list, focus, stop] {
+            assert!(view(&json!({ "id": 1 })).is_err());
+        }
+    }
+}

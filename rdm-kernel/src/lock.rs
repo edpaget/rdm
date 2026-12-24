@@ -2,7 +2,7 @@
 //!
 //! - [`FileLock`] is the kernel's own exclusive lock on a file, held for as
 //!   long as the guard lives. It **excludes**: whoever cannot have it within
-//!   the wait does not have it, and must not go on. It has two callers. The
+//!   the wait does not have it, and must not go on. It has three callers. The
 //!   filesystem store's tree lock (`<git-dir>/rdm/tree.lock`) is what a
 //!   flush holds from its content check until its journal record, and a
 //!   commit or a discard of the git store for as long as it needs the
@@ -13,7 +13,11 @@
 //!   (`<git-dir>/rdm/sync.lock`) is what a fetch, a pull or a push holds
 //!   while it talks to a remote, and a second one is refused
 //!   ([`SyncError::Busy`](crate::SyncError::Busy)). It comes before the tree
-//!   lock, and whoever only writes, commits or discards never takes it.
+//!   lock, and whoever only writes, commits or discards never takes it. The
+//!   agent launcher (`rdm-ext-agents`) holds one in the user's state
+//!   directory while it starts or ends a session, so that two launches with
+//!   one label start one session. It guards no store and meets none of the
+//!   other locks.
 //! - [`AdvisoryLock`] is a best-effort, age-bounded lock file. Its one
 //!   caller is the scoped-commit path, around read-HEAD → build-tree →
 //!   update-ref, against another program's commits: rdm's own are already
