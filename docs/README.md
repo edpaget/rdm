@@ -5,11 +5,11 @@ Each directory holds one kind of document. [`DOC-1`](standards/documentation.md#
 | Directory | Holds |
 |---|---|
 | [`docs/standards/`](standards/README.md) | How rdm is built: rules, practices and premises |
-| `docs/specs/` | What rdm does now, one page per capability |
+| [`docs/specs/`](specs/README.md) | What rdm does now, one page per capability |
 | [`docs/decisions/`](decisions/README.md) | Why each binding choice was made |
 | [`docs/guides/`](guides/README.md) | How to do a task |
 
-`docs/specs/` does not exist yet. The documents outside these directories are listed here.
+The documents outside these directories are listed here.
 
 | Document | What it is for |
 |---|---|
