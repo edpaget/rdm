@@ -57,7 +57,7 @@ A section is a stop when a citation of it covers changed code, or when its own t
 
 A stop shows:
 
-- the section's title and whether the range left it `unchanged`, or it was `changed`, `added` or `removed`. It is `unknown` when lines of the document changed and the tour cannot say in which sections;
+- the section's title and whether the range left it `unchanged`, or it was `changed`, `added` or `removed`. It is `unknown` when the document changed and the tour cannot say in which sections, such as a document that became binary;
 - its own text at the head, or at the base when it was removed, and the names of the sections beneath it;
 - the changed lines of its text, unless it was added or removed as a whole. When there is no [room](#bounds) for them it says so, and its document is one of the files not analysed;
 - each item citing it, with the text of the citations and the changed lines;

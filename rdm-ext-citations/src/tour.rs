@@ -39,7 +39,7 @@ pub(crate) fn tour<S: SourceRepo>(
     let (files, whole_files) = changed_files(base, head)?;
     let costs: Vec<u64> = files.iter().map(|file| file.cost).collect();
     let undiffed = beyond(&costs, BUDGET);
-    let mut gathered = Gathered::new(base, head);
+    let mut gathered = Gathered::new(base, head, &whole_files);
     for (at, file) in files.iter().enumerate() {
         gathered.add(at, file, undiffed.binary_search(&at).is_err())?;
     }

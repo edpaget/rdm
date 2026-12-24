@@ -574,6 +574,32 @@ fn a_changed_document_too_large_or_not_text_is_not_analysed() {
     );
 }
 
+/// No line of it was compared, so any of its sections may have changed.
+#[test]
+fn a_section_of_a_document_changed_as_a_whole_is_not_called_unchanged() {
+    let citing = "// docs/a.md#a\nfn a() { 1 }\n";
+    let [plain, binary] = [&b"# A\nold\n"[..], b"# A\nnew\0\n"];
+    for (was, is) in [(plain, binary), (binary, plain)] {
+        let repo = support::repo(&[("a.rs", &citing.replace("1", "2"))])
+            .with_rev(BASE, BASE)
+            .with_file(BASE, "a.rs", citing)
+            .with_bytes(BASE, "docs/a.md", was)
+            .with_bytes(HEAD, "docs/a.md", is);
+        let tour = Tour::of(repo);
+        let output = tour.show();
+        assert_eq!(
+            stops(&output),
+            ["docs/a.md#a unknown", "  function a: -2-2, +2-2"]
+        );
+        let whole = &output["not_explained"]["whole_files"];
+        assert_eq!(whole[0]["path"], "docs/a.md");
+        assert_eq!(whole[0]["change"], "binary");
+        for shown in [text(&output), page(&tour)] {
+            assert!(shown.contains("(text not compared)"), "{shown}");
+        }
+    }
+}
+
 /// The search of the head for citations says nothing of a file without one, or
 /// of what the base had.
 #[test]

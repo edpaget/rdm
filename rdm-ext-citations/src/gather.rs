@@ -19,7 +19,9 @@ use crate::outline::{Covered, LineRange, Outline};
 use crate::place::{Analysis, Home, Run, place};
 use crate::room::{LIST, MARKUP, NUMBER, NUMBERS, PLACES, Room, covers_size, shortened, spelled};
 use crate::scan::{Code, LARGEST, Scan};
-use crate::tour_json::{AtHead, CitedJson, NotAnalysedJson, RunJson, Status, SubsectionJson};
+use crate::tour_json::{
+    AtHead, CitedJson, NotAnalysedJson, RunJson, Status, SubsectionJson, WholeChange, WholeFileJson,
+};
 
 /// Where a section is in a tour: by document, then as the head has them, one
 /// the head no longer has after the last one before it that it still has.
@@ -252,7 +254,18 @@ fn lines_of(outline: &Outline, covered: Covered) -> LineRange {
 }
 
 impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
-    pub(crate) fn new(base: &'s Scan<'a, S>, head: &'s Scan<'a, S>) -> Gathered<'s, 'a, S> {
+    /// Nothing yet of the change from `base` to `head`, in which `whole_files`
+    /// changed as a whole.
+    pub(crate) fn new(
+        base: &'s Scan<'a, S>,
+        head: &'s Scan<'a, S>,
+        whole_files: &[WholeFileJson],
+    ) -> Gathered<'s, 'a, S> {
+        // docs/tours.md#the-stops
+        // Nobody compared their lines, so any of their sections may be another.
+        let in_doubt = whole_files
+            .iter()
+            .filter(|file| matches!(file.change, WholeChange::Binary | WholeChange::Unknown));
         Gathered {
             base,
             head,
@@ -270,7 +283,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             unplaced: 0,
             cited_by_unplaced: HashSet::new(),
             changed_unplaced: BTreeSet::new(),
-            in_doubt: HashSet::new(),
+            in_doubt: in_doubt.map(|file| file.path.clone()).collect(),
             beneath: HashMap::new(),
         }
     }
