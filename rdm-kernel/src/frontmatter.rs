@@ -2424,6 +2424,8 @@ mod tests {
             ("!!int 1_000", json!(1000)),
             ("!!int '0X1F'", json!(31)),
             ("!!float 007", json!(7.0)),
+            ("!!float -007", json!(-7.0)),
+            ("!!float +007", json!(7.0)),
         ];
         for (value, expected) in read {
             assert_eq!(field::<Value>(value).unwrap(), expected, "{value:?}");
@@ -2440,6 +2442,32 @@ mod tests {
         assert_eq!(aliased, json!({"a": null, "b": null, "c": 10, "d": 10}));
         let commented: Value = from_str("a: !!null # why\n  &a none\nb: *a\n").unwrap();
         assert_eq!(commented, json!({"a": null, "b": null}));
+    }
+
+    /// The places are in the text as it was given, though a respelled value
+    /// before each has moved it in the text the reader was handed.
+    #[test]
+    fn a_problem_after_a_respelled_value_is_reported_where_it_is_written() {
+        #[derive(Debug, Deserialize)]
+        struct N {
+            #[serde(rename = "n")]
+            _n: u32,
+        }
+        let refused = [
+            // Respelled on fewer lines.
+            ("a: !!null |\n  none\n  more\nn: x\n", (4, 4)),
+            // Respelled shorter, then longer, on the same line.
+            ("{a: !!null xxxx, b: !int 3, n: x}", (1, 32)),
+        ];
+        for (yaml, (line, column)) in refused {
+            let err = from_str::<N>(yaml).unwrap_err();
+            assert_eq!(err.problem(), "invalid u32", "{yaml:?}");
+            assert_eq!(
+                (err.line(), err.column()),
+                (Some(line), Some(column)),
+                "{yaml:?}"
+            );
+        }
     }
 
     #[test]
