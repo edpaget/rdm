@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::error::{Error, Result};
-use crate::model::{Phase, PhaseStatus, Roadmap};
+use crate::model::{PhaseStatus, Roadmap};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::{ParseError, Priority};
@@ -102,39 +102,6 @@ pub fn computed_status(phases: &[PhaseStatus]) -> RoadmapStatus {
         return RoadmapStatus::InProgress;
     }
     RoadmapStatus::NotStarted
-}
-
-/// Returns the most recent modification time across a roadmap's `roadmap.md`
-/// and each of its phase files, or `None` when the store does not track
-/// modification times (e.g. the in-memory or git backends) or none of the
-/// files exist.
-///
-/// Modification-time lookup errors are treated as "no information" and folded
-/// into `None`, matching the best-effort nature of a last-changed timestamp.
-#[must_use]
-pub fn last_modified(
-    store: &impl Store,
-    project: &str,
-    roadmap: &str,
-    phases: &[(String, Document<Phase>)],
-) -> Option<std::time::SystemTime> {
-    let mut latest = store
-        .modified(&crate::kind::roadmap_path(project, roadmap))
-        .ok()
-        .flatten();
-    for (stem, _) in phases {
-        if let Some(modified) = store
-            .modified(&crate::kind::phase_path(project, roadmap, stem))
-            .ok()
-            .flatten()
-        {
-            latest = Some(match latest {
-                Some(prev) if prev >= modified => prev,
-                _ => modified,
-            });
-        }
-    }
-    latest
 }
 
 /// Request describing a new roadmap to create.

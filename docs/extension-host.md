@@ -621,7 +621,9 @@ is built over a `CommitLog` (`rdm-kernel`), the port that gives the commits of
 a range with what each one changed; `GitCommitLog` (`rdm-store-git`) is git's.
 `rdm serve` keeps one (`AppState::history`) when the plan root is a git
 repository, and starts the walk before it listens. The CLI's own commands hand
-over none.
+over none. `roadmap.list`, `roadmap.overview`, `roadmap.show`, `phase.list`,
+`phase.show`, `task.list` and `task.show` answer from it: `last_changed` and
+`uncommitted` in their output, absent without an index.
 
 **Which commit is the last.** The newest entry of the document's own history,
 as `revisions_of` and `rdm_kernel::history` list it:

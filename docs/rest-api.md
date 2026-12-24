@@ -119,7 +119,8 @@ subscriber sees `web`'s as the event's `operation`.
   operation's output (`task.show`, `phase.show`, `roadmap.show`,
   `review.show`, a list's items), or a write's mutating operation's output,
   with `_links` and `_embedded` added. Its keys are those
-  `rdm <kind> show --format json` prints.
+  `rdm <kind> show --format json` prints, and `last_changed` and
+  `uncommitted` (below), which a command never prints.
 - **`X-Rdm-Actor: <name>`** names the actor of every call the request makes
   (trimmed; blank is none). `review.start` takes it as the author when none
   is given (`POST /projects/:project/reviews` still defaults a blank
@@ -147,7 +148,30 @@ subscriber sees `web`'s as the event's `operation`.
   replace a non-empty one is refused (`400`); the submit form sends none
   when its summary is blank.
 - Roadmap responses and pages carry the computed roadmap `status`
-  (`not-started`, `in-progress` or `done`), and no `last_changed`.
+  (`not-started`, `in-progress` or `done`).
+- **`last_changed` and `uncommitted`** say when a roadmap, phase or task last
+  changed, over a plan root that is a git repository; over any other neither
+  is there. They are on each item of the lists of roadmaps, phases and tasks,
+  on the roadmap, phase and task resources, and on each phase embedded in a
+  roadmap.
+
+  | The item | `last_changed` | `uncommitted` |
+  |---|---|---|
+  | is committed as it is | the date of its last commit | absent |
+  | was edited since its last commit | that commit's date still | `true` |
+  | was never committed | absent | `true` |
+  | is not known: the history is still being read, just after the server started, or cannot be read | absent | absent |
+
+  - The date is `YYYY-MM-DD`, the UTC day of the commit's committer date.
+  - A roadmap's date is the newest of its own document's and its phases', and
+    it is uncommitted when any of them is. `?tag=` changes the phases shown,
+    not what the date covers.
+  - Under `?at=<sha>` both describe the item as it is now, as every field but
+    the body does.
+  - The answer to a write has neither; read the item again.
+  - A history that cannot be read fails no request: `/ops` reports it in
+    `warnings`, as `roadmaps.last-changed-unavailable` or
+    `tasks.last-changed-unavailable`.
 
 ## Operations: `/ops`
 

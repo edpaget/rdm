@@ -7,10 +7,12 @@ use rdm_core::ops::{
     TitleUpdate,
 };
 use rdm_extkit::Kit;
+use rdm_extkit::last_changed::LastChanged;
 use rdm_extkit::schema::{
     array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
-    strings, with_contributed,
+    strings, with_contributed, with_last_changed,
 };
+use rdm_host::semver::VersionReq;
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
     HostStore, Manifest, OperationSpec, View, ViewRequest,
@@ -81,6 +83,14 @@ fn roadmap_schema() -> Value {
             "revision": string()
         }
     })
+}
+
+/// The keys `roadmap.show` returns: [`roadmap_schema`]'s, with the fields
+/// extensions add and the last change of the roadmap and of each phase.
+fn shown_roadmap_schema() -> Value {
+    let mut schema = with_last_changed(with_contributed(roadmap_schema()));
+    schema["properties"]["phases"] = array_of(with_last_changed(phase_summary_schema()));
+    schema
 }
 
 /// The keys every roadmap summary (`roadmap list --format json`) carries.
@@ -288,7 +298,7 @@ fn operations() -> Vec<OperationSpec> {
                 "no_body": described(boolean(), "Suppress body content in output"),
                 "at": described(slug(), "Read the body as it was at a specific git revision")
             }),
-            output: with_contributed(roadmap_schema()),
+            output: shown_roadmap_schema(),
             mutates: false,
             hints: command(&["slug"])
                 .adapter_flag(AdapterFlag::numbered(
@@ -361,7 +371,7 @@ fn operations() -> Vec<OperationSpec> {
                     "Filter by tag. Repeat to require multiple tags (AND)"
                 )
             }),
-            output: array_of(summary_schema()),
+            output: array_of(with_last_changed(summary_schema())),
             mutates: false,
             hints: command(&[]).flag("tag", FlagHint::default().comma_separated(false)),
         },
@@ -377,14 +387,14 @@ fn operations() -> Vec<OperationSpec> {
                     "Filter by tag. Repeat to require multiple tags (AND)"
                 )
             }),
-            output: array_of(object_with(&[
+            output: array_of(with_last_changed(object_with(&[
                 "project",
                 "slug",
                 "ref",
                 "title",
                 "done_phases",
                 "total_phases",
-            ])),
+            ]))),
             mutates: false,
             hints: command(&[])
                 .flag("tag", FlagHint::default().comma_separated(false))
@@ -547,7 +557,7 @@ fn operations() -> Vec<OperationSpec> {
                     "Show only active work: in-progress, needs-review, and reviewed phases"
                 )
             }),
-            output: array_of(phase_summary_schema()),
+            output: array_of(with_last_changed(phase_summary_schema())),
             mutates: false,
             hints: command(&[]),
         },
@@ -562,7 +572,7 @@ fn operations() -> Vec<OperationSpec> {
                 "no_body": described(boolean(), "Suppress body content in output"),
                 "at": described(slug(), "Read the body as it was at a specific git revision")
             }),
-            output: with_contributed(phase_schema()),
+            output: with_last_changed(with_contributed(phase_schema())),
             mutates: false,
             hints: command(&["stem"])
                 .adapter_flag(AdapterFlag::numbered(
@@ -1282,18 +1292,59 @@ fn roadmap_alone(
     Ok(roadmap)
 }
 
-/// The roadmaps `query` selects in `project`, as `roadmap list` prints them.
+/// Phase `stem` of roadmap `roadmap`.
+fn phase_doc(roadmap: &str, stem: &str) -> DocRef {
+    DocRef::new("phase", format!("{roadmap}/{stem}"))
+}
+
+/// The documents whose last changes are roadmap `slug`'s: its own, then its
+/// phases', in the order of `stems`.
+fn roadmap_docs<'a>(slug: &str, stems: impl IntoIterator<Item = &'a str>) -> Vec<DocRef> {
+    let mut docs = vec![DocRef::new("roadmap", slug)];
+    docs.extend(stems.into_iter().map(|stem| phase_doc(slug, stem)));
+    docs
+}
+
+/// The roadmaps `query` selects in `project`, as `roadmap list` prints them,
+/// each with its last change.
 fn summaries(
-    store: &HostStore<'_>,
+    store: &mut HostStore<'_>,
     project: &str,
     query: &RoadmapQuery,
-) -> Result<Vec<json::RoadmapSummaryJson>, ExtensionError> {
+) -> Result<Vec<Value>, ExtensionError> {
     let entries = crate::ops::roadmap::roadmaps_with_phases(store, project, query)
         .map_err(|failure| core(*failure.error))?;
-    Ok(entries
+    // One host call for the whole list.
+    let docs: Vec<DocRef> = entries
         .iter()
-        .map(|(doc, phases)| json::roadmap_summary_to_json(doc, phases))
-        .collect())
+        .flat_map(|(doc, phases)| {
+            let stems = phases.iter().map(|(stem, _)| stem.as_str());
+            roadmap_docs(&doc.frontmatter.roadmap, stems)
+        })
+        .collect();
+    let mut changes = KIT.last_changed(store.host(), project, &docs).into_iter();
+    entries
+        .iter()
+        .map(|(doc, phases)| {
+            let mut summary = KIT.output(json::roadmap_summary_to_json(doc, phases))?;
+            LastChanged::newest(changes.by_ref().take(1 + phases.len())).insert_into(&mut summary);
+            Ok(summary)
+        })
+        .collect()
+}
+
+/// Adds to `shown`, roadmap `slug` as `roadmap show` prints it, each phase's
+/// last change, and the newest of those and its own document's as its own.
+fn show_last_changed(store: &mut HostStore<'_>, project: &str, slug: &str, shown: &mut Value) {
+    let phases = shown["phases"].as_array().into_iter().flatten();
+    let docs = roadmap_docs(slug, phases.filter_map(|phase| phase["stem"].as_str()));
+    let changes = KIT.last_changed(store.host(), project, &docs);
+    if let Some(phases) = shown["phases"].as_array_mut() {
+        for (phase, change) in phases.iter_mut().zip(changes.iter().skip(1)) {
+            change.insert_into(phase);
+        }
+    }
+    LastChanged::newest(changes).insert_into(shown);
 }
 
 /// The phase as `phase update` leaves it.
@@ -1527,7 +1578,11 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
 
 impl Extension for RoadmapsExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+        let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), operations())?;
+        // Asking for documents' last changes is new in 0.1.12.
+        manifest.api = VersionReq::parse("^0.1.12")
+            .map_err(|err| KIT.internal("manifest", err.to_string()))?;
+        Ok(manifest)
     }
 
     fn kinds(&self) -> Vec<rdm_kernel::kind::KindSpec> {
@@ -1608,7 +1663,7 @@ impl Extension for RoadmapsExtension {
                     no_body,
                     at,
                 } = KIT.input(raw)?;
-                let shown = KIT.output(
+                let mut shown = KIT.output(
                     crate::ops::roadmap::roadmap_view(
                         &store,
                         &project,
@@ -1618,6 +1673,7 @@ impl Extension for RoadmapsExtension {
                     )
                     .map_err(core)?,
                 )?;
+                show_last_changed(&mut store, &project, &slug, &mut shown);
                 let doc = DocRef::new("roadmap", slug);
                 KIT.with_contributed(store.host_ref(), &project, &doc, shown)
             }
@@ -1675,7 +1731,7 @@ impl Extension for RoadmapsExtension {
                     priority: KIT.parse::<Priority>(priority)?,
                     tags: tag,
                 };
-                KIT.output(summaries(&store, &project, &query)?)
+                Ok(Value::Array(summaries(&mut store, &project, &query)?))
             }
             "roadmap.overview" => {
                 let OverviewInput { project, all, tag } = KIT.input(raw)?;
@@ -1694,8 +1750,7 @@ impl Extension for RoadmapsExtension {
                 // says where each roadmap is.
                 let mut out = Vec::new();
                 for project in &projects {
-                    for summary in summaries(&store, project, &query)? {
-                        let mut entry = KIT.output(summary)?;
+                    for mut entry in summaries(&mut store, project, &query)? {
                         if let Some(fields) = entry.as_object_mut() {
                             fields.insert("project".to_string(), json!(project));
                         }
@@ -1830,12 +1885,21 @@ impl Extension for RoadmapsExtension {
                     crate::io::list_phases(&store, &project, &roadmap).map_err(core)?,
                     &PhaseFilter { active },
                 );
-                KIT.output(
-                    phases
-                        .iter()
-                        .map(|(stem, doc)| json::phase_summary_to_json(&roadmap, stem, doc))
-                        .collect::<Vec<_>>(),
-                )
+                let docs: Vec<DocRef> = phases
+                    .iter()
+                    .map(|(stem, _)| phase_doc(&roadmap, stem))
+                    .collect();
+                let changes = KIT.last_changed(store.host(), &project, &docs);
+                phases
+                    .iter()
+                    .zip(changes)
+                    .map(|((stem, doc), change)| {
+                        let phase = json::phase_summary_to_json(&roadmap, stem, doc);
+                        let mut phase = KIT.output(phase)?;
+                        change.insert_into(&mut phase);
+                        Ok(phase)
+                    })
+                    .collect()
             }
             "phase.show" => {
                 let PhaseShowInput {
@@ -1845,7 +1909,7 @@ impl Extension for RoadmapsExtension {
                     no_body,
                     at,
                 } = KIT.input(raw)?;
-                let shown = crate::ops::phase::phase_view(
+                let mut shown = crate::ops::phase::phase_view(
                     &mut store,
                     &project,
                     &roadmap,
@@ -1856,7 +1920,11 @@ impl Extension for RoadmapsExtension {
                 .map_err(core)?;
                 // The input may name the phase by its number.
                 let stem = shown["stem"].as_str().unwrap_or(&stem);
-                let doc = DocRef::new("phase", format!("{roadmap}/{stem}"));
+                let docs = [phase_doc(&roadmap, stem)];
+                for change in KIT.last_changed(store.host(), &project, &docs) {
+                    change.insert_into(&mut shown);
+                }
+                let [doc] = docs;
                 KIT.with_contributed(store.host_ref(), &project, &doc, shown)
             }
             "phase.get" => {

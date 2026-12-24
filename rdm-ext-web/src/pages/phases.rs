@@ -65,14 +65,22 @@ pub(crate) fn list_phases(reads: &mut Reads<'_>, request: &Request) -> Answer {
         {
             continue;
         }
-        phases.push(reads.call(
+        let mut phase = reads.call(
             "phase.get",
             json!({
                 "project": project,
                 "roadmap": roadmap,
                 "stem": summary["stem"],
             }),
-        )?);
+        )?;
+        // `phase.get` does not say when the phase last changed; the listing
+        // does.
+        for key in ["last_changed", "uncommitted"] {
+            if let Some(value) = summary.get(key) {
+                phase[key] = value.clone();
+            }
+        }
+        phases.push(phase);
     }
 
     match format {

@@ -8,7 +8,10 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::json as core_json;
 use rdm_core::model::Priority;
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{described, project, string, strings, with_contributed};
+use rdm_extkit::schema::{
+    described, project, string, strings, with_contributed, with_last_changed,
+};
+use rdm_host::semver::VersionReq;
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
     HostStore, Manifest, OperationSpec, View, ViewRequest,
@@ -196,7 +199,7 @@ fn operations() -> Vec<OperationSpec> {
                     )
                 }
             }),
-            output: json!({ "type": "array", "items": summary_schema() }),
+            output: json!({ "type": "array", "items": with_last_changed(summary_schema()) }),
             mutates: false,
             hints: command(&[])
                 .flag(
@@ -227,7 +230,7 @@ fn operations() -> Vec<OperationSpec> {
                     )
                 }
             }),
-            output: with_contributed(task_schema()),
+            output: with_last_changed(with_contributed(task_schema())),
             mutates: false,
             hints: command(&["slug"])
                 .adapter_flag(AdapterFlag::numbered(
@@ -743,7 +746,11 @@ fn shown_task(
 
 impl Extension for TasksExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+        let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), operations())?;
+        // Asking for documents' last changes is new in 0.1.12.
+        manifest.api = VersionReq::parse("^0.1.12")
+            .map_err(|err| KIT.internal("manifest", err.to_string()))?;
+        Ok(manifest)
     }
 
     fn kinds(&self) -> Vec<rdm_kernel::kind::KindSpec> {
@@ -795,12 +802,20 @@ impl Extension for TasksExtension {
                 let tasks = crate::io::list_tasks(&store, &project)
                     .map_err(crate::Error::into_extension_error)?;
                 let filtered = crate::ops::filter_tasks(tasks, &filter);
-                KIT.output(
-                    filtered
-                        .iter()
-                        .map(|(slug, doc)| json::task_summary_to_json(slug, doc))
-                        .collect::<Vec<_>>(),
-                )
+                let docs: Vec<DocRef> = filtered
+                    .iter()
+                    .map(|(slug, _)| DocRef::new("task", slug))
+                    .collect();
+                let changes = KIT.last_changed(store.host(), &project, &docs);
+                filtered
+                    .iter()
+                    .zip(changes)
+                    .map(|((slug, doc), change)| {
+                        let mut task = KIT.output(json::task_summary_to_json(slug, doc))?;
+                        change.insert_into(&mut task);
+                        Ok(task)
+                    })
+                    .collect()
             }
             "task.show" => {
                 let ShowInput {
@@ -821,8 +836,12 @@ impl Extension for TasksExtension {
                 // reflect the current state, as the command's do.
                 let plans = crate::ops::task_plans(&mut store, &project, &slug)
                     .map_err(crate::Error::into_extension_error)?;
-                let shown =
+                let mut shown =
                     KIT.output(json::task_to_json(&slug, &doc, at.as_deref()).with_plans(plans))?;
+                let docs = [DocRef::new("task", &slug)];
+                for change in KIT.last_changed(store.host(), &project, &docs) {
+                    change.insert_into(&mut shown);
+                }
                 shown_task(&store, &project, &slug, shown)
             }
             "task.get" => {

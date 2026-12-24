@@ -50,19 +50,6 @@ fn seed() -> TempDir {
     dir
 }
 
-/// Drops the file-time-derived `last_changed` fields, which a test's own
-/// rewrite of the file moves.
-fn without_times(value: &mut Value) {
-    match value {
-        Value::Object(map) => {
-            map.remove("last_changed");
-            map.values_mut().for_each(without_times);
-        }
-        Value::Array(items) => items.iter_mut().for_each(without_times),
-        _ => {}
-    }
-}
-
 async fn roadmap_json(dir: &TempDir) -> Value {
     let state = rdm_server::state::AppState {
         host: support::host(),
@@ -82,9 +69,7 @@ async fn roadmap_json(dir: &TempDir) -> Value {
         .await
         .unwrap();
     assert_eq!(resp.status(), 200);
-    let mut json: Value = resp.json().await.unwrap();
-    without_times(&mut json);
-    json
+    resp.json().await.unwrap()
 }
 
 #[tokio::test]

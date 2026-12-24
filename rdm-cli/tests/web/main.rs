@@ -14,6 +14,8 @@ mod git_history;
 #[cfg(feature = "git")]
 mod host_writes;
 mod integration;
+#[cfg(feature = "git")]
+mod last_changed;
 mod link_render;
 #[cfg(feature = "git")]
 mod mutation_policy;

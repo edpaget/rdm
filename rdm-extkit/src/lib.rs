@@ -9,7 +9,8 @@
 //! table, building a namespaced [`Warning`] to record with
 //! [`Host::warn`](rdm_host::Host::warn), and the JSON Schema fragments
 //! operation specs are written in.
-//! This crate holds them once.
+//! This crate holds them once. So it does the two keys that say when an item
+//! last changed ([`last_changed`]), which the extensions owning items share.
 //!
 //! It also holds how an extension reaches plan items it does not own —
 //! only through the host's item operations ([`items`]): every task read of
@@ -26,6 +27,7 @@
 //! each other.
 
 pub mod items;
+pub mod last_changed;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
@@ -1152,6 +1154,38 @@ pub mod schema {
                 }
             }
         });
+        output
+    }
+
+    /// `output`, the schema of one item an operation returns, with the keys
+    /// that [`LastChanged::insert_into`](crate::last_changed::LastChanged::insert_into)
+    /// may add.
+    ///
+    /// # Panics
+    ///
+    /// As [`with_contributed`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_extkit::schema::with_last_changed;
+    /// use serde_json::json;
+    ///
+    /// let schema = with_last_changed(json!({ "type": "object" }));
+    /// assert_eq!(schema["properties"]["last_changed"]["type"], "string");
+    /// ```
+    #[must_use]
+    pub fn with_last_changed(mut output: Value) -> Value {
+        output["properties"]["last_changed"] = described(
+            string(),
+            "The UTC date (YYYY-MM-DD) of the last commit that changed it; absent when there is \
+             none or it is not known",
+        );
+        output["properties"]["uncommitted"] = described(
+            json!({ "const": true }),
+            "Whether it has changes that are not committed; absent when it has none or it is \
+             not known",
+        );
         output
     }
 
