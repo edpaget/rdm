@@ -469,7 +469,8 @@ it can give each user a level instead. Each level includes the ones before it:
   not.
 - **`GET /healthz` alone needs no level.** It says that a server runs, and
   nothing else.
-- **The web pages** offer to commit and discard only to a request that may.
+- **The web pages** offer to commit, discard, fetch, pull and push only to a
+  request that may.
   Forms that edit stay, and show the refusal.
 - **The user the proxy names is the actor** of every call the request makes,
   and `X-Rdm-Actor` is ignored. A review's `author` is a field of the document:
@@ -624,6 +625,18 @@ once everything is committed, and then `rdm resolve <file>`.
 A push the remote refuses is `409` with the remote's reason, most often that it
 has commits to pull first. A remote that cannot be reached, fails or takes too
 long is `502`.
+
+**On the web pages.** Every page that can have the
+[banner of uncommitted files](#committing-and-discarding-from-the-web-pages) has
+a line below it that says how many commits the plan repo is ahead of and behind
+its default remote, as of the last fetch. Showing it asks the remote nothing.
+For a request that may sync it has three buttons, **Fetch**, **Pull** and
+**Push**, which act on the remote it names and need JavaScript. The rest of the
+page works while one runs. After a pull that changed something the page reloads,
+unless something was typed in it: it then asks to copy that and to reload before
+saving, since saving from an old page puts old text back. When no answer comes,
+it says that the operation may have happened. Without `--allow-sync`, or without
+a git repository, pages say nothing of a remote.
 
 **No credential is shown.** User names, passwords, queries and fragments of the
 configured URLs are cut from every answer and every line of the server's log,

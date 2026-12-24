@@ -1,6 +1,7 @@
 //! What every page has above its own content: the banner of uncommitted
-//! changes ([`crate::uncommitted`]), and what the extensions add — their pages
-//! in its navigation, and the fragments they fill its slots with
+//! changes ([`crate::uncommitted`]), the line of the remote
+//! ([`crate::sync`]), and what the extensions add — their pages in its
+//! navigation, and the fragments they fill its slots with
 //! ([`rdm_host::ui`]).
 //!
 //! Every extension's fragment is wrapped in an element that names it. One
@@ -11,21 +12,24 @@
 use std::collections::BTreeMap;
 
 use askama::Template;
+use rdm_host::adapter::Sync;
 use rdm_host::{
     ExtensionError, FailureKind, Fragment, FragmentContent, FragmentFailure, NavLink, SlotQuery,
 };
 
 use crate::reads::Reads;
+use crate::sync::SyncLine;
 use crate::uncommitted::Banner;
 
-/// The banner of uncommitted changes, when there are any, then the
-/// extensions' navigation of a page: links to the pages that list themselves
+/// The banner of uncommitted changes, when there are any, and the line of the
+/// remote, from a server that lets requests sync; then the extensions' navigation of a page: links to the pages that list themselves
 /// and the fragments of slot `nav`. It renders to nothing when there is none
 /// of these.
 #[derive(Default, Template)]
 #[template(path = "_extension_nav.html")]
 pub(crate) struct Chrome {
     banner: Option<Banner>,
+    sync: Option<SyncLine>,
     links: Vec<NavLink>,
     /// The path of the page itself, when it is an extension's.
     here: String,
@@ -92,8 +96,8 @@ impl Fragments {
 }
 
 impl Reads<'_> {
-    /// The banner and the extensions' navigation of a page of `project`, or
-    /// of none. Asked for last, so that the page's own slots have the time first.
+    /// The banner, the line of the remote and the extensions' navigation of a
+    /// page of `project`, or of none. Asked for last, so that the page's own slots have the time first.
     ///
     /// # Errors
     ///
@@ -105,6 +109,7 @@ impl Reads<'_> {
         };
         Ok(Chrome {
             banner: self.uncommitted(),
+            sync: self.sync(),
             links: self.pages().navigation(project),
             here: String::new(),
             fragments: self.slot(&query)?,

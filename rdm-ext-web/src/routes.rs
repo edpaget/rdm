@@ -215,6 +215,7 @@ pub(crate) fn assets() -> Vec<AssetSpec> {
             SCRIPT,
             include_str!("../assets/uncommitted.js"),
         ),
+        AssetSpec::text("/static/sync.js", SCRIPT, include_str!("../assets/sync.js")),
         AssetSpec::text(
             "/static/styles.css",
             "text/css; charset=utf-8",

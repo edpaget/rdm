@@ -907,3 +907,30 @@ td .ext-fragment { margin: 0.25rem 0 0; }
 .uncommitted output:not(:empty) { margin-top: 0.5rem; }
 /* Over the `display` of the rules above. */
 .uncommitted [hidden] { display: none; }
+.sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-border-light);
+  border-radius: 0.25rem;
+  font-size: 0.875rem;
+}
+.sync p { margin: 0; }
+.sync code { overflow-wrap: anywhere; }
+.sync-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.sync-controls button {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--color-input-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  border-radius: 0.25rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.sync-controls button:disabled { cursor: default; opacity: 0.6; }
+.sync output { flex-basis: 100%; overflow-wrap: anywhere; }
+.sync output:empty { display: none; }
+.sync [hidden] { display: none; }

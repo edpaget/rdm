@@ -22,8 +22,9 @@
 //!   top-level call, so the extension is free to fill a slot on it too.
 //! - A `GET` answered in HTML makes a **page**, so its calls, the layout's
 //!   too, are told which files the server has staged and not committed
-//!   ([`Session::note_uncommitted`]), read once before the route runs. No
-//!   other request pays for that.
+//!   ([`Session::note_uncommitted`]), and how far the plan repo is from its
+//!   remote when requests may sync ([`Session::note_sync`]), read once before
+//!   the route runs. No other request pays for that.
 //! - An **asset** is answered from the manifest, with a strong `ETag`.
 //! - `HEAD` is the `GET` without its body. A path answered by other methods
 //!   only is 405 with `Allow`, which is also what `OPTIONS` gets: the server
@@ -202,6 +203,7 @@ fn answer(
     let mut session = Session::over(state, host, call);
     if route.method == RouteMethod::Get && media_type == "text/html" {
         session.note_uncommitted();
+        session.note_sync();
     }
     match session.serve_route(&route, &request) {
         Ok(outcome) => {

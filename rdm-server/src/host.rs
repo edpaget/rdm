@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use rdm_core::vocabulary::base_registry;
-use rdm_host::adapter::{ACCESS_CONTEXT, UNCOMMITTED_CONTEXT, Uncommitted};
+use rdm_host::adapter::{self, ACCESS_CONTEXT, SYNC_CONTEXT, UNCOMMITTED_CONTEXT, Uncommitted};
 use rdm_host::{
     CallContext, CallOutcome, EdgeCache, ErrorClass, ExtensionError, ExtensionHost,
     ExtensionHostBuilder, HistoryIndex, HttpMounts, Ports, RepoExtension, Resolved, RouteOutcome,
@@ -263,6 +263,8 @@ pub struct Session {
     writes_refused: Option<String>,
     /// Whether requests may sync ([`AppState::sync`]).
     syncs: bool,
+    /// The remote an operation that names none uses.
+    default_remote: Option<String>,
     mutated: bool,
 }
 
@@ -291,6 +293,7 @@ impl Session {
         let context = context
             .with_entry(ACCESS_CONTEXT, json!(state.usable_level(&access)))
             .expect("the server sets only well-formed context keys");
+        let default_remote = remotes.default.clone();
         let context = rdm_host::repo_ops::with_remotes(context, remotes.status, remotes.default);
         let workspace =
             WorkspaceOwner::for_project(&store, &state.plan_root, request.project.as_deref());
@@ -305,6 +308,7 @@ impl Session {
             writes_refused: state.refuses_writes(&access),
             access,
             syncs: state.sync.is_some(),
+            default_remote,
             mutated: false,
         }
     }
@@ -333,6 +337,42 @@ impl Session {
         };
         self.context = std::mem::take(&mut self.context)
             .with_entry(UNCOMMITTED_CONTEXT, json!(uncommitted))
+            .expect("the server sets only well-formed context keys");
+    }
+
+    /// Tells the session's calls how far the plan repo is from its default
+    /// remote ([`SYNC_CONTEXT`]), as of the last fetch: it reads two
+    /// references, and never the network. It tells them nothing when no
+    /// request may sync, the host registers no plan-repo operations or the
+    /// store keeps no plan repo.
+    ///
+    /// What cannot be read fails no call, as in
+    /// [`note_uncommitted`](Self::note_uncommitted).
+    pub(crate) fn note_sync(&mut self) {
+        if !self.syncs || self.host.operation("remote.fetch").is_none() {
+            return;
+        }
+        let Some(repo) = self.store.plan_repo() else {
+            return;
+        };
+        let sync = match self.default_remote.clone().filter(|name| !name.is_empty()) {
+            None => adapter::Sync::NoDefault,
+            Some(remote) => match repo.sync_status(&remote) {
+                Ok(Some(status)) => adapter::Sync::Known {
+                    remote,
+                    branch: status.branch,
+                    ahead: status.ahead,
+                    behind: status.behind,
+                },
+                Ok(None) => adapter::Sync::Unknown { remote },
+                Err(err) => {
+                    eprintln!("WARN: how far the plan repo is from its remote is unknown: {err}");
+                    adapter::Sync::Unreadable
+                }
+            },
+        };
+        self.context = std::mem::take(&mut self.context)
+            .with_entry(SYNC_CONTEXT, json!(sync))
             .expect("the server sets only well-formed context keys");
     }
 

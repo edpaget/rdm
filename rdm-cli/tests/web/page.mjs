@@ -55,9 +55,25 @@ class Element {
     else delete this.attributes[name];
   }
 
+  get type() { return this.attributes.type ?? (this.tag === 'input' ? 'text' : this.tag); }
+  get tagName() { return this.tag.toUpperCase(); }
+  get defaultValue() { return this.tag === 'textarea' ? this.textContent : (this.attributes.value ?? ''); }
+  get defaultChecked() { return 'checked' in this.attributes; }
+  get checked() { return this.defaultChecked; }
+  get multiple() { return 'multiple' in this.attributes; }
+  /** A select's options, none of which can be chosen here. */
+  get options() { return [...this.descendants()].filter((at) => at.tag === 'option').map((at) => at.self); }
+  get defaultSelected() { return 'selected' in this.attributes; }
+  get selected() {
+    const select = this.parent;
+    const options = [...select.descendants()].filter((at) => at.tag === 'option');
+    return this.defaultSelected || (!select.multiple && !options.some((at) => at.defaultSelected) && options[0] === this);
+  }
+  getAttribute(name) { return this.attributes[name] ?? null; }
+
   get className() { return this.attributes.class ?? ''; }
   set className(name) { this.attributes.class = String(name); }
-  get value() { return this.#value ?? this.attributes.value ?? ''; }
+  get value() { return this.#value ?? this.defaultValue; }
   set value(value) { this.#value = String(value); }
   get textContent() {
     return this.children.map((child) => (typeof child === 'string' ? child : child.textContent)).join('');
@@ -99,8 +115,12 @@ class Element {
       yield* child.descendants();
     }
   }
-  /** The elements `selector`, one attribute in brackets, selects. */
+  /** The elements `selector`, one attribute in brackets or tags, selects. */
   all(selector) {
+    if (/^[a-z]+(, [a-z]+)*$/.test(selector)) {
+      const tags = selector.split(', ');
+      return [...this.descendants()].filter((element) => tags.includes(element.tag));
+    }
     const named = /^\[([a-z-]+)\]$/.exec(selector);
     if (!named) throw new Error(`\`${selector}\` is no selector here`);
     return [...this.descendants()].filter((element) => named[1] in element.attributes);
@@ -202,6 +222,7 @@ export async function open(html, script, origin) {
     {
       addEventListener: (type, listener) => root.addEventListener(type, listener),
       querySelector: (selector) => root.querySelector(selector),
+      querySelectorAll: (selector) => root.querySelectorAll(selector),
       createElement: (tag) => new Element(tag).self,
     },
     'document',

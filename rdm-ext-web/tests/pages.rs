@@ -141,7 +141,7 @@ fn text(response: &RouteResponse) -> String {
 #[test]
 fn the_manifest_registers_and_every_route_has_its_operation() {
     let manifest = WebExtension::new().manifest().unwrap();
-    assert_eq!((manifest.routes.len(), manifest.assets.len()), (34, 6));
+    assert_eq!((manifest.routes.len(), manifest.assets.len()), (34, 7));
     // One for each route, and the layout.
     assert_eq!(manifest.operations.len(), 35);
     let host = host(WebExtension::new(), false);
@@ -269,11 +269,16 @@ fn quick_filters_are_the_plan_repo_s_unless_they_are_given() {
 /// The task page of a call that was told `uncommitted` is not committed, or
 /// nothing, and that its request may use the level `access`, or nothing.
 fn told(uncommitted: Option<Value>, access: Option<&str>) -> String {
-    let mut context = CallContext::new(None);
-    for (name, entry) in [
+    task_page([
         ("adapter.uncommitted", uncommitted),
         ("adapter.access", access.map(Value::from)),
-    ] {
+    ])
+}
+
+/// The task page of a call with these context entries.
+fn task_page(entries: [(&str, Option<Value>); 2]) -> String {
+    let mut context = CallContext::new(None);
+    for (name, entry) in entries {
         if let Some(entry) = entry {
             context = context.with_entry(name, entry).unwrap();
         }
@@ -342,4 +347,60 @@ fn a_page_has_the_controls_only_for_a_request_that_may_commit() {
             assert_eq!(html.contains(markup), offered, "{markup} at {access:?}");
         }
     }
+}
+
+/// Each thing the server can say of the default remote, and that a page has
+/// the controls only where they can do something and the request may.
+#[test]
+fn a_page_says_how_far_its_remote_is() {
+    let known = json!({ "known": {
+        "remote": "up<b>", "branch": "main", "ahead": 2, "behind": 1
+    } });
+    let unknown = json!({ "unknown": { "remote": "up<b>" } });
+    let line = |sync: &Value, access: &str| {
+        task_page([
+            ("adapter.sync", Some(sync.clone())),
+            ("adapter.access", Some(json!(access))),
+        ])
+    };
+    for (sync, says, controls) in [
+        (
+            &known,
+            "<code>up&#60;b&#62;/main</code>: 2 ahead, 1 behind, as of the last fetch",
+            true,
+        ),
+        (
+            &unknown,
+            "from <code>up&#60;b&#62;</code> is not known yet",
+            true,
+        ),
+        (&json!("no-default"), "rdm config set remote.default", false),
+        (&json!("unreadable"), "could not be read", false),
+    ] {
+        for access in ["read", "write", "commit", "sync"] {
+            let html = line(sync, access);
+            assert!(html.contains(says), "{sync} at {access}: {html}");
+            assert!(!html.contains("up<b>"), "{html}");
+            let offered = controls && access == "sync";
+            for markup in [
+                "data-rdm-remote",
+                "data-rdm-sync-controls",
+                ">Fetch<",
+                ">Pull<",
+                ">Push<",
+            ] {
+                assert_eq!(
+                    html.contains(markup),
+                    offered,
+                    "{markup}: {sync} at {access}"
+                );
+            }
+        }
+    }
+    let without = task_page([
+        ("adapter.sync", None),
+        ("adapter.access", Some(json!("sync"))),
+    ]);
+    assert!(!without.contains("aria-label=\"Remote\""), "{without}");
+    assert_eq!(line(&json!(3), "sync"), without);
 }

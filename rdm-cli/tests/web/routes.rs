@@ -314,11 +314,12 @@ fn cases() -> Vec<Case> {
 }
 
 /// The assets, `(path, Content-Type, Cache-Control)`.
-const ASSETS: [(&str, &str, &str); 6] = [
+const ASSETS: [(&str, &str, &str); 7] = [
     ("/static/edit.js", SCRIPT, "no-cache"),
     ("/static/review-highlight.js", SCRIPT, "no-cache"),
     ("/static/review-anchor.js", SCRIPT, "no-cache"),
     ("/static/uncommitted.js", SCRIPT, "no-cache"),
+    ("/static/sync.js", SCRIPT, "no-cache"),
     ("/static/styles.css", "text/css; charset=utf-8", "no-cache"),
     (
         "/favicon.ico",

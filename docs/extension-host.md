@@ -1112,6 +1112,17 @@ extension cannot call `repo.status` itself: the plan-repo operations run at
 top level only. Read it with `rdm_host::adapter::uncommitted(context)`,
 which takes a malformed entry as none.
 
+One that lets its callers synchronise the plan repo with a git remote writes
+`adapter.sync` (`rdm_host::adapter::SYNC_CONTEXT`) for the same calls, to say
+how far it is from its default remote as of the last fetch. It has four forms:
+`{"known": {"remote", "branch", "ahead", "behind"}}`; `{"unknown":
+{"remote"}}`, when the remote was never fetched, has no such branch, or the
+plan repo is on none; `"no-default"`, when no default remote is configured; and
+`"unreadable"`. `rdm serve` sets it only when it runs with
+[`--allow-sync`](rest-api.md#syncing-with-a-remote), and it never asks the
+remote. Read it with `rdm_host::adapter::sync(context)`, which takes a malformed
+entry as none.
+
 An adapter that decides what each caller may do writes `adapter.access`
 (`rdm_host::adapter::ACCESS_CONTEXT`): the highest level the call's request
 can use, `"read"`, `"write"`, `"commit"` or `"sync"`, each including the ones

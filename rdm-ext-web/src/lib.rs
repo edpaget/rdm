@@ -33,6 +33,11 @@
 //! ([`rdm_host::adapter::access`]), controls that commit or discard it through
 //! the server's `/ops`.
 //!
+//! **The remote.** From a server that lets requests sync, every HTML page also
+//! says how far the plan repo is from its default remote
+//! ([`rdm_host::adapter::sync`]), with controls that fetch, pull and push it
+//! for a request that may.
+//!
 //! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core`, the shared
 //! `rdm-extkit` and `rdm-html`, and on no other extension crate. The `rdm`
 //! binary compiles it in behind its default `ext-web` cargo feature.
@@ -64,6 +69,7 @@ mod request;
 mod respond;
 mod review_views;
 mod routes;
+mod sync;
 mod templates;
 mod uncommitted;
 

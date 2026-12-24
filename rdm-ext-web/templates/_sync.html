@@ -1,0 +1,10 @@
+<section class="sync"{% if let Some(remote) = line.controls() %} data-rdm-sync data-rdm-remote="{{ remote }}"{% endif %} aria-label="Remote">
+<p data-rdm-sync-state>{% match line.state %}{% when Sync::Known { remote, branch, ahead, behind } %}<code>{{ remote }}/{{ branch }}</code>: {{ ahead }} ahead, {{ behind }} behind, as of the last fetch{% when Sync::Unknown { remote } %}How far this is from <code>{{ remote }}</code> is not known yet{% when Sync::NoDefault %}The plan repo has no default remote to sync with. At the server's shell, set one with <code>rdm config set remote.default &lt;name&gt;</code>, after <code>rdm remote add &lt;name&gt; &lt;url&gt;</code> if it is not there yet.{% when Sync::Unreadable %}How far this is from its remote could not be read. The server's log says why.{% endmatch %}</p>
+{% if line.controls().is_some() %}<div class="sync-controls" data-rdm-sync-controls hidden>
+<button type="button" data-rdm-fetch>Fetch</button>
+<button type="button" data-rdm-pull>Pull</button>
+<button type="button" data-rdm-push>Push</button>
+</div>
+<output role="status" data-rdm-sync-outcome></output>
+<noscript><p>Fetching, pulling or pushing from this page needs JavaScript.</p></noscript>
+{% endif %}</section>

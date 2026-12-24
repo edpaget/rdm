@@ -44,6 +44,8 @@ mod selection_runs;
 mod source_repo;
 mod static_assets;
 mod support;
+#[cfg(feature = "git")]
+mod sync;
 mod tasks;
 mod templates;
 mod uncommitted;

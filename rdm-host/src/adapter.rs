@@ -220,6 +220,70 @@ pub fn uncommitted(context: &CallContext) -> Option<Uncommitted> {
     Uncommitted::deserialize(context.get(UNCOMMITTED_CONTEXT)?).ok()
 }
 
+/// The call-context entry an adapter that lets its requests synchronise the
+/// plan repo sets for a call that makes a page, to say how far it is from its
+/// default remote: a [`Sync`]. Read it with [`sync`].
+pub const SYNC_CONTEXT: &str = "adapter.sync";
+
+/// How far the plan repo is from its default remote, as of the last fetch:
+/// the value of [`SYNC_CONTEXT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Sync {
+    /// The remote's branch of the current name is known.
+    Known {
+        /// The remote.
+        remote: String,
+        /// The branch, here and there.
+        branch: String,
+        /// How many commits only the plan repo has.
+        ahead: usize,
+        /// How many commits only the remote has.
+        behind: usize,
+    },
+    /// Nothing is known of it: the remote was never fetched, it has no such
+    /// branch, or the plan repo is on none.
+    Unknown {
+        /// The remote.
+        remote: String,
+    },
+    /// The configuration names no default remote.
+    NoDefault,
+    /// It could not be read, a default remote that does not exist included.
+    Unreadable,
+}
+
+/// How far the plan repo is from its default remote, or `None` when the
+/// adapter set no [`SYNC_CONTEXT`] entry — it lets no request synchronise, has
+/// no plan repo to, or makes no page — or a malformed one.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::CallContext;
+/// use rdm_host::adapter::{SYNC_CONTEXT, Sync, sync};
+/// use serde_json::json;
+///
+/// let given = |entry| CallContext::new(None).with_entry(SYNC_CONTEXT, entry).unwrap();
+/// let known = json!({ "known": { "remote": "origin", "branch": "main", "ahead": 2, "behind": 1 } });
+/// assert_eq!(
+///     sync(&given(known)),
+///     Some(Sync::Known {
+///         remote: "origin".to_string(),
+///         branch: "main".to_string(),
+///         ahead: 2,
+///         behind: 1,
+///     })
+/// );
+/// assert_eq!(sync(&given(json!("no-default"))), Some(Sync::NoDefault));
+/// assert_eq!(sync(&given(json!(3))), None);
+/// assert_eq!(sync(&CallContext::new(None)), None);
+/// ```
+#[must_use]
+pub fn sync(context: &CallContext) -> Option<Sync> {
+    Sync::deserialize(context.get(SYNC_CONTEXT)?).ok()
+}
+
 /// What a request to an adapter that serves many callers may do. The levels
 /// are a ladder: each includes the ones before it.
 ///
