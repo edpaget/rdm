@@ -4,18 +4,19 @@
 // `agents.json` is a list of agents, `{when, turns, ignoresSigterm}`. The one
 // whose `when` occurs in the first prompt plays its turns in order, and the
 // last one again after that. A turn is one message of the model, as a list of
-// steps: `{text}`, `{answer}`, `{error}`, `{bash}`, `{sleep}` (seconds),
-// `{exit}` (a code), `{hang}` and `{start}`, a command that pi itself starts, in
-// a process group of its own, as a model provider can. A turn that called a tool
-// is followed by the next one, as in pi, unless it only gave an accepted answer.
-// Any other ends the prompt.
+// steps: `{text}`, `{answer}`, `{error}`, `{bash}`, `{stderr}`, `{sleep}`
+// (seconds), `{exit}` (a code), `{hang}`, `{start}`, a command that pi itself
+// starts, in a process group of its own, as a model provider can, and
+// `{gather}`, which waits until so many agents have started, and a second more.
+// A turn that called a tool is followed by the next one, as in pi, unless it
+// only gave an accepted answer. Any other ends the prompt.
 //
 // Started with the test's directory before pi's own arguments. Records them,
-// its environment, its prompts and its number of turns under `calls/<pid>/`
-// there.
+// its environment, its prompts, its number of turns and how many agents ran
+// when it started under `calls/<pid>/` there.
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -23,8 +24,10 @@ import {pathToFileURL} from 'node:url';
 
 const [directory, ...args] = process.argv.slice(2);
 const option = name => args[args.indexOf(name) + 1];
-const call = join(directory, 'calls', String(process.pid));
+const calls = join(directory, 'calls');
+const call = join(calls, String(process.pid));
 mkdirSync(call, {recursive: true});
+writeFileSync(join(call, 'at-once'), String(readdirSync(calls).filter(pid => !existsSync(join(calls, pid, 'settled'))).length));
 writeFileSync(join(call, 'args.json'), JSON.stringify(args));
 writeFileSync(join(call, 'env.json'), JSON.stringify(process.env));
 
@@ -67,7 +70,12 @@ const steps = {
     return {};
   }),
   start: command => {spawn('sh', ['-c', command], {detached: true, stdio: 'ignore'});},
+  stderr: text => {process.stderr.write(text);},
   sleep: seconds => sleep(seconds * 1000),
+  gather: async count => {
+    while (readdirSync(calls).length < count) await sleep(20);
+    await sleep(1000);
+  },
   exit: code => process.exit(code),
   hang: () => new Promise(() => {}),
 };
@@ -91,6 +99,7 @@ async function play(message) {
     send({type: 'turn_end', toolResults});
   }
   await handlers.get('agent_settled')?.();
+  writeFileSync(join(call, 'settled'), '');
   send({type: 'agent_settled'});
 }
 

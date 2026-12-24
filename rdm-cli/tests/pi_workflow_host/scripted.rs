@@ -19,10 +19,13 @@ const OTHER_MODEL: &str = "acp/claude/opus";
 /// A model that pi offers once it has refreshed its lists.
 const LATE_MODEL: &str = "acp/claude/late";
 
-/// Calls the tool as pi does. The parameters are [`TOOL_PARAMS`].
+/// Calls the tool as pi does, and returns its reply with the texts it showed
+/// while it ran, as `updates`. The parameters are [`TOOL_PARAMS`].
 const CALL_TOOL: &str = r#"
 const offered = new Set(['anthropic/opus', 'acp/claude/opus']);
-return createWorkflowTool(options).execute('call', {name, args}, signal, undefined, {
+const updates = [];
+const update = ({content}) => updates.push(content[0].text);
+const reply = await createWorkflowTool(options).execute('call', {name, args}, signal, update, {
   cwd: options.cwd,
   model: {provider: 'anthropic', id: 'opus'},
   thinkingLevel: 'medium',
@@ -33,6 +36,7 @@ return createWorkflowTool(options).execute('call', {name, args}, signal, undefin
     refresh: async () => {offered.add('acp/claude/late');},
   },
 });
+return {...reply, updates};
 "#;
 const TOOL_PARAMS: [&str; 5] = ["createWorkflowTool", "options", "name", "args", "signal"];
 
@@ -43,6 +47,8 @@ struct Started {
     prompts: Vec<String>,
     /// How many messages its model gave.
     turns: u32,
+    /// How many agents ran when it started, itself included.
+    at_once: u32,
 }
 
 /// A project with the emitted extension, and agents that play `agents` (see
@@ -137,9 +143,16 @@ impl Project {
                         .map(|line| serde_json::from_str(line).unwrap())
                         .collect(),
                     turns: read(dir.join("turns")).parse().unwrap_or(0),
+                    at_once: read(dir.join("at-once")).parse().unwrap(),
                 }
             })
             .collect()
+    }
+
+    /// The most agents that ran at once.
+    fn peak(&self) -> u32 {
+        let counts = self.started().into_iter().map(|agent| agent.at_once);
+        counts.max().unwrap()
     }
 }
 
@@ -548,6 +561,62 @@ fn waiting_for_a_slot_does_not_count() {
     let result: Value =
         serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(result, json!(["done", "done", "done"]));
+    assert_eq!(project.peak(), 1);
+}
+
+#[test]
+fn eight_agents_run_at_once() {
+    let mut project = Project::new(json!([
+        {"when": "", "turns": [[{"gather": 8}, {"text": "done"}]]},
+    ]));
+    project.workflow(
+        "many",
+        "return Promise.all(args.map(prompt => agent(prompt)))",
+    );
+    let result = project.result("many", json!(vec!["work"; 11]));
+    assert_eq!(result, json!(vec!["done"; 11]));
+    assert_eq!(project.peak(), 8);
+}
+
+#[test]
+fn a_call_shows_its_progress_and_keeps_each_agents_stderr() {
+    let mut project = Project::new(json!([
+        {"when": "works", "turns": [[{"stderr": "a warning"}, {"text": "done"}]]},
+        {"when": "breaks", "turns": [[{"error": "overloaded"}]]},
+    ]));
+    project.workflow(
+        "stages",
+        "phase('Find')
+         log('one by one')
+         await agent('works', {label: 'worker'})
+         return pipeline([1, 2],
+           item => item === 1 ? agent('breaks', {label: 'breaker'}) : item * 10,
+           (value, item, index) => [value, item, index])",
+    );
+    let reply = js_ok(project.call("stages", json!({}), json!({})), "stages");
+    let text = reply["content"][0]["text"].as_str().unwrap();
+    assert_eq!(text, "[null,[20,2,1]]");
+
+    let shown = reply["updates"].as_array().unwrap().last().unwrap();
+    let (before, last) = shown.as_str().unwrap().rsplit_once('\n').unwrap();
+    assert_eq!(
+        before,
+        "phase: Find\none by one\nworker: started\nworker: answered\nbreaker: started"
+    );
+    assert!(
+        last.contains("breaker") && last.contains("overloaded"),
+        "{last}"
+    );
+
+    let mut worker = reply["details"]["agents"][0].clone();
+    assert!(worker["seconds"].take().is_u64());
+    assert_eq!(
+        worker,
+        json!({
+            "label": "worker", "phase": "Find", "model": SESSION_MODEL,
+            "thinking": "medium", "seconds": null, "stderr": "a warning",
+        })
+    );
 }
 
 #[test]
