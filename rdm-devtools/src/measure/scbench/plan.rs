@@ -348,6 +348,12 @@ pub fn scbench_checkout(manifest: &Manifest, cache_dir: &Path) -> Checkout {
     )
 }
 
+/// The agent config's `timeout`: how long SCBench lets one agent session run,
+/// in seconds (24 hours). Without one SCBench stops waiting after 2 hours,
+/// leaves the agent running in its container and starts a second session
+/// beside it, whose recorded usage starts again from zero.
+pub const AGENT_TIMEOUT_SECS: u64 = 86_400;
+
 /// The agent config a stock arm runs with, under `limits`.
 pub fn stock_agent_config(a: &Agent, limits: &Limits) -> Value {
     json!({
@@ -355,6 +361,7 @@ pub fn stock_agent_config(a: &Agent, limits: &Limits) -> Value {
         "binary": "claude",
         "permission_mode": "bypassPermissions",
         "version": a.claude_code_version,
+        "timeout": AGENT_TIMEOUT_SECS,
         "cost_limits": {
             "cost_limit": limits.cost_limit,
             "step_limit": limits.step_limit,

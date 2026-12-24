@@ -1321,6 +1321,29 @@ fn rdm_arm_invocation_uses_rdm_agent_config() {
 }
 
 #[test]
+fn every_arm_runs_with_a_24_hour_timeout() {
+    let b = Bench::new(&Spec {
+        rdm_arm: true,
+        ..Spec::default()
+    });
+    ok(&b.run(&[]));
+    let mut arms = Vec::new();
+    for argv in b.argvs("uv") {
+        let Some(at) = argv.iter().position(|a| a == "--config") else {
+            continue;
+        };
+        let run_config = read_json(Path::new(&argv[at + 1]));
+        let agent = PathBuf::from(run_config["agent"].as_str().expect("agent path"));
+        assert_eq!(read_json(&agent)["timeout"], 86_400, "{}", agent.display());
+        arms.push(agent);
+    }
+    for arm in ["just-solve", "just-solve-rdm"] {
+        let agent = b.out.join(arm).join("agent.yaml");
+        assert!(arms.contains(&agent), "{arm}: {arms:?}");
+    }
+}
+
+#[test]
 fn rdm_arm_plan_repo_is_outside_graded_dir() {
     let b = Bench::new(&Spec {
         rdm_arm: true,

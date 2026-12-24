@@ -312,6 +312,15 @@ regression figures come from test counts and are never affected. A
 non-finite value in a field the report does not use, such as SCBench's
 `delta.*` fields, is not counted.
 
+The section "Incomplete usage" (`arms[].usage_incomplete` in the JSON) names
+each checkpoint in which an agent session was cut off before reporting its
+result, which SCBench's session timeout does. A later session's recorded cost
+starts again from zero, so the checkpoint's cost, tokens and steps are
+incomplete. They stay in every figure as recorded, so the arm's cost and
+tokens read low. The evidence is the checkpoint's `agent/stdout.jsonl`: a
+turn that started (`system`/`init`) without a `result`. See
+[`bench/scbench/README.md`](../bench/scbench/README.md) § "Session timeout".
+
 The report also gives every erosion metric **per checkpoint**, with its
 change from the previous checkpoint of the same problem and seed. That is
 where erosion over a problem's life shows.

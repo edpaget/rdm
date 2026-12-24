@@ -356,6 +356,33 @@ it re-runs it, so the stopped attempt's spend is not in the report. A
 checkpoint that ended with an error before the stop (for example at a usage
 limit) is re-run, not kept.
 
+### Session timeout
+
+Every arm's `agent.yaml` sets `timeout: 86400`, so SlopCodeBench lets one
+agent session run for 24 hours. The longest checkpoint recorded so far took
+under 4 hours.
+
+**Why it is set.** Without it SlopCodeBench waits 2 hours. It then kills only
+its own `docker exec` client, leaves the agent running in the container, and
+retries with `claude --continue`. Two sessions then edit one workspace, the
+retry spends extra tokens, and the checkpoint's recorded cost starts again
+from zero. Slower arms are hit more often, which would bias a comparison.
+
+**What the report says.** `scbench report` names each checkpoint in which a
+session was cut off before reporting its result, under "Incomplete usage"
+(`usage_incomplete` per arm in the JSON). The checkpoint's cost, tokens and
+steps are incomplete, and every figure still includes them as recorded. A
+timeout is the usual cause; a `claude` process that died is named too.
+
+**Runs made without it.**
+
+- `--resume` of a run recorded without the timeout keeps the 2-hour limit, so
+  one run never mixes two timeouts. Its cut-off checkpoints are named in the
+  report.
+- A baseline does not record the timeout. Comparing a run with a baseline
+  saved before it was set gives no warning; only the rdm SHA shows the
+  difference. For a session under 2 hours the timeout has no effect.
+
 ### Run, then evaluate
 
 Each arm runs `slop-code run --no-evaluate`, then `slop-code eval <run_dir>`
@@ -519,6 +546,9 @@ A value SCBench recorded as `Infinity`, `-Infinity` or `NaN` is left out of
 every figure and counted per arm and metric (`non_finite_left_out`, report
 schema 7; see [`docs/scbench-benchmark.md`](../../docs/scbench-benchmark.md)
 § "Metrics").
+A checkpoint whose agent session was cut off is named per arm
+(`usage_incomplete`, report schema 9; see "Session timeout" above): its cost,
+tokens and steps are incomplete.
 It also gives every `rdm` arm's difference from every `control` arm, with an
 interval. A unit whose eval never finished is listed under `skipped_runs`
 rather than counted. A phase 1 to 4 run record (one seed, no `schema`) is

@@ -896,7 +896,7 @@ fn report_writes_markdown_and_json() {
     assert_eq!(stdout, md);
     let report =
         json(&std::fs::read_to_string(run.join("rdm-scbench-report.json")).expect("json report"));
-    assert_eq!(report["schema"], 8);
+    assert_eq!(report["schema"], 9);
     assert_eq!(report["run"], json!(run));
 }
 
@@ -1720,7 +1720,7 @@ fn cost_per_lift_prices_only_a_lift_that_excludes_zero() {
     let f = Fixture::new();
     let run = lift_run(&f);
     let r = report_json(&run, &[]);
-    assert_eq!(r["schema"], 8);
+    assert_eq!(r["schema"], 9);
     let c = &r["cost_per_lift"];
     assert_eq!(c["against"], "just-solve");
     assert_eq!(
@@ -2882,7 +2882,7 @@ fn a_single_arm_reports_its_per_problem_slope_and_token_variance() {
         ],
     );
     let r = report_json(&run, &["--lift-against", "full-lane"]);
-    assert_eq!(r["schema"], 8);
+    assert_eq!(r["schema"], 9);
     let v = &arm(&r, "full-lane")["variance"];
     let keys: Vec<&str> = v
         .as_object()
@@ -3565,6 +3565,103 @@ fn a_schema_6_report_without_the_left_out_count_still_loads_as_a_baseline() {
             .expect("saved with the count");
     }
     baseline["report"]["schema"] = json!(6);
+    baseline["name"] = json!("old");
+    std::fs::write(
+        f.baseline("old"),
+        serde_json::to_string(&baseline).expect("json"),
+    )
+    .expect("write");
+    ok(&report(&run, &["--baseline", "old"]));
+}
+
+#[test]
+fn a_cut_off_checkpoint_is_named_as_incomplete() {
+    const INIT: &str = r#"{"type":"system","subtype":"init"}"#;
+    const RESULT: &str = r#"{"type":"result","subtype":"success","usage":{"input_tokens":100,"output_tokens":10,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}"#;
+    let f = Fixture::new();
+    let unit = |arm, group, image, seed, streams: [&[&str]; 2]| UnitSpec {
+        arm,
+        group: Some(group),
+        image,
+        seed: Some(seed),
+        finished: true,
+        checkpoints: streams
+            .into_iter()
+            .zip(1u32..)
+            .map(|(lines, k)| {
+                let mut c = scbench_support::simple("xjq", &format!("checkpoint_{k}"), k);
+                c.stream = Some(lines.join("\n") + "\n");
+                c
+            })
+            .collect(),
+        lane: None,
+        interrupted: None,
+    };
+    let finished: &[&str] = &[INIT, RESULT];
+    let run = |name: &str, second: &[&str]| {
+        f.write_run_over(
+            name,
+            true,
+            &RecordPins::default(),
+            &[
+                unit("full-lane", "rdm", "rdm", 1, [finished, finished]),
+                unit("full-lane", "rdm", "rdm", 2, [finished, second]),
+                unit("just-solve", "control", "stock", 1, [finished, finished]),
+            ],
+            &[("xjq", 2)],
+        )
+    };
+
+    // The first session is cut off; a second one continues and finishes.
+    let cut_off = run("cut-off", &[INIT, INIT, RESULT]);
+    let mut r = report_json(&cut_off, &[]);
+    assert_eq!(
+        arm(&r, "full-lane")["usage_incomplete"],
+        json!([{ "seed": 2, "problem": "xjq", "checkpoint": "checkpoint_2" }])
+    );
+    assert_eq!(arm(&r, "just-solve")["usage_incomplete"], json!([]));
+    let md = std::fs::read_to_string(cut_off.join("rdm-scbench-report.md")).expect("md");
+    let section = |md: &str| -> String {
+        let (_, rest) = md.split_once("## Incomplete usage\n").expect("section");
+        rest.split("\n## ").next().expect("body").to_owned()
+    };
+    let body = section(&md);
+    assert!(
+        body.contains("| full-lane | 2 | xjq/checkpoint_2 |"),
+        "{body}"
+    );
+    assert!(!body.contains("checkpoint_1"), "{body}");
+    assert!(!body.contains("just-solve"), "{body}");
+
+    // With every session finished none is named, and no other figure moves.
+    let complete = run("complete", finished);
+    let mut want = report_json(&complete, &[]);
+    assert_eq!(arm(&want, "full-lane")["usage_incomplete"], json!([]));
+    let md = std::fs::read_to_string(complete.join("rdm-scbench-report.md")).expect("md");
+    let body = section(&md);
+    assert!(!body.contains("checkpoint_"), "{body}");
+    for r in [&mut r, &mut want] {
+        r["run"] = Value::Null;
+        for a in r["arms"].as_array_mut().expect("arms") {
+            a["usage_incomplete"] = Value::Null;
+        }
+    }
+    assert_eq!(r, want);
+}
+
+#[test]
+fn a_schema_8_report_without_the_incomplete_usage_still_loads_as_a_baseline() {
+    let f = Fixture::new();
+    let run = known_slopes_run(&f);
+    ok(&report(&run, &["--save-baseline", "new"]));
+    let mut baseline = json(&std::fs::read_to_string(f.baseline("new")).expect("baseline"));
+    for a in baseline["report"]["arms"].as_array_mut().expect("arms") {
+        a.as_object_mut()
+            .expect("arm")
+            .remove("usage_incomplete")
+            .expect("saved with the list");
+    }
+    baseline["report"]["schema"] = json!(8);
     baseline["name"] = json!("old");
     std::fs::write(
         f.baseline("old"),

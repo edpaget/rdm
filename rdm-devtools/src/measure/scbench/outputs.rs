@@ -29,6 +29,11 @@
 //! final result's cumulative `total_cost_usd`, and its `usage.steps` counts
 //! every assistant message of every `claude` process in the invocation.
 //!
+//! The same stream shows a session that was cut off, by SCBench's timeout
+//! for one: a turn that started has no `result` event. Such a checkpoint's
+//! recorded cost, tokens and steps are incomplete
+//! ([`CheckpointOutput::usage_incomplete`]).
+//!
 //! SCBench's scb-check composites (erosion, verbosity, clone percentage)
 //! score the whole snapshot, tests included, and exist only in the unit's
 //! run-level [`CHECKPOINT_RESULTS_FILE`] ([`ScbCheck`]). A checkpoint with
@@ -491,6 +496,10 @@ pub struct CheckpointOutput {
     pub regression_tests: BTreeSet<String>,
     /// Its agent usage, when recorded.
     pub inference: Option<Inference>,
+    /// Whether one of its agent sessions was cut off before reporting its
+    /// result, so its cost, tokens and steps are incomplete. `false` without
+    /// a [`STREAM_FILE`] or an inference record.
+    pub usage_incomplete: bool,
     /// Its scb-check composites, when [`CHECKPOINT_RESULTS_FILE`] has a line
     /// for it.
     pub scb_check: Option<ScbCheck>,
@@ -662,6 +671,8 @@ struct StreamEvent {
     #[serde(rename = "type", default)]
     kind: Option<String>,
     #[serde(default)]
+    subtype: Option<String>,
+    #[serde(default)]
     usage: Option<serde_json::Value>,
     #[serde(rename = "modelUsage", default)]
     model_usage: Option<BTreeMap<String, serde_json::Value>>,
@@ -712,22 +723,52 @@ impl StreamEvent {
     }
 }
 
-/// The token totals of the last `result` event in the stream at `path`;
-/// `None` when the file does not exist or holds no result with usage. A
-/// line that is not JSON is skipped, as SCBench skips it.
-fn final_result(path: &Path) -> Result<Option<ResultTotals>, String> {
+/// What a checkpoint's agent stream says about its usage.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct StreamUsage {
+    /// The token totals of the last `result` event; `None` without one, or
+    /// when it has no usage.
+    totals: Option<ResultTotals>,
+    /// Whether a turn has no `result` event: its session was cut off.
+    cut_off: bool,
+}
+
+/// Reads the stream at `path`; the default when the file does not exist.
+///
+/// Claude Code writes one `system`/`init` event as a turn starts and one
+/// `result` event for each turn, often only when its process ends. So the
+/// turns left without a result belong to a process that was cut off, also
+/// when a `--continue` session finished after it.
+///
+/// Claude Code sometimes writes two events on one line, so every event of a
+/// line is read. The rest of a line that is not JSON is skipped.
+fn read_stream(path: &Path) -> Result<StreamUsage, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(StreamUsage::default()),
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
     };
-    Ok(text
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .rev()
-        .filter_map(|l| serde_json::from_str::<StreamEvent>(l).ok())
-        .find(|e| e.kind.as_deref() == Some("result"))
-        .and_then(|e| e.totals()))
+    let mut totals = None;
+    let mut open_turns = 0u64;
+    let events = text.lines().flat_map(|l| {
+        serde_json::Deserializer::from_str(l)
+            .into_iter::<StreamEvent>()
+            .map_while(Result::ok)
+    });
+    for event in events {
+        match (event.kind.as_deref(), event.subtype.as_deref()) {
+            (Some("system"), Some("init")) => open_turns += 1,
+            (Some("result"), _) => {
+                open_turns = open_turns.saturating_sub(1);
+                totals = event.totals();
+            }
+            _ => {}
+        }
+    }
+    Ok(StreamUsage {
+        totals,
+        cut_off: open_turns > 0,
+    })
 }
 
 /// Reads `path` as `T`; `None` when it does not exist.
@@ -892,9 +933,9 @@ pub fn read_unit(
                 .as_ref()
                 .map(EvaluationJson::outcomes)
                 .unwrap_or_default();
-            let totals = match inference {
-                Some(_) => final_result(&dir.join(STREAM_FILE))?,
-                None => None,
+            let stream = match inference {
+                Some(_) => read_stream(&dir.join(STREAM_FILE))?,
+                None => StreamUsage::default(),
             };
             let traced = match inference {
                 Some(_) => stages::read_checkpoint(&dir, pricing)?,
@@ -916,7 +957,7 @@ pub fn read_unit(
             }
             let inference = inference.map(|i| {
                 let net = &i.usage.net_tokens;
-                let t = totals.unwrap_or(ResultTotals {
+                let t = stream.totals.unwrap_or(ResultTotals {
                     input: net.input,
                     output: net.output,
                     cache_read: net.cache_read,
@@ -962,6 +1003,7 @@ pub fn read_unit(
                 test_outcomes,
                 regression_tests,
                 inference,
+                usage_incomplete: stream.cut_off,
                 stages: by_stage,
                 cognitive,
                 left_out,
@@ -1120,7 +1162,7 @@ mod tests {
     }
 
     #[test]
-    fn final_result_keeps_the_last_result_and_skips_non_json() {
+    fn read_stream_keeps_the_last_result_and_skips_non_json() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = stream(
             tmp.path(),
@@ -1133,13 +1175,13 @@ mod tests {
             ],
         );
         assert_eq!(
-            final_result(&path).expect("read"),
+            read_stream(&path).expect("read").totals,
             Some(totals(15.0, 160.0, 1600.0, 80.0))
         );
     }
 
     #[test]
-    fn final_result_sums_model_usage_across_models() {
+    fn read_stream_sums_model_usage_across_models() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = stream(
             tmp.path(),
@@ -1148,13 +1190,13 @@ mod tests {
             ],
         );
         assert_eq!(
-            final_result(&path).expect("read"),
+            read_stream(&path).expect("read").totals,
             Some(totals(11.0, 22.0, 33.0, 44.0))
         );
     }
 
     #[test]
-    fn final_result_without_model_usage_falls_back_to_usage() {
+    fn read_stream_without_model_usage_falls_back_to_usage() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = stream(
             tmp.path(),
@@ -1163,16 +1205,51 @@ mod tests {
             ],
         );
         assert_eq!(
-            final_result(&path).expect("read"),
+            read_stream(&path).expect("read").totals,
             Some(totals(5.0, 6.0, 7.0, 8.0))
         );
+    }
+
+    const INIT: &str = r#"{"type":"system","subtype":"init"}"#;
+    const RESULT: &str = r#"{"type":"result","usage":{"input_tokens":1}}"#;
+
+    fn cut_off(lines: &[&str]) -> bool {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        read_stream(&stream(tmp.path(), lines))
+            .expect("read")
+            .cut_off
+    }
+
+    #[test]
+    fn a_cut_off_session_is_incomplete() {
+        // The stream just ends.
+        assert!(cut_off(&[INIT, r#"{"type":"assistant"}"#]));
+        // A `--continue` session follows and finishes.
+        assert!(cut_off(&[INIT, INIT, INIT, RESULT, INIT, RESULT]));
+        // A result without a turn does not stand for a later one.
+        assert!(cut_off(&[INIT, RESULT, RESULT, INIT]));
+    }
+
+    #[test]
+    fn turns_whose_results_come_at_the_end_are_complete() {
+        assert!(!cut_off(&[INIT, INIT, INIT, RESULT, RESULT, RESULT]));
+        // Two events on one line both count, whichever comes second.
+        let task = r#"{"type":"system","subtype":"task_started"}"#;
+        assert!(!cut_off(&[INIT, &format!("{task}{RESULT}")]));
+        assert!(cut_off(&[&format!("{task}{INIT}")]));
+        // A result without a turn leaves nothing open.
+        assert!(!cut_off(&[INIT, INIT, RESULT, RESULT, RESULT]));
+        // Another `system` event starts no turn.
+        assert!(!cut_off(&[INIT, task, RESULT]));
     }
 
     #[test]
     fn no_stream_keeps_net_tokens() {
         let tmp = tempfile::tempdir().expect("tempdir");
         assert_eq!(
-            final_result(&tmp.path().join("missing.jsonl")).expect("read"),
+            read_stream(&tmp.path().join("missing.jsonl"))
+                .expect("read")
+                .totals,
             None
         );
         let run_dir = tmp.path();
@@ -1752,6 +1829,7 @@ mod tests {
                 .map(|t| t.0.to_owned())
                 .collect(),
             inference: None,
+            usage_incomplete: false,
             scb_check: None,
             stages: None,
             cognitive: None,

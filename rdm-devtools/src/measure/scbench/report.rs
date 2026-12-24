@@ -55,6 +55,10 @@
 //! ([`ArmReport::non_finite_left_out`]). Such a value is missing data in
 //! every figure: a sum or mean takes the checkpoints that have the value, a
 //! slope the remaining ones at their own index.
+//!
+//! Schema 9 names, per arm, the checkpoints whose agent session was cut off
+//! before reporting its result ([`ArmReport::usage_incomplete`]). Their
+//! recorded cost, tokens and steps are incomplete, and stay in every figure.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -80,7 +84,7 @@ pub const REPORT_JSON: &str = "rdm-scbench-report.json";
 /// The rendered markdown report's file name, beside the run record.
 pub const REPORT_MD: &str = "rdm-scbench-report.md";
 /// The report JSON's schema version.
-pub const REPORT_SCHEMA: u32 = 8;
+pub const REPORT_SCHEMA: u32 = 9;
 /// The arm lift is priced against when `--lift-against` is not given.
 pub const DEFAULT_LIFT_AGAINST: &str = "just-solve";
 /// The summary metrics lift is priced on, in report order.
@@ -465,6 +469,24 @@ pub struct ArmReport {
     /// when none was, `null` in a report saved before schema 7.
     #[serde(default)]
     pub non_finite_left_out: Option<BTreeMap<String, u64>>,
+    /// The checkpoints with an agent session that was cut off before
+    /// reporting its result
+    /// ([`outputs::CheckpointOutput::usage_incomplete`]): their cost, tokens
+    /// and steps are incomplete, and are in the arm's figures as recorded.
+    /// Empty when there is none, `null` in a report saved before schema 9.
+    #[serde(default)]
+    pub usage_incomplete: Option<Vec<IncompleteUsage>>,
+}
+
+/// One checkpoint whose recorded usage is incomplete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IncompleteUsage {
+    /// The unit's seed (`null` for a phase 1 to 4 run).
+    pub seed: Option<u64>,
+    /// The problem name.
+    pub problem: String,
+    /// The checkpoint's directory name.
+    pub checkpoint: String,
 }
 
 /// Whether an arm's trapped checkpoints were re-scored.
@@ -1112,6 +1134,23 @@ fn non_finite_left_out(arm: &ArmUnits) -> BTreeMap<String, u64> {
         .filter(|key| arm.group == ArmGroup::Rdm || key.as_str() != "stages")
     {
         *out.entry(key.clone()).or_insert(0) += 1;
+    }
+    out
+}
+
+/// `arm`'s [`ArmReport::usage_incomplete`], unit by unit.
+fn usage_incomplete(arm: &ArmUnits) -> Vec<IncompleteUsage> {
+    let mut out = Vec::new();
+    for unit in &arm.units {
+        for problem in &unit.problems {
+            for checkpoint in problem.checkpoints.iter().filter(|c| c.usage_incomplete) {
+                out.push(IncompleteUsage {
+                    seed: unit.seed,
+                    problem: problem.problem.clone(),
+                    checkpoint: checkpoint.name.clone(),
+                });
+            }
+        }
     }
     out
 }
@@ -1979,6 +2018,7 @@ pub(super) fn build(
             variance: Some(arm_variances(arm)),
             dependency_trap: Some(dependency_trap(arm, expected)),
             non_finite_left_out: Some(non_finite_left_out(arm)),
+            usage_incomplete: Some(usage_incomplete(arm)),
         });
     }
 
@@ -2726,6 +2766,35 @@ fn render_left_out(out: &mut String, report: &Report) {
     );
 }
 
+/// The `## Incomplete usage` section: every checkpoint whose agent session
+/// was cut off before reporting its result.
+fn render_incomplete_usage(out: &mut String, report: &Report) {
+    out.push_str("## Incomplete usage\n\n");
+    let rows: Vec<Vec<String>> = report
+        .arms
+        .iter()
+        .flat_map(|a| {
+            a.usage_incomplete.iter().flatten().map(|c| {
+                vec![
+                    a.name.clone(),
+                    c.seed.map_or_else(|| "-".to_owned(), |n| n.to_string()),
+                    format!("{}/{}", c.problem, c.checkpoint),
+                ]
+            })
+        })
+        .collect();
+    if rows.is_empty() {
+        out.push_str("No agent session was cut off before reporting its result.\n\n");
+        return;
+    }
+    table(out, &strings(&["arm", "seed", "checkpoint"]), &rows);
+    out.push_str(
+        "In each of these checkpoints an agent session was cut off before reporting its result, \
+         as SlopCodeBench's session timeout does. The recorded cost, tokens and steps of the \
+         checkpoint are incomplete, and the figures of this report include them as recorded.\n\n",
+    );
+}
+
 /// Renders `report` as markdown.
 pub fn render_markdown(report: &Report) -> String {
     let mut out = String::new();
@@ -2795,6 +2864,7 @@ pub fn render_markdown(report: &Report) -> String {
     );
     render_dependency_trap(&mut out, report);
     render_left_out(&mut out, report);
+    render_incomplete_usage(&mut out, report);
 
     let has_split = report.arms.iter().any(|a| {
         EROSION
@@ -3162,6 +3232,7 @@ mod tests {
             test_outcomes: BTreeMap::new(),
             regression_tests: std::collections::BTreeSet::new(),
             inference: None,
+            usage_incomplete: false,
             scb_check: None,
             stages: tokens.map(|input| {
                 let recorded = Tokens {
