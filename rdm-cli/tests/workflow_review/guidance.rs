@@ -528,8 +528,16 @@ fn each_unit_of_a_sweep_receives_the_documents_for_what_its_own_document_cites()
         // A finder's unit is the one whose document its prompt tells it to read.
         let units = [
             ("roadmap show sweep --project prv --numbered", 1, "ALDER"),
-            ("phase show phase-1-api --roadmap sweep", 3, "BIRCH"),
-            ("phase show phase-2-web --roadmap sweep", 3, "CEDAR"),
+            (
+                "phase show phase-1-api --roadmap sweep --project prv --numbered",
+                3,
+                "BIRCH",
+            ),
+            (
+                "phase show phase-2-web --roadmap sweep --project prv --numbered",
+                3,
+                "CEDAR",
+            ),
         ];
         let finders = agent.calls_with("find:");
         check_eq!(finders.len(), 7, "every unit's reviewers");

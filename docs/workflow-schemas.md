@@ -1430,9 +1430,10 @@ lines, so plan-mode finders read their own document line-numbered (each unit's
 and report `start_line`/`end_line` copied from those printed numbers instead of
 a `quote`. Only the document under review is numbered: the parent roadmap
 (`roadmapCommand`), the item an implementation plan implements
-(`implementsCommand`) and pinned-source reads stay un-numbered, so a span can only
-name lines of the document the review is persisted on. The refuter checks a span
-the way it checks a quote, and an explicit `lines_ok: false` makes the pipeline
+(`implementsCommand`), the phases a roadmap's reviewer compares (`phaseCommands`)
+and pinned-source reads stay un-numbered, so a span can only name lines of the
+document the review is persisted on. The refuter checks a span the way it checks a
+quote, and an explicit `lines_ok: false` makes the pipeline
 `stripSpan` the finding, which then lands whole-document. On a plan-repo document
 target the writer emits `review comment --line <start>-<end>`, and rdm captures the
 snippet itself.
@@ -3009,6 +3010,15 @@ roadmap body with `specification` and each phase with the item-document set —
 and passes `intentRecorded` only for a phase unit. Omitting the flag omits
 `intent-alignment`, visibly, in that unit's `coverage.selected`.
 
+In a sweep the roadmap's `specification` reviewer also compares the phases with each
+other. It reads every phase of the caller's `phases`, the `done` and `wont-fix` ones
+that get no unit included, with one `rdm phase show` command each. Two phases
+contradict each other when they give one surface incompatible interfaces or defaults,
+deliver the same work twice, contradict each other's preconditions, or stand in an
+order that cannot hold. The finding is a `defect` that quotes both phases, and it
+counts toward the roadmap unit's outcome only. Without `phases`, or with one, nothing
+is compared, and neither is it when a `reviewers` list leaves out `specification`.
+
 **Coverage is visible, not enforced.** Nothing checks the set's size,
 composition, or fitness for the target — a caller may deliberately under-review,
 and `coverage.ran` records what actually ran. The one refusal kept is a set that
@@ -3040,7 +3050,10 @@ implementation-plan review, the un-numbered `rdm phase show … --format json` o
 acceptance criteria. That item is reference material and is not under review;
 with no item named the key is null and `confirmation` works from the criteria
 the plan itself restates. Like every other conditional clause of
-`reviewTargetBlock`, it renders only when the key is set.
+`reviewTargetBlock`, it renders only when the key is set. `phaseCommands`, on a
+roadmap unit with two or more phases, is the list of un-numbered `rdm phase show …`
+commands with which its `specification` reviewer compares them; `phasesBlock` renders
+it for that reviewer alone.
 
 **What was deleted.** `selectDimensions`, every per-dimension `when` predicate,
 `SIGNAL_KEYS`, `deriveSignals`, `contentSignal`, `addedLines`, `matchesAny`, the

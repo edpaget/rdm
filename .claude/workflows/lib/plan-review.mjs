@@ -956,8 +956,9 @@ function formatSkippedPhasesClause(skippedPhases) {
 // `rdm ... show --numbered` (so a finder's `start_line`/`end_line` can only
 // ever name lines of the document the review is persisted on), and
 // `roadmapCommand`, an un-numbered `roadmap show --format json`, where a
-// parent roadmap exists and its `## Intent` is relevant, and `tagsCommand`, which
-// prints the item's tags — and the prior
+// parent roadmap exists and its `## Intent` is relevant, `tagsCommand`, which
+// prints the item's tags, and on the roadmap unit `phaseCommands`, one command per
+// phase, with which its `specification` reviewer compares them — and the prior
 // reviews the caller supplied for the round channel. There is no body here to be empty, so the old fail-closed
 // "an unread plan must never be silently marked reviewed" branch has nothing
 // left to guard: an unreadable document now fails inside the reviewer that
@@ -974,6 +975,8 @@ function buildReviewUnits(parsed) {
   const PROJ = projectFlag(parsed)
   const roadmapCommand = parsed.roadmap ? RDM + ' roadmap show ' + parsed.roadmap + PROJ + ' --format json' : null
   if (parsed.kind === 'roadmap') {
+    const phases = Array.isArray(parsed.phases) ? parsed.phases : []
+    const phaseShow = (stem) => RDM + ' phase show ' + stem + ' --roadmap ' + parsed.roadmap + PROJ
     // The roadmap unit's OWN document is the roadmap, so it is read once,
     // numbered, as `itemCommand` — and gets no `roadmapCommand`, rather than
     // the same document twice, once numbered and once not.
@@ -987,10 +990,14 @@ function buildReviewUnits(parsed) {
         itemCommand: RDM + ' roadmap show ' + parsed.roadmap + PROJ + ' --numbered',
         roadmapCommand: null,
         tagsCommand: RDM + ' roadmap show ' + parsed.roadmap + PROJ + ' --no-body',
+        // EVERY phase, the terminal ones that get no unit included: an open phase
+        // can contradict what a `done` one delivered, or rely on what a `wont-fix`
+        // one never will. Printed plain: a line span may only name lines of the
+        // roadmap document, and `--numbered` leaves out the status.
+        phaseCommands: phases.length > 1 ? phases.map((p) => phaseShow(p.stem)) : null,
         guidance: planGuidance(parsed, 'roadmap/' + parsed.roadmap),
       },
     ]
-    const phases = Array.isArray(parsed.phases) ? parsed.phases : []
     const skippedPhases = []
     for (let i = 0; i < phases.length; i++) {
       const p = phases[i]
@@ -1008,9 +1015,9 @@ function buildReviewUnits(parsed) {
         roadmap: parsed.roadmap,
         priorReviews: Array.isArray(p.priorReviews) ? p.priorReviews : null,
         target: phaseTarget,
-        itemCommand: RDM + ' phase show ' + p.stem + ' --roadmap ' + parsed.roadmap + PROJ + ' --numbered',
+        itemCommand: phaseShow(p.stem) + ' --numbered',
         roadmapCommand: roadmapCommand,
-        tagsCommand: RDM + ' phase show ' + p.stem + ' --roadmap ' + parsed.roadmap + PROJ + ' --no-body',
+        tagsCommand: phaseShow(p.stem) + ' --no-body',
         // Each phase unit binds the pin to ITS OWN target — never a shared or
         // wrong stem — so a roadmap sweep's phases each verify their own
         // checkout independently. The bare roadmap-body unit above gets none:
@@ -1180,6 +1187,7 @@ async function runPlanReviewDriver(args, deps) {
       roadmapCommand: unit.roadmapCommand,
       sourceCommand: unit.sourceCommand,
       tagsCommand: unit.tagsCommand,
+      phaseCommands: unit.phaseCommands,
       guidance: unit.guidance,
       // The unit's own document kind selects its default reviewer set, so a
       // sweep reviews the roadmap body and each phase against the item-document

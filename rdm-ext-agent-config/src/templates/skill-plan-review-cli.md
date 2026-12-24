@@ -41,7 +41,9 @@ never parsed out of the `$ARGUMENTS` flag string:
   `rdm roadmap show <slug> {proj_flag} --format json`. **Omit it and
   the roadmap document is reviewed alone** — the workflow never reads a roadmap to
   discover its phases. A phase whose `status` is exactly `done` or `wont-fix` is
-  excluded and reported; a missing or unfamiliar status keeps it in the sweep. Each
+  excluded and reported; a missing or unfamiliar status keeps it in the sweep. Pass
+  every phase with its status, the `done` and `wont-fix` ones too: they are not
+  reviewed, but the roadmap's reviewer reads them to compare the phases. Each
   entry's own `priorReviews` comes from `rdm review list --on
   phase/<roadmap-slug>/<stem> {proj_flag} --format json` — the top-level
   `priorReviews` below reaches only the roadmap-document unit itself, never the
@@ -187,7 +189,7 @@ The pipeline runs `find → refute → filter → verdict → act → gate`; no 
 Key domain behaviors the workflow implements, worth knowing when reading its output:
 
 - **The workflow selects the reviewers by target type; `reviewers` overrides.** An item document and an implementation plan are judged against separate rubrics. With no `reviewers` key, a phase or a task runs `scope`, `specification` and `acceptance-criteria` (a phase adds `intent-alignment` when you pass `intentRecorded: true`), a roadmap body runs `specification`, and an `--implementation-plan` runs `code-change`, `confirmation` and `architectural-fit`. Pass `reviewers: ['scope', …]` to run exactly those instead, on every unit of the run. An unrecognised name is dropped silently and shows as a gap in the unit's `coverage.selected`/`coverage.ran`; nothing refuses a thin set. The per-reviewer cues are in **Review specification § Reviewers** below.
-- **Per-phase independent outcomes.** Under `--roadmap <slug>` the roadmap body and every non-terminal phase are reviewed **individually**, and each gets its own outcome: one phase's `rework` says nothing about a sibling that reached `reviewed`. A phase excluded from the sweep as terminal (`done`/`wont-fix`) gets **no outcome** — it was never reviewed this run.
+- **Per-phase independent outcomes.** Under `--roadmap <slug>` the roadmap body and every non-terminal phase are reviewed **individually**, and each gets its own outcome: one phase's `rework` says nothing about a sibling that reached `reviewed`. A phase excluded from the sweep as terminal (`done`/`wont-fix`) gets **no outcome** — it was never reviewed this run; the roadmap's reviewer only reads it to compare the phases. A contradiction between two phases counts toward the **roadmap's** outcome, not either phase's.
 - **`--implementation-plan` is report-only.** No persisted rdm ITEM behind it, so there is no body edit and no filed task — it reports the outcome and findings, plus the persist ladder when you named the plan by `planSlug`.
 - **Report by disposition.** List each unit's findings as `confirmed`, `could-not-run` and `observation`, with the passages the refuter quoted, and give an `escalated` unit's `reason` first: it names the finding a person has to decide about. What a refuter found untrue is in `record.dropped`; count it, do not act on it.
 - **An unread document fails where it is read.** The workflow no longer fetches anything, so there is no fetch to fail closed on: a reviewer that cannot read its target says so with the error. It is recorded as non-participating in `coverage.failed`, and the unit is `escalated` with that error in `reason` — so a review in which it read nothing can never read as a clean one.
@@ -269,7 +271,11 @@ criteria that can be checked?
   dependencies? Sections that contradict each other are a defect, and so
   is a premise stated as existing that the tree lacks and nothing
   declares. On a roadmap body it also asks whether the phase list as a
-  whole accounts for the outcome the roadmap states. Missing detail is an
+  whole accounts for the outcome the roadmap states. In a sweep the
+  roadmap's reviewer also reads every phase and compares them: two phases
+  that give one surface incompatible interfaces or defaults, deliver the
+  same work twice, contradict each other's preconditions, or stand in an
+  order that cannot hold are a defect of the roadmap. Missing detail is an
   observation, and so is excess: file-by-file edits, code, decisions an
   implementer could safely make. An Approach that states strategy and
   constraints is expected. It does not raise a missing implementation
@@ -643,7 +649,8 @@ review.
 With **`--roadmap <slug>`**, each phase gets its **own** outcome, and so does
 the roadmap body: one phase's `rework` says nothing about the phases that
 reached `reviewed`, and the roadmap body's outcome is independent of any
-phase's.
+phase's. A contradiction between two phases is `rework` for the roadmap only,
+and is repaired in the phase that is wrong.
 
 ### Guidelines
 

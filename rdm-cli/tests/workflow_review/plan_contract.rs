@@ -13,9 +13,9 @@ use crate::plan_driver::{drive_real, plan_repo};
 use crate::plan_fixture::{PlanRepo, Run};
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, Failure, Js, Label, Lib, PLAN_ENGINE, Reply, broken_step, bundle_reply, contradiction,
-    find, ids, listed, merge, missing_citation, not_demonstrable, observation, parse_label, place,
-    plant, planted_reply, run_driver, run_real, structural,
+    Agent, AgentCall, Failure, Js, Label, Lib, PLAN_ENGINE, Reply, broken_step, bundle_reply,
+    contradiction, find, ids, listed, merge, missing_citation, not_demonstrable, observation,
+    parse_label, place, plant, planted_reply, run_driver, run_real, structural,
 };
 
 const ARCHITECTURE: &str = "docs/architecture.md";
@@ -1074,10 +1074,10 @@ fn a_call_that_dies_twice_escalates_its_own_document_only() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let agent = Agent::scripted(|call| {
-            let first = call.prompt.contains("phase-1-x");
+            let first = call.prompt.contains("phase/r/phase-1-x");
             if call.label.starts_with("find:") {
                 let specification = call.label == "find:plan:specification";
-                let phase = first || call.prompt.contains("phase-2-y");
+                let phase = first || call.prompt.contains("phase/r/phase-2-y");
                 let found = match (specification && phase, first) {
                     (false, _) => vec![],
                     (true, true) => vec![contradiction("dead", json!({}))],
@@ -1201,6 +1201,285 @@ fn a_missing_citation_is_not_merged_with_a_contradiction() {
             json!("the tag module"),
             "with the other report's words for it"
         );
+        Ok(())
+    });
+}
+
+// --- The phases of a roadmap against each other ---------------------------------------------------
+
+/// The command that prints the document of the roadmap unit of `r`, which only
+/// the prompts of that unit hold.
+const ROADMAP_DOCUMENT: &str = "roadmap show r --project prv --numbered";
+
+/// The lines of `call`'s prompt that are commands printing a phase.
+fn phase_commands(call: &AgentCall) -> Vec<String> {
+    let show = format!("{} phase show ", rdm_bin());
+    let lines = call.prompt.lines().map(str::trim);
+    lines
+        .filter(|l| l.starts_with(&show))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The finders of a sweep of roadmap `r` over `phases` in which nobody finds
+/// anything: those of the roadmap document, and those of its phases.
+fn finders(js: &mut Js, extra: Value) -> Result<(Vec<AgentCall>, Vec<AgentCall>), Failure> {
+    let axes = json!({ "rdmBin": rdm_bin(), "project": "prv", "roadmap": "r", "tags": [] });
+    let agent = Agent::planted(json!({}), json!({}));
+    let (_, agent) = drive_real(js, merge(&[axes, extra]), agent)?;
+    Ok(agent
+        .calls_with("find:")
+        .into_iter()
+        .partition(|c| c.prompt.contains(ROADMAP_DOCUMENT)))
+}
+
+#[test]
+fn a_sweep_hands_the_roadmap_reviewer_every_phase() {
+    run_real(|lib| {
+        let repo = plan_repo()?;
+        let create = |slug: &'static str, number: &'static str, body: &'static str| {
+            [
+                "phase",
+                "create",
+                slug,
+                "--title",
+                slug,
+                "--number",
+                number,
+                "--body",
+                body,
+                "--no-edit",
+                "--roadmap",
+                "r",
+                "--project",
+                "prv",
+            ]
+        };
+        let settle = |slug: &'static str, status: &'static str| {
+            [
+                "phase",
+                "update",
+                slug,
+                "--status",
+                status,
+                "--no-edit",
+                "--roadmap",
+                "r",
+                "--project",
+                "prv",
+            ]
+        };
+        repo.seed(&[
+            &create("z", "3", "Phase z body."),
+            &create("w", "4", "Phase w body."),
+            &settle("z", "done"),
+            &settle("w", "wont-fix"),
+        ])?;
+        let roadmap = repo.json(&[
+            "roadmap",
+            "show",
+            "r",
+            "--project",
+            "prv",
+            "--format",
+            "json",
+        ])?;
+        let phases = roadmap["phases"].as_array().cloned().unwrap_or_default();
+        check_eq!(phases.len(), 4, "the fixture: {roadmap}");
+
+        let mut js = Js::open(lib)?;
+        let (of_roadmap, of_phases) = finders(&mut js, json!({ "phases": phases }))?;
+        check_eq!(
+            of_roadmap
+                .iter()
+                .map(|c| c.label.as_str())
+                .collect::<Vec<_>>(),
+            ["find:plan:specification"],
+            "the roadmap document keeps its one reviewer"
+        );
+        check_eq!(of_phases.len(), 6, "three for each open phase");
+        let commands = phase_commands(&of_roadmap[0]);
+        check_eq!(
+            commands.len(),
+            4,
+            "one command for each phase: {commands:?}"
+        );
+        let mut printed = String::new();
+        for command in &commands {
+            printed.push_str(&repo.run_ok(&Run::bare(), command)?);
+        }
+        let mut rest = printed.as_str();
+        for text in [
+            "Phase x body.",
+            "Phase y body.",
+            "Status: done",
+            "Phase z body.",
+            "Status: wont-fix",
+            "Phase w body.",
+        ] {
+            let at = rest.find(text);
+            check!(at.is_some(), "{text}, in the roadmap's order: {printed}");
+            rest = &rest[at.unwrap_or_default()..];
+        }
+        for call in &of_phases {
+            check_eq!(
+                phase_commands(call).len(),
+                1,
+                "{} reads its own phase only",
+                call.label
+            );
+        }
+
+        // Another reviewer of the roadmap document is not asked to compare.
+        let both = json!({ "phases": phases, "reviewers": ["scope", "specification"] });
+        let (of_roadmap, _) = finders(&mut js, both)?;
+        let mut handed: Vec<_> = of_roadmap
+            .iter()
+            .map(|c| (c.label.as_str(), phase_commands(c).len()))
+            .collect();
+        handed.sort_unstable();
+        check_eq!(
+            handed,
+            [("find:plan:scope", 0), ("find:plan:specification", 4)],
+            "who reads the phases"
+        );
+
+        // One phase, or none, leaves nothing to compare.
+        for phases in [json!(phases[..1]), json!([])] {
+            let (of_roadmap, _) = finders(&mut js, json!({ "phases": phases }))?;
+            check_eq!(of_roadmap.len(), 1, "{phases}: still reviewed");
+            check_eq!(phase_commands(&of_roadmap[0]).len(), 0, "{phases}");
+        }
+        Ok(())
+    });
+}
+
+/// The lines of the prompt of `with` that the prompt of `without` lacks.
+fn added<'a>(with: &'a AgentCall, without: &AgentCall) -> Vec<&'a str> {
+    let before: Vec<&str> = without.prompt.lines().collect();
+    let lines = with.prompt.lines();
+    lines.filter(|l| !before.contains(l)).collect()
+}
+
+#[test]
+fn a_contradiction_between_two_phases_sends_only_the_roadmap_back() {
+    const OLD: &str = "`--limit` defaults to 10";
+    const NEW: &str = "`--limit` defaults to 50";
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let places = || {
+            json!([
+                place("phase/r/phase-1-x", OLD),
+                place("phase/r/phase-2-y", NEW)
+            ])
+        };
+        let clash = contradiction(
+            "clash",
+            json!({ "concern": "specification", "places": places() }),
+        );
+        let both = json!([{ "stem": "phase-1-x" }, { "stem": "phase-2-y" }]);
+        let mut sweep = |phases: &Value, found: Vec<Value>, verdict: Value| {
+            let agent = Agent::scripted(move |call| {
+                let of_roadmap = call.prompt.contains(ROADMAP_DOCUMENT);
+                let own = !of_roadmap && call.prompt.contains("phase/r/phase-2-y");
+                let found = if of_roadmap {
+                    json!(found)
+                } else if own {
+                    json!([contradiction("own", json!({}))])
+                } else {
+                    json!([])
+                };
+                planted_reply(
+                    &json!({ "specification": found }),
+                    &json!({ "clash": verdict }),
+                    call,
+                )
+            });
+            let args = json!({ "rdmBin": rdm_bin(), "project": "prv", "roadmap": "r", "tags": [],
+                               "persist": true, "phases": phases });
+            drive_real(&mut js, args, agent)
+        };
+        let confirmed = json!({ "evidence": places() });
+        let rejected = json!({ "verdict": "not-reproduced", "found": "phase 2 changes it" });
+        for (what, found, verdict, outcome) in [
+            ("no contradiction", vec![], json!({}), "reviewed"),
+            (
+                "a confirmed one",
+                vec![clash.clone()],
+                confirmed.clone(),
+                "rework",
+            ),
+            ("a rejected one", vec![clash.clone()], rejected, "reviewed"),
+        ] {
+            let (r, _) = sweep(&both, found, verdict)?;
+            let units = r["units"].as_array().cloned().unwrap_or_default();
+            let outcomes: Vec<Value> = units
+                .iter()
+                .map(|u| json!([u["ident"], u["outcome"]]))
+                .collect();
+            check_eq!(
+                outcomes,
+                [
+                    json!(["r", outcome]),
+                    json!(["phase-1-x", "reviewed"]),
+                    json!(["phase-2-y", "rework"]),
+                ],
+                "{what}"
+            );
+            if outcome != "rework" {
+                continue;
+            }
+
+            let repo = plan_repo()?;
+            let review = land_plan(&repo, &units[0])?;
+            check_eq!(review["verdict"], json!("request-changes"), "{what}");
+            check_eq!(repo.reviews_on("prv", "roadmap/r")?.len(), 1, "{what}");
+            let comments = recorded(&mut Js::open(lib)?, &review)?;
+            check_eq!(
+                fates(&comments),
+                json!({ "clash": ["confirmed", "open"] }),
+                "{what}: recorded"
+            );
+            let body = comments["clash"].body();
+            for line in [
+                format!("Place: phase/r/phase-1-x: {OLD}"),
+                format!("Place: phase/r/phase-2-y: {NEW}"),
+                format!("Evidence: phase/r/phase-1-x: {OLD}"),
+                format!("Evidence: phase/r/phase-2-y: {NEW}"),
+            ] {
+                check!(body.lines().any(|l| l == line), "{line}: {body}");
+            }
+            for phase in ["phase/r/phase-1-x", "phase/r/phase-2-y"] {
+                let on_phase = repo.reviews_on("prv", phase)?;
+                check_eq!(on_phase, Vec::<Value>::new(), "{phase} is left alone");
+            }
+        }
+
+        // The refuter judges such a claim by the definition its finder was given,
+        // and only where phases were compared.
+        let (_, compared) = sweep(&both, vec![clash.clone()], confirmed.clone())?;
+        let (_, alone) = sweep(&json!([]), vec![clash], confirmed)?;
+        let of_roadmap = |agent: &Agent, role: &str| -> Result<AgentCall, Failure> {
+            let mut calls = agent.calls_with(role).into_iter();
+            calls
+                .find(|c| c.prompt.contains(ROADMAP_DOCUMENT))
+                .ok_or_else(|| Failure::Check(format!("{role} of the roadmap")))
+        };
+        let [finder, refuter] = ["find:", "refute:"].map(|role| {
+            Ok::<_, Failure>((of_roadmap(&compared, role)?, of_roadmap(&alone, role)?))
+        });
+        let (finder, refuter) = (finder?, refuter?);
+        let told = added(&finder.0, &finder.1);
+        let shared: Vec<_> = added(&refuter.0, &refuter.1)
+            .into_iter()
+            .filter(|l| told.contains(l))
+            .collect();
+        check_eq!(shared.len(), 1, "one definition for both: {told:?}");
+        for call in compared.calls() {
+            let given = call.prompt.lines().any(|l| l == shared[0]);
+            let compares = call.prompt.contains(ROADMAP_DOCUMENT);
+            check_eq!(given, compares, "{}: the definition", call.label);
+        }
         Ok(())
     });
 }

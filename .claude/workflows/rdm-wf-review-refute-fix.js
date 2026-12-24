@@ -361,7 +361,11 @@ const DIMENSIONS = {
     //|plan|   dependencies? Sections that contradict each other are a defect, and so
     //|plan|   is a premise stated as existing that the tree lacks and nothing
     //|plan|   declares. On a roadmap body it also asks whether the phase list as a
-    //|plan|   whole accounts for the outcome the roadmap states. Missing detail is an
+    //|plan|   whole accounts for the outcome the roadmap states. In a sweep the
+    //|plan|   roadmap's reviewer also reads every phase and compares them: two phases
+    //|plan|   that give one surface incompatible interfaces or defaults, deliver the
+    //|plan|   same work twice, contradict each other's preconditions, or stand in an
+    //|plan|   order that cannot hold are a defect of the roadmap. Missing detail is an
     //|plan|   observation, and so is excess: file-by-file edits, code, decisions an
     //|plan|   implementer could safely make. An Approach that states strategy and
     //|plan|   constraints is expected. It does not raise a missing implementation
@@ -801,7 +805,7 @@ function guidanceCommand(verb, guidance, reviewers) {
 }
 
 // READ_WHOLE_OUTPUT — renders only right after a command line, from
-// `guidanceBlock`, `settledBlock` and `recheckBlock`: an agent's shell tool may save
+// `guidanceBlock`, `settledBlock`, `recheckBlock` and `phasesBlock`: an agent's shell tool may save
 // long output to a file and show only the start of it.
 const READ_WHOLE_OUTPUT =
   'Read all of its output before judging, however long it is. If your tool shows only the start of it and saves the output to a file, open that file and read it to the end.';
@@ -1061,6 +1065,29 @@ function kindsBlock(mode, dim, context) {
   ];
 }
 
+// PHASE_CONTRADICTIONS — when two phases of a roadmap contradict each other. The
+// finder that compares them and the refuter that checks its claim are told the same.
+const PHASE_CONTRADICTIONS =
+  'Two phases contradict each other in one of four ways, and in no other. (1) INTERFACE: they give one surface, such as a command, a flag, a config key, a file format or a function, shapes or defaults that cannot both be true. (2) SAME WORK: both say they deliver the same thing. Such passages cannot both hold, because the second phase finds the work done. (3) PRECONDITION: one relies on something that the other says is not so, or that the other removes. (4) ORDER: one uses what only a later one delivers. A later phase that says it changes, extends or replaces what an earlier one delivered contradicts nothing. A `wont-fix` phase delivers nothing, so it matters only when an open phase relies on what it alone was to deliver; its `Status:` line is then the passage to quote. Two phases that are each `done` or `wont-fix` leave nothing to change, and are no finding.';
+
+// phasesBlock(context) — what the `specification` reviewer of a roadmap is told about
+// comparing its phases, or none without `context.phaseCommands`. It is no part of
+// reviewTargetBlock, which the refuter gets too: a refuter needs only the two phases a
+// finding cites.
+function phasesBlock(context) {
+  const commands = (context && context.phaseCommands) || [];
+  if (commands.length === 0) return [];
+  return [
+    'COMPARE THE PHASES OF THIS ROADMAP WITH EACH OTHER. Each phase is reviewed on its own by other agents, and only you see them side by side. Run each of these commands, which print the phases in order with their status:',
+    ...commands.map((command) => '  ' + command),
+    READ_WHOLE_OUTPUT,
+    PHASE_CONTRADICTIONS,
+    'Such a finding is a `defect`. Its `places` quote both phases, each with the path `phase/<roadmap>/<stem>`. Its `start_line` and `end_line`, if any, are lines of the roadmap document.',
+    'Raise nothing else that you learn from reading the phases, not even as an observation: not what one phase shows on its own, which its own reviewers judge, and not how the work is cut into phases, their size or their number. One question stays yours as it is stated above: whether the phase list as a whole accounts for the outcome the roadmap states. A part of that outcome that no phase delivers is still to be reported.',
+    'If one of these commands fails, that does not stop your review: compare the other phases and report the error as an `observation`.',
+  ];
+}
+
 // criteriaBlock(mode) — what the reviewer that `returnsCriteria` is told about its table.
 function criteriaBlock(mode) {
   const intro =
@@ -1110,7 +1137,10 @@ function findPrompt(mode, dim, context) {
     ...kindsBlock(mode, dim, context),
     ...(returnsCriteria(mode, dim) ? criteriaBlock(mode) : []),
     ...(mode === 'plan' && dim.key === 'specification'
-      ? ['THE SECTIONS OF AN ITEM DOCUMENT. A departure from them is an `observation`, unless the project has a rule of its own:\n' + AUTHORING.grammar]
+      ? [
+          ...phasesBlock(context),
+          'THE SECTIONS OF AN ITEM DOCUMENT. A departure from them is an `observation`, unless the project has a rule of its own:\n' + AUTHORING.grammar,
+        ]
       : []),
     'Report only findings you can back with concrete evidence. One strong finding beats five weak ones.',
     'Return JSON matching the schema: ' + (returnsCriteria(mode, dim) ? 'the `ac` array and ' : '') + 'a `findings` array, each with id, kind, concern, location, what_fails, why, recommendation and what its kind asks for.'
@@ -1464,6 +1494,13 @@ function planRefutePrompt(units, context) {
       (c.projectFlag || '') +
       '`. Read a file in the pinned checkout when one is named above, and otherwise in the repository you are in. Open every quoted place, not only the first.',
     'For a `defect` without `missing`, decide whether the quoted passages can both hold. If they can, it is `not-reproduced`.',
+    ...(c.phaseCommands
+      ? [
+          'For a `defect` that quotes two phases of the roadmap, decide by this definition instead:',
+          PHASE_CONTRADICTIONS,
+          'For (4) also check that no earlier phase delivers the thing: list the phases with `roadmap show` and read them with `phase show`.',
+        ]
+      : []),
     'For a `defect` with `missing`, look for the thing it names, under other names too, in the tree and in what the document itself introduces before that step. If you find it, it is `not-reproduced`. If you do not, find out whether its absence is declared. ' +
       declaredOrigin(c) +
       ' Open the named item with the commands above and check that it does introduce the thing; if it does not, nothing is declared.',
@@ -4874,7 +4911,9 @@ async function checkClaims(units, mode, context, o) {
 // the project's list of rules for the stage, from which a violation's rule gets its kind
 // (see ruleKind). In plan mode `context.rdmBin`, `context.projectFlag` and
 // `context.tagsCommand` give the refuter the commands with which it checks a declared
-// origin (see declaredOrigin and planRefutePrompt). The optional
+// origin (see declaredOrigin and planRefutePrompt), and `context.phaseCommands`, on a
+// roadmap with two or more phases, holds the commands with which its `specification`
+// reviewer reads them all to compare them (see phasesBlock). The optional
 // per-step model/effort pairs — `findModel`/`findEffort`,
 // `consolidateModel`/`consolidateEffort` and `verifyModel`/`verifyEffort` — are
 // the `rdm model resolve review-find|review-consolidate|review-verify` profiles,
