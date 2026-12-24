@@ -183,7 +183,7 @@ through the whole pipeline including `gh pr create` and an actual merge:
    rdm --root . phase create ping --title Ping --number 1 --no-edit \
      --roadmap verify-demo --project verify
    rdm --root . commit -m "chore(plan): add the demo roadmap"
-   git push
+   git push -u origin HEAD
    ```
 4. Install the template into `rdm-verify-src` with
    `scripts/install-claude-code-web-template.sh ~/src/rdm-verify-src`.
