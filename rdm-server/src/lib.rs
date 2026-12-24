@@ -17,6 +17,8 @@
 #[cfg(test)]
 extern crate self as rdm_server;
 
+/// What each request may do, decided in one layer in front of the routes.
+pub mod access;
 /// Content negotiation via the `Accept` header.
 pub mod content_type;
 /// The fallback handler serving the routes and assets extensions declare.

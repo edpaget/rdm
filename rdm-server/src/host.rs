@@ -14,16 +14,17 @@
 use std::sync::Arc;
 
 use rdm_core::vocabulary::base_registry;
-use rdm_host::adapter::{UNCOMMITTED_CONTEXT, Uncommitted};
+use rdm_host::adapter::{ACCESS_CONTEXT, UNCOMMITTED_CONTEXT, Uncommitted};
 use rdm_host::{
     CallContext, CallOutcome, EdgeCache, ErrorClass, ExtensionError, ExtensionHost,
-    ExtensionHostBuilder, HistoryIndex, HttpMounts, Ports, Resolved, RouteOutcome, RouteRequest,
-    RouteSpec,
+    ExtensionHostBuilder, HistoryIndex, HttpMounts, Ports, RepoExtension, Resolved, RouteOutcome,
+    RouteRequest, RouteSpec,
 };
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::store::VersionedStore;
 use serde_json::{Value, json};
 
+use crate::access::{Access, lacks};
 use crate::source_repo::WorkspaceOwner;
 use crate::state::AppState;
 
@@ -207,42 +208,27 @@ pub fn unknown_operation(name: &str) -> String {
     format!("no operation named `{name}` is registered — `GET /ops` lists them")
 }
 
-/// The header naming who is making a request: the actor of every host call
-/// the request makes.
-pub const ACTOR_HEADER: &str = "x-rdm-actor";
-
-/// The actor `headers` name ([`ACTOR_HEADER`]), trimmed; a blank or
-/// unreadable value is none.
-#[must_use]
-pub fn request_actor(headers: &axum::http::HeaderMap) -> Option<String> {
-    headers
-        .get(ACTOR_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|actor| !actor.is_empty())
-        .map(str::to_string)
-}
-
-/// What one request's host calls share: the project whose workspace they
-/// are given, who is calling, and the context entries the request sets.
-#[derive(Debug, Clone, Default)]
+/// What one request's host calls share: what the request may do and who is
+/// calling, the project whose workspace they are given, and the context
+/// entries the request sets.
+#[derive(Debug, Clone)]
 pub struct RequestCall {
     /// The project whose source repository the calls' workspace attaches;
     /// none attaches no source.
     pub project: Option<String>,
-    /// Who is calling ([`request_actor`]).
-    pub actor: Option<String>,
+    /// What the request may do, and who is calling.
+    pub access: Access,
     /// Context entries, by key (`gate.override`).
     pub entries: Vec<(String, Value)>,
 }
 
 impl RequestCall {
-    /// The calls of a request on `project` by `actor`, with no entries.
+    /// The calls of a request on `project` with `access`, with no entries.
     #[must_use]
-    pub fn new(project: impl Into<String>, actor: Option<String>) -> Self {
+    pub fn new(project: impl Into<String>, access: Access) -> Self {
         RequestCall {
             project: Some(project.into()),
-            actor,
+            access,
             entries: Vec::new(),
         }
     }
@@ -260,6 +246,10 @@ impl RequestCall {
 ///
 /// Made by [`AppState::session`], which runs the request's calls on a
 /// blocking thread and applies the mutation policy once after them.
+///
+/// Every call is held to the request's [`Access`]: one of a request that may
+/// not write stages nothing, whatever its operations declare, and is told, as
+/// [`ACCESS_CONTEXT`], what the request can do.
 pub struct Session {
     host: ExtensionHost<'static>,
     kinds: &'static KindRegistry,
@@ -268,6 +258,9 @@ pub struct Session {
     workspace: WorkspaceOwner,
     edge_cache: Arc<EdgeCache>,
     history: Option<HistoryIndex>,
+    access: Access,
+    /// Why the request may not write, when it may not.
+    writes_refused: Option<String>,
     mutated: bool,
 }
 
@@ -285,12 +278,17 @@ impl Session {
     ) -> Session {
         let store = state.store();
         let remotes = rdm_core::config::ConfiguredRemotes::at(&state.plan_root);
-        let mut context = CallContext::new(request.actor);
+        let access = request.access;
+        let mut context = CallContext::new(access.actor().map(str::to_string));
         for (key, value) in request.entries {
             context = context
                 .with_entry(key, value)
                 .expect("the server sets only well-formed context keys");
         }
+        // After the request's own entries, which cannot name it either.
+        let context = context
+            .with_entry(ACCESS_CONTEXT, json!(state.usable_level(&access)))
+            .expect("the server sets only well-formed context keys");
         let context = rdm_host::repo_ops::with_remotes(context, remotes.status, remotes.default);
         let workspace =
             WorkspaceOwner::for_project(&store, &state.plan_root, request.project.as_deref());
@@ -302,6 +300,8 @@ impl Session {
             workspace,
             edge_cache: state.edge_cache.clone(),
             history: state.history.clone(),
+            writes_refused: state.refuses_writes(&access),
+            access,
             mutated: false,
         }
     }
@@ -336,6 +336,11 @@ impl Session {
     /// Runs operation `op` on `input` as one top-level call, with the
     /// session's context and workspace.
     ///
+    /// An operation of the host's own (`repo.commit`) changes the plan repo
+    /// without staging anything, so its level is checked here, against the
+    /// policy of [`/ops`](crate::handlers::ops); one that policy does not
+    /// serve is refused whatever the request may do.
+    ///
     /// The reports a call's event subscribers raise, and the slots of its
     /// page extensions failed to fill, go to stderr as `WARN:` lines.
     ///
@@ -343,20 +348,35 @@ impl Session {
     ///
     /// The call's failure as an [`ExtensionError`]; an operation the host
     /// does not register is [`ErrorClass::NotFound`], worded as
-    /// [`unknown_operation`].
+    /// [`unknown_operation`], and one the request may not run, or a write it
+    /// may not make, is `host.call-not-served`.
     pub fn call(&mut self, op: &str, input: Value) -> Result<CallOutcome, ExtensionError> {
-        let Some((_, spec)) = self.host.operation(op) else {
+        let Some((extension, spec)) = self.host.operation(op) else {
             return Err(ExtensionError::new(
                 "server.unknown-operation",
                 unknown_operation(op),
                 ErrorClass::NotFound,
             ));
         };
+        if extension == RepoExtension::NAME {
+            let refused = match crate::handlers::ops::host_operation_level(op) {
+                Some(level) => (self.access.level() < level).then(|| lacks(level)),
+                None => Some("it is not served over HTTP".to_string()),
+            };
+            if let Some(reason) = refused {
+                let op = op.to_string();
+                return Err(ExtensionError::from(&rdm_host::Error::CallNotServed {
+                    op,
+                    reason,
+                }));
+            }
+        }
         let mutates = spec.mutates;
         let mut ports = Ports::new(&mut self.store, &self.context)
             .with_workspace(self.workspace.ports())
             .with_edge_cache(&self.edge_cache);
         ports.history = self.history.as_ref();
+        ports.writes_refused = self.writes_refused.clone();
         let outcome = self
             .host
             .call(ports, op, input)
@@ -389,6 +409,7 @@ impl Session {
             .with_workspace(self.workspace.ports())
             .with_edge_cache(&self.edge_cache);
         ports.history = self.history.as_ref();
+        ports.writes_refused = self.writes_refused.clone();
         let outcome = self
             .host
             .serve_route(ports, route, request)
@@ -511,14 +532,28 @@ impl AppState {
 mod tests {
     use axum::body::to_bytes;
     use axum::http::Request;
+    use rdm_host::adapter::AccessLevel;
     use serde_json::json;
     use tempfile::TempDir;
     use tower::ServiceExt;
 
     use super::*;
+    use crate::access::AccessPolicy;
     #[cfg(feature = "git")]
     use crate::git_test_support::git;
     use crate::router::build_router;
+
+    /// The access of a request with `level`, by nobody in particular.
+    fn access(level: AccessLevel) -> Access {
+        AccessPolicy::Open(level)
+            .decide(&axum::http::HeaderMap::new(), true)
+            .unwrap()
+    }
+
+    /// The access of a request to a server with the default policy.
+    fn anyone() -> Access {
+        access(AccessLevel::Commit)
+    }
 
     /// A plan repo on disk holding project `demo`, and a server state over
     /// it.
@@ -580,7 +615,7 @@ mod tests {
     #[test]
     fn a_session_runs_calls_on_one_store_and_reports_whether_it_mutated() {
         let (_dir, state) = setup();
-        let mut session = Session::new(&state, RequestCall::new("demo", None));
+        let mut session = Session::new(&state, RequestCall::new("demo", anyone()));
         session
             .call("note.list", json!({ "project": "demo" }))
             .unwrap();
@@ -608,6 +643,65 @@ mod tests {
             .unwrap()
             .output;
         assert_eq!(shown["title"], "T", "{shown}");
+    }
+
+    /// The host's own operations change the plan repo without staging a write,
+    /// so a session holds them to their level itself.
+    #[cfg(feature = "git")]
+    #[test]
+    fn a_session_runs_a_plan_repo_operation_at_its_level_only() {
+        let (dir, state) = autocommitting();
+        let staged = dir.path().join("projects/demo/notes/a.md");
+        std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        let mut store = state.store();
+        rdm_kernel::store::Store::write(
+            &mut store,
+            &rdm_kernel::store::RelPath::new("projects/demo/notes/a.md").unwrap(),
+            "---\ntitle: A\nstatus: open\n---\n".to_string(),
+        )
+        .unwrap();
+        rdm_kernel::store::Store::commit(&mut store).unwrap();
+        let before = commits(&dir);
+
+        for level in [AccessLevel::Read, AccessLevel::Write] {
+            let mut session = Session::new(&state, RequestCall::new("demo", access(level)));
+            session.call("repo.status", json!({})).unwrap();
+            for (op, input) in [
+                ("repo.commit", json!({})),
+                ("repo.discard", json!({ "force": true })),
+            ] {
+                let err = session.call(op, input).unwrap_err();
+                assert_eq!(err.code, "host.call-not-served", "{op} at {level}");
+                assert!(err.message.contains("`commit` level"), "{err}");
+            }
+        }
+        assert_eq!(commits(&dir), before, "nothing was committed");
+        assert!(staged.exists(), "nothing was discarded");
+
+        // What the server serves nobody is refused at every level.
+        let mut session = Session::new(&state, RequestCall::new("demo", access(AccessLevel::Sync)));
+        for (op, input) in [
+            ("repo.resolve", json!({ "file": "x" })),
+            ("remote.list", json!({})),
+            ("session.gc", json!({})),
+        ] {
+            let err = session.call(op, input).unwrap_err();
+            assert_eq!(err.code, "host.call-not-served", "{op}");
+        }
+        session.call("repo.commit", json!({})).unwrap();
+        assert_eq!(commits(&dir), before + 1);
+    }
+
+    #[test]
+    fn a_session_s_calls_are_told_what_the_request_can_do() {
+        let (_dir, state) = setup();
+        for level in AccessLevel::ALL {
+            // The request's own entries do not decide it.
+            let request =
+                RequestCall::new("demo", access(level)).with_entry(ACCESS_CONTEXT, json!("sync"));
+            let session = Session::new(&state, request);
+            assert_eq!(rdm_host::adapter::access(&session.context), Some(level));
+        }
     }
 
     /// A git plan repo holding project `demo`, committed, and a server state
@@ -659,7 +753,7 @@ mod tests {
         let before = commits(&dir);
 
         state
-            .session(RequestCall::new("demo", None), |session| {
+            .session(RequestCall::new("demo", anyone()), |session| {
                 session.call("note.list", json!({ "project": "demo" }))
             })
             .await
@@ -668,7 +762,7 @@ mod tests {
         assert_eq!(commits(&dir), before, "a read lands nothing");
 
         state
-            .session(RequestCall::new("demo", None), |session| {
+            .session(RequestCall::new("demo", anyone()), |session| {
                 session.call(
                     "note.create",
                     json!({ "project": "demo", "slug": "", "title": "T" }),
@@ -680,7 +774,7 @@ mod tests {
         assert_eq!(commits(&dir), before, "a failed write lands nothing");
 
         state
-            .session(RequestCall::new("demo", None), |session| {
+            .session(RequestCall::new("demo", anyone()), |session| {
                 for slug in ["a", "b"] {
                     session.call(
                         "note.create",

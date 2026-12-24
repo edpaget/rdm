@@ -6,7 +6,8 @@ use crate::state::AppState;
 
 /// Header naming the changeset every mutation this server makes belongs to.
 ///
-/// Set on **every** response from one place, so a client that just POSTed a
+/// Set on every response from one place, but for those of `/healthz` and the
+/// refusals of a request that has no access, so a client that just POSTed a
 /// mutation can always name the changeset to reconcile — even under the
 /// staging-only default, where the server never commits on its own.
 pub const CHANGESET_HEADER: &str = "x-rdm-changeset";
@@ -49,7 +50,10 @@ fn is_mutating(method: &axum::http::Method) -> bool {
 ///
 /// The request-forgery check ([`crate::forgery`]) is the outermost layer,
 /// so a forged request is refused before any other layer or handler sees
-/// it.
+/// it. Inside it, [`crate::access`] decides what the request may do, and
+/// refuses one that may do nothing before it learns even whether its path
+/// exists. `/healthz` alone is outside that layer, and says no more than that
+/// a server runs.
 ///
 /// A path the server does not route itself is one an extension may have
 /// declared: the fallback handler ([`crate::contributed`]) serves it, behind
@@ -57,9 +61,8 @@ fn is_mutating(method: &axum::http::Method) -> bool {
 pub fn build_router(state: AppState) -> Router {
     let changeset = state.changeset.clone();
     let staged_notice = state.staged_notice();
-    let guarded = state.clone();
-    Router::new()
-        .route("/healthz", get(handlers::health::healthz))
+    let (guarded, decided) = (state.clone(), state.clone());
+    let served = Router::new()
         .route("/projects/{project}/docs", get(handlers::docs::docs_index))
         .route(
             "/projects/{project}/docs/{kind}",
@@ -105,6 +108,13 @@ pub fn build_router(state: AppState) -> Router {
                 }
             },
         ))
+        .layer(axum::middleware::from_fn_with_state(
+            decided,
+            crate::access::guard,
+        ));
+    Router::new()
+        .route("/healthz", get(handlers::health::healthz))
+        .merge(served)
         .layer(axum::middleware::from_fn_with_state(
             guarded,
             crate::forgery::guard,

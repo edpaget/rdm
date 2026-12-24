@@ -41,6 +41,10 @@ required-features = ["git"]
 
 # These read and write a git plan repo.
 [[test]]
+name = "access"
+required-features = ["git"]
+
+[[test]]
 name = "concurrent_writes"
 required-features = ["git"]
 

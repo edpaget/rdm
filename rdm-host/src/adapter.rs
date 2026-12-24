@@ -83,6 +83,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::str::FromStr;
 
 use rdm_kernel::store::repo::FileStatus;
 use serde::{Deserialize, Serialize};
@@ -217,6 +218,111 @@ impl From<Vec<FileStatus>> for Uncommitted {
 #[must_use]
 pub fn uncommitted(context: &CallContext) -> Option<Uncommitted> {
     Uncommitted::deserialize(context.get(UNCOMMITTED_CONTEXT)?).ok()
+}
+
+/// What a request to an adapter that serves many callers may do. The levels
+/// are a ladder: each includes the ones before it.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::adapter::AccessLevel;
+///
+/// assert!(AccessLevel::Commit > AccessLevel::Write);
+/// assert_eq!("write".parse(), Ok(AccessLevel::Write));
+/// assert_eq!(AccessLevel::Sync.to_string(), "sync");
+/// assert!("Write".parse::<AccessLevel>().is_err());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AccessLevel {
+    /// Everything that changes nothing.
+    Read,
+    /// Staging a change too.
+    Write,
+    /// Committing and discarding what is staged too.
+    Commit,
+    /// Exchanging commits with a remote too.
+    Sync,
+}
+
+impl AccessLevel {
+    /// Every level, the lowest first.
+    pub const ALL: [AccessLevel; 4] = [
+        AccessLevel::Read,
+        AccessLevel::Write,
+        AccessLevel::Commit,
+        AccessLevel::Sync,
+    ];
+
+    /// The level as it is written: `read`, `write`, `commit` or `sync`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AccessLevel::Read => "read",
+            AccessLevel::Write => "write",
+            AccessLevel::Commit => "commit",
+            AccessLevel::Sync => "sync",
+        }
+    }
+}
+
+impl fmt::Display for AccessLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The refusal of a text that names no [`AccessLevel`], which it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownAccessLevel(pub String);
+
+impl fmt::Display for UnknownAccessLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let known = AccessLevel::ALL.map(AccessLevel::as_str).join(", ");
+        write!(f, "`{}` is no access level: use one of {known}", self.0)
+    }
+}
+
+impl std::error::Error for UnknownAccessLevel {}
+
+impl FromStr for AccessLevel {
+    type Err = UnknownAccessLevel;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        AccessLevel::ALL
+            .into_iter()
+            .find(|level| level.as_str() == name)
+            .ok_or_else(|| UnknownAccessLevel(name.to_string()))
+    }
+}
+
+/// The call-context entry an adapter that decides what each request may do
+/// sets, to say so: the highest [`AccessLevel`] the request can use. Read it
+/// with [`access`].
+///
+/// It is what a page leaves a control out by, and enforces nothing: the
+/// adapter refuses what the request may not do, whatever a page offers.
+pub const ACCESS_CONTEXT: &str = "adapter.access";
+
+/// The highest level the request the call serves can use, or `None` when the
+/// adapter set no [`ACCESS_CONTEXT`] entry, or a malformed one.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::CallContext;
+/// use rdm_host::adapter::{ACCESS_CONTEXT, AccessLevel, access};
+/// use serde_json::json;
+///
+/// let given = |entry| CallContext::new(None).with_entry(ACCESS_CONTEXT, entry).unwrap();
+/// assert_eq!(access(&given(json!("write"))), Some(AccessLevel::Write));
+/// assert_eq!(access(&given(json!("all"))), None);
+/// assert_eq!(access(&CallContext::new(None)), None);
+/// ```
+#[must_use]
+pub fn access(context: &CallContext) -> Option<AccessLevel> {
+    AccessLevel::deserialize(context.get(ACCESS_CONTEXT)?).ok()
 }
 
 /// An operation as an adapter-neutral command: `<group> <verb>` and its

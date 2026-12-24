@@ -36,6 +36,7 @@ use rdm_kernel::link::Link;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::access::Access;
 use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
 use crate::host::{DOCS_PAGE, RequestCall, Session, home};
@@ -126,15 +127,16 @@ fn failed(err: &ExtensionError) -> Response {
     problem_detail_into_response(ProblemDetail::from(err))
 }
 
-/// Runs `f` over one session for a read of `project`, answering what it
+/// Runs `f` over one session of `access` for a read of `project`, answering what it
 /// returns, or the error's problem details.
 async fn read<T: Send + 'static>(
     state: &AppState,
+    access: Access,
     project: &str,
     f: impl FnOnce(&mut Session) -> Result<T, ExtensionError> + Send + 'static,
 ) -> Result<T, Box<Response>> {
     state
-        .session(RequestCall::new(project, None), f)
+        .session(RequestCall::new(project, access), f)
         .await
         .and_then(|result| result)
         .map_err(|err| Box::new(failed(&err)))
@@ -199,10 +201,11 @@ fn entry_shown(entry: &Value) -> String {
 /// `GET /projects/{project}/docs` — the registered kinds.
 pub async fn docs_index(
     State(state): State<AppState>,
+    access: Access,
     Path(project): Path<String>,
     representation: Representation,
 ) -> Response {
-    let home = match read(&state, &project, |session| Ok(home(session.host()))).await {
+    let home = match read(&state, access, &project, |session| Ok(home(session.host()))).await {
         Ok(home) => home,
         Err(response) => return *response,
     };
@@ -243,6 +246,7 @@ pub async fn docs_index(
 /// `doc.list`.
 pub async fn list_docs(
     State(state): State<AppState>,
+    access: Access,
     Path((project, kind)): Path<(String, String)>,
     representation: Representation,
 ) -> Response {
@@ -251,7 +255,7 @@ pub async fn list_docs(
         return unknown_kind(kinds, &kind);
     }
     let input = json!({ "project": project, "kinds": [kind] });
-    let (listed, home) = match read(&state, &project, move |session| {
+    let (listed, home) = match read(&state, access, &project, move |session| {
         Ok((
             session.call("doc.list", input)?.output,
             home(session.host()),
@@ -356,6 +360,7 @@ struct ReadDoc {
 /// `?view=history`, its history ([`doc_history`]).
 pub async fn get_doc(
     State(state): State<AppState>,
+    access: Access,
     Path((project, kind, id)): Path<(String, String, String)>,
     Query(query): Query<DocQuery>,
     representation: Representation,
@@ -373,7 +378,7 @@ pub async fn get_doc(
         }
         Some("history") => {
             let doc = DocRef::new(kind, id);
-            return doc_history(&state, project, doc, query.before, representation).await;
+            return doc_history(&state, access, project, doc, query.before, representation).await;
         }
         Some(_) => return invalid_query("the only `view` of a document is `history`"),
         None if query.before.is_some() => {
@@ -388,7 +393,7 @@ pub async fn get_doc(
     let label = format!("{kind}/{id}");
     let (read_project, read_label) = (project.clone(), label.clone());
     let doc_ref = DocRef::new(kind.as_str(), id.as_str());
-    let read_doc = read(&state, &project, move |session| {
+    let read_doc = read(&state, access, &project, move |session| {
         let pages = session.host().pages().clone();
         let history = session
             .has_history()
@@ -603,6 +608,7 @@ fn diff_runs(diff: &str) -> Vec<DiffRun> {
 /// older than `before`. A document that is gone still has its history.
 async fn doc_history(
     state: &AppState,
+    access: Access,
     project: String,
     doc: DocRef,
     before: Option<String>,
@@ -612,7 +618,7 @@ async fn doc_history(
     if let Some(before) = &before {
         input["before"] = json!(before);
     }
-    let answer = read(state, &project, move |session| {
+    let answer = read(state, access, &project, move |session| {
         let output = session.call("doc.history", input)?.output;
         Ok((output, home(session.host())))
     })

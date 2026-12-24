@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use rdm_host::{Extension, ExtensionError, ExtensionHost};
 use rdm_kernel::kind::KindRegistry;
+use rdm_server::access::AccessPolicy;
 use rdm_server::host::{RequestCall, ServerHost, Session};
 use rdm_server::state::AppState;
 use serde_json::Value;
@@ -75,10 +76,14 @@ impl TestSession {
         &self,
         f: impl FnOnce(&mut Session) -> Result<T, ExtensionError> + Send + 'static,
     ) -> Result<T, ExtensionError> {
+        let access = AccessPolicy::default()
+            .decide(&Default::default(), true)
+            .expect("an open server refuses nobody");
+        let request = RequestCall::new("demo", access);
         let run = || {
             tokio::runtime::Runtime::new()
                 .unwrap()
-                .block_on(self.0.session(RequestCall::new("demo", None), f))
+                .block_on(self.0.session(request, f))
                 .and_then(|answer| answer)
         };
         std::thread::scope(|scope| scope.spawn(run).join())

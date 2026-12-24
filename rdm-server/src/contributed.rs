@@ -8,7 +8,7 @@
 //!
 //! - A **route** runs as one top-level call of its operation
 //!   ([`Session::serve_route`]): one changeset, one `validate`, one commit.
-//!   The call gets the actor of `X-Rdm-Actor`, the workspace of the project
+//!   The call gets the request's [`Access`], the workspace of the project
 //!   the path's `{project}` parameter — else the query's `project` — names,
 //!   and the context entries the route takes from its JSON body. Its
 //!   operation, and every one that calls, is held to the policy of `/ops`
@@ -29,8 +29,10 @@
 //!   only is 405 with `Allow`, which is also what `OPTIONS` gets: the server
 //!   answers no CORS preflight.
 //!
-//! The router's layers — the request-forgery check among them — stand in
-//! front of it as in front of every handler.
+//! The router's layers — the request-forgery check and [`crate::access`]
+//! among them — stand in front of it as in front of every handler. A write a
+//! route's operation may not make is refused by the host, whatever the route's
+//! method and its operation's declaration say.
 //!
 //! [`ExtensionHost::resolve`]: rdm_host::ExtensionHost::resolve
 
@@ -51,9 +53,10 @@ use rdm_host::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::access::Access;
 use crate::content_type::{self, ResponseFormat, negotiate};
 use crate::error::problem_response;
-use crate::host::{RequestCall, Session, home, request_actor};
+use crate::host::{RequestCall, Session, home};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
 use crate::state::AppState;
@@ -65,7 +68,11 @@ const OPS: &str = "/ops";
 
 /// Serves `request` with what the host's extensions declare at its path, as
 /// the [module](self) says; 404 when nothing is.
-pub(crate) async fn serve(State(state): State<AppState>, request: Request) -> Response {
+pub(crate) async fn serve(
+    State(state): State<AppState>,
+    access: Access,
+    request: Request,
+) -> Response {
     let (parts, body) = request.into_parts();
     let head = parts.method == Method::HEAD;
     let format = format_of(negotiate(
@@ -80,7 +87,8 @@ pub(crate) async fn serve(State(state): State<AppState>, request: Request) -> Re
             return unwritten(problem(status, rejection.body_text(), format, OPS));
         }
     };
-    let answered = tokio::task::spawn_blocking(move || answer(&state, &parts, &body, format)).await;
+    let answered =
+        tokio::task::spawn_blocking(move || answer(&state, access, &parts, &body, format)).await;
     let mut response = answered.unwrap_or_else(|err| {
         unwritten(problem(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -107,7 +115,13 @@ fn http_body_length(body: &Body) -> Option<u64> {
 
 /// The answer to the request of `parts` and `body`, on the calling thread;
 /// `format` is that of a refusal no route has negotiated for.
-fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat) -> Response {
+fn answer(
+    state: &AppState,
+    access: Access,
+    parts: &Parts,
+    body: &Bytes,
+    format: ResponseFormat,
+) -> Response {
     let host = state.host();
     let home = home(&host);
     let path = parts.uri.path();
@@ -171,7 +185,7 @@ fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat)
     let project = project.cloned();
     let call = RequestCall {
         project: project.clone(),
-        actor: request_actor(&parts.headers),
+        access,
         entries: context_entries(&route, content_type, body),
     };
     let request = RouteRequest {

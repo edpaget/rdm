@@ -580,7 +580,7 @@ from no warning at all:
 
 | Header | Set on | Meaning |
 |--------|--------|---------|
-| `x-rdm-changeset` | every response, when the server resolved a changeset id | The changeset this server's mutations belong to. Pass it to `rdm commit --changeset <id>` to land them. |
+| `x-rdm-changeset` | every response but `/healthz`'s and the refusals of the checks in front of every route, when the server resolved a changeset id | The changeset this server's mutations belong to. Pass it to `rdm commit --changeset <id>` to land them. |
 | `x-rdm-staged` | mutating responses only — a route's answer when the request wrote something, or a mutating operation's answer at `/ops/:name` — and only under the staging-only default | The plain-ASCII warning text: `WARN: mutation staged, NOT committed. Changeset '<id>'. Reconcile with: rdm commit --changeset <id>` |
 
 Under `--autocommit` the write did reach a commit, so `x-rdm-staged` is absent —

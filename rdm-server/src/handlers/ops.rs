@@ -12,16 +12,22 @@
 //! 3. An operation whose hints set `local` acts on the adapter's machine,
 //!    so it is refused (403), naming the command to run at the server's
 //!    shell.
-//! 4. `project.update` given a `source_repo` that is not plainly a remote
+//! 4. An operation the request's [`Access`] does not reach is refused (403),
+//!    naming the level it needs, before its input is looked at: that of its
+//!    row in the allowlist for a plan-repo operation, else what a write takes
+//!    ([`AppState::write_level`]) for one that mutates and `read` for the
+//!    rest. What an operation does that it did not declare is held to the
+//!    same by the session.
+//! 5. `project.update` given a `source_repo` that is not plainly a remote
 //!    URL is refused (403): the server opens a project's local source
 //!    repository, so only the operator, at a shell, may name one.
-//!    Rules 3 and 4 hold for every call the operation goes on to make too
+//!    Rules 3 and 5 hold for every call the operation goes on to make too
 //!    ([`serves`]): one refused below it is 403 as well, unless the
 //!    operation answers without it.
-//! 5. Every other operation runs as one top-level call over the request's
+//! 6. Every other operation runs as one top-level call over the request's
 //!    store — the store pinned to the server's own changeset, the one every
 //!    HTTP mutation journals to and `X-Rdm-Changeset` names. Its actor is
-//!    the request's `X-Rdm-Actor` header, and its workspace that of the
+//!    the request's ([`Access::actor`]), and its workspace that of the
 //!    input's `project`, when that is a string
 //!    ([`crate::source_repo::WorkspaceOwner`]).
 //!
@@ -29,9 +35,10 @@
 //! `{output, warnings}`, or problem details whose status the error's class
 //! gives: input the operation's schema refuses is 400, a `pre-write` or
 //! `validate` refusal 409. A mutating operation's response — whatever its
-//! status — tells the router so ([`OpMutates`]), which marks it
-//! `X-Rdm-Staged`; a successful one runs the mutation policy
-//! ([`AppState::post_mutate`]) as a mutating resource route does.
+//! status, but for the refusal of rule 4 — tells the router so
+//! ([`OpMutates`]), which marks it `X-Rdm-Staged`; a successful one runs the
+//! mutation policy ([`AppState::post_mutate`]) as a mutating resource route
+//! does.
 //!
 //! Each of these requests runs whole on a blocking thread, over the one
 //! host it builds, so one that waits for an executable extension's process
@@ -48,15 +55,17 @@ use askama::Template;
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use rdm_host::adapter::AccessLevel;
 use rdm_host::{CommandShape, ExtensionHost, OperationSpec, RepoExtension, Warning};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::access::{Access, lacks, sentence};
 use crate::content_type::Representation;
 use crate::error::problem_detail_into_response;
-use crate::host::{RequestCall, Session, home, request_actor, unknown_operation};
+use crate::host::{RequestCall, Session, home, unknown_operation};
 use crate::problem::ProblemDetail;
 use crate::router::OpMutates;
 use crate::source_repo::names_a_remote;
@@ -64,17 +73,22 @@ use crate::state::AppState;
 use crate::templates::{OpDetailPage, OpRow, OpsPage};
 use rdm_html::hal::{HalLink, HalResource};
 
+/// The command that does at a shell what an operation is not served with this
+/// input for, or `None` when it is served.
+type InputCheck = fn(&Value) -> Option<&'static str>;
+
 /// What the server does with an operation the policy names when it is called
 /// over HTTP.
 #[derive(Debug, Clone, Copy)]
 enum Policy {
-    /// Answered, unless an input the check refuses is given.
-    Allowed(fn(&Value) -> Option<&'static str>),
+    /// Answered to a request of this level, unless an input the check
+    /// refuses is given.
+    Allowed(AccessLevel, InputCheck),
     /// Answered as [`Policy::Allowed`], but refused (403) while a merge is
     /// in progress, which the operation would end: the server never starts
     /// one, so the merge is the operator's. The operator runs the command
     /// named at the server's shell.
-    AllowedOutsideMerge(fn(&Value) -> Option<&'static str>, &'static str),
+    AllowedOutsideMerge(AccessLevel, InputCheck, &'static str),
     /// Refused (403): the operator runs it at the server's shell, with the
     /// command named.
     Refused(&'static str),
@@ -119,18 +133,24 @@ fn discard_input(input: &Value) -> Option<&'static str> {
 }
 
 /// The HTTP policy for plan-repo operation `op`, or `None` when the list
-/// does not name it (403).
+/// does not name it (403). One that is served states the level it takes:
+/// these operations change the plan repo without staging a write, so nothing
+/// else would hold a request to one.
 ///
 /// The `remote.*` refusals are the current policy pending task
 /// `remote-commands-over-http`, which tracks serving fetch, push, pull and
 /// list over HTTP.
 fn policy(op: &str) -> Option<Policy> {
     Some(match op {
-        "repo.status" => Policy::Allowed(status_input),
-        "repo.commit" => Policy::AllowedOutsideMerge(commit_input, "rdm resolve <file>"),
-        "repo.discard" => Policy::AllowedOutsideMerge(discard_input, "rdm discard --force"),
+        "repo.status" => Policy::Allowed(AccessLevel::Read, status_input),
+        "repo.commit" => {
+            Policy::AllowedOutsideMerge(AccessLevel::Commit, commit_input, "rdm resolve <file>")
+        }
+        "repo.discard" => {
+            Policy::AllowedOutsideMerge(AccessLevel::Commit, discard_input, "rdm discard --force")
+        }
         "repo.conflicts" | "session.id" | "session.journal" | "session.list" => {
-            Policy::Allowed(any_input)
+            Policy::Allowed(AccessLevel::Read, any_input)
         }
         // Completes or edits a merge the operator is running in the tree.
         "repo.resolve" => Policy::Refused("rdm resolve <file>"),
@@ -151,6 +171,15 @@ fn policy(op: &str) -> Option<Policy> {
     })
 }
 
+/// The level plan-repo operation `op` takes, or `None` when it is not served
+/// over HTTP: what [`Session::call`] holds every one to.
+pub(crate) fn host_operation_level(op: &str) -> Option<AccessLevel> {
+    match policy(op)? {
+        Policy::Allowed(level, _) | Policy::AllowedOutsideMerge(level, _, _) => Some(level),
+        Policy::Refused(_) => None,
+    }
+}
+
 /// `project.update`: a `source_repo` naming a path on the server's machine
 /// is the operator's to set, since the server opens the repository there and
 /// answers with its content. One that is not a string is the operation's own
@@ -162,7 +191,7 @@ fn source_input(input: &Value) -> Option<&'static str> {
 
 /// The check of the input of operation `op` of an extension other than the
 /// host's own `repo`, or `None` when nothing restricts it.
-fn extension_policy(op: &str) -> Option<fn(&Value) -> Option<&'static str>> {
+fn extension_policy(op: &str) -> Option<InputCheck> {
     (op == "project.update").then_some(source_input)
 }
 
@@ -232,11 +261,10 @@ struct OpResponse {
 /// input, under the [module](self)'s policy.
 pub async fn call_operation(
     State(state): State<AppState>,
+    access: Access,
     Path(name): Path<String>,
-    headers: HeaderMap,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    let actor = request_actor(&headers);
     let answered = state.blocking(move |state| {
         let host = state.host();
         let Some((extension, spec)) = host
@@ -245,8 +273,8 @@ pub async fn call_operation(
         else {
             return unknown(&name);
         };
-        let mut response = answer(state, host, &name, &extension, &spec, actor, payload);
-        if spec.mutates {
+        let mut response = answer(state, host, &name, &extension, &spec, access, payload);
+        if spec.mutates && response.extensions().get::<OpMutates>().is_none() {
             response.extensions_mut().insert(OpMutates(true));
         }
         response
@@ -276,17 +304,30 @@ fn answer(
     name: &str,
     extension: &str,
     spec: &OperationSpec,
-    actor: Option<String>,
+    access: Access,
     payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
-    let call_policy = if extension == RepoExtension::NAME {
-        let Some(policy) = policy(name) else {
-            return forbidden(format!(
-                "`{name}` is not served over HTTP — run `rdm op call {name}` at the server's \
-                 shell"
-            ));
-        };
-        Some(policy)
+    // Why the request may not run it, the check of its input, and the command
+    // to run instead during a merge it would end.
+    let lacking = |level| (access.level() < level).then(|| lacks(level));
+    let (lacking, check, ends_merge): (_, InputCheck, _) = if extension == RepoExtension::NAME {
+        match policy(name) {
+            Some(Policy::Allowed(level, check)) => (lacking(level), check, None),
+            Some(Policy::AllowedOutsideMerge(level, check, command)) => {
+                (lacking(level), check, Some(command))
+            }
+            Some(Policy::Refused(command)) => {
+                return forbidden(format!(
+                    "`{name}` is not served over HTTP — run `{command}` at the server's shell"
+                ));
+            }
+            None => {
+                return forbidden(format!(
+                    "`{name}` is not served over HTTP — run `rdm op call {name}` at the \
+                     server's shell"
+                ));
+            }
+        }
     } else if spec.hints.local {
         return forbidden(format!(
             "`{name}` acts on the machine it runs on, so it is not served over HTTP — run \
@@ -294,8 +335,15 @@ fn answer(
             shell_command(spec)
         ));
     } else {
-        extension_policy(name).map(Policy::Allowed)
+        let refused = spec.mutates.then(|| state.refuses_writes(&access));
+        let check = extension_policy(name).unwrap_or(any_input);
+        (refused.flatten(), check, None)
     };
+    if let Some(why) = lacking {
+        let mut response = forbidden(sentence(&why));
+        response.extensions_mut().insert(OpMutates(false));
+        return response;
+    }
     let input = match payload {
         Ok(Json(input)) => input,
         Err(rejection) => {
@@ -307,29 +355,23 @@ fn answer(
             );
         }
     };
-    if let Some(policy) = call_policy {
-        let refused_with = match policy {
-            Policy::Refused(command) => Some(command),
-            Policy::Allowed(check) | Policy::AllowedOutsideMerge(check, _) => check(&input),
-        };
-        if let Some(command) = refused_with {
-            return forbidden(format!(
-                "`{name}` with this input is not served over HTTP — run `{command}` at the \
-                 server's shell"
-            ));
-        }
-        if let Policy::AllowedOutsideMerge(_, command) = policy
-            && let Some(response) = refuse_during_merge(state, name, command)
-        {
-            return response;
-        }
+    if let Some(command) = check(&input) {
+        return forbidden(format!(
+            "`{name}` with this input is not served over HTTP — run `{command}` at the \
+             server's shell"
+        ));
+    }
+    if let Some(command) = ends_merge
+        && let Some(response) = refuse_during_merge(state, name, command)
+    {
+        return response;
     }
     let request = RequestCall {
         project: input
             .get("project")
             .and_then(Value::as_str)
             .map(str::to_string),
-        actor,
+        access,
         entries: Vec::new(),
     };
     let session = Session::over(state, host, request);
@@ -563,7 +605,7 @@ mod tests {
     #[test]
     fn the_policy_refuses_the_inputs_that_reach_beyond_the_server_s_changeset() {
         let allowed = |op: &str, input: Value| match policy(op) {
-            Some(Policy::Allowed(check) | Policy::AllowedOutsideMerge(check, _)) => {
+            Some(Policy::Allowed(_, check) | Policy::AllowedOutsideMerge(_, check, _)) => {
                 check(&input).is_none()
             }
             _ => false,

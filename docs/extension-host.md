@@ -1108,6 +1108,15 @@ extension cannot call `repo.status` itself: the plan-repo operations run at
 top level only. Read it with `rdm_host::adapter::uncommitted(context)`,
 which takes a malformed entry as none.
 
+An adapter that decides what each caller may do writes `adapter.access`
+(`rdm_host::adapter::ACCESS_CONTEXT`): the highest level the call's request
+can use, `"read"`, `"write"`, `"commit"` or `"sync"`, each including the ones
+before it. `rdm serve` sets it for every call. It is there for a page to leave
+out a control that would be refused, and enforces nothing: what the request
+may not do is refused where it is done
+([Guarding calls](#guarding-calls)). Read it with
+`rdm_host::adapter::access(context)`, which takes a malformed entry as none.
+
 ## Re-entry is refused
 
 An extension calls another only through `host.call`. A call into an

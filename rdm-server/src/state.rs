@@ -7,6 +7,7 @@ use rdm_kernel::session::SessionId;
 use rdm_kernel::store::VersionedStore;
 use rdm_store_fs::FsStore;
 
+use crate::access::AccessPolicy;
 use crate::forgery::AllowedHost;
 use crate::host::ServerHost;
 
@@ -91,6 +92,14 @@ pub struct AppState {
     /// host is still refused. It has no effect while
     /// [`loopback_only`](Self::loopback_only) is unset.
     pub allowed_hosts: Vec<AllowedHost>,
+    /// What each request may do, asked once per request in front of every
+    /// route but `/healthz` ([`crate::access`]).
+    ///
+    /// By default every request that passes the request-forgery check may
+    /// read, write and commit; `rdm serve` sets it from its `--access-*`
+    /// flags. [`AccessPolicy::ProxyHeaders`] refuses every request while
+    /// [`loopback_only`](Self::loopback_only) is unset.
+    pub access: AccessPolicy,
     /// The host every request is served by, and the kinds it registers.
     ///
     /// Given by the embedder — `rdm serve` hands over the CLI's host, every
@@ -253,6 +262,7 @@ impl Default for AppState {
             changeset: None,
             loopback_only: true,
             allowed_hosts: Vec::new(),
+            access: AccessPolicy::default(),
             host: ServerHost::kernel_only(),
             edge_cache: Arc::default(),
             history: None,

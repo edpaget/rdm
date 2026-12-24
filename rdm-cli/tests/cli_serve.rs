@@ -88,20 +88,23 @@ impl Drop for Serving {
     }
 }
 
-/// `rdm serve` resolves its changeset at startup and advertises it on every
-/// response as `X-Rdm-Changeset` — the changeset `POST /ops/repo.commit`
-/// lands. Only a `git` build resolves one.
+/// `rdm serve` resolves its changeset at startup and advertises it on its
+/// responses as `X-Rdm-Changeset` — the changeset `POST /ops/repo.commit`
+/// lands — but not to whoever only asks whether it runs. Only a `git` build resolves one.
 #[cfg(feature = "git")]
 #[test]
 fn serve_advertises_its_changeset() {
     let served = Serving::start(&[], &[("RDM_SESSION", "serve-cs")]);
-    let response = served.get("/healthz");
-    assert!(
+    let advertised = |response: &str| {
         response
             .lines()
-            .any(|line| line.eq_ignore_ascii_case("x-rdm-changeset: serve-cs")),
-        "{response}"
-    );
+            .any(|line| line.eq_ignore_ascii_case("x-rdm-changeset: serve-cs"))
+    };
+    let response = served.get("/ops");
+    assert!(advertised(&response), "{response}");
+    let response = served.get("/healthz");
+    assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+    assert!(!response.contains("serve-cs"), "{response}");
     assert!(
         served.boot.contains("serve-cs"),
         "the boot warning names it: {}",
