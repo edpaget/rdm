@@ -4,6 +4,9 @@ rdm includes a REST API server for programmatic integrations beyond the CLI.
 
 ## Starting the Server
 
+[Running the server](running-the-server.md) is a guide to running it on your own
+machine or sharing it over Tailscale. This page is the reference.
+
 ```bash
 rdm serve --port 8400
 rdm serve --autocommit --changeset web-ui   # commit every mutation, into changeset web-ui
@@ -501,6 +504,9 @@ configuration, `~/.config/rdm/config.toml`, has under `[server.access]`:
 
 ### Behind Tailscale Serve
 
+[Running the server](running-the-server.md#sharing-it-over-tailscale-serve) goes
+through this setup step by step.
+
 Grant the level in the tailnet policy, under a capability named after a domain
 of yours:
 
@@ -835,10 +841,13 @@ While the server's changeset has uncommitted files, every HTML page of the
 project pages, and every titled page of another extension laid out with them,
 starts with a banner: how many files are uncommitted and, once it is opened,
 each file with how it changed (`added`, `modified` or `deleted`). It lists the
-server's own changeset only, whichever client staged a file, and not what a
-terminal session or an editor left. With nothing uncommitted there is no
-banner. The pages the server renders itself have none: the generic document
-page, a document's history, `/ops` and the error pages.
+server's own changeset only, whichever client staged a file, and not what an
+editor or a terminal session with another changeset left. A server started
+without `--changeset` can share the changeset of the shell it was started from:
+the banner then lists that shell's files too, and its controls commit or discard
+them. With nothing uncommitted there is no banner. The pages the server renders
+itself have none: the generic document page, a document's history, `/ops` and
+the error pages.
 
 For a request that may commit, the banner has two controls, which post to
 [`/ops`](#operations-ops). Any other gets the count and the list alone.

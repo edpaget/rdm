@@ -1,0 +1,292 @@
+# Running the server
+
+`rdm serve` gives one plan repo a web UI and a REST API. It serves the plan
+repo your other `rdm` commands use. For a second plan repo, run a second server
+on another port.
+
+There are two ways to run it:
+
+| | Who can reach it | What they may do |
+|---|---|---|
+| [On your own machine](#on-your-own-machine) | programs on that machine, your browser included | everything the server does |
+| [Shared over Tailscale Serve](#sharing-it-over-tailscale-serve) | also the people your tailnet policy lets in | what the policy grants each of them: read, write, commit or sync |
+
+This guide says how to set up each one. [REST API](rest-api.md) has the
+reference.
+
+## Who you trust
+
+- **The server has no login.** On its own it answers only the machine it runs
+  on. Every program there, under any user, may do everything the server does.
+- **Shared, it also answers whoever the tailnet policy lets reach port 443** of
+  that machine, and Tailscale tells it who each of them is. Programs on the
+  machine can still claim to be anyone, so you still trust all of them.
+- **Web pages from elsewhere are not trusted.** When one is open in a browser on
+  the machine and tries to change something, the server refuses. See
+  [Request-forgery check](rest-api.md#request-forgery-check).
+- **The server is not meant for the public internet.** Do not put it behind
+  Tailscale Funnel or a public proxy. Do not share it by giving `--bind` another
+  address either: the server then asks nobody who they are.
+- **Whoever may read can read everything**: every project in the plan repo and,
+  where a project's source repository is configured as a local path, possibly
+  the files committed there. See the [policy of `/ops`](rest-api.md#policy).
+- **Whoever can push to the plan repo's remote** is trusted like someone at the
+  server's shell.
+
+## On your own machine
+
+```bash
+rdm serve --port 8400 --changeset web-ui
+```
+
+Open `http://127.0.0.1:8400`. Nothing else needs to be set.
+
+`--changeset web-ui` gives the server a set of uncommitted changes of its own.
+It keeps what you edit in the browser apart from what you change in the terminal
+you started the server from. After a restart with the same name, the server
+finds its changes again.
+
+Add `--allow-sync` to fetch, pull and push from the web pages. Every program on
+the machine may then do so too.
+
+## Edit, commit, sync
+
+The buttons described here need JavaScript.
+
+### Edit
+
+A save is written to disk and staged, but not committed. Everyone who uses the
+server shares one set of staged changes. A banner on the project pages counts
+and lists them.
+
+It leaves out files that you changed in an editor, or with `rdm` in a terminal.
+Committing or discarding in the web UI does not touch those.
+
+### Commit or discard
+
+- **Commit changes** commits everything in the banner, whoever changed it. Type a
+  message, or leave it blank for a generated one. The commit's author is the git
+  identity of the user who runs the server, not the person who pressed the
+  button.
+- **Discard changes** asks you to confirm, then drops everything the server has
+  staged, whoever changed it. It cannot be undone.
+
+You can also commit the server's changes at the shell. `rdm status` there counts
+them among the files of "other changesets":
+
+```bash
+rdm commit --changeset web-ui -m "Update the plan"
+```
+
+To commit every save at once instead, start the server with `--autocommit`.
+Nothing then waits to be committed or discarded, and with access levels every
+edit needs `commit`.
+
+More in
+[Committing and discarding from the web pages](rest-api.md#committing-and-discarding-from-the-web-pages).
+
+### Fetch, pull and push
+
+With `--allow-sync`, a line on the project pages says how many commits the plan
+repo is ahead of and behind its default remote, as of the last fetch. If the plan
+repo has no default remote yet, set one at the shell:
+
+```bash
+rdm remote add origin <url>
+rdm config set remote.default origin
+rdm commit -m "Set the default remote"
+```
+
+- **Fetch** asks the remote what is new, and brings the line up to date.
+- **Pull** brings in the remote's commits: all of them, or none.
+- **Push** sends your commits. Changes that are not committed stay behind, so
+  commit first.
+
+Pull keeps uncommitted work in files it does not change. Two things often
+stop it:
+
+- *You have uncommitted work in a file it would change.* Commit or discard that
+  work, then pull again.
+- *Both sides changed a document in ways that do not merge.* Commit everything,
+  also what was changed outside the web UI. Then run `rdm remote pull` at the
+  server's shell, edit each file it names, run `rdm resolve <file>` for it, and
+  push. Until every file is resolved, the web UI does not commit or discard.
+
+git runs as the user who runs the server, with that user's keys and credential
+helpers. It cannot ask for a password, so run `rdm remote fetch` once as that
+user to see that it works. Each operation is stopped after 45 seconds;
+`--sync-timeout <SECONDS>` changes that.
+
+More in [Syncing with a remote](rest-api.md#syncing-with-a-remote).
+
+## Sharing it over Tailscale Serve
+
+[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) passes
+requests from your tailnet to the server and says who sent each one. You need:
+
+- Tailscale 1.92 or later on the machine that runs the server.
+- [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates)
+  enabled for the tailnet. They put the machine's name in a public list of
+  certificates.
+
+The names below are examples. Replace `devbox.example.ts.net` with your
+machine's name, and the email addresses with your own. Replace
+`example.com/cap/rdm` with a name under a domain you control, and use the same
+name in all three steps.
+
+### Step 1: the tailnet policy
+
+Add this to your
+[tailnet policy file](https://tailscale.com/docs/reference/syntax/policy-file).
+Do not replace what is already there:
+
+```json
+{
+  "tagOwners": { "tag:rdm": ["autogroup:admin"] },
+  "grants": [
+    {
+      "src": ["autogroup:member"],
+      "dst": ["tag:rdm"],
+      "ip":  ["tcp:443"],
+      "app": { "example.com/cap/rdm": [ { "level": "read" } ] }
+    },
+    {
+      "src": ["alice@example.com"],
+      "dst": ["tag:rdm"],
+      "ip":  ["tcp:443"],
+      "app": { "example.com/cap/rdm": [ { "level": "sync" } ] }
+    }
+  ]
+}
+```
+
+Everyone in the tailnet can read. Alice matches both grants and gets the higher
+level, `sync`.
+
+Each level includes the ones above it in this table:
+
+| Level | Adds in the web UI | The grant's `app` line |
+|---|---|---|
+| `read` | seeing every page | `"app": { "example.com/cap/rdm": [ { "level": "read" } ] }` |
+| `write` | saving edits | `"app": { "example.com/cap/rdm": [ { "level": "write" } ] }` |
+| `commit` | **Commit changes** and **Discard changes** | `"app": { "example.com/cap/rdm": [ { "level": "commit" } ] }` |
+| `sync` | **Fetch**, **Pull** and **Push**, if the server runs with `--allow-sync` | `"app": { "example.com/cap/rdm": [ { "level": "sync" } ] }` |
+
+For example, this grant lets a group that your policy file defines edit:
+
+```json
+{
+  "src": ["group:editors"],
+  "dst": ["tag:rdm"],
+  "ip":  ["tcp:443"],
+  "app": { "example.com/cap/rdm": [ { "level": "write" } ] }
+}
+```
+
+What `dst` should be depends on the machine:
+
+- **A dedicated server**: apply `tag:rdm` to it.
+- **Your own computer**: do not tag it. A tagged machine no longer counts as
+  yours, so its own browser would be refused. Leave out `tagOwners` and use the
+  machine's Tailscale IP address as `dst`, such as `"100.64.0.10"`.
+
+### Step 2: rdm
+
+On that machine:
+
+```bash
+rdm serve --port 8400 --changeset web-ui --allow-sync \
+  --allowed-host devbox.example.ts.net \
+  --access-user-header Tailscale-User-Login \
+  --access-capability-header Tailscale-App-Capabilities \
+  --access-capability example.com/cap/rdm
+```
+
+It must print a line that begins with `rdm serve: access from the proxy header`.
+**If it prints `rdm serve: every request may` instead, stop.** The access
+settings are missing, and everyone who reaches the server could write and
+commit.
+
+The server runs in the foreground. To keep it running, use the system's service
+manager, as the user whose git credentials it should use.
+
+### Step 3: Tailscale
+
+Only once the server has printed that line:
+
+```bash
+tailscale serve --bg --accept-app-caps=example.com/cap/rdm 8400
+tailscale serve status
+```
+
+Open `https://devbox.example.ts.net`.
+
+To stop sharing, repeat the command with `off` at the end:
+
+```bash
+tailscale serve --bg --accept-app-caps=example.com/cap/rdm 8400 off
+```
+
+`tailscale serve reset` stops it too, but clears every Serve setting of the
+machine.
+
+### The same level for everyone
+
+To give every user the same level, start the server with `--access-level`
+instead of the two capability flags:
+
+```bash
+rdm serve --port 8400 --changeset web-ui \
+  --allowed-host devbox.example.ts.net \
+  --access-user-header Tailscale-User-Login \
+  --access-level read
+```
+
+Then leave `--accept-app-caps` out of the `tailscale serve` command, and the
+`app` lines out of the policy. The level goes to every user who can reach the
+machine, also people outside your tailnet you have shared it with.
+
+### Who is refused
+
+- **A user without the capability**, even if the policy lets them reach the port.
+- **A request without a user**, whatever it was granted. Tailscale names no user
+  for a tagged device or a request through Funnel. Opening
+  `http://127.0.0.1:8400` on the machine itself is refused for the same reason.
+
+The access settings work only while the server listens on its default address,
+`127.0.0.1`, or another loopback address. With any other `--bind` it does not
+start.
+
+## When it does not work
+
+| You see | Look at |
+|---|---|
+| `403`, and the answer mentions `--allowed-host` | `--allowed-host` must be the name in the browser's address bar |
+| `403`, "named no user" | the request did not come through Tailscale Serve, or came from a tagged device |
+| `403`, "needs the `read` level" | `--accept-app-caps`, the grant, and the capability's name, which must be the same in all three steps |
+| `403`, "could not read the proxy's … header" | the `WARN:` line the server printed, which says what is wrong |
+| No commit or sync buttons | whether anything is uncommitted, for the commit buttons; the user's level; `--allow-sync` for the sync buttons; JavaScript |
+| A sync fails for want of a password or key | run `rdm remote fetch` at a shell as the user who runs the server |
+
+## A plan directory that is not a git repository
+
+The server also serves a plan directory without git. Pages work, and saves are
+written to disk. But there is nothing to commit, discard or sync:
+
+- Pages show no banner, no sync line and no History link. "Last changed" shows a
+  dash.
+- A document's history address answers `404`. The API's commit, discard and sync
+  operations answer `409`.
+
+The messages the server prints at start and after each save still speak of staged
+changes and `rdm commit`. Ignore them here.
+
+To find out which kind you have, run `rdm status`. Without git it fails with
+"failed to open git repository". `rdm init` creates a new plan repo with git.
+
+## See also
+
+- [Access levels](rest-api.md#access-levels): the same settings as environment
+  variables or in your own configuration, and how the headers are read.
+- [`rdm.toml`](file-formats.md#rdmtoml): the `[server]` keys of your own
+  configuration.
