@@ -104,5 +104,5 @@ rdm generates no derived index file. `rdm list --format markdown` produces a bro
 ## Further Reading
 
 - [File Formats](file-formats.md) — directory layout, frontmatter fields, and file conventions
-- [Standards](standards/) — the rules, practices and premises that govern the codebase, one document per topic
+- [Standards](standards/README.md) — the rules, practices and premises that govern the codebase, one document per topic
 - [gix Migration Spike](gix-migration-spike.md) — evaluation of consolidating `rdm-git`/`rdm-store-git`'s CLI shell-outs onto `gix` alone (no-go, as of 2026-07-16)

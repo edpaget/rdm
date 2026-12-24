@@ -182,7 +182,7 @@ A plan lists the failing test before the implementation step that makes it pass.
 - **No double loading.** Guidance is not also loaded through `CLAUDE.md` or `.claude/rules/`, or
   every agent would pay for it twice.
 
-rdm's own documents are in [`docs/standards/`](standards/). `rdm agent-config --guidance` writes two
+rdm's own documents are in [`docs/standards/`](standards/README.md). `rdm agent-config --guidance` writes two
 starters for another project.
 
 ### Two commands

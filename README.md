@@ -295,9 +295,11 @@ rdm serve --port 8400
 
 ## Documentation
 
+[The documentation index](docs/README.md) lists every document. Good places to start:
+
 - [File Formats](docs/file-formats.md) — plan repo structure, YAML frontmatter reference, and field descriptions
 - [Architecture](docs/architecture.md) — crate layout, Store trait, and design overview
-- [Standards](docs/standards/) — the rules, practices and premises that govern the codebase, one document per topic
+- [Standards](docs/standards/README.md) — the rules, practices and premises that govern the codebase, one document per topic
 - [Running the server](docs/running-the-server.md) — the web UI on your own machine, or shared over Tailscale
 - [Citing documents from code](docs/citations.md) — how a code comment names the document section it implements, and how to look the citations up
 - [Tours of a change](docs/tours.md) — `rdm tour`: a change in the order of the document sections that explain it, and what no section explains
