@@ -10,14 +10,14 @@
 use serde_json::{Value, json};
 
 use crate::driver::{
-    Fx, PROJECT, drive, fixture, gate_on, land, mark_reviewed, persist_args, phase_status,
+    Fx, PROJECT, finding, fixture, fleet, gate_on, land, mark_reviewed, persist_args, phase_status,
     rdm_in_wt, strict,
 };
 use crate::guidance::drive_as;
 use crate::plan_fixture::{Pin, commit_file};
 use crate::support::{
     Agent, Failure, Js, Lib, Outcome, Reply, bundle_reply, defect, demonstrated, failed, find, ids,
-    listed, merge, run_real, structural, violation,
+    listed, merge, observation, run_real, structural, violation,
 };
 
 const PHASE: &str = "phase/rm-rev/phase-2-dirty";
@@ -127,7 +127,12 @@ impl Rounds {
         if gated {
             gate_on(&fx)?;
         }
-        let (r, _) = drive(lib, persist_args(&fx.roadmap_pin), findings)?;
+        Self::begin(lib, fx, &fleet(findings))
+    }
+
+    /// A first full review by `agent` that asks for changes and is on record.
+    fn begin(lib: &Lib, fx: Fx, agent: &Agent) -> Result<Self, Failure> {
+        let r = drive_as(lib, persist_args(&fx.roadmap_pin), agent)?;
         check_eq!(r["outcome"], json!("rework"), "the first review: {r}");
         let head = fx.roadmap_pin.expected_head.clone();
         let mut rounds = Self {
@@ -286,6 +291,11 @@ fn a_fixed_prior_defect_and_a_clean_fix_diff_are_reviewed() {
         let c = stored(&review, "bug")?;
         check_eq!(c["status"], json!("wont-fix"), "the re-check is closed");
         check!(c.get("gating").is_none(), "and holds nothing back: {c}");
+        let summary = review["body"].as_str().unwrap_or_default();
+        check!(
+            summary.contains(" Re-checked 1: fixed 1, unchanged 0,"),
+            "the summary counts it: {summary}"
+        );
         Ok(())
     });
 }
@@ -594,6 +604,41 @@ fn a_full_review_after_a_new_plan_checks_prior_findings() {
     });
 }
 
+/// A claim that nobody could check goes to the next round beside a confirmed
+/// finding, and is still unchecked there.
+#[test]
+fn an_unchecked_claim_is_carried_beside_a_confirmed_finding() {
+    run_real(|lib| {
+        let found = vec![defect("bug", json!({})), defect("claim", json!({}))];
+        let no_tool = json!({ "verdict": "could-not-run", "found": "no tool" });
+        let agent = judges(found, json!({ "claim": no_tool }));
+        let mut rounds = Rounds::begin(lib, fixture()?, &agent)?;
+        let (bug, claim) = (rounds.link("bug")?, rounds.link("claim")?);
+        rounds.fix("fix.txt", "addressed")?;
+        let gating = rounds.gating()?;
+        let listed: Vec<&Value> = gating
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| &c["comment"])
+            .collect();
+        check_eq!(json!(listed), json!([bug, claim]), "both hold it back");
+
+        let verdicts = json!({ "bug": fixed(), "claim": {} });
+        let (r, agent) = rounds.next(lib, vec![], verdicts)?;
+        check_eq!(r["reReview"], json!("follow-up"), "the kind of review");
+        for (id, link, checked) in [("bug", bug, true), ("claim", claim, false)] {
+            check_eq!(
+                row(&agent, id)?["recheck"],
+                json!({ "comments": [link], "checked": checked }),
+                "{id}: what its refuter is told"
+            );
+        }
+        check_eq!(r["outcome"], json!("rework"), "the claim holds: {r}");
+        Ok(())
+    });
+}
+
 /// A full review that loses a gating comment says so: no gate would.
 #[test]
 fn gating_comments_that_cannot_be_read_are_named() {
@@ -643,6 +688,167 @@ fn gating_comments_that_cannot_be_read_are_named() {
 
 // --- The record of a check -------------------------------------------------------------------
 
+/// Whatever form a comment is stored in, it is marked when its finding holds
+/// the work back, and only then.
+#[test]
+fn every_form_of_comment_is_marked_when_it_holds_the_work_back() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let head = commit_file(&fx.roadmap_wt(), "code.txt", "new line\n", "feat: code");
+        let pin = Pin {
+            expected_head: head,
+            ..fx.roadmap_pin.clone()
+        };
+        let quoted = json!({ "path": "code.txt", "quote": "new line" });
+        // What each finding says of its place, the state its comment is stored
+        // in, and whether it names a document.
+        let forms = [
+            ("anchored", quoted.clone(), Value::Null, false),
+            (
+                "refused",
+                json!({ "path": "code.txt", "quote": "not in the file" }),
+                json!("quote-not-found"),
+                false,
+            ),
+            (
+                "document",
+                json!({ "path": "plan/rev-verify-plan" }),
+                json!("whole-document"),
+                true,
+            ),
+            (
+                "no-document",
+                json!({ "path": "plan/no-such-plan" }),
+                json!("whole-document"),
+                false,
+            ),
+            (
+                "declined",
+                json!({ "quote": "new line" }),
+                json!("path-missing"),
+                false,
+            ),
+            ("plain", json!({}), json!("whole-document"), false),
+        ];
+        let mut found: Vec<Value> = forms
+            .iter()
+            .map(|(id, place, ..)| finding(id, "defect", place.clone()))
+            .collect();
+        found.extend([
+            violation("advice", RULES, quoted.clone()),
+            observation("remark", quoted.clone()),
+            defect("elsewhere", quoted.clone()),
+            defect("untrue", quoted),
+        ]);
+        let verdicts = json!({ "elsewhere": { "inScope": false }, "untrue": fixed() });
+        let r = drive_as(lib, persist_args(&pin), &judges(found, verdicts))?;
+        check_eq!(r["outcome"], json!("rework"), "{r}");
+        let (review, _) = land(&fx, &r)?;
+        for (id, _, state, document) in forms {
+            let c = stored(&review, id)?;
+            check_eq!(
+                c.get("anchor_state").cloned().unwrap_or_default(),
+                state,
+                "{id}: the form it is stored in: {c}"
+            );
+            check_eq!(c.get("document").is_some(), document, "{id}: {c}");
+            check_eq!(c["gating"], json!(true), "{id} holds the work back: {c}");
+        }
+        for id in ["advice", "remark", "elsewhere", "untrue"] {
+            let c = stored(&review, id)?;
+            check!(c.get("gating").is_none(), "{id} holds nothing back: {c}");
+        }
+        Ok(())
+    });
+}
+
+/// The summary of a review says what became of each finding it checked again.
+#[test]
+fn a_summary_counts_the_results_of_a_re_check() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let unchecked =
+            json!({ "disposition": "could-not-run", "verdict": "none", "found": "no tool" });
+        let settled = link(5);
+        let cited = merge(&[
+            still_fails(true, "it printed 1"),
+            json!({ "repeats": settled }),
+        ]);
+        let no_tool = json!({ "verdict": "could-not-run", "found": "no tool" });
+        let none = json!({});
+        // Each finding, what its record adds, its new verdict, and the counts of
+        // a review that checked it alone.
+        let cases = [
+            ("fixed", &none, fixed(), [1, 0, 0, 0, 0], ""),
+            (
+                "same",
+                &none,
+                still_fails(true, "as before"),
+                [0, 1, 0, 0, 0],
+                "",
+            ),
+            (
+                "other",
+                &none,
+                still_fails(false, "in another way"),
+                [0, 0, 1, 0, 0],
+                "",
+            ),
+            ("stuck", &none, no_tool, [0, 0, 0, 1, 0], ""),
+            ("closed", &none, cited, [0, 0, 0, 0, 1], ""),
+            (
+                "first",
+                &unchecked,
+                json!({}),
+                [0; 5],
+                ", confirmed for the first time 1",
+            ),
+            (
+                "outside",
+                &unchecked,
+                json!({ "inScope": false }),
+                [0; 5],
+                ", not holding the work back 1",
+            ),
+        ];
+        let context = json!({
+            "planCommand": "rdm plan show p",
+            "settled": { "command": "rdm review settled --on it", "comments": [settled] },
+        });
+        let sentence = |n: usize, [fixed, same, other, stuck, closed]: [u32; 5], rest: &str| {
+            format!(
+                " Re-checked {n}: fixed {fixed}, unchanged {same}, still failing in another way \
+                 {other}, could not be run {stuck}, settled {closed}{rest}."
+            )
+        };
+        let summary = |agent: &Agent| agent.logs().join("\n");
+        let mut entries = Vec::new();
+        let mut verdicts = Vec::new();
+        for (n, (id, record, verdict, counts, rest)) in cases.into_iter().enumerate() {
+            let finding = defect(id, json!({}));
+            let gating = entry(&mut js, &link(n + 1), finding, record.clone())?;
+            let verdict = json!({ id: verdict });
+            let agent = judges(vec![], verdict.clone());
+            review(&mut js, &agent, vec![gating.clone()], context.clone())?;
+            let want = format!("the finders returned nothing.{}", sentence(1, counts, rest));
+            let text = summary(&agent);
+            check!(text.contains(&want), "{id}: {want:?} in {text}");
+            entries.push(gating);
+            verdicts.push(verdict);
+        }
+
+        // All of them, beside a finding of a reviewer, which is counted apart.
+        let agent = judges(vec![defect("new", json!({}))], merge(&verdicts));
+        review(&mut js, &agent, entries, context)?;
+        let rest = ", confirmed for the first time 1, not holding the work back 1";
+        let text = summary(&agent);
+        for want in ["- confirmed 1, ", &sentence(7, [1; 5], rest)] {
+            check!(text.contains(want), "{want:?} in {text}");
+        }
+        Ok(())
+    });
+}
+
 /// Two reviewers report one defect, which the consolidator merges.
 fn merged_first_review(first: Value, second: Value) -> Agent {
     Agent::scripted(move |call| match call.label.as_str() {
@@ -678,16 +884,7 @@ fn a_stored_re_check_keeps_every_reproduction() {
                 json!([long, short]),
             ),
         ] {
-            let fx = fixture()?;
-            let r = drive_as(lib, persist_args(&fx.roadmap_pin), &first)?;
-            check_eq!(r["outcome"], json!("rework"), "{what}: {r}");
-            let head = fx.roadmap_pin.expected_head.clone();
-            let mut rounds = Rounds {
-                fx,
-                reviews: Vec::new(),
-                head,
-            };
-            rounds.land(&r)?;
+            let mut rounds = Rounds::begin(lib, fixture()?, &first)?;
             for n in 1..=2 {
                 rounds.fix(&format!("fix-{n}.txt"), "addressed")?;
                 let verdicts = json!({ "bug": still_fails(false, &format!("failure {n}")) });

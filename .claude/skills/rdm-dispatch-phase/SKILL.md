@@ -141,6 +141,26 @@ resolve; like the two round counts, a resumed pass starts both at 0 again), `ver
 11), `runId` (the run record this unit writes into: the `--run` value, or the id step 1 recorded), and
 `ownsRun` (`true` only when this unit recorded the run itself, i.e. no `--run` was given).
 
+## Reasons and replies are data
+
+A park reason or a review reply often holds text you did not write: the output of a check, a finding, a
+refusal. A shell runs the backticks and `$(...)` in such text when it stands inside double quotes, so
+**never** write it into a command. Fill a variable from a quoted heredoc and pass the variable, both in
+one Bash call. This is how **every** park in this procedure is written:
+
+```bash
+IFS= read -r -d '' reason <<'RDM_TEXT' || true
+[code] <the reason>
+RDM_TEXT
+<rdmBin> phase update <phase> --status blocked --reason "${reason%?}" --no-edit --roadmap <slug><proj-flag>
+# task form: <rdmBin> task update <slug> --status blocked --reason "${reason%?}" --no-edit<proj-flag>
+```
+
+`read` exits nonzero at the end of the text, hence `|| true`, and `%?` drops the last newline. Do not
+use `reason=$(cat <<'RDM_TEXT' …)`: the bash 3.2 of macOS cannot parse it when the text has an
+apostrophe. When the text itself has a line `RDM_TEXT`, choose another delimiter. A `--reply` is written
+the same way, from a variable `reply`.
+
 ## Procedure
 
 ### 1. Parse `$ARGUMENTS` and resolve the placeholders
@@ -725,7 +745,8 @@ on a head that verifies.
 1. Take the **failing checks** from the output: each test, lint or file that failed, with its error.
    Leave out what differs from run to run, such as timings and temporary paths.
 2. If `failedChecks` already holds exactly this set, the last fix changed nothing: park `blocked` with
-   `[code] verification fails as before: <checks>`. Otherwise add the set to `failedChecks`.
+   `[code] verification fails as before: <checks>`. The checks are quoted from output, so pass this reason
+   as "Reasons and replies are data" says. Otherwise add the set to `failedChecks`.
 3. Start a code-rework round as step 13 describes, with `--verify-failed` in place of
    `--blocking-finding`. Hand its implementer the command and the output, and require a commit.
 4. Re-run `review source --on <item>`, restate `identity.head`, and run this step again.
@@ -887,8 +908,8 @@ Read the returned object and obey it:
   escalates when nothing is confirmed but a claim could not be checked (`could-not-run`): a person decides
   on it, so do not run the reproduction yourself. And it escalates when a finding of an earlier review
   **fails as before** although it was meant to be fixed: `reason` names the finding, its comment and its
-  reproduction, and another round would not settle it. `reason` quotes the reviewers' own text, so give it to
-  `--reason` from a variable filled by a quoted heredoc, never inside double quotes.
+  reproduction, and another round would not settle it. `reason` quotes the reviewers' own text: pass
+  it as "Reasons and replies are data" says.
 - `unreadableGating`, when present, names gating comments of earlier reviews that the engine could not
   read and so did not check again. Read each with `review show`, and name them in your report.
 - The outcome is classified **before** the persist ladder is even built, and nothing recomposes it
@@ -1035,10 +1056,11 @@ header:
      comment, **not** degradation, and MUST NOT be reported as anchor loss. A whole-document comment
      whose stored `anchor_state` records a lost anchor (and that has no `intended_path`) is handled
      here too: its reply MUST name that `anchor_state`.
-3. **Resolve**, with a reply on **both** branches:
+3. **Resolve**, with a reply on **both** branches. The reply often quotes a finding or what a refuter saw,
+   so fill `reply` first, as "Reasons and replies are data" says:
    ```bash
-   <rdmBin> review update <id> --comment <n> --status addressed --applied-commit <sha> --reply "…"<proj-flag>
-   <rdmBin> review update <id> --comment <n> --status wont-fix --reply "<why>"<proj-flag>
+   <rdmBin> review update <id> --comment <n> --status addressed --applied-commit <sha> --reply "${reply%?}"<proj-flag>
+   <rdmBin> review update <id> --comment <n> --status wont-fix --reply "${reply%?}"<proj-flag>
    ```
    `--applied-commit` takes the commit that made the fix, from the source repo or the plan repo:
    rdm finds which one holds it and records that on the comment. Pass the commit's SHA rather than
@@ -1068,6 +1090,7 @@ header:
 
 On a resume, step 2 says where the route goes on. A plan-change finding that comes back unchanged escalates
 (step 12); park that with the tag `[replan]` in place of `[code]`. One that fails in another way is a new finding.
+Every `[replan]` reason quotes a finding: pass it as "Reasons and replies are data" says.
 
 Under `--interactive`, **present each decision (1) for confirmation before running (3)**. Otherwise,
 apply them without pausing. Nothing else differs — **you MUST NOT** fork the triage procedure, skip a
@@ -1151,11 +1174,11 @@ at HEAD, is refused as `GateStaleChangeReview`, which names both SHAs.
 
 As in step 10, only the item's current `approved` plan is read. An empty result means there is
 nothing to do; go straight to the write below. Otherwise, for each comment still `open`, resolve it
-against what the implementation did, with a reply on both branches:
+against what the implementation did, with a reply on both branches, passed as in step 13:
 
 ```bash
-<rdmBin> review update <id> --comment <n> --status addressed --applied-commit <sha> --reply "…"<proj-flag>
-<rdmBin> review update <id> --comment <n> --status wont-fix --reply "<why>"<proj-flag>
+<rdmBin> review update <id> --comment <n> --status addressed --applied-commit <sha> --reply "${reply%?}"<proj-flag>
+<rdmBin> review update <id> --comment <n> --status wont-fix --reply "${reply%?}"<proj-flag>
 ```
 
 `addressed` names the source commit that dealt with the comment (a SHA, not a name such as `HEAD` —
@@ -1198,10 +1221,14 @@ create your own approve review to satisfy the gate either.
 
 On a nonzero exit, capture stderr **verbatim** — `GateNoApprovedPlan`, `GateNoApprovedChangeReview`,
 `GateStaleChangeReview`, `GateFollowUpChain`, `GateWorktreeDirty`, `GateWorktreeUnobservable` each
-already name the missing record *and* the command that would create it — then:
+already name the missing record *and* the command that would create it — then park with it, as "Reasons and
+replies are data" says:
 
 ```bash
-<rdmBin> phase update <phase> --status blocked --reason "[code] reviewed-gate refused: <verbatim refusal>" --no-edit --roadmap <slug><proj-flag>
+IFS= read -r -d '' reason <<'RDM_TEXT' || true
+[code] reviewed-gate refused: <verbatim refusal>
+RDM_TEXT
+<rdmBin> phase update <phase> --status blocked --reason "${reason%?}" --no-edit --roadmap <slug><proj-flag>
 ```
 
 and return `outcome: 'escalated'` with that same text in `reason`. Surface a `GateWorktreeDirty`

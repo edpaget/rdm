@@ -100,7 +100,16 @@ Loop:
      - `outcome: "reviewed"`, plan-only → **noop-vetted**: add `S` to `planOnlySeen`, append `S` to `completed` (a plan-only pass records a vetted phase as completed, same bucket), log `"plan-only vetted S"`, continue the loop from step 1.
      - `outcome: "escalated"` → **park** with `OUTCOME.reason` if present, else `"[plan] dispatch escalated at the plan gate"`.
      - Anything else (a corrupted or unrecognized OUTCOME value; a dispatch reworks by itself and never returns `rework`) → **park** with reason `"[code] unrecognized dispatch outcome: <value>"` — never silently advance or silently stop.
-   - **Park**: run `<rdmBin> phase update S --status blocked --reason "<reason>" --no-edit --roadmap <slug><proj-flag>`, then read it back with `<rdmBin> phase show S --roadmap <slug><proj-flag> --format json` and confirm `status: blocked`. Retry up to **2** times total (`DEFAULT_MAX_PARK_ATTEMPTS`). Whether or not the read-back ever confirms, append `{ stem: S, reason }` to `escalations`, set `stopReason: escalated`, and go to step 5 (stop) — do **not** continue the loop, regardless of whether the read-back confirmed. An unconfirmed park write must never abort the run before it can print its summary; log a loud warning in that case instead (the plan-repo status may not reflect the park, but the escalation is still recorded here). The parked phase's own commits stay right where they are, on the shared `roadmap/<slug>` branch; because this run stops here, nothing is dispatched on top of them in *this* run. A human who resolves the park and re-invokes autopilot (or `dispatch-phase` directly) resumes from `rdm next` exactly as before.
+   - **Park**: the reason can quote check output, findings or a refusal, and a shell runs the backticks and `$(...)` in such text when it stands inside double quotes. So **never** write it into the command: fill a variable from a quoted heredoc and pass the variable, both in one Bash call (`%?` drops the last newline; when the reason itself has a line `RDM_TEXT`, choose another delimiter):
+
+     ```bash
+     IFS= read -r -d '' reason <<'RDM_TEXT' || true
+     <reason>
+     RDM_TEXT
+     <rdmBin> phase update S --status blocked --reason "${reason%?}" --no-edit --roadmap <slug><proj-flag>
+     ```
+
+     Write the heredoc's lines without this list's indentation. Then read it back with `<rdmBin> phase show S --roadmap <slug><proj-flag> --format json` and confirm `status: blocked`. Retry up to **2** times total (`DEFAULT_MAX_PARK_ATTEMPTS`). Whether or not the read-back ever confirms, append `{ stem: S, reason }` to `escalations`, set `stopReason: escalated`, and go to step 5 (stop) — do **not** continue the loop, regardless of whether the read-back confirmed. An unconfirmed park write must never abort the run before it can print its summary; log a loud warning in that case instead (the plan-repo status may not reflect the park, but the escalation is still recorded here). The parked phase's own commits stay right where they are, on the shared `roadmap/<slug>` branch; because this run stops here, nothing is dispatched on top of them in *this* run. A human who resolves the park and re-invokes autopilot (or `dispatch-phase` directly) resumes from `rdm next` exactly as before.
 5. **Stop.** Exit the loop and proceed to "Print the summary" below.
 
 ### 5. Print the summary

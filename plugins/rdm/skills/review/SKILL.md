@@ -147,12 +147,15 @@ rdm task update <slug> --status <status> --no-edit --project <PROJECT>
 rdm commit -m "chore(plan): <outcome> <phase-or-task>"
 ```
 
-On `escalated` **only**, record the escalation on the item itself with `--reason` — that recorded field, not the commit message, is what `rdm review blocked` reads. When claims could not be checked, name them and why, from the returned `reason`; it quotes the reviewers' own text, so pass it from a variable filled by a quoted heredoc, never inside double quotes:
+On `escalated` **only**, record the escalation on the item itself with `--reason` — that recorded field, not the commit message, is what `rdm review blocked` reads. When claims could not be checked, name them and why, from the returned `reason`; it quotes the reviewers' own text, so pass it from a variable filled by a quoted heredoc in the same Bash call, never written inside double quotes (`%?` drops the last newline):
 
 ```bash
-rdm phase update <phase> --status blocked --reason "[code] <the decision or blocker>" --no-edit --roadmap <slug> --project <PROJECT>
+IFS= read -r -d '' reason <<'RDM_TEXT' || true
+[code] <the decision or blocker>
+RDM_TEXT
+rdm phase update <phase> --status blocked --reason "${reason%?}" --no-edit --roadmap <slug> --project <PROJECT>
 # or, for a task:
-rdm task update <slug> --status blocked --reason "[code] <the decision or blocker>" --no-edit --project <PROJECT>
+rdm task update <slug> --status blocked --reason "${reason%?}" --no-edit --project <PROJECT>
 ```
 
 Do not amend the reviewed source commit during this gate. Marking the item `done` belongs to the separately authorized landing step (`land`), which marks it directly after a clean fast-forward onto `main`; changing the head requires fresh independent evidence before another source-bound approval. Leave the item `reviewed`, not `done`.
