@@ -791,6 +791,16 @@ fn probe(host: &mut dyn Host, input: &ProbeInput) -> Value {
                 }),
             );
         }
+        for (fact, id) in [
+            ("object", "id of src/lib.rs"),
+            ("object_unknown", "unknown"),
+            ("object_failing", "broken"),
+        ] {
+            facts.insert(
+                fact,
+                reported(host.repo_read_object(role, id), |content| json!(content)),
+            );
+        }
         facts.insert(
             "diff",
             reported(host.repo_diff(role, "base", rev, "src/lib.rs"), |diff| {

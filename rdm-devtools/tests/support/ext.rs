@@ -273,6 +273,13 @@ impl SourceRepo for FakeRepo {
             _ => SourceListing::PathMissing,
         })
     }
+    fn read_object(&self, id: &str) -> rdm_kernel::Result<Option<Vec<u8>>> {
+        match id {
+            "broken" => Err(rdm_kernel::Error::Git("fatal: bad object".to_string())),
+            "unknown" => Ok(None),
+            _ => Ok(Some(vec![0xff, 0x00])),
+        }
+    }
     fn unified_diff(
         &self,
         base: &str,

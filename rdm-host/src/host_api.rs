@@ -299,6 +299,17 @@ pub trait Host {
     /// As [`repo_rev_parse`](Self::repo_rev_parse).
     fn repo_list(&self, role: RepoRole, rev: &str, dir: &str) -> Result<SourceListing>;
 
+    /// The content of the file or symlink [`repo_list`](Self::repo_list) gives
+    /// the ID `id` in role `role`'s repository, for one whose name is not
+    /// UTF-8, which [`repo_read`](Self::repo_read) does not find; `None` when
+    /// the repository has no reads by ID; as
+    /// [`rdm_kernel::source::SourceRepo::read_object`]. Since API `0.1.15`.
+    ///
+    /// # Errors
+    ///
+    /// As [`repo_rev_parse`](Self::repo_rev_parse).
+    fn repo_read_object(&self, role: RepoRole, id: &str) -> Result<Option<Vec<u8>>>;
+
     /// A zero-context unified diff of `path` between `base` and `head` in
     /// role `role`'s repository; `None` when the change does not touch it.
     ///

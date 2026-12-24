@@ -284,6 +284,16 @@ pub struct RepoListParams {
     pub dir: String,
 }
 
+/// `host/repo-read-object`. Result: the blob of a
+/// [`WireSourceEntry`](super::wire::WireSourceEntry), or `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoReadObjectParams {
+    /// The role.
+    pub role: RepoRole,
+    /// The ID, as a listing gives it.
+    pub id: String,
+}
+
 /// `host/repo-diff`. Result: the diff, or `null`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoDiffParams {

@@ -26,8 +26,8 @@ use super::methods::{
     PathExistsParams, PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams,
     RelocateParams, RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams,
     RepoDistinctErrorParams, RepoItemParams, RepoListParams, RepoLocationParams,
-    RepoMergeBaseParams, RepoReachableParams, RepoReadParams, RepoRevParseParams,
-    ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
+    RepoMergeBaseParams, RepoReachableParams, RepoReadObjectParams, RepoReadParams,
+    RepoRevParseParams, ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
     WorktreeCanonicalPathParams, WorktreeChangedPathsParams, WorktreeCommonDirParams,
     WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams, WorktreeListParams,
     WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
@@ -698,6 +698,23 @@ impl<R: BufRead, W: Write> Host for RemoteHost<'_, R, W> {
             },
         )?;
         Ok(listing.decode())
+    }
+
+    fn repo_read_object(&self, role: RepoRole, id: &str) -> Result<Option<Vec<u8>>> {
+        let entry: Option<WireSourceEntry> = self.host(
+            method::REPO_READ_OBJECT,
+            &RepoReadObjectParams {
+                role,
+                id: id.to_string(),
+            },
+        )?;
+        let bad = |why: &str| self.bad_answer(method::REPO_READ_OBJECT, why);
+        match entry.map(WireSourceEntry::decode).transpose() {
+            Ok(None) => Ok(None),
+            Ok(Some(SourceEntry::Blob(content))) => Ok(Some(content)),
+            Ok(Some(_)) => Err(bad("the entry is not a blob")),
+            Err(why) => Err(bad(&why)),
+        }
     }
 
     fn repo_diff(

@@ -1760,6 +1760,10 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
         Ok(self.changes(role)?.list_at(rev, dir)?)
     }
 
+    fn repo_read_object(&self, role: RepoRole, id: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.changes(role)?.read_object(id)?)
+    }
+
     fn repo_diff(
         &self,
         role: RepoRole,

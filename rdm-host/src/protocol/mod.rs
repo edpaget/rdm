@@ -114,6 +114,9 @@ pub mod method {
     /// [`Host::repo_list`](crate::host_api::Host::repo_list) (protocol
     /// 0.1.9).
     pub const REPO_LIST: &str = "host/repo-list";
+    /// [`Host::repo_read_object`](crate::host_api::Host::repo_read_object)
+    /// (protocol 0.1.15).
+    pub const REPO_READ_OBJECT: &str = "host/repo-read-object";
     /// [`Host::repo_diff`](crate::host_api::Host::repo_diff).
     pub const REPO_DIFF: &str = "host/repo-diff";
     /// [`Host::repo_merge_base`](crate::host_api::Host::repo_merge_base).

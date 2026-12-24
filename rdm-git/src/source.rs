@@ -828,6 +828,22 @@ impl SourceRepo for GitSourceRepo {
         Ok(SourceListing::Files(parse_ls_tree_files(&listed)?))
     }
 
+    fn read_object(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        if !is_full_hash(id) {
+            return Err(Error::Git(format!("not an object ID: {id}")));
+        }
+        let content = match self.open() {
+            Ok(repo) => {
+                let id = gix::ObjectId::from_hex(id.as_bytes())
+                    .map_err(|e| Error::Git(format!("unreadable object ID {id}: {e}")))?;
+                self.object(&repo, id, Kind::Blob)?
+            }
+            Err(opening) => run_or_fail(&self.root, &cat_file_argv(Kind::Blob, id))
+                .map_err(|e| after_failed_open(e, &opening))?,
+        };
+        Ok(Some(content))
+    }
+
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
         validate_revision_input(base)?;
         validate_revision_input(head)?;
@@ -2445,6 +2461,85 @@ mod tests {
         }
     }
 
+    /// The files and symlinks of `main` in the repository at `dir`, listed.
+    fn listed_files(dir: &Path) -> Vec<ListedFile> {
+        let SourceListing::Files(files) = GitSourceRepo::new(dir).list_at("main", "").unwrap()
+        else {
+            panic!("the root is a directory");
+        };
+        let files = files.into_iter();
+        files
+            .filter(|file| file.kind != ListedKind::Gitlink)
+            .collect()
+    }
+
+    #[test]
+    fn a_listed_file_is_read_by_its_id() {
+        let sha1 = entry_kinds();
+        let sha256 = entry_kinds_in("sha256");
+        for dir in [Some(&sha1), sha256.as_ref()].into_iter().flatten() {
+            let repo = GitSourceRepo::new(dir.path());
+            let files = listed_files(dir.path());
+            assert!(files.iter().any(|file| file.kind == ListedKind::Symlink));
+            assert!(files.iter().any(|file| file.path == "bin.dat"));
+            for file in files {
+                let content = repo.read_object(&file.id.unwrap()).unwrap();
+                assert_eq!(
+                    content.map(SourceEntry::Blob),
+                    Some(repo.read_at("main", &file.path).unwrap()),
+                    "{}",
+                    file.path
+                );
+            }
+            let of_no_file = |id: &str| repo.read_object(id).unwrap_err().to_string();
+            let tree = stdout_of(dir.path(), &["rev-parse", "main:src"]);
+            assert!(of_no_file(&tree).contains(&tree));
+            let absent = "a".repeat(tree.len());
+            assert!(of_no_file(&absent).contains(&absent));
+            for no_id in ["", "main", "--help", &tree[..8]] {
+                assert!(of_no_file(no_id).contains("not an object ID"), "{no_id}");
+            }
+        }
+        // `git` is started for what `gix` cannot open alone.
+        let id = listed_files(sha1.path()).pop().unwrap().id.unwrap();
+        let content = without_git(|| GitSourceRepo::new(sha1.path()).read_object(&id));
+        assert_eq!(content.unwrap(), Some(b"turned\n".to_vec()));
+    }
+
+    /// Not every filesystem takes such a name, so it goes straight to the
+    /// index.
+    #[test]
+    fn a_file_whose_name_is_not_utf8_is_read_by_its_id_alone() {
+        let dir = seed();
+        let p = dir.path();
+        git(p, &["checkout", "main"]);
+        let id = stdout_of(p, &["rev-parse", "main:a.txt"]);
+        let entries = [format!("100644 {id}\tname-").as_bytes(), b"\xff\0"].concat();
+        let input = p.join("entries");
+        std::fs::write(&input, entries).unwrap();
+        let indexed = git_test_support::git_command()
+            .args(["update-index", "-z", "--index-info"])
+            .stdin(std::fs::File::open(&input).unwrap())
+            .current_dir(p)
+            .status()
+            .unwrap();
+        assert!(indexed.success());
+        git(p, &["commit", "-m", "name"]);
+
+        let files = listed_files(p);
+        let file = files.iter().find(|file| file.path != "a.txt").unwrap();
+        assert_eq!(file.path, "name-\u{fffd}");
+        let repo = GitSourceRepo::new(p);
+        assert_eq!(
+            repo.read_at("main", &file.path).unwrap(),
+            SourceEntry::PathMissing
+        );
+        assert_eq!(
+            repo.read_object(file.id.as_deref().unwrap()).unwrap(),
+            Some(b"one\ntwo\nthree\n".to_vec())
+        );
+    }
+
     /// A clone of [`seed`] without its blobs, as `(origin, scratch, clone)`.
     fn blobless_clone() -> (TempDir, TempDir, PathBuf) {
         let origin = seed();
@@ -2480,9 +2575,15 @@ mod tests {
     #[test]
     fn a_blobless_clone_fetches_the_file_it_reads() {
         let (_origin, _scratch, clone) = blobless_clone();
+        let repo = GitSourceRepo::new(&clone);
         assert_eq!(
-            GitSourceRepo::new(&clone).read_at("HEAD", "a.txt").unwrap(),
+            repo.read_at("HEAD", "a.txt").unwrap(),
             SourceEntry::Blob(b"one\nTWO\nthree\n".to_vec())
+        );
+        let id = stdout_of(&clone, &["rev-parse", "origin/main:a.txt"]);
+        assert_eq!(
+            repo.read_object(&id).unwrap(),
+            Some(b"one\ntwo\nthree\n".to_vec())
         );
     }
 

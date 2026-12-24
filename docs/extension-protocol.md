@@ -146,8 +146,8 @@ with it on the whole [`host/edges`](#calls) answer. The version stays within
 git object, a submodule's commit. An older child ignores it, and an older host
 sends none, so the change is additive. An extension that compares two
 revisions by it should require `"^0.1.15"`, and must still take an absent `id`
-as unknown. It also adds the method `host/repo-reachable`; an extension that
-calls it should require the same.
+as unknown. It also adds the methods `host/repo-read-object` and
+`host/repo-reachable`; an extension that calls one should require the same.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -975,7 +975,9 @@ depth, or which miss occurred:
 bytes. A symlink is listed and never followed (`host/repo-read` answers the
 path it names); a submodule is one `gitlink` entry with nothing beneath it.
 `id` names the entry's content: two entries of one kind with the same `id`
-hold the same.
+hold the same. A `path` that is not UTF-8 in the repository is converted
+lossily, and `host/repo-read` does not find it: `host/repo-read-object` reads
+such a file by its `id`.
 
 **LinkedWorktree**, **DirEntry**, **Revision** (`committed_at` in RFC 3339)
 and **RepoLocation**:
@@ -1488,6 +1490,7 @@ attach fails with `no-repository`.
 | `host/repo-rev-parse` | `{role, rev}` | string or `null` |
 | `host/repo-read` | `{role, rev, path}` | **SourceEntry** |
 | `host/repo-list` | `{role, rev, dir}` | **SourceListing**; `dir` is a path from the repository root, `""` for the root itself |
+| `host/repo-read-object` | `{role, id}` | the `blob` **SourceEntry** of the file or symlink a listing gives that `id`, or `null` when the repository has no reads by ID; an `id` of no file is an error (0.1.15) |
 | `host/repo-diff` | `{role, base, head, path}` | string or `null` |
 | `host/repo-merge-base` | `{role, a, b}` | string or `null` |
 | `host/repo-current-branch` | `{role}` | string or `null` |

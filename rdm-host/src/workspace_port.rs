@@ -58,6 +58,12 @@ impl SourceRepo for HostChangeSource<'_> {
             .map_err(kernel_error)
     }
 
+    fn read_object(&self, id: &str) -> rdm_kernel::Result<Option<Vec<u8>>> {
+        self.host
+            .repo_read_object(self.role, id)
+            .map_err(kernel_error)
+    }
+
     fn unified_diff(
         &self,
         base: &str,

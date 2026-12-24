@@ -325,6 +325,39 @@ pub trait SourceRepo {
     /// ```
     fn list_at(&self, rev: &str, dir: &str) -> Result<SourceListing>;
 
+    /// The content of the file or symlink a listing gives the ID `id`
+    /// ([`ListedFile::id`]).
+    ///
+    /// It reads what [`Self::read_at`] cannot name: a listed path stands for a
+    /// name that is not UTF-8, and is not that name.
+    ///
+    /// `Ok(None)` means the implementation has no reads by ID, as the default
+    /// has none.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the repository cannot be queried, or holds no
+    /// file with that ID.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::source::{MemorySourceRepo, SourceListing, SourceRepo};
+    ///
+    /// let sha = "a".repeat(40);
+    /// let repo = MemorySourceRepo::new().with_file(&sha, "a.txt", "one\n");
+    /// let SourceListing::Files(files) = repo.list_at(&sha, "").unwrap() else {
+    ///     panic!("the root is a directory");
+    /// };
+    /// let id = files[0].id.as_deref().unwrap();
+    /// assert_eq!(repo.read_object(id).unwrap(), Some(b"one\n".to_vec()));
+    /// assert!(repo.read_object("nothing").is_err());
+    /// ```
+    fn read_object(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        let _ = id;
+        Ok(None)
+    }
+
     /// A zero-context unified diff of `path` between `base` and `head`.
     ///
     /// `Ok(None)` means the change does not touch `path` at all, which is
@@ -366,6 +399,10 @@ impl<T: SourceRepo + ?Sized> SourceRepo for &T {
 
     fn list_at(&self, rev: &str, dir: &str) -> Result<SourceListing> {
         (**self).list_at(rev, dir)
+    }
+
+    fn read_object(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        (**self).read_object(id)
     }
 
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
@@ -864,8 +901,7 @@ impl MemorySourceRepo {
                 content.map(|commit| String::from_utf8_lossy(commit).into_owned())
             }
             ListedKind::File | ListedKind::Symlink => {
-                let digest = Sha256::digest(content.map_or(&[][..], Vec::as_slice));
-                Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+                Some(content_id(content.map_or(&[][..], Vec::as_slice)))
             }
         }
     }
@@ -882,6 +918,12 @@ impl MemorySourceRepo {
             .map(|((_, path), kind)| (path.as_str(), kind))
             .collect()
     }
+}
+
+/// The ID [`MemorySourceRepo`] gives a file that holds `content`.
+fn content_id(content: &[u8]) -> String {
+    let digest = Sha256::digest(content);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl SourceRepo for MemorySourceRepo {
@@ -966,6 +1008,13 @@ impl SourceRepo for MemorySourceRepo {
         } else {
             SourceListing::PathMissing
         })
+    }
+
+    fn read_object(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        let mut files = self.files.values();
+        let found = files.find(|content| content_id(content) == id);
+        let missing = || crate::error::Error::Git(format!("no seeded file has the ID '{id}'"));
+        found.cloned().map(Some).ok_or_else(missing)
     }
 
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
@@ -1132,6 +1181,29 @@ mod tests {
     }
 
     #[test]
+    fn memory_read_object_answers_the_content_a_listed_id_names() {
+        let repo = MemorySourceRepo::new()
+            .with_bytes(SHA, "bytes", &[0x00, 0xff])
+            .with_file(SHA, "empty", "")
+            .with_symlink(SHA, "link", "bytes");
+        let SourceListing::Files(files) = repo.list_at(SHA, "").unwrap() else {
+            panic!("{SHA} is listed");
+        };
+        assert_eq!(files.len(), 3);
+        for file in files {
+            let content = repo.read_object(&file.id.unwrap()).unwrap();
+            assert_eq!(
+                content.map(SourceEntry::Blob),
+                Some(repo.read_at(SHA, &file.path).unwrap()),
+                "{}",
+                file.path
+            );
+        }
+        assert!(repo.read_object("c1").is_err());
+        assert_eq!(Located.read_object("c1").unwrap(), None);
+    }
+
+    #[test]
     fn memory_read_at_keeps_non_utf8_bytes() {
         let repo =
             MemorySourceRepo::new()
@@ -1210,10 +1282,19 @@ mod tests {
         fn answers(repo: &impl SourceRepo) -> (Option<String>, Option<String>) {
             (repo.location(), repo.rev_parse("main").unwrap())
         }
+        fn object(repo: &impl SourceRepo, id: &str) -> Option<Vec<u8>> {
+            repo.read_object(id).unwrap()
+        }
         let repo: &dyn SourceRepo = &Located;
         assert_eq!(
             answers(&repo),
             (Some("/srv/source".to_string()), Some(SHA.to_string()))
+        );
+        let seeded = MemorySourceRepo::new().with_file(SHA, "a", "one\n");
+        let repo: &dyn SourceRepo = &seeded;
+        assert_eq!(
+            object(&repo, &content_id(b"one\n")),
+            Some(b"one\n".to_vec())
         );
     }
 

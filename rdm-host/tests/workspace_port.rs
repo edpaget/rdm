@@ -62,6 +62,11 @@ impl SourceRepo for RecordingSource {
         }]))
     }
 
+    fn read_object(&self, id: &str) -> rdm_kernel::Result<Option<Vec<u8>>> {
+        self.calls.lock().unwrap().push(format!("read_object {id}"));
+        Ok(Some(format!("object {id}").into_bytes()))
+    }
+
     fn unified_diff(
         &self,
         base: &str,
@@ -128,10 +133,13 @@ fn use_source(input: Value, host: &mut dyn Host) -> Result<Value, ExtensionError
             .collect(),
         other => panic!("expected files, got {other:?}"),
     };
+    let object = host.repo_read_object(role, &format!("id-of-{rev}"))?;
+    let object = String::from_utf8(object.unwrap()).unwrap();
     let diff = host.repo_diff(role, &format!("{rev}~1"), &rev, "src/lib.rs")?;
     let reachable = host.repo_reachable(role, &rev)?;
     Ok(json!({
-        "rev_parse": parsed, "read": read, "list": list, "diff": diff, "reachable": reachable,
+        "rev_parse": parsed, "read": read, "list": list, "object": object, "diff": diff,
+        "reachable": reachable,
     }))
 }
 
@@ -171,6 +179,7 @@ fn answers(rev: &str) -> Value {
         "rev_parse": format!("sha-of-{rev}"),
         "read": format!("blob {rev}:src/lib.rs"),
         "list": [format!("src/{rev}.rs id-of-{rev}")],
+        "object": format!("object id-of-{rev}"),
         "diff": format!("diff {rev}~1..{rev} src/lib.rs"),
         "reachable": rev == "top",
     })
@@ -181,6 +190,7 @@ fn calls_for(rev: &str) -> Vec<String> {
         format!("rev_parse {rev}"),
         format!("read_at {rev} src/lib.rs"),
         format!("list_at {rev} src"),
+        format!("read_object id-of-{rev}"),
         format!("unified_diff {rev}~1 {rev} src/lib.rs"),
         format!("is_reachable {rev}"),
     ]
@@ -251,6 +261,11 @@ fn record_refusals(refusals: &Refusals, host: &mut dyn Host) {
                 "repo_list",
                 RepoFacet::Changes,
                 host.repo_list(role, "HEAD", "a").map(|_| ()),
+            ),
+            (
+                "repo_read_object",
+                RepoFacet::Changes,
+                host.repo_read_object(role, "a").map(|_| ()),
             ),
             (
                 "repo_diff",
@@ -336,6 +351,7 @@ fn without_a_source_every_method_is_refused_top_level_and_nested() {
         "repo_rev_parse",
         "repo_read",
         "repo_list",
+        "repo_read_object",
         "repo_diff",
         "repo_merge_base",
         "repo_current_branch",

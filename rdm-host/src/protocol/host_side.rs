@@ -1,6 +1,7 @@
 //! The host side of the `host/*` methods: one child's request answered
 //! through the [`Host`] of the call it is serving.
 
+use rdm_kernel::source::SourceEntry;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -11,11 +12,11 @@ use super::methods::{
     PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams, RelocateParams,
     RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams, RepoDistinctErrorParams,
     RepoItemParams, RepoListParams, RepoLocationParams, RepoMergeBaseParams, RepoReachableParams,
-    RepoReadParams, RepoRevParseParams, ResolveRevisionParams, TagCountsParams, WireResult,
-    WorktreeBranchParams, WorktreeCanonicalPathParams, WorktreeChangedPathsParams,
-    WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams,
-    WorktreeListParams, WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams,
-    WritePathParams,
+    RepoReadObjectParams, RepoReadParams, RepoRevParseParams, ResolveRevisionParams,
+    TagCountsParams, WireResult, WorktreeBranchParams, WorktreeCanonicalPathParams,
+    WorktreeChangedPathsParams, WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams,
+    WorktreeIsAncestorParams, WorktreeListParams, WorktreeMergeBaseParams,
+    WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
 };
 use super::wire::{
     WireDirEntry, WireEdge, WireError, WireLastChanges, WireLinkedWorktree, WireListedDoc,
@@ -223,6 +224,12 @@ pub(crate) fn answer(
                 host.repo_list(role, &rev, &dir)
                     .map(|listing| WireSourceListing::encode(&listing)),
             )
+        }
+        method::REPO_READ_OBJECT => {
+            let RepoReadObjectParams { role, id } = params(raw)?;
+            answered(host.repo_read_object(role, &id).map(|content| {
+                content.map(|content| WireSourceEntry::encode(&SourceEntry::Blob(content)))
+            }))
         }
         method::REPO_DIFF => {
             let RepoDiffParams {

@@ -161,6 +161,9 @@ fn every_read_host_method_with_a_workspace() {
         ]}})
     );
     assert_eq!(source["rev_parse_failing"]["err"]["code"], "host.kernel");
+    assert_eq!(source["object"], json!({ "ok": [0xff, 0x00] }));
+    assert_eq!(source["object_unknown"], json!({ "ok": null }));
+    assert_eq!(source["object_failing"]["err"]["code"], "host.kernel");
     assert_eq!(source["reachable"], json!({ "ok": true }));
     assert_eq!(source["reachable_missing"], json!({ "ok": false }));
     assert_eq!(
