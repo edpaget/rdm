@@ -1,129 +1,9 @@
-//! Path globs: a document's scope, and the location guidance is read from.
-//!
-//! # Syntax
-//!
-//! A pattern matches a whole path from the repository root, case-sensitively,
-//! dot files like any other.
-//!
-//! | Pattern | Matches |
-//! |---|---|
-//! | `*`, `?` | any characters, or one, but not `/` |
-//! | `**` as a whole segment | any number of segments |
-//! | `[ab]`, `{a,b}` | one of the characters, or one of the alternatives |
-//! | `docs/` | everything beneath `docs`, as `docs/**` |
-//! | `src/lib.rs` | that path only; a directory's name matches nothing beneath it |
-//!
-//! A `\` takes the next character literally.
+//! A document's scope: the path globs it applies to, in the
+//! [syntax](rdm_extkit::glob#syntax) the extensions share.
 
-use globset::{GlobBuilder, GlobMatcher};
+use rdm_extkit::glob::{Pattern, PatternError};
 
 use crate::tree::Tree;
-
-/// A pattern that can never match a path of the repository, and why.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PatternError {
-    /// The pattern as written.
-    pub pattern: String,
-    /// Why it was refused, worded to follow the pattern.
-    pub reason: String,
-}
-
-impl std::fmt::Display for PatternError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "pattern `{}` {}", self.pattern, self.reason)
-    }
-}
-
-impl std::error::Error for PatternError {}
-
-/// One glob, in the module's [syntax](self#syntax).
-#[derive(Debug, Clone)]
-pub struct Pattern {
-    text: String,
-    matcher: GlobMatcher,
-}
-
-impl Pattern {
-    /// Compiles `text`.
-    ///
-    /// # Errors
-    ///
-    /// [`PatternError`] when `text` is not a valid glob, or could never
-    /// match: it starts with `/` or `!`, or has an empty, `.` or `..`
-    /// segment.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use rdm_ext_guidance::scope::Pattern;
-    ///
-    /// let docs = Pattern::new("docs/guidance/*.md").unwrap();
-    /// assert!(docs.matches("docs/guidance/testing.md"));
-    /// assert!(!docs.matches("docs/guidance/old/testing.md"));
-    /// assert!(Pattern::new("/docs").is_err());
-    /// ```
-    pub fn new(text: &str) -> Result<Pattern, PatternError> {
-        let refused = |reason: String| PatternError {
-            pattern: text.to_string(),
-            reason,
-        };
-        if text.starts_with('/') {
-            return Err(refused(
-                "starts with `/` — write it relative to the repository root".to_string(),
-            ));
-        }
-        if text.starts_with('!') {
-            return Err(refused(
-                "starts with `!` — a pattern cannot exclude paths".to_string(),
-            ));
-        }
-        let beneath = text.strip_suffix('/');
-        if let Some(segment) = beneath
-            .unwrap_or(text)
-            .split('/')
-            .find(|segment| matches!(*segment, "" | "." | ".."))
-        {
-            let segment = if segment.is_empty() {
-                "an empty".to_string()
-            } else {
-                format!("a `{segment}`")
-            };
-            return Err(refused(format!(
-                "has {segment} segment, which no repository path has"
-            )));
-        }
-        let glob = beneath.map_or_else(|| text.to_string(), |dir| format!("{dir}/**"));
-        let matcher = GlobBuilder::new(&glob)
-            .literal_separator(true)
-            .backslash_escape(true)
-            .build()
-            .map_err(|err| refused(format!("is not a valid glob: {}", err.kind())))?
-            .compile_matcher();
-        Ok(Pattern {
-            text: text.to_string(),
-            matcher,
-        })
-    }
-
-    /// The pattern as written.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.text
-    }
-
-    /// Whether the pattern matches `path`, as a whole.
-    #[must_use]
-    pub fn matches(&self, path: &str) -> bool {
-        self.matcher.is_match(path)
-    }
-
-    /// Whether the pattern has no wildcard and no trailing `/`, so it names
-    /// one path.
-    #[must_use]
-    pub fn is_literal(&self) -> bool {
-        !self.text.ends_with('/') && !self.text.contains(['*', '?', '[', '{', '\\'])
-    }
-}
 
 /// The paths a document applies to: one or more patterns.
 #[derive(Debug, Clone)]
@@ -208,10 +88,6 @@ mod tests {
     use super::*;
     use rdm_kernel::source::{ListedFile, ListedKind};
 
-    fn matches(pattern: &str, path: &str) -> bool {
-        Pattern::new(pattern).unwrap().matches(path)
-    }
-
     fn tree() -> Tree {
         let file = |path: &str, kind| ListedFile {
             path: path.to_string(),
@@ -230,49 +106,7 @@ mod tests {
     }
 
     #[test]
-    fn a_star_stays_in_its_segment() {
-        assert!(matches("src/*.rs", "src/lib.rs"));
-        assert!(!matches("src/*.rs", "src/a/lib.rs"));
-        assert!(matches("src/?.rs", "src/a.rs"));
-        assert!(!matches("src?lib.rs", "src/lib.rs"));
-        assert!(!matches("lib.rs", "src/lib.rs"), "a whole path");
-        assert!(!matches("src/lib", "src/lib.rs"), "a whole path");
-    }
-
-    #[test]
-    fn a_double_star_segment_crosses_directories() {
-        assert!(matches("src/**", "src/a/b/lib.rs"));
-        assert!(!matches("src/**", "src-gen/lib.rs"));
-        assert!(matches("**/*.md", "a.md"));
-        assert!(matches("**/*.md", "docs/deep/a.md"));
-        assert!(matches("rdm-*/**", "rdm-core/src/lib.rs"));
-        assert!(!matches("rdm-*/**", "docs/rdm-core.md"));
-        assert!(matches("a/**/z.rs", "a/z.rs"));
-        assert!(matches("a/**/z.rs", "a/b/c/z.rs"));
-    }
-
-    #[test]
-    fn classes_alternatives_case_and_dot_files() {
-        assert!(matches("src/[ab].rs", "src/b.rs"));
-        assert!(!matches("src/[ab].rs", "src/c.rs"));
-        assert!(matches("{src,docs}/**", "docs/a.md"));
-        assert!(!matches("SRC/**", "src/lib.rs"));
-        assert!(matches("*", ".gitignore"));
-        assert!(matches(".github/**", ".github/workflows/ci.yml"));
-        assert!(matches(r"src/\[x\].rs", "src/[x].rs"));
-    }
-
-    #[test]
-    fn a_trailing_slash_is_everything_beneath() {
-        assert!(matches("editors/emacs/", "editors/emacs/lisp/rdm.el"));
-        assert!(!matches("editors/emacs/", "editors/emacs"));
-        assert!(!matches("editors/emacs/", "editors/emacs-old/rdm.el"));
-    }
-
-    #[test]
-    fn a_pattern_without_a_wildcard_names_one_path() {
-        assert!(matches("src/lib.rs", "src/lib.rs"));
-        assert!(!matches("rdm-core", "rdm-core/src/lib.rs"));
+    fn a_pattern_naming_a_directory_as_a_file_is_reported() {
         let scope = Scope::new(
             [
                 "docs",
@@ -290,23 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pattern_that_cannot_match_is_refused() {
-        for pattern in [
-            "",
-            "/",
-            "/src",
-            "!src/**",
-            "./src",
-            "src/../docs",
-            "src/.",
-            "a//b",
-            "a[",
-            "{a",
-        ] {
-            let err = Pattern::new(pattern).unwrap_err();
-            assert_eq!(err.pattern, pattern);
-            assert!(!err.reason.is_empty());
-        }
+    fn every_pattern_that_cannot_match_is_refused() {
         let refused = Scope::new(vec!["/a".into(), "ok".into(), "b[".into()]).unwrap_err();
         let patterns: Vec<&str> = refused.iter().map(|err| err.pattern.as_str()).collect();
         assert_eq!(patterns, ["/a", "b["]);

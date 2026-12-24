@@ -2348,7 +2348,6 @@ dependencies = [
 name = "rdm-ext-guidance"
 version = "0.25.0"
 dependencies = [
- "globset",
  "pulldown-cmark",
  "rdm-core",
  "rdm-extkit",
@@ -2540,6 +2539,7 @@ dependencies = [
 name = "rdm-extkit"
 version = "0.25.0"
 dependencies = [
+ "globset",
  "jiff",
  "rdm-core",
  "rdm-extkit",

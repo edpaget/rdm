@@ -8,10 +8,12 @@ use rdm_core::config::resolve_guidance_documents;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
 use rdm_core::paths::project_md_path;
+use rdm_extkit::glob::{Pattern, queried_path};
 use rdm_extkit::items::{Calls, PlanItems};
 use rdm_extkit::schema::{
     array_of, described, enum_of, object, object_with, project, slug, string, strings,
 };
+use rdm_extkit::source::attached;
 use rdm_extkit::status::{default_branch, global_config, repo_config, source_default_branch};
 use rdm_host::semver::VersionReq;
 use rdm_host::{
@@ -30,7 +32,6 @@ use crate::document::{
 };
 use crate::error::{Error, RevisionRole};
 use crate::json::{DocumentJson, SelectionJson};
-use crate::scope::Pattern;
 use crate::select::{Filter, directory_scopes, select};
 use crate::tree::Tree;
 use crate::{KIT, display};
@@ -172,16 +173,7 @@ struct SelectionInput {
 
 /// The project's source repository, or why there is none to read.
 fn source(host: &dyn Host) -> Result<HostChangeSource<'_>, Error> {
-    if host.repo_attached(RepoRole::Source, RepoFacet::Changes) {
-        return Ok(HostChangeSource::new(host, RepoRole::Source));
-    }
-    Err(Error::NoSourceRepo {
-        reason: match host.repo_location(RepoRole::Source) {
-            Some(Err(reason)) => reason,
-            Some(Ok(location)) => format!("{} is not a git checkout", location.path),
-            None => "no source repository is attached to this call".to_string(),
-        },
-    })
+    attached(host).map_err(|reason| Error::NoSourceRepo { reason })
 }
 
 /// `rev`'s full SHA in `source`.
@@ -204,29 +196,6 @@ fn missing(source: &impl SourceRepo, rev: &str, role: RevisionRole) -> Error {
             .location()
             .unwrap_or_else(|| "the source repository".to_string()),
     }
-}
-
-/// A `--path` value as a path of the repository.
-fn queried_path(raw: &str) -> Result<String, Error> {
-    let refused = |reason: &str| Error::InvalidPath {
-        path: raw.to_string(),
-        reason: reason.to_string(),
-    };
-    let path = raw.strip_prefix("./").unwrap_or(raw);
-    if path.is_empty() {
-        return Err(refused("names no path"));
-    }
-    if path.starts_with('/') {
-        return Err(refused("is absolute"));
-    }
-    let named = path.strip_suffix('/').unwrap_or(path);
-    if named
-        .split('/')
-        .any(|segment| matches!(segment, "" | "." | ".."))
-    {
-        return Err(refused("has an empty, `.` or `..` segment"));
-    }
-    Ok(path.to_string())
 }
 
 /// The body of the plan item `reference` names, as recorded.
@@ -405,7 +374,8 @@ fn selection(
     let mut paths: Option<BTreeSet<String>> = input
         .paths
         .map(|paths| paths.iter().map(|path| queried_path(path)).collect())
-        .transpose()?;
+        .transpose()
+        .map_err(Error::from)?;
 
     let location = resolve_guidance_documents(
         Some(&project),

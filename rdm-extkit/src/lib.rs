@@ -21,13 +21,19 @@
 //! Behind the `test-support` feature, a stand-in item extension proves it
 //! (`test_support`).
 //!
+//! For the extensions that read a project's source repository, it holds the
+//! path globs they are configured with ([`glob`]) and how they reach that
+//! repository or say why there is none ([`source`]).
+//!
 //! It is a library, not an extension: it implements no [`rdm_host::Extension`]
 //! and is not named `rdm-ext-*`. Extension crates may depend on it; it never
 //! depends on an extension crate, so extension crates still never depend on
 //! each other.
 
+pub mod glob;
 pub mod items;
 pub mod last_changed;
+pub mod source;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 

@@ -150,20 +150,58 @@ pub fn headings(content: &str) -> Vec<Heading> {
     found
 }
 
+/// The characters a slug keeps, as the inside of a character class: letters,
+/// marks, decimal digits, connector punctuation and `-`. A space is kept
+/// too, written as `-`.
+const KEPT: &str = r"\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\-";
+
 /// GitHub's slug of a heading's `text`, before a repeated one is numbered:
-/// lowercase, with everything but letters, marks, decimal digits, connector
-/// punctuation, `-` and spaces dropped, and each space written as `-`.
+/// lowercase, with everything but the [`KEPT`] characters and spaces dropped,
+/// and each space written as `-`.
 pub(crate) fn slug(text: &str) -> String {
-    static DROPPED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\- ]").expect("the pattern is valid")
-    });
+    static DROPPED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!("[^{KEPT} ]")).expect("the pattern is valid"));
     let lower: String = text.chars().flat_map(char::to_lowercase).collect();
     DROPPED.replace_all(&lower, "").replace(' ', "-")
 }
 
+/// The longest start of `text` made only of characters a heading's slug can
+/// hold (letters, marks, decimal digits, connector punctuation and `-`), so
+/// that a slug written in running text ends where the prose goes on. Empty
+/// when `text` starts with any other character.
+///
+/// A capital letter counts, though no slug holds one, so the text taken is
+/// the one its author meant.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::heading::slug_prefix;
+///
+/// assert_eq!(slug_prefix("refuse-a-stale-review, because"), "refuse-a-stale-review");
+/// assert_eq!(slug_prefix("L5"), "L5");
+/// assert_eq!(slug_prefix("(x)"), "");
+/// ```
+#[must_use]
+pub fn slug_prefix(text: &str) -> &str {
+    static LEADING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!("^[{KEPT}]*")).expect("the pattern is valid"));
+    LEADING.find(text).map_or("", |found| found.as_str())
+}
+
 /// Whether `path` names a markdown file: its extension is `md` or
 /// `markdown`, in any case.
-pub(crate) fn is_markdown_path(path: &str) -> bool {
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::heading::is_markdown_path;
+///
+/// assert!(is_markdown_path("docs/landing.md"));
+/// assert!(!is_markdown_path("src/lib.rs"));
+/// ```
+#[must_use]
+pub fn is_markdown_path(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(|extension| extension.to_str())
@@ -390,6 +428,27 @@ end";
                 section("b", (12, 12)),
             ]
         );
+    }
+
+    #[test]
+    fn a_slug_in_running_text_ends_at_the_first_character_no_slug_holds() {
+        for (text, prefix) in [
+            ("stale-review. Then", "stale-review"),
+            ("a,b", "a"),
+            ("a:b", "a"),
+            ("a)", "a"),
+            ("a — b", "a"),
+            ("a—b", "a"),
+            ("a b", "a"),
+            ("café--über_1/x", "café--über_1"),
+            ("Some-Heading", "Some-Heading"),
+            ("whole", "whole"),
+            ("", ""),
+            ("—a", ""),
+            ("`a`", ""),
+        ] {
+            assert_eq!(slug_prefix(text), prefix, "{text}");
+        }
     }
 
     #[test]

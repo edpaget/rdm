@@ -6,6 +6,7 @@
 
 use std::fmt;
 
+use rdm_extkit::glob::PathError;
 use rdm_host::{ErrorClass, ExtensionError};
 
 use crate::KIT;
@@ -163,6 +164,12 @@ impl From<rdm_core::error::Error> for Error {
 impl From<rdm_kernel::Error> for Error {
     fn from(err: rdm_kernel::Error) -> Self {
         Error::Core(err.into())
+    }
+}
+
+impl From<PathError> for Error {
+    fn from(PathError { path, reason }: PathError) -> Self {
+        Error::InvalidPath { path, reason }
     }
 }
 

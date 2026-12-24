@@ -9,7 +9,7 @@ rdm (workspace)
 ├── rdm-kernel/       # library: the document kernel — documents, kinds, links, edges, tags, source port, store/session/lock machinery
 ├── rdm-host/         # library: the extension host — extension API, operation registry and dispatcher, built-in transport, kernel query operations (over rdm-kernel)
 ├── rdm-html/         # library: the rendering the server's generic pages and the web extension share — markdown, `rdm:` links, HAL, the base template and the stylesheet (over rdm-host and rdm-kernel; not an extension)
-├── rdm-extkit/       # library: glue the built-in extensions share — input/output, core-error mapping, schema fragments, the status-write environment (not an extension)
+├── rdm-extkit/       # library: glue the built-in extensions share — input/output, core-error mapping, schema fragments, the status-write environment, path globs over a source repository (not an extension)
 ├── rdm-ext-tasks/    # library: the built-in `tasks` extension — task commands as host operations (over rdm-host, rdm-core, rdm-kernel and rdm-extkit)
 ├── rdm-ext-projects/ # library: the built-in `projects` extension — project, config, model, verify and describe operations
 ├── rdm-ext-search/   # library: the built-in `search` extension — search, backlog report and tag list operations
