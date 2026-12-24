@@ -52,12 +52,7 @@ rdm init --remote git@github.com:team/plans.git --default-format table
 
 ### Repo resolution
 
-`RDM_ROOT` is not required after init. The repo location resolves through:
-
-1. `--root` CLI flag
-2. `RDM_ROOT` environment variable
-3. `root` in global config
-4. The default location (`$XDG_DATA_HOME/rdm`, else `~/.local/share/rdm`)
+`RDM_ROOT` is not required after init. [Which value wins](../specs/plan-data/configuration.md#which-value-wins) says where rdm looks for the plan repo, and [Keys](../specs/plan-data/configuration.md#keys) has the default location.
 
 ### Managing configuration
 
@@ -68,26 +63,7 @@ rdm config set default_project myproject         # set in repo config
 rdm config set --global default_format json      # set in global config
 ```
 
-#### Configuration keys
-
-These are the keys a new setup needs. `rdm config list` prints all of them.
-
-| Key | Scope | Description |
-|-----|-------|-------------|
-| `root` | global only | Path to the default plan repo |
-| `default_project` | repo or global | Default project for commands |
-| `default_format` | repo or global | Output format: `human`, `json`, `table`, `markdown` |
-| `remote.default` | repo | Default remote name for push/pull |
-
-#### Configuration hierarchy
-
-Highest precedence first:
-
-1. **CLI flags** (`--root`, `--format`, `--project`)
-2. **Environment variables** (`RDM_ROOT`, `RDM_FORMAT`, `RDM_PROJECT`)
-3. **Repo config** (`<repo>/rdm.toml`)
-4. **Global config** (`$XDG_CONFIG_HOME/rdm/config.toml`)
-5. **Built-in defaults**
+A new setup needs the keys `root`, `default_project`, `default_format` and `remote.default`. [Configuration](../specs/plan-data/configuration.md) describes every key, where it can be set, and which value wins when several are.
 
 ## Limitations
 

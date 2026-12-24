@@ -26,6 +26,22 @@ To add a command to the `json` family, add an entry to `rdm-cli/tests/cli_snapsh
 
 After removing or renaming a case, find the snapshots nothing uses with `cargo insta test -p rdm-cli --test cli_snapshots --unreferenced=warn`, or delete them with `--unreferenced=delete`. Nothing does this for you.
 
+## Stopping rdm at a chosen point
+
+A test of two rdm processes needs one of them to wait at a point it passes in less than a millisecond. Set one of these variables to the path of a file. rdm stops at that point until the file exists, and for 60 seconds at most:
+
+| Variable | rdm stops |
+|---|---|
+| `RDM_HARNESS_FLUSH_BARRIER` | Before a command that has read its documents takes the lock to write them |
+| `RDM_HARNESS_APPEND_BARRIER` | After its files are written, before they are recorded in the changeset. It holds the lock of the plan repo |
+| `RDM_HARNESS_JOURNAL_BARRIER` | Before a commit, `rdm discard` or `rdm session discard` records what has left the changeset |
+| `RDM_HARNESS_COMPACT_BARRIER` | Before `rdm session gc` or `rdm session discard` replaces a journal. It keeps other processes from adding to it |
+| `RDM_HARNESS_PULL_BARRIER` | Before a pull changes its first file. It holds the lock of the plan repo |
+
+When rdm has stopped, it creates `<file>.parked`, so a test can wait for that instead of for some time. A variable that is not set, or empty, does nothing.
+
+These are for tests of rdm and are no part of what it promises its users. No spec describes them, and this table is their only description.
+
 ## Exceptions to `cargo nextest run`
 
 `cargo nextest run` is the contributor acceptance command. The checks it does not run are:
