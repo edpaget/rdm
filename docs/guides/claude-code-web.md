@@ -198,7 +198,7 @@ through the whole pipeline including `gh pr create` and an actual merge:
 9. In the session, run
    `rdm phase update ping --status done --no-edit --commit <merge-sha> --roadmap verify-demo`,
    then `rdm commit -m "chore(plan): mark ping done"`, and push the plan repo
-   with `rdm remote push`.
+   with `rdm remote push origin`.
 10. On your laptop, pull the plan repo and confirm
     `rdm phase show ping --roadmap verify-demo` reports the phase
     `done` with the merge commit SHA.
