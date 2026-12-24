@@ -221,10 +221,11 @@ and HTML. An unregistered name is `404`.
   `repo.discard` without `force`; anything else is `500`.
 - **Session.** Every call is one top-level call over the server's own
   changeset — the one its mutations journal to and `x-rdm-changeset` names —
-  so `repo.commit` and `repo.discard` land or drop what HTTP clients staged,
-  and nothing else. Its actor is the request's, and, when the
-  input's `project` is a string, it is given that project's workspace (see
-  [Routes run host operations](#routes-run-host-operations)); an operation
+  so `repo.commit` and `repo.discard` land or drop the files HTTP clients
+  staged, and no others. They take each file as a whole (see
+  [Concurrent writers](#concurrent-writers)). Its actor is the request's, and,
+  when the input's `project` is a string, it is given that project's workspace
+  (see [Routes run host operations](#routes-run-host-operations)); an operation
   that reads a checkout fails as the host defines.
 - **`x-rdm-staged`** is set from the operation's `mutates`, not from the
   method: a mutating operation's response carries it (under the staging-only
@@ -842,7 +843,9 @@ project pages, and every titled page of another extension laid out with them,
 starts with a banner: how many files are uncommitted and, once it is opened,
 each file with how it changed (`added`, `modified` or `deleted`). It lists the
 server's own changeset only, whichever client staged a file, and not what an
-editor or a terminal session with another changeset left. A server started
+editor or a terminal session with another changeset left in other files. A file
+that a client saved over such work is listed, and the controls commit or discard
+that work with it ([Concurrent writers](#concurrent-writers)). A server started
 without `--changeset` can share the changeset of the shell it was started from:
 the banner then lists that shell's files too, and its controls commit or discard
 them. With nothing uncommitted there is no banner. The pages the server renders
@@ -897,9 +900,20 @@ again, which could apply the write twice.
 ### Concurrent writers
 
 Because scoping is per changeset, a server and a CLI session working in the same
-plan repo do not sweep up each other's uncommitted work. Two writers racing on
-the *same file* are a different matter, and are refused rather than silently
-resolved — see the `409` rows below.
+plan repo do not sweep up each other's uncommitted work in *different* files.
+Two writers racing on the *same file* are a different matter, and are refused
+rather than silently resolved — see the `409` rows below.
+
+Writing the same file one after the other is not a race and is not refused. What
+happens to the uncommitted work in it depends on who wrote last:
+
+- **The server wrote last**, over what an editor or another session had left
+  uncommitted. `repo.commit` commits that work too, and **`repo.discard` deletes
+  it for good**: the file goes back to the last commit. Commit such work before
+  saving the same document through the server.
+- **The editor or the other session wrote last.** `repo.commit` is refused with
+  a `409` (`ChangesetPathOverwritten`, below), and `repo.discard` leaves the file
+  as it is and names it in `skipped`.
 
 Requests are served concurrently, and writes, `repo.commit` and `repo.discard`
 exclude each other while they touch the plan repo, across the server's requests

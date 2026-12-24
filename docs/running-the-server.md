@@ -60,16 +60,25 @@ server shares one set of staged changes. A banner on the project pages counts
 and lists them.
 
 It leaves out files that you changed in an editor, or with `rdm` in a terminal.
-Committing or discarding in the web UI does not touch those.
+Committing or discarding in the web UI does not touch those, unless the same
+document is then saved in the web UI. The whole file then belongs to the
+server's changes, with the work from the editor or terminal in it. **Discard
+changes** deletes that work for good, and **Commit changes** commits it too. So
+commit such work before anyone saves the same document in the web UI.
 
 ### Commit or discard
 
-- **Commit changes** commits everything in the banner, whoever changed it. Type a
-  message, or leave it blank for a generated one. The commit's author is the git
-  identity of the user who runs the server, not the person who pressed the
-  button.
-- **Discard changes** asks you to confirm, then drops everything the server has
-  staged, whoever changed it. It cannot be undone.
+- **Commit changes** commits every file in the banner as a whole, whoever
+  changed it. That includes what an editor or a terminal had changed in the file
+  before it was saved in the web UI. Type a message, or leave it blank for a
+  generated one. The commit's author is the git identity of the user who runs
+  the server, not the person who pressed the button.
+- **Discard changes** asks you to confirm, then sets every file in the banner
+  back to the last commit, whoever changed it. That too includes the earlier
+  work from an editor or a terminal. It cannot be undone.
+
+If a file in the banner was changed outside the web UI after its last save there,
+the commit is refused, and a discard leaves that file as it is.
 
 You can also commit the server's changes at the shell. `rdm status` there counts
 them among the files of "other changesets":
