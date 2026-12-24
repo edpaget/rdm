@@ -1498,8 +1498,8 @@ compositions behind its local operations (`worktree.add`, `worktree.list`,
 `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`), which
 the `rdm worktree` and `rdm verify run` commands run; its other
 operations read git only through the host's workspace ports.
-`rdm-ext-agents` runs `tmux` for its local operations and keeps its records
-in the user's state directory:
+`rdm-ext-agents` runs `tmux` for its local operations, keeps its records in
+the user's state directory and uses `rdm-core` only in its tests:
 
 | Crate | Feature | Operations |
 |---|---|---|

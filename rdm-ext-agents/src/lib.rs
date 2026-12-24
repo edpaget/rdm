@@ -23,9 +23,9 @@
 //! [`Environment`]. A session is told apart by the id rdm gave it, never by a
 //! window or pane id, which a place reuses.
 //!
-//! It depends on `rdm-host`, `rdm-core`, `rdm-kernel` and the shared
-//! `rdm-extkit`, and on no other extension crate. The `rdm` binary compiles
-//! it in behind its default `ext-agents` cargo feature.
+//! It depends on `rdm-host`, `rdm-kernel` and the shared `rdm-extkit`, and on
+//! no other extension crate; only its tests use `rdm-core`. The `rdm` binary
+//! compiles it in behind its default `ext-agents` cargo feature.
 
 pub mod agent;
 pub mod display;

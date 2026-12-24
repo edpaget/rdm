@@ -9,7 +9,6 @@ description = "rdm's built-in agents extension: launches interactive coding-agen
 
 [dependencies]
 rdm-host = { path = "../rdm-host" }
-rdm-core = { path = "../rdm-core" }
 rdm-kernel = { path = "../rdm-kernel" }
 rdm-extkit = { path = "../rdm-extkit" }
 serde = { workspace = true }
@@ -17,5 +16,6 @@ serde_json = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+rdm-core = { path = "../rdm-core" }
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 tempfile = { workspace = true }
