@@ -4,7 +4,7 @@
 //! of both revisions are listed and compared by path, kind and object id, so
 //! only what changed is read.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rdm_kernel::source::{ListedKind, SourceRepo};
 
@@ -14,14 +14,16 @@ use crate::scan::{Listed, Scan};
 use crate::tour_json::{WholeChange, WholeFileJson};
 
 /// A file with changed lines.
-#[derive(Debug)]
 pub(crate) struct ChangedFile<'s> {
     pub(crate) path: &'s str,
+    /// Whether `path` is its name and that of no other. Else it is text to
+    /// count, not to analyse: nothing can name it.
+    pub(crate) named: bool,
     pub(crate) symlink: bool,
-    /// Whether the base has it.
-    pub(crate) base: bool,
-    /// Whether the head has it.
-    pub(crate) head: bool,
+    /// What the base has of it.
+    pub(crate) base: Option<&'s Listed>,
+    /// What the head has of it.
+    pub(crate) head: Option<&'s Listed>,
     /// What finding its changed lines costs.
     pub(crate) cost: u64,
 }
@@ -35,88 +37,93 @@ pub(crate) fn changed_files<'s, S: SourceRepo>(
     let paths: BTreeSet<&String> = base.files().keys().chain(head.files().keys()).collect();
     let mut pairs: Vec<Pair<'_>> = Vec::new();
     for path in paths {
-        let (was, is) = (base.files().get(path), head.files().get(path));
-        match (was, is) {
-            (Some(was), Some(is)) if was.kind == is.kind => {
-                if !(was.id.is_some() && was.id == is.id) {
-                    pairs.push(Pair {
-                        path,
-                        was: Some(was),
-                        is: Some(is),
-                    });
-                }
-            }
+        let at = |files: &'s BTreeMap<String, Listed>| {
+            let file = files.get(path).into_iter();
+            file.flat_map(Listed::all).collect::<Vec<_>>()
+        };
+        let (mut was, mut is) = (at(base.files()), at(head.files()));
+        // What both sides have did not change.
+        was.retain(|was| {
+            let same = |is: &&Listed| was.id.is_some() && (was.kind, &was.id) == (is.kind, &is.id);
+            let same = is.iter().position(same);
+            same.map(|same| is.remove(same)).is_none()
+        });
+        match (&was[..], &is[..]) {
+            ([was], [is]) if was.kind == is.kind => pairs.push(Pair {
+                path,
+                was: Some(was),
+                is: Some(is),
+            }),
+            // Nothing says which of several became which.
             _ => {
-                pairs.extend(was.map(|was| Pair {
-                    path,
-                    was: Some(was),
-                    is: None,
-                }));
-                pairs.extend(is.map(|is| Pair {
-                    path,
-                    was: None,
-                    is: Some(is),
-                }));
+                let gone = was.into_iter().map(|was| (Some(was), None));
+                let came = is.into_iter().map(|is| (None, Some(is)));
+                let both = gone.chain(came);
+                pairs.extend(both.map(|(was, is)| Pair { path, was, is }));
             }
         }
     }
 
-    let mut whole = moved(base, &pairs)?;
-    let gone: HashSet<String> = whole.iter().filter_map(|file| file.from.clone()).collect();
-    let came: HashSet<String> = whole.iter().map(|file| file.path.clone()).collect();
+    let moved = moved(base, &pairs)?;
+    let mut whole: Vec<WholeFileJson> = moved
+        .iter()
+        .map(|&(from, to)| {
+            let Pair { path, was, .. } = pairs[from];
+            WholeFileJson {
+                from: Some(path.clone()),
+                base: was.and_then(|file| file.id.clone()),
+                ..pairs[to].whole(WholeChange::Moved)
+            }
+        })
+        .collect();
+    let moved: HashSet<usize> = moved
+        .into_iter()
+        .flat_map(|(from, to)| [from, to])
+        .collect();
     let mut files = Vec::new();
-    for Pair { path, was, is } in pairs {
-        if (is.is_none() && gone.contains(path)) || (was.is_none() && came.contains(path)) {
+    for (at, pair) in pairs.iter().enumerate() {
+        if moved.contains(&at) {
             continue;
         }
-        let mut changed = |change| {
-            whole.push(WholeFileJson {
-                path: path.clone(),
-                change,
-                from: None,
-                base: was.and_then(|file| file.id.clone()),
-                head: is.and_then(|file| file.id.clone()),
-            });
-        };
+        let Pair { path, was, is } = *pair;
         let known = [was, is].iter().flatten().all(|file| file.id.is_some());
         let kind = was.or(is).map(|file| file.kind);
         if kind == Some(ListedKind::Gitlink) {
             // Another repository's commit: there is nothing to compare.
-            changed(if known {
+            whole.push(pair.whole(if known {
                 WholeChange::Submodule
             } else {
                 WholeChange::Unknown
-            });
+            }));
             continue;
         }
-        let read = |scan: &Scan<'_, S>, there: Option<&Listed>| {
-            there.map(|_| scan.content(path)).transpose()
+        let read = |scan: &Scan<'_, S>, file: Option<&Listed>| {
+            file.map(|file| scan.content_of(path, file)).transpose()
         };
-        let old = read(base, was)?;
-        let new = read(head, is)?;
+        let (old, new) = (read(base, was)?, read(head, is)?);
         if matches!(old, Some(None)) || matches!(new, Some(None)) {
-            changed(WholeChange::Unknown);
+            whole.push(pair.whole(WholeChange::Unknown));
             continue;
         }
         let (old, new) = (old.flatten(), new.flatten());
+        let named = [&old, &new].into_iter().flatten().all(|file| file.named);
+        let (old, new) = (old.map(|file| file.bytes), new.map(|file| file.bytes));
         let sides = || [&old, &new].into_iter().flatten();
+        // Without IDs every file comes here, changed or not.
         if old == new {
-            // The IDs that differ are those of files whose names read the same.
-            if known {
-                changed(WholeChange::Unknown);
-            }
             continue;
         }
         if sides().any(|content| content.contains(&0)) {
-            changed(WholeChange::Binary);
+            whole.push(pair.whole(WholeChange::Binary));
         } else if sides().all(Vec::is_empty) {
-            changed(WholeChange::Empty);
+            whole.push(pair.whole(WholeChange::Empty));
         } else {
             files.push(ChangedFile {
                 path,
+                named,
                 symlink: kind == Some(ListedKind::Symlink),
-                base: old.is_some(),
-                head: new.is_some(),
+                base: was,
+                head: is,
                 cost: match (&old, &new) {
                     (Some(old), Some(new)) => cost(old, new),
                     _ => 0,
@@ -125,6 +132,8 @@ pub(crate) fn changed_files<'s, S: SourceRepo>(
         }
     }
     whole.sort_by(|a, b| a.path.cmp(&b.path));
+    // Of several files at one path, those there is the same to say of.
+    whole.dedup();
     Ok((files, whole))
 }
 
@@ -135,15 +144,29 @@ struct Pair<'a> {
     is: Option<&'a Listed>,
 }
 
-/// The files that only moved: the content of the one removed is that of the
-/// one added, and of no other of either, and there is some.
-fn moved<S: SourceRepo>(base: &Scan<'_, S>, pairs: &[Pair<'_>]) -> Result<Vec<WholeFileJson>> {
-    /// The paths with one content; `None` when there are several.
-    type ByContent<'a> = HashMap<(bool, &'a str), Option<&'a String>>;
+impl Pair<'_> {
+    /// Its file, as one that changed as a whole.
+    fn whole(&self, change: WholeChange) -> WholeFileJson {
+        WholeFileJson {
+            path: self.path.clone(),
+            change,
+            from: None,
+            base: self.was.and_then(|file| file.id.clone()),
+            head: self.is.and_then(|file| file.id.clone()),
+        }
+    }
+}
+
+/// The files that only moved, each as the places in `pairs` of its removal and
+/// its addition: the content of the one removed is that of the one added, and
+/// of no other of either, and there is some.
+fn moved<S: SourceRepo>(base: &Scan<'_, S>, pairs: &[Pair<'_>]) -> Result<Vec<(usize, usize)>> {
+    /// The pairs with one content; `None` when there are several.
+    type ByContent<'a> = HashMap<(bool, &'a str), Option<usize>>;
     let mut removed = ByContent::new();
     let mut added = ByContent::new();
-    for Pair { path, was, is } in pairs {
-        let (file, paths) = match (was, is) {
+    for (at, Pair { was, is, .. }) in pairs.iter().enumerate() {
+        let (file, found) = match (was, is) {
             (Some(was), None) => (was, &mut removed),
             (None, Some(is)) => (is, &mut added),
             _ => continue,
@@ -153,30 +176,26 @@ fn moved<S: SourceRepo>(base: &Scan<'_, S>, pairs: &[Pair<'_>]) -> Result<Vec<Wh
             .as_deref()
             .filter(|_| file.kind != ListedKind::Gitlink)
         {
-            paths
+            found
                 .entry((file.kind == ListedKind::Symlink, id))
-                .and_modify(|path| *path = None)
-                .or_insert(Some(path));
+                .and_modify(|at| *at = None)
+                .or_insert(Some(at));
         }
     }
     let mut moved = Vec::new();
     for (content, from) in removed {
-        let (Some(from), Some(Some(path))) = (from, added.get(&content)) else {
+        let (Some(from), Some(Some(to))) = (from, added.get(&content)) else {
             continue;
         };
-        if base
-            .content(from)?
-            .is_some_and(|content| !content.is_empty())
+        let Pair { path, was, .. } = pairs[from];
+        let content = was.map(|file| base.content_of(path, file)).transpose()?;
+        if content
+            .flatten()
+            .is_some_and(|content| !content.bytes.is_empty())
         {
-            let id = Some(content.1.to_string());
-            moved.push(WholeFileJson {
-                path: (*path).clone(),
-                change: WholeChange::Moved,
-                from: Some(from.clone()),
-                base: id.clone(),
-                head: id,
-            });
+            moved.push((from, *to));
         }
     }
+    moved.sort_unstable();
     Ok(moved)
 }

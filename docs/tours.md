@@ -1,6 +1,6 @@
 # Tours of a change
 
-`rdm tour` shows a change in the order of the documents that explain it. Each section that the changed code [cites](citations.md) is one stop: the section's text, the citation, and the changed lines it explains. Whatever no citation explains comes last, under its own heading. Every changed file is there with the number of its changed lines, however large the change is. What there is [no room for](#bounds) is detail: the text, where the lines are, and the links.
+`rdm tour` shows a change in the order of the documents that explain it. Each section that the changed code [cites](citations.md) is one stop: the section's text, the citation, and the changed lines it explains. Whatever no citation explains comes last, under its own heading. Every file whose content changed is there with the number of its changed lines, however large the change is. A file that moved, or changed [in another way than by lines](#which-changes-it-shows), is there by its name, and one of which only the mode changed is not shown. What there is [no room for](#bounds) is detail: the text, where the lines are, and the links.
 
 ```bash
 rdm tour --project web                                     # what HEAD changed since it left the default branch
@@ -32,8 +32,8 @@ A base that is not an ancestor of the head has changes of its own, and the tour 
 | A file added or deleted | All its lines, added or removed |
 | A file moved without an edit | One entry that names both paths, and no lines |
 | A file moved and edited | All lines removed at the old path, all lines added at the new one |
-| A binary file, a submodule, an empty file | One entry for the file |
-| A file whose name is not UTF-8 | One entry for the file, as `unknown`. Names that read the same are one file |
+| A binary file, a submodule, an empty file | One entry for the file, and no lines. A text that became binary, or was binary before, counts as a binary file |
+| A file whose name is not UTF-8 | As above, but a text is [not analysed](#where-a-changed-line-goes): its lines are counted and nothing links to it, because the name shown is not its own. Files whose names read the same cannot be told apart. When several of them changed, all lines of each are counted; when one only took the name of another, nothing is shown |
 | A file that became a symlink, or a symlink that became a file | A removal and an addition; the target of a symlink is its one line |
 | A line feed at the end of the file, gained or lost | A change of the last line, with a remark on the side that has none |
 | Only the mode, such as the executable bit | Not shown |
@@ -72,13 +72,13 @@ An item's removed and added lines are together. Runs of nothing but empty lines 
 
 ## What it cannot explain
 
-The end of every tour has these lists, with `None.` under an empty one:
+The end of every tour has these lists, with `None.` under an empty one. The line at the top counts the changed lines, and apart from them the files that changed as a whole and those that cannot be compared.
 
 | List | Holds |
 |---|---|
 | Changed code no citation covers | The lines of rule 5, by file and item |
 | Changed files not analysed | The files of rule 1, each with the reason and the number of its changed lines |
-| Files changed as a whole | Files moved, and changed binary files, submodules and empty files |
+| Files changed as a whole | Files moved, changed binary files, submodules and empty files, and files that cannot be compared |
 | Citations that name no section | Every broken citation at the head, and whether this change broke it |
 | Sections changed without the code citing them | Where the text changed and the code may have to follow, or nothing cites it |
 | Covered only by a citation of the whole file | Files with lines that only a citation of the file as a whole explains, which may say little of them |
@@ -214,8 +214,8 @@ Every key is always there. Lines count from 1.
 In `not_explained`:
 
 - `code`: `{ "path", "items": [{ "item", "side", "changes" }] }`. `item` is as `covers`, and `null` between items. The name of an item longer than 200 characters is cut, and starts with `…`.
-- `not_analysed`: `{ "path", "reason", "lines", "changes" }`, `lines` being how many changed. The runs never have a text, and `omitted.lines` does not count them; `changes` is empty when there is no room for their numbers. The reason is `symlink`, `markdown`, `too-many-changes`, or one of `rdm citation`'s.
-- `whole_files`: `{ "path", "change", "from", "base", "head" }`. `change` is `moved`, `binary`, `submodule`, `empty`, or `unknown` for a file that could not be compared. `from` is where a moved file was; `base` and `head` are the git objects.
+- `not_analysed`: `{ "path", "reason", "lines", "changes" }`, `lines` being how many changed. The runs never have a text, and `omitted.lines` does not count them; `changes` is empty when there is no room for their numbers. Files whose names read the same have an entry each, with one `path`. The reason is `symlink`, `markdown`, `too-many-changes`, or one of `rdm citation`'s.
+- `whole_files`: `{ "path", "change", "from", "base", "head" }`. `change` is `moved`, `binary`, `submodule`, `empty`, or `unknown` for one that cannot be compared: a submodule, or a file its name does not find, when the source repository does not say what names its content. `from` is where a moved file was; `base` and `head` are the git objects.
 - `broken`: a citation as `rdm citation` prints it, and `by_this_range`. `more_broken` has the others there is no room for, as `{ "path", "lines" }`, `lines` being the line numbers. `rdm citation from <path> --at <head>` says what they cite.
 - `sections`: `{ "document", "heading", "title", "citations", "more_citations" }`, with `{ "path", "line", "covers" }` of each citation, and how many more there are. Each one is a stop as well, unless its document has the reason `too-many-changes`. `more_sections` has the others there is no room for, as `{ "document", "headings" }`. `rdm citation to <document> --at <head>` lists what cites them.
 - `file_citations`: `{ "path", "lines", "sections" }`, `lines` being how many.

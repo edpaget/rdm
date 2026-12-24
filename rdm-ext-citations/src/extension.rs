@@ -85,7 +85,8 @@ fn skipped_schema() -> Value {
         "required": ["reason", "extension", "count"],
         "properties": {
             "reason": enum_of(&[
-                "no-language", "not-text", "too-large", "too-complex", "too-many-citations",
+                "no-language", "not-text", "name-not-text", "too-large", "too-complex",
+                "too-many-citations",
             ]),
             "extension": { "type": ["string", "null"] },
             "count": integer(1),
@@ -176,7 +177,7 @@ fn operations() -> Vec<OperationSpec> {
                 "path": string(),
                 "not_analysed": {
                     "enum": [
-                        "no-language", "not-text", "too-large", "too-complex",
+                        "no-language", "not-text", "name-not-text", "too-large", "too-complex",
                         "too-many-citations", "markdown", null
                     ]
                 },

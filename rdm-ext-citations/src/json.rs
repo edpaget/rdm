@@ -73,6 +73,8 @@ pub enum Reason {
     NoLanguage,
     /// It is not UTF-8.
     NotText,
+    /// Its name is not UTF-8, or reads like that of a file whose name is not.
+    NameNotText,
     /// It may hold a citation and is over the size a parser is given.
     TooLarge,
     /// It may hold a citation and takes more steps to parse than a file of its
@@ -96,6 +98,7 @@ impl fmt::Display for Reason {
         f.write_str(match self {
             Reason::NoLanguage => "no language definition",
             Reason::NotText => "not UTF-8 text",
+            Reason::NameNotText => "a name that is not UTF-8",
             Reason::TooLarge => "over 1 MiB",
             Reason::TooComplex => "too many steps to parse",
             Reason::TooManyCitations => "over 1 MiB of citations",

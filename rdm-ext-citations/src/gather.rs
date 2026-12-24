@@ -18,7 +18,7 @@ use crate::lookup::Sections;
 use crate::outline::{Covered, LineRange, Outline};
 use crate::place::{Analysis, Home, Run, place};
 use crate::room::{LIST, MARKUP, NUMBER, NUMBERS, PLACES, Room, covers_size, shortened, spelled};
-use crate::scan::{Code, LARGEST, Scan};
+use crate::scan::{Code, LARGEST, Listed, Scan};
 use crate::tour_json::{
     AtHead, CitedJson, NotAnalysedJson, RunJson, Status, SubsectionJson, WholeChange, WholeFileJson,
 };
@@ -415,6 +415,9 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         let Some(content) = content else {
             return Ok(Read::Absent);
         };
+        if !file.named {
+            return Ok(Read::Skipped(Reason::NameNotText));
+        }
         if file.symlink {
             return Ok(Read::Skipped(Reason::Symlink));
         }
@@ -458,9 +461,10 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
     /// Adds every changed line of `file`, the one at `at`; those between its
     /// first and its last one too unless `exact`.
     pub(crate) fn add(&mut self, at: usize, file: &ChangedFile, exact: bool) -> Result<()> {
-        let content = |side, there| match there {
-            true => self.scan(side).content(file.path),
-            false => Ok(None),
+        let content = |side, listed: Option<&Listed>| -> Result<_> {
+            let content = listed.map(|listed| self.scan(side).content_of(file.path, listed));
+            let content = content.transpose()?.flatten();
+            Ok(content.map(|content| content.bytes))
         };
         let base = content(Side::Base, file.base)?;
         let head = content(Side::Head, file.head)?;

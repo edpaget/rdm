@@ -48,6 +48,22 @@ pub(crate) struct Listed {
     pub(crate) kind: ListedKind,
     /// What names its content, when the repository says.
     pub(crate) id: Option<String>,
+    /// The others at its path: names that are not UTF-8 can read the same.
+    also: Vec<Listed>,
+}
+
+impl Listed {
+    /// Every file at the path, this one first.
+    pub(crate) fn all(&self) -> impl Iterator<Item = &Listed> {
+        std::iter::once(self).chain(&self.also)
+    }
+}
+
+/// The bytes of a listed file.
+pub(crate) struct Content {
+    pub(crate) bytes: Vec<u8>,
+    /// Whether they were read by the path, so that it is the file's name.
+    pub(crate) named: bool,
 }
 
 /// One citation with the code its comment covers.
@@ -107,17 +123,13 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
         };
         let mut listed: BTreeMap<String, Listed> = BTreeMap::new();
         for ListedFile { path, kind, id } in files {
+            let also = Vec::new();
+            let file = Listed { kind, id, also };
             match listed.entry(path) {
                 Entry::Vacant(entry) => {
-                    entry.insert(Listed { kind, id });
+                    entry.insert(file);
                 }
-                // Names that are not UTF-8 can read the same. Such files cannot
-                // be told apart, so what names their content is that of all.
-                Entry::Occupied(mut entry) => {
-                    let first = &mut entry.get_mut().id;
-                    let both = first.take().zip(id);
-                    *first = both.map(|(first, id)| format!("{first}, {id}"));
-                }
+                Entry::Occupied(mut entry) => entry.get_mut().also.push(file),
             }
         }
         Ok(Scan {
@@ -218,12 +230,18 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
             // docs/citations.md#which-files-are-read
             // A link's target is read under its own path, and a submodule is
             // another repository.
-            if file.kind == ListedKind::File && !is_markdown_path(path) {
+            let files = file.all().filter(|file| file.kind == ListedKind::File);
+            let files = files.count();
+            if files > 0 && !is_markdown_path(path) {
                 let mut read = self.read(path, &wanted)?;
                 if let Read::Analysed(found, _) = &mut read {
                     std::mem::take(found).into_iter().try_for_each(&mut each)?;
                 }
                 findings.add(path, read);
+                // No more than one of them has the path as its name.
+                for _ in 1..files {
+                    findings.add(path, Read::Skipped(Reason::NameNotText));
+                }
             }
         }
         Ok(findings)
@@ -249,8 +267,10 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
         let Some(language) = self.languages.for_path(path) else {
             return Ok(Read::Skipped(Reason::NoLanguage));
         };
-        let content = self.content(path)?.map(String::from_utf8);
-        let Some(Ok(text)) = content else {
+        let Some(content) = self.content(path)? else {
+            return Ok(Read::Skipped(Reason::NameNotText));
+        };
+        let Ok(text) = String::from_utf8(content) else {
             return Ok(Read::Skipped(Reason::NotText));
         };
         if !may_cite(&text, self.documents) {
@@ -359,6 +379,21 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
             SourceEntry::Blob(bytes) => Some(bytes),
             _ => None,
         })
+    }
+
+    /// The bytes of `file`, one the listing has at `path`: by that name when it
+    /// is its own and of no other, else by what names its content. `None` when
+    /// the repository cannot read it so either.
+    pub(crate) fn content_of(&self, path: &str, file: &Listed) -> Result<Option<Content>> {
+        let alone = self.files.get(path).is_some_and(|at| at.also.is_empty());
+        let by_name = if alone { self.content(path)? } else { None };
+        let named = by_name.is_some();
+        let bytes = match (by_name, &file.id) {
+            (Some(bytes), _) => Some(bytes),
+            (None, Some(id)) => self.source.read_object(id)?,
+            (None, None) => None,
+        };
+        Ok(bytes.map(|bytes| Content { bytes, named }))
     }
 }
 

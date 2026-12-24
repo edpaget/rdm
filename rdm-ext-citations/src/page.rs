@@ -232,6 +232,11 @@ struct Links<'t> {
 
 impl Links<'_> {
     fn source(&self, source: &Source<'_>) -> Option<String> {
+        // A name that is not UTF-8 is listed with this in it, and is not found
+        // by what it reads as.
+        if source.path.contains(char::REPLACEMENT_CHARACTER) {
+            return None;
+        }
         let rev = match source.side {
             Side::Base => self.base,
             Side::Head => self.head,

@@ -7,7 +7,9 @@ use rdm_ext_citations::tour_json::TourJson;
 use rdm_host::http::Pages;
 use rdm_host::{ErrorClass, NoSpell};
 use serde_json::{Value, json};
-use support::{BASE, FORK, HEAD, PROJECT, Tour, answered, html, page, pages, request, rich};
+use support::{
+    BASE, FORK, HEAD, NOT_UTF8, PROJECT, Tour, answered, html, page, pages, request, rich,
+};
 
 const LANDING: &str = "\n# Landing\n\n## Refuse\n\nStale ones.\n";
 const LAND: &str =
@@ -146,6 +148,30 @@ fn the_page_and_the_text_say_the_same_of_each_stop_and_in_each_list() {
         for stop in &parts[1..5] {
             assert!(stop.contains("Linked from: unavailable"), "{stop}");
         }
+    }
+}
+
+/// It is not found by what its name reads as.
+#[test]
+fn a_file_whose_name_is_not_utf8_leads_nowhere() {
+    let odd = format!("{}.txt", NOT_UTF8[0]);
+    let mut repo = Tour::new(&[(&odd, "a\n")], &[(&odd, "b\n"), ("even.txt", "b\n")]).repo;
+    let binary = format!("{}.png", NOT_UTF8[0]);
+    for (name, content) in [(binary.as_str(), b"\0"), ("even.png", b"\0")] {
+        repo = repo.with_bytes(HEAD, name, content);
+    }
+    let page = page(&Tour::of(repo));
+    for (file, linked) in [
+        (
+            "\u{fffd}.txt: a name that is not UTF-8: 2 changed lines",
+            false,
+        ),
+        ("even.txt</a>: no language definition: 1 changed line", true),
+        ("\u{fffd}.png: not text", false),
+        ("even.png</a>: not text", true),
+    ] {
+        let entry = if linked { ">" } else { "<li>" };
+        assert!(page.contains(&format!("{entry}{file}")), "{file}: {page}");
     }
 }
 

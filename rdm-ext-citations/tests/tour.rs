@@ -12,7 +12,7 @@ use rdm_ext_citations::tour_json::{AtHead, RunJson, SectionRefJson, TourJson};
 use rdm_host::{ErrorClass, ExtensionError, NoSpell, Workspace};
 use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 use serde_json::{Value, json};
-use support::{Answer, BASE, FORK, HEAD, Tour, call_over, page, python, store};
+use support::{Answer, BASE, FORK, HEAD, NOT_UTF8, Tour, call_over, listed, page, python, store};
 
 /// `files` as [`Tour::new`] takes them.
 fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
@@ -572,6 +572,135 @@ fn a_change_of_a_file_not_analysed_is_listed_with_the_reason_and_no_text() {
             { "reason": "not-text", "extension": "rs", "count": 1 }
         ])
     );
+}
+
+/// The files not analysed and those that changed as a whole, a line each.
+fn by_the_file(tour: &Value) -> Vec<String> {
+    let tour: TourJson = serde_json::from_value(tour.clone()).unwrap();
+    let not = &tour.not_explained;
+    let not_analysed = not.not_analysed.iter().map(|file| {
+        let reason = serde_json::to_value(file.reason).unwrap();
+        let (reason, runs) = (reason.as_str().unwrap(), runs(&file.changes));
+        format!("{} {reason} {}: {runs}", file.path, file.lines)
+    });
+    let whole = not.whole_files.iter().map(|file| {
+        let change = serde_json::to_value(file.change).unwrap();
+        let from = file.from.as_ref().map(|from| format!(" from {from}"));
+        let from = from.unwrap_or_default();
+        format!("{} {}{from}", file.path, change.as_str().unwrap())
+    });
+    not_analysed.chain(whole).collect()
+}
+
+/// Its text is read by what names its content, and nothing says what the file
+/// is called, so it is counted and not analysed.
+#[test]
+fn a_changed_file_whose_name_is_not_utf8_is_not_analysed_with_its_lines() {
+    let [odd, other] = NOT_UTF8.map(|byte| format!("name-{byte}.rs"));
+    let same = "name-\u{fffd}.rs";
+    let (one, two) = ("fn a() {}\nfn b() { 1 }\n", "fn a() {}\nfn b() { 2 }\n");
+    let odd = odd.as_str();
+    let other = other.as_str();
+    let reason = "name-\u{fffd}.rs name-not-text";
+    let changed = format!("{reason} 2: -2-2, +2-2");
+    let added = format!("{reason} 2: +1-2");
+    let removed = format!("{reason} 2: -1-2");
+    let told = |base: &[(&str, &str)], head: &[(&str, &str)]| {
+        let tour = Tour::new(base, head);
+        let output = tour.show();
+        assert_eq!(unexplained(&output), [""; 0]);
+        let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
+        let lines: u32 = changed_by_file(&shown).values().sum();
+        for shown in [text(&output), page(&tour)] {
+            if lines > 0 {
+                let said = format!(" {lines} not analysed.");
+                assert!(shown.contains(&said), "{said}: {shown}");
+            }
+            assert!(!shown.contains("cannot be compared"), "{shown}");
+        }
+        by_the_file(&output)
+    };
+    assert_eq!(told(&[(odd, one)], &[(odd, two)]), [&*changed]);
+    assert_eq!(told(&[], &[(odd, one)]), [&*added]);
+    assert_eq!(told(&[(odd, one)], &[]), [&*removed]);
+    // Others read the same: what is on both sides is not in the change.
+    for beside in [other, same] {
+        let was = [(odd, one), (beside, "kept\n")];
+        let is = [(odd, two), (beside, "kept\n")];
+        assert_eq!(told(&was, &is), [&*changed]);
+        assert_eq!(told(&was[1..], &is), [&*added]);
+        assert_eq!(told(&was, &is[1..]), [&*removed]);
+        // Nothing says which is which, so all of both is counted.
+        assert_eq!(
+            told(
+                &[(odd, one), (beside, "a\n")],
+                &[(odd, two), (beside, "b\n")]
+            )
+            .len(),
+            4
+        );
+        assert_eq!(told(&was, &was), [""; 0]);
+    }
+    // One of the two has the name, on one side.
+    assert_eq!(told(&[(same, one)], &[(odd, two)]), [&*changed]);
+    // Without another, a name with that character in it is one like any other.
+    let output = Tour::new(&[(same, one)], &[(same, two)]).show();
+    assert_eq!(by_the_file(&output), [""; 0]);
+    assert_eq!(unexplained(&output).len(), 2);
+
+    // What has no lines is there as under any other name.
+    assert_eq!(
+        told(&[(odd, one)], &[("new.rs", one)]),
+        ["new.rs moved from name-\u{fffd}.rs"]
+    );
+    assert_eq!(
+        told(&[("old.rs", one)], &[(odd, one)]),
+        ["name-\u{fffd}.rs moved from old.rs"]
+    );
+    assert_eq!(told(&[], &[(odd, "")]), ["name-\u{fffd}.rs empty"]);
+    let repo = Tour::new(&[(odd, "a\n")], &[]).repo;
+    let output = Tour::of(repo.with_bytes(HEAD, odd, b"\0")).show();
+    assert_eq!(by_the_file(&output), ["name-\u{fffd}.rs binary"]);
+}
+
+/// Its lines are not known, so the tour must not seem to have them all.
+#[test]
+fn a_file_that_cannot_be_read_is_said_to_be_missing_from_the_count() {
+    let [odd, other] = NOT_UTF8.map(|byte| format!("name-{byte}.txt"));
+    let base = [(odd.as_str(), "a\n"), (&other, "a\n"), ("b.txt", "b\n")];
+    let head = [(odd.as_str(), "b\n"), (&other, "a\n"), ("b.txt", "c\n")];
+    let mut tour = Tour::new(&base, &head);
+    tour.without_ids = true;
+    let output = tour.show();
+    assert_eq!(
+        by_the_file(&output),
+        [
+            "b.txt no-language 2: -1-1, +1-1",
+            "name-\u{fffd}.txt unknown"
+        ]
+    );
+    for shown in [text(&output), page(&tour)] {
+        for said in [
+            "2 not analysed. Files that cannot be compared, so their changed lines are not \
+             counted: 1.",
+            "name-\u{fffd}.txt: cannot be compared",
+        ] {
+            assert!(shown.contains(said), "{said}: {shown}");
+        }
+        assert!(!shown.contains("Files changed as a whole: "), "{shown}");
+    }
+}
+
+/// It has no lines to count, and is not in the numbers.
+#[test]
+fn the_summary_counts_the_files_that_changed_as_a_whole() {
+    let repo = Tour::new(&[("old.rs", "fn a() {}\n")], &[("new.rs", "fn a() {}\n")]).repo;
+    let tour = Tour::of(repo.with_bytes(HEAD, "a.png", b"\0a"));
+    for shown in [text(&tour.show()), page(&tour)] {
+        let said = "0 not analysed. Files changed as a whole: 2.";
+        assert!(shown.contains(said), "{said}: {shown}");
+        assert!(!shown.contains("cannot be compared"), "{shown}");
+    }
 }
 
 #[test]
@@ -1470,7 +1599,9 @@ fn put(
 #[test]
 fn every_changed_line_is_in_the_tour_once() {
     let mut seeded = Seeded(0x9e37_79b9_7f4a_7c15);
-    let kinds: [(&str, &[&str]); 8] = [
+    let odd = format!("odd-{}.rs", NOT_UTF8[0]);
+    let kinds: [(&str, &[&str]); 9] = [
+        (&odd, RUST),
         ("a.rs", RUST),
         ("src/b.rs", RUST),
         ("c.py", PYTHON),
@@ -1491,7 +1622,7 @@ fn every_changed_line_is_in_the_tour_once() {
             files
         };
         let (base, head) = (side(), side());
-        let files = |side: &BTreeMap<&'static str, String>, rev, repo| {
+        let files = |side: &BTreeMap<&str, String>, rev, repo| {
             side.iter()
                 .fold(repo, |repo: MemorySourceRepo, (path, text)| {
                     repo.with_file(rev, path, text)
@@ -1543,7 +1674,11 @@ fn every_changed_line_is_in_the_tour_once() {
             whole.extend(file.from.as_deref());
         }
         let mut wanted = BTreeSet::new();
-        for (path, _) in kinds.iter().filter(|(path, _)| !whole.contains(path)) {
+        for (path, _) in kinds {
+            let shown = listed(path);
+            if whole.contains(&*shown) {
+                continue;
+            }
             let changes = match (base.get(path), head.get(path)) {
                 (Some(was), Some(is)) => Changes::between(was.as_bytes(), is.as_bytes(), true),
                 (Some(was), None) => Changes::deletion(count(was)),
@@ -1553,7 +1688,7 @@ fn every_changed_line_is_in_the_tour_once() {
             for hunk in changes.hunks() {
                 for side in [Side::Base, Side::Head] {
                     let lines = hunk.on(side).clone().map(|line| line + 1);
-                    put(&mut wanted, path, side, lines);
+                    put(&mut wanted, &shown, side, lines);
                 }
             }
         }

@@ -63,6 +63,7 @@ Every file of that commit is searched but markdown files, symlinks and submodule
 |---|---|
 | `no-language` | No language definition reads its extension |
 | `not-text` | It is not UTF-8 |
+| `name-not-text` | Its name is not UTF-8, or reads like that of another file whose name is not |
 | `too-large` | It is over 1 MiB and may hold a citation |
 | `too-complex` | It may hold a citation, and takes too many steps to parse |
 | `too-many-citations` | Its citations, each with its text and the name of the code it covers, come to over 1 MiB |

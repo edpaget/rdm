@@ -451,11 +451,25 @@ pub(crate) fn summary(tour: &TourJson) -> String {
     if text + explained + unexplained + not_analysed == 0 && left.whole_files.is_empty() {
         return "No content changed.".to_string();
     }
-    format!(
+    let mut said = format!(
         "Sections with a change: {}. Changed lines: {text} of the documents, {explained} of code \
          a citation explains, {unexplained} of code none explains, {not_analysed} not analysed.",
         tour.stops.len()
-    )
+    );
+    // None of these is in the numbers of lines.
+    let unknown = |file: &&WholeFileJson| file.change == WholeChange::Unknown;
+    let unknown = left.whole_files.iter().filter(unknown).count();
+    let whole = left.whole_files.len() - unknown;
+    if whole > 0 {
+        let _ = write!(said, " Files changed as a whole: {whole}.");
+    }
+    if unknown > 0 {
+        let _ = write!(
+            said,
+            " Files that cannot be compared, so their changed lines are not counted: {unknown}."
+        );
+    }
+    said
 }
 
 /// What the bounds left out: a code and a sentence each; none when that is

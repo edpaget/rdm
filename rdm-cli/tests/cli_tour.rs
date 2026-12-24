@@ -416,57 +416,111 @@ fn a_file_that_moved_or_is_a_submodule_or_changed_its_mode_has_no_line() {
     assert_eq!(lines(&tour), BTreeSet::new());
 }
 
-/// A name that is not UTF-8 can read like another. Which of the two files
-/// changed cannot be said, but that something under that name did can.
-#[test]
-fn a_change_of_a_file_whose_name_reads_like_another_is_shown() {
-    let repos = landing();
-    let blob = |text: &str| {
-        let beside = repos.sources.path();
-        write(beside, &[("blob", text)]);
-        let path = beside.join("blob");
-        let id = git(
-            &repos.source,
-            &["hash-object", "-w", path.to_str().unwrap()],
-        );
-        String::from_utf8(id.stdout).unwrap().trim().to_string()
-    };
-    let commit = |files: [(&[u8], &str); 2]| {
+/// A source repo whose next commits name files by bytes, which not every
+/// filesystem takes: the files are in the index alone.
+struct Named(Repos);
+
+impl Named {
+    /// Commits `files`, each a name and its content, beside what is there.
+    fn commit(&self, files: &[(&[u8], &[u8])]) {
+        let source = &self.0.source;
+        let blob = self.0.sources.path().join("blob");
         let mut entries = Vec::new();
-        for (last, id) in files {
-            entries.extend(format!("100644 {id}\tname-").into_bytes());
-            entries.extend(last);
+        for (name, content) in files {
+            std::fs::write(&blob, content).unwrap();
+            let id = git(source, &["hash-object", "-w", blob.to_str().unwrap()]).stdout;
+            entries.extend(b"100644 ");
+            entries.extend(id.trim_ascii_end());
+            entries.push(b'\t');
+            entries.extend(*name);
             entries.push(0);
         }
         let mut index = git_command()
             .args(["update-index", "-z", "--index-info"])
-            .current_dir(&repos.source)
+            .current_dir(source)
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
         index.stdin.take().unwrap().write_all(&entries).unwrap();
         assert!(index.wait().unwrap().success());
-        git(&repos.source, &["commit", "-m", "names"]);
-    };
-    let [one, two, three] = ["one\n", "two\n", "three\n"].map(blob);
-    let (first, last): (&[u8], &[u8]) = (b"\xfe", b"\xff");
-    // It is what the others read as.
-    let readable = "\u{fffd}".as_bytes();
-    commit([(first, &one), (last, &two)]);
-    for files in [
-        [(first, &three), (last, &two)],
-        [(first, &three), (last, &one)],
-        [(first, &two), (readable, &two)],
-        [(first, &one), (readable, &two)],
+        git(source, &["commit", "-m", "names"]);
+    }
+
+    /// How many lines `git` says the last commit changed.
+    fn lines(&self) -> u64 {
+        let args = ["diff", "--no-renames", "--numstat", "HEAD~1", "HEAD"];
+        let stat = String::from_utf8(git(&self.0.source, &args).stdout).unwrap();
+        let counts = stat.lines().flat_map(|line| line.split('\t').take(2));
+        counts.map(|count| count.parse::<u64>().unwrap()).sum()
+    }
+}
+
+/// The files of `tour` that are not analysed: path, reason and lines of each.
+fn not_analysed(tour: &Value) -> Vec<Value> {
+    let files = list(&tour["not_explained"]["not_analysed"]).iter();
+    files
+        .map(|file| json!([file["path"], file["reason"], file["lines"]]))
+        .collect()
+}
+
+/// `git` finds no such name by what it reads as, so its text is read by its
+/// object.
+#[test]
+fn the_changed_lines_of_a_file_whose_name_is_not_utf8_are_counted() {
+    let repos = Named(landing());
+    let name = b"na\xffme.rs";
+    repos.commit(&[(name, b"one\n"), (b"logo-\xff", b"\0a")]);
+    repos.commit(&[(name, b"two\nthree\n"), (b"logo-\xff", b"\0b")]);
+    let tour = last_commit(&repos.0);
+    assert_eq!(
+        not_analysed(&tour),
+        [json!(["na\u{fffd}me.rs", "name-not-text", 3])]
+    );
+    let whole = &tour["not_explained"]["whole_files"];
+    assert_eq!(list(whole).len(), 1, "{whole:#}");
+    assert_eq!(whole[0]["change"], "binary");
+    let text = repos.0.text(&["--base", "main~1", "--head", "main"]);
+    for said in [
+        "3 not analysed. Files changed as a whole: 1.",
+        "na\u{fffd}me.rs: a name that is not UTF-8: 3 changed lines, -1, +1-2",
+        "logo-\u{fffd}: not text",
     ] {
-        commit(files.map(|(name, id)| (name, id.as_str())));
-        let tour = last_commit(&repos);
-        let whole = list(&tour["not_explained"]["whole_files"]);
-        let whole: Vec<_> = whole
-            .iter()
-            .map(|file| json!([file["path"], file["change"]]))
-            .collect();
-        assert_eq!(whole, [json!(["name-\u{fffd}", "unknown"])], "{tour:#}");
+        assert!(text.contains(said), "{said}: {text}");
+    }
+
+    // It moves like any other.
+    git(&repos.0.source, &["rm", "--cached", "-r", "--quiet", "."]);
+    repos.commit(&[(b"name.rs", b"two\nthree\n")]);
+    let whole = &last_commit(&repos.0)["not_explained"]["whole_files"];
+    let moved = list(whole).iter().find(|file| file["path"] == "name.rs");
+    assert_eq!(moved.unwrap()["from"], "na\u{fffd}me.rs", "{whole:#}");
+}
+
+/// Names that are not UTF-8 can read the same. Which of the files changed
+/// cannot be said, but how many lines did can.
+#[test]
+fn the_changed_lines_of_files_whose_names_read_the_same_are_counted() {
+    let repos = Named(landing());
+    let (first, last) = (&b"name-\xfe"[..], &b"name-\xff"[..]);
+    // It is what the others read as.
+    let readable = "name-\u{fffd}".as_bytes();
+    let [one, two, three] = [&b"one\n"[..], b"two\n", b"three\n"];
+    repos.commit(&[(first, one), (last, two)]);
+    for files in [
+        [(first, three), (last, two)],
+        [(first, three), (last, one)],
+        [(first, two), (readable, two)],
+        [(first, one), (readable, two)],
+        [(first, one), (readable, three)],
+    ] {
+        repos.commit(&files);
+        let tour = last_commit(&repos.0);
+        let files = not_analysed(&tour);
+        let counted: u64 = files.iter().filter_map(|file| file[2].as_u64()).sum();
+        assert_eq!(counted, repos.lines(), "{tour:#}");
+        let named = |file: &Value| file[0] == "name-\u{fffd}" && file[1] == "name-not-text";
+        assert!(files.iter().all(named), "{files:?}");
+        assert_eq!(tour["not_explained"]["whole_files"], json!([]));
     }
 }
 

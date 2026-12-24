@@ -183,6 +183,15 @@ pub fn python() -> Grammar {
     })
 }
 
+/// What stands in a path for bytes that are not UTF-8, two that differ. A
+/// listing has U+FFFD in their place, by which the file is not found.
+pub const NOT_UTF8: [char; 2] = ['\u{e0fe}', '\u{e0ff}'];
+
+/// `path` as a listing has it.
+pub fn listed(path: &str) -> String {
+    path.replace(NOT_UTF8, "\u{fffd}")
+}
+
 /// A [`ChangeSource`] over a [`MemorySourceRepo`], on no branch.
 struct Source {
     repo: MemorySourceRepo,
@@ -206,10 +215,17 @@ impl SourceRepo for Source {
 
     fn list_at(&self, rev: &str, dir: &str) -> rdm_kernel::Result<SourceListing> {
         let mut listing = self.repo.list_at(rev, dir)?;
-        if let (true, SourceListing::Files(files)) = (self.without_ids, &mut listing) {
-            files.iter_mut().for_each(|file| file.id = None);
+        if let SourceListing::Files(files) = &mut listing {
+            for file in files {
+                file.path = listed(&file.path);
+                file.id = file.id.take().filter(|_| !self.without_ids);
+            }
         }
         Ok(listing)
+    }
+
+    fn read_object(&self, id: &str) -> rdm_kernel::Result<Option<Vec<u8>>> {
+        self.repo.read_object(id)
     }
 
     fn unified_diff(

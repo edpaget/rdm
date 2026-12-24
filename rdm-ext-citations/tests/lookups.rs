@@ -7,7 +7,7 @@ use rdm_ext_citations::language::Languages;
 use rdm_host::{ErrorClass, ExtensionError, RepoPorts, Workspace};
 use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 use serde_json::{Value, json};
-use support::{HEAD, call, call_over, call_with, repo, store, told};
+use support::{HEAD, NOT_UTF8, call, call_over, call_with, repo, store, told};
 
 const LANDING: &str = "\
 # Landing
@@ -299,6 +299,35 @@ fn what_was_not_analysed_is_counted_by_reason_and_extension() {
         assert_eq!(from["not_analysed"], reason, "{path}");
         assert_eq!(from["citations"], json!([]), "{path}");
     }
+}
+
+/// What such a file cites is not known, whatever its text is.
+#[test]
+fn a_file_whose_name_is_not_utf8_is_counted_with_its_reason() {
+    let [odd, other] = NOT_UTF8.map(|byte| format!("{byte}.rs"));
+    let cites = "// docs/a.md#a\n";
+    let files = [("docs/a.md", "# A\n"), (&odd, cites), (&other, cites)];
+    let group = |count: usize| {
+        let paths = vec!["\u{fffd}.rs"; count];
+        json!([{ "reason": "name-not-text", "extension": "rs", "count": count, "paths": paths }])
+    };
+    for (files, cited) in [
+        (&files[..2], [""; 0].as_slice()),
+        (&files, &[]),
+        // One has the name the other reads as.
+        (
+            &[files[0], ("\u{fffd}.rs", cites), files[1], files[2]],
+            &["\u{fffd}.rs:1 docs/a.md#a file \u{fffd}.rs 1-1: "],
+        ),
+    ] {
+        let list = call(&repo(files), "citation.list", json!({}));
+        assert_eq!(told(&list), cited);
+        let counted = files.len() - 1 - cited.len();
+        assert_eq!(list["not_analysed"], group(counted));
+    }
+    let from = json!({ "path": "\u{fffd}.rs" });
+    let from = call(&repo(&files), "citation.from", from);
+    assert_eq!(from["not_analysed"], "name-not-text");
 }
 
 #[test]
