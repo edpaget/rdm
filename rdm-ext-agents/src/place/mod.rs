@@ -104,6 +104,15 @@ pub struct Located<'a> {
     pub agent: Option<&'a dyn Agent>,
 }
 
+/// What starts a session: a program, and what it is given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandLine {
+    /// The program's name on `PATH`.
+    pub program: String,
+    /// Its arguments.
+    pub arguments: Vec<OsString>,
+}
+
 /// A session to start.
 #[derive(Clone, Copy)]
 pub struct Start<'a> {
@@ -170,9 +179,8 @@ pub trait Place {
     /// The name `--place` takes.
     fn name(&self) -> &str;
 
-    /// The arguments that start `agent` on `request` here, without the
-    /// program: the agent's own, unless the place needs others. The request
-    /// must have passed [`agent::check`](crate::agent::check), which no place
+    /// What starts `agent` on `request` here: the agent's own program and
+    /// arguments, unless the place needs others. The request must have passed [`agent::check`](crate::agent::check), which no place
     /// repeats.
     ///
     /// # Errors
@@ -180,12 +188,15 @@ pub trait Place {
     /// [`Error::UnsupportedPair`](crate::Error::UnsupportedPair) when the
     /// place is [`Background`](background::Background) and the agent has no
     /// [`BackgroundMode`](crate::agent::BackgroundMode).
-    fn arguments(&self, agent: &dyn Agent, request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
-        Ok(agent.arguments(request))
+    fn command_line(&self, agent: &dyn Agent, request: &LaunchRequest<'_>) -> Result<CommandLine> {
+        Ok(CommandLine {
+            program: agent.program().to_string(),
+            arguments: agent.arguments(request),
+        })
     }
 
-    /// Whether a session of `agent` can start from here, and the handle one
-    /// would get. Nothing is started, so the session can be recorded first.
+    /// Whether the session `id` of `agent` can start from here, and the handle
+    /// it would get. Nothing is started, so the session can be recorded first.
     ///
     /// # Errors
     ///
@@ -199,7 +210,7 @@ pub trait Place {
     /// - [`Error::UnsupportedPair`](crate::Error::UnsupportedPair) when the
     ///   place is [`Background`](background::Background) and the agent has no
     ///   [`BackgroundMode`](crate::agent::BackgroundMode).
-    fn check(&self, agent: &dyn Agent) -> Result<Handle>;
+    fn check(&self, agent: &dyn Agent, id: &str) -> Result<Handle>;
 
     /// Starts `start`, without a shell and without moving the caller.
     /// `listings` are what the agents say of their sessions.

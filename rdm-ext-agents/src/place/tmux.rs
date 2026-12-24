@@ -211,7 +211,7 @@ impl Place for Tmux {
         Tmux::NAME
     }
 
-    fn check(&self, agent: &dyn Agent) -> Result<Handle> {
+    fn check(&self, agent: &dyn Agent, _id: &str) -> Result<Handle> {
         self.program()?;
         let socket = self.own_socket()?.ok_or_else(|| Error::OutsideTmux {
             agent: agent.name().to_string(),
@@ -752,7 +752,7 @@ mod tests {
                 tmux: variable.map(Into::into),
                 ..Environment::default()
             })
-            .check(&crate::agent::claude::Claude)
+            .check(&crate::agent::claude::Claude, "the-id")
         };
         assert!(matches!(
             check(Some("/s,1,0")),

@@ -13,7 +13,9 @@ use crate::agent::{self, Activity, LaunchOption, LaunchRequest};
 use crate::config::Defaults;
 use crate::place::background::Background;
 use crate::place::tmux::Tmux;
-use crate::place::{Handle, Located, Place, Start, StartError, Started, State, Stopped};
+use crate::place::{
+    CommandLine, Handle, Located, Place, Start, StartError, Started, State, Stopped,
+};
 use crate::registry::Registry;
 use crate::reports::Listings;
 use crate::state::{RECORD_VERSION, Record, Skipped, StateDirectory};
@@ -226,7 +228,7 @@ impl<'a> Sessions<'a> {
         // the agent cannot take is refused here, for every place, before the
         // arguments are written and anything is recorded or opened.
         agent::check(agent, &request)?;
-        let arguments = place.arguments(agent, &request)?;
+        let CommandLine { program, arguments } = place.command_line(agent, &request)?;
 
         let listings = Listings::new(self.environment);
         let _lock = self.state.lock(self.lock_wait)?;
@@ -237,11 +239,9 @@ impl<'a> Sessions<'a> {
             },
             None => Vec::new(),
         };
-        let handle = place.check(agent)?;
-        let program = crate::path::find(agent.program(), self.environment.path.as_deref())
-            .ok_or_else(|| Error::ProgramMissing {
-                program: agent.program().to_string(),
-            })?;
+        let handle = place.check(agent, &id)?;
+        let program = crate::path::find(&program, self.environment.path.as_deref())
+            .ok_or(Error::ProgramMissing { program })?;
         let mut record = Record {
             version: RECORD_VERSION,
             id,
@@ -782,7 +782,7 @@ mod tests {
             self.name
         }
 
-        fn check(&self, _agent: &dyn Agent) -> Result<Handle> {
+        fn check(&self, _agent: &dyn Agent, _id: &str) -> Result<Handle> {
             Ok(Handle::Tmux {
                 socket: "the same for all".to_string(),
             })

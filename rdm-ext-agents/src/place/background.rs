@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use rdm_process::{End, Run};
 
 use super::{
-    Focused, Handle, Located, Place, Start, StartError, Started, State, Stopped, foreign_handle,
-    other_places,
+    CommandLine, Focused, Handle, Located, Place, Start, StartError, Started, State, Stopped,
+    foreign_handle, other_places,
 };
 use crate::agent::{Agent, BackgroundMode, Entry, LaunchRequest, ListedState, StartAnswer};
 use crate::program::{self, Invocation};
@@ -225,15 +225,14 @@ impl Place for Background {
         Background::NAME
     }
 
-    fn arguments(
-        &self,
-        agent: &dyn Agent,
-        request: &LaunchRequest<'_>,
-    ) -> Result<Vec<std::ffi::OsString>> {
-        Ok(mode_of(agent)?.arguments(request))
+    fn command_line(&self, agent: &dyn Agent, request: &LaunchRequest<'_>) -> Result<CommandLine> {
+        Ok(CommandLine {
+            program: agent.program().to_string(),
+            arguments: mode_of(agent)?.arguments(request),
+        })
     }
 
-    fn check(&self, agent: &dyn Agent) -> Result<Handle> {
+    fn check(&self, agent: &dyn Agent, _id: &str) -> Result<Handle> {
         let store = mode_of(agent)?.store(&self.environment);
         Ok(Handle::Background {
             id: None,
@@ -904,8 +903,14 @@ mod tests {
             model: None,
             permission_mode: None,
         };
-        assert_eq!(with("/a").arguments(&agent, &request).unwrap(), ["detach"]);
-        let mut handle = with("/a").check(&agent).unwrap();
+        assert_eq!(
+            with("/a").command_line(&agent, &request).unwrap(),
+            CommandLine {
+                program: "other".to_string(),
+                arguments: vec!["detach".into()],
+            }
+        );
+        let mut handle = with("/a").check(&agent, "the-id").unwrap();
         let Handle::Background { id, store, .. } = &mut handle else {
             panic!("{handle:?}");
         };
@@ -931,7 +936,7 @@ mod tests {
     fn an_agent_without_a_background_mode_is_refused() {
         let environment = Environment::default();
         assert!(matches!(
-            Background::new(&environment).check(&Other { background: false }),
+            Background::new(&environment).check(&Other { background: false }, "the-id"),
             Err(Error::UnsupportedPair { places, .. }) if places == ["tmux"]
         ));
         let tmux = Handle::Tmux {
