@@ -96,7 +96,7 @@ pub struct Placement {
 /// use rdm_ext_citations::outline::{Covered, Outline};
 /// use rdm_ext_citations::place::{Analysis, Home, place};
 ///
-/// let text = "// docs/a.md#x\nfn cited() {}\nfn other() {}\n";
+/// let text = "// specs/a.md#x\nfn cited() {}\nfn other() {}\n";
 /// let languages = Languages::shipped();
 /// let rust = languages.for_path("a.rs").unwrap();
 /// let outline = Outline::new(text, rust.parse(text).unwrap(), rust.separator());
