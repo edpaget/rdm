@@ -235,6 +235,62 @@ fn a_change_without_its_text_is_not_said_to_be_in_an_item_or_between_two() {
     }
 }
 
+/// Each has its own reason, document, item or number, and none that of the one
+/// before it.
+#[test]
+fn what_differs_is_not_said_together() {
+    let a = "# Top\n\nold\n\n## Beneath\n\nleft\n\n# Lone\n\nold\n";
+    let b = "# Other\n\nold\n";
+    let new = |text: &str| text.replace("old", "new");
+    let lines = |added: &dyn Fn(u32) -> &'static str| -> String {
+        (0..13).map(|n| format!("{n}\n{}", added(n))).collect()
+    };
+    let after = |n: u32| match n {
+        11 => "added\nadded\nadded\n",
+        12 => "",
+        _ => "added\n",
+    };
+    let twice = "fn same() { 1 }\n\nfn same() {\n    2\n}\n";
+    let repo = Tour::new(
+        &[
+            ("docs/a.md", a),
+            ("docs/b.md", b),
+            ("places.txt", &lines(&|_| "")),
+        ],
+        &[
+            ("docs/a.md", &new(a)),
+            ("docs/b.md", &new(b)),
+            ("places.txt", &lines(&after)),
+            ("twice.rs", twice),
+        ],
+    )
+    .repo;
+    // Not in the change, and not searched for another reason.
+    let latin = b"// \xe9\n";
+    let repo = repo.with_bytes(BASE, "latin.rs", latin);
+    let tour = Tour::of(repo.with_bytes(HEAD, "latin.rs", latin));
+    for shown in told(&tour) {
+        for expected in [
+            "docs/a.md#top — Top (text changed)",
+            "Subsections, not shown: #beneath",
+            "twice.rs: function same (1-1) +1 fn same() { 1 } \
+             twice.rs: between items (blank: +2) \
+             twice.rs: function same (3-5) +3 fn same() { +4 2 +5 }",
+            "Changed files not analysed places.txt: no language definition: 14 changed lines, \
+             +2, +4, +6, +8, +10, +12, +14, +16, +18, +20, and 4 lines in 2 more places",
+            "Sections changed without the code citing them \
+             docs/a.md: no citation found of #top, #lone \
+             docs/b.md: no citation found of #other",
+            "Files not searched for citations no language definition: 1 `.txt` file \
+             not UTF-8 text: 1 `.rs` file",
+        ] {
+            assert!(shown.contains(expected), "{expected}: {shown}");
+        }
+        let beneath = shown.matches("Subsections, not shown").count();
+        assert_eq!(beneath, 1, "{shown}");
+    }
+}
+
 /// It is not found by what its name reads as.
 #[test]
 fn a_file_whose_name_is_not_utf8_leads_nowhere() {
@@ -389,6 +445,27 @@ fn a_range_that_cannot_be_shown_is_said_beside_the_form() {
             .call("tour.page", request("application/json", query))
             .unwrap_err();
         assert!(refused.code.starts_with("citations."), "{}", refused.code);
+    }
+
+    // Those the repository or the project decides.
+    let mut trunk = landing();
+    trunk.config = "default_branch = \"trunk\"\n";
+    let mut stashed = landing();
+    stashed.unreachable = vec![BASE];
+    let mut no_source = landing();
+    no_source.source = false;
+    for (tour, query, message) in [
+        (trunk, [("base", "")], "`trunk`"),
+        (stashed, [("base", BASE)], "create a branch"),
+        (no_source, [("base", "")], "there is none to read"),
+    ] {
+        let (answered_with, page) = html(&tour, &query);
+        assert_eq!(answered_with, 409, "{page}");
+        let alert = page.split_once("role=\"alert\">");
+        let (form, said) = alert.unwrap_or_else(|| panic!("no alert: {page}"));
+        assert!(form.contains("<form"), "{page}");
+        let (said, _) = said.split_once("</p>").unwrap();
+        assert!(said.contains(message), "{message}: {said}");
     }
 
     let mut unknown = request("text/html", &[("base", BASE)]);

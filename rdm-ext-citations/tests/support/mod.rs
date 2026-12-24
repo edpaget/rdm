@@ -279,6 +279,8 @@ pub struct Tour {
     /// extension offers it when absent.
     pub review_source: Option<Result<Value, ExtensionError>>,
     pub worktrees: bool,
+    /// Whether the project has the source repository here.
+    pub source: bool,
     /// Plan documents of the kind `note`, by their name.
     pub notes: Vec<(&'static str, String)>,
 }
@@ -305,6 +307,7 @@ impl Tour {
             without_ids: false,
             review_source: None,
             worktrees: true,
+            source: true,
             notes: Vec::new(),
         }
     }
@@ -321,15 +324,15 @@ impl Tour {
             path: "/src/demo".to_string(),
             git_checkout: true,
         });
-        let workspace = Workspace {
-            source: RepoPorts {
+        let mut workspace = Workspace::default();
+        if self.source {
+            workspace.source = RepoPorts {
                 changes: Some(&source),
                 worktrees: self.worktrees.then_some(&NoWorktrees),
                 location: Some(&location),
                 ..RepoPorts::default()
-            },
-            ..Workspace::default()
-        };
+            };
+        }
         let mut store = store(self.config);
         for (name, text) in &self.notes {
             let path = RelPath::new(&format!("projects/{PROJECT}/notes/{name}.md")).unwrap();

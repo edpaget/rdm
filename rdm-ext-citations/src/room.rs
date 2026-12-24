@@ -183,6 +183,7 @@ impl Entry for Undiffed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::Reason;
 
     #[test]
     fn a_long_name_keeps_its_end() {
@@ -210,6 +211,40 @@ mod tests {
         );
         unlisted.clear();
         assert_eq!(listed([file("a")], &mut unlisted).len(), 1);
+        assert_eq!(unlisted, []);
+    }
+
+    /// One entry of it is many files.
+    #[test]
+    fn the_files_not_searched_are_counted_beyond_the_end_of_their_list() {
+        let group = |extension: Option<&str>, count| SkippedJson {
+            reason: Reason::NoLanguage,
+            extension: extension.map(str::to_string),
+            count,
+            paths: None,
+        };
+        // Written out it takes over half of the room.
+        let long = "é".repeat(LIST / 20);
+        let groups = [
+            group(None, 2),
+            group(Some(&long), 3),
+            group(Some(&long), 5),
+            group(Some("txt"), 7),
+            group(None, 11),
+        ];
+        let mut unlisted = Vec::new();
+        for (end, count, last) in [(5, 23, "no extension"), (4, 12, ".txt")] {
+            let shown = listed(groups[..end].to_vec(), &mut unlisted);
+            assert_eq!(shown, groups[..2]);
+            let rest = UnlistedJson {
+                list: List::Skipped,
+                count,
+                first: shortened(&long),
+                last: last.to_string(),
+            };
+            assert_eq!(unlisted.pop(), Some(rest));
+        }
+        assert_eq!(listed(groups[..2].to_vec(), &mut unlisted), groups[..2]);
         assert_eq!(unlisted, []);
     }
 }
