@@ -722,6 +722,35 @@ fn plan_review_runner_rejects_malformed_refuter_json() {
     fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
 }
 
+/// A reviewer that could not read what it was to review says so in its reply. It
+/// has judged nothing, so the run ends with a decision for a person.
+#[test]
+fn a_reviewer_that_could_not_start_escalates_the_run() {
+    for (operation, stopped) in [
+        ("code-review", &["ac", "finder-correctness"][..]),
+        ("plan-review", &["finder-code-change"][..]),
+    ] {
+        let fx = Fixture::review(operation, false, None).unwrap_or_else(|f| panic!("{f}"));
+        for key in stopped {
+            let list = if *key == "ac" { "ac" } else { "findings" };
+            fx.respond(
+                key,
+                &json!({ list: [], "could_not_start": "no such file" }).to_string(),
+            )
+            .unwrap_or_else(|f| panic!("{f}"));
+        }
+        let run = observe_runtime(&Lib::real(), &fx).unwrap_or_else(|f| panic!("{f}"));
+        let reason = escalated(&run);
+        let names: Vec<&str> = stopped
+            .iter()
+            .map(|key| key.trim_start_matches("finder-"))
+            .collect();
+        let cause = format!("could not start: {}: no such file", names.join(", "));
+        assert!(reason.contains(&cause), "{operation}: {reason}");
+        fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
+    }
+}
+
 /// The reason of a run that completed and escalated.
 fn escalated(run: &RuntimeRun) -> String {
     let value = run

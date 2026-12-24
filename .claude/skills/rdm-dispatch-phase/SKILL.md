@@ -535,7 +535,7 @@ Two results stop here, after their ladder has run, without entering step 7's rev
   <failure>`.
 - `outcome: 'escalated'`: a person has to decide, because the plan contradicts the recorded Intent, breaks
   an `architecture` rule the round before already confirmed or the planner disputed, or rests on a claim
-  nobody could check. Park `blocked` with the result's `reason`, verbatim; it already starts with `[plan]`.
+  nobody could check, or because a reviewer could not read what it was to review. Park `blocked` with the result's `reason`, verbatim; it already starts with `[plan]`.
 
 The return value decides only this parking. It never approves: every other result goes to step 7, which
 reads the plan's status.

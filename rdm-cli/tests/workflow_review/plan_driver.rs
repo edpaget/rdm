@@ -23,6 +23,7 @@ use std::rc::Rc;
 use rdm_devtools::workflow::{Host, JsError};
 use serde_json::{Value, json};
 
+use crate::disposition::recorded;
 use crate::plan_fixture::{PlanRepo, Run, review_id, script};
 use crate::sandbox::rdm_bin;
 use crate::support::{
@@ -721,13 +722,19 @@ fn prior(count: usize, comments: Value) -> Value {
 fn round_from_caller_prior_reviews() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
+        let cause = "review round 3 still found something to change, and no further round is run";
         for persist in [false, true] {
             let args = json!({ "roadmap": "r", "phase": "phase-1-x", "tags": ["needs-plan-review"],
                                "priorReviews": prior(2, json!([])), "persist": persist });
-            let d = drive_lib(&mut js, args, json!([confirmed("still ambiguous")]))?;
+            let d = drive_lib(
+                &mut js,
+                with(&axes(), args),
+                json!([confirmed("still ambiguous")]),
+            )?;
             let r = d.ok()?;
+            let unit = &r["units"][0];
             check_eq!(
-                r["units"][0]["round"],
+                unit["round"],
                 json!(3),
                 "persist={persist}: two recorded reviews put this pass on round 3"
             );
@@ -736,6 +743,26 @@ fn round_from_caller_prior_reviews() {
                 json!("escalated"),
                 "persist={persist}: round 3 with a confirmed defect escalates"
             );
+            let reason = json!(format!("[plan] {cause}"));
+            check_eq!(
+                unit["reason"],
+                reason,
+                "persist={persist}: the unit says why"
+            );
+            check_eq!(r["reason"], reason, "persist={persist}: so does the result");
+            if persist {
+                let repo = plan_repo()?;
+                let script = r["persistScript"].as_str().unwrap_or_default();
+                let review = land_review(&repo, script)?;
+                let gate = recorded(&mut js, &review)?
+                    .remove("review-gate")
+                    .ok_or_else(|| Failure::Check(format!("no gate comment: {review}")))?;
+                check_eq!(
+                    gate.header["whatFails"],
+                    json!(format!("The review escalated: {cause}")),
+                    "and so does the review"
+                );
+            }
         }
         Ok(())
     });

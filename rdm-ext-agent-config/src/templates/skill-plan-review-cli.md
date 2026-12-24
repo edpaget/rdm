@@ -190,7 +190,7 @@ Key domain behaviors the workflow implements, worth knowing when reading its out
 - **Per-phase independent outcomes.** Under `--roadmap <slug>` the roadmap body and every non-terminal phase are reviewed **individually**, and each gets its own outcome: one phase's `rework` says nothing about a sibling that reached `reviewed`. A phase excluded from the sweep as terminal (`done`/`wont-fix`) gets **no outcome** — it was never reviewed this run.
 - **`--implementation-plan` is report-only.** No persisted rdm ITEM behind it, so there is no body edit and no filed task — it reports the outcome and findings, plus the persist ladder when you named the plan by `planSlug`.
 - **Report by disposition.** List each unit's findings as `confirmed`, `could-not-run` and `observation`, with the passages the refuter quoted, and give an `escalated` unit's `reason` first: it names the finding a person has to decide about. What a refuter found untrue is in `record.dropped`; count it, do not act on it.
-- **An unread document fails where it is read.** The workflow no longer fetches anything, so there is no fetch to fail closed on: a reviewer that cannot read its target fails, that reviewer is recorded as non-participating in `coverage.failed`, and the reduced coverage is named in the unit's summary — so a 2-of-3 review can never read as a clean one.
+- **An unread document fails where it is read.** The workflow no longer fetches anything, so there is no fetch to fail closed on: a reviewer that cannot read its target says so with the error. It is recorded as non-participating in `coverage.failed`, and the unit is `escalated` with that error in `reason` — so a review in which it read nothing can never read as a clean one.
 
 ## Guidelines
 
@@ -504,6 +504,11 @@ you can explain a result.
   blip leaves approval pending until a complete retry supplies the evidence. If
   **every** dimension fails, the review throws rather than reporting a clean
   result.
+- A finder that **could not start**, because a command that reads what it is to
+  review failed, says so in `could_not_start` with the error, not in a finding.
+  It is retried once too and then counts as non-participating, and the review
+  **escalates** with that error, whatever the other reviewers found: nobody
+  approves what a reviewer could not read.
 - With `crossFindModel` set, one **extra cross-provider finder** per selected
   dimension runs on that model (and `crossFindEffort`). Its findings are
   consolidated and checked like any other finding. The pipeline does
@@ -522,22 +527,25 @@ you can explain a result.
 
 Determine the outcome in this strict order — the first matching rule wins:
 
-1. **escalated** — a `confirmed` defect contradicts the recorded Intent. What
-   the work is for is a person's decision, so nobody rewrites the plan first.
-2. **escalated** — else if a `confirmed` violation breaks a rule of kind
+1. **escalated** — a reviewer could not read what it was to review. No edit of
+   the document repairs that; the reason has the error.
+2. **escalated** — else if a `confirmed` defect contradicts the recorded Intent.
+   What the work is for is a person's decision, so nobody rewrites the plan
+   first.
+3. **escalated** — else if a `confirmed` violation breaks a rule of kind
    `architecture` that the previous review round of the same document already
    confirmed, or that the planner disputed: a comment about it was resolved
    `wont-fix` with a reply. The planner and the rule disagree, and another
    round would not settle it.
-3. **rework** — else if any finding is `confirmed`. The document is rewritten
+4. **rework** — else if any finding is `confirmed`. The document is rewritten
    and reviewed again.
-4. **escalated** — else if any claim is `could-not-run`. A person decides; the
+5. **escalated** — else if any claim is `could-not-run`. A person decides; the
    reason names each such finding and what stood in the way.
-5. **reviewed** — else. Observations are recorded and do **not** hold the work
+6. **reviewed** — else. Observations are recorded and do **not** hold the work
    back.
 
 On a first round, and when the earlier reviews were not passed as
-`priorReviews`, rule 2 never applies: a broken architecture rule is `rework`.
+`priorReviews`, rule 3 never applies: a broken architecture rule is `rework`.
 An escalated result says in its `reason` which finding needs the decision.
 
 Never downgrade a confirmed finding on your own judgment, and never raise one

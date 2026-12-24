@@ -501,6 +501,11 @@ you can explain a result.
   blip leaves approval pending until a complete retry supplies the evidence. If
   **every** dimension fails, the review throws rather than reporting a clean
   result.
+- A finder that **could not start**, because a command that reads what it is to
+  review failed, says so in `could_not_start` with the error, not in a finding.
+  It is retried once too and then counts as non-participating, and the review
+  **escalates** with that error, whatever the other reviewers found: nobody
+  approves what a reviewer could not read.
 - With `crossFindModel` set, one **extra cross-provider finder** per selected
   dimension runs on that model (and `crossFindEffort`). Its findings are
   consolidated and checked like any other finding. The pipeline does

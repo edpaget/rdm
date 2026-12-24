@@ -158,3 +158,60 @@ fn line_span(finding: &JsValue) -> Option<(i64, i64)> {
     };
     Some((start, end))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::measure::refuter_agreement::corpus::sha256;
+
+    /// A parsed literal.
+    fn js(text: &str) -> JsValue {
+        JsValue::parse(text).expect("a JSON literal")
+    }
+
+    /// The hashes are of what the review module's own `refutePrompt` and
+    /// `VERDICT_SCHEMA` gave at 51b20979, the last commit that had them; the
+    /// schema's keys are sorted, as a replay file hashes them.
+    #[test]
+    fn the_recorded_call_is_the_one_the_review_module_made() {
+        let code = refute_prompt(
+            "code",
+            &js(r#"{"key":"tests"}"#),
+            &js(
+                r#"{"id":"f","concern":"tests","severity":"blocking","confidence":80,"location":"src/a.rs:1","what_fails":"it fails","quote":"let a = 1;"}"#,
+            ),
+            &js(
+                r#"{"target":"phase/r/p","sourceCommand":"rdm review source --on phase/r/p","planCommand":"rdm plan show p"}"#,
+            ),
+        );
+        let plan = refute_prompt(
+            "plan",
+            &js(r#"{"key":"specification"}"#),
+            &js(
+                r#"{"id":"f","concern":"specification","severity":"concern","confidence":80,"location":"Step 2","what_fails":"it fails","start_line":3,"end_line":5}"#,
+            ),
+            &js(
+                r#"{"target":"plan/p","sourceCommand":"rdm review source --on phase/r/p","itemCommand":"rdm plan show p --numbered","implementsCommand":"rdm phase show p --roadmap r","roadmapCommand":"rdm roadmap show r"}"#,
+            ),
+        );
+        for (what, text, recorded) in [
+            (
+                "a code finding with a quote, a pin and a plan",
+                code.as_str(),
+                "bee6076f5b199eede6b27c70c963e82ca0b2f755481a83d5f93a81527292b2ee",
+            ),
+            (
+                "a plan finding with a line span, a pin, its item and its roadmap",
+                plan.as_str(),
+                "6d28ff03ce77ad4e27d0d5957fec98d823e0a0dc1cc63db1ed38d65248a8f001",
+            ),
+            (
+                "the reply's schema",
+                VERDICT_SCHEMA,
+                "5f191df3db7c31ddae337c001b4157b04defb4889a683dce08c4d382efc9f904",
+            ),
+        ] {
+            assert_eq!(sha256(text), recorded, "{what}:\n{text}");
+        }
+    }
+}

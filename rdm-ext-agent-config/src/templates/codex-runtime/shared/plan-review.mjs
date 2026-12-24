@@ -596,7 +596,7 @@ function persistTargetFor(unit, persist, unitCount) {
 // `{ round, findings }` by `priorRoundFromReviews`/`priorFindingsFromReviews`
 // below. This channel is read UNCONDITIONALLY by `reviewUnit` — regardless of
 // whether THIS pass sets `persist` — so `round = prior.round + 1`,
-// `classifyRoundOutcome(round, survivors, priorRules(…))`, and `partitionRepeats(survivors,
+// `classifyRoundOutcome(round, survivors, priorRules(…), coverage)`, and `partitionRepeats(survivors,
 // prior.findings)` engage as soon as at least one PRIOR pass persisted a
 // review for the target. No prior persisted review ⇒ `priorReviews` is a
 // caller-supplied EMPTY ARRAY ⇒ round 1, the same "fails toward round 0"
@@ -673,10 +673,10 @@ function priorFindingsFromReviews(reviews) {
 // isCompletedRound(review) — is this a finished review of this engine? Every one of
 // them states what its finders produced (`recordSummary` in the review core), a clean
 // review included, which has no comment to be recognized by. A person's review does not,
-// nor does one that failed before it had a result: neither says anything about which
-// rules still hold.
+// nor does one that failed before it had a result, and in one that no reviewer could
+// start nobody looked: none of these says anything about which rules still hold.
 function isCompletedRound(review) {
-  return !!review && review.state !== 'draft' && /^Finder outputs: \d+ /m.test(String(review.body || ''))
+  return !!review && review.state !== 'draft' && /^Finder outputs: \d+ \([1-9]\d* of /m.test(String(review.body || ''))
 }
 
 // priorRules(reviews) → `{ confirmed, disputed }`, the rules (as `ruleKey`s) that earlier
@@ -846,10 +846,10 @@ function recordWontFixed(survivors, record, wontFixedTexts) {
   }
 }
 
-// classifyRoundOutcome(round, survivors, prior) — the round-outcome capper. EVERY
+// classifyRoundOutcome(round, survivors, prior, coverage) — the round-outcome capper. EVERY
 // round classifies from the FULL (wont-fix-suppressed but repeat-unfiltered)
 // survivor set via classifyPlanOutcome, exactly as an uncapped run would. `prior` is
-// `priorRules`'s answer.
+// `priorRules`'s answer, `coverage` the pipeline's.
 //
 // ONE CHANNEL, ONE CLASSIFIER. The prior `{ round, findings }` state comes
 // solely from `unit.priorReviews` — the reviews already persisted on the
@@ -869,20 +869,20 @@ function recordWontFixed(survivors, record, wontFixedTexts) {
 // that was genuinely fixed on the third pass still passes. The cap is an
 // anti-loop valve, not a penalty for having needed three rounds: escalating a
 // clean survivor list would send a human a plan with nothing left to decide.
-function classifyRoundOutcome(round, survivors, prior) {
-  const base = classifyPlanOutcome(survivors, prior)
+function classifyRoundOutcome(round, survivors, prior, coverage) {
+  const base = classifyPlanOutcome(survivors, prior, coverage)
   if (round >= 3 && base !== 'reviewed') return 'escalated'
   return base
 }
 
-// escalationCause(round, survivors, prior) — what an escalated unit leaves to a person:
+// escalationCause(round, survivors, prior, coverage) — what an escalated unit leaves to a person:
 // `planEscalationReason`'s text, and the round when it is only the cap above that
 // escalated.
-function escalationCause(round, survivors, prior) {
-  const capped = classifyPlanOutcome(survivors, prior) === 'rework'
+function escalationCause(round, survivors, prior, coverage) {
+  const capped = classifyPlanOutcome(survivors, prior, coverage) === 'rework'
   return [
     capped ? 'review round ' + round + ' still found something to change, and no further round is run' : '',
-    planEscalationReason(survivors, prior),
+    planEscalationReason(survivors, prior, coverage),
   ]
     .filter((text) => text !== '')
     .join('; ')
@@ -1200,13 +1200,13 @@ async function runPlanReviewDriver(args, deps) {
     const prior = { round: priorRoundFromReviews(unit.priorReviews), findings: priorFindingsFromReviews(unit.priorReviews) }
     const round = prior.round + 1
     const rulesBefore = priorRules(unit.priorReviews)
-    const outcome = classifyRoundOutcome(round, survivors, rulesBefore)
+    const outcome = classifyRoundOutcome(round, survivors, rulesBefore, coverage)
     const partition = partitionRepeats(survivors, prior.findings)
     return {
       unit: unit,
       survivors: survivors,
       outcome: outcome,
-      cause: outcome === 'escalated' ? escalationCause(round, survivors, rulesBefore) : '',
+      cause: outcome === 'escalated' ? escalationCause(round, survivors, rulesBefore, coverage) : '',
       round: round,
       roundUnknown: roundUnknown,
       newlyReported: partition.fresh,
@@ -1308,8 +1308,8 @@ async function runPlanReviewDriver(args, deps) {
     // classifyPlanOutcome, NOT classifyRoundOutcome: the round cap stays out of
     // this mode, where the bound is the orchestrator's own revise budget.
     const rulesBefore = priorRules(parsed.priorReviews)
-    const outcome = classifyPlanOutcome(survivors, rulesBefore)
-    const cause = outcome === 'escalated' ? planEscalationReason(survivors, rulesBefore) : ''
+    const outcome = classifyPlanOutcome(survivors, rulesBefore, coverage)
+    const cause = outcome === 'escalated' ? planEscalationReason(survivors, rulesBefore, coverage) : ''
     const planSummary = summarizeFindings(survivors) + coverageSummaryClause(buildReviewCoverage([coverage], null))
     _log('plan-review (implementation-plan): ' + outcome + ' — ' + planSummary)
     const planResult = {

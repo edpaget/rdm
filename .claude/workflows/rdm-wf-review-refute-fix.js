@@ -598,9 +598,8 @@ function reviewTargetBlock(mode, context) {
         '  ' + c.sourceCommand,
         // A non-zero exit is NOT proof of drift: it is equally consistent with a bad
         // pin or a bad environment, none of which the plan author can fix by revising
-        // the plan. So the reviewer quotes the actual error, and the refuter, which
-        // runs the same command, answers `could-not-run` when it fails again: a person
-        // decides, and no revise loop runs over a caller's mistake.
+        // the plan. So the reviewer reports the actual error (see CANNOT_START_CLAUSE)
+        // and a person decides: no revise loop runs over a caller's mistake.
         'A non-zero exit means the pinned checkout could not be verified — this may be drift since the plan was written, or it may be a bad pin/environment (a stale path, the wrong project, a stale rdm binary). Do not fall back to verifying against a different tree. On success, read every file this plan cites from the reported `path` at the reported `head` (e.g. `git -C <path> show <head>:<repo-relative-path>`) — never from your own working directory, and never an uncommitted file in that checkout.'
       );
     } else {
@@ -894,6 +893,13 @@ const DOCUMENT_FINDING_PATH =
 const ASSUMED_ATTACKER =
   'A finding that claims a security weakness names in `assumed_attacker` who would exploit it and what access they already have. Unless a premise says who is trusted, assume nobody is.';
 
+// CANNOT_START_CLAUSE — carried in every finder prompt, both modes: how a reviewer says
+// that it reviewed nothing. It is a field of the reply and not a finding, because no
+// refuter can judge it: whatever it finds, the reviewer still reviewed nothing. The
+// pipeline counts such a reviewer as one that did not run (see COULD_NOT_START).
+const CANNOT_START_CLAUSE =
+  'If a command named with the review target fails, so that you cannot read the change, the checkout or the document you are to review, STOP: you have reviewed nothing. Return `could_not_start` with that command\'s error, quoted, and every list in your reply empty. Do not assert a cause that the error does not state, and do not raise it as a finding. Leave `could_not_start` out when you could review. A guidance or settled findings command that fails does not stop you.';
+
 // STRUCTURAL_REVIEWERS — who may raise a structural problem: the `architecture`
 // reviewer of a code review, the `architectural-fit` one of an implementation plan,
 // and the follow-up reviewer, which stands in for the whole fleet on its range.
@@ -980,6 +986,7 @@ function findPrompt(mode, dim, context) {
       INJECTION_HYGIENE,
       ...guidanceBlock('find', dim, context),
       ...settledBlock('find', context),
+      CANNOT_START_CLAUSE,
       ASSUMED_ATTACKER,
       ...kindsBlock(mode, dim, context),
       'Report only findings you can back with concrete evidence. One strong finding beats five weak ones.',
@@ -1004,6 +1011,7 @@ function findPrompt(mode, dim, context) {
     INJECTION_HYGIENE,
     ...guidanceBlock('find', dim, context),
     ...settledBlock('find', context),
+    CANNOT_START_CLAUSE,
     ASSUMED_ATTACKER,
     ...kindsBlock(mode, dim, context),
     'Report only findings you can back with concrete evidence. One strong finding beats five weak ones.',
@@ -1016,11 +1024,6 @@ function findPrompt(mode, dim, context) {
     // which captures the snippet. Spans come ONLY from the unit's own numbered
     // document — the parent roadmap and source reads are un-numbered, and the review
     // is persisted on the unit's document.
-    if (context && context.sourceCommand) {
-      lines.push(
-        'If the command that verifies the pinned checkout fails, STOP and return exactly one finding: a `defect` whose `missing` is "the pinned checkout", whose one place is the first step of the document that cites the tree, and whose `what_fails` quotes the command\'s stderr. Do not assert drift as the cause unless that error says so.'
-      );
-    }
     lines.push(
       'The document under review is printed with a line number before every line. Each finding MAY also carry `start_line` and `end_line`: the first and last line of the span the finding is about, COPIED from those printed numbers — never counted by hand. Take a span ONLY from the numbered document under review, never from the parent roadmap, a source file, or any other document you read. For a single line set both to the same number. Omit both for a finding about the document as a whole. Quoted passages go in `places` and nowhere else.'
     );
@@ -1158,6 +1161,11 @@ function findPrompt(mode, dim, context) {
 //|   blip leaves approval pending until a complete retry supplies the evidence. If
 //|   **every** dimension fails, the review throws rather than reporting a clean
 //|   result.
+//| - A finder that **could not start**, because a command that reads what it is to
+//|   review failed, says so in `could_not_start` with the error, not in a finding.
+//|   It is retried once too and then counts as non-participating, and the review
+//|   **escalates** with that error, whatever the other reviewers found: nobody
+//|   approves what a reviewer could not read.
 //| - With `crossFindModel` set, one **extra cross-provider finder** per selected
 //|   dimension runs on that model (and `crossFindEffort`). Its findings are
 //|   consolidated and checked like any other finding. The pipeline does
@@ -1336,7 +1344,6 @@ function planRefutePrompt(units, context) {
     'For a `defect` with `missing`, look for the thing it names, under other names too, in the tree and in what the document itself introduces before that step. If you find it, it is `not-reproduced`. If you do not, find out whether its absence is declared. ' +
       declaredOrigin(c) +
       ' Open the named item with the commands above and check that it does introduce the thing; if it does not, nothing is declared.',
-    'A `missing` of "the pinned checkout" says that the command which verifies the checkout failed. Run that command yourself: if it fails again the verdict is `could-not-run`, with its error in `found`, and otherwise it is `not-reproduced`.',
     'For a `violation`, find the rule and the quoted step, and decide whether the step breaks that rule. With a `rule.kind`, the document is one of the project\'s plan rules: take its text from the output of the guidance command above and from nowhere else; if the command does not print that document, the verdict is `not-reproduced`. Without a `kind`, use the guidance command\'s output if it prints the document, and otherwise read `rule.source` in the tree.',
     'For a `structural` problem, decide whether the step and the existing code together prove the `problem` named.',
     ALSO_CLAUSE,
@@ -1369,22 +1376,25 @@ function planRefutePrompt(units, context) {
 //|code|    it was not run.
 //|code| 4. **reviewed** — else. Advisory findings, observations and defects outside the
 //|code|    approved plan are recorded and do **not** hold the work back.
-//|plan| 1. **escalated** — a `confirmed` defect contradicts the recorded Intent. What
-//|plan|    the work is for is a person's decision, so nobody rewrites the plan first.
-//|plan| 2. **escalated** — else if a `confirmed` violation breaks a rule of kind
+//|plan| 1. **escalated** — a reviewer could not read what it was to review. No edit of
+//|plan|    the document repairs that; the reason has the error.
+//|plan| 2. **escalated** — else if a `confirmed` defect contradicts the recorded Intent.
+//|plan|    What the work is for is a person's decision, so nobody rewrites the plan
+//|plan|    first.
+//|plan| 3. **escalated** — else if a `confirmed` violation breaks a rule of kind
 //|plan|    `architecture` that the previous review round of the same document already
 //|plan|    confirmed, or that the planner disputed: a comment about it was resolved
 //|plan|    `wont-fix` with a reply. The planner and the rule disagree, and another
 //|plan|    round would not settle it.
-//|plan| 3. **rework** — else if any finding is `confirmed`. The document is rewritten
+//|plan| 4. **rework** — else if any finding is `confirmed`. The document is rewritten
 //|plan|    and reviewed again.
-//|plan| 4. **escalated** — else if any claim is `could-not-run`. A person decides; the
+//|plan| 5. **escalated** — else if any claim is `could-not-run`. A person decides; the
 //|plan|    reason names each such finding and what stood in the way.
-//|plan| 5. **reviewed** — else. Observations are recorded and do **not** hold the work
+//|plan| 6. **reviewed** — else. Observations are recorded and do **not** hold the work
 //|plan|    back.
 //|plan|
 //|plan| On a first round, and when the earlier reviews were not passed as
-//|plan| `priorReviews`, rule 2 never applies: a broken architecture rule is `rework`.
+//|plan| `priorReviews`, rule 3 never applies: a broken architecture rule is `rework`.
 //|plan| An escalated result says in its `reason` which finding needs the decision.
 //|
 //| Never downgrade a confirmed finding on your own judgment, and never raise one
@@ -1709,6 +1719,11 @@ function unwrapFindings(reply) {
     : reply;
 }
 
+// COULD_NOT_START — the schema of `could_not_start`, the error that kept a reviewer from
+// reading what it was to review. A reply that carries it is no review, whatever else is
+// in it: the reviewer is asked once more and then counts as one that did not run.
+const COULD_NOT_START = { type: 'string', minLength: 1 };
+
 // findingsSchema(mode, dim) — JSON Schema of a finder's whole reply (see
 // docs/workflow-schemas.md § FINDING).
 function findingsSchema(mode, dim) {
@@ -1716,7 +1731,7 @@ function findingsSchema(mode, dim) {
     type: 'object',
     additionalProperties: false,
     required: ['findings'],
-    properties: { findings: findingsField(findingSchema(mode, dim)) },
+    properties: { findings: findingsField(findingSchema(mode, dim)), could_not_start: COULD_NOT_START },
   };
 }
 
@@ -1743,6 +1758,7 @@ const AC_REVIEW_SCHEMA = {
   properties: {
     ac: { type: 'array', items: AC_ENTRY_SCHEMA },
     findings: findingsField(findingSchema('code', { key: 'ac' })),
+    could_not_start: COULD_NOT_START,
   },
 };
 
@@ -1884,15 +1900,29 @@ function couldHaveGated(finding, mode) {
   return mode === 'plan' || finding.kind !== 'violation' || (finding.rule || {}).kind === 'architecture';
 }
 
-// uncheckedClaims(findings, mode) — which findings those are and what stood in the way,
-// on one line; '' when there is none. A text several share is written once.
-function uncheckedClaims(findings, mode) {
+// namesByText(entries) — `[name, text]` pairs on one line, `a, b: text; c: other`; a text
+// several share is written once. '' for no entry.
+function namesByText(entries) {
   const byText = new Map();
-  for (const f of (Array.isArray(findings) ? findings : []).filter((f) => couldHaveGated(f, mode))) {
-    const text = persistHeaderValue(f.found);
-    byText.set(text, (byText.get(text) || []).concat(persistHeaderValue(f.id)));
+  for (const [name, raw] of entries) {
+    const text = persistHeaderValue(raw);
+    byText.set(text, (byText.get(text) || []).concat(persistHeaderValue(name)));
   }
-  return Array.from(byText, ([text, ids]) => ids.join(', ') + ': ' + text).join('; ');
+  return Array.from(byText, ([text, names]) => names.join(', ') + ': ' + text).join('; ');
+}
+
+// uncheckedClaims(findings, mode) — which findings those are and what stood in the way,
+// on one line; '' when there is none.
+function uncheckedClaims(findings, mode) {
+  return namesByText((Array.isArray(findings) ? findings : []).filter((f) => couldHaveGated(f, mode)).map((f) => [f.id, f.found]));
+}
+
+// stoppedReviewers(coverage) — the reviewers of a round that could not read what they
+// were to review, with the error of each, as a cause on one line; '' when there is none.
+// A review with one is never an approval: it goes to a person, whatever the others found.
+function stoppedReviewers(coverage) {
+  const stopped = coverage && Array.isArray(coverage.stopped) ? coverage.stopped : [];
+  return stopped.length ? 'reviewers that could not start: ' + namesByText(stopped.map((s) => [s.dimension, s.error])) : '';
 }
 
 // stripQuote(finding) — a shallow copy with the `quote` KEY ABSENT (not set to
@@ -2327,6 +2357,8 @@ function consolidationSummaryClause(consolidation) {
 //     degenerate full-coverage numbers of a later healthy round), else the last
 //     round. Plan rounds precede code rounds — the plan gate runs to completion
 //     before the code gate starts.
+//   stopped    — the reviewers of that round that could not start, each with its
+//     error (see stoppedReviewers). Present only when there is one.
 //   complete   — did EVERY round run every selected dimension?
 //   everIncomplete — the inverse.
 //   acTableAbsent  — did ANY round lose its `ac` dimension? (Always false in
@@ -2368,6 +2400,7 @@ function buildReviewCoverage(coverageRounds, planCoverage) {
     incomplete: incompletes.length ? reported : null,
     last: last,
   };
+  if (reported.stopped) out.stopped = reported.stopped;
   // The cross-provider finder pass, only when some round ran one: the last
   // round whose cross entry has a failure, else the last round that has one —
   // the same "report the gap, not a later healthy round" rule as above.
@@ -3972,18 +4005,19 @@ function persistEscalationFinding(r) {
 // `resolveReviewers` over `PLAN_TARGET_REVIEWERS`; a post-hoc strip of the
 // survivors would be a second mechanism policing the first.
 
-// planEscalationCauses(survivors, prior) — what a finished plan review leaves to a
-// person, one text for each finding:
+// planEscalationCauses(survivors, prior, coverage) — what a finished plan review leaves
+// to a person, one text for all reviewers that could not start (stoppedReviewers), since
+// no edit of the plan makes it readable, and then one for each finding:
 //   * a `confirmed` defect that contradicts the recorded Intent: what the work is for
 //     is not the planner's to change;
 //   * a `confirmed` violation of an `architecture` rule the round before confirmed too,
 //     or the planner disputed: another round would not settle it. `prior` is
 //     `{ confirmed, disputed }`, lists of `ruleKey`s (the driver's `priorRules`), and
 //     absent on a first round.
-function planEscalationCauses(survivors, prior) {
+function planEscalationCauses(survivors, prior, coverage) {
   const p = prior || {};
   const holds = (list, key) => Array.isArray(list) && list.indexOf(key) !== -1;
-  const causes = [];
+  const causes = [stoppedReviewers(coverage)].filter((cause) => cause !== '');
   for (const f of Array.isArray(survivors) ? survivors : []) {
     if (!hasBlocking([f])) continue;
     if (f.contradictsIntent === true) {
@@ -3998,24 +4032,25 @@ function planEscalationCauses(survivors, prior) {
   return causes;
 }
 
-// classifyPlanOutcome(survivors, prior) — map plan survivors onto the canonical outcome
-// vocabulary, first match:
+// classifyPlanOutcome(survivors, prior, coverage) — map plan survivors onto the canonical
+// outcome vocabulary, first match. `coverage` is the pipeline's; without it every
+// reviewer counts as having started.
 //   * something only a person can decide (planEscalationCauses) → 'escalated'
 //   * any other `confirmed` finding                             → 'rework'
 //   * a claim nobody could check                                → 'escalated'
 //   * otherwise                                                 → 'reviewed'
-function classifyPlanOutcome(survivors, prior) {
+function classifyPlanOutcome(survivors, prior, coverage) {
   const list = Array.isArray(survivors) ? survivors : [];
-  if (planEscalationCauses(list, prior).length > 0) return 'escalated';
+  if (planEscalationCauses(list, prior, coverage).length > 0) return 'escalated';
   if (hasBlocking(list)) return 'rework';
   return list.some((f) => couldHaveGated(f, 'plan')) ? 'escalated' : 'reviewed';
 }
 
-// planEscalationReason(survivors, prior) — what a person has to decide, on one line:
+// planEscalationReason(survivors, prior, coverage) — what a person has to decide, on one line:
 // the causes above and the claims nobody could check. '' when there is neither.
-function planEscalationReason(survivors, prior) {
+function planEscalationReason(survivors, prior, coverage) {
   const unchecked = uncheckedClaims(survivors, 'plan');
-  return planEscalationCauses(survivors, prior)
+  return planEscalationCauses(survivors, prior, coverage)
     .concat(unchecked ? ['nobody could check ' + unchecked] : [])
     .join('; ');
 }
@@ -4353,7 +4388,8 @@ async function checkClaims(units, mode, context, o) {
 //      resolveReviewers — an omitted list means the set for the target kind,
 //      or all of them when no kind is stated),
 //   2. runs one finder agent per selected reviewer IN PARALLEL (stage 1),
-//      RETRYING a finder that resolves null exactly once — in `code` mode the
+//      RETRYING a finder that resolves null, or says that it could not start,
+//      exactly once — in `code` mode the
 //      `ac` dimension's finder returns the AC_REVIEW_SCHEMA shape instead of a
 //      bare findings array, and its `ac` table is captured,
 //   3. BARRIERS on stage 1 and flattens every dimension's findings into ONE
@@ -4494,7 +4530,8 @@ function buildReviewPipeline(mode, deps) {
     // coverage would be nondeterministic, exactly the thing the runtime forbids
     // alongside the wall-clock and randomness globals. Each thunk writes only
     // its own `attempts[di]`, so the arrays derived from it are total-ordered.
-    const attempts = dims.map((d) => ({ dimension: d.key, ran: false, retried: false, error: null }));
+    // `stopped` is the last error with which the reviewer said that it could not start.
+    const attempts = dims.map((d) => ({ dimension: d.key, ran: false, retried: false, error: null, stopped: null }));
     // The cross pass's own participation record, index-keyed for the same
     // reason. Kept APART from `attempts`, which alone feeds the same-provider
     // coverage counts, the every-dimension throw and reviewEvidenceComplete.
@@ -4515,6 +4552,14 @@ function buildReviewPipeline(mode, deps) {
         // and so is the options object, so every dispatch carries its own
         // explicit `model:` and stays visible to a labelled-call-site sweep.
         const findSchema = finderSchema(mode, dim);
+        // Is `reply` no review? It is none when there is none, and when the reviewer
+        // says in it that it could not start.
+        const reviewedNothing = (reply) => {
+          if (reply === null || reply === undefined) return true;
+          const error = nonBlank(reply.could_not_start);
+          if (error !== undefined) rec.stopped = error;
+          return error !== undefined;
+        };
         let found;
         try {
           found = await _finder(findPrompt(mode, dim, ctx), {
@@ -4534,8 +4579,9 @@ function buildReviewPipeline(mode, deps) {
           rec.error = 'threw';
           throw e;
         }
-        if (found === null || found === undefined) {
-          // RETRY EXACTLY ONCE. `agent()` resolves null only AFTER the runtime
+        if (reviewedNothing(found)) {
+          // RETRY EXACTLY ONCE. What stopped a reviewer may have passed (a lock, a
+          // checkout being written). And `agent()` resolves null only AFTER the runtime
           // has exhausted its OWN internal retries, so this second-order retry is
           // the first one lane code controls. Finders are read-only and
           // idempotent, so re-dispatching one is safe. A null cannot be
@@ -4563,7 +4609,13 @@ function buildReviewPipeline(mode, deps) {
             throw e;
           }
         }
-        if (found === null || found === undefined) {
+        if (reviewedNothing(found)) {
+          if (rec.stopped !== null) {
+            // The coverage carries the error. Not a throw: a runtime whose `parallel`
+            // rejects would end the review without a result.
+            rec.error = 'could not start';
+            return null;
+          }
           // An UNKNOWN model id makes agent() RESOLVE to null rather than throw
           // (spike consequence 3), and so does a transient API death. A resolved
           // null would sail through as `(null && …) || []` → [], i.e. a silently
@@ -4582,7 +4634,8 @@ function buildReviewPipeline(mode, deps) {
         }
         // PARTICIPATED. A valid-but-EMPTY payload (`{ findings: [] }`, or
         // `{ ac: [], findings: [] }`) counts as participation: the dimension ran
-        // and found nothing. Only null/undefined is non-participation.
+        // and found nothing. Only null/undefined and a reply with `could_not_start`
+        // are non-participation.
         if ((isAcDimension && (!Array.isArray(found.ac) || !found.ac.every((row) => row && typeof row.criterion === 'string' && typeof row.evidence === 'string' && row.evidence.trim().length > 0 && ['PASS', 'FAIL', 'PARTIAL'].includes(row.status)))) ||
             !findingsOk(found, isAcDimension)) {
           rec.error = 'invalid structured output';
@@ -4622,6 +4675,10 @@ function buildReviewPipeline(mode, deps) {
             rec.error = 'null';
             return null;
           }
+          if (nonBlank(found.could_not_start) !== undefined) {
+            rec.error = 'could not start';
+            return null;
+          }
           // Validate the shape the finder's schema requires: AC_REVIEW_SCHEMA
           // requires only `ac` (its `findings` is optional), so a code-mode `ac`
           // cross reply with no `findings` is healthy and contributes none.
@@ -4649,7 +4706,11 @@ function buildReviewPipeline(mode, deps) {
     // dimension fails — regardless of whether models are configured — so a
     // wholesale failure is never gated away. Only the MESSAGE branches, so the
     // misconfiguration text naming the `[models]` bindings stays recognisable.
-    if (dims.length > 0 && perDimension.every((d) => d === null || d === undefined)) {
+    //
+    // A reviewer that said why it could not start is an answer, so the review ends with
+    // a result that carries it, and the consumer's outcome escalates (stoppedReviewers).
+    const stopped = attempts.filter((a) => !a.ran && a.stopped !== null).map((a) => ({ dimension: a.dimension, error: a.stopped }));
+    if (dims.length > 0 && stopped.length === 0 && perDimension.every((d) => d === null || d === undefined)) {
       throw new Error(
         'review-refute-fix: every ' + mode + ' dimension finder failed' +
           (findModel
@@ -4696,6 +4757,8 @@ function buildReviewPipeline(mode, deps) {
       // TABLE" clause on every healthy follow-up.
       acTableAbsent: mode === 'code' && !followUp && acDimensionRan !== true,
     };
+    // Present ONLY when a reviewer could not start. Each is in `failed` too.
+    if (stopped.length) coverage.stopped = stopped;
     // Present ONLY on a follow-up round, so every other round's coverage object
     // is what it was. `reviewEvidenceComplete` reads it.
     if (followUp) coverage.followUp = true;
@@ -5134,7 +5197,7 @@ const evidence = { coverage: review.coverage, acTable: review.acTable, survivors
 let outcome = classifyOutcome({ planFindings: [], codeReviews: [survivors], acTable: review.acTable, evidence: evidence })
 if (failure) outcome = 'escalated'
 // NAME what escalated rather than reporting the bare predicate: the evidence that is
-// missing, and each claim nobody could check with the text of what stood in the way.
+// missing, the reviewers that could not start with their error, and each claim nobody could check with the text of what stood in the way.
 // The commonest missing evidence is a caller-supplied `reviewers` set with no `ac` in
 // it: the outcome cannot approve without an acceptance-criteria table, and a message
 // that did not say so left the caller with a park and no cause. Nothing here REFUSES
@@ -5150,6 +5213,7 @@ if (!failure && outcome === 'escalated') {
       : reviewCoverage && reviewCoverage.acTableAbsent === true
         ? 'required review evidence is incomplete: the ac reviewer did not run, so there is no acceptance-criteria table to approve against — include ac in reviewers, or omit the key to run them all'
         : 'required review evidence is incomplete',
+    stoppedReviewers(reviewCoverage),
     unchecked ? 'nobody could check ' + unchecked : '',
   ].filter((cause) => cause !== '').join('; ')
 }

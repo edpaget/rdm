@@ -36,6 +36,9 @@ enum Cross {
     AllNull,
     /// `null` for the named dimension, [`Cross::Empty`]'s reply for the rest.
     NullFor(&'static str),
+    /// Says that it could not start for the named dimension, [`Cross::Empty`]'s
+    /// reply for the rest.
+    StoppedFor(&'static str),
     /// One finding that would gate, `<dim>-1`, for every dimension (the `ac` cross
     /// finder also returns a FAIL row, which must never reach the AC table).
     Gating,
@@ -70,10 +73,17 @@ fn fleet(
         Label::CrossFind { dim } => match &cross {
             Cross::AllNull => Reply::Null,
             Cross::NullFor(d) if *d == dim => Reply::Null,
-            Cross::Empty | Cross::NullFor(_) if mode == "code" && dim == "ac" => {
+            Cross::StoppedFor(d) if *d == dim => {
+                Reply::Value(json!({ "findings": [], "could_not_start": "no such commit" }))
+            }
+            Cross::Empty | Cross::NullFor(_) | Cross::StoppedFor(_)
+                if mode == "code" && dim == "ac" =>
+            {
                 Reply::Value(json!({ "ac": ac_rows(), "findings": [] }))
             }
-            Cross::Empty | Cross::NullFor(_) => Reply::Value(json!({ "findings": [] })),
+            Cross::Empty | Cross::NullFor(_) | Cross::StoppedFor(_) => {
+                Reply::Value(json!({ "findings": [] }))
+            }
             Cross::AcOnly if mode == "code" && dim == "ac" => {
                 Reply::Value(json!({ "ac": ac_rows() }))
             }
@@ -389,63 +399,68 @@ fn cross_unset_dispatches_todays_fleet() {
 }
 
 #[test]
-fn null_cross_finder_recorded_and_named() {
+fn a_cross_finder_without_a_review_is_recorded_and_named() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let agent = fleet("code", none, false, Cross::NullFor("correctness"), &[]);
-        let out = js.review_ok(
-            "code",
-            &agent,
-            json!({ "target": "x", "crossFindModel": "gw/other-1" }),
-        )?;
-        let keys = dims(&mut js, "code")?;
-        let coverage = out["coverage"].clone();
-        check_eq!(
-            coverage["cross"]["failed"].clone(),
-            json!(["correctness"]),
-            "the null cross finder is a failed cross entry"
-        );
-        check_eq!(
-            coverage["cross"]["ran"].clone(),
-            json!(
-                keys.iter()
-                    .filter(|d| *d != "correctness")
-                    .collect::<Vec<_>>()
-            ),
-            "the other cross finders ran"
-        );
-        check_eq!(
-            coverage["cross"]["model"].clone(),
-            json!("gw/other-1"),
-            "the entry names the cross model"
-        );
-        check_eq!(
-            coverage["complete"].clone(),
-            json!(true),
-            "same-provider coverage is still complete"
-        );
-        let clause = js.call("coverageSummaryClause", vec![coverage.clone()])?;
-        check_eq!(
-            clause,
-            json!(" [cross finder failed: correctness]"),
-            "the raw round's summary clause names it"
-        );
-        let projected = js.call("buildReviewCoverage", vec![json!([coverage]), Value::Null])?;
-        let clause = js.call("coverageSummaryClause", vec![projected])?;
-        check_eq!(
-            clause,
-            json!(" [cross finder failed: correctness]"),
-            "the projection's summary clause names it"
-        );
-        check_eq!(
-            agent
-                .calls()
-                .iter()
-                .filter(|c| c.label == "find-cross:code:correctness")
-                .count(),
-            1,
-            "the pipeline does not retry a cross finder"
-        );
+        for cross in [
+            Cross::NullFor("correctness"),
+            Cross::StoppedFor("correctness"),
+        ] {
+            let agent = fleet("code", none, false, cross, &[]);
+            let out = js.review_ok(
+                "code",
+                &agent,
+                json!({ "target": "x", "crossFindModel": "gw/other-1" }),
+            )?;
+            let keys = dims(&mut js, "code")?;
+            let coverage = out["coverage"].clone();
+            check_eq!(
+                coverage["cross"]["failed"].clone(),
+                json!(["correctness"]),
+                "it is a failed cross entry"
+            );
+            check_eq!(
+                coverage["cross"]["ran"].clone(),
+                json!(
+                    keys.iter()
+                        .filter(|d| *d != "correctness")
+                        .collect::<Vec<_>>()
+                ),
+                "the other cross finders ran"
+            );
+            check_eq!(
+                coverage["cross"]["model"].clone(),
+                json!("gw/other-1"),
+                "the entry names the cross model"
+            );
+            check_eq!(
+                coverage["complete"].clone(),
+                json!(true),
+                "same-provider coverage is still complete"
+            );
+            let clause = js.call("coverageSummaryClause", vec![coverage.clone()])?;
+            check_eq!(
+                clause,
+                json!(" [cross finder failed: correctness]"),
+                "the raw round's summary clause names it"
+            );
+            let projected = js.call("buildReviewCoverage", vec![json!([coverage]), Value::Null])?;
+            let clause = js.call("coverageSummaryClause", vec![projected])?;
+            check_eq!(
+                clause,
+                json!(" [cross finder failed: correctness]"),
+                "the projection's summary clause names it"
+            );
+            check_eq!(
+                agent
+                    .calls()
+                    .iter()
+                    .filter(|c| c.label == "find-cross:code:correctness")
+                    .count(),
+                1,
+                "the pipeline does not retry a cross finder"
+            );
+        }
         Ok(())
     });
 }

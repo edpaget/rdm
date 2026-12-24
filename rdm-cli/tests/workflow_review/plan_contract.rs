@@ -13,9 +13,9 @@ use crate::plan_driver::{drive_real, plan_repo};
 use crate::plan_fixture::{PlanRepo, Run};
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, Failure, Js, Lib, PLAN_ENGINE, Reply, broken_step, bundle_reply, contradiction, find,
-    ids, listed, merge, missing_citation, observation, place, plant, run_driver, run_real,
-    structural,
+    Agent, Failure, Js, Label, Lib, PLAN_ENGINE, Reply, broken_step, bundle_reply, contradiction,
+    find, ids, listed, merge, missing_citation, observation, parse_label, place, plant,
+    planted_reply, run_driver, run_real, structural,
 };
 
 const ARCHITECTURE: &str = "docs/architecture.md";
@@ -48,10 +48,16 @@ fn earlier(repo: &PlanRepo) -> Result<Value, Failure> {
     ])
 }
 
-/// The one plan step that breaks the rule `anchor` of the document `source`.
-fn breaks(source: &str, anchor: &str) -> Value {
+/// The one step that breaks the rule `anchor` of the document `source`, as
+/// `reviewer` reports it.
+fn breaks_for(reviewer: &str, source: &str, anchor: &str) -> Value {
     let rule = json!({ "source": source, "anchor": anchor, "text": "Never do that." });
-    json!({ "architectural-fit": [broken_step("step", source, json!({ "rule": rule }))] })
+    json!({ reviewer: [broken_step("step", source, json!({ "rule": rule }))] })
+}
+
+/// [`breaks_for`] the one reviewer of a plan that judges its rules.
+fn breaks(source: &str, anchor: &str) -> Value {
+    breaks_for("architectural-fit", source, anchor)
 }
 
 /// A round of review of plan `p` that confirms `found`, with the earlier
@@ -277,21 +283,155 @@ fn the_prompts_name_a_command_that_prints_the_items_tags() {
     });
 }
 
-/// A pinned checkout that cannot be verified is one claim, and nobody can check
-/// it: editing the plan would not repair a pin.
+// --- A reviewer that could not start --------------------------------------------------------------
+
+const UNREADABLE: &str = "fatal: not a git repository";
+
+/// [`Agent::planted`] in which each reviewer of `stopped` could not read what
+/// it was to review, and says so beside whatever is planted for it.
+fn stopping(stopped: &[&str], found: Value, verdicts: Value) -> Agent {
+    let stopped: Vec<String> = stopped.iter().map(|s| (*s).to_owned()).collect();
+    Agent::scripted(move |call| {
+        let reply = planted_reply(&found, &verdicts, call);
+        match (parse_label(&call.label), reply) {
+            (Label::Find { dim, .. }, Reply::Value(own)) if stopped.contains(&dim) => {
+                Reply::Value(merge(&[own, json!({ "could_not_start": UNREADABLE })]))
+            }
+            (_, reply) => reply,
+        }
+    })
+}
+
+/// It reviewed nothing, so neither a check that succeeds later nor a finding it
+/// could not substantiate makes the plan approved.
 #[test]
-fn a_checkout_that_cannot_be_verified_goes_to_a_person() {
+fn a_plan_that_a_reviewer_could_not_read_is_not_approved() {
     run_real(|lib| {
-        let found = json!({ "code-change": [
-            missing_citation("pin", "the pinned checkout", json!({}))] });
-        let error = "fatal: not a git repository";
-        let verdicts = json!({ "pin": { "verdict": "could-not-run", "found": error } });
-        let (r, _) = engine(lib, json!({}), found, verdicts)?;
+        let mut js = Js::open(lib)?;
+        let pin = |extra: Value| json!([missing_citation("pin", "the pinned checkout", extra)]);
+        for (what, own) in [
+            ("nothing else", json!([])),
+            (
+                "a finding that its refuter cannot reproduce",
+                pin(json!({})),
+            ),
+            (
+                "a finding that quotes no place",
+                pin(json!({ "places": [] })),
+            ),
+        ] {
+            for (stopped, named) in [
+                (
+                    &["code-change", "confirmation", "architectural-fit"][..],
+                    "code-change, confirmation, architectural-fit",
+                ),
+                (&["confirmation"][..], "confirmation"),
+            ] {
+                let found: Value = stopped
+                    .iter()
+                    .map(|dim| ((*dim).to_owned(), own.clone()))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into();
+                let gone = json!({ "pin": { "verdict": "not-reproduced", "found": "the command succeeds" } });
+                let agent = stopping(stopped, found, gone);
+                let r = run_driver(lib, PLAN_ENGINE, plan_args(json!({})), &agent)?
+                    .map_err(Failure::Js)?;
+                let cause = format!("reviewers that could not start: {named}: {UNREADABLE}");
+                check_eq!(
+                    (r["outcome"].clone(), r["reason"].clone()),
+                    (json!("escalated"), json!(format!("[plan] {cause}"))),
+                    "{what}, from {named}: {r}"
+                );
+                check_eq!(
+                    r["coverage"]["failed"],
+                    json!(stopped),
+                    "{what}, from {named}: it counts as not having run"
+                );
+
+                let repo = plan_repo()?;
+                let review = land_plan(&repo, &r)?;
+                check_eq!(review["verdict"], json!("request-changes"), "{what}");
+                check_eq!(
+                    recorded(&mut js, &review)?
+                        .get("review-gate")
+                        .map(|gate| gate.header["whatFails"].clone()),
+                    Some(json!(format!("The review escalated: {cause}"))),
+                    "{what}, from {named}: the review says so"
+                );
+                let plan =
+                    repo.json(&["plan", "show", "p", "--project", "prv", "--format", "json"])?;
+                check_eq!(plan["status"], json!("changes-requested"), "{what}: {plan}");
+            }
+        }
+        Ok(())
+    });
+}
+
+/// What the others confirmed is kept, but a repair by the planner would not
+/// make the document readable.
+#[test]
+fn a_reviewer_that_could_not_start_escalates_beside_a_confirmed_finding() {
+    run_real(|lib| {
+        let found = json!({ "code-change": [contradiction("c", json!({}))] });
+        let agent = stopping(&["confirmation"], found, json!({}));
+        let r = run_driver(lib, PLAN_ENGINE, plan_args(json!({})), &agent)?.map_err(Failure::Js)?;
         check_eq!(r["outcome"], json!("escalated"), "{r}");
+        check_eq!(ids(&r, "findings"), ["c"], "the finding is kept");
+        Ok(())
+    });
+}
+
+#[test]
+fn every_kind_of_target_escalates_when_a_reviewer_could_not_start() {
+    run_real(|lib| {
+        for (target, stopped, named) in [
+            (
+                json!({ "implementationPlan": true, "planFile": "/work/plan.md" }),
+                &["code-change", "confirmation", "architectural-fit"][..],
+                "code-change, confirmation, architectural-fit",
+            ),
+            (
+                json!({ "roadmap": "r", "phase": "phase-1-x", "priorReviews": [] }),
+                &["scope", "specification", "acceptance-criteria"][..],
+                "scope, specification, acceptance-criteria",
+            ),
+            (
+                json!({ "task": "t", "priorReviews": [] }),
+                &["scope"][..],
+                "scope",
+            ),
+        ] {
+            let axes = json!({ "rdmBin": rdm_bin(), "project": "prv", "persist": false });
+            let agent = stopping(stopped, json!({}), json!({}));
+            let args = merge(&[axes, target.clone()]);
+            let r = run_driver(lib, PLAN_ENGINE, args, &agent)?.map_err(Failure::Js)?;
+            check_eq!(
+                (r["outcome"].clone(), r["reason"].clone()),
+                (
+                    json!("escalated"),
+                    json!(format!(
+                        "[plan] reviewers that could not start: {named}: {UNREADABLE}"
+                    ))
+                ),
+                "{target}: {r}"
+            );
+        }
+
+        // In a sweep, the document that was not read and no other.
+        let args = json!({ "rdmBin": rdm_bin(), "project": "prv", "roadmap": "r", "persist": false,
+                           "phases": [{ "stem": "phase-1-x", "priorReviews": [] }] });
+        let agent = stopping(&["scope"], json!({}), json!({}));
+        let r = run_driver(lib, PLAN_ENGINE, args, &agent)?.map_err(Failure::Js)?;
+        let units: Vec<Value> = r["units"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|u| json!([u["ident"], u["outcome"]]))
+            .collect();
         check_eq!(
-            r["reason"],
-            json!(format!("[plan] nobody could check pin: {error}")),
-            "the person sees the error"
+            units,
+            [json!(["r", "reviewed"]), json!(["phase-1-x", "escalated"])],
+            "{r}"
         );
         Ok(())
     });
@@ -382,6 +522,66 @@ fn an_architecture_rule_broken_twice_goes_to_a_person() {
                 (json!(outcome), json!(reason)),
                 "{what}"
             );
+        }
+        Ok(())
+    });
+}
+
+/// A phase has a history of its own, whether the caller names it as the target
+/// or as one entry of a roadmap sweep.
+#[test]
+fn an_architecture_rule_a_phase_breaks_twice_goes_to_a_person() {
+    run_real(|lib| {
+        let repo = plan_repo()?;
+        let run = |target: Value, anchor: &str| {
+            let axes = json!({ "rdmBin": rdm_bin(), "project": "prv", "roadmap": "r",
+                               "rules": rules(), "persist": true });
+            // A reviewer of the phase that the roadmap's own document does not get.
+            let found = breaks_for("acceptance-criteria", ARCHITECTURE, anchor);
+            let agent = panel(found, json!({}), None);
+            run_driver(lib, PLAN_ENGINE, merge(&[axes, target]), &agent)?.map_err(Failure::Js)
+        };
+        let first = run(
+            json!({ "phase": "phase-1-x", "priorReviews": [] }),
+            "RULE-1",
+        )?;
+        check_eq!(first["outcome"], json!("rework"), "the first time: {first}");
+        check_eq!(first["reason"], json!(""), "the planner's to repair");
+        land_plan(&repo, &first)?;
+
+        let earlier = repo.reviews_on("prv", "phase/r/phase-1-x")?;
+        check_eq!(earlier.len(), 1, "the round before");
+        for (form, target) in [
+            (
+                "the target",
+                json!({ "phase": "phase-1-x", "priorReviews": earlier }),
+            ),
+            (
+                "in a sweep",
+                json!({ "phases": [{ "stem": "phase-1-x", "priorReviews": earlier }] }),
+            ),
+        ] {
+            for (anchor, outcome, reason) in [
+                (
+                    "RULE-1",
+                    "escalated",
+                    "[plan] step breaks docs/architecture.md#RULE-1 again",
+                ),
+                ("RULE-2", "rework", ""),
+            ] {
+                let r = run(target.clone(), anchor)?;
+                let units = r["units"].as_array().cloned().unwrap_or_default();
+                let phase = units.iter().find(|u| u["ident"] == json!("phase-1-x"));
+                check_eq!(
+                    phase.map(|u| (
+                        u["round"].clone(),
+                        u["outcome"].clone(),
+                        u["reason"].clone()
+                    )),
+                    Some((json!(2), json!(outcome), json!(reason))),
+                    "{form}, {anchor}: {r}"
+                );
+            }
         }
         Ok(())
     });
@@ -505,6 +705,20 @@ fn a_failed_round_hides_no_confirmation() {
             Ok(())
         })?;
         check_eq!(last["outcome"], json!("escalated"), "{last}");
+
+        let last = broken_around(lib, |repo| {
+            let fleet = ["code-change", "confirmation", "architectural-fit"];
+            let agent = stopping(&fleet, json!({}), json!({}));
+            let args = plan_args(json!({ "priorReviews": earlier(repo)? }));
+            let unread = run_driver(lib, PLAN_ENGINE, args, &agent)?.map_err(Failure::Js)?;
+            land_plan(repo, &unread)?;
+            Ok(())
+        })?;
+        check_eq!(
+            last["outcome"],
+            json!("escalated"),
+            "nobody could start: {last}"
+        );
         Ok(())
     });
 }

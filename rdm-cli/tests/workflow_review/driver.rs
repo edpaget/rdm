@@ -2311,6 +2311,60 @@ fn failed_reviewers_escalation_persists_the_failure() {
     });
 }
 
+/// A reviewer that could not read the change reviewed nothing, however clean
+/// the others found it.
+#[test]
+fn a_change_that_a_reviewer_could_not_read_is_not_approved() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let error = "error: the head is not in the source";
+        for stopped in [
+            &["tests"][..],
+            &["ac"][..],
+            &[
+                "ac",
+                "correctness",
+                "tests",
+                "architecture",
+                "api-docs",
+                "changelog",
+                "security",
+            ][..],
+        ] {
+            let stops = stopped.to_vec();
+            let agent = Agent::scripted(move |call| {
+                let dim = call.label.split(':').nth(2).unwrap_or_default();
+                let row = json!({ "criterion": "AC1", "status": "PASS", "evidence": "tested" });
+                let ac = if dim == "ac" {
+                    json!({ "ac": [row] })
+                } else {
+                    json!({})
+                };
+                let stop = if stops.contains(&dim) {
+                    json!({ "could_not_start": error })
+                } else {
+                    json!({})
+                };
+                Reply::Value(merge(&[json!({ "findings": [] }), ac, stop]))
+            });
+            let r = escalate(lib, &fx.roadmap_pin, &json!({ "gate": true }), &agent, true)?;
+            let cause = format!(
+                "reviewers that could not start: {}: {error}",
+                stopped.join(", ")
+            );
+            check!(
+                r["reason"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(&cause)),
+                "the reason names them and the error: {r}"
+            );
+            let (_, gate) = land_escalation(&fx, &fx.roadmap_pin, &r)?;
+            check!(gate.contains(&cause), "and so does the review: {gate}");
+        }
+        Ok(())
+    });
+}
+
 /// AC3: persisting never changes what an escalation reports.
 #[test]
 fn escalation_result_is_unchanged_by_persist() {

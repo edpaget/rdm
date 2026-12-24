@@ -5,7 +5,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {createRun, safeGit, rdmEnvironment} from './codex-runtime-state.mjs';
 import {runCodex, boundedParallel} from './codex-process.mjs';
 import {runEstimate} from './codex-runtime-estimate.mjs';
-import {buildReviewPipeline, classifyOutcome, shellQuote, resolveReviewers, uncheckedClaims, worktreePreamble} from '../shared/review.mjs';
+import {buildReviewPipeline, classifyOutcome, shellQuote, resolveReviewers, stoppedReviewers, uncheckedClaims, worktreePreamble} from '../shared/review.mjs';
 import {runPlanReviewDriver} from '../shared/plan-review.mjs';
 const hash = text => createHash('sha256').update(text).digest('hex');
 const tiers = ['small','medium','large','frontier'];
@@ -112,8 +112,12 @@ export function createReviewWorktree(ctx, {head}) {
   };
 }
 
-/** Is the review whole? A claim nobody could check is an `escalated` result, not an incomplete one. */
+/**
+ * Is the review whole? A claim nobody could check, or a reviewer that could not read what
+ * it was to review, is an `escalated` result, not an incomplete one.
+ */
 function requireComplete(result, code = false) {
+  if (stoppedReviewers(result.coverage)) return;
   const acSelected = code && result.coverage?.selected?.includes('ac');
   if (result.coverage?.complete !== true || (acSelected && !result.acTable?.length)) throw new Error('Review incomplete: missing coverage or AC evidence');
 }
@@ -248,8 +252,10 @@ export async function reviewCode(ctx, spec, {worktree, ...deps}, models, initial
   if (safeGit(root,['rev-parse','HEAD']) !== head || (item && JSON.stringify(await readItem(ctx,spec.item)) !== JSON.stringify(item))) throw new Error('Review target changed during review');
   if (plan && JSON.stringify(await readApprovedPlan(ctx,spec.planSlug,spec.item,item)) !== JSON.stringify(plan)) throw new Error('Approved plan changed during review');
   requireComplete(result,true);
-  const outcome=classifyOutcome({codeReviews:[result.survivors],acTable:result.acTable});
-  return {...result,base,head,outcome,...(outcome === 'escalated' ? {reason:`nobody could check ${uncheckedClaims(result.survivors,'code')}`} : {})};
+  const stopped=stoppedReviewers(result.coverage), unchecked=uncheckedClaims(result.survivors,'code');
+  const outcome=stopped ? 'escalated' : classifyOutcome({codeReviews:[result.survivors],acTable:result.acTable});
+  const reason=[stopped,unchecked && `nobody could check ${unchecked}`].filter(Boolean).join('; ');
+  return {...result,base,head,outcome,...(outcome === 'escalated' ? {reason} : {})};
 }
 
 /** Run an explicitly authorized operation, writing durable evidence but no review gates. */

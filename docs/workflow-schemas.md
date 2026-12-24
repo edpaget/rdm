@@ -1310,8 +1310,11 @@ A place is `{ path, quote }`. In a plan review `path` is a document ref (`plan/<
 `architecture`, `architectural-fit` and follow-up reviewers may raise a `structural`
 finding.
 
-Finders return `{ findings: FINDING[] }`. The schema (`findingSchema(mode, dim)`) is
-one flat object, because the Codex transport sends only the first branch of an
+Finders return `{ findings: FINDING[], could_not_start? }`. `could_not_start` holds the
+error that kept the reviewer from reading what it was to review: the change, the
+checkout or the document. Such a reply is no review, whatever else is in it (see
+**Failure handling** below); a blank one counts as absent. The schema
+(`findingSchema(mode, dim)`) is one flat object, because the Codex transport sends only the first branch of an
 `anyOf`.
 
 The schema also accepts the list nested one level too deep,
@@ -1545,21 +1548,23 @@ Whether to batch it was measured in [`refuter-batching.md`](refuter-batching.md)
 ### What decides an outcome
 
 **A code review** (`classifyOutcome`), in this order: missing coverage or
-acceptance table gives `escalated`; an unmet criterion or a `confirmed` finding gives
+acceptance table gives `escalated` (a reviewer that could not start is missing
+coverage, and `reason` has its error); an unmet criterion or a `confirmed` finding gives
 `rework`; a claim that could have gated and is `could-not-run` gives `escalated`
 (`couldHaveGated`: not a broken rule that is only advice); else `reviewed`. `rework`
 comes before the unchecked claim because the review after it is a full one and raises
 the claim again.
 
-**A plan review** (`classifyPlanOutcome(survivors, prior)`), first match:
+**A plan review** (`classifyPlanOutcome(survivors, prior, coverage)`), first match:
 
 | | Condition | Outcome |
 |---|---|---|
-| 1 | a `confirmed` defect with `contradicts_intent` | `escalated` |
-| 2 | a `confirmed` violation of a rule of kind `architecture` that the last round confirmed too, or that the planner disputes | `escalated` |
-| 3 | any other `confirmed` finding | `rework` |
-| 4 | a claim that is `could-not-run` | `escalated` |
-| 5 | nothing of these | `reviewed` |
+| 1 | a reviewer that could not start (`coverage.stopped`): no edit of the plan makes it readable | `escalated` |
+| 2 | a `confirmed` defect with `contradicts_intent` | `escalated` |
+| 3 | a `confirmed` violation of a rule of kind `architecture` that the last round confirmed too, or that the planner disputes | `escalated` |
+| 4 | any other `confirmed` finding | `rework` |
+| 5 | a claim that is `could-not-run` | `escalated` |
+| 6 | nothing of these | `reviewed` |
 
 `planEscalationReason` names the cause and the findings, and the driver returns it as
 `reason` with the `[plan]` prefix. It also becomes the review's gate comment.
@@ -1573,9 +1578,9 @@ reviews already persisted on the document, each rule as `<source>#<anchor>` from
 
 - a rule is **confirmed** when a comment with disposition `confirmed` names it in the
   latest review that is a completed round. A completed round is a review that is not a
-  draft and whose body holds the pipeline's `Finder outputs:` line (`isCompletedRound`).
-  So a clean round in between makes the rule a first finding again, while a person's
-  review and a round that failed hide nothing;
+  draft and whose body holds the pipeline's `Finder outputs:` line, with at least one
+  reviewer that ran (`isCompletedRound`). So a clean round in between makes the rule a
+  first finding again, while a person's review and a round that failed hide nothing;
 - a rule is **disputed** when a comment that names it was resolved `wont-fix` with a
   reply, in any review that is not a draft. A comment the persist ladder closed has no
   reply, and disputes nothing.
@@ -2183,7 +2188,8 @@ review that could not be completed, whose text is also in `Why:` verbatim, or
 the `cause` of a finished one: what a person has to decide. In a code review
 it is followed by the causes the
 evidence names (an absent or empty acceptance-criteria table, the
-coverage clause). `persistReviewSummary` puts the cause after the escalation
+coverage clause, the reviewers that could not start with their errors).
+`persistReviewSummary` puts the cause after the escalation
 prefix. The review is submitted `request-changes`; `outcome`, `status`,
 `summary` and `reason` are classified before the ladder is built and are not
 changed by it.
@@ -2349,10 +2355,15 @@ agent-completion order — so the field is as deterministic as the rest of the
 `OUTCOME`. `total` is the number of reviewers `resolveReviewers` returned for
 this run (which, with no `signals`, is the fail-open full set), so it must never
 be compared against a hard-coded dimension count. A dimension lands in `failed`
-only when its finder resolved `null`/`undefined` on BOTH attempts (see **Failure
-handling** below); a valid-but-empty payload (`{ findings: [] }`) PARTICIPATED
-and is never a failure. `acDimensionRan` is `null` in `plan` mode and whenever
+only when neither attempt of its finder was a review: each resolved
+`null`/`undefined` or carried `could_not_start` (see **Failure handling** below); a
+valid-but-empty payload (`{ findings: [] }`) PARTICIPATED and is never a failure. `acDimensionRan` is `null` in `plan` mode and whenever
 `ac` was not selected, which forces `acTableAbsent` false there.
+
+**`stopped`**, `[{ dimension, error }]`, is there only when a reviewer of the round could
+not start. Each is in `failed` too, and `error` is the last one it reported.
+`buildReviewCoverage` carries it from the reported round, and
+`stoppedReviewers(coverage)` words it as a cause.
 
 A **follow-up** round (see "Source-bound standalone code review" below) adds one
 key, `followUp: true`, and reports `selected: ['follow-up']` with
@@ -2380,8 +2391,9 @@ into mechanical Bash prompts (plan-review's round-note write, the optional gate'
 `rdm-wf-review-refute-fix.js`'s driver the consolidation clause comes before it, so a
 run that has both produces a deterministic string.
 
-Non-participation is **recorded, never gated on**. A transient API blip must not
-stall the autonomous lane, while the record keeps the reduced coverage auditable
+Non-participation without a stated error is **recorded, never gated on**. (A reviewer in
+`stopped` is the exception: it escalates a plan review as well as a code review.) A
+transient API blip must not stall the autonomous lane, while the record keeps the reduced coverage auditable
 after the fact. `coverage` therefore reaches exactly three places — the returned
 `coverage`/`reviewCoverage` field, the `summary` string (and via it the derived
 `reason`), and log lines — and nothing else: it is never an input to
@@ -2449,6 +2461,14 @@ also drops one that matches a task closed `wont-fix` (`recordWontFixed`), as
 **Failure handling.** A refuter crash is not proof of refutation, nor of a defect. The
 call is made once more, and after that its findings are `could-not-run`.
 
+A **finder** that could not read what it was to review stops and returns
+`could_not_start` with the error. It reviewed nothing, so it is handled as one that
+returned nothing: its findings are dropped, it is retried once like the `null` below,
+and then it is in `coverage.failed` and, with its error, in `coverage.stopped`. No
+refuter is asked about it, since a command that succeeds later does not make up for the
+review. The review then escalates, in both modes, also when no reviewer could start: the
+wholesale-failure guard below throws only when none of them said why.
+
 A **finder** that resolves `null`/`undefined` is **retried exactly once** (same
 prompt, same options, label suffixed `:retry`). `agent()` resolves null only
 AFTER the runtime has exhausted its own internal retries, so this second-order
@@ -2469,7 +2489,8 @@ recorded in `coverage.failed`. Because the record is surfaced in the summary, a
 3-of-7 review can never be mistaken for a clean 7-of-7 — which it silently was
 before this contract existed.
 
-The wholesale-failure guard — EVERY selected dimension resolving null — throws
+The wholesale-failure guard — EVERY selected dimension resolving null, and none with a
+`could_not_start` — throws
 rather than reporting a clean review, and is **model-INDEPENDENT**: only its
 message branches, keeping the recognisable `check the [models] tier bindings`
 text on the model path. This mattered because `lib/plan-review.mjs` used to
@@ -2677,9 +2698,9 @@ the refuter prompts call — takes a `mode` (`'code'` | `'plan'`) alongside `con
 `context.sourceCommand` is set, it renders mode-specific instructions: `code` mode's text is
 unchanged from before this pin existed (resolve the change and review the committed `base..head`
 range); `plan` mode's new text tells the reviewer to run the pinned `rdm review source` command
-itself. A finder whose command fails reports one `defect` with `missing: "the pinned checkout"` and the
-command's error. The refuter runs the command again, and when that fails too the verdict is
-`could-not-run`, so the review escalates with the error: no edit of the plan can repair a pin. For the exact wording see the `plan` branch of `reviewTargetBlock` in `.claude/workflows/lib/review.mjs`.
+itself. A finder whose command fails returns `could_not_start` with the command's error, so the
+review escalates with it (see **Failure handling** in § `OUTCOME` (review pipeline)): no edit of the
+plan can repair a pin. For the exact wording see the `plan` branch of `reviewTargetBlock` in `.claude/workflows/lib/review.mjs`.
 
 `parsePlanArgs` (`.claude/workflows/lib/plan-review.mjs`) accepts four new, optional, structured-key-
 only args reusing the code-review engine's own flat names rather than a nested shape: `source` (the
@@ -3224,7 +3245,8 @@ parked or escalated unit whose review was incomplete surfaces that in the
 `rdm review blocked` queue for free. A run in which every dimension ran keeps a
 byte-unchanged summary — the clause is empty.
 
-Non-participation is **recorded, never gated on**: an incomplete review can still
+Non-participation is **recorded, never gated on**, except for a reviewer that could not
+start (`stopped`), which escalates: an incomplete review can still
 yield `reviewed`, and `classifyOutcome` receives nothing new (a `coverage` key
 never enters any `classifierInput`, and the rework/revise loop predicates never
 consult it), so a transient API blip cannot stall the lane. What it can no longer

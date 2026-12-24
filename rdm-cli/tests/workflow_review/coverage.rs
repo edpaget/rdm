@@ -148,6 +148,65 @@ fn empty_payload_not_retried() {
     });
 }
 
+/// A reviewer that says it could not start is asked once more, like one that
+/// did not answer, and only a reply that reviewed something settles it.
+#[test]
+fn a_reviewer_that_could_not_start_is_asked_once_more() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let stop = |error: &str| Some(json!({ "findings": [], "could_not_start": error }));
+        let clean = Some(json!({ "findings": [] }));
+        for (mode, dim) in [("code", "tests"), ("plan", "scope")] {
+            for (what, replies, error) in [
+                ("then reads it", vec![stop("locked"), clean.clone()], None),
+                (
+                    "twice",
+                    vec![stop("locked"), stop("no such commit")],
+                    Some("no such commit"),
+                ),
+                (
+                    "then does not answer",
+                    vec![stop("locked"), None],
+                    Some("locked"),
+                ),
+                (
+                    "after no answer",
+                    vec![None, stop("locked")],
+                    Some("locked"),
+                ),
+                (
+                    "a blank reason is none",
+                    vec![Some(json!({ "findings": [], "could_not_start": " " }))],
+                    None,
+                ),
+            ] {
+                let attempts = replies.len();
+                let agent = scripted(vec![(dim, replies)]);
+                let out = js.review_ok(mode, &agent, ctx())?;
+                let coverage = &out["coverage"];
+                let label = format!("find:{mode}:{dim}");
+                check_eq!(
+                    agent.calls_with(&label).len(),
+                    attempts,
+                    "{mode}, {what}: calls"
+                );
+                check_eq!(
+                    coverage["complete"],
+                    json!(error.is_none()),
+                    "{mode}, {what}: {coverage}"
+                );
+                let stopped = error.map(|e| json!([{ "dimension": dim, "error": e }]));
+                check_eq!(
+                    coverage.get("stopped").cloned(),
+                    stopped,
+                    "{mode}, {what}: with its last reason"
+                );
+            }
+        }
+        Ok(())
+    });
+}
+
 fn dead_dimensions_recorded(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
     let all = dims(&mut js, "code")?;

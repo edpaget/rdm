@@ -177,7 +177,9 @@ distinct from selecting it and failing to obtain its evidence. Failed selected
 coverage and missing selected AC evidence are incomplete runs, never clean
 approvals. A claim that could hold the work back and that nobody could check ends the run
 normally with the outcome `escalated`, unless something else makes it `rework`, and
-`reason` names the claim and what stood in the way. A normal
+`reason` names the claim and what stood in the way. So does a reviewer, in either
+review, that could not read what it was to review: it is asked once more, and then the
+outcome is `escalated` in any case, and `reason` has its error. A normal
 nonzero shell lookup is retained in raw evidence but may be followed by a valid
 completed judgment; interrupted commands, failed tools, and failed Codex turns
 still stop execution.
