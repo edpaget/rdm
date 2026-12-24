@@ -589,6 +589,24 @@ fn pull_conflicting_shows_items() {
         .output()
         .unwrap();
 
+    // With uncommitted work there is no merge to resolve: the conflict is
+    // named, and that is all.
+    let merging = dir.path().join(".git/MERGE_HEAD");
+    std::fs::write(dir.path().join("draft.md"), "draft").unwrap();
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["remote", "pull", "origin"])
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("Nothing was changed"))
+        .stdout(predicate::str::contains("shared.md"));
+    assert!(!merging.exists());
+    let left = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+    assert_eq!(left("shared.md"), "local change");
+    assert_eq!(left("draft.md"), "draft");
+    std::fs::remove_file(dir.path().join("draft.md")).unwrap();
+
     // Pull should fail, reporting the conflict on stdout
     rdm()
         .arg("--root")
@@ -601,6 +619,7 @@ fn pull_conflicting_shows_items() {
         .stdout(predicate::str::contains("conflict"))
         .stdout(predicate::str::contains("shared.md"));
 
+    assert!(merging.exists());
     let _ = bare_dir;
 }
 
