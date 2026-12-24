@@ -1,46 +1,92 @@
 ---
-title: Layering and storage
+title: Layering
 kind: architecture
 stages: [plan, implement, review]
-scope: ["rdm-*/**"]
+scope: ["rdm-*/src/**", "rdm-*/Cargo.toml"]
 ---
 
 ### PRINCIPLE-1 — Core Is the Source of Truth
 
-Each domain rule lives in the extension crate (`rdm-ext-*`) that owns it, with that feature's business logic, its kinds' typed models and their parsing; `rdm-core` holds only the shared layer that more than one extension must agree on, over the mechanism in `rdm-kernel`. **All plan-repo persistence is abstracted behind the `Store` trait** — core never reads or writes a plan document directly, and the storage implementations live in separate crates (`rdm-store-fs`, `rdm-store-git`). CLI and server crates are thin layers that wire a concrete store to an extension host, dispatch its operations and format output.
+Each domain rule lives in one place: the extension crate (`rdm-ext-*`) that owns it, or `rdm-core` when more than one extension must agree on it.
 
-- **The kernel holds mechanism; core holds the shared layer.** The `rdm-kernel` crate holds the mechanism rdm is built on: generic documents and the frontmatter reader and writer, the kind registry, `rdm:` links, the edge table, tags, the read-only source port, the relocate primitive that moves a document between layouts as one changeset (`rdm_kernel::relocate`), and the store, session and lock machinery. It names no domain kind — no roadmap, phase, task, plan, review or run — and depends on no other rdm crate, so the compiler enforces that boundary. `rdm-core` holds the shared layer that [`docs/extension-architecture.md` § What the shared crates hold, and why](../extension-architecture.md#what-the-shared-crates-hold-and-why) lists, and declares no kind: every kind is declared by the extension that owns it (`rdm_host::Extension::kinds`), a host builds on `rdm_core::vocabulary::base_registry()`, and the registry an adapter reads is the one its extension host assembled. Dependencies flow adapters → `rdm-core` → `rdm-kernel`, and `rdm-core` re-exports nothing from the kernel: a crate that names a kernel item depends on `rdm-kernel` and imports it from there. The backends and the git adapter do not reach `rdm-core`: `rdm-store-fs` depends on `rdm-kernel` only, `rdm-git` on `rdm-kernel` and `rdm-process`, and `rdm-store-git` on `rdm-kernel`, `rdm-git` and `rdm-store-fs`. The extension host, `rdm-host`, depends on `rdm-kernel` only, so it cannot see a domain kind; an extension crate (`rdm-ext-*`) depends on `rdm-host`, `rdm-core`, `rdm-kernel` and the shared `rdm-extkit` (glue, not an extension), and never on another extension crate — one extension reaches another only through the host's `call`. Four crates add one non-extension dependency each: `rdm-ext-runs` depends on `rdm-transcript`, `rdm-ext-agents` on `rdm-process`, `rdm-ext-web` on `rdm-html` (the rendering it shares with `rdm-server`, which depends on `rdm-host` and `rdm-kernel` only), and `rdm-ext-worktrees` on `rdm-git`, for the code-repository compositions behind its local operations (`worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`), which the `rdm worktree` and `rdm verify run` commands run. A non-local operation, such as `worktree.status` or `review.source`, still reads git only through the host's workspace ports. `rdm-process` runs a program that must end in time, for every crate that has to: it depends on no rdm crate, and uses the filesystem only for the unnamed temporary files that hold what the program prints, which are no plan data.
-- **A feature moved out of core keeps its domain logic in its extension crate.** Under step 7 of the [extension migration](../extension-architecture.md), a feature leaves `rdm-core` whole: its operations, refusals, JSON and rendering live in its `rdm-ext-*` crate, and both its command and its host operations call that crate, so the crate is that feature's one source of truth. Runs and cost were first (`rdm-ext-runs`), then agent-config (`rdm-ext-agent-config`), search with the backlog report (`rdm-ext-search`), the `reviewed` gate (`rdm-ext-gates`), reviews with their anchors and change reviews (`rdm-ext-reviews`), plans (`rdm-ext-plans`), worktrees with the review-source pin and `verify run` (`rdm-ext-worktrees`), tasks with their transitions and merge (`rdm-ext-tasks`), roadmaps and phases with their statuses, ordering, archive, promote, next and tree (`rdm-ext-roadmaps`), links with link check, backlinks and the link migration (`rdm-ext-links`), project source updates and the describe listing (`rdm-ext-projects`), and the tag inventory (`rdm-ext-search`). Each kind's declaration and typed view live in the extension that owns it (`kind`, `model`, `io`: `rdm_ext_tasks`, `rdm_ext_plans`, `rdm_ext_roadmaps`, `rdm_ext_reviews`, `rdm_ext_runs`), the review kind's commit-reference hook among them. The worktree observation vocabulary the worktrees and gates extensions exchange (`rdm_core::worktree`) and the kind-generic status write (`rdm_core::ops::status_write`, whose sibling baseline the item's owner supplies) stay in core. Other extensions read those kinds only through host operations, `PlanItems` or the registry: every other extension reads tasks, roadmaps and phases only through the host's `task.*`, `roadmap.*` and `phase.*` operations, and plans and reviews only through the plans extension's `plan.*` and the reviews extension's `review.*` operations (the gate, `plan show`, `phase show`, `task show`, search, and review start and submit), by the one shared helper `rdm-extkit` carries for reading plan items through the host (`rdm_extkit::items::PlanItems`). Of the extensions, only the reviews extension reads reviews through `list_reviews` and only the plans extension reads plans through `list_plans`; `PlansByItem` stays in `rdm_ext_plans::io` for the repository's devtools. Reading Claude Code's transcripts and accounting for their tokens is not plan data at all, so it lives in `rdm-transcript`, which depends on no rdm crate.
-- **What the shared crates hold, and why.** Below the extensions, `rdm-core` (over `rdm-kernel`) holds what more than one extension must agree on. [`docs/extension-architecture.md` § What the shared crates hold, and why](../extension-architecture.md#what-the-shared-crates-hold-and-why) lists it module by module, each with the reason it is shared. Each is shared because extension crates never depend on one another, so whatever two of them must agree on lives below them.
-- **New interfaces dispatch host operations.** Whether it's a new frontend or a WASM module, a new interface builds an extension host and calls its operations, as `rdm-cli` and `rdm-server` do. It does not duplicate logic, and does not call an extension crate directly: `rdm-server` depends on no `rdm-ext-*` crate.
-- **Core has no knowledge of its consumers or its storage backend.** `rdm-core` and `rdm-kernel` must never depend on `rdm-cli`, `rdm-server`, `rdm-store-fs`, or any interaction-layer crate. Dependencies flow strictly downward. Core reads and writes plan data through the `Store` trait, never through concrete I/O types.
-- **Formatting belongs in core when reusable.** Display logic that multiple interfaces and kinds need (e.g., `render_numbered_body()`, the label helpers roadmaps and tasks share) lives in `rdm-core::display`. A moved feature's output lives in its extension crate with the rest of the feature (`rdm_ext_roadmaps::display::view`, say). Interface-specific formatting (e.g., terminal colors, HTML templates) stays in the consuming crate.
-- **Direct I/O in core and the kernel is confined to two non-plan-data categories.** The `Store` trait abstracts *plan documents*; it was never the seam for machinery that must exist before, around, or outside a store. Core and the kernel therefore touch `std::fs` directly in exactly two cases, and no others:
-  - **(a) Locating the plan repo** — `rdm-core/src/root.rs` and global-config resolution. The root has to be resolved before a `Store` can be constructed, so this cannot go through one.
-  - **(b) Out-of-band coordination state** — `rdm-kernel/src/session/{lease,journal,process}.rs` and `rdm-kernel/src/lock.rs`. These are records and lock files under `.git/rdm/`, deliberately never committed, whose whole job is to *guard* a store flush, a commit or a discard. Routing them through the store would both stage coordination bookkeeping as plan data and be circular: the tree lock cannot be acquired through the flush it protects.
+#### What each layer holds
 
-  Emitting artifacts outside a plan repo, once a third category, is no longer core's: the consumer-repo emitter is the `rdm-ext-agent-config` crate, which writes skill and plugin trees into a *consumer's* source repo. That repo is not a plan repo and has no store. The crate's carve-out is its local operation, `agent-config.emit`, which `rdm agent-config` runs: it writes the generated content with `std::fs` from the adapter's process, then runs the superseded-workflow cleanup (`resolve_superseded_workflows`); its generators return content and touch no filesystem.
+| Layer | Holds |
+|---|---|
+| Kernel, `rdm-kernel` | Mechanism: generic documents and their frontmatter, the kind registry, `rdm:` links, the edge table, tags, the read-only source port, the relocate primitive, and the store, session and lock machinery. It names no domain kind |
+| Core, `rdm-core` | What more than one extension must agree on. It declares no kind, and re-exports nothing from the kernel |
+| Extension, `rdm-ext-*` | One feature whole: its rules, operations, refusals, JSON and rendering, and the declaration, typed model and parsing of each kind it owns |
+| Adapter, `rdm-cli` and `rdm-server` | Wiring a store to an extension host, dispatching operations and formatting output ([`PRINCIPLE-2`](adapters.md#principle-2--interaction-layers-are-thin-adapters)) |
 
-  The `rdm-ext-agents` crate has the other carve-out outside core: its local operations, `agent.*`, keep one record for each agent session on rdm's list, and a lock file, in the user's state directory (`$XDG_STATE_HOME/rdm/agents`). The record of a session in the user's editor may hold the command that shows it, which `agent.focus` runs. A session exists on one machine and belongs to no project, so its record is machine-local state and no plan data.
+[What the shared crates hold, and why](../extension-architecture.md#what-the-shared-crates-hold-and-why) lists core's modules, each with the reason it is shared.
 
-  Anything representing plan data goes through the `Store`, without exception. A new direct-I/O module in core or the kernel must fall into one of these two categories and name which one in its module docs; anything else belongs in an I/O crate.
+- **A feature's crate is its one source of truth.** Its command and its host operations both call it.
+- **The host assembles the kind registry.** It starts from `rdm_core::vocabulary::base_registry()` and adds the kinds each extension declares (`rdm_host::Extension::kinds`). An adapter reads the registry of its host.
+- **Claude Code's transcripts are not plan data.** Reading them and counting their tokens lives in `rdm-transcript`.
+
+#### What each crate may depend on
+
+A crate depends only on crates its arrows point to:
+
+```mermaid
+flowchart TD
+    cli[rdm-cli] --> server[rdm-server]
+    cli --> ext["rdm-ext-*"]
+    cli --> core[rdm-core]
+    cli --> host[rdm-host]
+    cli --> storegit[rdm-store-git]
+    cli --> storefs[rdm-store-fs]
+    cli --> git[rdm-git]
+    server --> core
+    server --> host
+    server --> html[rdm-html]
+    server --> storegit
+    server --> storefs
+    server --> git
+    ext --> extkit[rdm-extkit]
+    ext --> core
+    ext --> host
+    ext -. "rdm-ext-web only" .-> html
+    ext -. "rdm-ext-worktrees only" .-> git
+    ext -. "rdm-ext-runs only" .-> transcript[rdm-transcript]
+    extkit --> core
+    extkit --> host
+    html --> host
+    storegit --> storefs
+    storegit --> git
+    core --> kernel[rdm-kernel]
+    host --> kernel
+    storefs --> kernel
+    git --> kernel
+```
+
+- **Any crate drawn above `rdm-kernel` may depend on it directly,** and does so to name a kernel item. Only the crates that depend on nothing else show the arrow. `rdm-kernel` and `rdm-transcript` depend on no rdm crate.
+- **The graph covers `[dependencies]`.** Tests may depend on more, and so may `rdm-devtools`, which is not shipped.
+- **An extension never depends on another extension.** It reaches one through the host's `call`.
+- **`rdm-server` depends on no extension.** It learns of them from its host.
+- **Core and the kernel know neither their consumers nor their storage backend.** Backends, `rdm-git` and `rdm-host` do not reach core, so they cannot see a domain type.
+
+#### Crossing between extensions
+
+- **An extension reads another's kinds through the host,** by operations such as `task.*`, `roadmap.*`, `phase.*`, `plan.*` and `review.*`, by the helper `rdm_extkit::items::PlanItems`, or by the registry. Of the extensions, only the owner calls its readers, such as `list_plans` and `list_reviews`; `rdm-devtools` may call them too.
+- **An operation reads git through the host's workspace ports.** The exception is a local operation of `rdm-ext-worktrees` (`worktree.add`, `worktree.remove`, `verify.run` and the like), which `rdm worktree` and `rdm verify run` run and which uses `rdm-git` itself.
+
+#### New interfaces and formatting
+
+- **A new interface builds an extension host and calls its operations,** whether it is a frontend or a WASM module. It repeats no logic and calls no extension crate directly.
+- **Formatting goes where it is reused.** Display logic more than one kind and interface need lives in `rdm_core::display`, and a feature's output in its extension. Formatting for one interface, such as terminal colors or HTML templates, stays in the crate of that interface.
+
+#### Direct I/O
+
+Everything that represents plan data goes through the `Store`, without exception ([`PRINCIPLE-3`](storage.md#principle-3--io-lives-behind-the-store-trait)). Core and the kernel use `std::fs` directly in two cases only, both of which a store depends on:
+
+- **(a) Locating the plan repo:** resolving its root and the configuration, in core. This happens before a `Store` can be built.
+- **(b) Out-of-band coordination state:** the session lease and journal and the lock files under `.git/rdm/`, in the kernel. They are never committed. They guard a flush, a commit or a discard, so they cannot go through the flush they guard, and must not be staged as plan data.
+
+A new module with direct I/O in core or the kernel fits one of these cases and names it in its module docs. Anything else belongs in an I/O crate. A third case needs a change to this document.
+
+`rdm-ext-agent-config` is exempt in one operation. `agent-config.emit`, which `rdm agent-config` runs, writes skills and plugin files into a consumer's source repository, and removes the workflows a newer one superseded. That repository is not a plan repo and has no store. The operation is local, so it writes from the adapter's process. The crate's generators return content and touch no file.
 
 #### Why
 
-A single source of truth prevents logic drift between interfaces. When the rules for parsing a phase document or validating a status transition live in one place, every consumer gets the fix or feature automatically. Duplicated logic is a bug waiting to diverge. Keeping plan-data I/O behind the `Store` trait makes the domain logic pure and testable — every test of it runs in-memory with no filesystem setup or cleanup. The carve-outs are drawn narrowly for the same reason the rule exists: each one is machinery a store depends on rather than data a store holds, so pushing it behind the trait would buy no testability and would invert the dependency.
-
-### PRINCIPLE-3 — I/O Lives Behind the Store Trait
-
-All **plan-repo** persistence in `rdm-core` goes through the `Store` trait. Core never touches `std::fs`, `std::io`, or any concrete I/O type to read or write a plan document. Storage implementations live in dedicated crates outside core.
-
-- **`Store` is the only seam for plan data.** Core reads, writes, and deletes plan documents through this trait — it has no other path to them. The plan-repo port (`PlanRepo`, below) is not generic over `Store`: a store that has one offers it through `VersionedStore::plan_repo`.
-- **Implementations are separate crates.** `rdm-store-fs` provides `FsStore` (filesystem with atomic writes via temp-file + rename). `rdm-store-git` provides `GitStore` (wraps `FsStore` and adds git commits). New backends (e.g., S3, SQLite) would be new crates implementing `Store`.
-- **Staging semantics are built in.** `Store::write()` and `Store::delete()` stage changes; `Store::commit()` flushes them atomically. Reads see staged changes before commit (read-your-own-writes). This lets core batch mutations without partial writes hitting disk.
-- **The traits and the machinery live in the kernel.** `Store`, `VersionedStore`, the plan-repo port (`store::repo::PlanRepo`: the session's changeset, merges and remotes, which `rdm-store-git`'s `GitStore` implements and a store offers through `VersionedStore::plan_repo`), `MemoryStore`, the staging overlay, the session journal and the file locks are in `rdm-kernel`. The backends are still separate crates; they implement the kernel's traits, returning `rdm_kernel::Result`. `rdm-store-fs` depends on `rdm-kernel` only; `rdm-store-git` depends on `rdm-kernel`, `rdm-git` and `rdm-store-fs`, and `rdm-git` on `rdm-kernel` and `rdm-process`, so `rdm-store-git` reaches no `rdm-core` at all.
-- **`MemoryStore` is a first-class implementation.** The in-memory store in the kernel is not a test mock — it is a complete `Store` implementation with full staging semantics. Core tests use it directly.
-- **Store *machinery* is not store *data*.** The PRINCIPLE-1 carve-outs — repo-root resolution, the `.git/rdm/` session lease/journal, the two lock primitives of `rdm_kernel::lock`, and `rdm-ext-agent-config`'s local operation, which writes a consumer's repo and cleans up its superseded workflows, and `rdm-ext-agents`' machine-local session records — reach the filesystem directly and are closed to extension without amending this document. The session and lock machinery live in the kernel rather than in a backend crate because more than one backend needs the same behavior and duplicating a concurrency state machine across `rdm-store-fs` and `rdm-store-git` is the failure mode this rule exists to prevent. They are deliberately mechanism-only: no domain types, no plan-document knowledge, no `Store` access. The two lock primitives differ in what not getting the lock means. `lock::FileLock` is the kernel's exclusive file lock, for a section nothing else protects. It has three callers: the filesystem store's tree lock, which refuses the write when it cannot have it; the git store's sync lock (`<git-dir>/rdm/sync.lock`, `rdm-store-git/src/remote.rs`), which one fetch, pull or push holds from beginning to end and which refuses the second one; and the agent launcher's lock (`rdm-ext-agents/src/state.rs`), which one command that changes the session records (`launch`, `stop`, `register`, `unregister`) holds so that one label names one session; a launch in an editor also holds it while the user's editor command runs. `lock::AdvisoryLock` is a best-effort lock file that only spares the common case a wasted attempt: its caller, the scoped commit, goes on without it, because the compare-and-swap on HEAD underneath is what makes it correct. The store's locks are category (b) of PRINCIPLE-1; the launcher's belongs to its machine-local records.
-- **Locks are taken in one order.** The sync lock, which only a fetch, a pull and a push take, then the tree lock (`FsStore::lock_tree`), then the store's in-process lock on its root, then a commit's or the journal's own lock. No extension is called, and none is waited for, while any of them is held; an extension's call may take them. So a request's turn with a shared extension process (`rdm-host/src/executable/turn.rs`) comes before all of them; the sync lock never meets one, because the host refuses `remote.*` from inside another call. The sync lock is held while a remote answers, so nothing that writes, commits or discards may take it. The table of those turns and the edge cache's lock (`rdm_host::EdgeCache`) are held only for a lookup or an update, with nothing taken, read or called meanwhile. So are those on the state and the kept files of the index of last commits (`rdm_host::HistoryIndex`). Its update turn, the third, is held while git reads new commits: a call may take it while it has its turn with an extension process, never the reverse, and whoever holds it takes no store lock and calls no extension. The agent launcher's lock meets none of these: nothing writes to a store and no other extension is called while it is held.
-
-#### Why
-
-Keeping I/O out of the library makes core a pure-logic crate: no filesystem assumptions, no cleanup, no platform-specific behavior. Tests run in microseconds against `MemoryStore`. The trait boundary also makes the storage backend a deployment decision — CLI users get git-backed storage, the server gets filesystem storage, and tests get in-memory storage, all without changing a line of business logic.
+When a rule lives in one place, every consumer gets each fix to it. A duplicated rule will diverge. The compiler enforces the layers: the kernel cannot name a domain type, because it depends on nothing that has one. Direct I/O is limited to what a store depends on: behind the trait, that code would be no easier to test, and the dependency would run the wrong way.

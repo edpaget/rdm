@@ -234,7 +234,7 @@ Practice rules such as TDD have no reliable detector and stay advisory at diff t
 
 Specs and guidance documents are read from the source repo **at a revision** (a review's base, the
 default branch head, or a pinned SHA). `Store` abstracts plan-repo documents only
-([`PRINCIPLE-3`](standards/layering.md#principle-3--io-lives-behind-the-store-trait)), so guidance is read through the separate read-only source
+([`PRINCIPLE-3`](standards/storage.md#principle-3--io-lives-behind-the-store-trait)), so guidance is read through the separate read-only source
 port that `rdm:src/` links and `change/` reviews also use; specs would be read the same way.
 
 ## Non-goals

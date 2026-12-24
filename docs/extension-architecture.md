@@ -65,7 +65,7 @@ already means git hooks and `.claude/hooks`. Neither word is used below.
 - `Store` and `VersionedStore` (`rdm-kernel/src/store/mod.rs`), the filesystem
   and git backends, the overlay, staging, the flush precondition, the advisory
   lock, sessions and the per-session changeset journal. These are already
-  mechanism-only ([`PRINCIPLE-3`](standards/layering.md#principle-3--io-lives-behind-the-store-trait))
+  mechanism-only ([`PRINCIPLE-3`](standards/storage.md#principle-3--io-lives-behind-the-store-trait))
   and move as they are.
 - **The plan-repo port** (`rdm-kernel/src/store/repo.rs`): `PlanRepo`, the
   plan repo's version control beyond its documents — the session's
