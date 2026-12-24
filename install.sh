@@ -8,8 +8,10 @@
 #
 # Options:
 #   --version <tag>  Install a specific release (default: latest).
-#   --dir <path>     Install into <path> instead of the cargo-dist default
-#                    ($CARGO_HOME/bin or ~/.cargo/bin).
+#   --dir <path>     Put the rdm binary directly in <path>, creating it if
+#                    needed, instead of in $CARGO_HOME/bin or ~/.cargo/bin.
+#                    Shell profiles are left alone, so add <path> to PATH
+#                    yourself, and no install receipt is written.
 #   --help           Print this help and exit.
 #
 # This is a thin wrapper around the cargo-dist shell installer published with
@@ -25,7 +27,7 @@ VERSION=""
 DIR=""
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -72,7 +74,14 @@ fi
 echo "Downloading rdm installer from ${URL}"
 
 if [ -n "$DIR" ]; then
-    curl --proto '=https' --tlsv1.2 -fsSL "$URL" | sh -s -- --install-dir "$DIR"
+    # Fetched first, not piped: a pipeline would hide a failed download.
+    INSTALLER=$(curl --proto '=https' --tlsv1.2 -fsSL "$URL")
+    # Either of these, when exported, would win over the unmanaged directory.
+    unset RDM_CLI_INSTALL_DIR CARGO_DIST_FORCE_INSTALL_DIR
+    # When the directory is CARGO_HOME the installer would use its bin/ instead;
+    # CARGO_HOME has no other effect on an unmanaged install.
+    printf '%s\n' "$INSTALLER" |
+        CARGO_HOME="$DIR/not-cargo-home" RDM_CLI_UNMANAGED_INSTALL="$DIR" sh
 else
     curl --proto '=https' --tlsv1.2 -fsSL "$URL" | sh
 fi

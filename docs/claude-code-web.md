@@ -153,9 +153,10 @@ phase is `done` with that source commit SHA recorded, then pushes the update
 back to the bare remote. Any regression in bootstrap, the SessionStart
 template, or the manual-land update path will fail it.
 
-It does **not** exercise `install.sh` (that requires network; it's covered
-by the `install-test.yml` CI workflow) and does **not** open a real PR. For
-the full live pass, see the manual checklist below.
+It does **not** exercise `install.sh` and does **not** open a real PR.
+`install.sh` has its own offline cases, `install_script` in the same test
+binary, and the `install-test.yml` CI workflow runs it against the latest
+release. For the full live pass, see the manual checklist below.
 
 ### Manual live run (optional)
 

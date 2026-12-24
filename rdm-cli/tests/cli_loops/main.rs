@@ -2,13 +2,15 @@
 //! sandboxed temp tree: the editor/plugin argv and JSON contract
 //! ([`plugin_loop`]), the Claude Code web bootstrap and land loop
 //! ([`claude_code_web`]), backlog grooming ([`backlog_groom`]), the document
-//! review revision loop ([`review_revision`]) and the one-worktree-per-roadmap
-//! review scoping ([`worktree_review`]).
+//! review revision loop ([`review_revision`]), the one-worktree-per-roadmap
+//! review scoping ([`worktree_review`]) and the release install script
+//! ([`install_script`]).
 //!
 //! Rust owns every fixture, command sequence, assertion and teardown; the
-//! only script executed is the shipped `SessionStart.sh` template. Ported
-//! from five retired shell harnesses (the plugin, Claude Code web,
-//! backlog-groom, review-revision and worktree-review loops); see
+//! only scripts executed are the shipped `SessionStart.sh` template and
+//! `install.sh`. All but [`install_script`] were ported from five retired
+//! shell harnesses (the plugin, Claude Code web, backlog-groom,
+//! review-revision and worktree-review loops); see
 //! `docs/test-migration-inventory.md` § 8.
 
 #[macro_use]
@@ -26,6 +28,7 @@ mod seeded_plan;
 
 mod backlog_groom;
 mod claude_code_web;
+mod install_script;
 mod plugin_loop;
 mod review_revision;
 mod worktree_review;

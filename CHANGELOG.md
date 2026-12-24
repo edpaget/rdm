@@ -285,6 +285,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`install.sh --dir <path>` works, and puts `rdm` directly in `<path>`.** It used to stop with `unknown option --install-dir`. It leaves shell profiles alone, so add `<path>` to `PATH` yourself, and it exits nonzero when the installer cannot be downloaded.
 - **Text quoted in a park reason or a review reply can no longer run as a shell command.** The `rdm-dispatch-phase`, `rdm-autopilot` and `rdm-review` skills showed such text inside double quotes, where a shell runs the backticks and `$(...)` that test output and findings often hold. They now pass it through a quoted heredoc.
 - **A pull, `rdm resolve` and aborting a merge no longer collide with other rdm processes.** They changed the working tree without the lock that writes, commits and discards take, so one of those could land in the middle. They now wait for each other. Hooks do not run for the merges and commits rdm makes there, because one that calls `rdm` would wait for its own parent.
 - **`rdm remote pull` of a branch the remote does not have says so.** It said "Already up to date".
