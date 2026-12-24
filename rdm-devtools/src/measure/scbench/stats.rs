@@ -48,8 +48,12 @@ impl SplitMix64 {
 
     /// A uniform index below `n` (`next_u64() % n`; the modulo bias is at
     /// most `n / 2^64`).
-    fn index(&mut self, n: usize) -> usize {
-        // `n` is a seed count, far below 2^32.
+    ///
+    /// # Panics
+    ///
+    /// When `n` is 0.
+    pub fn index(&mut self, n: usize) -> usize {
+        // A remainder of `n` fits its type.
         #[allow(clippy::cast_possible_truncation)]
         let i = (self.next_u64() % n as u64) as usize;
         i

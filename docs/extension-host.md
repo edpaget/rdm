@@ -667,6 +667,27 @@ The call's own staged writes count. A file is read again only when its stamp
 bytes are compared as they are, without line-ending conversion, as `rdm status`
 does.
 
+**What it costs.** Over a made-up history of 30,000 commits, 564 of them
+merges, that each change one to three of 2,000 documents of about 500 bytes:
+
+| | Median | 90th percentile |
+|---|---|---|
+| First walk, from `start` until a read is answered | 1,415 ms | |
+| First read after one new commit | 14.7 ms | 17.0 ms |
+| Read of all 2,000 documents, HEAD unchanged | 3.5 ms | 4.0 ms |
+| The first such read, which reads every file | 32.9 ms | |
+
+A release build, git 2.56.1, Apple M5 Max (18 cores), APFS, 2026-12-23,
+one-minute load average 8.3 to 9.9. Each cell is the median of three runs; a
+run has one walk, 20 new commits and 20 reads of every document. The read after
+a commit asks for the document the commit changed; two runs of `git` are most
+of it. To take them again, about 15 s a run:
+
+```sh
+cargo run --release -q -p rdm-devtools --bin rdm-measure -- \
+  history-index --commits 30000 --documents 2000 --updates 20
+```
+
 ## Workspace ports
 
 An operation never runs git itself — except a local operation, which acts

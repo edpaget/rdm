@@ -154,12 +154,17 @@ pub fn measure(options: &Options) -> Result<Report, String> {
 /// there is at least one.
 fn timings(first: Duration, later: &mut [Duration]) -> Timings {
     later.sort_unstable();
-    let rank = |percent: usize| later[(later.len() * percent).div_ceil(100).max(1) - 1];
     Timings {
         first,
-        median: rank(50),
-        p90: rank(90),
+        median: percentile(later, 50),
+        p90: percentile(later, 90),
     }
+}
+
+/// The nearest-rank `percent`th percentile of `sorted`, which holds at least
+/// one time.
+pub(super) fn percentile(sorted: &[Duration], percent: usize) -> Duration {
+    sorted[(sorted.len() * percent).div_ceil(100).max(1) - 1]
 }
 
 /// How many entries the "Referenced by" list of an HTML page has.
