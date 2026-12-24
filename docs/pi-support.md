@@ -169,10 +169,15 @@ do not trust the change.
 ## Cancelling
 
 Cancelling a call, or ending pi, ends its agents and the processes they started,
-including commands left running in the background. **There is one exception:** a
-process that has moved into a session of its own, as `setsid` or a daemon does,
-and whose parent has ended, keeps running. Nothing connects it to the agent any
-more, so you have to end it yourself.
+including commands left running in the background. To find these, the extension
+keeps a process `yes …/hold-…` in the process group of each command, for as long
+as others are in it.
+
+**There is one exception:** a process that has left the process group of its
+command, and whose parent has ended, keeps running. A daemon does that, and so
+does a command left in the background with `setsid`, `timeout` or job control
+(`set -m`). Nothing connects it to the agent any more, so you have to end it
+yourself.
 
 If pi itself is killed with SIGKILL, its agents end by themselves, but commands
 they left in the background may stay.

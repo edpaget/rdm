@@ -1,14 +1,14 @@
 // Runs one agent as its own pi process, over pi's RPC protocol.
 import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {basename, join} from 'node:path';
 import {StringDecoder} from 'node:string_decoder';
 import {fileURLToPath} from 'node:url';
 import {ANSWER_TOOL, ATTEMPTS, followAnswers} from './child.mjs';
 import {checkSchema} from './json-schema.mjs';
-import {stopAgent} from './processes.mjs';
+import {createHold, stopAgent} from './processes.mjs';
 
 /** Names the configuration of an agent's process, for the extension loaded in it. */
 export const AGENT_VARIABLE = 'RDM_PI_AGENT';
@@ -221,12 +221,11 @@ export async function runAgent({prompt, label, model, thinking, tools, cwd, sess
   }
   if (signal?.aborted) throw failed('cancelled');
   const directory = await mkdtemp(join(tmpdir(), 'rdm-pi-agent-'));
-  let child, connection, timer, onAbort;
+  let hold, child, connection, timer, onAbort;
   try {
-    const commands = join(directory, 'commands');
+    hold = await createHold(directory);
     const configuration = join(directory, 'agent.json');
-    await mkdir(commands);
-    await writeFile(configuration, JSON.stringify({extension: EXTENSION, commands, schema}));
+    await writeFile(configuration, JSON.stringify({extension: EXTENSION, hold: hold.path, schema}));
     const [program, ...first] = command;
     child = spawn(program, [...first, '--mode', 'rpc', '--no-session', '--session-id', sessionId,
       '--model', model, '--thinking', thinking,
@@ -251,7 +250,8 @@ export async function runAgent({prompt, label, model, thinking, tools, cwd, sess
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
-    if (child) await stopAgent(child, join(directory, 'commands'));
+    if (child) await stopAgent(child, hold.path);
+    await hold?.close();
     if (connection?.stderr) onStderr?.(connection.stderr);
     await rm(directory, {recursive: true, force: true});
   }

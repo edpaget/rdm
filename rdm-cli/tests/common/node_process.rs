@@ -127,8 +127,17 @@ pub fn js_ok(r: Result<Value, WorkflowError>, what: &str) -> Value {
 
 /// Whether `pid` still exists (`kill -0`).
 pub fn alive(pid: u32) -> bool {
+    exists(&pid.to_string())
+}
+
+/// Whether a process is still in the process group `pgid`.
+pub fn group_alive(pgid: u32) -> bool {
+    exists(&format!("-{pgid}"))
+}
+
+fn exists(target: &str) -> bool {
     Command::new("kill")
-        .args(["-0", &pid.to_string()])
+        .args(["-0", "--", target])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

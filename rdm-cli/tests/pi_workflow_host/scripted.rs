@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use rdm_devtools::workflow::{Host, PendingCall, WorkflowError, resolve_node};
 use serde_json::{Value, json};
 
-use crate::node_process::{Reaper, Root, gone_within, host_config, js_err, js_ok, read_pid, until};
+use crate::node_process::{
+    Reaper, Root, gone_within, group_alive, host_config, js_err, js_ok, read_pid, signal, until,
+};
 
 /// Overrides the time limit of each agent.
 const LIMIT_VARIABLE: &str = "RDM_PI_WORKFLOW_AGENT_TIMEOUT_MINUTES";
@@ -305,11 +307,23 @@ fn an_agent_fails_after_three_wrong_answers() {
     assert_eq!(started[0].turns, 3);
 }
 
+/// Leaves a job in the background that starts a process after a second, and
+/// ends. A second later the process writes its id to `late`: by then, every
+/// process that ran when the command ended is gone.
+pub const START_LATE: &str =
+    r#"sh -c 'sleep 1; sh -c "sleep 1; echo \$\$ > late; exec sleep 600" &' &"#;
+/// Starts a process in a process group of its own, writes its id to `apart`,
+/// and waits for it.
+const START_APART: &str = "bash -c 'set -m; sleep 600 & echo $! > apart; wait'";
+
 #[test]
 fn cancelling_fails_the_call_and_ends_the_agents() {
     let mut project = Project::new(json!([
         {"when": "commands", "turns": [[
             {"bash": "sleep 600 & echo $! > background"},
+            {"bash": START_LATE},
+            {"bash": format!("{START_APART} &")},
+            {"start": "echo $$ > pis-own; exec sleep 600"},
             {"bash": "trap '' TERM; echo $$ > running; while :; do sleep 1; done"},
         ]]},
         {"when": "stubborn", "ignoresSigterm": true, "turns": [[
@@ -325,30 +339,80 @@ fn cancelling_fails_the_call_and_ends_the_agents() {
     let controller = project.host.construct("AbortController", vec![]).unwrap();
     let signal = project.host.get_ref(&controller, "signal").unwrap();
     let call = project.start("both", json!({}), json!({}), signal);
-    let files =
-        ["background", "running", "stubborn"].map(|name| project.root.join("project").join(name));
+    let files = [
+        "background",
+        "late",
+        "apart",
+        "pis-own",
+        "running",
+        "stubborn",
+    ]
+    .map(|name| project.root.join("project").join(name));
     let _reaper = files.iter().fold(Reaper::new(&[]), |reaper, file| {
         reaper.pid_file(file.clone())
     });
     assert!(until(Duration::from_secs(60), || {
         files.iter().all(|file| read_pid(file).is_some())
     }));
-    let mut pids: Vec<u32> = files.iter().filter_map(|file| read_pid(file)).collect();
+    let mut pids: Vec<(PathBuf, u32)> = files
+        .iter()
+        .map(|file| (file.clone(), read_pid(file).unwrap()))
+        .collect();
     pids.extend(
         fs::read_dir(project.root.join("calls"))
             .unwrap()
             .map(|entry| {
-                let name = entry.unwrap().file_name();
-                name.to_str().unwrap().parse::<u32>().unwrap()
+                let dir = entry.unwrap().path();
+                let pid = dir.file_name().unwrap().to_str().unwrap().parse();
+                (dir, pid.unwrap())
             }),
     );
 
     project.host.invoke(&controller, "abort", vec![]).unwrap();
     let message = js_err(project.host.await_call(call), "a cancelled call").message;
     assert!(message.contains("cancelled"), "{message}");
-    for pid in pids {
-        assert!(gone_within(pid, Duration::from_secs(2)), "{pid} is alive");
+    for (process, pid) in pids {
+        let gone = gone_within(pid, Duration::from_secs(2));
+        assert!(gone, "{} is alive", process.display());
     }
+}
+
+#[test]
+fn ended_commands_leave_only_what_they_started() {
+    let background = ["one", "two", "three"];
+    let mut turn: Vec<Value> = background
+        .iter()
+        .map(|name| json!({"bash": format!("echo $$ >> shells; sleep 600 & echo $! > {name}")}))
+        .collect();
+    turn.extend(vec![json!({"bash": "echo $$ >> shells"}); 10]);
+    turn.push(json!({"start": "echo $$ > last"}));
+    turn.push(json!({"hang": true}));
+    let mut project = Project::new(json!([{"when": "", "turns": [turn]}]));
+    project.workflow("run", "return agent('run them')");
+    let _call = project.start("run", json!({}), json!({}), Host::undefined());
+    let background = background.map(|name| project.root.join("project").join(name));
+    let _reaper = background.iter().fold(Reaper::new(&[]), |reaper, file| {
+        reaper.pid_file(file.clone())
+    });
+    let last = project.root.join("project/last");
+    assert!(until(Duration::from_secs(60), || read_pid(&last).is_some()));
+
+    // The shells led their process groups, so these exist only as long as
+    // something else is in them.
+    let shells = fs::read_to_string(project.root.join("project/shells")).unwrap();
+    let shells: Vec<u32> = shells.lines().map(|id| id.parse().unwrap()).collect();
+    assert_eq!(shells.len(), 13);
+    let left = || shells.iter().filter(|shell| group_alive(**shell)).count();
+    // What marks an empty group goes after a later command.
+    assert!((3..=6).contains(&left()), "{} groups are left", left());
+
+    // Killed, the host can end nothing. Only the background commands stay.
+    drop(project.host);
+    for file in &background {
+        signal(&read_pid(file).unwrap().to_string(), "KILL");
+    }
+    let ended = until(Duration::from_secs(5), || left() == 0);
+    assert!(ended, "{} groups are left", left());
 }
 
 #[test]

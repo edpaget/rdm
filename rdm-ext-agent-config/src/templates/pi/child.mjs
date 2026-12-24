@@ -1,7 +1,6 @@
 // The side of the extension that runs inside an agent's own pi process.
-import {join} from 'node:path';
 import {validateSchema} from './json-schema.mjs';
-import {commandEnded} from './processes.mjs';
+import {createRelease, held} from './processes.mjs';
 
 /** The tool an agent gives its answer with. */
 export const ANSWER_TOOL = 'StructuredOutput';
@@ -40,10 +39,10 @@ export function followAnswers() {
 
 /**
  * Registers what `runAgent` configured for this agent: the answer tool, when it
- * asked for an answer of a given shape, and a record of each shell command's
- * process group, which pi makes the shell's own process id.
+ * asked for an answer of a given shape, and shell commands whose processes
+ * `stopAgent` can find.
  */
-export function registerAgent(pi, {schema, commands}) {
+export function registerAgent(pi, {schema, hold}) {
   if (schema) {
     const follow = followAnswers();
     pi.on('turn_end', (turn, ctx) => {
@@ -63,15 +62,11 @@ export function registerAgent(pi, {schema, commands}) {
       },
     });
   }
-  const files = new Map();
+  const release = createRelease(hold);
   pi.on('tool_call', event => {
-    if (event.toolName !== 'bash') return;
-    const file = join(commands, String(files.size + 1));
-    files.set(event.toolCallId, file);
-    event.input.command = `echo $$ > '${file.replaceAll("'", "'\\''")}'\n${event.input.command}`;
+    if (event.toolName === 'bash') event.input.command = held(event.input.command, hold);
   });
   pi.on('tool_execution_end', async event => {
-    const file = files.get(event.toolCallId);
-    if (file) await commandEnded(file);
+    if (event.toolName === 'bash') await release();
   });
 }

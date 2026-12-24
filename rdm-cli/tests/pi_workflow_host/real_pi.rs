@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::node_process::{Reaper, Root, gone_within, read_pid, signal, until};
 use crate::sandbox::{Sandbox, rdm_bin};
-use crate::scripted::{COUNT_SCHEMA, emit};
+use crate::scripted::{COUNT_SCHEMA, START_LATE, emit};
 
 /// How long pi gets for one step, on a loaded machine.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -661,7 +661,7 @@ fn an_answer_may_take_any_branch_of_its_schema() {
 /// An agent that leaves a process in the background, and then runs a command
 /// that ignores SIGTERM. The files name the processes, its own pi first.
 const BUSY: &str = "busy";
-const BUSY_FILES: [&str; 3] = ["agent", "background", "running"];
+const BUSY_FILES: [&str; 4] = ["agent", "background", "late", "running"];
 
 fn busy_agent() -> Conversation {
     conversation(
@@ -671,6 +671,7 @@ fn busy_agent() -> Conversation {
                 "bash",
                 json!({"command": "echo $PPID > agent; sleep 600 & echo $! > background"}),
             ),
+            Reply::Tool("bash", json!({"command": START_LATE})),
             Reply::Tool(
                 "bash",
                 json!({"command": "trap '' TERM; echo $$ > running; sleep 600"}),
@@ -679,7 +680,7 @@ fn busy_agent() -> Conversation {
     )
 }
 
-fn busy_project() -> (Project, [PathBuf; 3]) {
+fn busy_project() -> (Project, [PathBuf; 4]) {
     let mut project = Project::new(vec![calls_workflow("busy", json!({})), busy_agent()]);
     project.workflow(
         "busy",

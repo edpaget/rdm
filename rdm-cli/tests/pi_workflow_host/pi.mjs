@@ -5,9 +5,10 @@
 // whose `when` occurs in the first prompt plays its turns in order, and the
 // last one again after that. A turn is one message of the model, as a list of
 // steps: `{text}`, `{answer}`, `{error}`, `{bash}`, `{sleep}` (seconds),
-// `{exit}` (a code) and `{hang}`. A turn that called a tool is followed by the
-// next one, as in pi, unless it only gave an accepted answer. Any other ends
-// the prompt.
+// `{exit}` (a code), `{hang}` and `{start}`, a command that pi itself starts, in
+// a process group of its own, as a model provider can. A turn that called a tool
+// is followed by the next one, as in pi, unless it only gave an accepted answer.
+// Any other ends the prompt.
 //
 // Started with the test's directory before pi's own arguments. Records them,
 // its environment, its prompts and its number of turns under `calls/<pid>/`
@@ -65,6 +66,7 @@ const steps = {
     await once(spawn('sh', ['-c', input.command], {detached: true, stdio: 'ignore'}), 'exit');
     return {};
   }),
+  start: command => {spawn('sh', ['-c', command], {detached: true, stdio: 'ignore'});},
   sleep: seconds => sleep(seconds * 1000),
   exit: code => process.exit(code),
   hang: () => new Promise(() => {}),
