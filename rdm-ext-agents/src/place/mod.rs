@@ -192,7 +192,8 @@ pub trait Place {
     /// - [`Error::ProgramMissing`](crate::Error::ProgramMissing) when a
     ///   program the place needs is not on `PATH`;
     /// - [`Error::OutsideTmux`](crate::Error::OutsideTmux) when the place is
-    ///   [`Tmux`](tmux::Tmux) and the caller is not in a tmux window;
+    ///   [`Tmux`](tmux::Tmux) and the caller is not in a tmux window, with the
+    ///   other places the agent can run in;
     /// - [`Error::UnreadableTmuxVariable`](crate::Error::UnreadableTmuxVariable)
     ///   when the place is [`Tmux`](tmux::Tmux) and `TMUX` names no socket;
     /// - [`Error::UnsupportedPair`](crate::Error::UnsupportedPair) when the
@@ -263,6 +264,16 @@ pub trait Place {
     ///   after the place tried to end it, or when the place cannot say that it
     ///   is not.
     fn stop(&self, session: Located<'_>, listings: &Listings<'_>) -> Result<Stopped>;
+}
+
+/// The names of the places `agent` can run in, without `place`.
+fn other_places(agent: &dyn Agent, place: &str) -> Vec<String> {
+    agent
+        .places()
+        .iter()
+        .filter(|name| **name != place)
+        .map(ToString::to_string)
+        .collect()
 }
 
 /// The reason a place gives for a session whose handle is another place's.

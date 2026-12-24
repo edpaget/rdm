@@ -1127,9 +1127,12 @@ fn codex_and_pi_run_in_tmux_only() {
             let said = refusal_of(refused);
             let named = format!("{agent} cannot run in background");
             assert!(said.contains(&named) && said.contains("(tmux)"), "{said}");
+            assert!(said.contains("from inside tmux"), "{said}");
             fx.assert_nothing_started();
             assert_eq!(fx.user.calls_of(agent), Vec::<String>::new());
         }
+        // What the refusal says to do works.
+        assert_eq!(fx.launch(&["--place", "tmux"])["place"], "tmux");
     }
 }
 
@@ -1239,11 +1242,21 @@ fn launch_outside_tmux_is_refused() {
         &user.bin().join("tmux"),
         &format!(": >'{}'\n", called.display()),
     );
-    let said = refusal_of(user.launch_command(&["--place", "tmux"]));
-    assert!(said.contains("tmux window"), "{said}");
-    assert!(!called.exists(), "tmux was run");
-    assert_eq!(user.calls(), Vec::<String>::new());
-    assert_eq!(user.records(), Vec::<PathBuf>::new());
+    // Only an agent that has another place is offered one.
+    for (agent, elsewhere) in [
+        ("claude", Some("(background)")),
+        ("codex", None),
+        ("pi", None),
+    ] {
+        let said = refusal_of(user.launch_command(&["--agent", agent, "--place", "tmux"]));
+        assert!(said.contains("not a tmux window"), "{said}");
+        assert!(said.contains("from inside tmux"), "{said}");
+        assert_eq!(said.contains("--place"), elsewhere.is_some(), "{said}");
+        assert!(said.contains(elsewhere.unwrap_or(agent)), "{said}");
+        assert!(!called.exists(), "tmux was run");
+        assert_eq!(user.calls_of(agent), Vec::<String>::new());
+        assert_eq!(user.records(), Vec::<PathBuf>::new());
+    }
 }
 
 fn launch_without_the_agent_names_it(fx: &Fixture) {

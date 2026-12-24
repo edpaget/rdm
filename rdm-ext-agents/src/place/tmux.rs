@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::{
     Focused, Handle, Located, Place, Start, StartError, Started, State, Stopped, foreign_handle,
+    other_places,
 };
 use crate::agent::Agent;
 use crate::reports::Listings;
@@ -65,19 +66,21 @@ impl Tmux {
         }
     }
 
-    /// The socket of the server the caller is in.
-    fn own_socket(&self) -> Result<&str> {
-        let variable = self.variable.as_deref().ok_or(Error::OutsideTmux)?;
-        variable
-            .to_str()
-            .and_then(socket_of)
-            .ok_or_else(|| Error::UnreadableTmuxVariable {
+    /// The socket of the server the caller is in; `None` outside tmux.
+    fn own_socket(&self) -> Result<Option<&str>> {
+        let Some(variable) = self.variable.as_deref() else {
+            return Ok(None);
+        };
+        match variable.to_str().and_then(socket_of) {
+            Some(socket) => Ok(Some(socket)),
+            None => Err(Error::UnreadableTmuxVariable {
                 value: variable.to_string_lossy().into_owned(),
-            })
+            }),
+        }
     }
 
     fn is_in(&self, socket: &str) -> bool {
-        self.own_socket().is_ok_and(|own| same_file(own, socket))
+        matches!(self.own_socket(), Ok(Some(own)) if same_file(own, socket))
     }
 
     fn program(&self) -> Result<PathBuf> {
@@ -208,10 +211,14 @@ impl Place for Tmux {
         Tmux::NAME
     }
 
-    fn check(&self, _agent: &dyn Agent) -> Result<Handle> {
+    fn check(&self, agent: &dyn Agent) -> Result<Handle> {
         self.program()?;
+        let socket = self.own_socket()?.ok_or_else(|| Error::OutsideTmux {
+            agent: agent.name().to_string(),
+            places: other_places(agent, Tmux::NAME),
+        })?;
         Ok(Handle::Tmux {
-            socket: self.own_socket()?.to_string(),
+            socket: socket.to_string(),
         })
     }
 
@@ -755,7 +762,11 @@ mod tests {
         std::fs::write(&program, "").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         for outside in [None, Some("")] {
-            assert!(matches!(check(outside), Err(Error::OutsideTmux)));
+            assert!(matches!(
+                check(outside),
+                Err(Error::OutsideTmux { agent, places })
+                    if agent == "claude" && places == ["background"]
+            ));
         }
         assert!(matches!(
             check(Some("on")),

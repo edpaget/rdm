@@ -10,6 +10,7 @@ use rdm_process::{End, Run};
 
 use super::{
     Focused, Handle, Located, Place, Start, StartError, Started, State, Stopped, foreign_handle,
+    other_places,
 };
 use crate::agent::{Agent, BackgroundMode, Entry, LaunchRequest, ListedState, StartAnswer};
 use crate::program::{self, Invocation};
@@ -416,12 +417,7 @@ fn mode_of(agent: &dyn Agent) -> Result<&dyn BackgroundMode> {
     agent.background().ok_or_else(|| Error::UnsupportedPair {
         agent: agent.name().to_string(),
         place: Background::NAME.to_string(),
-        places: agent
-            .places()
-            .iter()
-            .filter(|place| **place != Background::NAME)
-            .map(ToString::to_string)
-            .collect(),
+        places: other_places(agent, Background::NAME),
     })
 }
 

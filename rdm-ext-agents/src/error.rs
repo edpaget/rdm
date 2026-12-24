@@ -8,6 +8,7 @@ use rdm_extkit::{Kit, kebab};
 use rdm_host::{ErrorClass, ExtensionError};
 
 use crate::agent::Misreading;
+use crate::place::tmux::Tmux;
 
 /// Errors the launcher returns.
 #[derive(Debug)]
@@ -100,7 +101,12 @@ pub enum Error {
         program: String,
     },
     /// The caller is not in a tmux window.
-    OutsideTmux,
+    OutsideTmux {
+        /// The agent asked for.
+        agent: String,
+        /// The other places it can run in.
+        places: Vec<String>,
+    },
     /// `TMUX` is set to something tmux does not write.
     UnreadableTmuxVariable {
         /// Its value.
@@ -266,7 +272,14 @@ impl fmt::Display for Error {
                         f,
                         "give `--place` one of the places it can run in ({})",
                         places.join(", ")
-                    )
+                    )?;
+                    // `--place tmux` alone is refused outside tmux.
+                    if places.iter().any(|place| place == Tmux::NAME) {
+                        f.write_str(
+                            "; with `--place tmux`, run `rdm agent launch` from inside tmux",
+                        )?;
+                    }
+                    Ok(())
                 }
             }
             Error::UnreadableConfig { path, reason } => write!(
@@ -295,10 +308,21 @@ impl fmt::Display for Error {
                 f,
                 "`{program}` was not found on PATH: install it, or add its directory to PATH"
             ),
-            Error::OutsideTmux => f.write_str(
-                "this is not a tmux window, so nothing was started: run `rdm agent launch` from \
-                 inside tmux, or in another place with `--place`",
-            ),
+            Error::OutsideTmux { agent, places } => {
+                f.write_str(
+                    "this is not a tmux window, so nothing was started: run `rdm agent launch` \
+                     from inside tmux, ",
+                )?;
+                if places.is_empty() {
+                    write!(f, "the only place {agent} can run in")
+                } else {
+                    write!(
+                        f,
+                        "or give `--place` another place {agent} can run in ({})",
+                        places.join(", ")
+                    )
+                }
+            }
             Error::UnreadableTmuxVariable { value } => write!(
                 f,
                 "TMUX is `{value}`, which names no tmux server, so nothing was started: run `rdm \
@@ -449,7 +473,7 @@ impl Error {
             | Error::UnreadableConfig { .. }
             | Error::UnusableDefault { .. }
             | Error::DirectoryNotTrusted { .. }
-            | Error::OutsideTmux
+            | Error::OutsideTmux { .. }
             | Error::UnreadableTmuxVariable { .. }
             | Error::NoStateDirectory
             | Error::LabelUndecided { .. }
@@ -499,8 +523,8 @@ mod tests {
         assert_eq!(ext.class, ErrorClass::Refused);
         assert_eq!(ext.message, message);
         assert_eq!(
-            Error::OutsideTmux.into_extension_error().code,
-            "agents.outside-tmux"
+            Error::EmptyPrompt.into_extension_error().code,
+            "agents.empty-prompt"
         );
     }
 }

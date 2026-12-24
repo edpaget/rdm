@@ -85,7 +85,8 @@ Which one a launch uses is decided by the first of these that says something:
 An agent and a place that do not go together are refused, and the message lists
 the places that agent can run in. rdm never picks another place for you. So
 outside tmux `--agent codex` alone is refused, because the place is then
-`background`.
+`background`. `--place tmux` is refused there too: launch Codex and Pi from
+[inside tmux](#which-tmux).
 
 **In the background, Claude Code may work in another directory.** Before a
 background session edits files in the main checkout of a git repository, it
