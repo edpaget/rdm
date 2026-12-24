@@ -37,6 +37,14 @@ read_rows! {
     ] => "review.settled" {
         "project": "fbm", "on": "phase/second-roadmap/2", "no_body": true
     },
+    review_gating: [
+        "review", "gating", "--on", "phase/second-roadmap/2", "--project", "fbm"
+    ] => "review.gating" { "project": "fbm", "on": "phase/second-roadmap/2" },
+    review_gating_no_body: [
+        "review", "gating", "--on", "phase/second-roadmap/2", "--no-body", "--project", "fbm"
+    ] => "review.gating" {
+        "project": "fbm", "on": "phase/second-roadmap/2", "no_body": true
+    },
     review_blocked: ["review", "blocked", "--project", "fbm"]
         => "review.blocked" { "project": "fbm" },
 }
@@ -216,6 +224,19 @@ refusal_rows! {
         "--no-edit", "--project", "fbm"
     ] => "review.start" {
         "project": "fbm", "on": "task/plain-task", "follows": meta("review_change")
+    },
+    review_start_rechecked_without_follows: [
+        "review", "start", "--on", "change/HEAD", "--rechecked", "rdm:review/a#c1,rdm:review/a#c2",
+        "--no-edit", "--project", "fbm"
+    ] => "review.start" {
+        "project": "fbm", "on": "change/HEAD",
+        "rechecked": ["rdm:review/a#c1", "rdm:review/a#c2"]
+    },
+    review_comment_gating_on_item: [
+        "review", "comment", meta("review_draft"), "--gating", "--body", "Hm.", "--no-edit",
+        "--project", "fbm"
+    ] => "review.comment" {
+        "project": "fbm", "review_id": meta("review_draft"), "gating": true, "body": "Hm."
     },
     review_comment_occurrence_without_quote: [
         "review", "comment", meta("review_draft"), "--occurrence", "2", "--body", "Hm.",

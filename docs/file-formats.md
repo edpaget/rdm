@@ -576,6 +576,7 @@ comments:
 | `change_branch` | no | string | Source-repo branch the change was on, used to pick the tip anchor drift is measured against. Absent on a detached HEAD |
 | `implements` | no | item ref | The `rdm:plan/<slug>` this change implements. Only meaningful on a `change` target; absent on every other kind, so every pre-existing review file still loads |
 | `follows` | no | string | Id of the earlier `change` review this one follows. Present only on a follow-up, written once by `rdm review start --follows <id>` |
+| `rechecked` | no | list of strings | The [`gating`](#comment-fields) comments of earlier reviews that this follow-up checked again, each as `rdm:review/<id>#c<n>`. Written once by `rdm review start --follows <id> --rechecked <links>`; absent when there is none |
 | `guidance` | no | object | The project [guidance](guidance.md) the review was judged by. On a review of any target kind, not only a change |
 
 `guidance` holds the source-repository commit the documents were read at and
@@ -682,6 +683,7 @@ Each entry in `comments` is a mapping:
 | `anchor_state` | no | enum | Why an anchorless comment has no anchor (below). Never present on an anchored comment |
 | `intended_path` | no | string | The repo-relative source file an anchorless `change` review comment was about. Never present on an anchored comment or on another review kind |
 | `document` | no | string | The plan-repo document an anchorless `change` review comment is about, as an `rdm:<kind>/<id>` reference (`rdm:phase/<roadmap>/<stem>`, `rdm:task/<slug>`, `rdm:plan/<slug>`, `rdm:roadmap/<slug>`). Such a comment's `anchor_state` is `whole-document`. Never present on an anchored comment or on another review kind; an absent key means none, and every review written before the field existed loads unchanged |
+| `gating` | no | boolean | `true` on a comment of a `change` review that holds the change back until a later review checks it again (`rdm review comment --gating`). Never changed after the comment is written; an absent key means `false` |
 | `body` | yes | string | The comment text (Markdown) |
 | `reply` | no | string | Agent note set when the comment is addressed or needs clarification |
 

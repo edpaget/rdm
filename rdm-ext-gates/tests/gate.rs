@@ -483,6 +483,7 @@ fn add_change_review(
                 }),
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: Vec::new(),
             },
@@ -1718,6 +1719,7 @@ fn link(id: &str, head: char, base: Option<char>, follows: Option<&str>) -> Revi
         }),
         change_branch: None,
         follows: follows.map(str::to_string),
+        rechecked: Vec::new(),
         guidance: None,
         comments: Vec::new(),
     }
@@ -1836,18 +1838,23 @@ fn a_three_link_chain_satisfies_the_gate_and_names_the_tip() {
 
 #[test]
 fn a_followed_review_that_did_not_approve_breaks_the_chain() {
-    for verdict in [Some(Verdict::RequestChanges), Some(Verdict::Comment), None] {
+    for (verdict, expected) in [
+        // Requested changes, but no comment says for what.
+        (Some(Verdict::RequestChanges), Problem::NothingToRecheck),
+        (
+            Some(Verdict::Comment),
+            Problem::NotApproving {
+                verdict: Some(Verdict::Comment.to_string()),
+            },
+        ),
+        (None, Problem::NotApproving { verdict: None }),
+    ] {
         let mut store = seed_two_link_chain();
         amend(&mut store, ROOT, |r| r.verdict = verdict);
         let (tip, broken, problem, message) = chain_refusal(gate_at(&store, 'b'));
         assert_eq!(tip, TIP);
         assert_eq!(broken, ROOT);
-        assert_eq!(
-            problem,
-            Problem::NotApproving {
-                verdict: verdict.map(|verdict| verdict.to_string())
-            }
-        );
+        assert_eq!(problem, expected);
         assert!(message.contains(ROOT), "the link is not named: {message}");
         if let Some(verdict) = verdict {
             assert!(
@@ -1864,6 +1871,125 @@ fn a_followed_review_that_did_not_approve_breaks_the_chain() {
             "the bypass remedy is missing: {message}"
         );
     }
+}
+
+/// Makes the stored review `id` one that requested changes, with one
+/// addressed comment for each entry of `gating`, which says whether it is
+/// gating.
+fn request_changes(store: &mut MemoryStore, id: &str, gating: &[bool]) {
+    amend(store, id, |r| {
+        r.verdict = Some(Verdict::RequestChanges);
+        r.comments = (1..)
+            .zip(gating)
+            .map(|(id, &gating)| ReviewComment {
+                anchor_state: None,
+                intended_path: None,
+                document: None,
+                gating,
+                id,
+                doc: None,
+                status: ReviewCommentStatus::Addressed,
+                applied_commit: None,
+                applied_commit_repo: None,
+                anchor: None,
+                body: "It fails.".to_string(),
+                reply: None,
+            })
+            .collect();
+    });
+}
+
+/// Records on the stored review `id` that it checked `comments`, each a
+/// review and a comment number, again.
+fn recheck(store: &mut MemoryStore, id: &str, comments: &[(&str, u32)]) {
+    let links = comments
+        .iter()
+        .map(|(review, comment)| format!("rdm:review/{review}#c{comment}"))
+        .collect();
+    amend(store, id, |r| r.rechecked = links);
+}
+
+#[test]
+fn a_follow_up_that_rechecked_every_gating_comment_satisfies_the_gate() {
+    let mut store = seed_two_link_chain();
+    request_changes(&mut store, ROOT, &[true, false, true]);
+    recheck(&mut store, TIP, &[(ROOT, 1), (ROOT, 3)]);
+    let decision = gate_at(&store, 'b').unwrap();
+    assert!(
+        matches!(decision, GateDecision::Satisfied { ref review_id, .. } if review_id == TIP),
+        "{decision:?}"
+    );
+
+    // Two rounds of rework: the tip names the gating comments of both.
+    let mut store = seed_three_link_chain();
+    request_changes(&mut store, ROOT, &[true]);
+    request_changes(&mut store, MIDDLE, &[false, true]);
+    recheck(&mut store, MIDDLE, &[(ROOT, 1)]);
+    recheck(&mut store, TIP, &[(ROOT, 1), (MIDDLE, 2)]);
+    let decision = gate_at(&store, 'c').unwrap();
+    assert!(
+        matches!(decision, GateDecision::Satisfied { ref review_id, .. } if review_id == TIP),
+        "{decision:?}"
+    );
+}
+
+#[test]
+fn a_gating_comment_the_tip_did_not_recheck_breaks_the_chain() {
+    let mut store = seed_two_link_chain();
+    request_changes(&mut store, ROOT, &[true, false, true]);
+    recheck(&mut store, TIP, &[(ROOT, 1)]);
+    let missing = format!("rdm:review/{ROOT}#c3");
+    let (tip, broken, problem, message) = chain_refusal(gate_at(&store, 'b'));
+    assert_eq!((tip.as_str(), broken.as_str()), (TIP, ROOT));
+    assert_eq!(
+        problem,
+        Problem::NotRechecked {
+            comments: vec![missing.clone()]
+        }
+    );
+    assert!(message.contains(&missing), "{message}");
+    assert!(message.contains("`rechecked`"), "{message}");
+
+    // The same on a link that approved.
+    amend(&mut store, ROOT, |r| r.verdict = Some(Verdict::Approve));
+    let (_, _, problem, _) = chain_refusal(gate_at(&store, 'b'));
+    assert_eq!(
+        problem,
+        Problem::NotRechecked {
+            comments: vec![missing]
+        }
+    );
+}
+
+#[test]
+fn a_gating_comment_only_an_earlier_follow_up_rechecked_breaks_the_chain() {
+    let mut store = seed_three_link_chain();
+    request_changes(&mut store, ROOT, &[true]);
+    recheck(&mut store, MIDDLE, &[(ROOT, 1)]);
+    let (tip, broken, problem, _) = chain_refusal(gate_at(&store, 'c'));
+    assert_eq!((tip.as_str(), broken.as_str()), (TIP, ROOT));
+    assert_eq!(
+        problem,
+        Problem::NotRechecked {
+            comments: vec![format!("rdm:review/{ROOT}#c1")]
+        }
+    );
+}
+
+#[test]
+fn a_rechecked_request_changes_review_left_open_breaks_the_chain() {
+    let mut store = seed_two_link_chain();
+    request_changes(&mut store, ROOT, &[true]);
+    recheck(&mut store, TIP, &[(ROOT, 1)]);
+    amend(&mut store, ROOT, |r| r.state = ReviewState::Submitted);
+    let (_, broken, problem, _) = chain_refusal(gate_at(&store, 'b'));
+    assert_eq!(broken, ROOT);
+    assert_eq!(
+        problem,
+        Problem::NotAddressed {
+            state: ReviewState::Submitted.to_string()
+        }
+    );
 }
 
 #[test]
@@ -1940,12 +2066,7 @@ fn a_broken_root_is_found_through_a_valid_middle_link() {
     let (tip, broken, problem, _) = chain_refusal(gate_at(&store, 'c'));
     assert_eq!(tip, TIP);
     assert_eq!(broken, ROOT);
-    assert_eq!(
-        problem,
-        Problem::NotApproving {
-            verdict: Some(Verdict::RequestChanges.to_string())
-        }
-    );
+    assert_eq!(problem, Problem::NothingToRecheck);
 }
 
 #[test]
@@ -2206,12 +2327,7 @@ fn with_no_probe_a_follow_up_still_needs_its_chain() {
     let (tip, broken, problem, _) = chain_refusal(unobserved(&store));
     assert_eq!(tip, TIP);
     assert_eq!(broken, ROOT);
-    assert_eq!(
-        problem,
-        Problem::NotApproving {
-            verdict: Some(Verdict::RequestChanges.to_string())
-        }
-    );
+    assert_eq!(problem, Problem::NothingToRecheck);
 
     // The same refusal when rdm manages no worktree for the item.
     let no_worktree = MemoryWorktreeProbe::new();

@@ -91,6 +91,7 @@ fn start(store: &mut MemoryStore, target: ReviewTarget) -> String {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )

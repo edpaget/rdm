@@ -2756,6 +2756,7 @@ fn the_registry_labels_every_path_rdm_writes() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
             comments: Vec::new(),
         },

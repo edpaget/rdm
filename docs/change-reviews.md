@@ -711,7 +711,9 @@ names no review (`Error::ReviewNotFound`), and for a review that does not
 review a change (`Error::ReviewFollowsNotAChange`). The followed review's
 verdict and state are *not* judged: following a `request-changes` review, or
 one still `submitted`, is recorded truthfully. Whether such a chain can
-approve anything is the gate's decision.
+approve anything is the gate's decision: a followed review that requested
+changes counts when the follow-up at HEAD checked everything that held the
+work back again (next section).
 
 **What is reported.** `rdm review show --format json` (and `review list`,
 `review requests`, `review start --format json`, and rdm-server's review
@@ -736,6 +738,44 @@ full review. A prior review that requested changes gets a full review, and one
 that approved the current head gets none. The engine side is in
 [`workflow-schemas.md`](workflow-schemas.md) § "Source-bound standalone code
 review".
+
+## Gating comments (`--gating`, `--rechecked`)
+
+```
+rdm review comment <review-id> --gating --body "..." --project <p>
+rdm review gating --on phase/<roadmap>/<stem-or-number> --project <p>
+rdm review start --on change/HEAD --follows <review-id> --rechecked <links> --project <p>
+```
+
+A comment written with `--gating` holds the change back until a later review
+has checked it again. The mark says what a `request-changes` verdict was about,
+as opposed to the remarks beside it. It is set when the comment is written and
+never changed: resolving the comment does not remove it. `--gating` is refused
+on a review that is not of a change (`Error::CommentGatingNotApplicable`).
+
+`rdm review gating --on <item>` lists the gating comments of a phase or task,
+whatever became of them. It reads the same reviews as `rdm review settled`
+([below](#settled-findings-rdm-review-settled)): every change review of the
+item through every one of its plans, superseded ones included, oldest first.
+With `--format json` it is an array of
+`{ comment, change, status, body, reply }`, where `reply` is absent when the
+comment has none. `--no-body` leaves out the body and the reply. An item with
+none prints `No gating comments.`, or an empty array in JSON.
+
+A follow-up records the gating comments it checked again with `--rechecked`,
+which takes their links (`rdm:review/<id>#c<n>`), repeated or separated by
+commas. They may be on any earlier review, not only the one it follows: after
+several rounds the follow-up at HEAD names the gating comments of all the
+reviews behind it. The list is written when the review is started and never
+changed. It is refused without `--follows`
+(`Error::ReviewRecheckedWithoutFollows`), for a value that is no link to a
+review comment (`Error::ReviewRecheckedInvalidLink`), and for a review or a
+comment that does not exist.
+
+`rdm review show --format json` carries `gating: true` on such a comment and
+`rechecked` on the review, each absent otherwise. As text, `[gating]` is in the
+comment's heading and `Rechecked:` follows `Follows:`. The `reviewed` gate reads
+both; see [`core-enforced-gates.md`](core-enforced-gates.md#follow-up-chains).
 
 ## Settled findings (`rdm review settled`)
 

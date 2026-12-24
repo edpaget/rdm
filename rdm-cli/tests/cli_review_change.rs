@@ -606,6 +606,114 @@ fn review_settled_reports_nothing_settled_and_refuses_what_is_no_item() {
     }
 }
 
+/// `review gating` lists what `review comment --gating` marked, whatever became
+/// of it, under a superseded plan too; `review start --rechecked` takes its
+/// links.
+#[test]
+fn review_gating_lists_the_comments_that_held_an_item_back() {
+    let (src, plan, full, old_head) = fixture_with_a_full_review();
+    let run = |args: &[&str]| {
+        let (ok, stdout, stderr) = run_rdm(plan.path(), src.path(), args);
+        assert!(ok, "rdm {args:?}: {stderr}");
+        stdout
+    };
+    let comment = |id: &str, body: &str, extra: &[&str]| {
+        let mut args = vec!["review", "comment", id, "--body", body, "--no-edit"];
+        args.extend(extra);
+        run(&args);
+    };
+    comment(&full, "It fails.", &["--gating"]);
+    comment(&full, "A remark.", &[]);
+    comment(&full, "It leaks.", &["--gating"]);
+    run(&[
+        "review",
+        "submit",
+        &full,
+        "--verdict",
+        "request-changes",
+        "--no-edit",
+    ]);
+    run(&[
+        "review",
+        "update",
+        &full,
+        "--comment",
+        "3",
+        "--status",
+        "wont-fix",
+        "--reply",
+        "Outside the plan.",
+    ]);
+    run(&[
+        "plan",
+        "create",
+        "design-plan-2",
+        "--title",
+        "P",
+        "--implements",
+        "phase/auth/1",
+        "--supersedes",
+        "plan/design-plan",
+        "--body",
+        "Body.",
+        "--no-edit",
+    ]);
+    let (first, third) = (
+        format!("rdm:review/{full}#c1"),
+        format!("rdm:review/{full}#c3"),
+    );
+    let change = format!("change/{old_head}");
+    let on = ["review", "gating", "--on", "phase/auth/1"];
+    assert_eq!(
+        rdm_json(plan.path(), src.path(), &on),
+        serde_json::json!([
+            { "comment": first, "change": change, "status": "open", "body": "It fails." },
+            {
+                "comment": third, "change": change, "status": "wont-fix",
+                "body": "It leaks.", "reply": "Outside the plan."
+            },
+        ])
+    );
+    assert_eq!(
+        rdm_json(
+            plan.path(),
+            src.path(),
+            &[&on[..], &["--no-body"][..]].concat()
+        ),
+        serde_json::json!([
+            { "comment": first, "change": change, "status": "open" },
+            { "comment": third, "change": change, "status": "wont-fix" },
+        ])
+    );
+    let text = run(&on);
+    for part in [first.as_str(), "It fails.", "wont-fix", "Outside the plan."] {
+        assert!(text.contains(part), "no {part:?} in {text}");
+    }
+    assert!(!text.contains("A remark."), "{text}");
+
+    commit_follow_up_change(src.path());
+    let links = format!("{first},{third}");
+    let follow_up = start_change_review(
+        plan.path(),
+        src.path(),
+        "change/HEAD",
+        &["--follows", &full, "--rechecked", &links],
+    );
+    let shown = review_json(plan.path(), src.path(), &follow_up);
+    assert_eq!(shown["rechecked"], serde_json::json!([first, third]));
+    let shown = review_json(plan.path(), src.path(), &full);
+    assert!(shown.get("rechecked").is_none(), "{shown}");
+    assert_eq!(shown["comments"][0]["gating"], true);
+    assert!(shown["comments"][1].get("gating").is_none(), "{shown}");
+
+    let empty = rdm_json(
+        plan.path(),
+        src.path(),
+        &["review", "gating", "--on", "task/ghost"],
+    );
+    assert_eq!(empty, serde_json::json!([]));
+}
+
 #[test]
 fn change_review_start_rejects_an_unknown_rev() {
     let src = init_source_repo();
@@ -1286,6 +1394,7 @@ fn change_review_reports_a_stored_tree_anchor_as_unresolved_with_no_permalink() 
             anchor_state: None,
             intended_path: None,
             document: None,
+            gating: false,
             id: 1,
             doc: None,
             status: rdm_ext_reviews::model::ReviewCommentStatus::Open,

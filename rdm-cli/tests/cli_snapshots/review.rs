@@ -811,6 +811,7 @@ const COMMENT: &[&str] = &[
     "--no-edit",
 ];
 const SETTLED: &[&str] = &["review", "settled", "--on", "task/fix-it"];
+const GATING: &[&str] = &["review", "gating", "--on", "task/fix-it"];
 const SUBMIT: &[&str] = &[
     "review",
     "submit",
@@ -832,11 +833,11 @@ const DELETE: &[&str] = &["review", "delete", DRAFT_TASK, "--force"];
 
 #[test]
 fn commands_in_human_and_json() {
-    SUITE.check(&[case(
-        "settled.human",
-        &[SETTLED, &["--format", "human"]].concat(),
-    )]);
-    check_commands("json", &[START, COMMENT, SETTLED, SUBMIT, DELETE]);
+    SUITE.check(&[
+        case("settled.human", &[SETTLED, &["--format", "human"]].concat()),
+        case("gating.human", &[GATING, &["--format", "human"]].concat()),
+    ]);
+    check_commands("json", &[START, COMMENT, SETTLED, GATING, SUBMIT, DELETE]);
 }
 
 /// Every command but `list` and `show`.
@@ -845,6 +846,7 @@ const COMMANDS: &[&[&str]] = &[
     COMMENT,
     &["review", "requests"],
     SETTLED,
+    GATING,
     &["review", "pending"],
     &["review", "restamp"],
     &["review", "blocked"],

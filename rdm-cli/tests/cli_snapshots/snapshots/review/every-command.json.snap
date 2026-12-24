@@ -37,6 +37,11 @@ status: 0
 --- stdout
 []
 --- stderr
+$ rdm review gating --on task/fix-it --format json --project test
+status: 0
+--- stdout
+[]
+--- stderr
 $ rdm review submit 2026-01-10-1000-aaaa --verdict request-changes --no-edit --format json --project test
 status: 0
 --- stdout

@@ -78,6 +78,15 @@ pub enum Error {
         /// label, or `None` when it implements none.
         recorded: Option<String>,
     },
+    /// `--rechecked` was given on a review that follows none: only a
+    /// follow-up checks the comments of earlier reviews again.
+    ReviewRecheckedWithoutFollows,
+    /// `--rechecked` was given a value that is no link to a review comment;
+    /// the payload is that value.
+    ReviewRecheckedInvalidLink(String),
+    /// `--gating` was given for a comment on a review whose target is not a
+    /// `change/<sha>`; the payload is the target's label.
+    CommentGatingNotApplicable(String),
     /// A follow-up review's head does not descend from the head of the
     /// review it would follow, so "the commits since that review" is not a
     /// range of this change.
@@ -428,6 +437,18 @@ impl fmt::Display for Error {
                     recorded.as_deref().unwrap_or("no plan"),
                 )
             }
+            Error::ReviewRecheckedWithoutFollows => write!(
+                f,
+                "`rechecked` names the comments of earlier reviews that a follow-up checked again, so it does not apply to a review that follows none — pass `follows` too, or drop `rechecked`"
+            ),
+            Error::ReviewRecheckedInvalidLink(raw) => write!(
+                f,
+                "'{raw}' is no link to a review comment — pass `rechecked` as `rdm:review/<id>#c<n>`, the links `rdm review gating --on <item>` prints"
+            ),
+            Error::CommentGatingNotApplicable(label) => write!(
+                f,
+                "`gating` marks a comment that holds a change back until it is checked again, so it does not apply to a review of '{label}' — drop it, or comment on a review of a `change/<sha>`"
+            ),
             Error::ChangeFollowUpNotAncestor {
                 followed,
                 followed_head,
@@ -802,6 +823,9 @@ impl Error {
             | Error::ReviewFollowsNotApplicable(..)
             | Error::ReviewFollowsNotAChange { .. }
             | Error::ReviewFollowsImplementsMismatch { .. }
+            | Error::ReviewRecheckedWithoutFollows
+            | Error::ReviewRecheckedInvalidLink(..)
+            | Error::CommentGatingNotApplicable(..)
             | Error::ChangeFollowUpNotAncestor { .. }
             | Error::ChangeFollowUpEmptyRange { .. }
             | Error::InvalidAppliedCommit(..)
@@ -931,6 +955,18 @@ mod tests {
                     given: "x".to_string(),
                     recorded: None,
                 },
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::ReviewRecheckedWithoutFollows,
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::ReviewRecheckedInvalidLink("x".to_string()),
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::CommentGatingNotApplicable("x".to_string()),
                 ErrorClass::InvalidInput,
             ),
             (
@@ -1193,6 +1229,18 @@ mod tests {
                     recorded: None,
                 }
                 .to_string(),
+            ),
+            (
+                "ReviewRecheckedWithoutFollows",
+                Error::ReviewRecheckedWithoutFollows.to_string(),
+            ),
+            (
+                "ReviewRecheckedInvalidLink",
+                Error::ReviewRecheckedInvalidLink("r1#1".to_string()).to_string(),
+            ),
+            (
+                "CommentGatingNotApplicable",
+                Error::CommentGatingNotApplicable("task/fix-bug".to_string()).to_string(),
             ),
             (
                 "ChangeFollowUpNotAncestor",

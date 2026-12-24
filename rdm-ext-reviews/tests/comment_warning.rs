@@ -74,6 +74,7 @@ fn seeded() -> MemoryStore {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: Vec::new(),
             },

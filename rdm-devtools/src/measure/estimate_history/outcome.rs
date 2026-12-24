@@ -236,6 +236,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -254,6 +255,7 @@ mod tests {
                     anchor_state: None,
                     intended_path: None,
                     document: None,
+                    gating: false,
                 },
             )
             .unwrap();

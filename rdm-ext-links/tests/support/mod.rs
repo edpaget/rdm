@@ -161,6 +161,7 @@ pub fn store_with_every_kind() -> (MemoryStore, Ids) {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
             comments: vec![rdm_ext_reviews::model::ReviewComment {
                 id: 1,
@@ -172,6 +173,7 @@ pub fn store_with_every_kind() -> (MemoryStore, Ids) {
                 anchor_state: Some(rdm_core::model::AnchorState::WholeDocument),
                 intended_path: None,
                 document: None,
+                gating: false,
                 body: "Line one.\nLine two.\n".to_string(),
                 reply: None,
             }],

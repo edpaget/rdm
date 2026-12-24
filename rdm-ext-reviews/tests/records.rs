@@ -34,6 +34,7 @@ fn comment(id: u32, body: &str) -> ReviewComment {
         anchor_state: None,
         intended_path: None,
         document: None,
+        gating: false,
         id,
         doc: None,
         status: ReviewCommentStatus::Open,
@@ -64,6 +65,10 @@ fn store() -> MemoryStore {
         }),
         change_branch: None,
         follows: follows.map(str::to_string),
+        rechecked: follows
+            .map(|id| format!("rdm:review/{id}#c1"))
+            .into_iter()
+            .collect(),
         guidance: None,
         comments,
     };
@@ -76,7 +81,13 @@ fn store() -> MemoryStore {
                     base: Some("a".repeat(40)),
                 },
                 Some("2026-09-13-1000-root"),
-                vec![comment(1, "First finding."), comment(2, "Second finding.")],
+                vec![
+                    comment(1, "First finding."),
+                    ReviewComment {
+                        gating: true,
+                        ..comment(2, "Second finding.")
+                    },
+                ],
             ),
             "Looks right.",
         ),
@@ -143,6 +154,8 @@ fn a_follow_up_change_review_round_trips_through_review_records() {
                 slug: "plan-one".to_string(),
             }),
             follows: Some("2026-09-13-1000-root".to_string()),
+            gating: vec![2],
+            rechecked: vec!["rdm:review/2026-09-13-1000-root#c1".to_string()],
             guidance: None,
             body: "Looks right.\n".to_string(),
             comments: vec!["First finding.".to_string(), "Second finding.".to_string()],
@@ -165,6 +178,8 @@ fn without_bodies_a_record_carries_no_body_and_no_comments() {
     let tip = &records[1];
     assert_eq!(tip.body, "");
     assert!(tip.comments.is_empty(), "{:?}", tip.comments);
+    assert_eq!(tip.gating, [2], "what the gate reads needs no bodies");
+    assert_eq!(tip.rechecked, ["rdm:review/2026-09-13-1000-root#c1"]);
     assert_eq!(tip.follows.as_deref(), Some("2026-09-13-1000-root"));
     assert_eq!(
         tip.implements,

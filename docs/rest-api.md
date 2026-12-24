@@ -868,6 +868,10 @@ it on every review response:
 | `follows` | the followed review's id; absent on a review that follows nothing |
 | `target.base`, `base_link` | the followed review's head, which is where the follow-up's range starts |
 | `_links.follows` (HAL) | the followed review's resource, `/projects/:project/reviews/:id`; absent when `follows` is |
+| `rechecked` | the gating comments of earlier reviews that this one checked again, each as `rdm:review/<id>#c<n>`; absent when there is none |
+
+A comment marked [gating](change-reviews.md#gating-comments---gating---rechecked)
+carries `gating: true`; the key is absent on every other comment.
 
 `POST /projects/:project/reviews` does not accept `follows` (it accepts
 neither `base` nor `implements`, and has no source checkout to prove ancestry

@@ -25,6 +25,11 @@ status: 0
 --- stdout
 No settled findings.
 --- stderr
+$ rdm review gating --on task/fix-it --format markdown --project test
+status: 0
+--- stdout
+No gating comments.
+--- stderr
 $ rdm review pending --format markdown --project test
 status: 0
 --- stdout

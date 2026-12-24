@@ -7,7 +7,8 @@
 //! `review.requests` return the reviews as `review show --format json`
 //! prints them (without locating their comments when the adapter prints the
 //! list in a format that shows no positions), `review.settled` the comments resolved `wont-fix` on a phase
-//! or task's change reviews, `review.start`, `review.submit` and
+//! or task's change reviews and `review.gating` those that held its change
+//! back, `review.start`, `review.submit` and
 //! `review.update` the review they wrote, `review.delete` names what it
 //! deleted, and `review.comment` returns the comment it added, warning when
 //! the anchor it was asked for was refused and the comment stored
@@ -43,7 +44,7 @@ use rdm_core::ops::BodyUpdate;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
     array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
-    with_contributed,
+    strings, with_contributed,
 };
 use rdm_host::adapter::printed_format;
 use rdm_host::{
@@ -175,7 +176,8 @@ at.\n\nWith `--on change/<sha>` (or `--on change/HEAD` from inside a source chec
 targets the *code* instead: the revision is rev-parsed to a full SHA and pinned, and its base is \
 recorded (`--base`, else the merge-base with the project's default branch). With `--follows \
 <review-id>` the change review is a follow-up of an earlier one and covers only the commits \
-since that review's head.";
+since that review's head; `--rechecked` then names the gating comments of the reviews behind it \
+that were checked again.";
 
 const COMMENT_ABOUT: &str = "With `--quote`, the quoted text is located in the comment's \
 document as of the review's `created_commit` and a text-quote anchor (quote + ~32 chars of \
@@ -193,7 +195,9 @@ whole-document comment. With `--on-anchor-failure whole-document`, a refused anc
 whole-document with core's reason instead of failing, with a warning naming the refusal.\n\nOn \
 a `change/` review, `--document <ref>` records that the comment is about a plan-repo document — \
 the reviewed item or its implementation plan — rather than a source file. It is a \
-whole-document comment on that document, not a lost anchor.";
+whole-document comment on that document, not a lost anchor.\n\nOn a `change/` review, \
+`--gating` marks a comment that holds the change back: the `reviewed` gate accepts a follow-up \
+of a review that requested changes only when every such comment was checked again.";
 
 const SUBMIT_ABOUT: &str = "After submission the comment structure is locked; only comment \
 resolutions (status, applied commit, reply) may change.";
@@ -207,6 +211,12 @@ const SETTLED_ABOUT: &str = "Each comment is headed by its link \
 A comment closed without a reply is not listed: nothing says why it was closed. A change review \
 belongs to the item whose implementation plan it records, and every plan of the item counts, \
 superseded ones included. An item with nothing settled, or one that does not exist, prints none.";
+
+const GATING_ABOUT: &str = "Each comment is headed by its link \
+(`rdm:review/<id>#c<n>`), oldest review first, whatever became of it. The links are what `review \
+start --rechecked` takes. A change review belongs to the item whose implementation plan it \
+records, and every plan of the item counts, superseded ones included. An item without such a \
+comment, or one that does not exist, prints none.";
 
 /// The help of `--on` where it names the item under review.
 const ON_HELP: &str = "The item under review: `roadmap/<slug>`, \
@@ -303,6 +313,26 @@ fn operations() -> Vec<OperationSpec> {
             hints: command(&[], Some(SETTLED_ABOUT)),
         },
         Op {
+            name: "review.gating",
+            summary: "The comments that held back a phase or task: those marked `gating` on \
+                      its change reviews",
+            required: &["project", "on"],
+            properties: json!({
+                "project": project_of("Project the item belongs to"),
+                "on": described(
+                    slug(),
+                    "The phase or task: `phase/<roadmap-slug>/<stem-or-number>` or `task/<slug>`"
+                ),
+                "no_body": described(
+                    boolean(),
+                    "Suppress each comment's body and reply (its link, change and status only)"
+                )
+            }),
+            output: array_of(object_with(&["comment", "change", "status"])),
+            mutates: false,
+            hints: command(&[], Some(GATING_ABOUT)),
+        },
+        Op {
             name: "review.show",
             summary: "Show a review with each comment's anchor resolved",
             required: &["project", "review_id"],
@@ -350,6 +380,11 @@ fn operations() -> Vec<OperationSpec> {
                      and it implements the same plan. Refused when that head is not an \
                      ancestor of `<head>`"
                 ),
+                "rechecked": described(
+                    strings(),
+                    "With `--follows`: the gating comments of earlier reviews that this one \
+                     checked again, as `rdm:review/<id>#c<n>`. Repeatable and comma-separated"
+                ),
                 "author": described(
                     string(),
                     "Review author (defaults to $RDM_REVIEW_AUTHOR, then $USER)"
@@ -367,6 +402,7 @@ fn operations() -> Vec<OperationSpec> {
                 .body("body", BodyInput::FlagOrEditor)
                 .flag("body", hyphen())
                 .flag("follows", named("REVIEW_ID"))
+                .flag("rechecked", named("LINK"))
                 .flag("guidance", named("JSON"))
                 .conflict("follows", "base")
                 .command(CommandHint::default().about(START_ABOUT).group_about(
@@ -443,6 +479,11 @@ fn operations() -> Vec<OperationSpec> {
                      fails the command; `whole-document` stores the comment without an anchor, \
                      recording core's reason (and the requested `--path` as its intended path), \
                      exits 0, and warns of the refusal"
+                ),
+                "gating": described(
+                    boolean(),
+                    "On a `change/` review: this comment holds the change back until a later \
+                     review checks it again"
                 ),
                 "body": described(string(), "Comment text")
             }),
@@ -770,9 +811,10 @@ struct RecordsInput {
     no_body: bool,
 }
 
+/// What `review.settled` and `review.gating` take.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SettledInput {
+struct ItemCommentsInput {
     project: String,
     on: String,
     #[serde(default)]
@@ -782,7 +824,7 @@ struct SettledInput {
 /// The phase or task `reference` names. A phase number is left as it is: the
 /// item is only compared, as `plan.list` compares it, so one that does not
 /// exist is no error.
-fn settled_item(reference: &str) -> Result<ItemRef, ExtensionError> {
+fn reviewed_item(reference: &str) -> Result<ItemRef, ExtensionError> {
     match reference.parse() {
         Ok(ReviewTarget::Item(item @ (ItemRef::Phase { .. } | ItemRef::Task { .. }))) => Ok(item),
         _ => Err(KIT.invalid_input(format!(
@@ -809,6 +851,8 @@ struct StartInput {
     base: Option<String>,
     implements: Option<String>,
     follows: Option<String>,
+    #[serde(default)]
+    rechecked: Vec<String>,
     author: Option<String>,
     guidance: Option<String>,
     body: Option<String>,
@@ -863,6 +907,8 @@ struct CommentInput {
     intended_path: Option<String>,
     document: Option<String>,
     on_anchor_failure: Option<String>,
+    #[serde(default)]
+    gating: bool,
     body: String,
 }
 
@@ -1240,6 +1286,7 @@ impl Extension for ReviewsExtension {
             "review.show" => view::show(output),
             "review.list" | "review.requests" => view::list(output),
             "review.settled" => view::settled(output),
+            "review.gating" => view::gating(output),
             "review.start" => view::start(output),
             "review.comment" => view::comment(output),
             "review.submit" => view::submit(output),
@@ -1336,18 +1383,34 @@ impl Extension for ReviewsExtension {
                 review_list(&store, &project, &filtered, printed)
             }
             "review.settled" => {
-                let SettledInput {
+                let ItemCommentsInput {
                     project,
                     on,
                     no_body,
                 } = KIT.input(raw)?;
-                let item = settled_item(&on)?;
+                let item = reviewed_item(&on)?;
                 let settled =
                     crate::ops::settled_comments(&mut store, &project, &item).map_err(core)?;
                 KIT.output(
                     settled
                         .into_iter()
                         .map(|comment| json::settled_comment_to_json(comment, !no_body))
+                        .collect::<Vec<_>>(),
+                )
+            }
+            "review.gating" => {
+                let ItemCommentsInput {
+                    project,
+                    on,
+                    no_body,
+                } = KIT.input(raw)?;
+                let item = reviewed_item(&on)?;
+                let gating =
+                    crate::ops::gating_comments(&mut store, &project, &item).map_err(core)?;
+                KIT.output(
+                    gating
+                        .into_iter()
+                        .map(|comment| json::gating_comment_to_json(comment, !no_body))
                         .collect::<Vec<_>>(),
                 )
             }
@@ -1368,6 +1431,7 @@ impl Extension for ReviewsExtension {
                     base,
                     implements,
                     follows,
+                    rechecked,
                     author,
                     guidance,
                     body,
@@ -1415,6 +1479,7 @@ impl Extension for ReviewsExtension {
                         implements: implements_ref.map(ReviewTarget::from),
                         change_branch,
                         follows: follows.as_deref(),
+                        rechecked: &rechecked,
                         guidance,
                     },
                 )
@@ -1436,6 +1501,7 @@ impl Extension for ReviewsExtension {
                     intended_path,
                     document,
                     on_anchor_failure,
+                    gating,
                     body,
                 } = KIT.input(raw)?;
                 let has_quote = quote.is_some();
@@ -1573,6 +1639,7 @@ impl Extension for ReviewsExtension {
                         anchor_state: KIT.parse::<AnchorState>(anchor_state)?,
                         intended_path: intended_path.as_deref(),
                         document,
+                        gating,
                     },
                     AnchorRequest {
                         quote: quote.as_deref(),
@@ -1837,6 +1904,7 @@ impl Extension for ReviewsExtension {
                     anchor_state: KIT.parse::<AnchorState>(anchor_state)?,
                     intended_path: intended_path.as_deref(),
                     document,
+                    gating: false,
                 };
                 match KIT.parse::<LineRange>(line)? {
                     Some(lines) => {
@@ -2038,6 +2106,7 @@ mod tests {
             "review.list",
             "review.requests",
             "review.settled",
+            "review.gating",
             "review.show",
             "review.start",
             "review.comment",

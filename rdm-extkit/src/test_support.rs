@@ -1262,10 +1262,13 @@ impl rdm_core::document::DeclaredKeys for PhaseFields {
     }
 }
 
-/// A review comment's body, the one comment field `review.records`
-/// answers.
+/// A review comment's fields `review.records` answers: its body, and its id
+/// when it is gating.
 #[derive(serde::Deserialize)]
-struct CommentBody {
+struct CommentFields {
+    id: u32,
+    #[serde(default)]
+    gating: bool,
     body: String,
 }
 
@@ -1285,8 +1288,10 @@ struct ReviewFields {
     #[serde(default)]
     follows: Option<String>,
     #[serde(default)]
+    rechecked: Vec<String>,
+    #[serde(default)]
     guidance: Option<rdm_core::model::ReviewGuidance>,
-    comments: Vec<CommentBody>,
+    comments: Vec<CommentFields>,
 }
 
 impl rdm_core::document::DeclaredKeys for ReviewFields {
@@ -1526,6 +1531,18 @@ fn review_record(
     }
     if let Some(follows) = &fm.follows {
         out["follows"] = json!(follows);
+    }
+    let gating: Vec<u32> = fm
+        .comments
+        .iter()
+        .filter(|c| c.gating)
+        .map(|c| c.id)
+        .collect();
+    if !gating.is_empty() {
+        out["gating"] = json!(gating);
+    }
+    if !fm.rechecked.is_empty() {
+        out["rechecked"] = json!(fm.rechecked);
     }
     if let Some(guidance) = &fm.guidance {
         out["guidance"] = json!(guidance);

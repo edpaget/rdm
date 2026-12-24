@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm review gating --on task/fix-it --format human --project test
+status: 0
+--- stdout
+No gating comments.
+--- stderr
+--- end

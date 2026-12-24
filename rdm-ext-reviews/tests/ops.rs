@@ -289,6 +289,7 @@ fn create_review_records_the_guidance_it_is_given_on_any_target() {
                     implements: None,
                     change_branch: None,
                     follows: None,
+                    rechecked: &[],
                     guidance: guidance.clone(),
                 },
             )
@@ -313,6 +314,7 @@ fn draft_task_review(store: &mut MemoryStore) -> String {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -359,6 +361,7 @@ fn create_review_stamps_draft_state_and_created_commit() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -416,6 +419,7 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     );
@@ -437,6 +441,7 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     );
@@ -454,6 +459,7 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     );
@@ -474,6 +480,7 @@ fn start_review_on(store: &mut MemoryStore, on: &str) -> Result<Document<Review>
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -556,6 +563,7 @@ fn create_review_project_not_found() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     );
@@ -594,6 +602,7 @@ fn create_review_body_defaults_to_empty() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -696,6 +705,7 @@ fn add_comment_doc_valid_phase_in_roadmap_review() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -737,6 +747,7 @@ fn add_comment_doc_out_of_scope_phase_not_in_roadmap() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -775,6 +786,7 @@ fn add_comment_doc_rejected_on_phase_review() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -863,6 +875,7 @@ fn update_comment_body_anchor_doc_while_draft() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -1292,6 +1305,7 @@ fn update_comment_doc_clear_and_set_validation() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -1445,6 +1459,7 @@ fn submit_review_rejects_empty_review() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -1487,6 +1502,7 @@ fn submit_review_with_only_comments_is_not_empty() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -1788,6 +1804,7 @@ fn create_review_rejects_implements_on_every_non_change_target() {
                 implements: Some(ReviewTarget::from(existing_plan.clone())),
                 change_branch: None,
                 follows: None,
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -1867,6 +1884,7 @@ fn store_with_a_full_change_review() -> (MemoryStore, String) {
             implements: Some(plan_ref("the-plan")),
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -1892,6 +1910,7 @@ fn start_follow_up(
             implements,
             change_branch: Some("topic".to_string()),
             follows: Some(followed),
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -1971,6 +1990,7 @@ fn create_review_refuses_an_explicit_implements_when_the_followed_review_impleme
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -2016,6 +2036,7 @@ fn create_review_refuses_follows_on_every_non_change_target() {
                 implements: None,
                 change_branch: None,
                 follows: Some(&full),
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -2057,6 +2078,136 @@ fn create_review_refuses_to_follow_a_review_that_is_not_a_change_review() {
         text.contains(&task_review) && text.contains("task/fix-login"),
         "{text}"
     );
+}
+
+/// Starts a review at `b…` that names `rechecked`, following `followed`.
+fn start_rechecking(
+    store: &mut MemoryStore,
+    followed: Option<&str>,
+    rechecked: &[String],
+) -> rdm_ext_reviews::Result<Document<Review>> {
+    rdm_ext_reviews::ops::create_review(
+        &mut rdm_extkit::test_support::StoreItems::new(store, kinds()),
+        CreateReview {
+            project: "fbm",
+            author: "ed",
+            target: change_target('b', None),
+            body: None,
+            implements: followed.is_none().then(|| plan_ref("the-plan")),
+            change_branch: None,
+            follows: followed,
+            rechecked,
+            guidance: None,
+        },
+    )
+}
+
+/// Adds a comment to the review `id`, gating or not.
+fn add_gating_comment(
+    store: &mut MemoryStore,
+    id: &str,
+    gating: bool,
+) -> rdm_ext_reviews::Result<u32> {
+    rdm_ext_reviews::ops::add_comment(
+        &mut rdm_extkit::test_support::StoreItems::new(store, kinds()),
+        AddComment {
+            project: "fbm",
+            review_id: id,
+            body: "It fails.",
+            gating,
+            ..Default::default()
+        },
+    )
+    .map(|doc| doc.frontmatter.comments.last().unwrap().id)
+}
+
+#[test]
+fn a_follow_up_records_the_comments_it_rechecked() {
+    let (mut store, full) = store_with_a_full_change_review();
+    assert_eq!(add_gating_comment(&mut store, &full, true).unwrap(), 1);
+    assert_eq!(add_gating_comment(&mut store, &full, false).unwrap(), 2);
+    let link = format!("rdm:review/{full}#c1");
+    let doc = start_rechecking(&mut store, Some(&full), std::slice::from_ref(&link)).unwrap();
+    assert_eq!(doc.frontmatter.rechecked, [link]);
+
+    let stored = rdm_ext_reviews::io::load_review(&store, "fbm", &doc.frontmatter.id).unwrap();
+    assert_eq!(stored.frontmatter, doc.frontmatter);
+    let full = rdm_ext_reviews::io::load_review(&store, "fbm", &full).unwrap();
+    assert_eq!(
+        full.frontmatter
+            .comments
+            .iter()
+            .map(|c| c.gating)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+}
+
+#[test]
+fn rechecked_is_refused_without_follows_and_for_what_is_no_comment() {
+    let (mut store, full) = store_with_a_full_change_review();
+    add_gating_comment(&mut store, &full, true).unwrap();
+    let link = format!("rdm:review/{full}#c1");
+    let count = |store: &MemoryStore| {
+        rdm_ext_reviews::io::list_reviews(store, "fbm")
+            .unwrap()
+            .len()
+    };
+    let before = count(&store);
+
+    let err = start_rechecking(&mut store, None, std::slice::from_ref(&link)).unwrap_err();
+    assert!(
+        matches!(err, Error::ReviewRecheckedWithoutFollows),
+        "{err:?}"
+    );
+    for malformed in [
+        "",
+        "c1",
+        "rdm:task/fix-login",
+        &format!("rdm:review/{full}"),
+        &format!("review/{full}#c1"),
+        &format!("rdm:review/{full}#c0"),
+    ] {
+        let err = start_rechecking(&mut store, Some(&full), &[malformed.to_string()]).unwrap_err();
+        assert!(
+            matches!(&err, Error::ReviewRecheckedInvalidLink(raw) if raw == malformed),
+            "{malformed:?}: {err:?}"
+        );
+    }
+    let err = start_rechecking(
+        &mut store,
+        Some(&full),
+        &["rdm:review/2026-01-01-0000-nope#c1".to_string()],
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, Error::ReviewNotFound(id) if id == "2026-01-01-0000-nope"),
+        "{err:?}"
+    );
+    let err = start_rechecking(
+        &mut store,
+        Some(&full),
+        &[link, format!("rdm:review/{full}#c9")],
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, Error::CommentNotFound { review_id, comment_id: 9 } if review_id == &full),
+        "{err:?}"
+    );
+    assert_eq!(count(&store), before, "a refused start wrote a review");
+}
+
+#[test]
+fn a_gating_comment_is_refused_on_a_review_that_is_not_of_a_change() {
+    let (mut store, _) = store_with_a_full_change_review();
+    let task_review = draft_task_review(&mut store);
+    let err = add_gating_comment(&mut store, &task_review, true).unwrap_err();
+    assert!(
+        matches!(&err, Error::CommentGatingNotApplicable(label) if label == "task/fix-login"),
+        "{err:?}"
+    );
+    let stored = rdm_ext_reviews::io::load_review(&store, "fbm", &task_review).unwrap();
+    assert!(stored.frontmatter.comments.is_empty());
 }
 
 #[test]

@@ -113,6 +113,7 @@ fn comment(id: u32, anchor: Option<Anchor>, state: Option<AnchorState>) -> Revie
         anchor_state: state,
         intended_path: None,
         document: None,
+        gating: false,
         body: format!("Finding {id}."),
         reply: None,
     }
@@ -227,6 +228,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 }),
                 change_branch: Some("topic".to_string()),
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: vec![c1, c2, c3, c4],
             },

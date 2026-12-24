@@ -70,6 +70,7 @@ fn review_on(slug: &str) -> CreateReview<'static> {
         implements: None,
         change_branch: None,
         follows: None,
+        rechecked: &[],
         guidance: None,
     }
 }
@@ -466,6 +467,7 @@ fn write_draft_plan_review(store: &mut MemoryStore, id: &str, slug: &str) {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: Vec::new(),
             },

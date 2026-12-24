@@ -65,6 +65,7 @@ fn change_review(repo: &mut Repo, id: &str, plan: &str) {
                 }),
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: Vec::new(),
             },

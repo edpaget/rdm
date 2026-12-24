@@ -104,6 +104,7 @@ fn seed() -> Repo {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
             comments: vec![ReviewComment {
                 id: 1,
@@ -121,6 +122,7 @@ fn seed() -> Repo {
                 anchor_state: None,
                 intended_path: None,
                 document: None,
+                gating: false,
                 body: "A finding.".to_string(),
                 reply: None,
             }],

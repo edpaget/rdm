@@ -1696,7 +1696,7 @@ rows, run on two copies of one seeded repo).
   so `rdm list --all` runs with none resolvable; `describe.show` hints no
   project and runs without a plan repo.
 
-### In scope (100)
+### In scope (101)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -1744,6 +1744,7 @@ rows, run on two copies of one seeded repo).
 | review list | JSON read | `review.list` | reviews |
 | review requests | JSON read | `review.requests` | reviews |
 | review settled | JSON read | `review.settled` | reviews |
+| review gating | JSON read | `review.gating` | reviews |
 | review show | JSON read | `review.show` | reviews |
 | review update | mutating (+json); workspace for `--applied-commit` | `review.update` | reviews |
 | review delete | mutating | `review.delete` | reviews |
@@ -1855,10 +1856,11 @@ what `roadmap.promote` writes to the task once it has created the phase.
 And the `reviews` extension's `review.records` (read-only; input
 `{project, no_body?}`): every review of the project as its document
 records it, sorted by id, with no anchor resolved — `{id, author, target,
-state, verdict?, submitted?, implements?, follows?, body, comments}`,
-`target` in the stored mapping, `implements` as a tagged `{kind, …}`
-mapping and `comments` the comment bodies in order; `no_body` leaves
-`body` empty and `comments` empty. It is what the reviewed gate, `plan
+state, verdict?, submitted?, implements?, follows?, gating?, rechecked?,
+body, comments}`, `target` in the stored mapping, `implements` as a tagged
+`{kind, …}` mapping, `gating` the ids of the comments marked so, `rechecked`
+the stored links and `comments` the comment bodies in order; `no_body` leaves
+`body` and `comments` empty, and nothing else. It is what the reviewed gate, `plan
 show` and search read reviews through. And the `plans` extension's
 `plan.apply-verdict` (mutating; input `{project, slug, verdict}`, `verdict`
 one of `approve`, `request-changes`, `comment`): sets the plan's status

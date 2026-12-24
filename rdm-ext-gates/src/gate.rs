@@ -30,11 +30,19 @@
 //! 1. `L` is not already part of the chain (no cycle);
 //! 2. `L` exists;
 //! 3. `L` reviews a change and implements the same plan as the chain's tip;
-//! 4. `L`'s verdict is `approve`;
+//! 4. `L`'s verdict is `approve`, or `request-changes` with at least one
+//!    `gating` comment, so what it held the change back for is known;
 //! 5. `L` is `addressed` — which carries "every comment is terminal", since
 //!    core refuses to close a review as `addressed` over an open comment;
 //! 6. `follower`'s recorded base is `L`'s head, so the reviewed ranges meet
-//!    with no commit between them.
+//!    with no commit between them;
+//! 7. every `gating` comment of `L`, whatever `L`'s verdict, is in the
+//!    `rechecked` list of the chain's **tip**. Naming it in an earlier
+//!    follow-up is not enough: a later commit may have brought the problem
+//!    back.
+//!
+//! The gate trusts what a review records as rechecked, as it trusts an
+//! `approve` verdict.
 //!
 //! The first violation is a
 //! [`Error::GateFollowUpChain`] naming the link, its
@@ -95,6 +103,8 @@ pub use rdm_extkit::status::GATE_OVERRIDE;
 
 /// The verdict an approving review stores.
 pub(crate) const APPROVE: &str = "approve";
+/// The verdict of a review that requests changes.
+const REQUEST_CHANGES: &str = "request-changes";
 /// The state of a review submitted and not yet closed.
 pub(crate) const SUBMITTED: &str = "submitted";
 /// The state of a review whose comments were worked and that was closed.
@@ -128,11 +138,14 @@ pub enum FollowUpChainProblem {
         /// implements none.
         implements: Option<String>,
     },
-    /// The link's verdict is not `approve`.
+    /// The link's verdict is neither `approve` nor `request-changes`.
     NotApproving {
         /// The link's verdict as stored, or `None` when it has none.
         verdict: Option<String>,
     },
+    /// The link requested changes and marks no comment as gating, so nothing
+    /// says what a later review had to check again.
+    NothingToRecheck,
     /// The link is not `addressed`.
     NotAddressed {
         /// The link's state as stored.
@@ -147,6 +160,12 @@ pub enum FollowUpChainProblem {
         follower_base: Option<String>,
         /// The head the link was recorded at.
         link_head: String,
+    },
+    /// The chain's tip does not record that it checked every gating comment
+    /// of the link again.
+    NotRechecked {
+        /// The comments it does not name, each as `rdm:review/<id>#c<n>`.
+        comments: Vec<String>,
     },
 }
 
@@ -202,11 +221,18 @@ fn follow_up_chain_failure(
         if link.implements.as_ref() != Some(&wanted) {
             return broken(wrong_plan());
         }
-        // 4. The link approved.
-        if link.verdict.as_deref() != Some(APPROVE) {
-            return broken(FollowUpChainProblem::NotApproving {
-                verdict: link.verdict.clone(),
-            });
+        // 4. The link approved, or says what it requested changes for.
+        match link.verdict.as_deref() {
+            Some(APPROVE) => {}
+            Some(REQUEST_CHANGES) if link.gating.is_empty() => {
+                return broken(FollowUpChainProblem::NothingToRecheck);
+            }
+            Some(REQUEST_CHANGES) => {}
+            _ => {
+                return broken(FollowUpChainProblem::NotApproving {
+                    verdict: link.verdict.clone(),
+                });
+            }
         }
         // 5. The link is addressed: its comments were worked and it was
         //    closed, not left open and not dismissed.
@@ -226,6 +252,16 @@ fn follow_up_chain_failure(
                 follower_base,
                 link_head: link_head.clone(),
             });
+        }
+        // 7. The tip checked again whatever the link held the change back for.
+        let comments: Vec<String> = link
+            .gating
+            .iter()
+            .map(|comment| format!("rdm:review/{link_id}#c{comment}"))
+            .filter(|comment| !tip.rechecked.contains(comment))
+            .collect();
+        if !comments.is_empty() {
+            return broken(FollowUpChainProblem::NotRechecked { comments });
         }
         seen.insert(link.id.as_str());
         follower = link;

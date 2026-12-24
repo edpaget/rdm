@@ -155,17 +155,20 @@ must hold all of these, checked in this order:
 | 1 | `L` is not already part of the chain | `Cycle` |
 | 2 | review `L` exists | `Missing` (names `L` and `follower`) |
 | 3 | `L` reviews a change and `L.implements` is the tip's plan | `WrongPlan` |
-| 4 | `L.verdict` is `approve` | `NotApproving` (names the verdict it has) |
+| 4 | `L.verdict` is `approve`, or `request-changes` with at least one `gating` comment | `NotApproving` for another verdict or none (names the verdict it has); `NothingToRecheck` for a `request-changes` without a gating comment |
 | 5 | `L.state` is `addressed` | `NotAddressed` (names the state it has) |
 | 6 | `follower.target.base` is `L.target.head` | `Discontinuous` (names `follower`, its base, and `L`'s head) |
+| 7 | every `gating` comment of `L` is in the **tip's** `rechecked` | `NotRechecked` (names the missing comments' links) |
 
 The walk then continues with `follower = L` until it reaches a review with no
 `follows`. The first violation is `Error::GateFollowUpChain`, carrying the
 item, the tip's id, the link's id and the problem; its message names the link
 and says what to do. For a `submitted` link that is to resolve its comments
-and run `rdm review update <link> --state addressed`. For every other case it
-is a full review of the current HEAD (`rdm review start --on change/HEAD
---implements plan/<slug>`, without `--follows`).
+and run `rdm review update <link> --state addressed`. For a comment that was
+not checked again it is a follow-up that checks it and names it with
+`--rechecked`. For every other case it is a full review of the current HEAD
+(`rdm review start --on change/HEAD --implements plan/<slug>`, without
+`--follows`), which also serves the first two.
 
 What the rules mean:
 
@@ -179,6 +182,17 @@ What the rules mean:
 - **Invariant 3 keeps a chain inside one plan.** A roadmap worktree is shared
   by sibling phases, so without it a follow-up could borrow another item's
   full review.
+- **Invariants 4 and 7 let rework end in an approval.** A review that requested
+  changes marks each comment that held the work back as `gating`
+  ([`change-reviews.md`](change-reviews.md#gating-comments---gating---rechecked)).
+  An approval may stand on it once all of them were checked again. After
+  several rounds the tip names the gating comments of every review behind it,
+  because a later commit can bring back what an earlier one fixed: a comment
+  that only an earlier follow-up named is not enough. A `request-changes`
+  review without a gating mark says nothing about what to check, so it cannot
+  be followed to an approval.
+- **The gate trusts what a review records.** It does not ask how a comment was
+  checked again, as it does not ask how an `approve` was reached.
 - **Invariant 6 is continuity.** The ranges of consecutive reviews must meet,
   with no unreviewed commit between them.
 - **A link that cannot be read fails closed.** A review that cannot be read
@@ -642,14 +656,14 @@ actually fail rather than only where its call site can be grepped:
 | Surface | Coverage |
 |---|---|
 | the rule itself | `rdm-ext-gates/tests/gate.rs` — every branch, the fixed order, and the fail-closed probe cases against `MemoryStore` + observations built as data (a local `MemoryWorktreeProbe` double); the override read from a call context (`an_override_reaches_the_gate_through_the_call_context`, `an_override_without_an_actor_is_refused`, `a_non_string_override_is_refused`). The refusal codes and texts in `rdm-ext-gates/src/error.rs` |
-| follow-up chains | `rdm-ext-gates/tests/gate.rs` — one negative per chain invariant (`a_review_that_follows_itself_terminates_and_is_refused` and `a_hand_written_cycle_terminates_and_is_refused` for 1; `a_follow_up_whose_followed_review_is_missing_is_refused` and `a_follows_id_that_can_name_no_review_file_is_a_missing_link` for 2; `a_chain_cannot_borrow_another_plans_full_review` and `a_followed_review_that_is_not_a_change_review_is_refused` for 3; `a_followed_review_that_did_not_approve_breaks_the_chain` for 4; `a_followed_review_left_submitted_breaks_the_chain_and_names_the_fix` and `a_followed_review_that_was_dismissed_or_never_submitted_breaks_the_chain` for 5; `a_follow_up_that_does_not_start_where_the_followed_review_ended_is_refused` for 6), the two- and three-link accepted chains, the middle-link and through-a-valid-middle cases, the fail-closed link read, the search rules (`a_full_approve_at_head_satisfies_the_gate_beside_a_broken_follow_up`, `a_chain_failure_at_head_is_reported_in_preference_to_a_stale_review`, `the_first_chain_failure_by_review_id_is_the_one_reported`), the no-probe cases, the override, and a task item |
+| follow-up chains | `rdm-ext-gates/tests/gate.rs` — one negative per chain invariant (`a_review_that_follows_itself_terminates_and_is_refused` and `a_hand_written_cycle_terminates_and_is_refused` for 1; `a_follow_up_whose_followed_review_is_missing_is_refused` and `a_follows_id_that_can_name_no_review_file_is_a_missing_link` for 2; `a_chain_cannot_borrow_another_plans_full_review` and `a_followed_review_that_is_not_a_change_review_is_refused` for 3; `a_followed_review_that_did_not_approve_breaks_the_chain` for 4; `a_followed_review_left_submitted_breaks_the_chain_and_names_the_fix` and `a_followed_review_that_was_dismissed_or_never_submitted_breaks_the_chain` for 5; `a_follow_up_that_does_not_start_where_the_followed_review_ended_is_refused` for 6; `a_gating_comment_the_tip_did_not_recheck_breaks_the_chain` and `a_gating_comment_only_an_earlier_follow_up_rechecked_breaks_the_chain` for 7), the two- and three-link accepted chains, with and without rework, the middle-link and through-a-valid-middle cases, the fail-closed link read, the search rules (`a_full_approve_at_head_satisfies_the_gate_beside_a_broken_follow_up`, `a_chain_failure_at_head_is_reported_in_preference_to_a_stale_review`, `the_first_chain_failure_by_review_id_is_the_one_reported`), the no-probe cases, the override, and a task item |
 | stale selection | `rdm-ext-gates/tests/gate.rs` — `a_stale_refusal_names_the_follow_up_whatever_order_the_ids_sort_in` (both id orders), `a_stale_refusal_names_the_tip_of_a_three_link_chain`, `unrelated_stale_reviews_tie_break_by_review_id`, `stale_reviews_that_all_follow_each_other_still_name_one_deterministically` |
 | starting a follow-up | `rdm-core/src/change.rs` tests (`resolve_follow_up_target_*`: ancestry, the reverse direction, no merge base, the empty range) and `rdm-core/tests/ops.rs` (`create_review_*follow*`: the stamped base, the inherited plan, each refusal) |
 | the `validate` backstop and `gate.check` | `rdm-ext-gates/tests/validate.rs` — an in-process host with a stand-in writer: a write into `reviewed` refused without records and accepted with them, an override recorded or not, an override of a disabled gate, writes that do not enter `reviewed`, and each `gate.check` decision |
 | `phase.update` / `task.update` | `rdm-ext-roadmaps/tests/gate_check.rs`, `rdm-ext-tasks/tests/gate_check.rs` — the update hands a stand-in `gate.check` its item and stamps its override, a refusal stages nothing, and without a `gates` extension an enabled gate refuses while a disabled one writes; the `op_parity` rows for both commands |
 | the implied requirement | `rdm-core` `config::tests::implied_requirements_*` and `root::tests::required_extensions_merges_the_implied_gates_requirement`; `rdm-cli` `extensions::tests::a_gates_enabled_repo_is_refused_without_the_gates_extension` (and the injected-env case); `rdm-cli/tests/cli_ext.rs::a_gates_enabled_repo_requires_the_gates_extension` |
 | `rdm-cli` | `rdm-cli/tests/cli_gate.rs` — the full ladder end to end through the real binary, against a temp plan repo and a real `rdm worktree add` worktree; the follow-up chain accepted and refused for a phase and a task, the three-link chain, and the stale refusal naming the follow-up. `rdm-cli/tests/cli_review_change.rs` — `review start --follows` and each of its refusals |
-| the web UI | `rdm-cli/tests/web/reviewed_gate.rs` — `PATCH` to `status: reviewed` refused **409** per precondition (the gates extension's errors, mapped by class: `problem::tests::from_extension_error_maps_each_class`) and allowed once the records exist, for phases and tasks; plus the opt-in and other-transitions-unaffected cases, and a follow-up over a `request-changes` full review refused **409** naming the link |
+| the web UI | `rdm-cli/tests/web/reviewed_gate.rs` — `PATCH` to `status: reviewed` refused **409** per precondition (the gates extension's errors, mapped by class: `problem::tests::from_extension_error_maps_each_class`) and allowed once the records exist, for phases and tasks; plus the opt-in and other-transitions-unaffected cases, and a follow-up over a `request-changes` full review refused **409** naming the link, and accepted once it records the gating comment as checked again |
 | the worktree probe (`rdm_ext_worktrees::probe::RepoWorktreeProbe` over `rdm-git`'s `GitWorktreeRepo`) | `rdm-ext-worktrees/tests/git_probe.rs`, against real git — the roadmap-over-stale-phase resolution (`probe_prefers_shared_roadmap_over_stale_phase`, `probe_falls_back_to_the_roadmap_worktree_for_a_phase`), the task branch (`probe_resolves_a_task_worktree`), dirty-path reporting (`probe_reports_a_dirty_worktree_with_its_paths`), benign misses (`probe_reports_no_worktree_rather_than_failing_on_a_miss`); `rdm-ext-worktrees/tests/host_probe.rs` over the host's workspace ports; `status_porcelain_at` erroring outside a repo stays in `rdm-git`'s tests |
 
 The threading (the ungated allowlist and the gated-entry boundary) was

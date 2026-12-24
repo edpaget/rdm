@@ -58,6 +58,7 @@ fn comment(id: u32, anchor: Option<Anchor>, intended_path: Option<&str>) -> Revi
         anchor,
         intended_path: intended_path.map(str::to_string),
         document: None,
+        gating: false,
         body: "A finding.".to_string(),
         reply: None,
     }
@@ -86,6 +87,7 @@ fn seed() -> MemoryStore {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
             comments: vec![
                 comment(

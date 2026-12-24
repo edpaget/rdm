@@ -37,6 +37,7 @@ fn comment(id: u32, body: &str) -> ReviewComment {
         anchor_state: None,
         intended_path: None,
         document: None,
+        gating: false,
         id,
         doc: None,
         status: ReviewCommentStatus::Open,
@@ -67,6 +68,10 @@ fn store() -> MemoryStore {
         }),
         change_branch: None,
         follows: follows.map(str::to_string),
+        rechecked: follows
+            .map(|id| format!("rdm:review/{id}#c1"))
+            .into_iter()
+            .collect(),
         guidance: follows.map(|_| ReviewGuidance {
             revision: "a".repeat(40),
             documents: vec!["docs/guidance/testing.md".to_string()],
@@ -84,7 +89,13 @@ fn store() -> MemoryStore {
                 ReviewState::Submitted,
                 Some(Verdict::RequestChanges),
                 Some("2026-09-13-1000-root"),
-                vec![comment(1, "First finding."), comment(2, "Second finding.")],
+                vec![
+                    comment(1, "First finding."),
+                    ReviewComment {
+                        gating: true,
+                        ..comment(2, "Second finding.")
+                    },
+                ],
             ),
             "Looks close.",
         ),

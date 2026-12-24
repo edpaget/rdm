@@ -3182,6 +3182,7 @@ mod tests {
                 "--body takes 1 hyphen-values",
                 "--doc takes 1",
                 "--document takes 1",
+                "--gating",
                 "--intended-path takes 1",
                 "--line takes 1",
                 "--near-line takes 1",
@@ -3208,6 +3209,10 @@ mod tests {
         (
             "delete",
             &["#1 required takes 1", "--force", "--project takes 1"],
+        ),
+        (
+            "gating",
+            &["--no-body", "--on required takes 1", "--project takes 1"],
         ),
         (
             "list",
@@ -3257,6 +3262,7 @@ mod tests {
                 "--no-edit",
                 "--on required takes 1",
                 "--project takes 1",
+                "--rechecked takes 1 repeatable split ','",
                 "--base × --follows",
             ],
         ),

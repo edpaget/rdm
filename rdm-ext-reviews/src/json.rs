@@ -172,6 +172,10 @@ pub struct ReviewCommentJson {
     /// the `plan-item` level.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document: Option<String>,
+    /// Whether the comment holds the reviewed change back until a later
+    /// review checks it again. Absent when it does not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gating: bool,
     /// The comment text (Markdown).
     pub body: String,
     /// Agent reply note, if any.
@@ -364,6 +368,10 @@ pub struct ReviewJson {
     /// review that follows nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// The gating comments of earlier reviews this follow-up checked again,
+    /// each as `rdm:review/<id>#c<n>`. Absent when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rechecked: Vec<String>,
     /// The project guidance the review was judged by. Absent when none was
     /// recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -567,6 +575,7 @@ pub fn review_to_json(
         implements: fm.implements.as_ref().map(|r| format!("rdm:{}", r.label())),
         change_branch: fm.change_branch.clone(),
         follows: fm.follows.clone(),
+        rechecked: fm.rechecked.clone(),
         guidance: fm.guidance.clone(),
         source_verification_skipped: None,
         anchors_degraded: fm.degraded_anchor_count(),
@@ -589,6 +598,7 @@ pub fn review_to_json(
                     anchor_state: comment_anchor_state(c),
                     intended_path: c.intended_path.clone(),
                     document: c.document.as_ref().map(|d| format!("rdm:{}", d.label())),
+                    gating: c.gating,
                     body: c.body.clone(),
                     reply: c.reply.clone(),
                     resolution: resolution_to_json(resolutions.get(i).unwrap_or(&unresolved)),
@@ -660,6 +670,14 @@ pub struct ReviewRecordJson {
     /// The id of the change review this one follows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// The ids of its gating comments, listed without bodies too. Absent
+    /// when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gating: Vec<u32>,
+    /// The gating comments of earlier reviews it checked again, each as
+    /// `rdm:review/<id>#c<n>`. Absent when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rechecked: Vec<String>,
     /// The project guidance it was judged by.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub guidance: Option<ReviewGuidance>,
@@ -687,6 +705,13 @@ pub fn review_record_to_json(
         submitted: fm.submitted,
         implements: fm.implements.clone(),
         follows: fm.follows.clone(),
+        gating: fm
+            .comments
+            .iter()
+            .filter(|c| c.gating)
+            .map(|c| c.id)
+            .collect(),
+        rechecked: fm.rechecked.clone(),
         guidance: fm.guidance.clone(),
         body: if with_bodies {
             doc.body.clone()
@@ -717,6 +742,11 @@ pub struct SettledCommentJson {
     pub reply: Option<String>,
 }
 
+/// The link of comment `comment` of review `review`.
+fn comment_link(review: &str, comment: u32) -> String {
+    format!("rdm:review/{review}#c{comment}")
+}
+
 /// `settled` as JSON; with `with_bodies` false, without its body and reply.
 #[must_use]
 pub fn settled_comment_to_json(
@@ -724,10 +754,44 @@ pub fn settled_comment_to_json(
     with_bodies: bool,
 ) -> SettledCommentJson {
     SettledCommentJson {
-        comment: format!("rdm:review/{}#c{}", settled.review, settled.comment),
+        comment: comment_link(&settled.review, settled.comment),
         change: format!("change/{}", settled.head),
         body: with_bodies.then_some(settled.body),
         reply: settled.reply.filter(|_| with_bodies),
+    }
+}
+
+/// One comment that held an item's change back, as `rdm review gating
+/// --format json` prints it.
+#[derive(Debug, Clone, Serialize)]
+pub struct GatingCommentJson {
+    /// The comment's link: `rdm:review/<id>#c<n>`.
+    pub comment: String,
+    /// The change its review reviewed: `change/<sha>`.
+    pub change: String,
+    /// The comment's resolution status.
+    pub status: ReviewCommentStatus,
+    /// The comment's text; absent when bodies were not asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// The reply it was resolved with; absent when it has none, and when
+    /// bodies were not asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
+}
+
+/// `gating` as JSON; with `with_bodies` false, without its body and reply.
+#[must_use]
+pub fn gating_comment_to_json(
+    gating: crate::ops::GatingComment,
+    with_bodies: bool,
+) -> GatingCommentJson {
+    GatingCommentJson {
+        comment: comment_link(&gating.review, gating.comment),
+        change: format!("change/{}", gating.head),
+        status: gating.status,
+        body: with_bodies.then_some(gating.body),
+        reply: gating.reply.filter(|_| with_bodies),
     }
 }
 
@@ -755,6 +819,7 @@ mod tests {
                     anchor_state: None,
                     intended_path: None,
                     document: None,
+                    gating: false,
                     id: 1,
                     doc: None,
                     status: ReviewCommentStatus::Open,
@@ -771,6 +836,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
             },
             body: "Overall summary.".to_string(),

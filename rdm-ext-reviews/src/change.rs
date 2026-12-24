@@ -1258,6 +1258,7 @@ pub(crate) fn ineligibility_note(
 ///     implements: None,
 ///     change_branch: None,
 ///     follows: None,
+///     rechecked: Vec::new(),
 ///     guidance: None,
 ///     comments: vec![ReviewComment {
 ///         anchor_state: None,
@@ -1277,6 +1278,7 @@ pub(crate) fn ineligibility_note(
 ///         }),
 ///         body: "a finding".to_string(),
 ///         reply: None,
+///         gating: false,
 ///     }],
 /// };
 ///
@@ -1512,11 +1514,13 @@ mod tests {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
             comments: vec![ReviewComment {
                 anchor_state: None,
                 intended_path: None,
                 document: None,
+                gating: false,
                 id: 1,
                 doc: None,
                 status: ReviewCommentStatus::Open,
@@ -3239,6 +3243,7 @@ mod tests {
             anchor_state: None,
             intended_path: None,
             document: None,
+            gating: false,
             id: 2,
             doc: None,
             status: ReviewCommentStatus::Open,
@@ -3300,6 +3305,7 @@ mod tests {
             anchor_state: None,
             intended_path: None,
             document: None,
+            gating: false,
             id: 2,
             doc: None,
             status: ReviewCommentStatus::Open,

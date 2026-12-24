@@ -152,6 +152,7 @@ fn plan_repo() -> tempfile::TempDir {
                 implements,
                 change_branch: None,
                 follows: None,
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -169,6 +170,7 @@ fn plan_repo() -> tempfile::TempDir {
                     anchor_state: None,
                     intended_path: None,
                     document: None,
+                    gating: false,
                 },
             )
             .expect("comment");

@@ -470,6 +470,14 @@ pub struct ReviewRecord {
     /// The id of the change review this one follows.
     #[serde(default)]
     pub follows: Option<String>,
+    /// The ids of its gating comments: those that hold the change back until
+    /// a later review checks them again. Read without bodies too.
+    #[serde(default)]
+    pub gating: Vec<u32>,
+    /// The gating comments of earlier reviews it checked again, each as
+    /// `rdm:review/<id>#c<n>`.
+    #[serde(default)]
+    pub rechecked: Vec<String>,
     /// The project guidance it was judged by, if recorded.
     #[serde(default)]
     pub guidance: Option<ReviewGuidance>,
@@ -1005,6 +1013,8 @@ mod tests {
             submitted: None,
             implements,
             follows: None,
+            gating: Vec::new(),
+            rechecked: Vec::new(),
             guidance: None,
             body: String::new(),
             comments: Vec::new(),

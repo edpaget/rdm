@@ -1088,6 +1088,7 @@ fn author_submitted_review(
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -1255,6 +1256,7 @@ async fn get_roadmap_html_draft_panel_doc_dropdown_lists_all_phases() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -1329,6 +1331,7 @@ fn start_roadmap_draft(state: &AppState) {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )

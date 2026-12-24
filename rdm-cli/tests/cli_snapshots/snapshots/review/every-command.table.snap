@@ -45,6 +45,11 @@ status: 0
 --- stdout
 (none)
 --- stderr
+$ rdm review gating --on task/fix-it --format table --project test
+status: 0
+--- stdout
+(none)
+--- stderr
 $ rdm review pending --format table --project test
 status: 0
 --- stdout

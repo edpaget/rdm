@@ -533,6 +533,7 @@ mod tests {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
         };
 

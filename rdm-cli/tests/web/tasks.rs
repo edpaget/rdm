@@ -957,6 +957,7 @@ fn author_review(state: &AppState, anchor: Option<Anchor>, submit: bool) -> Stri
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -1113,6 +1114,7 @@ async fn get_task_html_renders_rdm_links_in_review_bodies() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -1175,6 +1177,7 @@ async fn get_task_html_escapes_reviewer_controlled_fields() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )

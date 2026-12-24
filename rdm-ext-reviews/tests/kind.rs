@@ -148,8 +148,9 @@ fn describe_review_fields_match() {
         implements: None,
         change_branch: None,
         // Set so the optional keys are serialized and compared against
-        // the described `follows` and `guidance` fields.
+        // the described `follows`, `rechecked` and `guidance` fields.
         follows: Some("2026-06-30-0900-c3d4".to_string()),
+        rechecked: vec!["rdm:review/2026-06-30-0900-c3d4#c1".to_string()],
         guidance: Some(ReviewGuidance {
             revision: "a".repeat(40),
             documents: vec!["docs/guidance/testing.md".to_string()],
@@ -584,6 +585,7 @@ fn render_review_document_round_trip() {
                     anchor_state: None,
                     intended_path: None,
                     document: None,
+                    gating: false,
                     id: 1,
                     doc: None,
                     status: ReviewCommentStatus::Open,
@@ -603,6 +605,7 @@ fn render_review_document_round_trip() {
                     document: Some(ItemRef::Plan {
                         slug: "review-model-plan".to_string(),
                     }),
+                    gating: false,
                     id: 2,
                     doc: Some(CommentDoc {
                         kind: CommentDocKind::Phase,
@@ -619,6 +622,7 @@ fn render_review_document_round_trip() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
         },
         body: "Overall summary.\n".to_string(),
@@ -698,6 +702,7 @@ fn render_review_document_omits_absent_optionals() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
         },
         body: String::new(),
@@ -841,6 +846,7 @@ fn a_review_with_awkward_strings_reads_back_as_written() {
             applied_commit_repo: None,
             anchor,
             document: None,
+            gating: false,
             body: body.to_string(),
             reply: reply.map(str::to_string),
         };
@@ -898,6 +904,7 @@ fn a_review_with_awkward_strings_reads_back_as_written() {
                 implements: None,
                 change_branch: Some(s.clone()),
                 follows: Some(s.clone()),
+                rechecked: Vec::new(),
                 guidance: Some(ReviewGuidance {
                     revision: s.clone(),
                     documents: vec![s.clone(), s.clone()],
@@ -1043,6 +1050,7 @@ fn a_review_is_read_back_whole_and_written_the_same_twice() {
                     roadmap: "r".to_string(),
                     stem: "phase-1-a".to_string(),
                 }),
+                gating: id == 1,
                 body: s.clone(),
                 reply: (id < 4).then(|| s.clone()),
             })
@@ -1064,6 +1072,7 @@ fn a_review_is_read_back_whole_and_written_the_same_twice() {
             }),
             change_branch: Some(s.clone()),
             follows: Some(s.clone()),
+            rechecked: vec![s.clone()],
             guidance: None,
             comments,
         };
@@ -1248,12 +1257,14 @@ fn full_review() -> Review {
             anchor_state: Some(AnchorState::Unknown(s())),
             intended_path: Some(s()),
             document: Some(ItemRef::Task { slug: s() }),
+            gating: false,
             body: s(),
             reply: Some(s()),
         }],
         implements: Some(ItemRef::Plan { slug: s() }),
         change_branch: Some(s()),
         follows: Some(s()),
+        rechecked: Vec::new(),
         guidance: Some(ReviewGuidance {
             revision: s(),
             documents: vec![s(), s()],
@@ -1454,6 +1465,7 @@ fn store_with_a_review() -> MemoryStore {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
             comments: vec![ReviewComment {
                 id: 1,
@@ -1465,6 +1477,7 @@ fn store_with_a_review() -> MemoryStore {
                 anchor_state: Some(AnchorState::WholeDocument),
                 intended_path: None,
                 document: None,
+                gating: false,
                 body: "Line one.\nLine two.\n".to_string(),
                 reply: None,
             }],

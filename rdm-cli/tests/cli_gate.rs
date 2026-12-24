@@ -2330,8 +2330,71 @@ fn a_follow_up_approve_over_an_addressed_full_review_lets_reviewed_through() {
     assert_eq!(phase_json(plan.path())["status"], "reviewed");
 }
 
+/// The full review requested changes for a gating comment. An approving
+/// follow-up lets the gated write through once it records that it checked
+/// that comment again, and not before.
+#[test]
+fn a_follow_up_that_rechecked_a_request_changes_review_lets_reviewed_through() {
+    let src = init_source_repo();
+    let plan = init_plan_repo(src.path());
+    let wt = add_worktree(plan.path(), src.path());
+    create_approved_plan(plan.path(), "design-plan", "phase/auth/phase-1-design");
+
+    let full = start_full_review(plan.path(), &wt, "design-plan");
+    rdm_ok(
+        plan.path(),
+        &wt,
+        &[
+            "review",
+            "comment",
+            &full,
+            "--gating",
+            "--body",
+            "It fails.",
+            "--no-edit",
+        ],
+    );
+    submit_with_verdict(plan.path(), &full, "request-changes");
+    commit_in(&wt, "src/helper.rs");
+    rdm_ok(
+        plan.path(),
+        &wt,
+        &[
+            "review",
+            "update",
+            &full,
+            "--comment",
+            "1",
+            "--status",
+            "addressed",
+            "--reply",
+            "Fixed.",
+        ],
+    );
+    close_addressed(plan.path(), &wt, &full);
+
+    let link = format!("rdm:review/{full}#c1");
+    approve_follow_up(plan.path(), &wt, &full);
+    let err = stderr_of(mark_reviewed(plan.path(), &wt, &[]).failure());
+    assert!(
+        err.contains(&link),
+        "the refusal must name the comment nobody checked again: {err}"
+    );
+
+    let rechecking = start_review(
+        plan.path(),
+        Some(&wt),
+        "change/HEAD",
+        &["--follows", &full, "--rechecked", &link],
+    );
+    submit_approve(plan.path(), &rechecking);
+    mark_reviewed(plan.path(), &wt, &[]).success();
+    assert_eq!(phase_json(plan.path())["status"], "reviewed");
+}
+
 /// AC4a. The same shape with the full review submitted `request-changes`
-/// (and closed `addressed`): the follow-up approve cannot stand in for it.
+/// (and closed `addressed`) and no comment marked gating: the follow-up
+/// approve cannot stand in for it.
 #[test]
 fn a_follow_up_over_a_request_changes_review_is_refused_naming_that_review() {
     let src = init_source_repo();

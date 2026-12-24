@@ -143,6 +143,7 @@ mod tests {
                     anchor_state: None,
                     intended_path: None,
                     document: None,
+                    gating: false,
                     id: 1,
                     doc: None,
                     status: ReviewCommentStatus::Open,
@@ -159,6 +160,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
             },
             body: "Review summary.".to_string(),
@@ -316,6 +318,7 @@ Draft in progress.
             anchor_state: None,
             intended_path: None,
             document: None,
+            gating: false,
             body: body.to_string(),
             reply: None,
         };
@@ -337,6 +340,7 @@ Draft in progress.
                 }),
                 change_branch: Some("roadmap/alpha".to_string()),
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: vec![
                     ReviewComment {
@@ -427,6 +431,7 @@ Draft in progress.
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: vec![],
             },

@@ -246,6 +246,10 @@ impl fmt::Display for Error {
                         Some(verdict) => format!("its verdict is `{verdict}`, not `approve`"),
                         None => "it has no verdict, not `approve`".to_string(),
                     },
+                    Problem::NothingToRecheck => "its verdict is `request-changes`, but it marks \
+                                                  no comment as `gating`, so nothing says what \
+                                                  had to be checked again"
+                        .to_string(),
                     Problem::NotAddressed { state } => {
                         format!("it is `{state}`, not `addressed`")
                     }
@@ -261,6 +265,10 @@ impl fmt::Display for Error {
                         },
                         short_rev(link_head),
                     ),
+                    Problem::NotRechecked { comments } => format!(
+                        "review {tip} does not record that it checked its gating comments again: {}",
+                        comments.join(", "),
+                    ),
                 };
                 let full_review = "run a full review of the current HEAD: start a review `on` \
                                    `change/HEAD` that `implements` `plan/<slug>`, without \
@@ -269,6 +277,10 @@ impl fmt::Display for Error {
                     Problem::NotAddressed { state } if state == crate::gate::SUBMITTED => format!(
                         "resolve its comments and set the `state` of `{link}` to `addressed`, then \
                          retry, or {full_review}"
+                    ),
+                    Problem::NotRechecked { .. } => format!(
+                        "review the current HEAD with a follow-up that checks them too and names \
+                         every one in `rechecked`, or {full_review}"
                     ),
                     _ => full_review.to_string(),
                 };

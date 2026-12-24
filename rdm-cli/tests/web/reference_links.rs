@@ -328,6 +328,7 @@ async fn a_review_link_renders_as_an_item_link() {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )
@@ -473,6 +474,7 @@ fn seed_edge_corpus() -> (TempDir, String) {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: &[],
             guidance: None,
         },
     )

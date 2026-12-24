@@ -220,6 +220,7 @@ fn approve_the_phase(store: &mut MemoryStore) {
                 }),
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: Vec::new(),
             },

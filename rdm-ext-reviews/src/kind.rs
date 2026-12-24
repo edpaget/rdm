@@ -176,6 +176,14 @@ pub fn review_entity() -> EntityInfo {
                 ..FieldInfo::default()
             },
             FieldInfo {
+                name: "rechecked",
+                type_name: "list of strings",
+                required: false,
+                enum_values: &[],
+                description: "The gating comments of earlier reviews that this follow-up checked again, each as rdm:review/<id>#c<n>. The reviewed gate accepts an approving follow-up only when it names every gating comment of the reviews behind it. Set with `rdm review start --follows <id> --rechecked <links>` and never changed afterwards; absent when there is none.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
                 name: "guidance",
                 type_name: "object",
                 required: false,
@@ -188,7 +196,7 @@ pub fn review_entity() -> EntityInfo {
                 type_name: "list of comment objects",
                 required: true,
                 enum_values: &[],
-                description: "Inline comments: id, optional doc scope (roadmap reviews only), status (see comments.status), optional applied_commit with applied_commit_repo (source or plan: the repository that commit lives in), optional text-quote anchor (quote/prefix/suffix), optional anchor_state on an anchorless comment (whole-document, or why the anchor was lost; absent means not recorded), optional intended_path (the source file an anchorless change-review comment was about), optional document (the plan-repo document an anchorless change-review comment is about, as rdm:<kind>/<id>), body, and optional reply; JSON output adds target (every comment's coarsest true link: link, level, reason, reason_note, unverified) and the review-level anchors_degraded (how many comments lost their anchor).",
+                description: "Inline comments: id, optional doc scope (roadmap reviews only), status (see comments.status), optional applied_commit with applied_commit_repo (source or plan: the repository that commit lives in), optional text-quote anchor (quote/prefix/suffix), optional anchor_state on an anchorless comment (whole-document, or why the anchor was lost; absent means not recorded), optional intended_path (the source file an anchorless change-review comment was about), optional document (the plan-repo document an anchorless change-review comment is about, as rdm:<kind>/<id>), optional gating (true on a change-review comment that holds the change back until a later review checks it again), body, and optional reply; JSON output adds target (every comment's coarsest true link: link, level, reason, reason_note, unverified) and the review-level anchors_degraded (how many comments lost their anchor).",
                 ..FieldInfo::default()
             },
             FieldInfo {

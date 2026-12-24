@@ -99,6 +99,7 @@ enum Existence {
 ///     document: None,
 ///     body: "a finding".to_string(),
 ///     reply: None,
+///     gating: false,
 /// };
 /// let review = Review {
 ///     id: "r1".to_string(),
@@ -112,6 +113,7 @@ enum Existence {
 ///     implements: None,
 ///     change_branch: None,
 ///     follows: None,
+///     rechecked: Vec::new(),
 ///     guidance: None,
 ///     comments: vec![comment.clone()],
 /// };
@@ -288,6 +290,7 @@ mod tests {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
             comments: vec![],
         }
@@ -315,6 +318,7 @@ mod tests {
             anchor_state,
             intended_path: intended_path.map(str::to_string),
             document: None,
+            gating: false,
             body: "b".to_string(),
             reply: None,
         }

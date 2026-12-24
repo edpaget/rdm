@@ -20,7 +20,7 @@ use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Priority, ReviewTarget};
 use rdm_ext_plans::model::{Plan, PlanStatus};
-use rdm_ext_reviews::model::{Review, ReviewState, Verdict};
+use rdm_ext_reviews::model::{Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict};
 use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_ext_tasks::model::TaskStatus;
 use rdm_kernel::Timestamp;
@@ -180,6 +180,7 @@ fn add_approving_change_review(dir: &Path, id: &str, plan_slug: &str) {
                 }),
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: Vec::new(),
             },
@@ -656,6 +657,7 @@ fn add_chain_review(
                 }),
                 change_branch: None,
                 follows: follows.map(str::to_string),
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: Vec::new(),
             },
@@ -734,6 +736,70 @@ async fn a_follow_up_over_a_request_changes_root_is_a_409_naming_the_link() {
     }
 }
 
+/// A review that requested changes for a gating comment is followed to an
+/// approval only by a follow-up that records it checked that comment again.
+#[tokio::test]
+async fn a_follow_up_that_rechecked_a_request_changes_root_lands_over_http() {
+    const ROOT: &str = "2026-09-13-1000-root";
+    const TIP: &str = "2026-09-13-1100-tipp";
+    let dir = seed_plan_repo(Some(true));
+    let (addr, client) = spawn(dir.path()).await;
+    add_approved_plan(dir.path(), "design-plan", &phase_item());
+    add_chain_review(
+        dir.path(),
+        ROOT,
+        "design-plan",
+        'a',
+        None,
+        None,
+        Verdict::RequestChanges,
+        ReviewState::Addressed,
+    );
+    add_chain_review(
+        dir.path(),
+        TIP,
+        "design-plan",
+        'b',
+        Some('a'),
+        Some(ROOT),
+        Verdict::Approve,
+        ReviewState::Submitted,
+    );
+    let amend = |id: &str, change: &dyn Fn(&mut Review)| {
+        let mut store = store_at(dir.path());
+        let mut doc = rdm_ext_reviews::io::load_review(&store, PROJECT, id).unwrap();
+        change(&mut doc.frontmatter);
+        rdm_ext_reviews::io::write_review(&mut store, PROJECT, id, &doc).unwrap();
+        flush(&mut store);
+    };
+    amend(ROOT, &|review| {
+        review.comments = vec![ReviewComment {
+            anchor_state: None,
+            intended_path: None,
+            document: None,
+            gating: true,
+            id: 1,
+            doc: None,
+            status: ReviewCommentStatus::Addressed,
+            applied_commit: None,
+            applied_commit_repo: None,
+            anchor: None,
+            body: "It fails.".to_string(),
+            reply: None,
+        }];
+    });
+
+    let link = format!("rdm:review/{ROOT}#c1");
+    let (code, body) = patch_status(&client, addr, &phase_path(), "reviewed").await;
+    assert_eq!(code, 409, "{body}");
+    assert!(detail(&body).contains(&link), "{body}");
+
+    amend(TIP, &|review| review.rechecked = vec![link.clone()]);
+    let (code, body) = patch_status(&client, addr, &phase_path(), "reviewed").await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["status"], "reviewed");
+}
+
 /// The chain refusal's problem-detail mapping, for every problem it can
 /// carry: an unmapped variant would silently land in the 500 bucket.
 #[test]
@@ -750,7 +816,11 @@ fn a_follow_up_chain_refusal_is_a_409_with_a_detail() {
             implements: None,
         },
         Problem::NotApproving {
-            verdict: Some(Verdict::RequestChanges.to_string()),
+            verdict: Some(Verdict::Comment.to_string()),
+        },
+        Problem::NothingToRecheck,
+        Problem::NotRechecked {
+            comments: vec!["rdm:review/2026-09-13-1000-root#c1".to_string()],
         },
         Problem::NotAddressed {
             state: ReviewState::Submitted.to_string(),

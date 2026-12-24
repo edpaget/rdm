@@ -20,6 +20,7 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{AnchorState, ParseError, ReviewGuidance, ReviewTarget, ReviewTargetKind};
 use rdm_core::vocabulary::{ACTIVE, REVIEW};
 use rdm_extkit::items::{Calls, PlanItems, is_absent, is_unoffered};
+use rdm_kernel::link::Link;
 use rdm_kernel::source::SourceRepo;
 use rdm_kernel::store::{Store, VersionedStore};
 
@@ -233,6 +234,13 @@ pub struct CreateReview<'a> {
     /// setting this field must have resolved `target` through
     /// [`crate::change::resolve_follow_up_target`], which does.
     pub follows: Option<&'a str>,
+    /// The gating comments of earlier reviews this follow-up checked again,
+    /// each as an `rdm:review/<id>#c<n>` link of a comment that exists.
+    ///
+    /// Only accepted together with `follows`. Stored as given, whichever
+    /// reviews they are on: a chain's last review names the comments of
+    /// every review behind it.
+    pub rechecked: &'a [String],
     /// The project guidance the review is judged by, stored as given on any
     /// kind of target.
     pub guidance: Option<ReviewGuidance>,
@@ -279,6 +287,35 @@ pub fn followed_review_head(
     load_followed_review(store, project, followed_id).map(|(_, head)| head)
 }
 
+/// Checks each link of `rechecked` and returns it in its canonical spelling.
+fn validate_rechecked(
+    store: &(impl Store + Calls),
+    project: &str,
+    rechecked: &[String],
+) -> Result<Vec<String>> {
+    rechecked
+        .iter()
+        .map(|raw| {
+            let invalid = || Error::ReviewRecheckedInvalidLink(raw.clone());
+            let link = rdm_kernel::link::parse_in(store.kinds(), raw).map_err(|_| invalid())?;
+            let Link::Part { doc, part, .. } = &link else {
+                return Err(invalid());
+            };
+            if doc.kind() != REVIEW {
+                return Err(invalid());
+            }
+            let review = crate::io::load_review(store, project, doc.id())?.frontmatter;
+            if !review.comments.iter().any(|c| c.id == *part) {
+                return Err(Error::CommentNotFound {
+                    review_id: review.id,
+                    comment_id: *part,
+                });
+            }
+            Ok(link.to_string())
+        })
+        .collect()
+}
+
 /// Creates a new draft review of an existing plan item.
 ///
 /// With [`CreateReview::follows`] set the review is a **follow-up** of an
@@ -311,6 +348,11 @@ pub fn followed_review_head(
 /// exist, [`Error::ReviewFollowsNotAChange`] if it does not review a change,
 /// [`Error::ReviewFollowsImplementsMismatch`] if `implements` is set and
 /// differs from what the followed review implements,
+/// [`Error::ReviewRecheckedWithoutFollows`] if `rechecked` is not empty and
+/// `follows` is unset, [`Error::ReviewRecheckedInvalidLink`],
+/// [`Error::ReviewNotFound`] or [`Error::CommentNotFound`] if one of its
+/// entries is no review comment link, or names a review or a comment that
+/// doesn't exist,
 /// [`Error::ReviewIdExhausted`] if repeated id-generation attempts all
 /// collided, [`CoreError::Git`] if the store's git state cannot be read (a
 /// `head_sha` failure other than an unborn HEAD), [`CoreError::Io`] if file
@@ -328,6 +370,7 @@ pub fn create_review<S: VersionedStore + Calls>(
         implements,
         change_branch,
         follows,
+        rechecked,
         guidance,
     } = req;
     target.validate_stored_identity()?;
@@ -378,6 +421,10 @@ pub fn create_review<S: VersionedStore + Calls>(
             )
         }
     };
+    if follows.is_none() && !rechecked.is_empty() {
+        return Err(Error::ReviewRecheckedWithoutFollows);
+    }
+    let rechecked = validate_rechecked(store, project, rechecked)?;
 
     let created_commit = match store.head_sha() {
         Ok(sha) => Some(sha),
@@ -400,6 +447,7 @@ pub fn create_review<S: VersionedStore + Calls>(
             implements,
             change_branch,
             follows: follows.map(str::to_string),
+            rechecked,
             guidance,
             comments: Vec::new(),
         },
@@ -447,6 +495,10 @@ pub struct AddComment<'a> {
     /// and with no `anchor_state` other than
     /// [`AnchorState::WholeDocument`].
     pub document: Option<ReviewTarget>,
+    /// Whether the comment holds the reviewed change back until a later
+    /// review checks it again ([`ReviewComment::gating`]). Only legal on a
+    /// change review.
+    pub gating: bool,
 }
 
 /// Adds a comment to a draft review.
@@ -490,7 +542,9 @@ pub struct AddComment<'a> {
 /// that does not target a change, [`Error::CommentDocumentIsChange`] if
 /// `document` is itself a `change/` reference,
 /// [`Error::ReviewTargetMissing`] if `document` names a roadmap, phase, task
-/// or plan that does not exist, [`CoreError::Io`] on read/write failure, or
+/// or plan that does not exist, [`Error::CommentGatingNotApplicable`] if
+/// `gating` is set on a review that does not target a change,
+/// [`CoreError::Io`] on read/write failure, or
 /// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] on a malformed
 /// review file.
 pub fn add_comment<S: Store + Calls>(
@@ -518,6 +572,7 @@ fn insert_comment<S: Store + Calls>(
         anchor_state,
         intended_path,
         document,
+        gating,
     } = req;
     if anchor.is_some() && (anchor_state.is_some() || intended_path.is_some()) {
         return Err(Error::CommentAnchorStateWithAnchor);
@@ -534,6 +589,11 @@ fn insert_comment<S: Store + Calls>(
     let mut review_doc = crate::io::load_review(store, project, review_id)?;
     if review_doc.frontmatter.state != ReviewState::Draft {
         return Err(Error::ReviewNotDraft(review_id.to_string()));
+    }
+    if gating && !matches!(review_doc.frontmatter.target, ReviewTarget::Change { .. }) {
+        return Err(Error::CommentGatingNotApplicable(
+            review_doc.frontmatter.target.label(),
+        ));
     }
     if let Some(ref d) = doc {
         validate_comment_doc(store, project, &review_doc.frontmatter.target, d)?;
@@ -585,6 +645,7 @@ fn insert_comment<S: Store + Calls>(
         anchor_state,
         intended_path,
         document,
+        gating,
         body: body.to_string(),
         reply: None,
     });
@@ -1471,34 +1532,33 @@ pub struct SettledComment {
     pub reply: Option<String>,
 }
 
-/// Lists the findings settled on `item`: every comment resolved `wont-fix`
-/// with a reply on a change review of `item`, from the oldest review to the
-/// newest (by `created`, ties broken by id) and in comment order within one.
-///
-/// A comment closed without a reply, or with a blank one, is not listed:
-/// nothing says why it was closed, so there is no decision to repeat. A
-/// review workflow closes that way the findings it recorded but dropped.
+/// One change review of an item, as [`change_reviews_of`] selects it.
+struct ItemReview {
+    /// The review's id.
+    id: String,
+    /// The commit it reviewed.
+    head: String,
+    /// Its comments, in order.
+    comments: Vec<ReviewComment>,
+}
+
+/// The change reviews of `item`, from the oldest to the newest (by
+/// `created`, ties broken by id).
 ///
 /// A change review belongs to the item whose plan it records in
 /// `implements`. Every plan of the item counts, whatever its status, so a
-/// decision outlives the plan it was made under; a review that records no
-/// plan belongs to no item. The review's own state is not asked: the
-/// comment's status is the decision. No anchor is resolved, so no source
-/// repository is needed.
+/// record outlives the plan it was made under; a review that records no
+/// plan belongs to no item. The review's own state is not asked, and no
+/// anchor is resolved, so no source repository is needed.
 ///
 /// `item` is compared as `plan.list` compares it
 /// ([`PlanItems::plans_implementing`]): a phase may be named by its number,
-/// and an item that does not exist has nothing settled.
-///
-/// # Errors
-///
-/// Returns [`Error::Host`] with `plan.list`'s error, or whatever
-/// [`list_reviews`](crate::io::list_reviews) returns.
-pub fn settled_comments<S: Store + Calls>(
+/// and an item that does not exist has no review.
+fn change_reviews_of<S: Store + Calls>(
     store: &mut S,
     project: &str,
     item: &ItemRef,
-) -> Result<Vec<SettledComment>> {
+) -> Result<Vec<ItemReview>> {
     let plans: Vec<ItemRef> = PlanItems::new(&mut *store)
         .plans_implementing(project, item, None)?
         .into_iter()
@@ -1511,21 +1571,52 @@ pub fn settled_comments<S: Store + Calls>(
     reviews.sort_by(|(a_id, a), (b_id, b)| {
         (a.frontmatter.created, a_id).cmp(&(b.frontmatter.created, b_id))
     });
+    Ok(reviews
+        .into_iter()
+        .filter_map(|(id, doc)| {
+            let review = doc.frontmatter;
+            let ReviewTarget::Change { head, .. } = review.target else {
+                return None;
+            };
+            review
+                .implements
+                .is_some_and(|plan| plans.contains(&plan))
+                .then_some(ItemReview {
+                    id,
+                    head,
+                    comments: review.comments,
+                })
+        })
+        .collect())
+}
+
+/// Lists the findings settled on `item`: every comment resolved `wont-fix`
+/// with a reply on a change review of `item`, from the oldest review to the
+/// newest (by `created`, ties broken by id) and in comment order within one.
+///
+/// A comment closed without a reply, or with a blank one, is not listed:
+/// nothing says why it was closed, so there is no decision to repeat. A
+/// review workflow closes that way the findings it recorded but dropped.
+///
+/// A change review belongs to the item whose plan it records in
+/// `implements`, and every plan of the item counts, whatever its status, so
+/// a decision outlives the plan it was made under. The review's own state is
+/// not asked: the comment's status is the decision. An item that does not
+/// exist has nothing settled.
+///
+/// # Errors
+///
+/// Returns [`Error::Host`] with `plan.list`'s error, or whatever
+/// [`list_reviews`](crate::io::list_reviews) returns.
+pub fn settled_comments<S: Store + Calls>(
+    store: &mut S,
+    project: &str,
+    item: &ItemRef,
+) -> Result<Vec<SettledComment>> {
     let mut settled = Vec::new();
-    for (review, doc) in reviews {
-        let ReviewTarget::Change { head, .. } = doc.frontmatter.target else {
-            continue;
-        };
-        if !doc
-            .frontmatter
-            .implements
-            .is_some_and(|plan| plans.contains(&plan))
-        {
-            continue;
-        }
+    for ItemReview { id, head, comments } in change_reviews_of(store, project, item)? {
         settled.extend(
-            doc.frontmatter
-                .comments
+            comments
                 .into_iter()
                 .filter(|comment| {
                     comment.status == ReviewCommentStatus::WontFix
@@ -1535,7 +1626,7 @@ pub fn settled_comments<S: Store + Calls>(
                             .is_some_and(|reply| !reply.trim().is_empty())
                 })
                 .map(|comment| SettledComment {
-                    review: review.clone(),
+                    review: id.clone(),
                     comment: comment.id,
                     head: head.clone(),
                     body: comment.body,
@@ -1544,6 +1635,57 @@ pub fn settled_comments<S: Store + Calls>(
         );
     }
     Ok(settled)
+}
+
+/// A comment that held a phase's or task's change back: a
+/// [`gating`](ReviewComment::gating) comment of one of its change reviews.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatingComment {
+    /// The id of the review the comment is on.
+    pub review: String,
+    /// The comment's id within that review.
+    pub comment: u32,
+    /// The commit that review reviewed.
+    pub head: String,
+    /// The comment's resolution status.
+    pub status: ReviewCommentStatus,
+    /// The comment's text.
+    pub body: String,
+    /// The reply it was resolved with, if any.
+    pub reply: Option<String>,
+}
+
+/// Lists the gating comments of `item`, whatever became of them: those of
+/// every change review of `item`, from the oldest review to the newest and
+/// in comment order within one. The reviews are the ones
+/// [`settled_comments`] reads, so those under a superseded plan count too.
+///
+/// # Errors
+///
+/// Returns [`Error::Host`] with `plan.list`'s error, or whatever
+/// [`list_reviews`](crate::io::list_reviews) returns.
+pub fn gating_comments<S: Store + Calls>(
+    store: &mut S,
+    project: &str,
+    item: &ItemRef,
+) -> Result<Vec<GatingComment>> {
+    let reviews = change_reviews_of(store, project, item)?;
+    Ok(reviews
+        .into_iter()
+        .flat_map(|ItemReview { id, head, comments }| {
+            comments
+                .into_iter()
+                .filter(|comment| comment.gating)
+                .map(move |comment| GatingComment {
+                    review: id.clone(),
+                    comment: comment.id,
+                    head: head.clone(),
+                    status: comment.status,
+                    body: comment.body,
+                    reply: comment.reply,
+                })
+        })
+        .collect())
 }
 
 /// Open-review / open-comment tallies for a single roadmap or task.
@@ -1800,6 +1942,7 @@ pub struct ReviewResolution {
 ///     document: None,
 ///     body: "a finding".to_string(),
 ///     reply: None,
+///     gating: false,
 /// };
 /// let review = Review {
 ///     id: "r1".to_string(),
@@ -1813,6 +1956,7 @@ pub struct ReviewResolution {
 ///     implements: None,
 ///     change_branch: None,
 ///     follows: None,
+///     rechecked: Vec::new(),
 ///     guidance: None,
 ///     comments: vec![comment],
 /// };
@@ -1879,6 +2023,7 @@ pub fn resolve_review(
 ///     implements: None,
 ///     change_branch: None,
 ///     follows: None,
+///     rechecked: Vec::new(),
 ///     guidance: None,
 ///     comments: vec![ReviewComment {
 ///         id: 1,
@@ -1892,6 +2037,7 @@ pub fn resolve_review(
 ///         document: None,
 ///         body: "a finding".to_string(),
 ///         reply: None,
+///         gating: false,
 ///     }],
 /// };
 /// let reading = unlocated_review(&review, "not located".to_string());
@@ -2757,6 +2903,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
             },
             body: "Review summary.".to_string(),
@@ -3024,6 +3171,7 @@ mod tests {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
             comments: vec![],
         }
@@ -3596,6 +3744,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -3626,6 +3775,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -3663,6 +3813,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -3738,6 +3889,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -3781,6 +3933,7 @@ mod tests {
                     implements: None,
                     change_branch: None,
                     follows: None,
+                    rechecked: &[],
                     guidance: None,
                 },
             )
@@ -3866,6 +4019,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -3896,6 +4050,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -3922,6 +4077,7 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
+                rechecked: &[],
                 guidance: None,
             },
         )
@@ -3962,6 +4118,7 @@ mod tests {
                 anchor_state: None,
                 intended_path: None,
                 document: None,
+                gating: false,
                 id: (i + 1) as u32,
                 doc: None,
                 status: *status,
@@ -4260,6 +4417,7 @@ mod tests {
                             implements: None,
                             change_branch: None,
                             follows: None,
+                            rechecked: &[],
                             guidance: None,
                         },
                     )
@@ -4347,7 +4505,7 @@ mod tests {
             assert!(
                 matches!(create_review(&mut rdm_extkit::test_support::StoreItems::new(&mut NoPlanAccess, crate::test_kinds()), CreateReview {
                 project: "test", author: "test", target: ReviewTarget::Change { head, base },
-                body: None, implements: None, change_branch: None, follows: None, guidance: None,
+                body: None, implements: None, change_branch: None, follows: None, rechecked: &[], guidance: None,
             }), Err(Error::Core(CoreError::InvalidStoredChangeRevision { field: f, .. })) if f == field)
             );
         }
@@ -4360,6 +4518,7 @@ mod tests {
             anchor_state: None,
             intended_path: None,
             document: None,
+            gating: false,
             id,
             doc: None,
             status: if applied_commit.is_some() {
@@ -4818,6 +4977,7 @@ mod tests {
                     anchor_state: anchor_state.clone(),
                     intended_path,
                     document: Some(phase_one()),
+                    gating: false,
                 },
             )
             .unwrap_err();
@@ -5744,6 +5904,7 @@ mod resolve_review_tests {
             anchor_state,
             intended_path: intended_path.map(str::to_string),
             document: None,
+            gating: false,
             body: "b".to_string(),
             reply: None,
         }
@@ -5762,6 +5923,7 @@ mod resolve_review_tests {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
             comments,
         }

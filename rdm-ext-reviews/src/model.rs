@@ -599,6 +599,13 @@ pub struct ReviewComment {
         skip_serializing_if = "Option::is_none"
     )]
     pub document: Option<ItemRef>,
+    /// Whether this comment holds the reviewed change back until a later
+    /// review checks it again: that review's [`Review::rechecked`] then
+    /// names it. Only on a comment of a [`ReviewTarget::Change`] review, set
+    /// when the comment is written and never changed afterwards. Omitted
+    /// when false, so every pre-existing review file re-serializes unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gating: bool,
     /// The comment text (Markdown).
     pub body: String,
     /// Agent note set when the comment is addressed or needs clarification.
@@ -690,6 +697,16 @@ pub struct Review {
     /// chain — see `rdm_ext_gates::check_reviewed_gate`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
+    /// The [`gating`](ReviewComment::gating) comments of earlier reviews
+    /// that this follow-up checked again, each as its canonical
+    /// `rdm:review/<id>#c<n>` link.
+    ///
+    /// Written only at creation, beside [`Self::follows`]. Absent when there
+    /// is none, so every pre-existing review file still loads and
+    /// re-serializes unchanged. The `reviewed` gate reads it of the approving
+    /// follow-up — see `rdm_ext_gates::check_reviewed_gate`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rechecked: Vec<String>,
     /// The project guidance the review was judged by, when its author
     /// recorded any.
     ///
@@ -1057,6 +1074,36 @@ comments: []
     }
 
     #[test]
+    fn a_review_without_gating_or_rechecked_reserializes_unchanged() {
+        let without = "id: r2
+author: a
+target:
+  kind: change
+  head: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+state: draft
+created: 2026-07-01T00:00:00Z
+follows: r1
+comments:
+- id: 1
+  status: open
+  body: Fix it.
+";
+        let mut review: Review = from_str(without).unwrap();
+        assert!(!review.comments[0].gating);
+        assert!(review.rechecked.is_empty());
+        let again: Review = from_str(&to_string(&review).unwrap()).unwrap();
+        assert_eq!(again, review);
+        let keys = serde_json::to_value(&review).unwrap();
+        assert!(keys.get("rechecked").is_none(), "{keys}");
+        assert!(keys["comments"][0].get("gating").is_none(), "{keys}");
+
+        review.comments[0].gating = true;
+        review.rechecked = vec!["rdm:review/r1#c1".to_string()];
+        let out = to_string(&review).unwrap();
+        assert_eq!(from_str::<Review>(&out).unwrap(), review, "{out}");
+    }
+
+    #[test]
     fn a_follow_up_review_round_trips_its_follows_id() {
         let yaml = "id: r2
 author: a
@@ -1088,6 +1135,7 @@ comments: []
             anchor_state: Some(AnchorState::OutsideHunk),
             intended_path: Some("src/lib.rs".to_string()),
             document: None,
+            gating: false,
             body: "b".to_string(),
             reply: None,
         };

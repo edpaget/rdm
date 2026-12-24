@@ -101,6 +101,8 @@ pub mod view {
         #[serde(default)]
         document: Option<String>,
         #[serde(default)]
+        gating: bool,
+        #[serde(default)]
         body: String,
         #[serde(default)]
         reply: Option<String>,
@@ -134,6 +136,8 @@ pub mod view {
         change_branch: Option<String>,
         #[serde(default)]
         follows: Option<String>,
+        #[serde(default)]
+        rechecked: Vec<String>,
         #[serde(default)]
         guidance: Option<ReviewGuidance>,
         #[serde(default)]
@@ -180,7 +184,7 @@ pub mod view {
 
     /// The heading of comment `comment`: its number, status and where its
     /// anchor resolves, then its document scope, the document it is about
-    /// and its lines when it has them.
+    /// and its lines when it has them, and whether it is gating.
     fn comment_heading(comment: &Comment) -> String {
         let mut head = format!(
             "Comment {} — {} ({})",
@@ -195,6 +199,9 @@ pub mod view {
         }
         if let Some(label) = comment.anchor.as_ref().and_then(line_label) {
             head.push_str(&format!(" [{label}]"));
+        }
+        if comment.gating {
+            head.push_str(" [gating]");
         }
         head
     }
@@ -221,6 +228,10 @@ pub mod view {
             ("Created commit", review.created_commit),
             ("Base", review.target.base),
             ("Follows", review.follows),
+            (
+                "Rechecked",
+                (!review.rechecked.is_empty()).then(|| review.rechecked.join(", ")),
+            ),
             ("Guidance", review.guidance.as_ref().map(guidance_label)),
             ("Branch", review.change_branch),
             ("Implements", review.implements),
@@ -310,11 +321,14 @@ pub mod view {
         ))
     }
 
-    /// One comment `review.settled` returns.
+    /// One comment `review.settled` or `review.gating` returns; only the
+    /// second has a status.
     #[derive(Deserialize)]
-    struct Settled {
+    struct ItemComment {
         comment: String,
         change: String,
+        #[serde(default)]
+        status: Option<String>,
         #[serde(default)]
         body: Option<String>,
         #[serde(default)]
@@ -328,15 +342,31 @@ pub mod view {
     ///
     /// The decode error, when `output` is not a list of settled comments.
     pub fn settled(output: &Value) -> Result<View, serde_json::Error> {
-        let settled: Vec<Settled> = serde_json::from_value(output.clone())?;
-        if settled.is_empty() {
-            return Ok(View::new().paragraph("No settled findings."));
+        item_comments(output, "No settled findings.")
+    }
+
+    /// `review.gating`: each gating comment under a heading that is its link
+    /// alone, with the change it was made on, its status, its body and its
+    /// reply.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a list of gating comments.
+    pub fn gating(output: &Value) -> Result<View, serde_json::Error> {
+        item_comments(output, "No gating comments.")
+    }
+
+    /// The comments `output` lists, one section each, or `none`.
+    fn item_comments(output: &Value, none: &str) -> Result<View, serde_json::Error> {
+        let comments: Vec<ItemComment> = serde_json::from_value(output.clone())?;
+        if comments.is_empty() {
+            return Ok(View::new().paragraph(none));
         }
         let mut view = View::new();
-        for comment in settled {
-            view = view
-                .heading(2, comment.comment)
-                .fields(vec![("Reviewed", comment.change)]);
+        for comment in comments {
+            let mut fields = vec![("Reviewed", comment.change)];
+            fields.extend(comment.status.map(|status| ("Status", status)));
+            view = view.heading(2, comment.comment).fields(fields);
             if let Some(body) = comment.body {
                 view = view.body(body);
             }

@@ -1439,6 +1439,7 @@ mod tests {
             anchor_state: None,
             intended_path: None,
             document: None,
+            gating: false,
             id: 1,
             doc,
             status: ReviewCommentStatus::Open,
@@ -1463,6 +1464,7 @@ mod tests {
             implements: None,
             change_branch: None,
             follows: None,
+            rechecked: Vec::new(),
             guidance: None,
             comments: Vec::new(),
         }

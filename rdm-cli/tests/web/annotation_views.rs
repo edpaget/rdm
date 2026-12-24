@@ -34,6 +34,7 @@ fn comment(id: u32, anchor: Option<Anchor>, state: Option<AnchorState>) -> Revie
         anchor_state: state,
         intended_path: None,
         document: None,
+        gating: false,
         body: "finding".to_string(),
         reply: None,
     }
@@ -127,6 +128,7 @@ fn every_annotation_links_out_to_the_forge_at_its_pinned_revision() {
                 }),
                 change_branch: None,
                 follows: None,
+                rechecked: Vec::new(),
                 guidance: None,
                 comments: vec![
                     comment(
