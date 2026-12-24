@@ -404,6 +404,64 @@ fn a_refusal_is_shown_as_the_server_words_it() {
     });
 }
 
+/// The remote takes the push, and its hook then keeps git waiting until the
+/// server stops it.
+#[cfg(unix)]
+#[test]
+fn a_push_stopped_at_the_limit_is_not_shown_as_one_that_did_not_happen() {
+    use std::os::unix::fs::PermissionsExt;
+    isolated(async {
+        // The first limit is enough unless the machine is very busy.
+        for limit in [3, 30] {
+            let limit = Duration::from_secs(limit);
+            let site = Site::with(|state| {
+                let sync = state.sync.clone().map(|sync| Unattended { limit, ..sync });
+                AppState { sync, ..state }
+            })
+            .await;
+            site.commits("plan", "mine.md", "mine");
+            // It ends with the test's directory, if nothing ends it before.
+            let [took, hold] = ["took", "hold"].map(|name| site.at(name));
+            std::fs::write(&hold, "").unwrap();
+            let hook = site.at("bare").join("hooks/post-receive");
+            let script = format!(
+                "#!/bin/sh\n: > '{}'\nwhile [ -e '{}' ]; do sleep 0.05; done\n",
+                took.display(),
+                hold.display()
+            );
+            std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            std::fs::write(&hook, script).unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+            let mut page = site.open().await;
+            page.click(&[FETCH]);
+            page.click(&[PUSH]);
+            if !took.exists() {
+                continue;
+            }
+            let there = printed(&site.at("bare"), &["rev-parse", "main"]);
+            assert_eq!(site.git(&["rev-parse", "HEAD"]), there);
+            let said = page.text(OUTCOME);
+            for part in [
+                &format!("limit of {} s", limit.as_secs()),
+                "The remote may already have the commits",
+                "a fetch shows",
+                "--sync-timeout",
+            ] {
+                assert!(said.contains(part), "{part}: {said}");
+            }
+            let known =
+                |ahead| format!("origin/main: {ahead} ahead, 0 behind, as of the last fetch");
+            assert_eq!(page.text(STATE), known(1));
+            is_ready(&mut page);
+            page.click(&[FETCH]);
+            assert_eq!(page.text(STATE), known(0));
+            return;
+        }
+        panic!("no push reached the remote within its limit");
+    });
+}
+
 /// A proxy that gave up, and no answer at all: what was asked for may have
 /// happened.
 #[test]

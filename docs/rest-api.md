@@ -597,8 +597,9 @@ finds there, and ignores it.
   run the `rdm remote` command the answer names once at a shell of that machine,
   as that user.
 - **How long.** The request is answered when git is done. git is stopped after
-  the limit, and when the server shuts down. If the client goes away first, the
-  sync still finishes. A pull can wait up to thirty seconds more for whoever
+  the limit, and when the server shuts down. The remote may have taken a push
+  that was stopped: fetch to see whether it did. If the client goes away first,
+  the sync still finishes. A pull can wait up to thirty seconds more for whoever
   holds the plan repo; behind a proxy that gives up earlier, read the state again
   rather than assume that nothing happened.
 - **One at a time**, those run at a shell included: another is `409` at once.

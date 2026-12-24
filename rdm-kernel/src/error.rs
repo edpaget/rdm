@@ -185,6 +185,19 @@ impl SyncStep {
             SyncStep::Merge => "merging the changes of",
         }
     }
+
+    /// What is known of the step once it was stopped, and what to do then.
+    /// A remote may have taken a push before the program that sent it was
+    /// stopped, and only the remote can say so.
+    fn once_stopped(self) -> &'static str {
+        match self {
+            SyncStep::Fetch | SyncStep::Merge => "Try again",
+            SyncStep::Push => {
+                "The remote may already have the commits: a fetch shows whether it does. If it \
+                 does not, push again"
+            }
+        }
+    }
 }
 
 /// Why a fetch, a pull or a push of a remote did not happen, or did not
@@ -255,7 +268,8 @@ pub enum SyncError {
         /// ([`Unattended`](crate::store::repo::Unattended)).
         unattended: bool,
     },
-    /// The step did not finish within its time limit and was stopped.
+    /// The step did not finish within its time limit and was stopped. The
+    /// remote may have taken a push all the same.
     TimedOut {
         /// The step that was stopped.
         step: SyncStep,
@@ -264,7 +278,8 @@ pub enum SyncError {
         /// The limit, in seconds.
         limit_secs: u64,
     },
-    /// The step was stopped because the process it ran in is ending.
+    /// The step was stopped because the process it ran in is ending. The
+    /// remote may have taken a push all the same.
     Stopped {
         /// The step that was stopped.
         step: SyncStep,
@@ -345,13 +360,16 @@ impl std::fmt::Display for SyncError {
                 limit_secs,
             } => write!(
                 f,
-                "{} '{remote}' did not finish within its limit of {limit_secs} s and was stopped",
-                step.doing()
+                "{} '{remote}' did not finish within its limit of {limit_secs} s and was \
+                 stopped. {}, or raise the limit first (`rdm serve --sync-timeout <SECONDS>`)",
+                step.doing(),
+                step.once_stopped()
             ),
             SyncError::Stopped { step, remote } => write!(
                 f,
-                "{} '{remote}' was stopped because this process is ending",
-                step.doing()
+                "{} '{remote}' was stopped because this process is ending. {} once it is back",
+                step.doing(),
+                step.once_stopped()
             ),
         }
     }
@@ -603,6 +621,36 @@ mod tests {
         assert!(text.contains("changed nothing"), "{text}");
         for of_the_command in ["Nothing was written", "re-run the command"] {
             assert!(!text.contains(of_the_command), "{text}");
+        }
+    }
+
+    /// A remote may take a push and its program still be busy when git is
+    /// stopped. A fetch and a merge change nothing there.
+    #[test]
+    fn a_step_that_was_stopped_says_what_may_have_happened_and_what_to_do() {
+        let remote = || "origin".to_string();
+        for step in [SyncStep::Fetch, SyncStep::Push, SyncStep::Merge] {
+            let timed_out = SyncError::TimedOut {
+                step,
+                remote: remote(),
+                limit_secs: 45,
+            };
+            let ending = SyncError::Stopped {
+                step,
+                remote: remote(),
+            };
+            for (stopped, by_the_limit) in [(timed_out, true), (ending, false)] {
+                let text = stopped.to_string();
+                assert!(text.contains("was stopped"), "{text}");
+                let pushed = step == SyncStep::Push;
+                for part in ["may already have the commits", "a fetch shows"] {
+                    assert_eq!(text.contains(part), pushed, "{text}");
+                }
+                assert!(text.contains("again"), "{text}");
+                for part in ["limit of 45 s", "--sync-timeout"] {
+                    assert_eq!(text.contains(part), by_the_limit, "{text}");
+                }
+            }
         }
     }
 }

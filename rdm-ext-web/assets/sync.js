@@ -12,8 +12,9 @@
   }
 
   // Runs plan-repo operation `op` on remote `remote`; its output, or an Error
-  // to show. Only the server's own answer says that nothing happened: one a
-  // proxy made up, or none, does not.
+  // to show. Only the server's own answer says what is known to have happened,
+  // also when it stopped a push that the remote may have taken: one a proxy
+  // made up, or none, does not.
   function call(op, remote) {
     return fetch("/ops/" + op, {
       method: "POST",
