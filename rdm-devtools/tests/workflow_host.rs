@@ -302,6 +302,31 @@ fn over_long_line_kills_the_session() {
 }
 
 #[test]
+fn a_renewed_session_outlives_its_first_limit() {
+    let spec = ProcessSpec::new("sh")
+        .args(["-c", "echo first; sleep 3; echo second; cat >/dev/null"])
+        .timeout(Duration::from_secs(2));
+    let mut session = Session::spawn(&spec).expect("spawn");
+    assert_eq!(session.recv_line().expect("in time"), "first");
+    session.renew(Duration::from_secs(30));
+    assert_eq!(session.recv_line().expect("in the new time"), "second");
+    session.renew(Duration::from_secs(1));
+    match session.recv_line().unwrap_err() {
+        SessionError::TimedOut { timeout, .. } => assert_eq!(timeout, Duration::from_secs(1)),
+        other => panic!("expected a timeout, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_child_can_be_given_longer_to_end() {
+    // Longer than `shutdown` waits.
+    let spec = ProcessSpec::new("sh").args(["-c", "cat >/dev/null; sleep 3"]);
+    let session = Session::spawn(&spec).expect("spawn");
+    let status = session.shutdown_within(Duration::from_secs(30));
+    assert!(status.expect("it ends by itself").success());
+}
+
+#[test]
 fn dropping_a_live_session_kills_and_reaps_its_group() {
     let dir = TempDir::new().unwrap();
     let pidfile = dir.path().join("grandchild.pid");

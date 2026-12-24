@@ -787,7 +787,8 @@ pub const DEFAULT_LINE_CAP: usize = 16 * 1024 * 1024;
 pub const STDERR_TAIL_BYTES: usize = 8 * 1024;
 
 /// How long [`Session::shutdown`] waits for the child to exit on its own after
-/// its stdin is closed, before the group sweep kills it.
+/// its stdin is closed, before the group sweep kills it. A child that needs
+/// longer is ended with [`Session::shutdown_within`].
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 
 /// Upper bound on one blocking wait inside [`Session::recv_line`], so signal
@@ -829,7 +830,7 @@ pub enum SessionError {
     },
     /// The session's deadline passed while waiting for a line.
     TimedOut {
-        /// The session's overall time limit.
+        /// The session's time limit: overall, or since [`Session::renew`].
         timeout: Duration,
         /// The tail of the child's stderr.
         stderr: String,
@@ -972,7 +973,8 @@ impl std::error::Error for SessionError {
 /// - the last [`STDERR_TAIL_BYTES`] of stderr are retained and attached to
 ///   every error, so a failure names what the child said;
 /// - the spec's timeout is one overall deadline for the whole session,
-///   enforced on every [`Session::recv_line`].
+///   enforced on every [`Session::recv_line`], unless the caller starts it
+///   anew for each step with [`Session::renew`].
 ///
 /// A session never mutates the calling process's environment.
 pub struct Session {
@@ -1087,6 +1089,13 @@ impl Session {
         self.torn_down
     }
 
+    /// Starts the session's time limit anew: from now on it has `timeout`,
+    /// whatever was left of the limit before.
+    pub fn renew(&mut self, timeout: Duration) {
+        self.deadline = Instant::now() + timeout;
+        self.timeout = timeout;
+    }
+
     /// Queues `line` (a trailing newline is added) for the child's stdin.
     ///
     /// Never blocks: a writer thread owns the pipe. A child that has exited
@@ -1182,12 +1191,22 @@ impl Session {
     /// - [`SessionError::Status`] if the child exited unsuccessfully (or had
     ///   to be killed because it did not exit within the grace period).
     /// - [`SessionError::Io`] if polling, killing or reaping failed.
-    pub fn shutdown(mut self) -> Result<ExitStatus, SessionError> {
+    pub fn shutdown(self) -> Result<ExitStatus, SessionError> {
+        self.shutdown_within(SHUTDOWN_GRACE)
+    }
+
+    /// Like [`Session::shutdown`], with `grace` as the time the child has to
+    /// exit on its own.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Session::shutdown`].
+    pub fn shutdown_within(mut self, grace: Duration) -> Result<ExitStatus, SessionError> {
         if self.torn_down {
             return Err(SessionError::Closed);
         }
         self.stdin = None;
-        let grace_end = Instant::now() + SHUTDOWN_GRACE;
+        let grace_end = Instant::now() + grace;
         let mut exited = false;
         while Instant::now() < grace_end {
             match exited_unreaped(self.pid) {

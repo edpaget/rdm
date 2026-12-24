@@ -5,22 +5,23 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use rdm_devtools::process::{ProcessSpec, Session, SessionError};
 use rdm_devtools::workflow::{resolve_node, resolve_pi};
 use serde_json::{Value, json};
 
 use crate::node_process::{Reaper, Root, gone_within, read_pid, signal, until};
-use crate::sandbox::rdm_bin;
+use crate::sandbox::{Sandbox, rdm_bin};
 use crate::scripted::{COUNT_SCHEMA, emit};
 
 /// How long pi gets for one step, on a loaded machine.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How long pi gets to end when its input ends. It ends its agents first, for
+/// which it takes up to five seconds.
+const LAST_PATIENCE: Duration = Duration::from_secs(10);
 
 /// What a model answers a request with.
 #[derive(Clone)]
@@ -206,11 +207,17 @@ impl Project {
     }
 
     fn pi_with(&self, env: &[(&str, &str)]) -> Pi {
-        let mut command = self.root.sandbox.command(resolve_pi().unwrap());
+        let mut spec = ProcessSpec::new(resolve_pi().unwrap());
+        for key in Sandbox::removals() {
+            spec = spec.env_remove(key);
+        }
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().starts_with("PI_") {
-                command.env_remove(key);
+                spec = spec.env_remove(key);
             }
+        }
+        for (key, value) in self.root.sandbox.vars() {
+            spec = spec.env(key, value);
         }
         // `pi` is a Node script, and Node need not be on the test's own PATH.
         let node = resolve_node().unwrap();
@@ -218,67 +225,63 @@ impl Project {
         let dirs = [node.parent().unwrap().to_path_buf()]
             .into_iter()
             .chain(std::env::split_paths(&path));
-        command
+        spec = spec
             .args(["--mode", "rpc", "--approve", "--model", "local/session"])
             .args(["--thinking", "medium"])
-            .current_dir(self.root.join("project"))
+            .cwd(self.root.join("project"))
             .env("PATH", std::env::join_paths(dirs).unwrap())
             .env("TMPDIR", self.root.join("tmp"))
             .env("PI_OFFLINE", "1")
             .env(
                 "PI_CODING_AGENT_DIR",
                 self.root.sandbox.home.join(".pi/agent"),
-            )
-            .envs(env.iter().copied());
-        Pi::start(command)
+            );
+        for (key, value) in env {
+            spec = spec.env(key, value);
+        }
+        let session = Session::spawn(&spec).unwrap_or_else(|e| panic!("{e}"));
+        Pi(Some(session))
     }
 }
 
 /// A running pi in RPC mode.
-struct Pi {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    records: Receiver<Value>,
-}
+struct Pi(Option<Session>);
 
 impl Pi {
-    fn start(mut command: Command) -> Self {
-        let mut child = command
-            .process_group(0)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap());
-        let (sender, records) = channel();
-        std::thread::spawn(move || {
-            for line in stdout.lines().map_while(Result::ok) {
-                let sent = serde_json::from_str(&line).map(|record| sender.send(record));
-                if matches!(sent, Ok(Err(_))) {
-                    return;
-                }
-            }
-        });
-        Self {
-            stdin: child.stdin.take(),
-            child,
-            records,
-        }
+    fn session(&mut self) -> &mut Session {
+        self.0.as_mut().unwrap()
+    }
+
+    fn pid(&mut self) -> String {
+        self.session().pid().to_string()
     }
 
     fn send(&mut self, record: Value) {
-        writeln!(self.stdin.as_mut().unwrap(), "{record}").unwrap();
+        self.session().send_line(&record.to_string()).unwrap();
     }
 
     /// The next record for which `wanted` holds.
-    fn next(&self, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
-        let end = Instant::now() + PATIENCE;
+    fn next(&mut self, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+        self.session().renew(PATIENCE);
         loop {
-            let left = end.saturating_duration_since(Instant::now());
-            match self.records.recv_timeout(left) {
-                Ok(record) if wanted(&record) => return record,
+            let line = self.session().recv_line();
+            let line = line.unwrap_or_else(|e| panic!("{what}: {e}"));
+            // What is not a record comes from an extension.
+            let record = serde_json::from_str(&line).unwrap_or_default();
+            if wanted(&record) {
+                return record;
+            }
+        }
+    }
+
+    /// Waits for pi to end by itself.
+    fn ended(&mut self) {
+        self.session().renew(PATIENCE);
+        loop {
+            match self.session().recv_line() {
                 Ok(_) => {}
-                Err(e) => panic!("{what}: {e}"),
+                Err(SessionError::Exited { .. }) => return,
+                Err(e) => panic!("the end of pi: {e}"),
             }
         }
     }
@@ -296,7 +299,7 @@ impl Pi {
     }
 
     /// How the next call of `Workflow` ends: whether it failed, and its text.
-    fn workflow_end(&self) -> (bool, String) {
+    fn workflow_end(&mut self) -> (bool, String) {
         let end = self.next("the end of a Workflow call", |r| {
             r["type"] == "tool_execution_end" && r["toolName"] == "Workflow"
         });
@@ -323,13 +326,13 @@ impl Pi {
 
 impl Drop for Pi {
     fn drop(&mut self) {
-        // It ends its agents when it is asked to end.
-        self.stdin = None;
-        let _ = until(Duration::from_secs(10), || {
-            !matches!(self.child.try_wait(), Ok(None))
-        });
-        signal(&format!("-{}", self.child.id()), "KILL");
-        let _ = self.child.wait();
+        let Some(session) = self.0.take() else { return };
+        if std::thread::panicking() {
+            eprintln!("pi's stderr (tail):\n{}", session.stderr_tail());
+        }
+        // It ends its agents when its input ends. How it ends is of no
+        // interest here, and it may have ended before.
+        let _ = session.shutdown_within(LAST_PATIENCE);
     }
 }
 
@@ -408,7 +411,7 @@ fn the_model_sees_only_the_shell_and_the_answer_tool() {
     assert_eq!(tool_names(&requests[0]), ["StructuredOutput", "bash"]);
 
     // The user's own pi starts it, so the configuration is one pi reads.
-    let own = pi.child.id().to_string();
+    let own = pi.pid();
     let starts = || fs::read_to_string(&started).unwrap_or_default();
     assert!(until(PATIENCE, || !starts().is_empty()));
     assert!(starts().lines().all(|pid| pid == own), "{}", starts());
@@ -514,11 +517,8 @@ fn a_session_that_ends_takes_its_agents_with_it() {
 
     pi.prompt("go");
     let second = pids(&files);
-    signal(&pi.child.id().to_string(), "TERM");
-    assert!(until(PATIENCE, || matches!(
-        pi.child.try_wait(),
-        Ok(Some(_))
-    )));
+    signal(&pi.pid(), "TERM");
+    pi.ended();
     assert_gone(&second);
 }
 
