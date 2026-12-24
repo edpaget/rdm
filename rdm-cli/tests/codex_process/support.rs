@@ -406,8 +406,10 @@ cat "$CODEX_FIXTURE_DIR/reply"
 /// `Phase stem:` line, the consolidator schema (`clusters`), the refuter
 /// schema (`refuted`), the AC schema (`ac`),
 /// or the finder prompt's dimension (falling back to `finder`). Optional
-/// Rust-written files: `delay-<role>` (seconds before answering) and
-/// `spawn-descendant`; `FIXTURE_HOLD=1` holds the call on its descendant.
+/// Rust-written files: `delay-<role>` (seconds before answering),
+/// `spawn-descendant`, and `dirty-refuter`: a refuter appends the file to the
+/// tracked file it names and to a new one, and records the `HEAD` it starts in
+/// and its `git status` before and after. `FIXTURE_HOLD=1` holds the call on its descendant.
 pub const FAKE_RUNNER_CODEX: &str = r#"#!/bin/sh
 # Transport-only fake codex: record this call, replay the Rust-written response.
 F="$CODEX_FIXTURE_DIR"
@@ -436,6 +438,13 @@ elif grep -q '"ac"' "$call/schema.json"; then role=finder; key=ac
 else role=finder; key="finder-$dimension"; [ -f "$F/responses/$key" ] || key=finder
 fi
 if [ -f "$F/spawn-descendant" ]; then sleep 600 & echo $! > "$call/descendant"; fi
+if [ "$role" = refuter ] && [ -f "$F/dirty-refuter" ]; then
+  git rev-parse HEAD > "$call/head"
+  git status --porcelain > "$call/status"
+  cat "$F/dirty-refuter" >> "$(cat "$F/dirty-refuter")"
+  cat "$F/dirty-refuter" >> left-behind
+  git status --porcelain > "$call/status-after"
+fi
 mv "$call/args" "$call/argv"
 printf 'start %s %s\n' $$ "$role" >> "$F/events"
 if [ "$FIXTURE_HOLD" = 1 ]; then wait; exit 0; fi

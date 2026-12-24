@@ -22,9 +22,17 @@
 //! still name each other, and passes git both explicitly; one that fails the
 //! check is deleted and created again.
 //!
-//! No git command here runs a hook: with a relative `core.hooksPath`,
-//! `worktree add` and `checkout` would run the `post-checkout` hook of the
-//! commit being checked out.
+//! No git command here runs a hook or a file monitor. With a relative
+//! `core.hooksPath`, `worktree add` and `checkout` would run the
+//! `post-checkout` hook of the commit being checked out, and a relative
+//! `hook.<name>.command` or `core.fsmonitor` names a script of that commit too.
+//! A filter the config defines does run, as files would have the wrong content
+//! without it.
+//!
+//! None enters a nested repository either. Whoever used the worktree may have
+//! put one at a gitlink, and its config names commands that git would run. A
+//! reset empties every gitlink before anything else, and its git commands do
+//! not recurse into submodules, in case a process left behind fills one again.
 //!
 //! A linked worktree shares its refs, its config and its stash with the
 //! repository. Neither a reset nor a removal undoes a branch, a commit or a
@@ -59,9 +67,10 @@ pub struct Throwaway {
 /// it exists.
 ///
 /// A reset restores tracked files and deletes untracked ones, nested
-/// repositories included. It keeps ignored files, and leaves unchanged ones
-/// untouched, so a build in the worktree stays warm. A worktree it cannot
-/// clean is deleted and created again.
+/// repositories and the contents of submodules included. It keeps ignored
+/// files, and leaves unchanged tracked ones untouched, so a build in the
+/// worktree stays warm. A worktree it cannot clean, or whose sparse checkout is
+/// no longer the repository's, is deleted and created again.
 ///
 /// `now` is the current time in seconds since the Unix epoch. Creating one
 /// also deletes, as far as possible, the repository's throwaway worktrees
@@ -88,7 +97,7 @@ pub fn prepare(repo_root: &Path, id: &str, head: &str, now: u64) -> Result<Throw
                 requested: head.to_string(),
             });
         }
-        if reset(&owned) {
+        if reset(repo_root, &owned) {
             return Ok(Throwaway {
                 id: id.to_string(),
                 head: head.to_string(),
@@ -106,19 +115,19 @@ pub fn prepare(repo_root: &Path, id: &str, head: &str, now: u64) -> Result<Throw
         created: now,
     }
     .reason();
-    succeed(git(
-        repo_root,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            "--lock",
-            "--reason",
-            &reason,
-            utf8(&path)?,
-            head,
-        ],
-    )?)?;
+    let hooks_off = configured_hooks_off(|args| succeed(git(repo_root, args)?))?;
+    let mut add: Vec<&str> = hooks_off.iter().map(String::as_str).collect();
+    add.extend([
+        "worktree",
+        "add",
+        "--detach",
+        "--lock",
+        "--reason",
+        &reason,
+        utf8(&path)?,
+        head,
+    ]);
+    succeed(git(repo_root, &add)?)?;
     // Best effort: what stays is swept by the next creation.
     for old in owned_worktrees(repo_root).unwrap_or_default() {
         if now.saturating_sub(old.created) > MAX_AGE_SECONDS {
@@ -325,7 +334,7 @@ fn is_intact(owned: &Owned) -> bool {
 
 /// Resets the worktree to its commit, and returns whether it is clean at it
 /// now.
-fn reset(owned: &Owned) -> bool {
+fn reset(repo_root: &Path, owned: &Owned) -> bool {
     if !is_intact(owned) {
         return false;
     }
@@ -334,18 +343,116 @@ fn reset(owned: &Owned) -> bool {
     };
     let git_dir = format!("--git-dir={admin}");
     let work_tree = format!("--work-tree={path}");
-    let run = |args: &[&str]| -> Option<String> {
-        let mut full = vec![git_dir.as_str(), work_tree.as_str()];
+    let inside = [git_dir, work_tree];
+    let run_with = |options: &[String], args: &[&str]| -> Result<String> {
+        let mut full: Vec<&str> = inside.iter().chain(options).map(String::as_str).collect();
         full.extend(args);
-        succeed(git(&owned.path, &full).ok()?).ok()
+        succeed(git(&owned.path, &full)?)
     };
-    // Detached first: `reset --hard` on a branch the worktree was switched to
-    // would move that branch.
-    run(&["checkout", "--quiet", "--force", "--detach", &owned.head]).is_some()
+    let Ok(hooks_off) = configured_hooks_off(|args| run_with(&[], args)) else {
+        return false;
+    };
+    let run = |args: &[&str]| run_with(&hooks_off, args).ok();
+    // `git worktree add` gave the worktree the repository's patterns; with
+    // others, files of the commit would be missing and git would call it clean.
+    let patterns = sparse_patterns(|args| succeed(git(repo_root, args).ok()?).ok());
+    if patterns.is_none() || patterns != sparse_patterns(run) {
+        return false;
+    }
+    // git takes the index's word for a file marked skip-worktree or
+    // assume-unchanged. So the index is made again: `read-tree` lists the
+    // commit's files and the refresh compares each with the one on disk, which
+    // leaves the checkout only those that differ to write.
+    empty_nested(owned, run).is_some()
+        && delete_path(&owned.admin.join("index")).is_ok()
+        && run(&["read-tree", &owned.head]).is_some()
+        && {
+            // It fails when a file differs.
+            let _ = run(&["update-index", "-q", "--refresh"]);
+            true
+        }
+        // Detached first: `reset --hard` on a branch the worktree was switched
+        // to would move that branch.
+        && run(&[
+            "checkout",
+            "--quiet",
+            "--force",
+            "--no-recurse-submodules",
+            "--detach",
+            &owned.head,
+        ])
+        .is_some()
         && run(&["clean", "-ffdq"]).is_some()
         && run(&["rev-parse", "--verify", "HEAD"]).is_some_and(|h| h.trim_end() == owned.head)
-        && run(&["status", "--porcelain", "--untracked-files=normal"])
-            .is_some_and(|changes| changes.is_empty())
+        && run(&[
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--ignore-submodules=all",
+        ])
+        .is_some_and(|changes| changes.is_empty())
+}
+
+/// Which files of a commit the checkout `run` runs git in leaves out: whether
+/// its sparse patterns are in cone mode, and their text. `Some(None)` when it
+/// leaves out none, `None` when that cannot be read.
+fn sparse_patterns(run: impl Fn(&[&str]) -> Option<String>) -> Option<Option<(bool, String)>> {
+    let is_set = |key: &str| {
+        let value = run(&["config", "--type=bool", "--default=false", "--get", key])?;
+        Some(value.trim_end() == "true")
+    };
+    if !is_set("core.sparseCheckout")? {
+        return Some(None);
+    }
+    let file = run(&[
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "info/sparse-checkout",
+    ])?;
+    let text = match fs::read_to_string(file.trim_end()) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+        text => text.ok()?,
+    };
+    Some(Some((is_set("core.sparseCheckoutCone")?, text)))
+}
+
+/// Empties every gitlink of the worktree's commit, and deletes any `.git` in a
+/// directory with tracked files, which git neither reports nor cleans. `None`
+/// when that fails.
+fn empty_nested(owned: &Owned, run: impl Fn(&[&str]) -> Option<String>) -> Option<()> {
+    // The commit's directories and gitlinks, each directory before what is in
+    // it.
+    let listing = run(&["ls-tree", "-r", "-d", "-z", "--full-tree", &owned.head])?;
+    // A name that is not UTF-8 was read as another one, so what is at it cannot
+    // be looked at.
+    if listing.contains(char::REPLACEMENT_CHARACTER) {
+        return None;
+    }
+    for entry in listing.split_terminator('\0') {
+        let (kind, path) = entry.split_once('\t')?;
+        let path = owned.path.join(path);
+        match fs::symlink_metadata(&path) {
+            Ok(found) if found.is_dir() => {}
+            // Nothing below a symlink is looked at: with it gone, everything
+            // listed under it is absent.
+            Ok(_) => {
+                delete_path(&path).ok()?;
+                continue;
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        }
+        if kind.starts_with("160000 ") {
+            if fs::read_dir(&path).ok()?.next().is_some() {
+                delete_path(&path).ok()?;
+                fs::create_dir(&path).ok()?;
+            }
+        } else {
+            delete_path(&path.join(".git")).ok()?;
+        }
+    }
+    Some(())
 }
 
 /// Deletes the worktree and its registration. Never `git worktree prune`,
@@ -413,9 +520,28 @@ fn unseal(path: &Path) {
     let _ = path;
 }
 
-/// Runs git in `dir` with no hook.
+/// The git options that turn off every hook the config defines
+/// (`hook.<name>.event`), which `core.hooksPath` does not. `run` runs git where
+/// the config is to be read.
+fn configured_hooks_off(run: impl Fn(&[&str]) -> Result<String>) -> Result<Vec<String>> {
+    let keys = run(&["config", "--list", "--name-only", "--null"])?;
+    let names = keys
+        .split('\0')
+        .filter_map(|key| key.strip_prefix("hook.")?.strip_suffix(".event"));
+    Ok(names
+        .flat_map(|name| ["-c".to_string(), format!("hook.{name}.enabled=false")])
+        .collect())
+}
+
+/// Runs git in `dir` with no hook from a hooks directory and no file monitor.
+/// A command that updates a ref or an index needs [`configured_hooks_off`] too.
 fn git(dir: &Path, args: &[&str]) -> Result<Output> {
-    let mut full = vec!["-c", "core.hooksPath=/dev/null"];
+    let mut full = vec![
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+    ];
     full.extend(args);
     run_git_at(dir, &full)
 }

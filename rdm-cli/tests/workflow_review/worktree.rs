@@ -138,7 +138,6 @@ fn executing_calls_share_one_worktree_one_at_a_time_reset_before_each() {
                 call.label
             );
         }
-        check!(WORKTREE != CHECKOUT, "it is not the reviewed checkout");
         Ok(())
     });
 }

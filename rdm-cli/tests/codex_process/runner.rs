@@ -1153,8 +1153,10 @@ fn a_code_review_with_a_worktree_refutes_in_it_and_removes_it() {
 }
 
 #[test]
-fn a_crashed_refuter_is_retried_and_its_worktree_still_removed() {
+fn a_crashed_refuter_is_retried_in_a_reset_worktree_which_is_still_removed() {
     let fx = Fixture::review("code-review", true, None).unwrap_or_else(|f| panic!("{f}"));
+    fx.set("dirty-refuter", "sum.mjs")
+        .unwrap_or_else(|f| panic!("{f}"));
     let mut c = compose(&fx);
     let (review, args) = c.review(&fx);
     let e = match c.host.call(&review, args) {
@@ -1163,6 +1165,20 @@ fn a_crashed_refuter_is_retried_and_its_worktree_still_removed() {
     };
     assert!(e.message.contains("Review incomplete"), "{e}");
     assert_eq!(check_worktree_use(&fx), 2, "one retry");
+    let refuters = starts(&fx.events(), Some("refuter"))
+        .iter()
+        .map(|e| fx.fixture.join("calls").join(e.pid.to_string()))
+        .collect::<Vec<_>>();
+    for call in &refuters {
+        let found = |name: &str| fs::read_to_string(call.join(name)).unwrap();
+        assert_eq!(found("head").trim_end(), fx.source_head);
+        assert_eq!(found("status"), "", "what the attempt started with");
+        assert_eq!(
+            found("status-after"),
+            " M sum.mjs\n?? left-behind\n",
+            "what it left behind"
+        );
+    }
     fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
 }
 

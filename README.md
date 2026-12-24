@@ -262,7 +262,7 @@ rdm worktree throwaway-remove repro-1
 
 `add` is idempotent — re-running it for an existing item prints the existing path instead of erroring. Only worktrees created by rdm (tracked via an internal marker file) are listed or removable; `remove` refuses worktrees it didn't create.
 
-**Throwaway worktrees:** `throwaway <id>` checks out the commit `--head` names (its full id) in a worktree on no branch, for trying something out. Running it again with the same id resets the worktree: edits and untracked files go, while ignored files such as build output stay. `throwaway-remove <id>` deletes it, and succeeds when there is none. Both take `--source <checkout>` when run from elsewhere. The worktree is locked, `list`, `current`, `remove` and `prune` ignore it, and one left behind for more than 24 hours is removed when another is created. It shares branches and the stash with the repository, so a commit or stash made in it is not undone. Needs git 2.33 or later.
+**Throwaway worktrees:** `throwaway <id>` checks out the commit `--head` names (its full id) in a worktree on no branch, for trying something out. Running it again with the same id resets the worktree: edits, untracked files and the contents of submodules go, while ignored files such as build output stay. `throwaway-remove <id>` deletes it, and succeeds when there is none. Both take `--source <checkout>` when run from elsewhere. The worktree is locked, `list`, `current`, `remove` and `prune` ignore it, and one left behind for more than 24 hours is removed when another is created. It shares branches and the stash with the repository, so a commit or stash made in it is not undone. Needs git 2.33 or later.
 
 
 ## REST API
