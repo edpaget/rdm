@@ -131,8 +131,10 @@ mod over_git {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use axum::response::IntoResponse;
+    use rdm_host::adapter::AccessLevel;
     use rdm_kernel::session::SessionId;
     use rdm_kernel::store::{RelPath, Store};
+    use rdm_server::access::AccessPolicy;
     use rdm_server::host::ServerHost;
     use rdm_server::state::MutationPolicy;
     use rdm_store_git::GitStore;
@@ -148,6 +150,44 @@ mod over_git {
         let review = seed(dir.path());
         store.commit_whole_tree("seed").unwrap();
         (dir, review)
+    }
+
+    /// The controls are offered to a request that may commit, which needs
+    /// them, and not to one the server would refuse.
+    #[tokio::test]
+    async fn the_controls_are_for_a_request_that_may_commit() {
+        let at = |level, policy| {
+            Site::over(git_plan_repo().0, move |state| AppState {
+                access: AccessPolicy::Open(level),
+                mutation_policy: policy,
+                ..state
+            })
+        };
+        for (level, policy, offered) in [
+            (AccessLevel::Read, MutationPolicy::StagingOnly, false),
+            (AccessLevel::Write, MutationPolicy::StagingOnly, false),
+            (AccessLevel::Commit, MutationPolicy::StagingOnly, true),
+            (AccessLevel::Write, MutationPolicy::Autocommit, false),
+            (AccessLevel::Commit, MutationPolicy::Autocommit, true),
+        ] {
+            let what = format!("{level} under {policy:?}");
+            let site = at(level, policy).await;
+            // Staged by the server's changeset, whoever may ask for it now.
+            let edited = format!("{}\nedited\n", site.read(TASK_FILE));
+            site.write_as(SERVER_CS, TASK_FILE, &edited);
+            let html = site.html(TASK).await;
+            assert!(html.contains("1 uncommitted file(s)"), "{what}: {html}");
+            assert!(html.contains(TASK_FILE), "{what}: {html}");
+            for markup in ["data-rdm-uncommitted", "Commit changes", "Discard changes"] {
+                assert_eq!(html.contains(markup), offered, "{markup}: {what}");
+            }
+            let commit = site
+                .client
+                .post(format!("{}/ops/repo.commit", site.origin()));
+            let answer = commit.json(&json!({})).send().await.unwrap();
+            let expected = if offered { 200 } else { 403 };
+            assert_eq!(answer.status(), expected, "{what}");
+        }
     }
 
     impl Site {

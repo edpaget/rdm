@@ -610,7 +610,8 @@ terminal session or an editor left. With nothing uncommitted there is no
 banner. The pages the server renders itself have none: the generic document
 page, a document's history, `/ops` and the error pages.
 
-The banner has two controls, which post to [`/ops`](#operations-ops):
+For a request that may commit, the banner has two controls, which post to
+[`/ops`](#operations-ops). Any other gets the count and the list alone.
 
 - **Commit changes** posts `repo.commit` with the message typed beside it. A
   blank message is left out, so the commit gets the generated summary. The

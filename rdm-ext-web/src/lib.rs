@@ -29,8 +29,9 @@
 //!
 //! **Uncommitted changes.** Over a git plan repo every HTML page starts with
 //! what the server has staged and not committed, when there is any
-//! ([`rdm_host::adapter::uncommitted`]), and controls that commit or discard
-//! it through the server's `/ops`.
+//! ([`rdm_host::adapter::uncommitted`]), and, for a request that may commit
+//! ([`rdm_host::adapter::access`]), controls that commit or discard it through
+//! the server's `/ops`.
 //!
 //! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core`, the shared
 //! `rdm-extkit` and `rdm-html`, and on no other extension crate. The `rdm`

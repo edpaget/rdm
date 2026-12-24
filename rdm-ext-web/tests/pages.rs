@@ -267,13 +267,16 @@ fn quick_filters_are_the_plan_repo_s_unless_they_are_given() {
 }
 
 /// The task page of a call that was told `uncommitted` is not committed, or
-/// nothing.
-fn told(uncommitted: Option<Value>) -> String {
+/// nothing, and that its request may use the level `access`, or nothing.
+fn told(uncommitted: Option<Value>, access: Option<&str>) -> String {
     let mut context = CallContext::new(None);
-    if let Some(uncommitted) = uncommitted {
-        context = context
-            .with_entry("adapter.uncommitted", uncommitted)
-            .unwrap();
+    for (name, entry) in [
+        ("adapter.uncommitted", uncommitted),
+        ("adapter.access", access.map(Value::from)),
+    ] {
+        if let Some(entry) = entry {
+            context = context.with_entry(name, entry).unwrap();
+        }
     }
     let mut host = host(WebExtension::new(), true);
     let task = ("GET", "/projects/demo/tasks/fix");
@@ -284,10 +287,13 @@ fn told(uncommitted: Option<Value>) -> String {
 /// has the controls only with them.
 #[test]
 fn a_page_shows_the_uncommitted_files_it_is_told_of() {
-    let html = told(Some(json!({ "files": [
+    let html = told(
+        Some(json!({ "files": [
         { "path": "a.md", "change": "added" },
         { "path": "b/<i>\"it's\"</i>.md", "change": "deleted" },
-    ] })));
+    ] })),
+        Some("commit"),
+    );
     assert!(html.contains("2 uncommitted file(s)"), "{html}");
     assert!(html.contains("<code>a.md</code>"), "{html}");
     let escaped = "<code>b/&#60;i&#62;&#34;it&#39;s&#34;&#60;/i&#62;.md</code>";
@@ -296,15 +302,44 @@ fn a_page_shows_the_uncommitted_files_it_is_told_of() {
     assert!(html.contains("Commit changes"), "{html}");
     assert!(html.contains("Discard changes"), "{html}");
 
-    let html = told(Some(json!("unreadable")));
+    let html = told(Some(json!("unreadable")), Some("commit"));
     assert!(html.contains("could not be read"), "{html}");
     for control in ["Commit changes", "Discard changes"] {
         assert!(!html.contains(control), "{control}: {html}");
     }
 
-    let without = told(None);
+    let without = told(None, Some("commit"));
     assert!(!without.contains("Uncommitted changes"), "{without}");
     for nothing in [json!({ "files": [] }), json!({ "files": "a.md" }), json!(3)] {
-        assert_eq!(told(Some(nothing.clone())), without, "{nothing}");
+        let html = told(Some(nothing.clone()), Some("commit"));
+        assert_eq!(html, without, "{nothing}");
+    }
+}
+
+/// Only a request that may commit gets the controls and what goes with them,
+/// the marker the script looks for included; everybody gets the list.
+#[test]
+fn a_page_has_the_controls_only_for_a_request_that_may_commit() {
+    let files = json!({ "files": [{ "path": "a.md", "change": "added" }] });
+    for (access, offered) in [
+        (Some("sync"), true),
+        (Some("commit"), true),
+        (Some("write"), false),
+        (Some("read"), false),
+        (Some("everything"), false),
+        (None, false),
+    ] {
+        let html = told(Some(files.clone()), access);
+        assert!(html.contains("1 uncommitted file(s)"), "{access:?}: {html}");
+        assert!(html.contains("<code>a.md</code>"), "{access:?}: {html}");
+        for markup in [
+            "data-rdm-uncommitted",
+            "Commit changes",
+            "Discard changes",
+            "It cannot be undone",
+            "<noscript>",
+        ] {
+            assert_eq!(html.contains(markup), offered, "{markup} at {access:?}");
+        }
     }
 }

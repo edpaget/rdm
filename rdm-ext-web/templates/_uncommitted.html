@@ -1,11 +1,11 @@
-{% match banner.files %}{% when Some with (files) %}<section class="uncommitted" data-rdm-uncommitted aria-label="Uncommitted changes">
+{% match banner.files %}{% when Some with (files) %}<section class="uncommitted"{% if banner.may_commit %} data-rdm-uncommitted{% endif %} aria-label="Uncommitted changes">
 <details data-rdm-files>
 <summary data-rdm-count>{{ files.len() }} uncommitted file(s)</summary>
 <ul data-rdm-list>
 {% for file in files %}<li><span class="uncommitted-change">{{ file.change.as_str() }}</span> <code>{{ file.path }}</code></li>
 {% endfor %}</ul>
 </details>
-<div class="uncommitted-controls" data-rdm-controls hidden>
+{% if banner.may_commit %}<div class="uncommitted-controls" data-rdm-controls hidden>
 <form data-rdm-commit>
 <label for="uncommitted-message" class="visually-hidden">Commit message</label>
 <input type="text" id="uncommitted-message" name="message" placeholder="Leave blank for a summary of the files" autocomplete="off" data-rdm-message>
@@ -20,6 +20,6 @@
 </div>
 <output role="status" data-rdm-outcome></output>
 <noscript><p>Committing or discarding them from this page needs JavaScript.</p></noscript>
-</section>{% when None %}<section class="uncommitted" aria-label="Uncommitted changes">
+{% endif %}</section>{% when None %}<section class="uncommitted" aria-label="Uncommitted changes">
 <p>The uncommitted changes could not be read. The server's log says why.</p>
 </section>{% endmatch %}
