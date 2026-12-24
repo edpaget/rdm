@@ -274,15 +274,16 @@ criteria that can be checked?
   implementer could safely make. An Approach that states strategy and
   constraints is expected. It does not raise a missing implementation
   step, criterion verifiability, or sizing.
-- **acceptance-criteria** — judges each criterion against three
-  properties: it states **one observable outcome in positive form**; any
-  **bound on its scope is carried by the criterion itself**; and a
-  **known gap is declared outside the criterion** (in an Approach or
-  out-of-scope note), never as a caveat inside it. A criterion that
-  contradicts another, or that the Approach makes unsatisfiable, is a
-  defect. One that breaks a rule the project has written about criteria is
-  a violation. Its wording is an observation. It does not raise whether
-  these are the right criteria for the goal, implementation, or sizing.
+- **acceptance-criteria** — judges each criterion by the rules below and
+  returns one row for each. `demonstrated`: it states observable behaviour, and
+  the row names the command or test that would show it. `failed`: it
+  contradicts another criterion, or the document's own Approach makes it
+  unsatisfiable; the row quotes both passages, and the claim is checked like
+  any other contradiction. `not-demonstrable`: it has one of the shapes to
+  avoid or breaks another rule; the row names which and proposes the text, and
+  it is an observation. A criterion that breaks a rule the project has written
+  about criteria is also a violation. It does not raise whether these are the
+  right criteria for the goal, implementation, or sizing.
 - **intent-alignment** — runs on a phase whose parent roadmap records a
   `## Intent` section (the caller says so with `intentRecorded: true`;
   without it the reviewer would have no input and is not selected). (It
@@ -337,6 +338,38 @@ how each of the item's criteria will be confirmed?
   the plan against the project's premises too: a step that exposes something
   to a party the project does not trust, or defends against one it does, is
   a finding. A premise is cited, never broken.
+
+**Rules for writing a roadmap or a phase.** The `specification` reviewer
+judges an item document by the sections below, and `acceptance-criteria` by
+the rules for a criterion.
+
+**A roadmap body** has these sections:
+
+- `## Intent`: `**Goal.**`, one observable end state and why it matters, not the mechanism; optional `**Non-goals.**`; `**Done looks like.**`, signals of the form "WHEN <situation> THEN <observable outcome>"; optional `**Interview.**`, the questions asked with their verbatim answers; and optional `**Open.**`, the questions nobody has answered. When nobody was asked, `(not captured)` is the whole section.
+- `## Context`, optional: background.
+
+**A phase body** has these sections:
+
+- `## Context`: why the phase exists and what it builds on.
+- `## Approach`: the strategy, the key decisions with their reasons, and any work that is deliberately deferred. It is not a list of steps.
+- `## Acceptance Criteria`: one bullet for each criterion.
+
+A tool may have appended `## Key code`, `## Estimate` or `## Plan Review Round <N> — <outcome>`. Those are not the author's.
+
+**An acceptance criterion** says what a command or a test can show once the work is done:
+
+1. **One observable outcome, in positive form.** Good: "The search index holds every record a user can see." Bad: "Do not introduce race conditions."
+2. **Its own bound.** The text says where the criterion ends. Good: "A query over 10,000 records returns in under 100 ms." Bad: "The search is fast."
+3. **Shown within the work itself.** Judging it needs nothing that happens later or that somebody else does. Good: "Importing an empty file exits 1 and names the file." Bad: "The next release has no incident."
+4. **Only what is delivered.** A known gap is declared in the Approach and not as an exception in the criterion. Good: "The query API supports equality and range operators." Bad: "The query API supports every operator except regex, which comes later."
+
+**Five shapes to avoid**, because no command demonstrates the outcome they claim:
+
+- **Test or section number**: "Section 4 of the checks passes" names the check and not the behaviour it shows.
+- **Commit or changelog hygiene**: "The change is one commit with a changelog entry."
+- **Document wording**: "The guide explains the new option."
+- **File count**: "At most five files change."
+- **Record of a past event**: "The previous phase was approved." If that did not happen, no work can make it true.
 
 **Plan target types.** A plan review targets a `roadmap` (its own body,
 plus every phase reviewed individually), a `phase`, a `task`, or an
@@ -514,14 +547,20 @@ you can explain a result.
   consolidated and checked like any other finding. The pipeline does
   not retry it; one that returns nothing is recorded under
   `coverage.cross.failed` and named in the summary, but it neither blocks
-  automatic approval nor counts toward the every-dimension throw. Its AC rows
-  are never used.
+  automatic approval nor counts toward the every-dimension throw. Its verdicts on
+  the acceptance criteria are claims like its findings: they are checked, and the
+  table stays that of the first reviewer.
 - Survivors are ordered: what holds the work back, what could not be run, then
   observations.
-- There is no acceptance-criteria pass/fail table at plan stage. An item
-  document's criteria are judged by the **acceptance-criteria** reviewer, and
-  whether an implementation plan says how each of them will be confirmed by the
-  **confirmation** reviewer. Either surfaces as an ordinary finding.
+- **A criterion that is not demonstrated is a finding**, consolidated, checked and
+  recorded like the others. A `not-demonstrable` row is an observation whose
+  recommendation is the proposed rewrite. A `failed` row is a defect, and it holds the
+  plan back only when a refuter agrees that both passages cannot hold. Otherwise
+  the criterion ends as `not-demonstrable` and the comment stays open.
+- The table of criteria is returned beside the findings, each row with its final
+  verdict and, when it is a finding, what became of that.
+  Only an item document has one: whether an implementation plan says how each
+  criterion will be confirmed is for the **confirmation** reviewer.
 
 ### Verdict — one outcome vocabulary: `reviewed` | `rework` | `escalated`
 

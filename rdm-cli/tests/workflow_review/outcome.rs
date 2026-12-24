@@ -1,10 +1,12 @@
-//! Outcome classification, the outcome→status mapping, the AC-table channel
-//! and the mode-dispatched gate policy.
+//! Outcome classification, the outcome→status mapping and the mode-dispatched
+//! gate policy.
 
 use rdm_devtools::workflow::Host;
 use serde_json::{Value, json};
 
-use crate::support::{Agent, Failure, Js, Outcome, Reply, bundle_reply, defect, merge, run_real};
+use crate::support::{
+    Agent, Failure, Js, Outcome, Reply, bundle_reply, defect, demonstrated, merge, run_real,
+};
 
 fn classify(js: &mut Js, input: Value) -> Result<Value, Failure> {
     js.call("classifyOutcome", vec![input])
@@ -92,69 +94,6 @@ fn classify_outcome_and_status_mapping() {
 }
 
 #[test]
-fn ac_table_gap_rules() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let row = |status: &str| json!([{ "criterion": "x", "status": status, "evidence": "y" }]);
-        let cases = [
-            (json!(null), false, "a null table is not a gap"),
-            (
-                json!({ "$undefined": true }),
-                false,
-                "an undefined table is not a gap",
-            ),
-            (json!([]), false, "an empty table is not a gap"),
-            (row("PASS"), false, "an all-PASS table is not a gap"),
-            (row("FAIL"), true, "a FAIL row is a gap"),
-            (row("PARTIAL"), true, "a PARTIAL row is a gap"),
-        ];
-        for (table, want, why) in cases {
-            check_eq!(js.call("acTableHasGap", vec![table])?, json!(want), "{why}");
-        }
-        Ok(())
-    });
-}
-
-#[test]
-fn ac_table_channel_forces_rework() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let table = |status: &str| json!([{ "criterion": "x", "status": status, "evidence": "e" }]);
-        let cases = [
-            (
-                json!({ "codeReviews": [[]], "acTable": table("FAIL") }),
-                "rework",
-                "FAIL forces rework with zero findings",
-            ),
-            (
-                json!({ "codeReviews": [[]], "acTable": table("PARTIAL") }),
-                "rework",
-                "PARTIAL forces rework",
-            ),
-            (
-                json!({ "codeReviews": [[]], "acTable": table("PASS") }),
-                "reviewed",
-                "all-PASS does not force rework",
-            ),
-            (
-                json!({ "codeReviews": [[]], "acTable": null }),
-                "reviewed",
-                "a null table does not force rework",
-            ),
-            (
-                json!({ "planFindings": [graded("defect", "confirmed")], "acTable": table("FAIL") }),
-                "escalated",
-                "a confirmed plan finding wins over the AC gate",
-            ),
-        ];
-        for (input, want, why) in cases {
-            check_eq!(classify(&mut js, input)?, json!(want), "{why}");
-        }
-        Ok(())
-    });
-}
-
-#[test]
 fn gate_policy_table() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
@@ -235,7 +174,7 @@ fn gate_policy_table() {
 }
 
 fn deferred_ac_agent(findings: Value) -> Agent {
-    let table = json!([{ "criterion": "Feature X ships fully configurable", "status": "PASS", "evidence": "src/x.rs:12, test_x" }]);
+    let table = json!([demonstrated("Feature X ships fully configurable")]);
     Agent::scripted(move |call| {
         if call.label == "find:code:ac" {
             Reply::Value(json!({ "ac": table, "findings": findings }))
@@ -254,17 +193,17 @@ fn deferred_ac_outcome(js: &mut Js, findings: Value) -> Result<(Value, Value), F
         &deferred_ac_agent(findings),
         json!({ "target": "task widget/deferred-ac" }),
     )?;
-    let gap = js.call("acTableHasGap", vec![out["acTable"].clone()])?;
-    check_eq!(gap, json!(false), "the planted AC table is all-PASS");
-    let outcome = classify(
-        js,
-        json!({ "acTable": out["acTable"], "codeReviews": [out["survivors"]] }),
-    )?;
+    check_eq!(
+        out["acTable"][0]["verdict"],
+        json!("demonstrated"),
+        "the planted table has no failed criterion"
+    );
+    let outcome = classify(js, json!({ "codeReviews": [out["survivors"]] }))?;
     Ok((out, outcome))
 }
 
 #[test]
-fn confirmed_ac_defect_forces_rework_with_all_pass_table() {
+fn confirmed_ac_defect_forces_rework_beside_demonstrated_criteria() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let (out, outcome) = deferred_ac_outcome(
@@ -278,7 +217,7 @@ fn confirmed_ac_defect_forces_rework_with_all_pass_table() {
         check_eq!(
             outcome,
             json!("rework"),
-            "which forces rework through an all-PASS table"
+            "which forces rework whatever the table says"
         );
 
         // Negative control: the same table and no findings-array entry.
@@ -307,14 +246,19 @@ fn classify_outcome_completeness_cases() {
             }
             v
         };
-        let ac = json!([{ "criterion": "AC1: works", "status": "PASS", "evidence": "test" }]);
+        let ac = json!([demonstrated("AC1: works")]);
+        let old = json!([{ "criterion": "AC1: works", "status": "PASS", "evidence": "test" }]);
+        let twice = json!([demonstrated("AC1: works"), demonstrated("AC1: works")]);
+        let blank = json!([demonstrated(" ")]);
         let criteria = json!(["AC1: works"]);
         let escalated = [
             json!({ "planFindings": [], "codeReviews": [[]], "evidence": {
                 "coverage": with(&complete, json!({ "complete": false, "failed": ["ac"], "acDimensionRan": false })), "acTable": null } }),
             json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": null } }),
             json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": [] } }),
-            json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": [{ "status": "INVALID" }] } }),
+            json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": old } }),
+            json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": twice } }),
+            json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": blank } }),
             json!({ "codeReviews": [[]], "evidence": { "coverage": with(&complete, json!({ "complete": false, "failed": ["correctness"] })), "acTable": ac } }),
             json!({ "codeReviews": [[graded("defect", "could-not-run")]],
                     "evidence": { "criteria": criteria, "coverage": complete, "acTable": ac } }),
@@ -486,7 +430,7 @@ fn follow_up_evidence_needs_no_ac_table() {
         check_eq!(
             classify(
                 &mut js,
-                json!({ "codeReviews": [[]], "acTable": null,
+                json!({ "codeReviews": [[]],
                         "evidence": { "coverage": coverage(json!({})), "acTable": null, "survivors": [] } })
             )?,
             json!("reviewed"),
@@ -518,42 +462,10 @@ fn follow_up_evidence_needs_no_ac_table() {
             check_eq!(
                 classify(
                     &mut js,
-                    json!({ "codeReviews": [evidence["survivors"]], "acTable": null, "evidence": evidence })
+                    json!({ "codeReviews": [evidence["survivors"]], "evidence": evidence })
                 )?,
                 json!("escalated"),
                 "{why} escalates"
-            );
-        }
-        Ok(())
-    });
-}
-
-/// A failed or partly met criterion sends the work back with no finding at all.
-#[test]
-fn the_ac_table_decides_a_code_review_alone() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        for (status, want) in [
-            ("FAIL", "rework"),
-            ("PARTIAL", "rework"),
-            ("PASS", "reviewed"),
-        ] {
-            let agent = Agent::scripted(move |call| {
-                if call.label == "find:code:ac" {
-                    let row = json!({ "criterion": "AC1", "status": status, "evidence": "none" });
-                    Reply::Value(json!({ "ac": [row], "findings": [] }))
-                } else {
-                    Reply::Value(json!({ "findings": [] }))
-                }
-            });
-            let out = js.review_ok("code", &agent, json!({ "target": "task widget/x" }))?;
-            check_eq!(
-                classify(
-                    &mut js,
-                    json!({ "codeReviews": [out["survivors"]], "acTable": out["acTable"] })
-                )?,
-                json!(want),
-                "{status}, with no finding"
             );
         }
         Ok(())

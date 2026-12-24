@@ -162,7 +162,7 @@ impl Fixture {
     /// any between them nothing), a
     /// refuter that upholds the merged unit (or answers malformed JSON), and
     /// an optional `rdm.toml` profile override. A code review runs its
-    /// reproductions, and every acceptance criterion passes.
+    /// reproductions, and every acceptance criterion is demonstrated.
     pub fn review(
         operation: &str,
         malformed_refuter: bool,
@@ -254,7 +254,7 @@ impl Fixture {
         fx.respond("finder", &json!({"findings":[]}).to_string())?;
         fx.respond(
             "ac",
-            &json!({"ac":[{"criterion":"add(2,3) returns 5","status":"PASS","evidence":"sum.mjs:1"}]})
+            &json!({"ac":[{"criterion":"add(2,3) returns 5","verdict":"demonstrated","command":"node --test","output":"ok"}]})
                 .to_string(),
         )?;
         fx.respond(

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::support::{
     Agent, AgentCall, Failure, Js, Lib, Outcome, Reply, bundle_reply, contradiction, defect,
-    run_real, violation,
+    demonstrated, run_real, violation,
 };
 
 /// Each mode's dimensions, in declaration order.
@@ -70,9 +70,9 @@ fn recording(mode: &'static str) -> Agent {
             (_, "tests") => violation(&id, "docs/rules.md", json!({})),
             _ => defect(&id, json!({})),
         };
-        if mode == "code" && dim == "ac" {
+        if ["ac", "acceptance-criteria"].contains(&dim.as_str()) {
             Reply::Value(json!({
-                "ac": [{ "criterion": "AC1: it works", "status": "PASS", "evidence": "covered" }],
+                "ac": [demonstrated("AC1: it works")],
                 "findings": [finding],
             }))
         } else {

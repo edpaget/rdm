@@ -811,11 +811,10 @@ itself is refused, **park** — never invent a different target. A nonzero exit 
 A finding whose path is a plan-repo document's ref (the item, its plan, the roadmap, a sibling phase,
 another task) is recorded as a **document comment** (`review comment --document <ref>`): it is about that
 plan-repo document, not about a source file. A ref naming no document is stored whole-document instead.
-It is not counted in `anchorsDegraded=`. A `rework` with no
-finding that gates carries **one** comment naming what gated — the unmet acceptance criterion, or the
-evidence gap — so a `request-changes` review always has something to resolve. An escalation's
-review likewise carries one comment naming the failure: the evidence that is missing, and each claim
-nobody could check with the reason.
+It is not counted in `anchorsDegraded=`. A `rework` always has a confirmed finding, so its
+`request-changes` review always has something to resolve. An escalation's review carries one more
+comment naming the failure: the evidence that is missing, and each claim nobody could check with the
+reason.
 
 The review also records what did not survive: a claim a refuter found untrue (`not-reproduced`) is a comment the ladder has **already closed** `wont-fix`, without a reply, and its header's
 `disposition` says which. Nothing is left to do about one. The review's summary counts what became of
@@ -838,7 +837,7 @@ under-reviewed diff is your visible choice rather than an error. The code review
 
 | reviewer | what it is for | include it when |
 |---|---|---|
-| `ac` | per-criterion PASS/FAIL/PARTIAL against the item's acceptance criteria | always — it is the structured channel the outcome reads |
+| `ac` | a verdict for each acceptance criterion, with the command that shows it | always — without its table nothing is approved |
 | `correctness` | logic bugs, edge cases, error paths | always |
 | `tests` | do tests exist and cover the behaviour? | the change adds or alters non-trivial logic |
 | `architecture` | does logic live where the layering contract puts it? | the change spans more than one module or layer |
@@ -890,8 +889,8 @@ containing `@` or `#` is refused — the `rdm:src/<path>@<rev>#L<n>` grammar res
 An approving plan review's open comments are **not** on this work list and are never routed through
 `rdm-revise` here: the implementer already had them (step 10), and step 15 resolves them.
 
-**A code-rework round.** One triage pass that dispatches at least one implementer (for a SOURCE or a
-gate comment) is one code-rework round. Before that pass's **first** implementer dispatch:
+**A code-rework round.** One triage pass that dispatches at least one implementer (for a
+SOURCE, criterion or gate comment) is one code-rework round. Before that pass's **first** implementer dispatch:
 
 1. If `codeReworkCount < --max-code-rework`, increment it; otherwise the pass may not dispatch —
    park on the exhaustion reason at the end of this step. A pass that would dispatch only for comments
@@ -937,8 +936,19 @@ header:
        plan-repo SHA as `--applied-commit`. It does not move the source head.
      - on a review whose own target is a plan-repo document: run the `rdm-revise` loop, which edits
        the document body in the plan repo.
-   - **Gate comment** — the comment of a `rework` that had no finding that gates (its header's
-     `finding-id` is `review-gate`). Handle it like a whole-change source comment: give the rework
+   - **Criterion comment** — its body has a `Criterion (<verdict>):` line for each acceptance
+     criterion it is about.
+     - `failed` and `confirmed`: a refuter ran the command and saw the failure. With a file it is a
+       SOURCE comment, above. With none, handle it like a whole-change source comment: give the rework
+       implementer the criterion, the command and what the refuter found, and require a commit.
+     - `not-demonstrable`: no command shows the criterion either way. Resolve it `wont-fix`; the reply is
+       the proposed rewrite, which the `Recommendation:` line holds. A claimed failure that the refuter did
+       not uphold may have none: write one from the `Refuter:` line, and for a claim that was not
+       reproduced, say what the refuter saw. It dispatches nobody, and you do **not** edit the item's
+       criterion: it is part of what was agreed, so a person changes it.
+     - `failed` and `could-not-run`: like any other unchecked claim, below.
+   - **Gate comment** — a comment with `finding-id: review-gate` on the `rework` of an older review,
+     which had no finding that gates. Handle it like a whole-change source comment: give the rework
      implementer the criterion it names and require a commit, or resolve it `wont-fix` with a reason.
    - **`wont-fix`**: a reasoned `--reply` is mandatory, not optional.
    - **`confirmed`** — a reproduced defect, a broken architecture rule or a structural problem. It gates:

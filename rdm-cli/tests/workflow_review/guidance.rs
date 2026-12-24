@@ -21,8 +21,8 @@ use crate::plan_fixture::{Pin, PlanRepo, Run, SourceRepo, branch, rev, review_id
 use crate::sandbox::git_test_support::git;
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, Failure, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, contradiction, infra, merge,
-    run_driver, run_real, strings, violation,
+    Agent, Failure, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, contradiction, demonstrated,
+    infra, merge, run_driver, run_real, strings, violation,
 };
 
 /// Every marker a test plants, so an unexpected document is seen too.
@@ -127,7 +127,7 @@ pub(crate) fn planted(dim: &'static str, found: Value, verdict: Value) -> Agent 
             Reply::Value(json!({ "findings": [found] }))
         } else if label == "find:code:ac" {
             Reply::Value(json!({ "findings": [],
-                "ac": [{ "criterion": "AC1: it works", "status": "PASS", "evidence": "tested" }] }))
+                "ac": [demonstrated("AC1: it works")] }))
         } else if label.starts_with("find:") {
             Reply::Value(json!({ "findings": [] }))
         } else {

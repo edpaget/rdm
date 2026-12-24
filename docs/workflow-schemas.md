@@ -1463,13 +1463,8 @@ and a finder-supplied `path` is normally the MORE reliable signal — discarding
 it in favor of `location` would throw away that reliability over a
 self-inflicted formatting slip.
 
-The code-mode `ac` dimension's prompt does not ask for a source `quote`. It
-returns early from its own `AC_REVIEW_SCHEMA` branch and never reaches the
-shared prompt lines, and its `findings` array is narrative-only.
-Structurally `quote` is still accepted there, because
-`AC_REVIEW_SCHEMA.properties.findings` aliases the same sub-schema. The one
-thing it does say about `path` is the sentence every code-mode finder carries
-(`DOCUMENT_FINDING_PATH`): a finding about any plan-repo document — the item
+The code-mode `ac` reviewer gets the same prompt lines on `quote` and `path` as every
+other code reviewer. That includes `DOCUMENT_FINDING_PATH`: a finding about any plan-repo document — the item
 document, the implementation plan, the parent roadmap, a sibling phase, another
 task — sets `path` to that document's ref and omits `quote`. The `ac` reviewer is where most such findings come from. See
 § "Persisted review comment body" and § "Persisting a review" below.
@@ -1549,8 +1544,8 @@ Whether to batch it was measured in [`refuter-batching.md`](refuter-batching.md)
 
 **A code review** (`classifyOutcome`), in this order: missing coverage or
 acceptance table gives `escalated` (a reviewer that could not start is missing
-coverage, and `reason` has its error); an unmet criterion or a `confirmed` finding gives
-`rework`; a claim that could have gated and is `could-not-run` gives `escalated`
+coverage, and `reason` has its error); a `confirmed` finding, a failed acceptance
+criterion among them, gives `rework`; a claim that could have gated and is `could-not-run` gives `escalated`
 (`couldHaveGated`: not a broken rule that is only advice); else `reviewed`. `rework`
 comes before the unchecked claim because the review after it is a full one and raises
 the claim again.
@@ -1588,39 +1583,58 @@ reviews already persisted on the document, each rule as `<source>#<anchor>` from
 With no prior reviews both lists are empty. A review persisted before findings had kinds
 names no rule, so the first time a rule is broken after it is a first round.
 
-### `AC_ENTRY` / `AC_REVIEW_SCHEMA`
+### `AC_ENTRY` / `AC_REVIEW`
 
-The `ac` dimension in `code` mode is the **one** dimension that does not return
-the bare `{ findings }` shape. Its finder is forced to satisfy
-`AC_REVIEW_SCHEMA` instead: a required per-criterion `ac` table (`AC_ENTRY`
-rows) plus an OPTIONAL `findings` array of code findings for
-narrative notes that don't reduce to a single criterion's status. A reply whose
-`findings` is present but malformed fails the `ac` finder, however good its
-table: it is never read as no findings.
+One reviewer of each mode owes a verdict on every acceptance criterion: `ac` of a code
+review and `acceptance-criteria` of a review of an item document (`returnsCriteria`). It
+returns the `AC_REVIEW` shape (`acReviewSchema(mode)`): a required `ac` array with one
+`AC_ENTRY` for each criterion, and OPTIONAL `findings` for what no single criterion covers.
+A reply whose `findings` is present but malformed fails the reviewer, however good its
+table. So does a table with an unknown verdict or a row that names no criterion
+(`usableCriteria`).
 
 `AC_ENTRY`:
 
-| field       | type                              | notes                                   |
-| ----------- | --------------------------------- | ---------------------------------------- |
-| `criterion` | string (required)                 | the acceptance criterion being rated     |
-| `status`    | `PASS` \| `FAIL` \| `PARTIAL` (required) | the finder's rating for this criterion |
-| `evidence`  | string (required)                 | file:line, test name, or other citation  |
+| Field | Mode | Notes |
+|---|---|---|
+| `criterion` | both | required: the text, verbatim |
+| `verdict` | both | required, see below |
+| `command` | both | the test or script that shows it |
+| `output` | code | what the code shows the command prints |
+| `location` | code | the `path:line` at fault, of a `failed` row |
+| `places` | plan | the two passages that cannot both hold, of a `failed` row |
+| `start_line`, `end_line` | plan | the lines of the criterion |
+| `why` | both | the reason for `failed` and `not-demonstrable` |
+| `rewrite` | both | the criterion proposed instead of a `not-demonstrable` one |
 
-This table is a **structured side-channel**, not a finding: `classifyOutcome`
-checks it directly, independent of any finding and of refutation — a hallucinated `AC_ENTRY.status: 'FAIL'` therefore bypasses
-refutation entirely and can force a spurious `rework` with no counter-check,
-which is the deliberate trade-off for a guarantee that can no longer be
-silently defeated by a refuter. The AC table and any
-`ac`-dimension `findings` entry about the same criterion are two independent
-channels, never deduplicated against each other. `plan` mode has no `ac`
-dimension, so it never populates this table.
+| Verdict | Code review | Plan review |
+|---|---|---|
+| `demonstrated` | a command shows that it holds | it states observable behaviour, and `command` would show it |
+| `failed` | a command shows that it does not hold | it contradicts another criterion or the document's own Approach |
+| `not-demonstrable` | no command can show it either way | it breaks one of the rules for a criterion |
 
-A `null` `acTable` is **ambiguous on its own** — it means both "the table is
-clean/empty" and "the `ac` dimension never ran". Do not read it as either. The
-channel that distinguishes them is `coverage.acTableAbsent` (see `OUTCOME`
-(review pipeline) below): true iff `ac` was selected in `code` mode and its
-finder still resolved nothing after its one retry. It is recorded and named in
-the summary, and it does NOT count as an AC gap.
+**A row that is not demonstrated is a finding.** `criterionFinding` makes it, with the id
+`criterion-<n>` and `criteria: [<text>]`, before anything is consolidated. From there it is
+like every other finding: merged with another reviewer's report of the same failure,
+checked by a refuter, persisted and triaged. A `failed` row is a `defect` with its
+reproduction (`places` of a plan), and a `not-demonstrable` one an `observation` whose
+recommendation is the rewrite. A `failed` row without its evidence, or a `demonstrated` one
+without its command (and output, in a code review), is an observation too. Two things
+differ from another defect:
+
+- `not-behavioral` and `not-reproduced` leave an **open** observation. The criterion is then
+  `not-demonstrable`, and a person has to hear of it.
+- It is never `out-of-scope`: a criterion of the item is what the change is for.
+
+`settleCriteria` returns the table with the final verdicts. A row that a finding is about
+also has `finding` (its id), `disposition`, `found` (the refuter's words), and `claimed` when
+the final verdict is not the reviewer's. When several findings are about one row, `confirmed`
+counts first, then `could-not-run`, then an observation. A claim only the cross-provider
+finder made changes a row only when it is `confirmed`.
+
+A table is evidence that the item was judged. A code review needs one, not empty, to approve
+anything (`reviewersReported`), and `coverage.acTableAbsent` says that there is none. A plan
+review of a document that states no criteria has an empty table, and the reviewer ran.
 
 ### Persisted review comment body
 
@@ -1709,8 +1723,10 @@ The six keys always come in this order and none is ever left out.
 - The **gate comment** (`persistGateFinding`, see § "Persisting a review") is written
   through the same `formatCommentBody`, so it carries this header too: `kind: gate`,
   `dimension: ac`, `finding-id: review-gate`, `anchor: wholeDocumentIntended`,
-  `disposition: gate`. Its `What fails:` line names the unmet criterion, the evidence
-  gap, or what a person has to decide.
+  `disposition: gate`. Its `What fails:` line names what could not be reviewed, or what a
+  person has to decide.
+- A finding about acceptance criteria has one line for each before its evidence:
+  `Criterion (failed): <text>` or `Criterion (not-demonstrable): <text>`.
 
 **Older headers still parse.** A comment persisted before findings had kinds starts with
 `severity:` instead of `kind:`, in one of four lengths. Nothing writes them any more.
@@ -1873,7 +1889,7 @@ merely unimplemented.
 **Emitted commands**, in order (after `rdm guidance list` when `opts.guidance` is
 set): `rdm review start --on <target> --body <summary>
 --no-edit --format json` → one `rdm review comment` per survivor (plus the one
-gate comment of a `rework` with no finding that gates, see below), then one per
+gate comment of an escalation, see below), then one per
 correction and one per finding that did not survive → `rdm review
 submit --verdict <v>` → one `rdm review update --comment <n> --status wont-fix`
 per finding that did not survive → a session-scoped `rdm commit`. Quotes and bodies are
@@ -2103,8 +2119,7 @@ the review is submitted. The record is the comment's stored `anchor_state` (and
 `anchors_degraded`; the dispatch's step-13 triage handles each such comment — a
 SOURCE comment when it has an `intended_path`, otherwise under the
 degraded-anchor rule, whose reply names the `anchor_state`. Whether a finding
-gates is decided by the outcome (`hasBlocking` and the AC table, which never
-look at anchors), so a `confirmed` finding with a lost anchor still yields
+gates is decided by the outcome (`hasBlocking`, which never looks at anchors), so a `confirmed` finding with a lost anchor still yields
 `rework` and verdict `request-changes`. The ladder prints exactly two result
 lines: `reviewId=<id>`, then `anchorsDegraded=<all|partial|none>`.
 
@@ -2156,33 +2171,15 @@ unrecognized outcome rather than defaulting to `comment`):
 | `rework` | `request-changes` |
 | `escalated` | `request-changes`, with the mode's `[code]`/`[plan]` escalation prefix on the review body |
 
-**A `rework` with nothing to act on carries one gate comment.** A code review
-can return `rework` with no `confirmed` finding: `classifyOutcome` yields that only
-through `acTableHasGap`, where a FAIL / PARTIAL row of the acceptance
-table forces rework without ever becoming a finding. Persisted as it stood,
-that was a `request-changes` review with no comment saying why, so triage had
-nothing to rework and could not add an explanation once the review was submitted.
-
-`persistGateFinding(result)` returns a finding-shaped object for that case, and
-`null` unless `result.outcome === 'rework'` and no survivor is `confirmed`. Its
-`what_fails` names every FAIL / PARTIAL row of `result.evidence.acTable` —
-criterion, status and the row's evidence — on one line. With no such row it
-says the review evidence is incomplete when
-`reviewersReported(result.evidence)` is false, and otherwise that the
-outcome was `rework` with no finding or unmet criterion supplied. It is
-`kind: 'gate'`, `concern: 'ac'`, with the fixed id `review-gate`.
-
-`persistReviewCommands` writes it after the survivors and before `review
-submit`, through `formatCommentBody`, as an ordinary whole-document comment
-(`--anchor-state whole-document`). It requests no anchor and is not counted.
-Triage treats it like any other whole-change comment: the implementer gets the
-criterion, or it is `wont-fix` with a reason.
-
 **An escalation is persisted too.** With `persist` on and a resolved source,
 the code engine always returns a ladder, whatever the outcome or failure; the
 only no-ladder cases are `persist` off and no resolved source (no
-`change/<head>` to record against). An `escalated` result that says why gets the
-same `review-gate` comment, after any survivors, in both modes: `What
+`change/<head>` to record against). An `escalated` result that says why gets
+one **gate comment**, after any survivors, in both modes. `persistGateFinding(result)`
+makes it, and is `null` for every other result: a `rework` always has a `confirmed`
+finding to act on. The comment is `kind: 'gate'`, `concern: 'ac'`, with the fixed id
+`review-gate`, and `persistReviewCommands` writes it as an ordinary whole-document
+comment that requests no anchor. `What
 fails:` reads `The review escalated: <cause>`. The cause is the `failure` of a
 review that could not be completed, whose text is also in `Why:` verbatim, or
 the `cause` of a finished one: what a person has to decide. In a code review
@@ -2222,7 +2219,7 @@ handed — a check a shell exit status does not need. Two consequences follow, a
 both are deliberate:
 
 - **Outcome classification no longer composes anchor degradation.** The outcome
-  is decided once, from the survivors and the AC table, before any write is even
+  is decided once, from the survivors, before any write is even
   described. A `reviewed` review whose anchor would not land is still `reviewed`;
   what to do about the anchor is the caller's, not the verdict's.
 - **The anchoring fallback is split.** For the one line that carries both
@@ -2321,16 +2318,11 @@ The value `buildReviewPipeline(mode)(context)` resolves to
 array of the surviving `FINDING`s in the order of their dispositions, `consolidation`
 says what was merged (below), `coverage` is the dimension-participation accounting (below), `record`
 is the account of every finding produced (below), and
-`acTable` is the captured `AC_ENTRY[]` from the `ac`
-dimension's finder in `code` mode (`null` in `plan` mode, and `null` whenever
-the `ac` dimension didn't run or its finder failed to resolve a table — the two
-readings of that `null` are told apart by `coverage.acTableAbsent`, never by
-`acTable` itself; see `AC_ENTRY` / `AC_REVIEW_SCHEMA` above). The dispatch-phase keystone (below)
-consumes both fields at each of its two review gates and folds them into its
-own, differently-shaped `OUTCOME`; `classifyOutcome` (see "Verdict and status
-mapping" below) checks `acTable` directly via `acTableHasGap`, independent of
-`survivors`, and can only ever push the outcome to
-`rework` — never `escalated`.
+`acTable` is the settled table of acceptance criteria from the reviewer that owes one
+(`null` when that reviewer was not selected or returned no usable table; see `AC_ENTRY` /
+`AC_REVIEW` above). It decides nothing: each row that is not demonstrated is also in
+`survivors` or `record`. A code review without a usable table, or with an empty one,
+`escalated`s (`reviewersReported`).
 
 The third field, **`consolidation`**, is `{ produced, units, collapsed, clustering }`:
 the raw findings the finders emitted, the units they became, the findings removed by
@@ -2397,7 +2389,7 @@ transient API blip must not stall the autonomous lane, while the record keeps th
 after the fact. `coverage` therefore reaches exactly three places — the returned
 `coverage`/`reviewCoverage` field, the `summary` string (and via it the derived
 `reason`), and log lines — and nothing else: it is never an input to
-`classifyOutcome`, `acTableHasGap`, `hasBlocking`, `GATE_POLICY`, or
+`classifyOutcome`, `hasBlocking`, `GATE_POLICY`, or
 any rework/revise loop predicate. The trade this accepts is that an incomplete
 review can still yield `reviewed`; that is tolerable only because the clause is
 in the human-visible text, which is why it is a `summary` append rather than a
@@ -2501,10 +2493,8 @@ into plan-review's context (see the model-omission paragraph above), but the
 guard stays model-independent regardless — it must hold for any caller,
 threaded or not.
 
-An **absent** AC table is distinct from a **clean** one. `acTableHasGap`'s
-contract is unchanged and deliberately not widened (`acTableHasGap(null) ===
-false` for both readings); `coverage.acTableAbsent` is the channel that tells
-them apart, and it is recorded and named in the summary but never gates.
+`coverage.acTableAbsent` records that the `ac` reviewer of a code review returned no
+table, and the summary names it.
 
 **Ranking (`rankFindings`).** A total order, so `OUTCOME` is deterministic across
 runs (the convention bans `Date.now()`/`Math.random()`, see § "The
@@ -2520,10 +2510,10 @@ Returns an async `runReview(context)` that composes
 0. **Select** — the deterministic pre-step `resolveReviewers(mode, reviewers,
    target)` decides which dimensions actually run (see below).
 1. **Find** — one finder `agent()` per selected dimension, in parallel, as a
-   `parallel()` fan-out of per-dimension thunks. In `code` mode, the `ac`
-   dimension's finder is forced to satisfy `AC_REVIEW_SCHEMA` instead of
-   the `{ findings }` shape, and the first `ac` array it resolves is captured into the
-   run's `acTable`.
+   `parallel()` fan-out of per-dimension thunks. The reviewer of the acceptance criteria (`ac`, or
+   `acceptance-criteria` of a plan) returns the `AC_REVIEW` shape instead of
+   `{ findings }`. `criterionFinding` turns each row that is not demonstrated into a
+   finding, before the reviewer's own.
 2. **Barrier + consolidate** — every finder settles, then all
    dimensions' findings go through their intake and are flattened into ONE unit-wide
    candidate list, and the consolidator clusters duplicates into merged units (see
@@ -2532,7 +2522,7 @@ Returns an async `runReview(context)` that composes
    verdicts"). Observations have no refuter.
 4. **Filter** — drop what was `not-reproduced`.
 5. **Rank** — resolve `{ survivors: rankFindings(survivors), acTable, consolidation,
-   coverage, record }`.
+   coverage, record }`, with the table as `settleCriteria` leaves it.
 
 The barrier is why stage 1 is `parallel()` rather than a single-stage
 `pipeline()`: consolidation needs a unit's WHOLE candidate list across
@@ -2553,7 +2543,7 @@ runs like the other pairs. When enabled, one extra finder per selected dimension
 fan-out, so the one barrier covers both passes:
 
 - **Label** `find-cross:<mode>:<dim>`, phase `Find`, the dimension's schema
-  (`AC_REVIEW_SCHEMA` for code-mode `ac`), `model: crossFindModel` and the
+  (`AC_REVIEW` for the reviewer of the acceptance criteria), `model: crossFindModel` and the
   effort. The distinct prefix leaves every `find:` label filter untouched.
 - **No pipeline retry.** The runtime already retries a rejected id before
   `agent()` resolves `null`, so a lane-level retry would only double the cost of
@@ -2562,9 +2552,10 @@ fan-out, so the one barrier covers both passes:
 - **Shared path.** Its findings are flattened into the one candidate list after
   the same-provider ones, marked `crossFind: true`, and take the unchanged
   consolidate → refute → filter path, so none bypasses the refuter.
-- **AC rows ignored.** The cross `ac` finder's table is discarded: the AC table
-  bypasses the refuter, and a cross-provider finding must never bypass it.
-  `acTable` stays the same-provider capture.
+- **Its criteria are claims.** Each row of its table that is not demonstrated becomes a
+  finding and is checked like the others. `acTable` stays the same-provider table, and a
+  claim that only the cross finder made changes a row only when it is `confirmed`. A table
+  it got wrong fails that cross finder.
 - **Never gates.** The every-dimension-failed throw and every same-provider
   `coverage` field read the same-provider finders only, so a failed cross pass
   neither blocks automatic approval nor triggers the throw; it is recorded in
@@ -2667,7 +2658,7 @@ must not be executed (`TRUST-3` in
 **What a caller that passes nothing sees.** Nothing is run and no worktree is made.
 Each defect claim is `could-not-run`, and its `found` says why and names the setting.
 One such claim, true or not, ends the review `escalated`, with that text in `reason`,
-unless an unmet criterion or a confirmed finding makes it `rework`. The engine then
+unless a confirmed finding makes it `rework`. The engine then
 returns no `gateCommands`, as for every escalation. Such a caller either opts in, for a
 change it knows to be the project's own, or a person judges the listed reproductions.
 Violations and structural problems are checked in every case, by reading.
@@ -2732,13 +2723,9 @@ call. The distributed skill template makes the same call with the same pin.
 
 **Every consumer of `runReview`/`d.review(...)` must destructure
 `{ survivors, acTable, consolidation }`** rather than treat the resolved value as a bare
-array. In the retired `lib/dispatch-phase.mjs` this meant **both** `runCodeGate`
-(which tracked a per-round `acRounds` array alongside `rounds` and checked
-`acTableHasGap` in its rework-loop continuation) and `runPlanGate` (which
-discarded `acTable` — always `null` in `plan` mode — and used `survivors` as
-its `findings`); `lib/plan-review.mjs`'s `reviewUnit` and its
-`--implementation-plan` branch, and `rdm-wf-review-refute-fix.js`'s legacy and
-standalone driver paths, do the same.
+array: `lib/plan-review.mjs`'s `reviewUnit` and its `--implementation-plan` branch, and
+`rdm-wf-review-refute-fix.js`'s legacy and standalone driver paths, do. An item document's
+result carries its `acTable`; an implementation plan has none.
 
 ### `context.guidance`: the project guidance the agents read
 
@@ -2914,14 +2901,11 @@ that the catalogue is two rubrics of seven.
 **`code` — not a candidate at all, and this is the canonical statement of why.**
 `ac` and `correctness` are not symmetric with plan mode's lenses:
 
-- `ac` is the ONE dimension that resolves `AC_REVIEW_SCHEMA` rather than
-  `{ findings }`. Merging it would force a union schema on the merged agent.
-- Its per-criterion `ac` table is the structured side-channel `classifyOutcome`
-  step 2 consumes **directly**, via `acTableHasGap`. That channel never reads a
-  finding and is never refuted — deliberately, so the acceptance-criteria guarantee
-  cannot be silently defeated by a refuter.
-  Folding `ac` into a shared findings stream would route the acceptance-criteria
-  contract through exactly the path it was kept out of.
+- `ac` owes a verdict on **every** criterion, the ones that hold included, and returns
+  the `AC_REVIEW` shape. Merging it would force a union schema on the merged agent.
+- Its table is the evidence that the item was judged at all: without one a review does not
+  approve. `correctness` reports only what is wrong. When both report the same failure,
+  consolidation makes one finding of it.
 
 A short form of this rationale lives in the `//|code|` spec prose in
 `.claude/workflows/lib/review.mjs`, so it renders into the shipped code-review
@@ -3027,23 +3011,14 @@ classifier. It returns exactly one of the canonical `OUTCOMES`:
 | outcome | when | phase status | task status | `writesCompletion` (marked done at land) |
 | --- | --- | --- | --- | --- |
 | `reviewed` | clean, or clean after small fixes | `reviewed` | `reviewed` | yes |
-| `rework` | a fixable defect or an unmet AC | `in-progress` | `in-progress` | no |
+| `rework` | a confirmed finding, a failed acceptance criterion among them | `in-progress` | `in-progress` | no |
 | `escalated` | a blocker needing a human decision | `blocked` | `blocked` | no |
-
-`classifyOutcome` also accepts `input.acTable` — the `AC_ENTRY[]` belonging to
-the LAST completed code round (see `AC_ENTRY` / `AC_REVIEW_SCHEMA` above). A
-surviving `FAIL`/`PARTIAL` criterion (`acTableHasGap(acTable)`) mechanically
-forces `rework`, checked as its own step BEFORE the code-findings check and
-AFTER the plan-gate check — so it can only ever yield `rework`, never
-`escalated`, and it is independent of findings and refutation
-entirely: an AC-table `FAIL` forces `rework` even when zero findings survived.
 
 `hasBlocking` counts exactly the findings with `disposition: 'confirmed'`, for either
 classifier, `classifyOutcome` or the plan review's `classifyPlanOutcome`.
 
 A finding that cites a premise (`isDowngraded`), or repeats a
-comment already settled on the item, is an observation and never one of them. An unmet acceptance criterion still forces
-`rework`, whatever was settled: the table is read directly.
+comment already settled on the item, is an observation and never one of them.
 
 `statusFor(outcome, kind)` and `writesCompletion(outcome)` expose that table and
 throw on an unknown outcome or item kind rather than returning `undefined`.
@@ -3065,8 +3040,12 @@ driver's returned commands carry no `Done:` directive).
   literate comment lines `scripts/gen-skill-review.sh` renders into
   `rdm-ext-agent-config/src/templates/skill-review-cli.md` between
   `<!-- rdm:review-spec:begin/end -->` markers. It is mode-dispatched
-  (`--mode code|plan`), and `--mode plan` renders the SAME regions into
-  `skill-plan-review-cli.md` — one source, one emitter, two skills. The
+  (`--mode code|plan|roadmap`), and `--mode plan` renders the SAME regions into
+  `skill-plan-review-cli.md`. The rules for writing a roadmap or a phase are data and not
+  `//| ` prose: the module's `AUTHORING` constant, which the plan reviewers' prompts use
+  too. The generator reads it with `node`. `--mode plan` puts it in the place of the
+  `{authoring}` line, and `--mode roadmap` renders it alone into `skill-roadmap-cli.md`
+  between `<!-- rdm:authoring:begin/end -->` markers. The
   gate region sits outside the stamped block because it is skill-only prose —
   the Act step, the verdict-to-status mapping and the gate's status write — that
   no workflow script runs. It was originally also the one place the
@@ -3085,9 +3064,9 @@ mistagged line leaking across; they were already gone before that script was.
 
 `gen-skill-review.sh` also carries an orthogonal **`--target shipped|local`**
 axis (default `shipped`), independent of `--mode`: `shipped` renders the
-`rdm-ext-agent-config/src/templates/skill-{review,plan-review}-cli.md` files baked
+`rdm-ext-agent-config/src/templates/skill-{review,plan-review,roadmap}-cli.md` files baked
 into released binaries; `local` renders this repo's own dogfood skill copies,
-`.claude/skills/{rdm-review,rdm-plan-review}/SKILL.md` — nothing else
+`.claude/skills/{rdm-review,rdm-plan-review,rdm-roadmap}/SKILL.md` — nothing else
 re-stamps them, so without this target they drift silently behind the
 canonical source (as the plan-mode `restraint`/severity-calibration gap this
 axis was added to close in fact did). Both targets render the same prose;
@@ -3095,9 +3074,9 @@ code-only lines (the `rdm-wf-review-refute-fix` delegation notes) carry the
 `//|code|` tag. A `{rdm_bin}`
 placeholder on example commands resolves to `rdm` for `shipped` and
 `./target/debug/rdm` for `local` (this repo's own hard dev-build rule) from
-the one substitution point in the generator. Both local targets are
+the one substitution point in the generator. Every local target is
 `--check`-gated by `rdm-cli/tests/workflow_review/generators.rs`
-(`local_skill_projection_in_sync_{code,plan}`) alongside the shipped ones.
+(`local_skill_projection_in_sync_{code,plan,roadmap}`) alongside the shipped ones.
 
 The gate itself is likewise mode-dispatched data rather than a fork:
 `GATE_POLICY[mode][outcome]` yields `{ status, writesCompletion, reasonPrefix }`,
@@ -3115,7 +3094,7 @@ Everything else inside the stamped block is **machinery** (JSON schemas,
 the intake, `checkClaims`, `resolveReviewers`, the classifier and
 the gate policy) and is never rendered into a skill. Both generators are
 `--check`-gated by `rdm-cli/tests/workflow_review/generators.rs` — the skill
-generator in BOTH modes — under `cargo nextest run`, which CI runs.
+generator in every mode — under `cargo nextest run`, which CI runs.
 
 ## dispatch-phase contracts
 
@@ -3280,27 +3259,6 @@ fixable/decision flag), a code defect surviving the one rework resolves to
 that is why the code stage yields only `reviewed`/`rework`. `rdm-wf-dispatch-phase` never
 marks the item done — it emits `writesCompletion`, and `rdm-land` marks it done
 after landing, a separate later step.
-
-**Rework notes carry the AC table too.** `runCodeGate`'s rework call is
-`d.implement({ findings, acTable })` — never a bare findings array. Because
-the AC table is a structured side-channel decoupled from `findings` (a
-`FAIL`/`PARTIAL` criterion need not also appear as a finding), an AC-only-gap
-rework round has an *empty* `findings` array; without also passing `acTable`
-the implementer would receive no signal at all about what to fix and the
-rework budget would very likely burn out reproducing the same gap.
-`rdm-wf-dispatch-phase.js`'s `buildImplementPrompt` renders the two channels
-separately — "ranked issues" from `findings` and "UNMET criteria" from the
-`FAIL`/`PARTIAL` entries of `acTable` — and explicitly notes they are not a
-duplicate report of the same thing.
-
-**The AC-only-gap summary fix applies everywhere `acTable` feeds
-`classifyOutcome`.** `buildOutcome`/`buildTaskOutcome` name the real cause
-(`'code rework unresolved: unmet acceptance criteria in AC table'`) instead of
-the misleading `summarizeFindings([])` → `'no surviving findings'` when an
-AC-only gap forces `rework` with an empty findings array; `rdm-wf-review-refute-fix.js`'s
-standalone `{ roadmap, phase }`/`{ task }` code-review path applies the
-identical branch to its own `rework` summary, since it independently threads
-`acTable` into its own `classifyOutcome` call.
 
 ### `CODE_ACT_SCHEMA` and the code-lane Act step
 
@@ -3979,8 +3937,8 @@ top-level bullets (including checkboxes), numbered list items, or prose
 paragraphs separated by blank lines. Wrapped and indented nested lines remain
 part of their parent criterion. Whitespace is normalized; each entry receives
 the identity `AC<n>: <complete criterion text>`, in document order. Finder
-results must repeat these identities verbatim, exactly once each, with valid
-status and evidence. Missing, duplicate or unknown identities cannot approve.
+results must repeat these identities verbatim, exactly once each, with a valid
+verdict. Missing, duplicate or unknown identities cannot approve.
 Missing/empty sections, duplicate criteria, tables, fenced blocks and ambiguous
 subheadings fail closed; they need explicit criteria before automatic review.
 The fetched body is never replaced with a finder-created criterion subset.

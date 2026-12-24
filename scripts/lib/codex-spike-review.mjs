@@ -25,7 +25,7 @@ export async function runReviewExperiment({agent, target, planFile, model, paral
     signals: {changesLogic: true, missingTests: true},
   });
   requireCompleteReview(code, true);
-  const codeOutcome = classifyOutcome({codeReviews: [code.survivors], acTable: code.acTable});
+  const codeOutcome = classifyOutcome({codeReviews: [code.survivors]});
   const plan = await runPlanReviewDriver({
     implementationPlan: true,
     planFile,

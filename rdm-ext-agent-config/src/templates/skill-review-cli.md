@@ -121,7 +121,7 @@ Always pass `gate: false` (or omit `gate`) — this skill owns the gate (step 5 
 ### 3. Report
 
 Present a single structured report from the workflow's result:
-- The AC table: each criterion with PASS / FAIL / PARTIAL and evidence, from the returned structured `acTable`.
+- The acceptance criteria, from the returned `acTable`: each with its `verdict` (`demonstrated`, `failed` or `not-demonstrable`) and its `command`, and for a `not-demonstrable` one the proposed `rewrite`.
 - Surviving `findings` grouped by `disposition` (`confirmed` → `could-not-run` → `out-of-scope` → `advisory` → `observation`), each with its kind, file:line, what the refuter `found`, and recommendation — cite the location as a pinned `rdm:src/<path>@<sha>#Lline` link, using the head SHA captured in step 1, when one is available so a reader can click through instead of a bare `file:line`.
 - For each `could-not-run` defect, its reproduction (command, expected, observed) and the reason. When the reproductions were withheld, say that nobody checked these claims, and that `--run-reproductions` runs them when the change was written by the project's own writers.
 - The `outcome` (**reviewed**, **rework**, or **escalated**), the one rule that decided it, and `summary`.
@@ -199,19 +199,23 @@ for becomes an observation that records what it claimed to be.
 **Code reviewers** (`mode: 'code'`):
 
 - **ac** — include it on any implementation review; omit it only when
-  the target states no acceptance criteria. For each acceptance criterion, rate PASS / FAIL /
-  PARTIAL with evidence (file:line, test name). The per-criterion table is
-  the contract and is reported intact. **Deferrals:** a criterion is
-  honored as scoped only when the body declares the deferral
-  OUTSIDE the criterion itself — e.g. an Approach or Out-of-scope note —
-  and the criterion's own wording already excludes the deferred part; rate
-  it PASS as scoped. A caveat or exception written INSIDE the criterion
-  text itself ("supports all operators except regex, deferred to phase 2")
-  is still unmet, whether or not it is also named as a deferral elsewhere.
-  A criterion caveated or deferred for the first time in the implementation
-  diff or its commentary, with no antecedent in the body, is likewise unmet:
-  rate it FAIL or PARTIAL in the table, never PASS. How a criterion is
-  worded is an observation.
+  the target states no acceptance criteria. It judges each criterion by what a
+  command shows, and returns one row for each:
+
+  | Verdict | Meaning | The row carries |
+  |---|---|---|
+  | `demonstrated` | a command shows that the criterion holds | the command and its output |
+  | `failed` | a command shows that it does not hold | the same, and the code at fault |
+  | `not-demonstrable` | no command can show it either way | why, and a proposed rewrite |
+
+  The reviewer does not run the command: the output is what the code shows it
+  prints. A command that only reads text shows no behaviour, so a criterion
+  that only such a command could show is `not-demonstrable`. Text the item
+  marks as optional or as a suggestion is no criterion. A part that the item or
+  its approved plan declares deferred, inside the criterion or outside it, makes
+  the row `not-demonstrable`, with a rewrite that states what is delivered. A
+  deferral that appears only in the diff or its commentary declares nothing: the
+  missing behaviour is `failed`.
 - **correctness** — include it on every implementation review; there is no
   diff shape that makes logic errors uninteresting. Logic bugs, edge cases, race conditions, and
   error paths, judged against the error-handling conventions the project
@@ -282,17 +286,12 @@ for becomes an observation that records what it claimed to be.
   are handled, how subprocesses are invoked — judge against it: breaking it
   is a violation.
 
-**Why `ac` and `correctness` are NOT merged into one always-on finder.**
-Plan mode's always-on lenses all resolve the SAME findings schema, which is
-what makes merging them into one agent even conceivable. Code mode's two are
-not symmetric with them. `ac` is the ONE dimension that resolves the
-AC-review schema instead of the findings schema, and its per-criterion `ac`
-table is the structured side-channel the verdict consumes **directly** — a
-channel that is no finding and is never refuted. Folding `ac` into a shared findings stream would
-route the acceptance-criteria contract through exactly the path it was
-deliberately kept out of, and would force a union schema on the merged
-agent. So the two stay separate agents, and this is a decision rather than
-an oversight.
+**Why `ac` and `correctness` are NOT merged into one always-on finder.** Their
+replies differ. `ac` owes a verdict on every criterion, the ones that hold
+included, and the table of those verdicts is the evidence that the item was
+judged at all: without it nothing is approved. `correctness` reports only what
+is wrong. A row that failed is a defect like any other, so the two may report
+the same failure, and consolidation makes one of it.
 
 **Follow-up reviews.** Given the earlier review of the same change as
 `prior` (`{ review, verdict, head }`), the engine decides the re-review
@@ -511,20 +510,22 @@ you can explain a result.
   consolidated and checked like any other finding. The pipeline does
   not retry it; one that returns nothing is recorded under
   `coverage.cross.failed` and named in the summary, but it neither blocks
-  automatic approval nor counts toward the every-dimension throw. Its AC rows
-  are never used.
-- A dimension that did not run produces **no AC table**, which is not the
-  same as a table with no FAIL/PARTIAL rows. The absent case is recorded and
-  named in the summary, and it does **not** count as an AC gap.
+  automatic approval nor counts toward the every-dimension throw. Its verdicts on
+  the acceptance criteria are claims like its findings: they are checked, and the
+  table stays that of the first reviewer.
+- An `ac` reviewer that did not run produces **no table of criteria**. The
+  review then escalates, and the summary says so.
 - Survivors are ordered: what holds the work back, what could not be run, then
   out of scope, advisory and observations.
-- The AC table is returned as **structured data**, separate from the
-  findings list — never folded into a finding. A FAIL/PARTIAL criterion is
-  checked directly against that table and is never refuted. Trade-off: a
-  hallucinated FAIL from the single `ac` finder can force a spurious rework with
-  no counter-check. The AC table and any `ac`-dimension `findings` entry about
-  the same criterion are two independent channels, not deduplicated against
-  each other.
+- **A criterion that is not demonstrated is a finding**, consolidated, checked and
+  recorded like the others. A `not-demonstrable` row is an observation whose
+  recommendation is the proposed rewrite. A `failed` row is a defect, and it holds the
+  work back only when a refuter ran its command and saw the failure. When the
+  command only reads text, or the refuter does not see the failure, the criterion
+  ends as `not-demonstrable` and the comment stays open. A failed criterion is
+  never out of scope.
+- The table of criteria is returned beside the findings, each row with its final
+  verdict and, when it is a finding, what became of that.
 
 ### Verdict — one outcome vocabulary: `reviewed` | `rework` | `escalated`
 
@@ -532,9 +533,9 @@ Determine the outcome in this strict order — the first matching rule wins:
 
 1. **escalated** — a selected reviewer did not run, or there is no
    acceptance-criteria table: there is not enough evidence for a verdict.
-2. **rework** — else if the structured AC table contains any FAIL or PARTIAL
-   criterion, or any finding is `confirmed`: a reproduced defect, a broken
-   `architecture` rule or a structural problem. The work goes back for another
+2. **rework** — else if any finding is `confirmed`: a reproduced defect, a failed
+   acceptance criterion among them, a broken `architecture` rule or a structural
+   problem. The work goes back for another
    round. This comes before the next rule because the review after a rework is a
    full one, which raises an unchecked claim again.
 3. **escalated** — else if a claim that could have held the work back is
@@ -593,7 +594,7 @@ outcome maps to, for the item's kind:
 | Outcome | When | Phase status | Task status | Marked done at landing |
 |---|---|---|---|---|
 | **reviewed** | clean at the independently reviewed head | `reviewed` | `reviewed` | eligible |
-| **rework** | a confirmed finding, or an unmet acceptance criterion | `in-progress` | `in-progress` | not eligible |
+| **rework** | a confirmed finding | `in-progress` | `in-progress` | not eligible |
 | **escalated** | a claim nobody could check, or a reviewer that did not run | `blocked` | `blocked` | not eligible |
 
 Tasks and phases map identically — `blocked` is a valid task status, so an

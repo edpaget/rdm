@@ -32,6 +32,8 @@ const SKILL_TREE: &[&str] = &[
     "rdm-ext-agent-config/src/templates/skill-plan-review-cli.md",
     ".claude/skills/rdm-review/SKILL.md",
     ".claude/skills/rdm-plan-review/SKILL.md",
+    "rdm-ext-agent-config/src/templates/skill-roadmap-cli.md",
+    ".claude/skills/rdm-roadmap/SKILL.md",
 ];
 
 fn sh(root: &Path, script: &str, args: &[&str]) -> Output {
@@ -149,6 +151,14 @@ fn skill_projection_in_sync_plan() {
 }
 
 #[test]
+fn skill_projection_in_sync_roadmap() {
+    assert_ok(
+        &sh(&repo_root(), SKILL_GEN, &["--check", "--mode", "roadmap"]),
+        "shipped roadmap skill --check",
+    );
+}
+
+#[test]
 fn skill_projection_drift_detected_then_healed() {
     let tree = scratch(SKILL_TREE);
     let root = tree.root();
@@ -205,6 +215,18 @@ fn local_skill_projection_in_sync_plan() {
 }
 
 #[test]
+fn local_skill_projection_in_sync_roadmap() {
+    assert_ok(
+        &sh(
+            &repo_root(),
+            SKILL_GEN,
+            &["--check", "--target", "local", "--mode", "roadmap"],
+        ),
+        "local roadmap skill --check",
+    );
+}
+
+#[test]
 fn unknown_target_rejected() {
     let tree = scratch(SKILL_TREE);
     let out = sh(tree.root(), SKILL_GEN, &["--target", "bogus"]);
@@ -219,7 +241,7 @@ fn unknown_target_rejected() {
     );
 }
 
-fn local_consumer_edit(mode: &str, skill: &str) {
+fn local_consumer_edit(mode: &str, skill: &str, marker: &str) {
     let tree = scratch(SKILL_TREE);
     let root = tree.root();
     let args = ["--check", "--target", "local", "--mode", mode];
@@ -228,12 +250,7 @@ fn local_consumer_edit(mode: &str, skill: &str) {
         "scratch local --check on a clean copy",
     );
     let original = std::fs::read(root.join(skill)).unwrap();
-    insert_after_marker(
-        root,
-        skill,
-        "<!-- rdm:review-spec:begin",
-        "A hand-patched line.",
-    );
+    insert_after_marker(root, skill, marker, "A hand-patched line.");
     assert!(
         !sh(root, SKILL_GEN, &args).status.success(),
         "a consumer-side edit is detected ({mode})"
@@ -252,10 +269,27 @@ fn local_consumer_edit(mode: &str, skill: &str) {
 
 #[test]
 fn local_consumer_edit_detected_then_healed_code() {
-    local_consumer_edit("code", ".claude/skills/rdm-review/SKILL.md");
+    local_consumer_edit(
+        "code",
+        ".claude/skills/rdm-review/SKILL.md",
+        "<!-- rdm:review-spec:begin",
+    );
 }
 
 #[test]
 fn local_consumer_edit_detected_then_healed_plan() {
-    local_consumer_edit("plan", ".claude/skills/rdm-plan-review/SKILL.md");
+    local_consumer_edit(
+        "plan",
+        ".claude/skills/rdm-plan-review/SKILL.md",
+        "<!-- rdm:review-spec:begin",
+    );
+}
+
+#[test]
+fn local_consumer_edit_detected_then_healed_roadmap() {
+    local_consumer_edit(
+        "roadmap",
+        ".claude/skills/rdm-roadmap/SKILL.md",
+        "<!-- rdm:authoring:begin",
+    );
 }

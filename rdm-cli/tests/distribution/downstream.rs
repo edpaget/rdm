@@ -536,7 +536,8 @@ fn emitted_engine_driver_persists_through_the_foreign_fixture() {
         let agent = Agent::scripted(|call| {
             if call.label == "find:code:ac" {
                 return Reply::Value(json!({
-                    "ac": [{ "criterion": "Tidy the CLI", "status": "PASS", "evidence": "done" }],
+                    "ac": [{ "criterion": "Tidy the CLI", "verdict": "demonstrated",
+                             "command": "acme --help", "output": "usage: acme" }],
                     "findings": []
                 }));
             }

@@ -18,8 +18,8 @@ use crate::plan_fixture::{PlanRepo, Run, review_id};
 use crate::sandbox::rdm_bin;
 use crate::settled::settled;
 use crate::support::{
-    Agent, Failure, Js, Outcome, PLAN_ENGINE, Reply, bundle_reply, contradiction, ids, listed,
-    merge, run_driver, run_real, violation,
+    Agent, Failure, Js, Outcome, PLAN_ENGINE, Reply, bundle_reply, contradiction, demonstrated,
+    ids, listed, merge, run_driver, run_real, violation,
 };
 
 /// The phase [`persist_args`] reviews.
@@ -41,15 +41,17 @@ fn plan_finding(id: &str, extra: Value) -> Value {
 /// A fleet whose finder for dimension `d` reports `found[d]`, whose refuter of
 /// finding `id` answers `verdicts[id]` (upheld when absent, a crash of its whole
 /// call when it is the string `throw`), and whose consolidator groups the pipeline ids of
-/// `cluster` (none: every finding stays its own unit). The `ac` finder reports
-/// one PASS row.
+/// `cluster` (none: every finding stays its own unit). The reviewer of the
+/// acceptance criteria reports one, as demonstrated.
 pub(crate) fn panel(found: Value, verdicts: Value, cluster: Option<Vec<&'static str>>) -> Agent {
-    panel_with_ac("PASS", found, verdicts, cluster)
+    let rows = json!([demonstrated("AC1: it works")]);
+    panel_with_ac(rows, found, verdicts, cluster)
 }
 
-/// [`panel`] whose `ac` finder reports its one row as `status`.
+/// [`panel`] whose reviewer of the acceptance criteria, in either mode, reports
+/// the table `rows`.
 pub(crate) fn panel_with_ac(
-    status: &'static str,
+    rows: Value,
     found: Value,
     verdicts: Value,
     cluster: Option<Vec<&'static str>>,
@@ -62,9 +64,8 @@ pub(crate) fn panel_with_ac(
             if findings.is_null() {
                 return Reply::Null;
             }
-            if label == "find:code:ac" {
-                return Reply::Value(json!({ "findings": findings,
-                    "ac": [{ "criterion": "AC1: it works", "status": status, "evidence": "tested" }] }));
+            if ["ac", "acceptance-criteria"].contains(&dim) {
+                return Reply::Value(json!({ "findings": findings, "ac": rows }));
             }
             return Reply::Value(json!({ "findings": findings }));
         }
@@ -276,27 +277,32 @@ fn findings_of_a_crashed_refuter_are_counted() {
     });
 }
 
-/// An unmet criterion with nothing left to act on adds the `review-gate`
-/// comment ahead of the correction and the dropped finding, and closing the
-/// dropped one leaves both of them open.
+/// An escalation adds the `review-gate` comment ahead of the correction and the
+/// dropped finding, and closing the dropped one leaves the others open.
 #[test]
 fn a_gate_comment_stays_open_beside_a_dropped_finding() {
     run_real(|lib| {
         let fx = fixture()?;
         let mut js = Js::open(lib)?;
-        let agent = panel_with_ac(
-            "FAIL",
-            json!({ "correctness": [finding("gone", "defect", json!({}))] }),
-            json!({ "gone": merge(&[not_reproduced("no"), json!({ "correction": "a narrower claim" })]) }),
+        let agent = panel(
+            json!({ "correctness": [
+                finding("gone", "defect", json!({})),
+                finding("down", "defect", json!({})),
+            ] }),
+            json!({
+                "gone": merge(&[not_reproduced("no"), json!({ "correction": "a narrower claim" })]),
+                "down": { "verdict": "could-not-run", "found": "no network" },
+            }),
             None,
         );
         let r = drive_as(lib, persist_args(&fx.roadmap_pin), &agent)?;
-        check_eq!(r["outcome"], json!("rework"), "the unmet criterion gates");
+        check_eq!(r["outcome"], json!("escalated"), "a person decides");
         let (review, _) = land(&fx, &r)?;
         check_eq!(review["verdict"], json!("request-changes"), "the verdict");
         check_eq!(
             fates(&recorded(&mut js, &review)?),
             json!({
+                "down": ["could-not-run", "open"],
                 "review-gate": ["gate", "open"],
                 "gone.correction": ["correction", "open"],
                 "gone": ["not-reproduced", "wont-fix"],

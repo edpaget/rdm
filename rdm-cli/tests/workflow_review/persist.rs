@@ -2110,99 +2110,22 @@ fn follows_is_refused_on_a_document_target_and_for_bad_values() {
     });
 }
 
-// --- The gate comment of a rework with nothing to act on -------------------------
+// --- The gate comment of an escalation -------------------------------------------
 
 /// The finding `f` as the review left it.
 fn graded(f: Value, disposition: &str) -> Value {
     merge(&[f, json!({ "disposition": disposition })])
 }
 
-fn complete_evidence(ac: Value) -> Value {
-    json!({ "coverage": { "complete": true, "acDimensionRan": true },
-            "acTable": ac, "survivors": [] })
-}
-
 #[test]
-fn persist_gate_finding_names_what_gated() {
+fn persist_gate_finding_names_why_a_review_escalated() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let pass =
-            json!({ "criterion": "AC1: it works", "status": "PASS", "evidence": "tests cover it" });
-        let fail = json!({ "criterion": "AC2: it is documented", "status": "FAIL",
-                           "evidence": "no entry in\nCHANGELOG.md" });
-        let partial = json!({ "criterion": "AC3: both flavors render", "status": "PARTIAL",
-                              "evidence": "markdown only" });
-        let rework = |evidence: Value| json!({ "mode": "code", "outcome": "rework", "survivors": [], "evidence": evidence });
-
-        let g = js.call(
-            "persistGateFinding",
-            vec![rework(complete_evidence(json!([pass, fail])))],
-        )?;
-        check_eq!(g["kind"], json!("gate"), "the gate comment's own kind");
-        check_eq!(g["concern"], json!("ac"), "an acceptance-criteria gate");
-        check!(
-            g["id"].as_str().is_some_and(|s| !s.is_empty()),
-            "a fixed id: {g}"
-        );
-        let what = g["what_fails"].as_str().unwrap_or_default().to_owned();
-        check!(
-            what.contains("AC2: it is documented") && what.contains("FAIL"),
-            "names the unmet criterion and its status: {what}"
-        );
-        check!(
-            what.contains("no entry in CHANGELOG.md"),
-            "carries the row's evidence on one line: {what}"
-        );
-        check!(!what.contains('\n'), "one line: {what}");
-        check!(
-            !what.contains("AC1: it works"),
-            "a PASS row is not named: {what}"
-        );
-
-        let g = js.call(
-            "persistGateFinding",
-            vec![rework(complete_evidence(json!([pass, partial, fail])))],
-        )?;
-        let what = g["what_fails"].as_str().unwrap_or_default().to_owned();
-        check!(
-            what.contains("AC3: both flavors render")
-                && what.contains("PARTIAL")
-                && what.contains("markdown only")
-                && what.contains("AC2: it is documented"),
-            "every FAIL and PARTIAL row is named: {what}"
-        );
-
-        // No gap in the table, and evidence that is not complete.
-        let g = js.call(
-            "persistGateFinding",
-            vec![rework(json!({ "acTable": [pass] }))],
-        )?;
-        check!(
-            g["what_fails"]
-                .as_str()
-                .is_some_and(|s| s.contains("evidence is incomplete")),
-            "an evidence gap is named: {g}"
-        );
-        // No gap and complete evidence: nothing more specific to say.
-        let g = js.call(
-            "persistGateFinding",
-            vec![rework(complete_evidence(json!([pass])))],
-        )?;
-        check!(
-            g["what_fails"]
-                .as_str()
-                .is_some_and(|s| !s.contains("evidence is incomplete") && s.contains("rework")),
-            "the bare outcome is stated: {g}"
-        );
-
+        let confirmed = json!([graded(defect("s1", json!({})), "confirmed")]);
         for none in [
-            json!({ "mode": "code", "outcome": "reviewed", "survivors": [],
-                    "evidence": complete_evidence(json!([pass, fail])) }),
-            json!({ "mode": "code", "outcome": "escalated", "survivors": [],
-                    "evidence": complete_evidence(json!([pass, fail])) }),
-            json!({ "mode": "code", "outcome": "rework",
-                    "survivors": [graded(defect("s1", json!({})), "confirmed")],
-                    "evidence": complete_evidence(json!([pass, fail])) }),
+            json!({ "mode": "code", "outcome": "reviewed", "survivors": [] }),
+            json!({ "mode": "code", "outcome": "rework", "survivors": confirmed }),
+            json!({ "mode": "code", "outcome": "escalated", "survivors": [], "evidence": {} }),
             Value::Null,
         ] {
             check_eq!(
@@ -2270,42 +2193,6 @@ fn persist_gate_finding_names_what_gated() {
             Value::Null,
             "an escalation without a cause gets no gate finding"
         );
-        Ok(())
-    });
-}
-
-/// A plan-mode rework with no survivors closes the same way: the gate comment
-/// is an ordinary headered whole-document comment, written before submit.
-#[test]
-fn a_survivorless_rework_lands_one_gate_comment() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let repo = seeded()?;
-        let script = ladder(&mut js, "plan", "rework", json!([]), "task/persist-target")?;
-        let review = repo.review(PROJECT, &land(&repo, &script, "gate")?)?;
-        check_eq!(review["verdict"], json!("request-changes"), "the verdict");
-        let cs = comments(&review);
-        check_eq!(cs.len(), 1, "exactly the gate comment: {review}");
-        check_eq!(
-            cs[0]["anchor_state"],
-            json!("whole-document"),
-            "whole-document on purpose"
-        );
-        check_eq!(review["anchors_degraded"], json!(0), "and not counted");
-        let h = js.call("parseCommentHeader", vec![cs[0]["body"].clone()])?;
-        check_eq!(h["kind"], json!("gate"), "the gate comment's own kind");
-        check_eq!(h["anchor"], json!("wholeDocumentIntended"), "no anchor");
-
-        // A reviewed outcome with no survivors still carries no comment.
-        let script = ladder(
-            &mut js,
-            "plan",
-            "reviewed",
-            json!([]),
-            "task/persist-target",
-        )?;
-        let clean = repo.review(PROJECT, &land(&repo, &script, "clean")?)?;
-        check_eq!(comments(&clean).len(), 0, "a clean review has no comment");
         Ok(())
     });
 }
@@ -2407,74 +2294,6 @@ fn a_downgraded_finding_persists_its_attacker_and_its_premise() {
             !body.contains("Premise:") && !body.contains("Assumed attacker:"),
             "nothing is claimed for a finding without them: {body}"
         );
-        Ok(())
-    });
-}
-
-/// An unmet criterion beside findings none of which gates, whatever the reason
-/// is: the review still says what triage has to rework.
-#[test]
-fn a_rework_whose_findings_do_not_gate_names_the_unmet_criterion() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let repo = seeded()?;
-        let premise = json!({ "document": "docs/guidance/trust.md", "anchor": "TRUST-1" });
-        let cited = observation("cited", json!({ "premise": premise }));
-        let repeats = json!({ "repeats": "rdm:review/2026-01-01-1200-ab12#c3" });
-        let repeat = observation("again", repeats);
-        // None of these cites anything.
-        let plain = observation("plain", json!({}));
-        let mut advisory = violation("advisory", "docs/practice.md", json!({}));
-        // The task under review holds no hunk to anchor to.
-        advisory.as_object_mut().and_then(|o| o.remove("quote"));
-        let elsewhere = graded(defect("elsewhere", json!({})), "out-of-scope");
-        let downgraded = vec![cited, repeat];
-        let uncited = vec![plain, graded(advisory, "advisory"), elsewhere];
-        let fail = json!({ "criterion": "AC2: it is documented", "status": "FAIL",
-                           "evidence": "no entry in CHANGELOG.md" });
-        let result = |survivors: Value| {
-            json!({ "mode": "code", "outcome": "rework", "survivors": survivors,
-                    "evidence": complete_evidence(json!([fail])) })
-        };
-        for (what, survivors) in [("downgraded", downgraded), ("uncited", uncited)] {
-            let cmds = js.call(
-                "persistReviewCommands",
-                vec![
-                    result(json!(survivors)),
-                    json!("task/persist-target"),
-                    json!({ "rdmBin": rdm_bin(), "project": PROJECT }),
-                ],
-            )?;
-            let script = crate::support::strings(&cmds).join("\n");
-            let review = repo.review(PROJECT, &land(&repo, &script, what)?)?;
-            check_eq!(
-                review["verdict"],
-                json!("request-changes"),
-                "{what}: the verdict"
-            );
-            let cs = comments(&review);
-            check_eq!(
-                cs.len(),
-                survivors.len() + 1,
-                "{what}: the findings and the gate comment: {review}"
-            );
-            let gate = cs[survivors.len()]["body"].as_str().unwrap_or_default();
-            check!(
-                gate.contains("AC2: it is documented") && gate.contains("no entry in CHANGELOG.md"),
-                "{what}: the unmet criterion and its evidence: {gate}"
-            );
-            let header = js.call("parseCommentHeader", vec![json!(gate)])?;
-            check_eq!(header["kind"], json!("gate"), "{what}: its kind");
-
-            // A finding that does gate is something to act on.
-            let mut beside = survivors;
-            beside.push(graded(defect("gates", json!({})), "confirmed"));
-            check_eq!(
-                js.call("persistGateFinding", vec![result(json!(beside))])?,
-                Value::Null,
-                "{what}: no gate comment beside a finding that gates"
-            );
-        }
         Ok(())
     });
 }

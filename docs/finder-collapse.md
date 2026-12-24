@@ -54,14 +54,11 @@ reason is recorded in the `//|code|` spec prose in
 `.claude/workflows/lib/review.mjs`, so it renders into the shipped skill
 templates rather than living as tribal knowledge, and in long form in
 [`workflow-schemas.md`](workflow-schemas.md) § "Dimensions and `when` triggers".
-In short: `ac` is the ONE dimension resolving `AC_REVIEW_SCHEMA` instead of
-`FINDINGS_SCHEMA`, and its `ac` table is the structured side-channel
-`classifyOutcome` step 2 consumes directly via `acTableHasGap` — a channel that
-never reads finding severity, is never refuted, and is never budgeted. Merging it
-into a shared findings stream would route the acceptance-criteria contract
-through exactly the path it was deliberately kept out of, and would force a union
-schema on the merged agent. Plan mode's three lenses share ONE schema, which is
-what makes them mergeable at all.
+In short: `ac` owes a verdict on every acceptance criterion, the ones that hold
+included, and its table is the evidence that the item was judged at all, while
+`correctness` reports only what is wrong. Merging them would force a union schema on
+the merged agent. Plan mode's three lenses shared ONE schema when this was measured,
+which is what made them mergeable at all.
 
 `unit-of-work` likewise stays its own reviewer. It is scoped to phase units by
 the CALLER, who simply omits it for a non-phase target, and folding a

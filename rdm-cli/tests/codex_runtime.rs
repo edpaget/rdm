@@ -108,7 +108,9 @@ fn deps() -> Value {
 fn reply(name: &str, args: Value) -> Result<Value, String> {
     assert_eq!(name, "agent");
     if args[1]["label"] == "find:code:ac" {
-        Ok(json!({"findings":[],"ac":[{"criterion":"a is 2","status":"PASS","evidence":"a.js:1"}]}))
+        Ok(
+            json!({"findings":[],"ac":[{"criterion":"a is 2","verdict":"demonstrated","command":"node --test","output":"ok"}]}),
+        )
     } else {
         Ok(json!({"findings":[]}))
     }
@@ -449,7 +451,7 @@ fn spike_missing_ac_cannot_report_acceptance() {
 #[test]
 fn spike_rejects_missing_coverage_and_empty_ac() {
     for result in [
-        json!({"coverage":{"complete":false},"acTable":[{"status":"PASS"}]}),
+        json!({"coverage":{"complete":false},"acTable":[{"verdict":"demonstrated"}]}),
         json!({"coverage":{"complete":true},"acTable":[]}),
     ] {
         let error = bridge::invoke(

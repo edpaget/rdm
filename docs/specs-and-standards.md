@@ -26,7 +26,7 @@ Research behind this proposal (tool survey, pre-LLM precedent, academic evidence
 ## Problem
 
 - **Intent lives only in change documents.** A roadmap's `## Intent` section
-  ([`authoring-grammar.md`](authoring-grammar.md)) states a goal, non-goals, and "Done looks
+  ("Authoring rules" in the [`rdm-roadmap` skill](../plugins/rdm/skills/roadmap/SKILL.md#authoring-rules)) states a goal, non-goals, and "Done looks
   like" for *that change*. Once the roadmap lands, nothing states what the system now does; the
   next roadmap re-derives it from code.
 - **Tasks have no intent source.** Plan review's `intent-alignment` dimension reads the parent

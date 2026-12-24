@@ -17,7 +17,8 @@ packages its dependencies; automated skill integration is later work.
 The caller owns sequencing, authorization and deciding what to do with findings.
 A completed review run means execution and coverage completed, not that findings
 are absent or the item is approved. Code results include the canonical classified
-outcome, and an `escalated` one has a `reason`. Inspect findings and acceptance-criteria evidence before any independent
+outcome, and an `escalated` one has a `reason`. Inspect the findings and the `acTable`, which has a verdict and a command for each
+acceptance criterion, before any independent
 status decision. The runtime neither lands source nor marks items done.
 
 Judgment roles are finder, consolidator, refuter and estimator. Every call starts

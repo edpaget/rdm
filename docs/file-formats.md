@@ -350,7 +350,7 @@ The legacy alias runs one way: `core-valuation` never names a `phase-1-core-valu
 
 `rdm roadmap split` keeps every phase's file name: the phases that stay are renumbered in place, so references to them keep resolving, and the extracted phases move to the new roadmap under their own names, where a reference must name the new roadmap.
 
-For the complete specification of phase body grammar and the acceptance-criteria rubric, see [`docs/authoring-grammar.md`](authoring-grammar.md).
+For the sections of a phase body and the rules for an acceptance criterion, see "Authoring rules" in the [`rdm-roadmap` skill](../plugins/rdm/skills/roadmap/SKILL.md#authoring-rules).
 
 ```yaml
 ---

@@ -1171,8 +1171,9 @@ async function runPlanReviewDriver(args, deps) {
   // already resolved wont-fix, read the unit's prior round off the reviews the
   // caller supplied, and classify with the round cap.
   async function reviewUnit(unit) {
-    // `acTable` is always null in plan mode and is discarded.
-    const { survivors: rawSurvivors, consolidation, coverage, record: rawRecord } = await runPlanReview({
+    // `acTable` holds the verdicts on the document's acceptance criteria; it is null for a
+    // unit whose reviewers include none that judges them, as a roadmap body's.
+    const { survivors: rawSurvivors, acTable, consolidation, coverage, record: rawRecord } = await runPlanReview({
       ...shared,
       target: unit.target,
       itemCommand: unit.itemCommand,
@@ -1211,6 +1212,7 @@ async function runPlanReviewDriver(args, deps) {
       roundUnknown: roundUnknown,
       newlyReported: partition.fresh,
       repeats: partition.repeats,
+      acTable: acTable || null,
       consolidation: consolidation || null,
       coverage: coverage || null,
       record: record,
@@ -1409,6 +1411,7 @@ async function runPlanReviewDriver(args, deps) {
       status: gate.status,
       reason: reason,
       summary: r.summary,
+      acTable: r.acTable,
       consolidation: r.consolidation || null,
       coverage: r.coverage || null,
       findings: r.survivors,
@@ -1455,6 +1458,7 @@ async function runPlanReviewDriver(args, deps) {
     result.outcome = reported[0].outcome
     result.reason = reported[0].reason
     result.summary = reported[0].summary + failedClause
+    result.acTable = reported[0].acTable
     result.consolidation = reported[0].consolidation
     result.coverage = reported[0].coverage
     result.findings = reported[0].findings

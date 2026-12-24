@@ -6,19 +6,18 @@ use rdm_devtools::workflow::{Host, is_undefined};
 use serde_json::{Value, json};
 
 use crate::support::{
-    Agent, Failure, Lib, REVIEW_ENGINE, REVIEW_ENGINE_TEMPLATE, Reply, run_real, split,
+    Agent, Failure, Lib, REVIEW_ENGINE, REVIEW_ENGINE_TEMPLATE, Reply, demonstrated, run_real,
+    split,
 };
 
 const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
-/// Clean finders; the `ac` finder reports one PASS row.
+/// Clean finders; the `ac` finder reports one demonstrated criterion.
 fn clean_agent() -> Agent {
     Agent::scripted(|call| {
         if call.label == "find:code:ac" {
-            Reply::Value(
-                json!({ "ac": [{ "criterion": "AC1: works", "status": "PASS", "evidence": "test" }], "findings": [] }),
-            )
+            Reply::Value(json!({ "ac": [demonstrated("AC1: works")], "findings": [] }))
         } else if call.label.starts_with("find:") {
             Reply::Value(json!({ "findings": [] }))
         } else {
@@ -162,14 +161,14 @@ fn emitted_template_helpers_run_without_driver() {
         let out =
             split(host.call(&run, vec![json!({ "target": "task/t" })]))?.map_err(Failure::Js)?;
         check_eq!(
-            out["acTable"][0]["status"],
-            json!("PASS"),
+            out["acTable"][0]["verdict"],
+            json!("demonstrated"),
             "the emitted pipeline resolves the AC table"
         );
         let outcome = call(
             &mut host,
             "classifyOutcome",
-            vec![json!({ "planFindings": [], "codeReviews": [out["survivors"]], "acTable": out["acTable"] })],
+            vec![json!({ "planFindings": [], "codeReviews": [out["survivors"]] })],
         )?
         .map_err(Failure::Js)?;
         check_eq!(

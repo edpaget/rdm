@@ -30,7 +30,7 @@ use crate::plan_fixture::{
 use crate::sandbox::rdm_bin;
 use crate::support::{
     Agent, Failure, Js, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, contradiction, defect,
-    infra, merge, observation, run_driver, run_real, structural,
+    demonstrated, infra, merge, observation, run_driver, run_real, structural,
 };
 
 pub(crate) const PROJECT: &str = "rev-verify";
@@ -163,20 +163,17 @@ pub(crate) fn persist_args(pin: &Pin) -> Value {
     )
 }
 
-/// A fleet whose `ac` finder reports one PASS row, whose other finders each
+/// A fleet whose `ac` finder reports one demonstrated criterion, whose other finders each
 /// plant the next of `findings` (spread across [`DIMS`]), whose refuters
 /// confirm everything, and whose consolidator resolves `null` (so the pipeline
 /// fails open to singletons, the pre-consolidation behaviour). A
 /// cross-provider finder (`find-cross:`) resolves `null`, as one whose model id
 /// the gateway rejected does.
 pub(crate) fn fleet(findings: Vec<Value>) -> Agent {
-    fleet_with_ac(
-        json!([{ "criterion": "AC1: it works", "status": "PASS", "evidence": "the tests cover it" }]),
-        findings,
-    )
+    fleet_with_ac(json!([demonstrated("AC1: it works")]), findings)
 }
 
-/// [`fleet`] whose `ac` finder reports the rows `ac` instead of one PASS row.
+/// [`fleet`] whose `ac` finder reports the rows `ac` instead.
 fn fleet_with_ac(ac: Value, findings: Vec<Value>) -> Agent {
     Agent::scripted(move |call| {
         let label = call.label.as_str();
@@ -1687,45 +1684,6 @@ fn a_ref_to_a_missing_document_falls_back_to_whole_document() {
     });
 }
 
-// --- A rework with nothing to act on ---------------------------------------------
-
-#[test]
-fn rework_without_a_surviving_finding_carries_one_gate_comment() {
-    run_real(|lib| {
-        let fx = fixture()?;
-        let criterion = "AC1: it works";
-        let agent = fleet_with_ac(
-            json!([{ "criterion": criterion, "status": "FAIL",
-                     "evidence": "no test exercises the shipped path" }]),
-            vec![],
-        );
-        let r = run_driver(lib, REVIEW_ENGINE, persist_args(&fx.roadmap_pin), &agent)?
-            .map_err(Failure::Js)?;
-        check_eq!(r["outcome"], json!("rework"), "an unmet criterion reworks");
-        check_eq!(r["findings"], json!([]), "with no surviving finding");
-        let (review, _) = land(&fx, &r)?;
-        check_eq!(
-            review["verdict"],
-            json!("request-changes"),
-            "persisted as request-changes"
-        );
-        let cs = comments(&review);
-        check_eq!(cs.len(), 1, "exactly one comment: {review}");
-        let body = cs[0]["body"].as_str().unwrap_or_default();
-        check!(
-            body.contains(criterion) && body.contains("no test exercises the shipped path"),
-            "the comment names the criterion that gated and its evidence: {body}"
-        );
-        check_eq!(
-            cs[0]["anchor_state"],
-            json!("whole-document"),
-            "an ordinary whole-document comment"
-        );
-        assert_degraded_count(&review, 0)?;
-        assert_closes(&fx, &review)
-    });
-}
-
 // --- Empty reviewed range: the build-time outside-hunk drop ------------------------
 
 /// One path-bearing finding persisted over an EMPTY reviewed range (base ==
@@ -2334,7 +2292,7 @@ fn a_change_that_a_reviewer_could_not_read_is_not_approved() {
             let stops = stopped.to_vec();
             let agent = Agent::scripted(move |call| {
                 let dim = call.label.split(':').nth(2).unwrap_or_default();
-                let row = json!({ "criterion": "AC1", "status": "PASS", "evidence": "tested" });
+                let row = demonstrated("AC1");
                 let ac = if dim == "ac" {
                     json!({ "ac": [row] })
                 } else {
@@ -3071,10 +3029,7 @@ fn out_of_scope_blocker_reviewed_in_scope_reworks() {
             let agent = Agent::scripted(move |call| {
                 let l = call.label.as_str();
                 if l == "find:code:ac" {
-                    Reply::Value(
-                        json!({ "ac": [{ "criterion": "AC1: it works", "status": "PASS", "evidence": "covered" }],
-                                         "findings": [] }),
-                    )
+                    Reply::Value(json!({ "ac": [demonstrated("AC1: it works")], "findings": [] }))
                 } else if l == "find:code:correctness" {
                     Reply::Value(json!({ "findings": [defect("scope-bug", json!({}))] }))
                 } else if l.starts_with("refute:") {
@@ -3102,7 +3057,7 @@ fn out_of_scope_blocker_reviewed_in_scope_reworks() {
             check_eq!(
                 js.call(
                     "classifyOutcome",
-                    vec![json!({ "codeReviews": [survivors], "acTable": out["acTable"] })]
+                    vec![json!({ "codeReviews": [survivors] })]
                 )?,
                 json!(want),
                 "inScope {in_scope} classifies {want}"

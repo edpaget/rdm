@@ -7,15 +7,15 @@
 use serde_json::{Value, json};
 
 use crate::contract::rules;
-use crate::disposition::{fates, land_plan, panel, plan_args, recorded};
+use crate::disposition::{fates, land_plan, panel, panel_with_ac, plan_args, recorded};
 use crate::driver::{LEGACY_SHAPES, legacy_body};
 use crate::plan_driver::{drive_real, plan_repo};
 use crate::plan_fixture::{PlanRepo, Run};
 use crate::sandbox::rdm_bin;
 use crate::support::{
     Agent, Failure, Js, Label, Lib, PLAN_ENGINE, Reply, broken_step, bundle_reply, contradiction,
-    find, ids, listed, merge, missing_citation, observation, parse_label, place, plant,
-    planted_reply, run_driver, run_real, structural,
+    find, ids, listed, merge, missing_citation, not_demonstrable, observation, parse_label, place,
+    plant, planted_reply, run_driver, run_real, structural,
 };
 
 const ARCHITECTURE: &str = "docs/architecture.md";
@@ -279,6 +279,115 @@ fn the_prompts_name_a_command_that_prints_the_items_tags() {
                 );
             }
         }
+        Ok(())
+    });
+}
+
+// --- Acceptance criteria --------------------------------------------------------------------------
+
+/// The plan engine on the document `target` whose reviewer of the criteria
+/// reports the table `rows`.
+fn judged(lib: &Lib, target: &Value, rows: Value) -> Result<(Value, Agent), Failure> {
+    let axes = json!({ "rdmBin": rdm_bin(), "project": "prv", "persist": true });
+    let agent = panel_with_ac(rows, json!({}), json!({}), None);
+    let args = merge(&[axes, target.clone()]);
+    let result = run_driver(lib, PLAN_ENGINE, args, &agent)?.map_err(Failure::Js)?;
+    Ok((result, agent))
+}
+
+/// The item documents that state acceptance criteria.
+fn items() -> [Value; 2] {
+    [
+        json!({ "roadmap": "r", "phase": "phase-1-x", "priorReviews": [] }),
+        json!({ "task": "t", "priorReviews": [] }),
+    ]
+}
+
+#[test]
+fn only_a_failed_criterion_gates_a_plan_review() {
+    const BOTH: &str = "AC3: the file is gone and still read";
+    const PAST: &str = "AC2: phase 6 was approved";
+    const REWRITE: &str = "`rdm review list` prints an approved review of phase 6";
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let calm = vec![
+            json!({ "criterion": "AC1: it works", "verdict": "demonstrated", "command": "cargo test it_works" }),
+            not_demonstrable(PAST, REWRITE),
+        ];
+        let mut unmet = calm.clone();
+        unmet.push(json!({ "criterion": BOTH, "verdict": "failed", "why": "both cannot be true",
+            "places": [place("phase/r/phase-1-x", "delete it"), place("phase/r/phase-1-x", "read it")] }));
+        for target in items() {
+            for (rows, outcome, refuters) in [(&calm, "reviewed", 0), (&unmet, "rework", 1)] {
+                let (r, agent) = judged(lib, &target, json!(rows))?;
+                check_eq!(r["outcome"], json!(outcome), "{target}: {r}");
+                check_eq!(
+                    agent.calls_with("refute:plan:reading").len(),
+                    refuters,
+                    "{target}: {outcome}: {:?}",
+                    agent.labels()
+                );
+                let verdicts = |table: &Value| -> Vec<Value> {
+                    let rows = table.as_array().into_iter().flatten();
+                    rows.map(|row| row["verdict"].clone()).collect()
+                };
+                let want = verdicts(&json!(rows));
+                check_eq!(verdicts(&r["acTable"]), want, "{target}: the table");
+                check_eq!(verdicts(&r["units"][0]["acTable"]), want, "of its unit");
+
+                let review = land_plan(&plan_repo()?, &r)?;
+                let comments = recorded(&mut js, &review)?;
+                let mut lines = vec![(
+                    "criterion-2",
+                    vec![
+                        format!("Criterion (not-demonstrable): {PAST}"),
+                        format!("Recommendation: {REWRITE}"),
+                    ],
+                )];
+                if outcome == "rework" {
+                    lines.push((
+                        "criterion-3",
+                        vec![
+                            format!("Criterion (failed): {BOTH}"),
+                            "Place: phase/r/phase-1-x: delete it".to_owned(),
+                            "Place: phase/r/phase-1-x: read it".to_owned(),
+                        ],
+                    ));
+                }
+                check_eq!(comments.len(), lines.len(), "{target}: {review}");
+                for (id, lines) in lines {
+                    let body = comments[id].body();
+                    for line in lines {
+                        check!(body.lines().any(|l| l == line), "{id}: {line}: {body}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_document_without_criteria_has_an_empty_table() {
+    run_real(|lib| {
+        for target in items() {
+            let (r, _) = judged(lib, &target, json!([]))?;
+            check_eq!(r["outcome"], json!("reviewed"), "{target}: {r}");
+            check_eq!(r["acTable"], json!([]), "{target}: {r}");
+            let coverage = &r["coverage"];
+            check_eq!(coverage["complete"], json!(true), "{target}: {coverage}");
+            check!(
+                coverage["ran"]
+                    .as_array()
+                    .is_some_and(|ran| ran.contains(&json!("acceptance-criteria"))),
+                "{target}: the reviewer ran: {coverage}"
+            );
+        }
+        // An implementation plan has no such reviewer, and so no table.
+        let context = json!({ "target": "plan/p", "targetKind": "implementation-plan" });
+        let agent = panel(json!({}), json!({}), None);
+        let out = Js::open(lib)?.review_ok("plan", &agent, context)?;
+        check_eq!(out["acTable"], Value::Null, "a plan: {out}");
         Ok(())
     });
 }

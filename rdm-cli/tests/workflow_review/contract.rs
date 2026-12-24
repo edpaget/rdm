@@ -1,17 +1,17 @@
 //! What makes a code review send work back: a defect its refuter reproduced, a
-//! broken architecture rule, a structural problem, or an unmet acceptance
-//! criterion, and nothing else. Each scenario drives the real engine or the real
-//! pipeline with a scripted fleet that states what the reviewers claim and what
-//! the refuters say.
+//! failed acceptance criterion among them, a broken architecture rule or a
+//! structural problem, and nothing else. Each scenario drives the real engine or
+//! the real pipeline with a scripted fleet that states what the reviewers claim
+//! and what the refuters say.
 
 use serde_json::{Value, json};
 
-use crate::disposition::{panel, panel_with_ac};
+use crate::disposition::{fates, panel, panel_with_ac, recorded};
 use crate::driver::{Fx, fixture, land, persist_args};
 use crate::guidance::drive_as;
 use crate::support::{
-    Agent, Failure, Js, Lib, Reply, bundle_reply, defect, find, ids, listed, merge, observation,
-    plant, run_real, structural, violation,
+    Agent, Failure, Js, Lib, Reply, bundle_reply, defect, demonstrated, failed, find, ids, listed,
+    merge, not_demonstrable, observation, plant, run_real, structural, violation,
 };
 
 /// The seven reviewers of a full code review.
@@ -924,20 +924,424 @@ fn a_failed_reading_call_escalates_when_one_of_its_findings_could_gate() {
     });
 }
 
-/// An unmet criterion sends the work back beside a claim nobody could run.
+// --- Acceptance criteria ------------------------------------------------------------------------
+
+const WORKS: &str = "AC1: `rdm x` prints the total";
+const FAILS: &str = "AC2: an empty file is refused";
+const RECORD: &str = "AC3: the review of phase 6 was approved";
+const REWRITE: &str = "`rdm review list` prints an approved review of phase 6";
+
+/// The code engine whose `ac` reviewer reports the table `rows` and nothing
+/// else; the refuters answer `verdicts` by finding.
+fn judged(
+    lib: &Lib,
+    fx: &Fx,
+    extra: Value,
+    rows: Value,
+    verdicts: Value,
+) -> Result<(Value, Agent), Failure> {
+    let agent = panel_with_ac(rows, json!({}), verdicts, None);
+    let args = merge(&[persist_args(&fx.roadmap_pin), extra]);
+    Ok((drive_as(lib, args, &agent)?, agent))
+}
+
+/// The table of criteria in the stored summary of `review`.
+fn stored_table(review: &Value) -> Result<Vec<Value>, Failure> {
+    let summary = review["body"].as_str().unwrap_or_default();
+    let evidence = summary
+        .split_once("Review evidence:\n")
+        .and_then(|(_, json)| serde_json::from_str::<Value>(json.trim()).ok())
+        .ok_or_else(|| Failure::Check(format!("no evidence in the summary: {summary}")))?;
+    Ok(evidence["acTable"].as_array().cloned().unwrap_or_default())
+}
+
+fn has_lines(what: &str, body: &str, lines: &[String]) -> Result<(), Failure> {
+    for line in lines {
+        check!(body.lines().any(|l| l == line), "{what}: {line}: {body}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_criterion_nothing_can_show_is_recorded_with_its_rewrite() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let fx = fixture()?;
+        let rows = json!([demonstrated(WORKS), not_demonstrable(RECORD, REWRITE)]);
+        let (r, agent) = judged(lib, &fx, json!({}), rows.clone(), json!({}))?;
+        check_eq!(r["outcome"], json!("reviewed"), "{r}");
+        check!(
+            agent.calls_with("refute:").is_empty(),
+            "no refuter: {:?}",
+            agent.labels()
+        );
+        let (review, _) = land(&fx, &r)?;
+        check_eq!(review["verdict"], json!("approve"), "the verdict");
+        check_eq!(
+            review["comments"].as_array().map(Vec::len),
+            Some(1),
+            "a demonstrated row is no finding: {review}"
+        );
+        let (header, body) = comment(&mut js, &review, "criterion-2")?;
+        check_eq!(
+            (
+                &header["kind"],
+                &header["disposition"],
+                &header["dimension"]
+            ),
+            (&json!("observation"), &json!("observation"), &json!("ac")),
+            "{body}"
+        );
+        check!(
+            header["whatFails"]
+                .as_str()
+                .is_some_and(|w| w.contains(RECORD)),
+            "the claim names the criterion: {header}"
+        );
+        has_lines(
+            "the comment",
+            &body,
+            &[
+                format!("Criterion (not-demonstrable): {RECORD}"),
+                "Why: it records a past event".to_owned(),
+                format!("Recommendation: {REWRITE}"),
+            ],
+        )?;
+        let table = stored_table(&review)?;
+        check_eq!(table[0], rows[0], "the first row is what the reviewer gave");
+        check_eq!(
+            (&table[1]["verdict"], &table[1]["finding"]),
+            (&json!("not-demonstrable"), &json!("criterion-2")),
+            "{table:?}"
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn a_failed_criterion_reworks_with_its_command_and_output() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let fx = fixture()?;
+        let rows = json!([demonstrated(WORKS), failed(FAILS, "src/a.rs:4")]);
+        let saw = json!({ "criterion-2": { "found": "it exits 0 on an empty file" } });
+        let (r, agent) = judged(lib, &fx, json!({}), rows, saw)?;
+        check_eq!(r["outcome"], json!("rework"), "{r}");
+        check_eq!(agent.calls_with("refute:").len(), 1, "one refuter call");
+        let handed = listed(&agent.calls_with("refute:")[0]);
+        check_eq!(handed[0]["criteria"], json!([FAILS]), "{handed:?}");
+
+        let (review, _) = land(&fx, &r)?;
+        check_eq!(review["verdict"], json!("request-changes"), "the verdict");
+        let (header, body) = comment(&mut js, &review, "criterion-2")?;
+        check_eq!(
+            (&header["kind"], &header["disposition"]),
+            (&json!("defect"), &json!("confirmed")),
+            "{body}"
+        );
+        check!(
+            header["whatFails"]
+                .as_str()
+                .is_some_and(|w| w.contains(FAILS) && w.contains("it printed 1")),
+            "the claim says what fails, and how: {header}"
+        );
+        has_lines(
+            "the comment",
+            &body,
+            &[
+                format!("Criterion (failed): {FAILS}"),
+                "Location: src/a.rs:4".to_owned(),
+                "Reproduction: run the check".to_owned(),
+                format!("Expected: {FAILS}"),
+                "Observed: it printed 1".to_owned(),
+                "Refuter: it exits 0 on an empty file".to_owned(),
+            ],
+        )?;
+        let table = stored_table(&review)?;
+        check_eq!(
+            (&table[1]["verdict"], &table[1]["disposition"]),
+            (&json!("failed"), &json!("confirmed")),
+            "{table:?}"
+        );
+        check!(table[1].get("claimed").is_none(), "it stands: {table:?}");
+        Ok(())
+    });
+}
+
+#[test]
+fn a_failure_that_only_reads_text_is_not_demonstrable() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let fx = fixture()?;
+        let mut row = failed(FAILS, "src/a.rs:4");
+        row["command"] = json!("grep -c refuse src/a.rs");
+        let said = "the command only prints lines of source";
+        let verdict = json!({ "criterion-1": { "verdict": "not-behavioral", "found": said } });
+        let (r, _) = judged(lib, &fx, json!({}), json!([row]), verdict)?;
+        check_eq!(r["outcome"], json!("reviewed"), "{r}");
+        let (review, _) = land(&fx, &r)?;
+        let (header, body) = comment(&mut js, &review, "criterion-1")?;
+        check_eq!(header["disposition"], json!("observation"), "{body}");
+        has_lines(
+            "the comment",
+            &body,
+            &[
+                format!("Criterion (not-demonstrable): {FAILS}"),
+                format!("Refuter: {said}"),
+                "Claimed as: defect".to_owned(),
+            ],
+        )?;
+        let table = stored_table(&review)?;
+        check_eq!(
+            (
+                &table[0]["verdict"],
+                &table[0]["claimed"],
+                &table[0]["found"]
+            ),
+            (&json!("not-demonstrable"), &json!("failed"), &json!(said)),
+            "{table:?}"
+        );
+        Ok(())
+    });
+}
+
+/// The reviewer and the refuter disagree about a criterion, which the author of
+/// the item has to see, so it is not closed like another rejected claim.
+#[test]
+fn a_failure_not_reproduced_stays_an_open_observation() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let fx = fixture()?;
+        let verdict = json!({ "criterion-1": { "verdict": "not-reproduced", "found": "refused" } });
+        let rows = json!([failed(FAILS, "src/a.rs:4")]);
+        let (r, _) = judged(lib, &fx, json!({}), rows, verdict)?;
+        check_eq!(r["outcome"], json!("reviewed"), "{r}");
+        let (review, _) = land(&fx, &r)?;
+        check_eq!(
+            fates(&recorded(&mut js, &review)?),
+            json!({ "criterion-1": ["observation", "open"] }),
+            "{review}"
+        );
+        check_eq!(
+            stored_table(&review)?[0]["verdict"],
+            json!("not-demonstrable"),
+            "the table says so too"
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn a_failure_nobody_could_run_escalates() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        for (what, extra, verdict, cause) in [
+            (
+                "the refuter could not",
+                json!({}),
+                json!({ "verdict": "could-not-run", "found": "no network" }),
+                "no network",
+            ),
+            (
+                "nothing may be run",
+                json!({ "worktreeId": null }),
+                json!({}),
+                "worktreeId",
+            ),
+        ] {
+            let rows = json!([demonstrated(WORKS), failed(FAILS, "src/a.rs:4")]);
+            let (r, _) = judged(lib, &fx, extra, rows, json!({ "criterion-2": verdict }))?;
+            check_eq!(r["outcome"], json!("escalated"), "{what}: {r}");
+            check!(
+                r["reason"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("criterion-2") && s.contains(cause)),
+                "{what}: the reason names the finding and the cause: {r}"
+            );
+            let row = &r["acTable"][1];
+            check_eq!(
+                (&row["verdict"], &row["disposition"]),
+                (&json!("failed"), &json!("could-not-run")),
+                "{what}: {row}"
+            );
+        }
+        Ok(())
+    });
+}
+
+/// The item asks for it, whatever the approved plan covers.
+#[test]
+fn a_criterion_is_never_out_of_scope() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let rows = json!([failed(FAILS, "src/a.rs:4")]);
+        let outside = json!({ "criterion-1": { "inScope": false } });
+        let (r, _) = judged(lib, &fx, json!({}), rows, outside)?;
+        check_eq!(r["outcome"], json!("rework"), "{r}");
+        check_eq!(
+            reported(&r, "criterion-1")?["disposition"],
+            json!("confirmed"),
+            "{r}"
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn an_incomplete_row_does_not_gate() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let fx = fixture()?;
+        let rows = json!([
+            without(failed(FAILS, "src/a.rs:4"), "output"),
+            without(demonstrated(WORKS), "command"),
+        ]);
+        let (r, agent) = judged(lib, &fx, json!({}), rows, json!({}))?;
+        check_eq!(r["outcome"], json!("reviewed"), "{r}");
+        check!(
+            agent.calls_with("refute:").is_empty(),
+            "nothing to run: {:?}",
+            agent.labels()
+        );
+        for (n, claimed) in ["failed", "demonstrated"].iter().enumerate() {
+            let row = &r["acTable"][n];
+            check_eq!(
+                (&row["verdict"], &row["claimed"]),
+                (&json!("not-demonstrable"), &json!(claimed)),
+                "{row}"
+            );
+        }
+        // Every row says what it is about, also the one that claimed no failure.
+        let (review, _) = land(&fx, &r)?;
+        for (id, criterion) in [("criterion-1", FAILS), ("criterion-2", WORKS)] {
+            let (header, body) = comment(&mut js, &review, id)?;
+            check!(
+                header["whatFails"]
+                    .as_str()
+                    .is_some_and(|w| w.contains(criterion)),
+                "{id}: {body}"
+            );
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_table_of_unknown_verdicts_is_no_review() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let old = json!({ "criterion": WORKS, "status": "FAIL", "evidence": "src/a.rs:4" });
+        let word = json!({ "criterion": WORKS, "verdict": "partial", "command": "run it" });
+        let blank = demonstrated(" ");
+        for bad in [old, word, blank, json!("AC1 holds")] {
+            let rows = json!([demonstrated(FAILS), bad]);
+            let (r, _) = judged(lib, &fx, json!({}), rows, json!({}))?;
+            check_eq!(r["outcome"], json!("escalated"), "{bad}: {r}");
+            check_eq!(r["reviewCoverage"]["failed"], json!(["ac"]), "{bad}: {r}");
+            check_eq!(r["findings"], json!([]), "{bad}: it reported nothing");
+        }
+        Ok(())
+    });
+}
+
+/// `ac` and `correctness` report one failure. Its unit is one finding with both
+/// commands, and it still settles the criterion.
+#[test]
+fn one_failure_from_two_reviewers_gates_once() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let fx = fixture()?;
+        let agent = panel_with_ac(
+            json!([failed(FAILS, "src/a.rs:4")]),
+            json!({ "correctness": [defect("claim", json!({ "location": "src/a.rs:9" }))] }),
+            json!({}),
+            Some(vec!["c0", "c1"]),
+        );
+        let r = drive_as(lib, persist_args(&fx.roadmap_pin), &agent)?;
+        check_eq!(r["outcome"], json!("rework"), "{r}");
+        let calls = agent.calls_with("refute:");
+        check_eq!(calls.len(), 1, "one call: {:?}", agent.labels());
+        let steps: Vec<Value> = listed(&calls[0])
+            .iter()
+            .flat_map(|f| f["reproductions"].as_array().cloned().unwrap_or_default())
+            .map(|r| r["command"].clone())
+            .collect();
+        check_eq!(steps, ["run the check", "run claim"], "both reproductions");
+        check_eq!(ids(&r, "findings"), ["criterion-1"], "one finding");
+        check_eq!(r["acTable"][0]["disposition"], json!("confirmed"), "{r}");
+        let (review, _) = land(&fx, &r)?;
+        let (_, body) = comment(&mut js, &review, "criterion-1")?;
+        has_lines(
+            "the comment",
+            &body,
+            &[format!("Criterion (failed): {FAILS}")],
+        )
+    });
+}
+
+/// Two criteria that fail for one reason: the one finding settles both rows.
+#[test]
+fn a_merged_unit_keeps_every_members_criteria() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let agent = panel_with_ac(
+            json!([failed(FAILS, "src/a.rs:4"), failed(RECORD, "src/a.rs:5")]),
+            json!({}),
+            json!({}),
+            Some(vec!["c0", "c1"]),
+        );
+        let r = drive_as(lib, persist_args(&fx.roadmap_pin), &agent)?;
+        check_eq!(ids(&r, "findings"), ["criterion-1"], "one finding");
+        for row in r["acTable"].as_array().into_iter().flatten() {
+            check_eq!(
+                (&row["verdict"], &row["finding"], &row["disposition"]),
+                (&json!("failed"), &json!("criterion-1"), &json!("confirmed")),
+                "{row}"
+            );
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn only_a_failed_criterion_gates_a_code_review() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let calm = vec![demonstrated(WORKS), not_demonstrable(RECORD, REWRITE)];
+        let mut unmet = calm.clone();
+        unmet.push(failed(FAILS, "src/a.rs:4"));
+        for (rows, outcome, status) in [
+            (calm, "reviewed", "reviewed"),
+            (unmet, "rework", "in-progress"),
+        ] {
+            let (r, _) = judged(lib, &fx, json!({}), json!(rows), json!({}))?;
+            check_eq!(
+                (&r["outcome"], &r["status"]),
+                (&json!(outcome), &json!(status)),
+                "{r}"
+            );
+        }
+        Ok(())
+    });
+}
+
+/// A failed criterion sends the work back beside a claim nobody could run.
 #[test]
 fn an_unmet_criterion_comes_before_an_unchecked_claim() {
     run_real(|lib| {
         let fx = fixture()?;
-        for (status, outcome) in [("FAIL", "rework"), ("PASS", "escalated")] {
+        for (row, outcome) in [
+            (failed(FAILS, "src/a.rs:4"), "rework"),
+            (demonstrated(FAILS), "escalated"),
+        ] {
             let agent = panel_with_ac(
-                status,
+                json!([row]),
                 json!({ "correctness": [defect("claim", json!({}))] }),
                 json!({ "claim": { "verdict": "could-not-run", "found": "no network" } }),
                 None,
             );
             let r = drive_as(lib, persist_args(&fx.roadmap_pin), &agent)?;
-            check_eq!(r["outcome"], json!(outcome), "{status}: {r}");
+            check_eq!(r["outcome"], json!(outcome), "{row}: {r}");
         }
         Ok(())
     });

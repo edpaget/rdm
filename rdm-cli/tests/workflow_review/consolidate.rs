@@ -17,7 +17,8 @@ use crate::persist::{
 use crate::sandbox::rdm_bin;
 use crate::support::{
     Agent, AgentCall, Failure, Js, Label, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply,
-    contradiction, defect, find, ids, listed, merge, parse_label, run_driver, run_real,
+    contradiction, defect, demonstrated, find, ids, listed, merge, parse_label, run_driver,
+    run_real,
 };
 
 const MODES: [&str; 2] = ["code", "plan"];
@@ -71,7 +72,11 @@ fn fleet(
     Agent::scripted(move |call: &AgentCall| match parse_label(&call.label) {
         Label::Find { dim, .. } => {
             let i = dims.iter().position(|d| *d == dim);
-            Reply::Value(json!({ "findings": i.map_or_else(Vec::new, |i| findings[i].clone()) }))
+            let mut reply = json!({ "findings": i.map_or_else(Vec::new, |i| findings[i].clone()) });
+            if dim == "acceptance-criteria" {
+                reply["ac"] = json!([]);
+            }
+            Reply::Value(reply)
         }
         Label::Refute { .. } => {
             let checked: Vec<String> = listed(call)
@@ -1023,14 +1028,14 @@ fn singleton_persist_commands_are_unchanged() {
 }
 
 /// A code-mode fleet for the standalone engine: the `ac` finder reports one
-/// PASS row, `correctness`/`tests`/`architecture` report [`corpus`], refuters
+/// demonstrated row, `correctness`/`tests`/`architecture` report [`corpus`], refuters
 /// never refute, and the consolidator answers `consolidator`.
 fn engine_fleet(consolidator: Option<Value>) -> Agent {
     let dims = reviewers("code");
     let findings = corpus("code");
     Agent::scripted(move |call: &AgentCall| match parse_label(&call.label) {
         Label::Find { dim, .. } if dim == "ac" => Reply::Value(json!({
-            "ac": [{ "criterion": "AC1", "status": "PASS", "evidence": "covered" }],
+            "ac": [demonstrated("AC1")],
             "findings": []
         })),
         Label::Find { dim, .. } => {

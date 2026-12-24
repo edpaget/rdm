@@ -11,14 +11,14 @@
 use serde_json::{Value, json};
 
 use crate::support::{
-    Agent, AgentCall, Failure, Js, Label, Lib, Outcome, Reply, bundle_reply, defect, listed,
-    parse_label, run_real, structural,
+    Agent, AgentCall, Failure, Js, Label, Lib, Outcome, Reply, bundle_reply, defect, demonstrated,
+    failed, listed, not_demonstrable, parse_label, run_real, structural,
 };
 
-/// One well-formed PASS row, so the same-provider `ac` reviewer participates
-/// and its table satisfies the evidence gate.
+/// One complete row, so the same-provider `ac` reviewer participates and its
+/// table satisfies the evidence gate.
 fn ac_rows() -> Value {
-    json!([{ "criterion": "AC1: it works", "status": "PASS", "evidence": "covered by a test" }])
+    json!([demonstrated("AC1: it works")])
 }
 
 /// A defect with `id`, which gates when it is confirmed.
@@ -30,7 +30,7 @@ fn gating(id: &str, what: &str) -> Value {
 #[derive(Clone)]
 enum Cross {
     /// `{ findings: [] }` for every dimension (the code-mode `ac` cross
-    /// finder adds [`ac_rows`], as `AC_REVIEW_SCHEMA` requires).
+    /// finder adds [`ac_rows`], as its schema requires).
     Empty,
     /// `null` for every dimension.
     AllNull,
@@ -40,11 +40,11 @@ enum Cross {
     /// reply for the rest.
     StoppedFor(&'static str),
     /// One finding that would gate, `<dim>-1`, for every dimension (the `ac` cross
-    /// finder also returns a FAIL row, which must never reach the AC table).
+    /// finder also reports a failed criterion, `criterion-1`).
     Gating,
     /// `{ findings: [] }` for every dimension, except the code-mode `ac`
     /// cross finder, which returns `{ ac: [...] }` with no `findings` — the
-    /// minimal shape `AC_REVIEW_SCHEMA` requires.
+    /// minimal shape its schema requires.
     AcOnly,
 }
 
@@ -92,7 +92,7 @@ fn fleet(
                 let f = gating(&format!("{dim}-1"), &format!("cross view of {dim}"));
                 if mode == "code" && dim == "ac" {
                     Reply::Value(json!({
-                        "ac": [{ "criterion": "AC9: bogus", "status": "FAIL", "evidence": "cross row" }],
+                        "ac": [failed("AC9: only the cross finder says so", "src/ac9.rs:1")],
                         "findings": [f],
                     }))
                 } else {
@@ -255,7 +255,7 @@ fn every_cross_finding_is_checked() {
         )?;
         let keys = dims(&mut js, "code")?;
         let mut want: Vec<String> = keys.iter().map(|d| format!("{d}-1")).collect();
-        want.push("correctness-1".to_owned());
+        want.extend(["correctness-1".to_owned(), "criterion-1".to_owned()]);
         check_eq!(
             sorted(agent.refuted_ids()),
             sorted(want),
@@ -277,6 +277,7 @@ fn every_cross_finding_is_checked() {
                 keys.iter()
                     .filter(|d| *d != "correctness")
                     .map(|d| format!("{d}-1"))
+                    .chain(["criterion-1".to_owned()])
                     .collect()
             ),
             "the cross finding that did not reproduce is dropped, the rest survive"
@@ -297,8 +298,218 @@ fn every_cross_finding_is_checked() {
         check_eq!(
             out["acTable"].clone(),
             ac_rows(),
-            "the cross ac finder's rows never reach the AC table"
+            "the cross ac finder's rows never enter the table"
         );
+        Ok(())
+    });
+}
+
+const CRITERION: &str = "AC1: it works";
+
+/// A review whose `ac` reviewer reports `row` and whose cross-provider one
+/// reports `cross`, both on [`CRITERION`]; the refuters answer `verdict` on the
+/// cross claim. With `merged`, `correctness` reports the same failure and the
+/// consolidator groups everything.
+fn two_tables(
+    js: &mut Js,
+    row: &Value,
+    cross: &Value,
+    verdict: &Value,
+    merged: bool,
+) -> Result<(Value, Value), Failure> {
+    let (own, cross, verdict) = (row.clone(), cross.clone(), verdict.clone());
+    let agent = Agent::scripted(move |call| match call.label.as_str() {
+        "find:code:ac" => Reply::Value(json!({ "ac": [own] })),
+        "find-cross:code:ac" => Reply::Value(json!({ "ac": [cross] })),
+        "find:code:correctness" if merged => {
+            Reply::Value(json!({ "findings": [gating("same", "it does not work")] }))
+        }
+        "consolidate:code" if merged => {
+            Reply::Value(json!({ "clusters": [{ "ids": ["c0", "c1"], "why": "one failure" }] }))
+        }
+        label if label.starts_with("consolidate:") => Reply::Null,
+        label if label.starts_with("refute:") => {
+            let mut verdicts = json!({});
+            for f in listed(call) {
+                // The `ac` reviewer's own claim is confirmed.
+                if f["location"] != json!("src/own.rs:1") {
+                    verdicts[f["id"].as_str().unwrap_or_default()] = verdict.clone();
+                }
+            }
+            bundle_reply(&verdicts, call)
+        }
+        _ => Reply::Value(json!({ "findings": [] })),
+    });
+    let ctx = json!({ "target": "t", "crossFindModel": "other" });
+    let out = js.code_review(&agent, ctx)?;
+    let input = json!({ "codeReviews": [out["survivors"]],
+                        "evidence": { "coverage": out["coverage"], "acTable": out["acTable"] } });
+    let outcome = js.call("classifyOutcome", vec![input])?;
+    Ok((out, outcome))
+}
+
+/// The table is the `ac` reviewer's. A cross-provider report on one of its
+/// criteria changes the row only when a refuter confirmed it.
+#[test]
+fn only_a_confirmed_cross_claim_changes_a_row_of_the_table() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let holds = demonstrated(CRITERION);
+        let fails = failed(CRITERION, "src/cross.rs:1");
+        let vague = not_demonstrable(CRITERION, "`rdm x` exits 0");
+        let own_failure = failed(CRITERION, "src/own.rs:1");
+        let rejected = json!({ "verdict": "not-reproduced" });
+        let unrun = json!({ "verdict": "could-not-run" });
+        for (what, row, cross, verdict, merged, outcome, want) in [
+            (
+                "confirmed",
+                &holds,
+                &fails,
+                json!({}),
+                false,
+                "rework",
+                json!(["failed", "demonstrated", "confirmed"]),
+            ),
+            (
+                "rejected",
+                &holds,
+                &fails,
+                rejected.clone(),
+                false,
+                "reviewed",
+                json!(["demonstrated", null, null]),
+            ),
+            (
+                "rejected with another report",
+                &holds,
+                &fails,
+                rejected.clone(),
+                true,
+                "reviewed",
+                json!(["demonstrated", null, null]),
+            ),
+            (
+                "confirmed with another report",
+                &holds,
+                &fails,
+                json!({}),
+                true,
+                "rework",
+                json!(["failed", "demonstrated", "confirmed"]),
+            ),
+            (
+                "not run",
+                &holds,
+                &fails,
+                unrun.clone(),
+                false,
+                "escalated",
+                json!(["demonstrated", null, null]),
+            ),
+            (
+                "no command",
+                &holds,
+                &vague,
+                json!({}),
+                false,
+                "reviewed",
+                json!(["demonstrated", null, null]),
+            ),
+            (
+                "not run, beside a vague row",
+                &vague,
+                &fails,
+                unrun,
+                false,
+                "escalated",
+                json!(["not-demonstrable", null, "observation"]),
+            ),
+            (
+                "confirmed, beside a vague row",
+                &vague,
+                &fails,
+                json!({}),
+                false,
+                "rework",
+                json!(["failed", "not-demonstrable", "confirmed"]),
+            ),
+            (
+                "rejected, beside a true failure",
+                &own_failure,
+                &fails,
+                rejected,
+                false,
+                "rework",
+                json!(["failed", null, "confirmed"]),
+            ),
+        ] {
+            let (out, got) = two_tables(&mut js, row, cross, &verdict, merged)?;
+            check_eq!(got, json!(outcome), "{what}: {out}");
+            let table = out["acTable"].as_array().cloned().unwrap_or_default();
+            check_eq!(
+                table.len(),
+                1,
+                "{what}: the cross row does not enter: {table:?}"
+            );
+            let row = &table[0];
+            check_eq!(
+                json!([row["verdict"], row["claimed"], row["disposition"]]),
+                want,
+                "{what}: {row}"
+            );
+        }
+        Ok(())
+    });
+}
+
+/// What the `ac` reviewer reports itself settles the row whatever the order: a
+/// confirmed failure comes before one nobody could run, and that before a
+/// remark.
+#[test]
+fn the_strongest_finding_settles_a_row() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let finding = |id: &str, kind: &str, disposition: &str| json!({ "id": id, "kind": kind, "disposition": disposition, "criteria": [CRITERION] });
+        let all = [
+            finding("remark", "observation", "observation"),
+            finding("unrun", "defect", "could-not-run"),
+            finding("seen", "defect", "confirmed"),
+        ];
+        let rows = json!([
+            failed(CRITERION, "src/own.rs:1"),
+            demonstrated("AC2: another")
+        ]);
+        for (count, id, verdict) in [
+            (3, "seen", "failed"),
+            (2, "unrun", "failed"),
+            (1, "remark", "not-demonstrable"),
+        ] {
+            let mut given = all[..count].to_vec();
+            for _ in 0..2 {
+                let table = js.call("settleCriteria", vec![rows.clone(), json!(given)])?;
+                check_eq!(
+                    (&table[0]["finding"], &table[0]["verdict"]),
+                    (&json!(id), &json!(verdict)),
+                    "{given:?}"
+                );
+                check_eq!(table[1], rows[1], "no finding names the other row");
+                given.reverse();
+            }
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_malformed_cross_table_is_a_failed_cross_finder() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let old = json!({ "criterion": CRITERION, "status": "FAIL", "evidence": "x" });
+        let (out, outcome) =
+            two_tables(&mut js, &demonstrated(CRITERION), &old, &json!({}), false)?;
+        check_eq!(outcome, json!("reviewed"), "{out}");
+        check_eq!(out["coverage"]["cross"]["failed"], json!(["ac"]), "{out}");
+        check_eq!(out["survivors"], json!([]), "none of it is used");
         Ok(())
     });
 }
@@ -517,8 +728,7 @@ fn decided(js: &mut Js, out: &Value) -> Result<Value, Failure> {
     let outcome = js.call(
         "classifyOutcome",
         vec![json!({
-            "planFindings": [], "codeReviews": [survivors],
-            "acTable": out["acTable"], "evidence": evidence,
+            "planFindings": [], "codeReviews": [survivors], "evidence": evidence,
         })],
     )?;
     let ids: Vec<Value> = out["survivors"]

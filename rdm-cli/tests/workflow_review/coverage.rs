@@ -26,7 +26,9 @@ fn scripted(attempts: Vec<(&str, Vec<Option<Value>>)>) -> Agent {
     let mut cursor: HashMap<String, usize> = HashMap::new();
     Agent::scripted(move |call| match parse_label(&call.label) {
         Label::Find { dim, .. } => match plan.get_mut(&dim) {
-            None if dim == "ac" => Reply::Value(json!({ "ac": [], "findings": [] })),
+            None if ["ac", "acceptance-criteria"].contains(&dim.as_str()) => {
+                Reply::Value(json!({ "ac": [], "findings": [] }))
+            }
             None => Reply::Value(json!({ "findings": [] })),
             Some(script) => {
                 let i = cursor.entry(dim.clone()).or_insert(0);
@@ -349,17 +351,6 @@ fn absent_vs_clean_ac_table() {
         );
         let clause = js.call("coverageSummaryClause", vec![plan["coverage"].clone()])?;
         check_eq!(clause, json!(""), "a complete plan run appends nothing");
-
-        check_eq!(
-            js.call("acTableHasGap", vec![json!(null)])?,
-            json!(false),
-            "an absent table is not a gap"
-        );
-        check_eq!(
-            js.call("acTableHasGap", vec![json!([])])?,
-            json!(false),
-            "an empty table is not a gap"
-        );
         Ok(())
     });
 }
@@ -438,9 +429,7 @@ fn dead_dimension_does_not_gate() {
             let classify = |js: &mut Js, survivors: &Value| {
                 js.call(
                     "classifyOutcome",
-                    vec![
-                        json!({ "planFindings": [], "acTable": null, "codeReviews": [survivors] }),
-                    ],
+                    vec![json!({ "planFindings": [], "codeReviews": [survivors] })],
                 )
             };
             let a = classify(&mut js, &with_dead["survivors"])?;
@@ -457,19 +446,15 @@ fn dead_dimension_does_not_gate() {
                 "escalated",
             ),
             (
-                json!({ "planFindings": [], "acTable": [{ "status": "FAIL" }] }),
-                "rework",
-            ),
-            (
-                json!({ "planFindings": [], "acTable": [{ "status": "PASS" }], "codeReviews": [[]] }),
+                json!({ "planFindings": [], "codeReviews": [[]] }),
                 "reviewed",
             ),
             (
-                json!({ "planFindings": [], "acTable": null, "codeReviews": [[{ "disposition": "confirmed" }]] }),
+                json!({ "planFindings": [], "codeReviews": [[{ "disposition": "confirmed" }]] }),
                 "rework",
             ),
             (
-                json!({ "planFindings": [], "acTable": null, "codeReviews": [[{ "disposition": "observation" }]] }),
+                json!({ "planFindings": [], "codeReviews": [[{ "disposition": "observation" }]] }),
                 "reviewed",
             ),
             (json!({}), "reviewed"),
@@ -715,10 +700,7 @@ fn follow_up_blocker_gates_only_inside_the_delta() {
             check_eq!(
                 js.call(
                     "classifyOutcome",
-                    vec![
-                        json!({ "codeReviews": [out["survivors"]], "acTable": out["acTable"],
-                                 "evidence": evidence })
-                    ]
+                    vec![json!({ "codeReviews": [out["survivors"]], "evidence": evidence })]
                 )?,
                 json!(want),
                 "inScope {in_scope} classifies {want}"

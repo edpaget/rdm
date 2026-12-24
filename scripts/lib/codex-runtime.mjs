@@ -253,7 +253,7 @@ export async function reviewCode(ctx, spec, {worktree, ...deps}, models, initial
   if (plan && JSON.stringify(await readApprovedPlan(ctx,spec.planSlug,spec.item,item)) !== JSON.stringify(plan)) throw new Error('Approved plan changed during review');
   requireComplete(result,true);
   const stopped=stoppedReviewers(result.coverage), unchecked=uncheckedClaims(result.survivors,'code');
-  const outcome=stopped ? 'escalated' : classifyOutcome({codeReviews:[result.survivors],acTable:result.acTable});
+  const outcome=stopped ? 'escalated' : classifyOutcome({codeReviews:[result.survivors]});
   const reason=[stopped,unchecked && `nobody could check ${unchecked}`].filter(Boolean).join('; ');
   return {...result,base,head,outcome,...(outcome === 'escalated' ? {reason} : {})};
 }

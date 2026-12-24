@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 
 use crate::support::{
     Agent, Failure, Js, Label, Lib, Outcome, Reply, broken_step, bundle_reply, contradiction,
-    defect, find, ids, load, merge, observation, parse_label, plant, run_real, split, violation,
+    defect, demonstrated, find, ids, load, merge, not_demonstrable, observation, parse_label,
+    plant, run_real, split, violation,
 };
 
 const CTX_TARGET: &str = "phase widget/phase-1-foo";
@@ -180,11 +181,7 @@ fn plan_mode_battery() {
             vec!["vague-step", "reads-odd"],
             "plan: what did not reproduce is dropped"
         );
-        check_eq!(
-            out["acTable"],
-            json!(null),
-            "plan mode never resolves an AC table"
-        );
+        check_eq!(out["acTable"], json!([]), "the document states no criteria");
         let finders: Vec<String> = agent
             .calls_with("find:")
             .into_iter()
@@ -422,11 +419,11 @@ fn finder_schema_accepts_category() {
 }
 
 #[test]
-fn ac_finder_dispatched_with_ac_review_schema() {
+fn the_ac_reviewer_is_asked_for_a_table_of_criteria() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let row = json!({ "criterion": "the CLI must reject empty input", "status": "FAIL", "evidence": "no such check exists" });
-        let table = json!([row]);
+        let row = not_demonstrable("the CLI was approved", "`rdm x` exits 0");
+        let table = json!([demonstrated("the CLI rejects empty input"), row]);
         let reply = table.clone();
         let agent = Agent::scripted(move |call| {
             if call.label == "find:code:ac" {
@@ -439,22 +436,23 @@ fn ac_finder_dispatched_with_ac_review_schema() {
         });
         let out = js.review_ok("code", &agent, ctx())?;
         check_eq!(
-            out["survivors"],
-            json!([]),
-            "the AC table is not folded into findings"
+            ids(&out, "survivors"),
+            vec!["criterion-2"],
+            "a row that is not demonstrated is a finding"
         );
+        let settled = json!({ "finding": "criterion-2", "disposition": "observation" });
         check_eq!(
             out["acTable"],
-            table,
-            "the FAIL row is resolved intact as the AC table"
+            json!([table[0], merge(&[table[1].clone(), settled])]),
+            "the table is returned with what became of that row"
         );
-        let ac_schema = js.get("AC_REVIEW_SCHEMA")?;
+        let ac_schema = js.call("finderSchema", vec![json!("code"), json!({ "key": "ac" })])?;
         let ac_call = agent.calls_with("find:code:ac");
         check_eq!(ac_call.len(), 1, "the ac finder was dispatched once");
         check_eq!(
             ac_call[0].opts["schema"],
             ac_schema,
-            "the ac finder is dispatched with AC_REVIEW_SCHEMA"
+            "the ac finder is dispatched with the schema of the table"
         );
         let other = agent.calls_with("find:code:correctness");
         check!(
@@ -467,11 +465,7 @@ fn ac_finder_dispatched_with_ac_review_schema() {
             &Agent::planted(plan_findings(), plan_verdicts()),
             ctx(),
         )?;
-        check_eq!(
-            plan["acTable"],
-            json!(null),
-            "plan mode never populates an AC table"
-        );
+        check_eq!(plan["acTable"], json!([]), "a plan review has one too");
         Ok(())
     });
 }
@@ -820,7 +814,7 @@ fn planted_for(dim: &str) -> Value {
 fn finder_reply(dim: &str, findings: Value) -> Value {
     let mut reply = json!({ "findings": findings });
     if dim == "ac" {
-        reply["ac"] = json!([{ "criterion": "it works", "status": "PASS", "evidence": "a test" }]);
+        reply["ac"] = json!([demonstrated("it works")]);
     }
     reply
 }

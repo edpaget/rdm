@@ -45,7 +45,7 @@ Create an rdm roadmap with phases for the topic described in `$ARGUMENTS`.
 <captured section>" --tags <tag1>,<tag2> --no-edit --project <PROJECT>`
 
    If the roadmap already exists (e.g. you're re-running this skill against one created earlier), read its current body, splice in the `## Intent` section, and write the whole body back instead — bodies are whole-document-authoritative, there is no patch/diff mechanism: `rdm roadmap update <slug> --body "<full updated body>" --no-edit --project <PROJECT>`.
-5. **Create each phase** with Context, Approach, and Acceptance Criteria in the body. `## Approach` is the strategy or design principle guiding the work — the high-level approach, key architectural decisions, and why this approach over alternatives — not a numbered step list; implementation detail is derived downstream by whoever carries the phase out. Each criterion under `## Acceptance Criteria` must follow the AC rubric in `docs/authoring-grammar.md`: name one observable outcome in positive form, carry its own scope bound, and declare any known deferral in `## Approach` (never as a caveat inside the criterion itself):
+5. **Create each phase** with Context, Approach, and Acceptance Criteria in the body. `## Approach` is the strategy or design principle guiding the work — the high-level approach, key architectural decisions, and why this approach over alternatives — not a numbered step list; implementation detail is derived downstream by whoever carries the phase out. Follow the "Authoring rules" below, for the sections and for each criterion:
    ```bash
    rdm phase create <slug> --title "Phase title" --number <n> --tags <tag> --no-edit --roadmap <roadmap-slug> --project <PROJECT> <<'EOF'
    ## Context
@@ -63,6 +63,40 @@ Create an rdm roadmap with phases for the topic described in `$ARGUMENTS`.
    The slug is the phase's file name (`<slug>.md`) and its stem; the number is only its `phase:` field. A slug of `roadmap`, a number, or one starting `phase-<n>-` is refused. Existing `phase-<n>-<slug>` stems keep resolving, and a legacy-spelled identifier also finds a bare `<slug>` phase.
 6. **Land the batch**: `rdm commit -m "feat(plan): add <roadmap> roadmap"` — one commit for the roadmap and all its phases.
 7. **Verify** the roadmap looks correct: `rdm roadmap show <slug> --project <PROJECT>`
+
+## Authoring rules
+
+<!-- rdm:authoring:begin (fixed content shipped with this skill — rendered at release time from rdm's own canonical review source; do not hand-edit this region, pick up upstream changes via the next rdm agent-config regeneration) -->
+
+**A roadmap body** has these sections:
+
+- `## Intent`: `**Goal.**`, one observable end state and why it matters, not the mechanism; optional `**Non-goals.**`; `**Done looks like.**`, signals of the form "WHEN <situation> THEN <observable outcome>"; optional `**Interview.**`, the questions asked with their verbatim answers; and optional `**Open.**`, the questions nobody has answered. When nobody was asked, `(not captured)` is the whole section.
+- `## Context`, optional: background.
+
+**A phase body** has these sections:
+
+- `## Context`: why the phase exists and what it builds on.
+- `## Approach`: the strategy, the key decisions with their reasons, and any work that is deliberately deferred. It is not a list of steps.
+- `## Acceptance Criteria`: one bullet for each criterion.
+
+A tool may have appended `## Key code`, `## Estimate` or `## Plan Review Round <N> — <outcome>`. Those are not the author's.
+
+**An acceptance criterion** says what a command or a test can show once the work is done:
+
+1. **One observable outcome, in positive form.** Good: "The search index holds every record a user can see." Bad: "Do not introduce race conditions."
+2. **Its own bound.** The text says where the criterion ends. Good: "A query over 10,000 records returns in under 100 ms." Bad: "The search is fast."
+3. **Shown within the work itself.** Judging it needs nothing that happens later or that somebody else does. Good: "Importing an empty file exits 1 and names the file." Bad: "The next release has no incident."
+4. **Only what is delivered.** A known gap is declared in the Approach and not as an exception in the criterion. Good: "The query API supports equality and range operators." Bad: "The query API supports every operator except regex, which comes later."
+
+**Five shapes to avoid**, because no command demonstrates the outcome they claim:
+
+- **Test or section number**: "Section 4 of the checks passes" names the check and not the behaviour it shows.
+- **Commit or changelog hygiene**: "The change is one commit with a changelog entry."
+- **Document wording**: "The guide explains the new option."
+- **File count**: "At most five files change."
+- **Record of a past event**: "The previous phase was approved." If that did not happen, no work can make it true.
+
+<!-- rdm:authoring:end -->
 
 ## Guidelines
 

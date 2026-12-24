@@ -184,9 +184,9 @@ the orchestrator edits that document's body in the plan repo through the CLI, co
 its own, and resolves the comment `addressed` with that plan-repo SHA; the source head does not
 move. On a review whose own target is a plan-repo document it goes
 through `rdm-revise`, which edits the document body in the plan repo — the reason SOURCE comments
-may not go there: that skill never edits source files. The gate comment of a `rework` that had no
-finding that gates (the one naming the unmet criterion) is handled like a whole-change
-source comment. Every route records the commit that made
+may not go there: that skill never edits source files. A failed acceptance criterion with no
+file is handled like a whole-change source comment, and a criterion that no command can show is
+closed `wont-fix` with the proposed rewrite as the reply: a person changes the criterion. Every route records the commit that made
 the fix: `--applied-commit` accepts a source-repo or a plan-repo SHA and stores which repository
 it resolved in. What a code finding's comment asks for follows from its `disposition`. A `confirmed`
 one is fixed. An `out-of-scope` one is closed `wont-fix` as future work. An `advisory` one or an

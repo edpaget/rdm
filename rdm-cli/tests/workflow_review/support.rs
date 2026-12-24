@@ -152,9 +152,17 @@ impl Agent {
 /// The [`Agent::planted`] reply rule.
 pub fn planted_reply(findings: &Value, verdicts: &Value, call: &AgentCall) -> Reply {
     match parse_label(&call.label) {
-        Label::Find { dim, .. } => Reply::Value(json!({
-            "findings": findings.get(&dim).cloned().unwrap_or_else(|| json!([]))
-        })),
+        Label::Find { dim, .. } => {
+            let own =
+                json!({ "findings": findings.get(&dim).cloned().unwrap_or_else(|| json!([])) });
+            // This reviewer owes a table too; a document may state no criteria.
+            let table = json!({ "ac": [] });
+            Reply::Value(if dim == "acceptance-criteria" {
+                merge(&[own, table])
+            } else {
+                own
+            })
+        }
         Label::Refute { .. } => bundle_reply(verdicts, call),
         // No consolidator scripted → the pipeline fails open to singletons,
         // i.e. the pre-consolidation behaviour, so every existing scenario
@@ -307,6 +315,25 @@ pub fn observation(id: &str, extra: Value) -> Value {
         }),
         extra,
     ])
+}
+
+/// A row of the acceptance-criteria table: a command shows that `criterion` holds.
+pub fn demonstrated(criterion: &str) -> Value {
+    json!({ "criterion": criterion, "verdict": "demonstrated", "command": "run it", "output": "ok" })
+}
+
+/// A row of a code review's table: a command shows that `criterion` does not
+/// hold, because of the code at `location`.
+pub fn failed(criterion: &str, location: &str) -> Value {
+    json!({ "criterion": criterion, "verdict": "failed", "command": "run the check",
+            "output": "it printed 1", "location": location, "why": "the branch is missing" })
+}
+
+/// A row of the table: no command can show `criterion`, and `rewrite` is
+/// proposed for it.
+pub fn not_demonstrable(criterion: &str, rewrite: &str) -> Value {
+    json!({ "criterion": criterion, "verdict": "not-demonstrable",
+            "why": "it records a past event", "rewrite": rewrite })
 }
 
 /// A parsed agent label.

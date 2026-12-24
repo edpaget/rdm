@@ -138,6 +138,43 @@ function isDowngraded(finding) {
   return citesPremise(finding) || citesSettled(finding);
 }
 
+// AUTHORING — the rules for writing a roadmap or a phase, as Markdown: the sections of
+// the document and what makes an acceptance criterion one. The ONE statement of them. The
+// plan reviewers that judge by them are given it (see findPrompt), and
+// scripts/gen-skill-review.sh renders it into the skills that write or review a plan.
+const AUTHORING = {
+  grammar: [
+    '**A roadmap body** has these sections:',
+    '',
+    '- `## Intent`: `**Goal.**`, one observable end state and why it matters, not the mechanism; optional `**Non-goals.**`; `**Done looks like.**`, signals of the form "WHEN <situation> THEN <observable outcome>"; optional `**Interview.**`, the questions asked with their verbatim answers; and optional `**Open.**`, the questions nobody has answered. When nobody was asked, `(not captured)` is the whole section.',
+    '- `## Context`, optional: background.',
+    '',
+    '**A phase body** has these sections:',
+    '',
+    '- `## Context`: why the phase exists and what it builds on.',
+    '- `## Approach`: the strategy, the key decisions with their reasons, and any work that is deliberately deferred. It is not a list of steps.',
+    '- `## Acceptance Criteria`: one bullet for each criterion.',
+    '',
+    'A tool may have appended `## Key code`, `## Estimate` or `## Plan Review Round <N> — <outcome>`. Those are not the author\'s.',
+  ].join('\n'),
+  criteria: [
+    '**An acceptance criterion** says what a command or a test can show once the work is done:',
+    '',
+    '1. **One observable outcome, in positive form.** Good: "The search index holds every record a user can see." Bad: "Do not introduce race conditions."',
+    '2. **Its own bound.** The text says where the criterion ends. Good: "A query over 10,000 records returns in under 100 ms." Bad: "The search is fast."',
+    '3. **Shown within the work itself.** Judging it needs nothing that happens later or that somebody else does. Good: "Importing an empty file exits 1 and names the file." Bad: "The next release has no incident."',
+    '4. **Only what is delivered.** A known gap is declared in the Approach and not as an exception in the criterion. Good: "The query API supports equality and range operators." Bad: "The query API supports every operator except regex, which comes later."',
+    '',
+    '**Five shapes to avoid**, because no command demonstrates the outcome they claim:',
+    '',
+    '- **Test or section number**: "Section 4 of the checks passes" names the check and not the behaviour it shows.',
+    '- **Commit or changelog hygiene**: "The change is one commit with a changelog entry."',
+    '- **Document wording**: "The guide explains the new option."',
+    '- **File count**: "At most five files change."',
+    '- **Record of a past event**: "The previous phase was approved." If that did not happen, no work can make it true.',
+  ].join('\n'),
+};
+
 // The two reviewer catalogues, selected by `mode`. Each finder agent reviews
 // exactly one reviewer's dimension; a refuter that made none of the claims then
 // checks them.
@@ -159,24 +196,27 @@ const DIMENSIONS = {
     //|code| **Code reviewers** (`mode: 'code'`):
     //|code|
     //|code| - **ac** — include it on any implementation review; omit it only when
-    //|code|   the target states no acceptance criteria. For each acceptance criterion, rate PASS / FAIL /
-    //|code|   PARTIAL with evidence (file:line, test name). The per-criterion table is
-    //|code|   the contract and is reported intact. **Deferrals:** a criterion is
-    //|code|   honored as scoped only when the body declares the deferral
-    //|code|   OUTSIDE the criterion itself — e.g. an Approach or Out-of-scope note —
-    //|code|   and the criterion's own wording already excludes the deferred part; rate
-    //|code|   it PASS as scoped. A caveat or exception written INSIDE the criterion
-    //|code|   text itself ("supports all operators except regex, deferred to phase 2")
-    //|code|   is still unmet, whether or not it is also named as a deferral elsewhere.
-    //|code|   A criterion caveated or deferred for the first time in the implementation
-    //|code|   diff or its commentary, with no antecedent in the body, is likewise unmet:
-    //|code|   rate it FAIL or PARTIAL in the table, never PASS. How a criterion is
-    //|code|   worded is an observation.
+    //|code|   the target states no acceptance criteria. It judges each criterion by what a
+    //|code|   command shows, and returns one row for each:
+    //|code|
+    //|code|   | Verdict | Meaning | The row carries |
+    //|code|   |---|---|---|
+    //|code|   | `demonstrated` | a command shows that the criterion holds | the command and its output |
+    //|code|   | `failed` | a command shows that it does not hold | the same, and the code at fault |
+    //|code|   | `not-demonstrable` | no command can show it either way | why, and a proposed rewrite |
+    //|code|
+    //|code|   The reviewer does not run the command: the output is what the code shows it
+    //|code|   prints. A command that only reads text shows no behaviour, so a criterion
+    //|code|   that only such a command could show is `not-demonstrable`. Text the item
+    //|code|   marks as optional or as a suggestion is no criterion. A part that the item or
+    //|code|   its approved plan declares deferred, inside the criterion or outside it, makes
+    //|code|   the row `not-demonstrable`, with a rewrite that states what is delivered. A
+    //|code|   deferral that appears only in the diff or its commentary declares nothing: the
+    //|code|   missing behaviour is `failed`.
     {
       key: 'ac',
       title: 'AC compliance',
-      focus:
-        'For each acceptance criterion in the target, rate PASS / FAIL / PARTIAL with evidence (file:line, test name). A criterion that is ambiguous or untestable as worded is an observation about its wording.',
+      focus: 'Judge whether the change meets each acceptance criterion of the target.',
     },
     //|code| - **correctness** — include it on every implementation review; there is no
     //|code|   diff shape that makes logic errors uninteresting. Logic bugs, edge cases, race conditions, and
@@ -284,17 +324,12 @@ const DIMENSIONS = {
         "A finding here is a claim that an attacker can do something they should not be able to do, and you must be able to point at the code that grants it — not lint, not style, not \"consider using a safer API\". A vulnerability is a complete path from an attacker-controlled source to a dangerous operation with no effective check in between; anything less is an observation. Distrust comments claiming a value was already validated upstream — verify it in code or do not rely on it. Work these categories: injection (untrusted input reaching an interpreter, shell, query, template, or deserializer), authorization (a check missing, bypassable, or applied to the wrong subject — including traversal, confused-deputy, server-side request forgery, and time-of-check/time-of-use races), memory (a language-level memory, lifetime, or type-safety invariant broken, including at foreign-function boundaries), crypto (weak or misused primitives, reused key material, hardcoded secrets, timing side channels), exposure (secrets or internals reaching logs, errors, commits, or overly permissive files and resources). Put the matching slug in the optional `category` field — e.g. command-injection, path-traversal, unsafe-ffi, hardcoded-secret, info-disclosure. A path you can demonstrate, from the attacker to the effect, is a defect whose reproduction shows the effect. Defense in depth and hygiene is an observation. Where the project states a security convention — how an escape hatch out of the language's own safety guarantees must be justified, how secrets are handled, how subprocesses are invoked — judge against it: breaking it is a violation.",
     },
     //|code|
-    //|code| **Why `ac` and `correctness` are NOT merged into one always-on finder.**
-    //|code| Plan mode's always-on lenses all resolve the SAME findings schema, which is
-    //|code| what makes merging them into one agent even conceivable. Code mode's two are
-    //|code| not symmetric with them. `ac` is the ONE dimension that resolves the
-    //|code| AC-review schema instead of the findings schema, and its per-criterion `ac`
-    //|code| table is the structured side-channel the verdict consumes **directly** — a
-    //|code| channel that is no finding and is never refuted. Folding `ac` into a shared findings stream would
-    //|code| route the acceptance-criteria contract through exactly the path it was
-    //|code| deliberately kept out of, and would force a union schema on the merged
-    //|code| agent. So the two stay separate agents, and this is a decision rather than
-    //|code| an oversight.
+    //|code| **Why `ac` and `correctness` are NOT merged into one always-on finder.** Their
+    //|code| replies differ. `ac` owes a verdict on every criterion, the ones that hold
+    //|code| included, and the table of those verdicts is the evidence that the item was
+    //|code| judged at all: without it nothing is approved. `correctness` reports only what
+    //|code| is wrong. A row that failed is a defect like any other, so the two may report
+    //|code| the same failure, and consolidation makes one of it.
   ],
   plan: [
     //|plan|
@@ -336,20 +371,21 @@ const DIMENSIONS = {
       focus:
         'Judge whether the document states WHAT is to be true when the item is done, completely enough that the right thing gets built. Two sections that contradict each other are a defect. So is a premise the document states as existing — a file, a symbol, a behaviour — that the tree does not have and whose origin nothing declares. Something an implementer needs to know about WHAT is being built that the document leaves out (the outcome, the affected surfaces, constraints on the outcome, dependencies) is an observation, unless two quoted passages contradict each other over it. If the document under review is a roadmap body, also ask whether its phase list as a whole accounts for the outcome the roadmap states. Implementation detail in the document is an observation too: file-by-file edits, code, or decisions that whoever carries the work out could safely make. An Approach section that states strategy and constraints is expected and is not a finding. Do not raise a missing implementation step or design decision, the verifiability of the acceptance criteria, or the sizing of the item — other reviewers own those, and how to build it is the implementation plan\'s job. Never guess intent.',
     },
-    //|plan| - **acceptance-criteria** — judges each criterion against three
-    //|plan|   properties: it states **one observable outcome in positive form**; any
-    //|plan|   **bound on its scope is carried by the criterion itself**; and a
-    //|plan|   **known gap is declared outside the criterion** (in an Approach or
-    //|plan|   out-of-scope note), never as a caveat inside it. A criterion that
-    //|plan|   contradicts another, or that the Approach makes unsatisfiable, is a
-    //|plan|   defect. One that breaks a rule the project has written about criteria is
-    //|plan|   a violation. Its wording is an observation. It does not raise whether
-    //|plan|   these are the right criteria for the goal, implementation, or sizing.
+    //|plan| - **acceptance-criteria** — judges each criterion by the rules below and
+    //|plan|   returns one row for each. `demonstrated`: it states observable behaviour, and
+    //|plan|   the row names the command or test that would show it. `failed`: it
+    //|plan|   contradicts another criterion, or the document's own Approach makes it
+    //|plan|   unsatisfiable; the row quotes both passages, and the claim is checked like
+    //|plan|   any other contradiction. `not-demonstrable`: it has one of the shapes to
+    //|plan|   avoid or breaks another rule; the row names which and proposes the text, and
+    //|plan|   it is an observation. A criterion that breaks a rule the project has written
+    //|plan|   about criteria is also a violation. It does not raise whether these are the
+    //|plan|   right criteria for the goal, implementation, or sizing.
     {
       key: 'acceptance-criteria',
       title: 'Acceptance criteria',
       focus:
-        'Judge each acceptance criterion in the document against three properties. FIRST, it states ONE observable outcome in positive form: something that can be seen to be true when the work is done — not a prohibition, not an activity, and not several outcomes joined together. SECOND, any bound on its scope is carried by the criterion\'s own wording, so it can be judged done without outside context or later clarification. THIRD, a gap the author already knows about is declared OUTSIDE the criterion — in an Approach or out-of-scope note that names the deferred work — never as a caveat or exception written inside the criterion itself. A criterion that contradicts another one, or that the document\'s own Approach makes unsatisfiable, is a defect: quote both passages. A criterion that breaks a rule the project has written about acceptance criteria is a violation of that rule. A criterion that fails one of the three properties with no such rule, or a document that states no criteria, is an observation that says which property and why. Do not raise whether these are the right criteria for the goal, how the item will be implemented, or the sizing of the item — other reviewers own those.',
+        'Judge whether each acceptance criterion of the document can be met, and can be shown to be met. Do not raise whether these are the right criteria for the goal, how the item will be implemented, or the sizing of the item — other reviewers own those.',
     },
     //|plan| - **intent-alignment** — runs on a phase whose parent roadmap records a
     //|plan|   `## Intent` section (the caller says so with `intentRecorded: true`;
@@ -429,6 +465,12 @@ const DIMENSIONS = {
       focus:
         "Judge the plan against the conventions and constraints the project states. A step that breaks a written rule is a violation of it. A step that would add one of the structural problems below needs no written rule. A stylistic preference is an observation. Judge the plan also against the project's premises: a step that exposes something to a party the project does not trust, or defends against one it does, is a finding. A premise is cited in `premise`; it is a fact and not a rule, so nothing violates it.",
     },
+    //|plan|
+    //|plan| **Rules for writing a roadmap or a phase.** The `specification` reviewer
+    //|plan| judges an item document by the sections below, and `acceptance-criteria` by
+    //|plan| the rules for a criterion.
+    //|plan|
+    //|plan| {authoring}
     //|plan|
     //|plan| **Plan target types.** A plan review targets a `roadmap` (its own body,
     //|plan| plus every phase reviewed individually), a `phase`, a `task`, or an
@@ -966,40 +1008,39 @@ function kindsBlock(mode, dim, context) {
   ];
 }
 
+// criteriaBlock(mode) — what the reviewer that `returnsCriteria` is told about its table.
+function criteriaBlock(mode) {
+  const intro =
+    'Return one row in `ac` for every acceptance criterion of the document, in its order. `criterion` is the text, verbatim, and `verdict` is one of three:';
+  const once = 'A `failed` criterion goes in its row and is not repeated in `findings`, which is for what no single criterion covers.';
+  if (mode === 'plan') {
+    return [
+      intro,
+      '- `demonstrated`: it states behaviour that can be observed once the work is done. Carry `command`, the command or test that would show it.',
+      '- `failed`: it cannot be met, because it contradicts another criterion or because the document\'s own Approach makes it unsatisfiable. Carry `places`, with both passages quoted, and `why`.',
+      '- `not-demonstrable`: it has one of the five shapes to avoid, or it breaks another of the rules below. Carry `why`, which names the shape or the rule, and `rewrite`, the criterion you propose instead.',
+      'A row MAY also carry `start_line` and `end_line`, the lines of the criterion.',
+      once + ' A criterion that breaks a rule the project has written about criteria is also a `violation` there. When the document states no criteria, return an empty `ac` and report that as an `observation`.',
+      'THE RULES FOR A CRITERION:\n' + AUTHORING.criteria,
+    ];
+  }
+  return [
+    intro,
+    '- `demonstrated`: a command shows that the criterion holds. Carry `command` and `output`.',
+    '- `failed`: a command shows that it does not hold. Carry `command`, `output`, `location` (the `path:line` of the code at fault) and `why`. Another agent runs the command, and the work goes back only when it sees the failure too.',
+    '- `not-demonstrable`: no command can show it either way, because it is about a process, is out of date, or cannot be met as written. Carry `why`, and `rewrite`, the criterion you propose instead.',
+    '`command` is a test or a short script, under the rules for a `reproduction` command. You do NOT run it: `output` is what the code shows it prints. A command that only reads text (`cat`, `grep`) shows no behaviour, so a criterion that only such a command could show is `not-demonstrable`.',
+    'Judge only what the item requires. Text it marks as optional or as a suggestion ("consider ...") is no criterion. A part that the item or its approved plan declares deferred, inside the criterion or outside it, makes the row `not-demonstrable`, with a `rewrite` that states what is delivered. A deferral that appears only in the diff or its commentary declares nothing: the missing behaviour is `failed`.',
+    once + ' Leave `ac` empty only when the target states no acceptance criteria, and report that as an `observation`.',
+  ];
+}
+
 function findPrompt(mode, dim, context) {
   const target = reviewTargetBlock(mode, context);
   const diffHint =
     mode === 'code'
       ? 'Inspect the implementation diff (use git log / git diff in the worktree).'
       : 'Inspect the plan document text.';
-  // The `ac` dimension in `code` mode is the ONE dimension that returns
-  // structured data (the AC_REVIEW_SCHEMA shape) instead of a bare findings
-  // array — classifyOutcome consumes its `ac` table directly, never through a
-  // finding. Every other dimension (including `ac` in `plan` mode, which does
-  // not exist) is unaffected.
-  if (mode === 'code' && dim.key === 'ac') {
-    return [
-      'You are a READ-ONLY reviewer. Do not edit any files.',
-      'Review target: ' + target + '.',
-      diffHint,
-      'Your single dimension is ' + dim.title + ' (' + dim.key + '). ' + dim.focus,
-      INJECTION_HYGIENE,
-      ...guidanceBlock('find', dim, context),
-      ...settledBlock('find', context),
-      CANNOT_START_CLAUSE,
-      ASSUMED_ATTACKER,
-      ...kindsBlock(mode, dim, context),
-      'Report only findings you can back with concrete evidence. One strong finding beats five weak ones.',
-      'Return JSON matching the AC_REVIEW schema: an `ac` array with ONE entry per acceptance criterion — ' +
-        'criterion, status (PASS|FAIL|PARTIAL), and evidence (file:line, test name) — plus an OPTIONAL ' +
-        '`findings` array, each with id, kind, concern, location, what_fails, why, recommendation and what its kind asks for, for what does not reduce to a ' +
-        "single criterion's status.",
-      DOCUMENT_FINDING_PATH,
-      'Take the criterion identities from the target item\'s own acceptance-criteria section, verbatim, in the order they appear there — return exactly one `ac` row per criterion.',
-      'Only leave `ac` empty if the target states no acceptance criteria at all — report that itself as a `findings` entry.',
-      'A criterion is honored as scoped only when the body you read above declares the deferral OUTSIDE the criterion itself — e.g. an Approach or Out-of-scope note — and the criterion\'s own wording already excludes the deferred part; rate it PASS as scoped. A caveat or exception written INSIDE the criterion text itself ("supports all operators except regex, deferred to phase 2") is still unmet, whether or not it is also named as a deferral elsewhere. A criterion caveated or deferred for the first time in the implementation diff or its commentary, with no antecedent in the body, is likewise unmet: rate it FAIL or PARTIAL in the ac table, never PASS, even if partially implemented.',
-    ].join('\n');
-  }
   const lines = [
     'You are a READ-ONLY reviewer. Do not edit any files.',
     'Review target: ' + target + '.',
@@ -1014,8 +1055,12 @@ function findPrompt(mode, dim, context) {
     CANNOT_START_CLAUSE,
     ASSUMED_ATTACKER,
     ...kindsBlock(mode, dim, context),
+    ...(returnsCriteria(mode, dim) ? criteriaBlock(mode) : []),
+    ...(mode === 'plan' && dim.key === 'specification'
+      ? ['THE SECTIONS OF AN ITEM DOCUMENT. A departure from them is an `observation`, unless the project has a rule of its own:\n' + AUTHORING.grammar]
+      : []),
     'Report only findings you can back with concrete evidence. One strong finding beats five weak ones.',
-    'Return JSON matching the schema: a `findings` array, each with id, kind, concern, location, what_fails, why, recommendation and what its kind asks for.'
+    'Return JSON matching the schema: ' + (returnsCriteria(mode, dim) ? 'the `ac` array and ' : '') + 'a `findings` array, each with id, kind, concern, location, what_fails, why, recommendation and what its kind asks for.'
   );
   if (mode === 'plan') {
     // LINE SPANS, NOT QUOTES, anchor a plan finding: a verbatim quote fails to
@@ -1171,25 +1216,27 @@ function findPrompt(mode, dim, context) {
 //|   consolidated and checked like any other finding. The pipeline does
 //|   not retry it; one that returns nothing is recorded under
 //|   `coverage.cross.failed` and named in the summary, but it neither blocks
-//|   automatic approval nor counts toward the every-dimension throw. Its AC rows
-//|   are never used.
-//|code| - A dimension that did not run produces **no AC table**, which is not the
-//|code|   same as a table with no FAIL/PARTIAL rows. The absent case is recorded and
-//|code|   named in the summary, and it does **not** count as an AC gap.
+//|   automatic approval nor counts toward the every-dimension throw. Its verdicts on
+//|   the acceptance criteria are claims like its findings: they are checked, and the
+//|   table stays that of the first reviewer.
+//|code| - An `ac` reviewer that did not run produces **no table of criteria**. The
+//|code|   review then escalates, and the summary says so.
 //| - Survivors are ordered: what holds the work back, what could not be run, then
 //|code|   out of scope, advisory and observations.
 //|plan|   observations.
-//|code| - The AC table is returned as **structured data**, separate from the
-//|code|   findings list — never folded into a finding. A FAIL/PARTIAL criterion is
-//|code|   checked directly against that table and is never refuted. Trade-off: a
-//|code|   hallucinated FAIL from the single `ac` finder can force a spurious rework with
-//|code|   no counter-check. The AC table and any `ac`-dimension `findings` entry about
-//|code|   the same criterion are two independent channels, not deduplicated against
-//|code|   each other.
-//|plan| - There is no acceptance-criteria pass/fail table at plan stage. An item
-//|plan|   document's criteria are judged by the **acceptance-criteria** reviewer, and
-//|plan|   whether an implementation plan says how each of them will be confirmed by the
-//|plan|   **confirmation** reviewer. Either surfaces as an ordinary finding.
+//| - **A criterion that is not demonstrated is a finding**, consolidated, checked and
+//|   recorded like the others. A `not-demonstrable` row is an observation whose
+//|   recommendation is the proposed rewrite. A `failed` row is a defect, and it holds the
+//|code|   work back only when a refuter ran its command and saw the failure. When the
+//|code|   command only reads text, or the refuter does not see the failure, the criterion
+//|code|   ends as `not-demonstrable` and the comment stays open. A failed criterion is
+//|code|   never out of scope.
+//|plan|   plan back only when a refuter agrees that both passages cannot hold. Otherwise
+//|plan|   the criterion ends as `not-demonstrable` and the comment stays open.
+//| - The table of criteria is returned beside the findings, each row with its final
+//|   verdict and, when it is a finding, what became of that.
+//|plan|   Only an item document has one: whether an implementation plan says how each
+//|plan|   criterion will be confirmed is for the **confirmation** reviewer.
 // refuterRows(units) — the findings of one refuter call as JSON. `finding` is the
 // pipeline's own reference, which the verdict names: two reviewers may use one `id`.
 // A merged unit hands over what every member showed, each beside the claim it was
@@ -1211,6 +1258,7 @@ function refuterRows(units) {
       end_line: f.end_line,
       what_fails: f.what_fails,
       why: f.why,
+      criteria: f.criteria,
       category: f.category,
       assumed_attacker: f.assumed_attacker,
       ...(f.reproductions ? { reproductions: f.reproductions } : { reproduction: f.reproduction }),
@@ -1271,6 +1319,7 @@ function defectRefutePrompt(units, context) {
     '- `not-reproduced`: you ran it and the failure did not appear. `found` says what happened instead.',
     '- `not-behavioral`: the command only reads text, such as source, prose, docs, templates or comments (`cat`, `grep`, printing a line). It shows no behaviour, however reliably it matches.',
     '- `could-not-run`: you could not run it, or must not. `found` says why, with the error.',
+    'A finding with `criteria` says that those acceptance criteria are not met: it is `confirmed` when the command shows that one of them does not hold.',
     ...REFUTER_RULES,
   ];
   // The scope question, asked only when there is a scope to judge by: the range of a
@@ -1366,9 +1415,9 @@ function planRefutePrompt(units, context) {
 //|
 //|code| 1. **escalated** — a selected reviewer did not run, or there is no
 //|code|    acceptance-criteria table: there is not enough evidence for a verdict.
-//|code| 2. **rework** — else if the structured AC table contains any FAIL or PARTIAL
-//|code|    criterion, or any finding is `confirmed`: a reproduced defect, a broken
-//|code|    `architecture` rule or a structural problem. The work goes back for another
+//|code| 2. **rework** — else if any finding is `confirmed`: a reproduced defect, a failed
+//|code|    acceptance criterion among them, a broken `architecture` rule or a structural
+//|code|    problem. The work goes back for another
 //|code|    round. This comes before the next rule because the review after a rework is a
 //|code|    full one, which raises an unchecked claim again.
 //|code| 3. **escalated** — else if a claim that could have held the work back is
@@ -1735,37 +1784,141 @@ function findingsSchema(mode, dim) {
   };
 }
 
-// JSON Schema a single AC-table row must satisfy — one entry per acceptance
-// criterion (see docs/workflow-schemas.md § AC_ENTRY).
-const AC_ENTRY_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['criterion', 'status', 'evidence'],
-  properties: {
-    criterion: { type: 'string', minLength: 1 },
-    status: { type: 'string', enum: ['PASS', 'FAIL', 'PARTIAL'] },
-    evidence: { type: 'string' },
-  },
-};
+// CRITERION_VERDICTS — what a reviewer may say about an acceptance criterion: a command
+// shows that it holds, a command shows that it does not, or no command can show either.
+const CRITERION_VERDICTS = ['demonstrated', 'failed', 'not-demonstrable'];
 
-// JSON Schema the `ac` dimension's finder is forced to satisfy in `code` mode
-// ONLY (see docs/workflow-schemas.md § AC_REVIEW_SCHEMA): the structured
-// per-criterion table (`ac`, required) plus an OPTIONAL `findings` array for what doesn't reduce to a single criterion's status.
-const AC_REVIEW_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['ac'],
-  properties: {
-    ac: { type: 'array', items: AC_ENTRY_SCHEMA },
-    findings: findingsField(findingSchema('code', { key: 'ac' })),
-    could_not_start: COULD_NOT_START,
-  },
-};
+// returnsCriteria(mode, dim) — does this reviewer owe the table of acceptance criteria?
+// One reviewer of each mode does, beside its findings.
+function returnsCriteria(mode, dim) {
+  return dim.key === (mode === 'plan' ? 'acceptance-criteria' : 'ac');
+}
+
+// acEntrySchema(mode) — JSON Schema of one row of that table, one for each criterion (see
+// docs/workflow-schemas.md § AC_ENTRY). Like a finding it is one flat object, and what a
+// verdict needs beyond the required fields is checked on receipt, by `criterionFinding`.
+function acEntrySchema(mode) {
+  const text = { type: 'string' };
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['criterion', 'verdict'],
+    properties: {
+      criterion: { type: 'string', minLength: 1 },
+      verdict: { type: 'string', enum: CRITERION_VERDICTS },
+      command: text,
+      why: text,
+      rewrite: text,
+      ...(mode === 'plan'
+        ? {
+            places: FINDING_PROPERTIES.shared.places,
+            start_line: FINDING_PROPERTIES.plan.start_line,
+            end_line: FINDING_PROPERTIES.plan.end_line,
+          }
+        : { output: text, location: text }),
+    },
+  };
+}
+
+// acReviewSchema(mode) — the whole reply of the reviewer that owes the table (see
+// docs/workflow-schemas.md § AC_REVIEW): `ac`, and OPTIONAL `findings` for what no
+// single criterion covers.
+function acReviewSchema(mode) {
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['ac'],
+    properties: {
+      ac: { type: 'array', items: acEntrySchema(mode) },
+      findings: findingsField(findingSchema(mode, { key: mode === 'plan' ? 'acceptance-criteria' : 'ac' })),
+      could_not_start: COULD_NOT_START,
+    },
+  };
+}
+
+// usableCriteria(rows) — is this a table of criteria the pipeline can read? Every row
+// names its criterion and has one of the three verdicts. An empty table is one too.
+function usableCriteria(rows) {
+  return (
+    Array.isArray(rows) &&
+    rows.every((row) => !!row && nonBlank(row.criterion) !== undefined && CRITERION_VERDICTS.indexOf(row.verdict) !== -1)
+  );
+}
+
+// criterionFinding(row, n, mode, dim, context) — the finding that row `n` (from 1) of a
+// usable table comes to, or null for a criterion that is `demonstrated` with its
+// evidence. It goes through the intake of every other finding, so a `failed` row without
+// its evidence becomes an observation there. `criteria` is the pipeline's own marker: it
+// names the criteria a finding is about, and no reviewer can set it. Pure.
+function criterionFinding(row, n, mode, dim, context) {
+  const plan = mode === 'plan';
+  const command = nonBlank(row.command);
+  const output = plan ? undefined : nonBlank(row.output);
+  if (row.verdict === 'demonstrated' && command !== undefined && (plan || output !== undefined)) return null;
+  const claims = {
+    demonstrated: command === undefined ? 'no command was named that demonstrates: ' : 'a command was named that demonstrates it, but not its output: ',
+    failed: plan ? 'the document makes this criterion impossible to meet: ' : 'this criterion does not hold: ',
+    'not-demonstrable': 'no command can show: ',
+  };
+  const raw = {
+    id: 'criterion-' + n,
+    kind: row.verdict === 'failed' ? 'defect' : 'observation',
+    // Every later step reads this text: the consolidator, the comment, the summary and
+    // the comparison with an earlier round.
+    what_fails: claims[row.verdict] + persistHeaderValue(row.criterion) + (row.verdict === 'failed' && output !== undefined ? ' (observed: ' + persistHeaderValue(output) + ')' : ''),
+    why: row.why,
+    recommendation: row.rewrite,
+    location: row.location,
+    places: row.places,
+    start_line: row.start_line,
+    end_line: row.end_line,
+  };
+  if (row.verdict !== 'not-demonstrable' && (command !== undefined || output !== undefined)) {
+    raw.reproduction = { command: command, expected: row.criterion, observed: output };
+  }
+  return { ...intakeCandidate(raw, mode, dim, context), criteria: [row.criterion] };
+}
+
+// criterionVerdict(finding) — the final verdict on the criteria a finding is about. Only
+// a claim that nobody could check, or that was confirmed, still says that one failed.
+function criterionVerdict(finding) {
+  return finding.kind === 'observation' ? 'not-demonstrable' : 'failed';
+}
+
+// settleCriteria(rows, findings) — the table of record: each row as the reviewer gave it,
+// with what became of the claim about it. `findings` are all graded findings. A row that
+// one of them is about gets its `finding` id, `disposition`, `found` and final `verdict`,
+// and `claimed` when that is not what the reviewer said.
+//
+// The rows are the same-provider reviewer's, so its own finding, or the merged unit that
+// contains it, settles a row. A finding that only a cross-provider reviewer made about the
+// criterion changes the row when it is `confirmed`, and otherwise says nothing about it: a
+// claim that was rejected or never checked must not undo a `demonstrated`. When several
+// findings remain, the first by the order of DISPOSITIONS counts. Pure.
+function settleCriteria(rows, findings) {
+  const rank = (f) => DISPOSITIONS.indexOf(f.disposition);
+  return rows.map((row) => {
+    const about = (list) => (list || []).indexOf(row.criterion) !== -1;
+    const finding = findings
+      .filter((f) => about(f.criteria) && (f.disposition === 'confirmed' || !(f.crossFind || about(f.crossCriteria))))
+      .sort((a, b) => rank(a) - rank(b))[0];
+    if (!finding) return row;
+    const verdict = criterionVerdict(finding);
+    return {
+      ...row,
+      verdict: verdict,
+      ...(verdict !== row.verdict ? { claimed: row.verdict } : {}),
+      finding: finding.id,
+      disposition: finding.disposition,
+      ...(finding.found ? { found: finding.found } : {}),
+    };
+  });
+}
 
 // finderSchema(mode, dim) — the schema `dim`'s finder has to satisfy, whichever
 // of the first, retry or cross-provider dispatch it is.
 function finderSchema(mode, dim) {
-  return mode === 'code' && dim.key === 'ac' ? AC_REVIEW_SCHEMA : findingsSchema(mode, dim);
+  return returnsCriteria(mode, dim) ? acReviewSchema(mode) : findingsSchema(mode, dim);
 }
 
 // verdictsSchema(verdicts, extra) — the reply of a refuter: one entry for each finding
@@ -1874,14 +2027,18 @@ function applyVerdict(finding, verdict, mode, context) {
   const repeats = settledRepeat(verdict, context);
   if (citesPremise(verdict)) graded.premise = { document: verdict.premise.document, anchor: verdict.premise.anchor };
   if (repeats !== null) graded.repeats = repeats;
-  if (isDowngraded(graded) || ['not-behavioral', 'pre-existing', 'declared'].indexOf(verdict.verdict) !== -1) {
+  // A criterion that a reviewer calls failed and a refuter does not is still in doubt, so
+  // the claim stays open as an observation instead of being closed.
+  const doubted = !!finding.criteria && verdict.verdict === 'not-reproduced';
+  if (doubted || isDowngraded(graded) || ['not-behavioral', 'pre-existing', 'declared'].indexOf(verdict.verdict) !== -1) {
     return { ...asObservation(graded), disposition: 'observation' };
   }
   let disposition = verdict.verdict;
   if (disposition === 'confirmed' && mode === 'plan') {
     if (finding.kind === 'defect' && verdict.contradicts_intent === true) graded.contradictsIntent = true;
   } else if (disposition === 'confirmed') {
-    if (finding.kind === 'defect' && verdict.inScope === false) disposition = 'out-of-scope';
+    // A criterion of the item is in scope whatever the plan covers.
+    if (finding.kind === 'defect' && verdict.inScope === false && !finding.criteria) disposition = 'out-of-scope';
     if (finding.kind === 'violation' && finding.rule.kind !== 'architecture') disposition = 'advisory';
   }
   return { ...graded, disposition: disposition };
@@ -2192,7 +2349,9 @@ function checkPartition(reply, ids) {
 // handed beside the unit's own (see `refuterRows`). `assumed_attacker` is taken from
 // another member when the representative names none. A merged defect of a code review
 // carries the reproduction of every member, because one that shows the failure is
-// enough to confirm it.
+// enough to confirm it. A unit is about the acceptance criteria of every member;
+// `crossCriteria` names those that only a cross-provider member is about, which
+// `settleCriteria` has to tell apart.
 //
 // The unit takes the `order` of its representative, so ordering stays total and
 // deterministic given the assignment.
@@ -2214,6 +2373,12 @@ function mergeCluster(members, why) {
   const attacker = sorted.map((m) => m.finding.assumed_attacker).filter(Boolean)[0];
   if (attacker) finding.assumed_attacker = attacker;
   if (finding.kind === 'defect' && finding.reproduction) finding.reproductions = sorted.map((m) => m.finding.reproduction);
+  const criteriaOf = (list) => Array.from(new Set(list.flatMap((m) => m.finding.criteria || [])));
+  const criteria = criteriaOf(sorted);
+  if (criteria.length) finding.criteria = criteria;
+  const own = criteriaOf(sorted.filter((m) => !m.finding.crossFind));
+  const cross = criteria.filter((criterion) => own.indexOf(criterion) === -1);
+  if (cross.length) finding.crossCriteria = cross;
   return { ...rep, finding: finding };
 }
 
@@ -2543,23 +2708,6 @@ function hasBlocking(findings) {
   return (Array.isArray(findings) ? findings : []).some((f) => !!f && f.disposition === 'confirmed');
 }
 
-// acTableHasGap(acTable) — does a structured AC table (the `ac` dimension's
-// code-mode output, see AC_REVIEW_SCHEMA) contain any FAIL or PARTIAL
-// criterion? An empty or absent table is NOT a gap — plan mode never sets one,
-// and a code review whose `ac` dimension didn't run or whose finder failed to
-// resolve a table must not be treated as if it found a defect.
-//
-// This contract is correct FOR A TABLE THAT EXISTS and is deliberately NOT
-// widened: `acTableHasGap(null) === false` both when the table is genuinely
-// clean and when the `ac` dimension never ran. Telling ABSENT from CLEAN is the
-// job of a different channel — `coverage.acTableAbsent` (see
-// buildReviewPipeline), which is recorded and named in the summary but never
-// gates. Do not re-conflate the two here.
-function acTableHasGap(acTable) {
-  const list = Array.isArray(acTable) ? acTable : [];
-  return list.some((entry) => entry && (entry.status === 'FAIL' || entry.status === 'PARTIAL'));
-}
-
 // summarizeFindings(findings) — a deterministic one-line label. The array is
 // assumed already ranked, so the top finding is list[0].
 function summarizeFindings(findings) {
@@ -2721,14 +2869,15 @@ function persistMemberLine(member) {
   );
 }
 
-// persistEvidence(finding) — the body lines on what was claimed and checked: what the
-// finding showed, what its refuter found and quoted, what it claimed to be before it
-// became an observation, and which findings were checked in the same call. `Observed:`
+// persistEvidence(finding) — the body lines on what was claimed and checked: the
+// acceptance criteria it is about with their final verdict, what the finding showed,
+// what its refuter found and quoted, what it claimed to be before it became an
+// observation, and which findings were checked in the same call. `Observed:`
 // is what the reviewer said would happen; what did happen is on the `Refuter:` line.
 // `parseCommentHeader` reads the `Rule:` line back. Pure.
 function persistEvidence(finding) {
   const f = finding;
-  const lines = [];
+  const lines = (f.criteria || []).map((criterion) => 'Criterion (' + criterionVerdict(f) + '): ' + persistHeaderValue(criterion));
   for (const r of f.reproductions || (f.reproduction ? [f.reproduction] : [])) {
     if (r.command) lines.push('Reproduction: ' + r.command);
     if (r.expected) lines.push('Expected: ' + r.expected);
@@ -3782,13 +3931,10 @@ function persistReviewCommands(result, target, cfg, opts) {
     }
     cmds.push(cmd);
   }
-  // A REWORK WITH NOTHING TO ACT ON still gets one comment (see
-  // persistGateFinding): the acceptance table gated, no finding that gates
-  // survived, and a `request-changes` review that names no reason leaves triage
-  // nothing to rework. A failure-carrying ESCALATION gets one too, after its survivors,
-  // naming the failure verbatim. It is written like every other persisted comment — headered
-  // through formatCommentBody, whole-document on purpose — so it requests no
-  // anchor and is not counted below.
+  // AN ESCALATION THAT SAYS WHY gets one more comment after its survivors (see
+  // persistGateFinding), naming the cause and carrying a failure verbatim. It is written
+  // like every other persisted comment — headered through formatCommentBody,
+  // whole-document on purpose — so it requests no anchor and is not counted below.
   //
   // The corrections and the dropped findings follow it, written the same way: a
   // record of what the review looked at, not an anchor into the document, so none
@@ -3893,80 +4039,21 @@ function persistRequestsAnchor(finding, target, opts) {
 // so triage can tell the gate comment from a reviewer's finding.
 const PERSIST_GATE_FINDING_ID = 'review-gate';
 
-// persistGateFinding(result) — the finding-shaped object for a `rework` that
-// has NOTHING that gates, or null. A finding that is not `confirmed` is not what sent
-// the work back: an observation beside an unmet criterion is recorded, and triage does
-// not rework it.
+// persistGateFinding(result) — the finding-shaped object for an escalation that says why
+// (`persistEscalationCause`), or null. Whatever its survivors, a person has to decide, and
+// the review is the record of what. No other outcome needs one: a `rework` always has a
+// `confirmed` finding that says what to change.
 //
-// A code review can return `rework` with no surviving finding: the gate came
-// from the acceptance table (`acTableHasGap` — a FAIL/PARTIAL row forces rework
-// without ever becoming a finding), not from a finding. Persisted as it stood,
-// that was a `request-changes` review with zero comments — nothing for triage
-// to resolve, and no way to add an explanation once the review was submitted.
-// So `persistReviewCommands` writes this as ONE ordinary comment, and every
-// `request-changes` review reads the same way to triage.
-//
-// Returns null unless `result.outcome === 'rework'` and no survivor is `confirmed`.
-// It names every FAIL / PARTIAL row of `result.evidence.acTable` — criterion,
-// status and the row's evidence. With no such row it says the review evidence
-// is incomplete when `reviewersReported(result.evidence)` is false, and
-// otherwise that the outcome was `rework` with no finding or unmet criterion
-// supplied. `what_fails` is ONE line (`persistHeaderValue`), so a row's
-// multi-line evidence cannot break the comment body's `What fails: ` line.
-//
-// AN ESCALATION THAT SAYS WHY (`persistEscalationCause`) gets the comment too,
-// whatever its survivors: a person has to decide, and the review is the record of what.
 // `what_fails` reads `The review escalated: <cause>` and, when `result.evidence` is
 // present (code mode), appends the causes named by that evidence — the
 // acceptance-criteria table state and the coverage clause (`coverageSummaryClause`,
-// reused). Plan mode passes no evidence and gets the cause alone. `why` carries a
-// `failure` untouched, so a multi-line engine error is recorded verbatim. An
-// `escalated` result with neither still returns null. Pure and total.
+// reused). Plan mode passes no evidence and gets the cause alone. It is ONE line
+// (`persistHeaderValue`), which keeps the comment body's `What fails: ` line whole. `why`
+// carries a `failure` untouched, so a multi-line engine error is recorded verbatim. Pure
+// and total.
 function persistGateFinding(result) {
   const r = result || {};
-  if (r.outcome === 'escalated' && persistEscalationCause(r) !== '') return persistEscalationFinding(r);
-  const survivors = persistReviewSurvivors(r);
-  if (r.outcome !== 'rework' || hasBlocking(survivors)) return null;
-  const nothing = survivors.length === 0 ? 'no surviving finding' : 'no finding that gates';
-  const evidence = r.evidence || null;
-  const table = evidence && Array.isArray(evidence.acTable) ? evidence.acTable : [];
-  const unmet = table.filter((row) => row && (row.status === 'FAIL' || row.status === 'PARTIAL'));
-  let what;
-  if (unmet.length > 0) {
-    what =
-      'The review returned rework with ' +
-      nothing +
-      ': ' +
-      unmet.length +
-      ' acceptance criteri' +
-      (unmet.length === 1 ? 'on is' : 'a are') +
-      ' unmet. ' +
-      unmet
-        .map((row) => '[' + row.status + '] ' + String(row.criterion) + ' — evidence: ' + String(row.evidence === undefined || row.evidence === null ? '' : row.evidence))
-        .join('; ');
-  } else if (!reviewersReported(evidence)) {
-    what =
-      'The review returned rework with ' +
-      nothing +
-      ' and no unmet acceptance criterion: the review evidence is incomplete (a complete acceptance-criteria table and reviewer coverage record were not supplied).';
-  } else {
-    what =
-      survivors.length === 0
-        ? 'The review returned rework, but no finding and no unmet acceptance criterion was supplied.'
-        : 'The review returned rework with ' + nothing + ', and no unmet acceptance criterion was supplied.';
-  }
-  return {
-    id: PERSIST_GATE_FINDING_ID,
-    concern: 'ac',
-    kind: 'gate',
-    what_fails: persistHeaderValue(what),
-    disposition: 'gate',
-  };
-}
-
-// persistEscalationFinding(result) — the gate finding for an escalation that says why
-// (see persistGateFinding).
-function persistEscalationFinding(r) {
+  if (r.outcome !== 'escalated' || persistEscalationCause(r) === '') return null;
   const evidence = r.evidence || null;
   let what = 'The review escalated: ' + persistEscalationCause(r);
   if (evidence) {
@@ -4082,9 +4169,8 @@ function codeReviewRounds(input) {
 // classifyOutcome — the total, deterministic decision tree. Returns one of the
 // OUTCOMES: 'escalated' | 'reviewed' | 'rework'.
 //
-// `input.acTable` is the structured AC table belonging to the LAST completed
-// code round (see AC_REVIEW_SCHEMA / acTableHasGap). It is checked directly,
-// independent of the findings.
+// AN UNMET CRITERION IS A FINDING like any other (see criterionFinding), so the findings
+// decide alone. The table of criteria counts only as evidence that somebody judged them.
 //
 // REWORK COMES BEFORE AN UNCHECKED CLAIM. A claim nobody could check
 // (`couldHaveGated`) needs a person, but when something else already sends the work
@@ -4125,10 +4211,8 @@ function reviewersReported(evidence) {
   if (!evidence) return false;
   const coverage = evidence.coverage && (evidence.coverage.last || evidence.coverage);
   const ac = evidence.acTable;
-  const acComplete = !!(coverage && coverage.acDimensionRan === true &&
-    Array.isArray(ac) && ac.length > 0 && new Set(ac.map(row => row && row.criterion)).size === ac.length &&
-    ac.every((row) => row && typeof row.criterion === 'string' && row.criterion.trim().length > 0 &&
-      typeof row.evidence === 'string' && row.evidence.trim().length > 0 && ['PASS', 'FAIL', 'PARTIAL'].includes(row.status)));
+  const acComplete = !!(coverage && coverage.acDimensionRan === true && usableCriteria(ac) &&
+    ac.length > 0 && new Set(ac.map((row) => row.criterion)).size === ac.length);
   return !!(coverage && coverage.complete === true && (coverage.followUp === true || acComplete));
 }
 
@@ -4170,16 +4254,13 @@ function classifyOutcome(input) {
   const planFindings = i.planFindings || [];
   // 1. Plan gate: a confirmed plan finding escalates before any implementation.
   if (hasBlocking(planFindings)) return 'escalated';
-  // 2. AC-table gate: a FAIL/PARTIAL criterion mechanically forces rework,
-  //    independent of the findings.
-  if (acTableHasGap(i.acTable)) return 'rework';
-  // 3. Plan approved → implement ran → code-review ran (once per round). The
+  // 2. Plan approved → implement ran → code-review ran (once per round). The
   //    LAST review's findings decide, for any number of rework rounds including
   //    zero: one that gates → rework.
   const rounds = codeReviewRounds(i);
   const last = rounds[rounds.length - 1] || [];
   if (hasBlocking(last)) return 'rework';
-  // 4. A claim that could have gated and that nobody could check goes to a person.
+  // 3. A claim that could have gated and that nobody could check goes to a person.
   return last.some((f) => couldHaveGated(f, 'code')) ? 'escalated' : 'reviewed';
 }
 
@@ -4389,20 +4470,20 @@ async function checkClaims(units, mode, context, o) {
 //      or all of them when no kind is stated),
 //   2. runs one finder agent per selected reviewer IN PARALLEL (stage 1),
 //      RETRYING a finder that resolves null, or says that it could not start,
-//      exactly once — in `code` mode the
-//      `ac` dimension's finder returns the AC_REVIEW_SCHEMA shape instead of a
-//      bare findings array, and its `ac` table is captured,
+//      exactly once — the reviewer that `returnsCriteria` also returns a table of
+//      the acceptance criteria, which is captured,
 //   3. BARRIERS on stage 1 and flattens every dimension's findings into ONE
-//      unit-wide candidate list,
+//      unit-wide candidate list, the criteria that were not demonstrated among them
+//      (see criterionFinding),
 //   4. CONSOLIDATES that list (see consolidateCandidates): one consolidator
 //      agent — skipped below 2 candidates — clusters duplicates of the same
 //      defect into merged UNITS, failing open to all singletons on any bad or
 //      missing reply,
 //   5. checks every claim, whatever their number (see checkClaims),
 //   6. returns `{ survivors, acTable, consolidation, coverage, record }` — survivors
-//      are everything but `not-reproduced`, ordered by disposition; the captured AC
-//      table (`null` in `plan` mode, or if the `ac` dimension didn't run or its finder
-//      failed to resolve a table); `consolidation`, `{ produced, units, collapsed,
+//      are everything but `not-reproduced`, ordered by disposition; the table of
+//      acceptance criteria with what became of each (see settleCriteria), or `null` when
+//      no reviewer of the run returned one; `consolidation`, `{ produced, units, collapsed,
 //      clustering }`; the per-dimension PARTICIPATION accounting (see the `coverage`
 //      object below, and buildReviewCoverage / coverageSummaryClause for its
 //      projections); and the account of every finding produced, the dropped ones and
@@ -4471,8 +4552,8 @@ function buildReviewPipeline(mode, deps) {
   // Every finder dispatch goes through here, so everything below sees only flat
   // `findings`.
   const _finder = async (prompt, opts) => unwrapFindings(await _agent(prompt, opts));
-  // Is `found.findings` usable? The code-mode `ac` finder may leave it out; one
-  // that is present and not an array is malformed, never "found nothing".
+  // Is `found.findings` usable? The reviewer that `returnsCriteria` may leave it out;
+  // one that is present and not an array is malformed, never "found nothing".
   const findingsOk = (found, optional) =>
     Array.isArray(found.findings) || (optional && found.findings === undefined);
 
@@ -4513,17 +4594,9 @@ function buildReviewPipeline(mode, deps) {
     const crossFindModel =
       typeof ctx.crossFindModel === 'string' && ctx.crossFindModel.trim() !== '' ? ctx.crossFindModel.trim() : null;
     const crossFindEffortOpt = effortOption(resolveEffort(ctx.crossFindEffort, 'crossFindEffort'));
-    // Captured the first (only) time the `ac` dimension's finder resolves a
-    // table in `code` mode. Stays `null` in `plan` mode (the `ac` dimension
-    // does not exist there) and when the `ac` dimension didn't run or its
-    // finder failed to resolve a table. This is the STRUCTURED side-channel
-    // classifyOutcome consumes directly — never through a finding or its
-    // refutation.
-    //
-    // `null` here is AMBIGUOUS by design and always was: it means both "the
-    // table is clean" and "there is no table". The channel that tells those two
-    // apart is `coverage.acTableAbsent` below — NOT this variable, and not
-    // acTableHasGap, whose existing contract stays byte-unchanged.
+    // The rows of the one reviewer that `returnsCriteria`, once it has returned them.
+    // They stay `null` when it was not selected or did not run, which in a code review
+    // `coverage.acTableAbsent` below says out loud.
     let acTable = null;
     // Per-dimension PARTICIPATION record, allocated BEFORE the fan-out and keyed
     // by dimension INDEX — never by agent-completion order, or the returned
@@ -4545,7 +4618,7 @@ function buildReviewPipeline(mode, deps) {
     const sameThunks =
       dims.map((dim, di) => async () => {
         const rec = attempts[di];
-        const isAcDimension = mode === 'code' && dim.key === 'ac';
+        const criteria = returnsCriteria(mode, dim);
         // The schema is hoisted because the RETRY below reuses it; the LABEL is
         // written out literally at each call site (they must differ — the retry
         // suffixes `:retry` so the runtime can never collide the two attempts),
@@ -4636,15 +4709,12 @@ function buildReviewPipeline(mode, deps) {
         // `{ ac: [], findings: [] }`) counts as participation: the dimension ran
         // and found nothing. Only null/undefined and a reply with `could_not_start`
         // are non-participation.
-        if ((isAcDimension && (!Array.isArray(found.ac) || !found.ac.every((row) => row && typeof row.criterion === 'string' && typeof row.evidence === 'string' && row.evidence.trim().length > 0 && ['PASS', 'FAIL', 'PARTIAL'].includes(row.status)))) ||
-            !findingsOk(found, isAcDimension)) {
+        if ((criteria && !usableCriteria(found.ac)) || !findingsOk(found, criteria)) {
           rec.error = 'invalid structured output';
           throw new Error('invalid finder output for ' + dim.key);
         }
         rec.ran = true;
-        if (isAcDimension && found && Array.isArray(found.ac)) {
-          acTable = found.ac;
-        }
+        if (criteria) acTable = found.ac;
         return found;
       });
     // One cross finder per selected dimension, on `crossFindModel`. ADDITIVE, so
@@ -4652,9 +4722,8 @@ function buildReviewPipeline(mode, deps) {
     // runtime already retries a rejected id before agent() resolves null, and a
     // lane-level retry would only double the cost of a misconfigured id. A null,
     // a throw or invalid output is recorded on `crossAttempts[di]` and the thunk
-    // returns null. Only its `findings` are used — in code mode the `ac` cross
-    // finder's AC rows are ignored, because the AC table bypasses the refuter
-    // and a cross-provider finding must never bypass it.
+    // returns null. Its rows on the acceptance criteria are candidates like its
+    // findings; the table of record stays the same-provider reviewer's.
     const crossThunks = crossFindModel
       ? dims.map((dim, di) => async () => {
           const rec = crossAttempts[di];
@@ -4679,16 +4748,13 @@ function buildReviewPipeline(mode, deps) {
             rec.error = 'could not start';
             return null;
           }
-          // Validate the shape the finder's schema requires: AC_REVIEW_SCHEMA
-          // requires only `ac` (its `findings` is optional), so a code-mode `ac`
-          // cross reply with no `findings` is healthy and contributes none.
-          const crossAc = mode === 'code' && dim.key === 'ac';
-          if ((crossAc && !Array.isArray(found.ac)) || !findingsOk(found, crossAc)) {
+          const criteria = returnsCriteria(mode, dim);
+          if ((criteria && !usableCriteria(found.ac)) || !findingsOk(found, criteria)) {
             rec.error = 'invalid structured output';
             return null;
           }
           rec.ran = true;
-          return crossAc && !Array.isArray(found.findings) ? { ...found, findings: [] } : found;
+          return found;
         })
       : [];
     const settled = await _parallel(sameThunks.concat(crossThunks));
@@ -4779,27 +4845,22 @@ function buildReviewPipeline(mode, deps) {
     // dimension never inflates `produced` with coverage it did not
     // provide. `order` is the flattened index, which identifies a candidate from here
     // on and keeps everything below in one order. Each finding goes through its intake
-    // (see intakeCandidate).
+    // (see intakeCandidate). The rows on the acceptance criteria come before the other
+    // findings of their reviewer.
     const candidates = [];
-    for (let di = 0; di < dims.length; di++) {
-      const dim = dims[di];
-      const found = perDimension[di];
-      const list = (found && found.findings) || [];
-      for (let fi = 0; fi < list.length; fi++) {
-        candidates.push({ order: candidates.length, finding: intakeCandidate(list[fi], mode, dim, ctx) });
-      }
-    }
+    const take = (dim, found, marker) => {
+      const rows = found && returnsCriteria(mode, dim) ? found.ac : [];
+      const own = rows
+        .map((row, i) => criterionFinding(row, i + 1, mode, dim, ctx))
+        .filter((finding) => finding !== null)
+        .concat(((found && found.findings) || []).map((raw) => intakeCandidate(raw, mode, dim, ctx)));
+      for (const finding of own) candidates.push({ order: candidates.length, finding: { ...finding, ...marker } });
+    };
+    dims.forEach((dim, di) => take(dim, perDimension[di], {}));
     // The cross pass's findings join the SAME list after the same-provider ones,
     // and so take the one consolidate → refute → filter path. The `crossFind` marker
     // makes their origin visible on survivors.
-    for (let di = 0; di < perCross.length; di++) {
-      const dim = dims[di];
-      const found = perCross[di];
-      const list = (found && found.findings) || [];
-      for (let fi = 0; fi < list.length; fi++) {
-        candidates.push({ order: candidates.length, finding: { ...intakeCandidate(list[fi], mode, dim, ctx), crossFind: true } });
-      }
-    }
+    perCross.forEach((found, di) => take(dims[di], found, { crossFind: true }));
 
     // CONSOLIDATION. Duplicates of one defect collapse into one UNIT, so they are
     // checked once instead of N times; everything below sees units, not raw findings. A
@@ -4835,7 +4896,7 @@ function buildReviewPipeline(mode, deps) {
     _log(mode + ' review: ' + recordSummary(record) + (clustering.failedOpen ? ' (consolidation failed open: ' + clustering.reason + ')' : '') + coverageSummaryClause(coverage));
     return {
       survivors: survivors,
-      acTable: acTable,
+      acTable: acTable === null ? null : settleCriteria(acTable, graded.map((g) => g.finding)),
       consolidation: { produced: candidates.length, units: units.length, collapsed: collapsed, clustering: clustering },
       coverage: coverage,
       record: record,
@@ -4982,8 +5043,8 @@ if (mode === 'plan' || !(isTask || hasPhaseIdentifiers)) {
     noWorktreeReason: 'reproductions were not run: a review without { roadmap, phase } or { task } pins no commit to run them at',
   })
   // This path returns `consolidation` and `coverage` beside `mode` and `survivors`, so a
-  // caller can see what was merged and which dimensions actually ran. acTable is
-  // discarded: it is irrelevant to this shape and always null in plan mode.
+  // caller can see what was merged and which dimensions actually ran. The table of
+  // criteria is left out: each criterion that was not demonstrated is a survivor.
   const { survivors, consolidation, coverage } = await runReview({
     ...context,
     reviewers: context.reviewers !== undefined ? context.reviewers : rawArgs.reviewers,
@@ -5194,7 +5255,7 @@ const reviewCoverage = buildReviewCoverage([review.coverage], null)
 const evidence = { coverage: review.coverage, acTable: review.acTable, survivors: survivors }
 // Classified BEFORE any write is even described, and never re-composed
 // afterwards: there is no persistence ack left to fold in.
-let outcome = classifyOutcome({ planFindings: [], codeReviews: [survivors], acTable: review.acTable, evidence: evidence })
+let outcome = classifyOutcome({ planFindings: [], codeReviews: [survivors], evidence: evidence })
 if (failure) outcome = 'escalated'
 // NAME what escalated rather than reporting the bare predicate: the evidence that is
 // missing, the reviewers that could not start with their error, and each claim nobody could check with the text of what stood in the way.
@@ -5290,7 +5351,6 @@ if (rawArgs.gate && source && !failure) {
 }
 
 let summary = failure ? 'code review incomplete: ' + failure : (outcome === 'reviewed' ? 'review clean: ' : 'code rework unresolved: ') + summarizeFindings(survivors)
-if (outcome === 'rework' && acTableHasGap(review.acTable)) summary += ' [unmet acceptance criteria]'
 summary += consolidationSummaryClause(review.consolidation) + coverageSummaryClause(reviewCoverage)
 const result = { ...(isTask ? { task: taskSlug } : { roadmap: roadmap, phase: phaseArg }), outcome: outcome,
   status: statusFor(outcome, kind), writesCompletion: writesCompletion(outcome), summary: summary,
@@ -5313,9 +5373,8 @@ if (persistCommands) {
   // ladder writes no note comment about lost anchors: `rdm review show`
   // reports their number as the review's `anchors_degraded`. A finding about
   // the item document or the plan lands as a document comment and is in
-  // neither count, and a `rework` with no surviving finding carries one
-  // comment naming what gated. An escalation's ladder records its findings
-  // and one comment naming the failure verbatim; it is still `request-changes`.
+  // neither count. An escalation's ladder records its findings and one comment
+  // naming the failure verbatim; it is still `request-changes`.
   result.persistCommands = persistCommands
   result.persistScript = persistCommands.join('\n')
   // `persistDegraded` is an informational BUILD-TIME preview of how many

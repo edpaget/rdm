@@ -16,28 +16,40 @@
 #
 # The tag is recognized only as the literal `code|` or `plan|` immediately after
 # `//|`, so shared prose must never begin with that text. One region pair, one
-# emitter, two skills per target — there is no second generator.
+# emitter — there is no second generator.
 #
 #   <!-- rdm:review-spec:begin ... -->
 #   <!-- rdm:review-spec:end -->
 #
-# in each consumer template. Everything outside those markers — the CLI tool
+# in each consumer template.
+#
+# The rules for writing a plan document are not prose of that kind but data: the
+# exported constant `AUTHORING` of the same module, which the review prompts use
+# too. `node` prints it, so a mode that needs it fails without node. A
+# `{authoring}` line in the plan prose is replaced by it, and `--mode roadmap`
+# stamps it alone between
+#
+#   <!-- rdm:authoring:begin ... -->
+#   <!-- rdm:authoring:end -->
+#
+# Everything outside the markers — the CLI tool
 # narrative, the `{proj_flag}` placeholder, model resolution prose — stays
 # hand-authored.
 #
 # Target axis: --target shipped|local (default: shipped).
 #
-#   shipped — rdm-ext-agent-config/src/templates/skill-{review,plan-review}-cli.md,
+#   shipped — rdm-ext-agent-config/src/templates/skill-{review,plan-review,roadmap}-cli.md,
 #             the templates baked into released binaries.
 #   local   — this repo's own dogfood skill copies,
-#             .claude/skills/{rdm-review,rdm-plan-review}/SKILL.md. Nothing else
-#             re-stamps these, so without this target they drift silently behind
-#             the canonical source.
+#             .claude/skills/{rdm-review,rdm-plan-review,rdm-roadmap}/SKILL.md.
+#             Nothing else re-stamps these, so without this target they drift
+#             silently behind the canonical source.
 #
 # `{rdm_bin}` placeholder: any example command in the source using `{rdm_bin}`
 # is substituted per target after extraction — `rdm` for --target shipped,
 # `./target/debug/rdm` for --target local (this repo's own hard dev-build rule).
-# A leftover, unsubstituted `{rdm_bin}` literal in generated output is an error.
+# A leftover, unsubstituted `{rdm_bin}` or `{authoring}` literal in generated
+# output is an error.
 # That substitution is the target's ONLY effect on the rendered prose: both
 # targets render the same spec text for a given mode.
 #
@@ -53,15 +65,15 @@
 # Modes:
 #   code (default) — consumers: skill-review-cli.md / rdm-review/SKILL.md
 #   plan           — consumers: skill-plan-review-cli.md / rdm-plan-review/SKILL.md
+#   roadmap        — consumers: skill-roadmap-cli.md / rdm-roadmap/SKILL.md, the
+#                    authoring rules alone
 #
-# Targets:
-#   shipped (default) — rdm-ext-agent-config/src/templates/skill-{review,plan-review}-cli.md
-#   local              — .claude/skills/{rdm-review,rdm-plan-review}/SKILL.md
+# Targets: shipped (default) and local, above.
 #
 # `--check` is what the Rust `workflow_review` tests
 # (rdm-cli/tests/workflow_review/generators.rs) run under `cargo nextest run`
 # to prove no template was hand-edited out of sync with the source of truth.
-# BOTH modes and BOTH targets are `--check`-gated there.
+# EVERY mode and BOTH targets are `--check`-gated there.
 
 set -eu
 
@@ -71,8 +83,6 @@ REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 SOURCE="$REPO_ROOT/.claude/workflows/lib/review.mjs"
 TEMPLATES="$REPO_ROOT/rdm-ext-agent-config/src/templates"
 SKILLS="$REPO_ROOT/.claude/skills"
-MARKER_BEGIN='<!-- rdm:review-spec:begin'
-MARKER_END='<!-- rdm:review-spec:end -->'
 
 CHECK=0
 MODE=code
@@ -92,7 +102,7 @@ while [ $# -gt 0 ]; do
         --target=*) TARGET="${1#--target=}" ;;
         *)
             echo "error: unknown argument: $1" >&2
-            echo "usage: gen-skill-review.sh [--check] [--mode code|plan] [--target shipped|local]" >&2
+            echo "usage: gen-skill-review.sh [--check] [--mode code|plan|roadmap] [--target shipped|local]" >&2
             exit 2
             ;;
     esac
@@ -110,13 +120,22 @@ esac
 case "$TARGET-$MODE" in
     shipped-code) set -- "$TEMPLATES/skill-review-cli.md" ;;
     shipped-plan) set -- "$TEMPLATES/skill-plan-review-cli.md" ;;
+    shipped-roadmap) set -- "$TEMPLATES/skill-roadmap-cli.md" ;;
     local-code) set -- "$SKILLS/rdm-review/SKILL.md" ;;
     local-plan) set -- "$SKILLS/rdm-plan-review/SKILL.md" ;;
+    local-roadmap) set -- "$SKILLS/rdm-roadmap/SKILL.md" ;;
     *)
-        echo "error: unknown mode: $MODE (expected 'code' or 'plan')" >&2
+        echo "error: unknown mode: $MODE (expected 'code', 'plan' or 'roadmap')" >&2
         exit 2
         ;;
 esac
+
+case "$MODE" in
+    roadmap) MARKER=rdm:authoring ;;
+    *) MARKER=rdm:review-spec ;;
+esac
+MARKER_BEGIN="<!-- $MARKER:begin"
+MARKER_END="<!-- $MARKER:end -->"
 
 case "$TARGET" in
     shipped) RDM_BIN=rdm ;;
@@ -129,7 +148,26 @@ if [ ! -f "$SOURCE" ]; then
 fi
 
 specfile=$(mktemp)
-trap 'rm -f "$specfile"' EXIT INT HUP TERM
+authoringfile=$(mktemp)
+trap 'rm -f "$specfile" "$authoringfile"' EXIT INT HUP TERM
+
+# Print the authoring rules, the module's `AUTHORING` constant.
+render_authoring() {
+    if ! command -v node >/dev/null 2>&1; then
+        echo "error: node is required to read the authoring rules from $SOURCE" >&2
+        return 1
+    fi
+    # shellcheck disable=SC2016 # JavaScript, not shell expansions
+    node --input-type=module -e '
+        import { pathToFileURL } from "node:url";
+        const { AUTHORING } = await import(pathToFileURL(process.argv[1]));
+        process.stdout.write(`${AUTHORING.grammar}\n\n${AUTHORING.criteria}\n`);
+    ' "$SOURCE"
+}
+
+case "$MODE" in
+    plan | roadmap) render_authoring >"$authoringfile" ;;
+esac
 
 # Extract the `//| ` prose from the review-spec region, then the review-gate-spec
 # region, in that order. Marker lines are matched only after the "// >>> "
@@ -156,13 +194,24 @@ extract_region() {
     ' "$SOURCE"
 }
 
-{
-    extract_region review-spec
-    extract_region review-gate-spec
-} >"$specfile"
+if [ "$MODE" = roadmap ]; then
+    cp "$authoringfile" "$specfile"
+else
+    {
+        extract_region review-spec
+        extract_region review-gate-spec
+    } | awk -v af="$authoringfile" '
+        $0 == "{authoring}" && (getline line < af) > 0 {
+            do print line; while ((getline line < af) > 0)
+            close(af)
+            next
+        }
+        { print }
+    ' >"$specfile"
+fi
 
 if [ ! -s "$specfile" ]; then
-    echo "error: no '//|' spec prose found in the review-spec / review-gate-spec regions of $SOURCE" >&2
+    echo "error: no spec found in $SOURCE for mode '$MODE'" >&2
     exit 1
 fi
 
@@ -172,10 +221,10 @@ sed_escaped_bin=$(printf '%s' "$RDM_BIN" | sed 's/[&/\]/\\&/g')
 sed -i.bak "s/{rdm_bin}/$sed_escaped_bin/g" "$specfile"
 rm -f "$specfile.bak"
 
-# A leftover placeholder means a target case exists with no substitution wired
-# for it — fail loudly rather than shipping the literal token into a skill.
-if grep -n '{rdm_bin}' "$specfile" >&2; then
-    echo "error: unsubstituted {rdm_bin} placeholder survived generation for target '$TARGET' — wire its substitution value" >&2
+# A leftover placeholder means a mode or target case exists with no substitution
+# wired for it — fail loudly rather than shipping the literal token into a skill.
+if grep -nE '\{(rdm_bin|authoring)\}' "$specfile" >&2; then
+    echo "error: unsubstituted placeholder survived generation for mode '$MODE' and target '$TARGET' — wire its substitution value" >&2
     exit 1
 fi
 
@@ -195,7 +244,7 @@ for consumer in "$@"; do
         exit 1
     fi
     if ! grep -q "$MARKER_BEGIN" "$consumer" || ! grep -q "$MARKER_END" "$consumer"; then
-        echo "error: consumer $consumer is missing the rdm:review-spec begin/end markers" >&2
+        echo "error: consumer $consumer is missing the $MARKER begin/end markers" >&2
         exit 1
     fi
 
