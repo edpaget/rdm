@@ -10,8 +10,8 @@ use crate::diff::Side;
 use crate::json::{Broken, CitationJson, CoversJson, SkippedJson};
 use crate::outline::LineRange;
 use crate::tour_json::{
-    BrokenJson, NotExplainedJson, OmittedJson, RunJson, SectionRefJson, Status, StopJson, TourJson,
-    UnexplainedItemJson, UnexplainedJson, WholeChange, WholeFileJson,
+    AtHead, BrokenJson, NotExplainedJson, OmittedJson, RunJson, SectionRefJson, Status, StopJson,
+    TourJson, UnexplainedItemJson, UnexplainedJson, WholeChange, WholeFileJson,
 };
 
 /// `text` with every control character but tab written out, and those that
@@ -86,6 +86,19 @@ pub(crate) fn covers(covers: &CoversJson) -> String {
         covers.lines.end
     )
 }
+
+/// What follows the name of cited code that the head may not have.
+pub(crate) fn at_head(at_head: AtHead) -> &'static str {
+    match at_head {
+        AtHead::There => "",
+        AtHead::Gone => ", gone at the head",
+        AtHead::Unknown => ", as the base has it (the head was not fully analysed)",
+    }
+}
+
+/// What stands above changed lines that only a citation of their whole file
+/// explains.
+pub(crate) const BY_FILE: &str = "Covered only by a citation of the whole file:";
 
 pub(crate) fn status(status: Status) -> &'static str {
     match status {

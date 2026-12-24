@@ -90,8 +90,11 @@ pub struct SubsectionJson {
 pub struct CodeJson {
     /// The source file.
     pub path: String,
-    /// The side the code is on: the head, unless it is gone there.
+    /// The side `covers`, the citations' lines and their text are of: the
+    /// head when the code is there, else the base.
     pub side: Side,
+    /// Whether the head has the code.
+    pub at_head: AtHead,
     /// The code the citations' comments cover.
     pub covers: CoversJson,
     /// The citations of the section.
@@ -105,6 +108,18 @@ pub struct CodeJson {
     /// How many changed lines in the code have a nearer citation, and are
     /// shown with that.
     pub narrower_lines: u32,
+}
+
+/// Whether the head of a range has code that changed in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AtHead {
+    /// It does.
+    There,
+    /// It does not.
+    Gone,
+    /// It cannot be told: the head's file was not analysed, or only in part.
+    Unknown,
 }
 
 /// One citation.

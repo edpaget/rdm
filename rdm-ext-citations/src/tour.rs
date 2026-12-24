@@ -254,6 +254,7 @@ fn stops<S: SourceRepo>(
             code.push(CodeJson {
                 path: files[entry.file].path.clone(),
                 side: entry.side,
+                at_head: entry.at_head,
                 covers: entry.covers.clone(),
                 citations: entry.cited.remove(&place).unwrap_or_default(),
                 shown_at: shown_at.get(&at).cloned(),

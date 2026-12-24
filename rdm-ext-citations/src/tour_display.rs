@@ -7,10 +7,9 @@ use rdm_host::View;
 use serde::Deserialize as _;
 use serde_json::Value;
 
-use crate::diff::Side;
 use crate::present::{
-    Changed, covers, lists, numbered, omitted, place, said, section, section_ref, sign, status,
-    summary, visible, visible_lines, whole_text, without_blank,
+    BY_FILE, Changed, at_head, covers, lists, numbered, omitted, place, said, section, section_ref,
+    sign, status, summary, visible, visible_lines, whole_text, without_blank,
 };
 use crate::tour_json::{CodeJson, RunJson, StopJson, TourJson};
 
@@ -99,13 +98,14 @@ fn stop(view: View, stop: &StopJson) -> View {
 }
 
 fn code(view: View, code: &CodeJson) -> View {
-    let gone = match code.side {
-        Side::Base => ", gone at the head",
-        Side::Head => "",
-    };
     let mut view = view.heading(
         3,
-        format!("{}: {}{gone}", visible(&code.path), covers(&code.covers)),
+        format!(
+            "{}: {}{}",
+            visible(&code.path),
+            covers(&code.covers),
+            at_head(code.at_head)
+        ),
     );
     let citations = code
         .citations
@@ -115,7 +115,7 @@ fn code(view: View, code: &CodeJson) -> View {
     view = view.list(citations);
     if !code.changes.is_empty() {
         if code.covers.kind == "file" {
-            view = view.paragraph("Covered only by the citation at the top of the file:");
+            view = view.paragraph(BY_FILE);
         }
         view = view.body(changes(&code.changes));
     }

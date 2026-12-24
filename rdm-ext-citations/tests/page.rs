@@ -3,42 +3,9 @@
 mod support;
 
 use rdm_host::ErrorClass;
-use rdm_host::http::{HttpBody, PageOf, Pages, RouteResponse};
+use rdm_host::http::Pages;
 use serde_json::{Value, json};
-use support::{BASE, HEAD, PROJECT, Tour};
-
-/// The request for the page with `query`, answered in `media_type`.
-fn request(media_type: &str, query: &[(&str, &str)]) -> Value {
-    json!({
-        // The support would add it: every other operation takes one.
-        "project": null,
-        "method": "GET",
-        "path": "/x/citations/projects/demo/tour",
-        "mount": "/x/citations",
-        "params": { "project": PROJECT },
-        "query": query,
-        "media_type": media_type,
-        "pages": pages(),
-    })
-}
-
-/// The pages of a server with one for the source.
-fn pages() -> Pages {
-    Pages::fallback("/docs/{project}/{kind}/{id}")
-        .page(&PageOf::Source, "/projects/{project}/source")
-}
-
-/// The status and the text of the answer to `request`.
-fn answered(tour: &Tour, request: Value) -> (u16, String) {
-    let output = tour.call("tour.page", request).unwrap().output;
-    let answer: RouteResponse = serde_json::from_value(output).unwrap();
-    let HttpBody { text, .. } = answer.body.unwrap();
-    (answer.status, text.unwrap())
-}
-
-fn html(tour: &Tour, query: &[(&str, &str)]) -> (u16, String) {
-    answered(tour, request("text/html", query))
-}
+use support::{BASE, HEAD, PROJECT, Tour, answered, html, pages, request};
 
 const LANDING: &str = "\n# Landing\n\n## Refuse\n\nStale ones.\n";
 const LAND: &str =

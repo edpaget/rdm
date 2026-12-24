@@ -7,11 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use rdm_ext_citations::diff::{Changes, Side};
 use rdm_ext_citations::language::Languages;
 use rdm_ext_citations::tour_display;
-use rdm_ext_citations::tour_json::{RunJson, SectionRefJson, TourJson};
+use rdm_ext_citations::tour_json::{AtHead, RunJson, SectionRefJson, TourJson};
 use rdm_host::{ErrorClass, ExtensionError, NoSpell, Workspace};
 use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 use serde_json::{Value, json};
-use support::{BASE, HEAD, Tour, call_over, python, store};
+use support::{BASE, HEAD, Tour, call_over, page, python, store};
 
 fn section(document: &str, heading: Option<&str>) -> String {
     format!("{document}#{}", heading.unwrap_or("(above)"))
@@ -43,8 +43,10 @@ fn stops(tour: &Value) -> Vec<String> {
         }
         for code in &stop.code {
             let mut line = format!("  {} {}: ", code.covers.kind, code.covers.name);
-            if code.side == Side::Base {
-                line = format!("  gone{line}");
+            match code.at_head {
+                AtHead::There => assert_eq!(code.side, Side::Head),
+                AtHead::Gone => line = format!("  gone{line}"),
+                AtHead::Unknown => line = format!("  at the base{line}"),
             }
             line += &runs(&code.changes);
             if let Some(SectionRefJson { document, heading }) = &code.shown_at {
@@ -119,7 +121,7 @@ fn a_change_is_at_the_section_its_code_cites() {
                 "text": "## Refuse\n\nStale ones.\n\n",
                 "subsections": [], "text_changes": [],
                 "code": [{
-                    "path": "src/land.rs", "side": "head",
+                    "path": "src/land.rs", "side": "head", "at_head": "there",
                     "covers": {
                         "kind": "function", "name": "refuse", "lines": { "start": 1, "end": 5 }
                     },
@@ -235,6 +237,49 @@ fn a_section_removed_or_renamed_keeps_its_place() {
         json!([null, "old", "new"]),
         "{sections:#?}"
     );
+}
+
+/// Only a head that was read whole says that it no longer has some code.
+#[test]
+fn code_is_gone_only_when_the_head_is_known_not_to_have_it() {
+    let other = "fn other() {\n    1;\n}\n";
+    let broken = format!("{other}fn (\n");
+    let long = format!("{other}// {}\n", "x".repeat(1024 * 1024));
+    let base = Tour::new(&[("src/land.rs", LAND)], &[("docs/landing.md", LANDING)]).repo;
+    let base = base.with_file(BASE, "docs/landing.md", LANDING);
+    let at_head = |text: &str| base.clone().with_file(HEAD, "src/land.rs", text);
+    for (what, repo, gone) in [
+        ("no such file", base.clone(), true),
+        ("no such item", at_head(other), true),
+        ("a syntax error", at_head(&broken), false),
+        ("over 1 MiB", at_head(&long), false),
+        (
+            "not UTF-8",
+            base.clone().with_bytes(HEAD, "src/land.rs", b"// \xe9\n"),
+            false,
+        ),
+        (
+            "a symlink in its place",
+            base.clone().with_symlink(HEAD, "src/land.rs", "x.rs"),
+            true,
+        ),
+    ] {
+        let tour = Tour::of(repo);
+        let output = tour.show();
+        let mark = if gone { "gone" } else { "at the base" };
+        let told = stops(&output);
+        assert_eq!(told[0], "docs/landing.md#refuse unchanged", "{what}");
+        assert!(
+            told[1].starts_with(&format!("  {mark}  function refuse: -1-5")),
+            "{what}: {told:?}"
+        );
+        assert_eq!(output["stops"][0]["code"][0]["side"], "base", "{what}");
+        for shown in [text(&output), page(&tour)] {
+            let said = |words: &str| shown.contains(&format!("function refuse (1-5){words}"));
+            assert_eq!(said(", gone at the head"), gone, "{what}: {shown}");
+            assert_eq!(said(", as the base has it"), !gone, "{what}: {shown}");
+        }
+    }
 }
 
 #[test]

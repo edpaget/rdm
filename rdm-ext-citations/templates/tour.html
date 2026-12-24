@@ -72,14 +72,14 @@
   {% call lines(stop.changes) %}{% endcall %}
   {% endif %}
   {% for code in stop.code %}
-  <h3>{% call link(code.place) %}{% endcall %}: {{ code.covers }}{% if code.gone %}, gone at the head{% endif %}</h3>
+  <h3>{% call link(code.place) %}{% endcall %}: {{ code.covers }}{{ code.at_head }}</h3>
   <ul>
     {% for (line, text) in code.citations %}
     <li>{% call link(line) %}{% endcall %}: {{ text }}</li>
     {% endfor %}
   </ul>
-  {% if code.file %}
-  <p>Covered only by the citation at the top of the file:</p>
+  {% if let Some(said) = code.by_file %}
+  <p>{{ said }}</p>
   {% endif %}
   {% call lines(code.changes) %}{% endcall %}
   {% if let Some(at) = code.shown_at %}

@@ -63,6 +63,8 @@ A stop shows:
 - each item citing it, with the text of the citations and the changed lines;
 - the plan documents that link to the section with a [heading link](link-grammar.md#headings-of-a-markdown-file).
 
+Code that the head no longer has is marked `gone at the head`. When the head's file was not analysed, or only in part, it may still have the code: then the tour says that it shows the code as the base has it.
+
 An item that cites two sections has its changed lines at the first of the two stops. The other one says where they are. Lines in the item that have a nearer citation are at the stop of that one, and counted here.
 
 An item's removed and added lines are together. Runs of nothing but empty lines are only named, as `(blank: +7, +12-13)`.
@@ -78,7 +80,7 @@ The end of every tour has these lists, with `None.` under an empty one:
 | Files changed as a whole | Files moved, and changed binary files, submodules and empty files |
 | Citations that name no section | Every broken citation at the head, and whether this change broke it |
 | Sections changed without the code citing them | Where the text changed and the code may have to follow, or nothing cites it |
-| Covered only by a citation of the whole file | Files with lines that only a citation at the top explains, which may say little of them |
+| Covered only by a citation of the whole file | Files with lines that only a citation of the file as a whole explains, which may say little of them |
 | Files read in part | Changed or citing files with a syntax error; what is there may be missing or in the wrong place |
 | Files not searched for citations | The files of the head, counted by reason and extension |
 
@@ -125,6 +127,7 @@ It shows the source to whoever may read from the server, the [level](rest-api.md
         {
           "path": "src/land.rs",
           "side": "head",
+          "at_head": "there",
           "covers": {
             "kind": "function",
             "name": "Landing::refuse",
@@ -173,7 +176,7 @@ Every key is always there. Lines count from 1.
 - `note` is what to know of the range. `links_note` is why the plan documents could not be read; `linked_from` is then `null` at every stop.
 - `heading` and `title` are `null` for the text above the first heading. `heading` is `""` for one with nothing in it a link could name.
 - `lines` is the first and last line of the section's own text, and `subsections` the sections directly beneath it.
-- `side` is `head`, or `base` for what is gone.
+- `side` says which revision an item's name and lines are of: `head` when the head is known to have it, else `base`. The `at_head` of cited code is `there`, `gone`, or `unknown` when the head's file was not analysed or only in part. The `side` of a run is `base` for lines removed and `head` for lines added.
 - A run is consecutive lines of one side. Its `text` includes the line feeds, and is `null` when the output limit left it out. `no_newline` is true when the last line of the file is in it and has no line feed.
 - A run's `item` is the function or type it is in, where only a citation of the whole file explains it. `shown_at` is `{ "document", "heading" }` of the stop that has the changes, and `narrower_lines` how many lines a nearer citation explains.
 

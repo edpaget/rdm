@@ -17,7 +17,7 @@ use crate::lookup::Sections;
 use crate::outline::{Covered, LineRange, Outline};
 use crate::place::{Analysis, Home, Run, place};
 use crate::scan::{Code, LARGEST, Scan};
-use crate::tour_json::{CitedJson, RunJson, Status};
+use crate::tour_json::{AtHead, CitedJson, RunJson, Status};
 
 /// How many characters of the name of an uncited item are kept, the last
 /// ones. Source text is not trusted, and each of thousands of small items
@@ -85,6 +85,7 @@ impl Held {
 pub(crate) struct Entry {
     pub(crate) file: usize,
     pub(crate) side: Side,
+    pub(crate) at_head: AtHead,
     pub(crate) covered: Covered,
     pub(crate) covers: CoversJson,
     pub(crate) runs: Vec<usize>,
@@ -430,6 +431,13 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             }
         }
 
+        // docs/tours.md#the-stops
+        // Only a head that was read whole tells that an item is not in it.
+        let not_at_head = match &head_read {
+            Read::Absent => AtHead::Gone,
+            Read::Code(cited) if cited.code.outline.first_error().is_none() => AtHead::Gone,
+            _ => AtHead::Unknown,
+        };
         let mut covering = placement.covering;
         covering.sort_by_key(|found| {
             let lines = outline(found.side).map(|outline| lines_of(outline, found.covers));
@@ -455,6 +463,10 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             self.entries.push(Entry {
                 file: at,
                 side: found.side,
+                at_head: match found.side {
+                    Side::Head => AtHead::There,
+                    Side::Base => not_at_head,
+                },
                 covered: found.covers,
                 covers: CoversJson {
                     kind: kind.to_string(),

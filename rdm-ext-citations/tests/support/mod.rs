@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use rdm_ext_citations::CitationsExtension;
 use rdm_ext_citations::language::Languages;
 use rdm_ext_citations::tree_sitter::{Definition, Grammar};
+use rdm_host::http::{HttpBody, PageOf, Pages, RouteResponse};
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
     AdapterHints, CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest,
@@ -336,6 +337,47 @@ impl Tour {
     pub fn refusal(&self, input: Value) -> ExtensionError {
         self.call("tour.show", input).unwrap_err()
     }
+}
+
+/// The request for the page with `query`, answered in `media_type`.
+pub fn request(media_type: &str, query: &[(&str, &str)]) -> Value {
+    json!({
+        // The support would add it: every other operation takes one.
+        "project": null,
+        "method": "GET",
+        "path": "/x/citations/projects/demo/tour",
+        "mount": "/x/citations",
+        "params": { "project": PROJECT },
+        "query": query,
+        "media_type": media_type,
+        "pages": pages(),
+    })
+}
+
+/// The pages of a server with one for the source.
+pub fn pages() -> Pages {
+    Pages::fallback("/docs/{project}/{kind}/{id}")
+        .page(&PageOf::Source, "/projects/{project}/source")
+}
+
+/// The status and the text of the answer to `request`.
+pub fn answered(tour: &Tour, request: Value) -> (u16, String) {
+    let output = tour.call("tour.page", request).unwrap().output;
+    let answer: RouteResponse = serde_json::from_value(output).unwrap();
+    let HttpBody { text, .. } = answer.body.unwrap();
+    (answer.status, text.unwrap())
+}
+
+/// [`answered`] for the page.
+pub fn html(tour: &Tour, query: &[(&str, &str)]) -> (u16, String) {
+    answered(tour, request("text/html", query))
+}
+
+/// The page of the whole change.
+pub fn page(tour: &Tour) -> String {
+    let (status, page) = html(tour, &[("base", ""), ("head", "")]);
+    assert_eq!(status, 200, "{page}");
+    page
 }
 
 /// An extension with the kind `note` and no operation.

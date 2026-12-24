@@ -181,9 +181,10 @@ struct Stop {
 struct Code {
     place: Link,
     covers: String,
-    gone: bool,
+    at_head: &'static str,
     citations: Vec<(Link, String)>,
-    file: bool,
+    /// What stands above `changes`.
+    by_file: Option<&'static str>,
     changes: Block,
     shown_at: Option<Link>,
     narrower: u32,
@@ -457,9 +458,10 @@ impl Code {
         Code {
             place: links.lines(visible(path).into_owned(), path, *side, code.covers.lines),
             covers: covers(&code.covers),
-            gone: *side == Side::Base,
+            at_head: present::at_head(code.at_head),
             citations,
-            file: code.covers.kind == "file" && !code.changes.is_empty(),
+            by_file: (code.covers.kind == "file" && !code.changes.is_empty())
+                .then_some(present::BY_FILE),
             changes: links.block(path, &code.changes),
             shown_at: code.shown_at.as_ref().map(|at| {
                 let id = ids.get(&(at.document.as_str(), at.heading.as_deref()));
