@@ -3632,6 +3632,10 @@ fn a_cut_off_checkpoint_is_named_as_incomplete() {
     );
     assert!(!body.contains("checkpoint_1"), "{body}");
     assert!(!body.contains("just-solve"), "{body}");
+    assert!(
+        body.contains("cost, tokens and steps of the checkpoint are incomplete"),
+        "{body}"
+    );
 
     // With every session finished none is named, and no other figure moves.
     let complete = run("complete", finished);
@@ -3640,6 +3644,7 @@ fn a_cut_off_checkpoint_is_named_as_incomplete() {
     let md = std::fs::read_to_string(complete.join("rdm-scbench-report.md")).expect("md");
     let body = section(&md);
     assert!(!body.contains("checkpoint_"), "{body}");
+    assert!(body.contains("No agent session was cut off"), "{body}");
     for r in [&mut r, &mut want] {
         r["run"] = Value::Null;
         for a in r["arms"].as_array_mut().expect("arms") {

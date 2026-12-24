@@ -665,7 +665,8 @@ struct TokensJson {
     cache_write: f64,
 }
 
-/// One line of [`STREAM_FILE`]; only a `result` event's usage is read.
+/// One event of [`STREAM_FILE`], where a line may hold several. `init`
+/// events are counted, and only a `result` event's usage is read.
 #[derive(Deserialize)]
 struct StreamEvent {
     #[serde(rename = "type", default)]
@@ -1210,6 +1211,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn read_stream_reads_a_result_that_shares_its_line() {
+        let earlier = r#"{"type":"result","usage":{"input_tokens":1}}"#;
+        let task = r#"{"type":"system","subtype":"task_started"}"#;
+        let last = r#"{"type":"result","usage":{"input_tokens":5,"output_tokens":6,"cache_read_input_tokens":7,"cache_creation_input_tokens":8}}"#;
+        for line in [format!("{task}{last}"), format!("{last}{task}")] {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let path = stream(tmp.path(), &[earlier, &line]);
+            assert_eq!(
+                read_stream(&path).expect("read").totals,
+                Some(totals(5.0, 6.0, 7.0, 8.0)),
+                "{line}"
+            );
+        }
+    }
+
     const INIT: &str = r#"{"type":"system","subtype":"init"}"#;
     const RESULT: &str = r#"{"type":"result","usage":{"input_tokens":1}}"#;
 
@@ -1241,6 +1258,29 @@ mod tests {
         assert!(!cut_off(&[INIT, INIT, RESULT, RESULT, RESULT]));
         // Another `system` event starts no turn.
         assert!(!cut_off(&[INIT, task, RESULT]));
+    }
+
+    #[test]
+    fn an_unfinished_stream_without_an_inference_record_is_not_incomplete_usage() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cp = tmp.path().join("p/checkpoint_1");
+        std::fs::create_dir_all(cp.join("agent")).expect("mkdir");
+        std::fs::write(cp.join("checkpoint.yaml"), "name: checkpoint_1\norder: 1\n")
+            .expect("checkpoint.yaml");
+        std::fs::write(cp.join(STREAM_FILE), INIT).expect("stream");
+        let usage_incomplete = || {
+            read_unit(tmp.path(), &["p".to_owned()], PassPolicy::Any, None).expect("read unit")[0]
+                .checkpoints[0]
+                .usage_incomplete
+        };
+        assert!(!usage_incomplete());
+        // The same stream beside a record is.
+        std::fs::write(
+            cp.join(INFERENCE_FILE),
+            r#"{"elapsed":1.0,"usage":{"cost":0.5,"steps":3,"net_tokens":{"input":1,"output":2,"cache_read":3,"cache_write":4}}}"#,
+        )
+        .expect("inference");
+        assert!(usage_incomplete());
     }
 
     #[test]
