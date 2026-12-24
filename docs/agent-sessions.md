@@ -213,11 +213,21 @@ rdm agent launch --dir ../fbm-parser --prompt "Fix the failing test" --label tas
 
 ```text
 Session 9818143d-a6b0-47ae-80d8-d0d9c71b4481 already runs under that label: nothing was started.
+
+Agent: claude
+Place: tmux
+Directory: /home/me/fbm-parser
+Label: task/fix-parser
 ```
 
 That lets a script or a key binding launch without looking first, even twice at
-the same moment. The second launch must be a valid one, but its prompt
-and its directory are not used. In JSON, `started` is `false`.
+the same moment. In JSON, `started` is `false`.
+
+Of the second launch, only the label counts. Its prompt, directory, agent,
+place, model and other options are not used, so a launch with `--agent codex`
+can be answered with a Claude Code session that is running. The lines above
+describe that session, not the launch. The second launch must still be a valid
+one.
 
 Once the session has ended, the label is free and the next launch starts a new
 one. If rdm cannot find out whether the session has ended, it refuses the
