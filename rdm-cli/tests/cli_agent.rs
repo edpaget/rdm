@@ -776,6 +776,31 @@ fn launch_with_a_missing_directory_is_refused() {
     fx.assert_nothing_started();
 }
 
+/// tmux would open the window in the server's home directory and say nothing.
+#[test]
+fn launch_in_a_directory_that_cannot_be_entered_is_refused() {
+    let Some(fx) = Fixture::new() else { return };
+    if rustix::process::geteuid().is_root() {
+        eprintln!("SKIP: root may enter every directory");
+        return;
+    }
+    let locked = fx.user.directory("locked");
+    std::fs::create_dir(&locked).unwrap();
+    let mode = |bits| {
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    // The second can be listed, but not entered.
+    for bits in [0o000, 0o600] {
+        mode(bits);
+        let launch = ["launch", "--prompt", "fix it", "--dir", "locked"];
+        let said = refusal_of(fx.agent(&launch));
+        mode(0o700);
+        assert!(said.contains("`locked`"), "{said}");
+        assert!(said.contains("cannot be entered"), "{said}");
+        fx.assert_nothing_started();
+    }
+}
+
 #[test]
 fn launch_with_too_long_a_prompt_is_refused() {
     let Some(fx) = Fixture::new() else { return };

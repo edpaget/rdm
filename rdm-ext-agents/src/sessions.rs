@@ -454,7 +454,8 @@ fn check_input(launch: &Launch) -> Result<()> {
 }
 
 /// The canonical path of `directory`, relative to `cwd`. A place may open a
-/// session somewhere else when the directory is not there, so it must be.
+/// session somewhere else when it cannot enter the directory, so it must be
+/// one that this process can enter.
 fn resolve_directory(cwd: &Path, directory: &str) -> Result<String> {
     let unusable = |reason: String| Error::UnusableDirectory {
         directory: directory.to_string(),
@@ -467,6 +468,10 @@ fn resolve_directory(cwd: &Path, directory: &str) -> Result<String> {
     if !path.is_dir() {
         return Err(unusable("it is not a directory".to_string()));
     }
+    // To look `.` up in a directory takes the same permission of the same,
+    // effective, user as to enter it.
+    std::fs::metadata(path.join("."))
+        .map_err(|err| unusable(format!("it cannot be entered: {err}")))?;
     path.into_os_string()
         .into_string()
         .map_err(|_| unusable("its path is not valid UTF-8".to_string()))
@@ -782,6 +787,36 @@ mod tests {
         let expected = fx.dir.path().canonicalize().unwrap().join("work");
         let session = fx.started(&within("work/../work"));
         assert_eq!(Path::new(&session.directory), expected);
+    }
+
+    /// As root, which may enter every directory, the session just starts.
+    #[test]
+    fn a_session_runs_in_a_directory_that_can_be_entered() {
+        let fx = Fixture::new();
+        let locked = fx.dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("file"), "").unwrap();
+        let mode = |bits| {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(bits)).unwrap();
+        };
+        // The second can be listed, but not entered.
+        for bits in [0o000, 0o600] {
+            mode(bits);
+            let may_enter = std::fs::metadata(locked.join("file")).is_ok();
+            let launched = fx.launch(&Launch {
+                directory: "locked".to_string(),
+                ..plain()
+            });
+            mode(0o700);
+            if may_enter {
+                assert!(launched.unwrap().1);
+                continue;
+            }
+            let err = launched.unwrap_err();
+            assert!(matches!(err, Error::UnusableDirectory { .. }), "{err}");
+            assert!(err.to_string().contains("cannot be entered"), "{err}");
+            assert!(fx.calls().is_empty() && fx.recorded().is_empty());
+        }
     }
 
     #[test]

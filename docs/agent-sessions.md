@@ -41,7 +41,7 @@ in a file and pass `--prompt "$(cat prompt.md)"`.
 
 | Option | Meaning |
 |---|---|
-| `--dir <DIR>` | the directory to run in; it must exist |
+| `--dir <DIR>` | the directory to run in; it must exist, and you must be able to enter it |
 | `--prompt <PROMPT>` | what the agent is to do |
 | `--name <NAME>` | a name for the session and its window |
 | `--label <LABEL>` | makes the launch safe to repeat, see [Labels](#labels) |
@@ -61,8 +61,10 @@ the window and do that first.
 
 A launch that cannot work is refused before anything opens, and the message
 says why. Among the reasons: `tmux` or `claude` is not on your `PATH`, the
-directory does not exist, or you are not inside tmux. If tmux itself refuses
-the window, or something fails after it opened, rdm closes what it opened.
+directory does not exist or you cannot enter it, or you are not inside tmux.
+If tmux itself refuses the window, or something fails after it opened, rdm
+closes what it opened. If it cannot, the message names the window that may
+still be open, so that you can close it.
 
 ### Labels
 
