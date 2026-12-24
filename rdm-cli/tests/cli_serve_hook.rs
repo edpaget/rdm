@@ -20,9 +20,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use rdm_devtools::ext_fixture::Scenario;
 use serde_json::{Value, json};
 
-use ext_fixture::{Fixture, path_str, trusted_routes};
+use ext_fixture::{Fixture, path_str, trusted_routes, write_scenario};
 use hook::{Answer, Asked, Hook, allow, ok, response};
 use serve::{Response, Served};
 
@@ -328,6 +329,90 @@ fn a_write_the_question_did_not_name_is_refused() {
         );
     }
     assert_eq!(fx.committed_and_not(), before, "something was written");
+}
+
+/// The answer to `request` with `body`, which the hook allows only once the
+/// trusted executable is another, whose manifest has neither the route nor
+/// `operation`, the one the hook is asked about.
+///
+/// The server has read that manifest by then: it finds nothing for the same
+/// request sent anew. So an answer of `operation` is one of the host the
+/// question was made from.
+#[cfg(unix)]
+fn allowed_after_a_replacement(request: (&str, &str), body: &Value, operation: &str) -> Response {
+    let fx = Fixture::new();
+    trusted_routes(&fx);
+    // Caches the manifest, so the server starts no process of the first
+    // executable, which would go on answering.
+    fx.operations();
+    // Only the request with `X-Key` waits.
+    let hook = Hook::start(|asked| match asked.header("x-key").is_empty() {
+        true => allow("ed@example.com"),
+        false => Answer::Hold,
+    });
+    let url = hook.url();
+    let args = [&asking(&url)[..], &["--access-hook-timeout", "60"]].concat();
+    let served = Served::start(&fx, &args);
+    std::thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            let headers = [("Accept", JSON), ("Content-Type", JSON), ("X-Key", "hold")];
+            let (method, path) = request;
+            let body = match body {
+                Value::Null => String::new(),
+                body => body.to_string(),
+            };
+            served.request(method, path, &headers, &body)
+        });
+        hook.wait_for(1);
+        assert_eq!(bodies(&hook.asked()), [question("read", Some(operation))]);
+
+        // By renaming, as an installer does: a running executable cannot be
+        // written to everywhere.
+        let exe = fx.dir("bin").join("rdm-ext-fx");
+        let staged = fx.install("staged", Scenario::new("fx"));
+        std::fs::rename(staged, &exe).unwrap();
+        write_scenario(&exe, Scenario::new("fx"));
+        // The server notices when it next starts the executable, runs nothing
+        // on it, and reads its manifest again for the request after that.
+        let echo = json!({ "text": "a" });
+        let noticed = send(&served, ("POST", "/ops/fx.echo"), JSON, &echo);
+        assert_eq!(noticed.status, 500, "{}", noticed.body);
+        let anew = send(&served, request, JSON, body);
+        assert_eq!(anew.status, 404, "{}", anew.body);
+
+        assert!(!waiting.is_finished());
+        hook.release();
+        waiting.join().unwrap()
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn the_route_the_hook_allowed_is_the_one_that_runs() {
+    let request = ("GET", "/x/fx/echo/a");
+    let answer = allowed_after_a_replacement(request, &Value::Null, "fx.echo-page");
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.json()["text"], "a");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_operation_the_hook_allowed_is_the_one_that_runs() {
+    let input = json!({
+        "method": "GET",
+        "path": "/x/fx/echo/a",
+        "mount": "/x/fx",
+        "params": { "text": "a" },
+        "query": [],
+        "media_type": JSON,
+        "pages": { "fallback": "/" },
+    });
+    let request = ("POST", "/ops/fx.echo-page");
+    let answer = allowed_after_a_replacement(request, &input, "fx.echo-page");
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let output = &answer.json()["output"];
+    assert_eq!(output["status"], 200, "{output}");
+    assert!(output.to_string().contains("/x/fx"), "{output}");
 }
 
 #[test]

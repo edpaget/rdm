@@ -1434,4 +1434,66 @@ mod tests {
             AccessLevel::Read
         );
     }
+
+    /// Reports the thread it is dropped on.
+    struct Dropped(std::sync::mpsc::Sender<std::thread::ThreadId>);
+
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            let _ = self.0.send(std::thread::current().id());
+        }
+    }
+
+    impl rdm_host::Extension for Dropped {
+        fn manifest(&mut self) -> Result<rdm_host::Manifest, ExtensionError> {
+            Ok(crate::test_ext::manifest("dropped"))
+        }
+
+        fn call(
+            &mut self,
+            _: &str,
+            _: serde_json::Value,
+            _: &mut dyn rdm_host::Host,
+        ) -> Result<serde_json::Value, ExtensionError> {
+            unreachable!("it has no operation")
+        }
+    }
+
+    /// Dropping a host can wait for an extension's process to end. This
+    /// runtime has one thread, which that wait must not take when a refusal
+    /// leaves the host the question was made from to nobody.
+    #[tokio::test]
+    async fn a_refused_request_s_host_is_dropped_on_a_blocking_thread() {
+        let (sender, dropped) = std::sync::mpsc::channel();
+        let sender = std::sync::Mutex::new(sender);
+        let host = crate::test_ext::host_with(move || {
+            let sender = sender.lock().unwrap().clone();
+            vec![Box::new(Dropped(sender))]
+        });
+        // Nothing listens on port 1.
+        let headers = vec!["Authorization".parse().unwrap()];
+        let timeout = std::time::Duration::from_secs(60);
+        let hook = AuthorizationHook::new("http://127.0.0.1:1/", headers, timeout).unwrap();
+        let app = crate::router::build_router(AppState {
+            host,
+            access: AccessPolicy::Hook(hook),
+            ..Default::default()
+        });
+        // Those of the hosts built for the kinds.
+        while dropped.try_recv().is_ok() {}
+
+        for (method, path) in [("GET", "/x/dropped"), ("POST", "/ops/note.show")] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", "localhost")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from("{}"))
+                .unwrap();
+            let refused = tower::ServiceExt::oneshot(app.clone(), request);
+            assert_eq!(refused.await.unwrap().status(), StatusCode::FORBIDDEN);
+            let on = dropped.recv_timeout(crate::test_ext::WATCHDOG).unwrap();
+            assert_ne!(on, std::thread::current().id(), "{method} {path}");
+        }
+    }
 }
