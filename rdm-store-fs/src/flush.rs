@@ -1,7 +1,11 @@
-//! One flush of the staging overlay, all or nothing: everything that can
-//! fail without changing a document is done first ([`Flush::prepare`]), then
-//! the files are renamed into place and unlinked ([`Flush::apply`]), and
-//! what was done is undone if one of those fails.
+//! One change of several files, all or nothing: everything that can fail
+//! without changing a document is done first ([`Flush::prepare`]), then the
+//! files are renamed into place and unlinked ([`Flush::apply`]), and what was
+//! done is undone if one of those fails.
+//!
+//! A flush of the staging overlay is one, and so is a set of files that
+//! comes from elsewhere ([`crate::FsStore::apply_files`]), which can also be
+//! undone after it has been made.
 
 use std::collections::HashMap;
 use std::fs::{self, Permissions};
@@ -55,6 +59,24 @@ fn canonical(path: &Path) -> PathBuf {
     }
 }
 
+/// A file as [`FsStore::apply_files`](crate::FsStore::apply_files) leaves it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewFile {
+    /// What it holds.
+    pub content: Vec<u8>,
+    /// Whether it may be executed.
+    pub executable: bool,
+}
+
+/// What a change leaves at its path.
+enum Content<'a> {
+    /// A document, private to its owner as every one a flush writes.
+    Text(&'a str),
+    /// A file with the permissions git would give it.
+    File(&'a NewFile),
+    Nothing,
+}
+
 /// A file as it was before a flush changed it.
 struct Saved {
     content: Vec<u8>,
@@ -68,12 +90,13 @@ struct Prepared {
     target: PathBuf,
     /// The written text, in the target's directory; `None` for a delete.
     text: Option<TempPath>,
+    deletes: bool,
     /// What to put back if the flush fails; `None` when nothing was there.
     saved: Option<Saved>,
 }
 
 impl Prepared {
-    fn new(root: &Path, key: &str, entry: &StagedEntry, made: &mut Made) -> Result<Option<Self>> {
+    fn new(root: &Path, key: &str, new: &Content<'_>, made: &mut Made) -> Result<Option<Self>> {
         let target = if key.is_empty() {
             root.to_path_buf()
         } else {
@@ -90,27 +113,36 @@ impl Prepared {
             Err(err) if absent(&err) => None,
             Err(err) => return Err(at(key, err)),
         };
-        if saved.is_none() && matches!(entry, StagedEntry::Delete) {
+        if saved.is_none() && matches!(new, Content::Nothing) {
             return Ok(None);
         }
         let parent = target.parent().unwrap_or(root);
         made.directory(parent).map_err(|err| at(key, err))?;
         // Creating the file also proves that this directory's entries can be
         // changed, which is all a delete needs.
-        let mut text = temporary(parent).map_err(|err| at(key, err))?;
-        let text = match entry {
-            StagedEntry::Write(content) => {
-                text.write_all(content.as_bytes())
-                    .map_err(|err| at(key, err))?;
+        let mut text = match new {
+            Content::File(file) => shared(parent, if file.executable { 0o777 } else { 0o666 }),
+            Content::Text(_) | Content::Nothing => temporary(parent),
+        }
+        .map_err(|err| at(key, err))?;
+        let content = match new {
+            Content::Text(text) => Some(text.as_bytes()),
+            Content::File(file) => Some(file.content.as_slice()),
+            Content::Nothing => None,
+        };
+        let text = match content {
+            Some(content) => {
+                text.write_all(content).map_err(|err| at(key, err))?;
                 // Closed now: a flush may hold more files than a process may
                 // have open.
                 Some(text.into_temp_path())
             }
-            StagedEntry::Delete => None,
+            None => None,
         };
         Ok(Some(Prepared {
             key: key.to_string(),
             target,
+            deletes: text.is_none(),
             text,
             saved,
         }))
@@ -127,11 +159,16 @@ impl Prepared {
 
     fn undo(&self) -> io::Result<()> {
         match &self.saved {
-            Some(saved) => put(
-                &self.target,
-                &saved.content,
-                Some(saved.permissions.clone()),
-            ),
+            Some(saved) => {
+                if let Some(parent) = self.target.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                put(
+                    &self.target,
+                    &saved.content,
+                    Some(saved.permissions.clone()),
+                )
+            }
             None => fs::remove_file(&self.target),
         }
     }
@@ -186,12 +223,42 @@ impl Flush {
     ///
     /// The first thing that cannot be done, with nothing left on disk.
     pub(crate) fn prepare(root: &Path, staged: &StagedOverlay) -> Result<Flush> {
+        let changes = staged.iter().map(|(key, entry)| {
+            let new = match entry {
+                StagedEntry::Write(text) => Content::Text(text),
+                StagedEntry::Delete => Content::Nothing,
+            };
+            (key.as_str(), new)
+        });
+        Flush::of(root, changes)
+    }
+
+    /// [`Flush::prepare`] for `files`, each path with what it is to hold, or
+    /// `None` for a delete. The deletes are made first: a file whose name
+    /// changes only in case is one file on some disks.
+    ///
+    /// # Errors
+    ///
+    /// As [`Flush::prepare`].
+    pub(crate) fn prepare_files(
+        root: &Path,
+        files: &[(RelPath, Option<NewFile>)],
+    ) -> Result<Flush> {
+        let (deletes, writes): (Vec<_>, Vec<_>) = files.iter().partition(|(_, new)| new.is_none());
+        let changes = deletes.into_iter().chain(writes).map(|(path, new)| {
+            let new = new.as_ref().map_or(Content::Nothing, Content::File);
+            (path.as_str(), new)
+        });
+        Flush::of(root, changes)
+    }
+
+    fn of<'a>(root: &Path, changes: impl Iterator<Item = (&'a str, Content<'a>)>) -> Result<Flush> {
         let mut flush = Flush {
             changes: Vec::new(),
             made: Made::default(),
         };
-        for (key, entry) in staged.iter() {
-            let change = Prepared::new(root, key, entry, &mut flush.made)?;
+        for (key, new) in changes {
+            let change = Prepared::new(root, key, &new, &mut flush.made)?;
             flush.changes.extend(change);
         }
         Ok(flush)
@@ -203,17 +270,12 @@ impl Flush {
     ///
     /// The change that failed, with those before it undone — and, when one
     /// could not be, its path.
-    pub(crate) fn apply(mut self) -> Result<()> {
+    pub(crate) fn apply(mut self) -> Result<Applied> {
         for next in 0..self.changes.len() {
             let Err(failed) = self.changes[next].apply() else {
                 continue;
             };
-            let left: Vec<&str> = self.changes[..next]
-                .iter()
-                .rev()
-                .filter(|change| change.undo().is_err())
-                .map(|change| change.key.as_str())
-                .collect();
+            let left = undo(&self.changes[..next]);
             let key = &self.changes[next].key;
             return Err(if left.is_empty() {
                 at(key, failed)
@@ -228,8 +290,61 @@ impl Flush {
                 ))
             });
         }
-        self.made.0.clear();
-        Ok(())
+        Ok(Applied {
+            changes: self.changes,
+            made: std::mem::take(&mut self.made.0),
+        })
+    }
+}
+
+/// Undoes `changes`, all of them made, and returns the paths where that
+/// failed.
+fn undo(changes: &[Prepared]) -> Vec<&str> {
+    changes
+        .iter()
+        .rev()
+        .filter(|change| change.undo().is_err())
+        .map(|change| change.key.as_str())
+        .collect()
+}
+
+/// A flush that was made, and can still be undone. Dropping it changes
+/// nothing.
+pub(crate) struct Applied {
+    changes: Vec<Prepared>,
+    /// The directories it created.
+    made: Vec<PathBuf>,
+}
+
+impl Applied {
+    /// Removes the directories below `root` that the deletes left empty.
+    pub(crate) fn prune(&self, root: &Path) {
+        for change in self.changes.iter().filter(|change| change.deletes) {
+            let above = change.target.ancestors().skip(1);
+            for dir in above.take_while(|dir| *dir != root) {
+                // One that holds something stays, and so does what is above.
+                if fs::remove_dir(dir).is_err() && dir.exists() {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Puts back what was there before, the directories included.
+    ///
+    /// # Errors
+    ///
+    /// The paths that could not be put back; the others were.
+    pub(crate) fn undo(self) -> Result<()> {
+        let left = undo(&self.changes);
+        drop(Made(self.made));
+        if left.is_empty() {
+            return Ok(());
+        }
+        Err(Error::Io(io::Error::other(format!(
+            "these could not be put back as they were: {}",
+            left.join(", ")
+        ))))
     }
 }
 
@@ -247,15 +362,7 @@ pub fn replace_file(target: &Path, content: &[u8]) -> io::Result<()> {
 
 /// [`replace_file`], with `permissions`, else a new file's.
 fn put(target: &Path, content: &[u8], permissions: Option<Permissions>) -> io::Result<()> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(FLUSH_TEMP_PREFIX);
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::PermissionsExt;
-        // The process's umask still applies.
-        builder.permissions(Permissions::from_mode(0o666))
-    };
-    let mut file = builder.tempfile_in(target.parent().unwrap_or(Path::new(".")))?;
+    let mut file = shared(target.parent().unwrap_or(Path::new(".")), 0o666)?;
     file.write_all(content)?;
     if let Some(permissions) = permissions {
         fs::set_permissions(file.path(), permissions)?;
@@ -264,7 +371,19 @@ fn put(target: &Path, content: &[u8], permissions: Option<Permissions>) -> io::R
     Ok(())
 }
 
-/// A new temporary file in `dir`.
+/// A new temporary file in `dir` with the permissions of `mode` that the
+/// process's umask leaves, as any program creates a file.
+fn shared(dir: &Path, mode: u32) -> io::Result<NamedTempFile> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(FLUSH_TEMP_PREFIX);
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(mode));
+    #[cfg(not(unix))]
+    let _ = mode;
+    builder.tempfile_in(dir)
+}
+
+/// A new temporary file in `dir`, private to its owner.
 fn temporary(dir: &Path) -> io::Result<NamedTempFile> {
     tempfile::Builder::new()
         .prefix(FLUSH_TEMP_PREFIX)

@@ -43,7 +43,7 @@
 
 mod flush;
 
-pub use flush::{FLUSH_TEMP_PREFIX, replace_file};
+pub use flush::{FLUSH_TEMP_PREFIX, NewFile, replace_file};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -114,6 +114,28 @@ fn run_seam(
 pub struct TreeLock {
     /// `None` where there is nothing to lock.
     _file: Option<FileLock>,
+}
+
+/// A set of files that [`FsStore::apply_files`] put in place. Dropping it
+/// leaves them there.
+#[must_use = "undo it, or drop it to keep the files"]
+pub struct AppliedFiles {
+    applied: flush::Applied,
+    gate: flush::Gate,
+}
+
+impl AppliedFiles {
+    /// Puts back what was at every path before, under the tree lock the
+    /// caller has held since: contents, permissions and directories.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] naming the paths that could not be put back; every other
+    /// one was.
+    pub fn undo(self, _lock: &TreeLock) -> Result<()> {
+        let _exclusive = self.gate.write().unwrap_or_else(PoisonError::into_inner);
+        self.applied.undo()
+    }
 }
 
 /// A [`Store`] backed by the local filesystem with in-memory staging.
@@ -301,6 +323,39 @@ impl FsStore {
             baselines.clear();
         }
         Ok(())
+    }
+
+    /// Puts `files` in place, each a path with what it is to hold or `None`
+    /// for a delete, or changes nothing. A path may be there only once. They
+    /// have nothing to do with what is staged.
+    ///
+    /// This is a flush ([`FsStore::flush_locked`]) of files that are not
+    /// this process's edits, so nothing is checked against what it has read:
+    /// the caller has decided, under the same tree lock, that each may be
+    /// replaced. It has also made sure that nothing above a path is a
+    /// symbolic link, which this would follow.
+    ///
+    /// Files get the permissions any new file does. A directory that a
+    /// delete left empty is removed, and a path that is not there is deleted
+    /// already.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] when the disk refuses a file, naming it, and naming the
+    /// paths left changed when undoing the others failed too.
+    pub fn apply_files(
+        &self,
+        _lock: &TreeLock,
+        files: &[(RelPath, Option<NewFile>)],
+    ) -> Result<AppliedFiles> {
+        let gate = self.gate().clone();
+        let _exclusive = gate.write().unwrap_or_else(PoisonError::into_inner);
+        let applied = flush::Flush::prepare_files(&self.root, files)?.apply()?;
+        applied.prune(&self.root);
+        Ok(AppliedFiles {
+            applied,
+            gate: self.gate().clone(),
+        })
     }
 
     /// Snapshots the pending (staged, not yet flushed) paths, what will happen
@@ -1415,6 +1470,170 @@ mod tests {
         store.commit().unwrap();
         assert!(!dir.path().join("b.md").exists());
         assert_eq!(fs::read_to_string(dir.path().join("d.md")).unwrap(), "new");
+    }
+
+    /// The files of the `apply_files` tests: a changed, a removed and an
+    /// executable one, and a removed one that empties two directories.
+    fn incoming() -> Vec<(RelPath, Option<NewFile>)> {
+        let file = |content: &str, executable| {
+            Some(NewFile {
+                content: content.as_bytes().to_vec(),
+                executable,
+            })
+        };
+        [
+            ("a.md", file("new", false)),
+            ("gone/deep/only.md", None),
+            ("new/run.sh", file("#!/bin/sh\n", true)),
+            ("raw.bin", file("\u{0}\r\n", false)),
+            ("removed.md", None),
+            ("was/never.md", None),
+        ]
+        .into_iter()
+        .map(|(path, new)| (RelPath::new(path).unwrap(), new))
+        .collect()
+    }
+
+    fn before_incoming(dir: &TempDir) {
+        for name in ["a.md", "removed.md", "gone/deep/only.md", "kept/b.md"] {
+            fs::create_dir_all(dir.path().join(name).parent().unwrap()).unwrap();
+            write_disk(dir, name, "old");
+        }
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &std::path::Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn files_are_applied_beside_what_is_staged_and_can_be_undone() {
+        let (dir, mut store) = setup();
+        before_incoming(&dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let private = fs::Permissions::from_mode(0o600);
+            fs::set_permissions(dir.path().join("a.md"), private).unwrap();
+        }
+        let before = everything(dir.path());
+        store
+            .write(&RelPath::new("staged.md").unwrap(), "staged".to_string())
+            .unwrap();
+
+        let lock = store.lock_tree().unwrap();
+        let applied = store.apply_files(&lock, &incoming()).unwrap();
+        let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+        assert_eq!(read("a.md"), "new");
+        assert_eq!(read("raw.bin"), "\u{0}\r\n");
+        assert_eq!(read("kept/b.md"), "old");
+        for name in ["gone", "removed.md", "was", "staged.md"] {
+            assert!(!dir.path().join(name).exists(), "{name}");
+        }
+        #[cfg(unix)]
+        {
+            // As the umask lets any new file be.
+            fs::write(dir.path().join("kept/probe"), "").unwrap();
+            let plain = mode(&dir.path().join("kept/probe"));
+            fs::remove_file(dir.path().join("kept/probe")).unwrap();
+            assert_eq!(mode(&dir.path().join("a.md")), plain);
+            let script = mode(&dir.path().join("new/run.sh"));
+            assert_eq!((script & 0o666, script & 0o100), (plain, 0o100));
+        }
+
+        applied.undo(&lock).unwrap();
+        assert_eq!(everything(dir.path()), before);
+        for name in ["a.md", "removed.md", "gone/deep/only.md"] {
+            assert_eq!(read(name), "old");
+        }
+        #[cfg(unix)]
+        assert_eq!(mode(&dir.path().join("a.md")), 0o600);
+
+        drop(store.apply_files(&lock, &incoming()).unwrap());
+        drop(lock);
+        assert_eq!(read("a.md"), "new", "dropping it keeps the files");
+        store.commit().unwrap();
+        assert_eq!(read("staged.md"), "staged");
+    }
+
+    #[test]
+    fn applying_files_fails_as_a_whole() {
+        let (dir, store) = setup();
+        before_incoming(&dir);
+        let before = everything(dir.path());
+        let lock = store.lock_tree().unwrap();
+        for fails_at in 1..=5 {
+            let mut applied = 0;
+            BEFORE_APPLY_SEAM.set(Some(Box::new(move || {
+                applied += 1;
+                if applied < fails_at {
+                    return Ok(());
+                }
+                Err(std::io::Error::other("the disk is gone"))
+            })));
+            let failed = store.apply_files(&lock, &incoming());
+            BEFORE_APPLY_SEAM.set(None);
+            let failed = failed.err().expect("the disk is gone").to_string();
+            assert!(failed.contains("the disk is gone"), "{failed}");
+            assert_eq!(everything(dir.path()), before, "failed at {fails_at}");
+            for name in ["a.md", "removed.md", "gone/deep/only.md"] {
+                assert_eq!(fs::read_to_string(dir.path().join(name)).unwrap(), "old");
+            }
+        }
+
+        // Something that is found before anything changes: a directory in
+        // the place of a file.
+        fs::create_dir(dir.path().join("raw.bin")).unwrap();
+        let before = everything(dir.path());
+        assert!(store.apply_files(&lock, &incoming()).is_err());
+        assert_eq!(everything(dir.path()), before);
+    }
+
+    /// One file on a disk that ignores case, two on another.
+    #[test]
+    fn a_name_that_changes_only_in_case_keeps_its_file() {
+        let (dir, store) = setup();
+        write_disk(&dir, "Doc.md", "text");
+        let lock = store.lock_tree().unwrap();
+        let same = NewFile {
+            content: b"text".to_vec(),
+            executable: false,
+        };
+        let files = [("doc.md", Some(same)), ("Doc.md", None)]
+            .map(|(path, new)| (RelPath::new(path).unwrap(), new));
+        drop(store.apply_files(&lock, &files).unwrap());
+        assert_eq!(everything(dir.path()).len(), 1);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("doc.md")).unwrap(),
+            "text"
+        );
+    }
+
+    /// A reader on another thread, sent off before the first change, answers
+    /// only once all of them are made.
+    #[test]
+    fn a_reader_sees_applied_files_together() {
+        let (dir, store) = setup();
+        before_incoming(&dir);
+        let lock = store.lock_tree().unwrap();
+        let (answer, answered) = std::sync::mpsc::channel();
+        let mut reader = Some((FsStore::new(dir.path()), answer));
+        BEFORE_APPLY_SEAM.set(Some(Box::new(move || {
+            if let Some((reader, answer)) = reader.take() {
+                std::thread::spawn(move || {
+                    let a = reader.read(&RelPath::new("a.md").unwrap()).unwrap();
+                    let gone = reader.exists(&RelPath::new("removed.md").unwrap());
+                    answer.send((a, gone)).unwrap();
+                });
+                std::thread::sleep(STILL_WAITING);
+            }
+            Ok(())
+        })));
+        drop(store.apply_files(&lock, &incoming()).unwrap());
+        BEFORE_APPLY_SEAM.set(None);
+        let seen = answered.recv_timeout(WATCHDOG).unwrap();
+        assert_eq!(seen, ("new".to_string(), false));
     }
 
     #[test]
