@@ -813,10 +813,9 @@ independently revertible. The operator has committed to the whole sequence
    check they do not cross the wire. A part's code anchor is not a hook:
    its owner computes it (below, reviews). The two pure-kernel pieces moved into the kernel:
    `rdm_kernel::history` walks a document's revisions across its kind's
-   layouts (merged as an archived phase's always were: a removal from the
-   primary layout by a commit another layout records is dropped, and the
-   entries are sorted by commit time whenever a non-primary layout has
-   any), with the typed parse left to the caller; `rdm_kernel::migrate`
+   layouts (merged by commit time, without reordering the revisions of one
+   layout, whenever a non-primary layout has any; a commit that moved the
+   document between layouts is listed once), with the typed parse left to the caller; `rdm_kernel::migrate`
    respells a document's declared reference fields in place, which let
    `reference_scalars`, `ReferenceScalar`, `ReferenceStyle` and `Sharing`
    become crate-private, and `Doc::from_view` let `UnknownKeys::entries`

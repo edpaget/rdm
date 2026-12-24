@@ -1,7 +1,7 @@
 //! A document's history read across every layout of a made-up kind: each
-//! layout's revisions are merged, a move between layouts appears once, a
-//! single-layout history keeps the store's order, and a deleting revision is
-//! a removal.
+//! layout's revisions are merged, a move between layouts appears once, clocks
+//! that ran backwards reorder no layout's revisions, a single-layout history
+//! keeps the store's order, and a deleting revision is a removal.
 
 use rdm_kernel::history::{RevisionText, revisions};
 use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
@@ -120,6 +120,67 @@ fn a_move_between_layouts_appears_once() {
             (archived, Some("one\n".to_string())),
             (restored.clone(), Some("one\n".to_string())),
             (restored, None),
+        ]
+    );
+}
+
+/// Makes the next commit's time `second` seconds past noon.
+fn at(store: &mut MemoryStore, second: u32) {
+    store.set_next_commit_time(format!("2026-06-01T12:00:{second:02}Z").parse().unwrap());
+}
+
+fn shas(store: &MemoryStore) -> Vec<String> {
+    history(store).into_iter().map(|(sha, _)| sha).collect()
+}
+
+#[test]
+fn a_clock_that_ran_backwards_reorders_no_layout() {
+    let mut store = MemoryStore::new();
+    at(&mut store, 30);
+    let first = commit_write(&mut store, ACTIVE, "one\n");
+    at(&mut store, 40);
+    let archived = commit_move(&mut store, ACTIVE, ARCHIVE);
+    // From a machine whose clock is behind.
+    at(&mut store, 10);
+    let edited = commit_write(&mut store, ARCHIVE, "two\n");
+    at(&mut store, 20);
+    let last = commit_write(&mut store, ARCHIVE, "three\n");
+    // Dates alone would put the edits first. The archiving commit is the last
+    // of the active layout, whose last commit is the latest.
+    assert_eq!(shas(&store), [edited, last, first, archived]);
+}
+
+#[test]
+fn an_old_entry_with_a_late_date_does_not_pass_the_newest() {
+    let mut store = MemoryStore::new();
+    at(&mut store, 50);
+    let first = commit_write(&mut store, ACTIVE, "one\n");
+    at(&mut store, 10);
+    let second = commit_write(&mut store, ACTIVE, "two\n");
+    at(&mut store, 20);
+    let archived = commit_move(&mut store, ACTIVE, ARCHIVE);
+    at(&mut store, 30);
+    let last = commit_write(&mut store, ARCHIVE, "three\n");
+    assert_eq!(shas(&store), [first, second, archived, last]);
+}
+
+#[test]
+fn a_move_is_listed_once_at_the_later_of_its_two_places() {
+    let mut store = MemoryStore::new();
+    at(&mut store, 20);
+    let first = commit_write(&mut store, ACTIVE, "one\n");
+    at(&mut store, 30);
+    let archived = commit_move(&mut store, ACTIVE, ARCHIVE);
+    at(&mut store, 10);
+    let edited = commit_write(&mut store, ARCHIVE, "two\n");
+    // The move's place in the archive is before the edit, and its place in
+    // the active layout after everything.
+    assert_eq!(
+        history(&store),
+        [
+            (edited, Some("two\n".to_string())),
+            (first, Some("one\n".to_string())),
+            (archived, Some("one\n".to_string())),
         ]
     );
 }

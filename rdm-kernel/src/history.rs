@@ -9,20 +9,25 @@
 //! A document that moved between layouts (a live document archived, then
 //! perhaps brought back) has a revision in each layout for the commit that
 //! moved it. The kind's first-declared layout is its primary one; when any
-//! other layout has revisions, the histories are merged: a removal from the
-//! primary layout by a commit that also appears in another layout is the
-//! move, so it is dropped in favour of the other layout's entry, and the
-//! merged list is ordered by commit time. A document whose only revisions
-//! are in its primary layout keeps the store's order.
+//! other layout has revisions, the histories are merged by commit time: each
+//! revision's place is given by the earliest commit time from it to the end
+//! of its own layout's list, so clocks that run backwards never reorder one
+//! layout's revisions, and the last entry is the last one of the layout whose
+//! last commit is the latest (the later-declared layout's when two are equal).
+//! A removal from the primary layout by a commit that also appears in another
+//! layout is the move: it is listed once, as the other layout's entry, at the
+//! later of the two places. A document whose only revisions are in its primary
+//! layout keeps the store's order.
 //!
 //! Renames within a layout are not followed (see
 //! [`VersionedStore::revisions_of`]).
 
-use std::collections::BTreeSet;
+use std::collections::HashMap;
 
 use crate::error::{Error, Result};
 use crate::kind::{DocRef, KindRegistry};
 use crate::store::{RelPath, Revision, VersionedStore};
+use crate::timestamp::Timestamp;
 
 /// One revision of a document's history, as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,23 +126,59 @@ pub fn revisions(
     for path in &paths {
         layouts.push(revisions_at(store, path)?);
     }
-    let mut layouts = layouts.into_iter();
-    let primary = layouts.next().unwrap_or_default();
-    let others: Vec<RevisionText> = layouts.flatten().collect();
-    if others.is_empty() {
-        return Ok(primary);
+    Ok(merged(layouts))
+}
+
+/// The entries of every layout, given in declaration order and each oldest
+/// first, merged as the [module docs](self) describe.
+fn merged(mut layouts: Vec<Vec<RevisionText>>) -> Vec<RevisionText> {
+    if layouts.iter().skip(1).all(Vec::is_empty) {
+        return layouts.drain(..).next().unwrap_or_default();
     }
-    let moved: BTreeSet<String> = others.iter().map(|e| e.revision().sha.clone()).collect();
-    let mut merged: Vec<RevisionText> = primary
-        .into_iter()
-        .filter(|e| {
-            !(matches!(e, RevisionText::Removed { .. }) && moved.contains(&e.revision().sha))
-        })
-        .collect();
-    merged.extend(others);
+    struct Placed {
+        at: Timestamp,
+        layout: usize,
+        entry: RevisionText,
+    }
+    let mut placed = Vec::new();
+    for (layout, entries) in layouts.into_iter().enumerate() {
+        let start = placed.len();
+        placed.extend(entries.into_iter().map(|entry| Placed {
+            at: entry.revision().committed_at,
+            layout,
+            entry,
+        }));
+        let mut earliest = None;
+        for place in placed[start..].iter_mut().rev() {
+            place.at = earliest.map_or(place.at, |earliest| place.at.min(earliest));
+            earliest = Some(place.at);
+        }
+    }
     // Stable: equal times keep the layouts' declaration order.
-    merged.sort_by_key(|e| e.revision().committed_at);
-    Ok(merged)
+    placed.sort_by_key(|place| place.at);
+
+    // Where each commit's entry in another layout than the primary is, the
+    // last one if it has several.
+    let elsewhere: HashMap<String, usize> = placed
+        .iter()
+        .enumerate()
+        .filter(|(_, place)| place.layout > 0)
+        .map(|(at, place)| (place.entry.revision().sha.clone(), at))
+        .collect();
+    let mut entries: Vec<Option<RevisionText>> = Vec::with_capacity(placed.len());
+    for (at, place) in placed.into_iter().enumerate() {
+        let moved = (place.layout == 0 && matches!(place.entry, RevisionText::Removed { .. }))
+            .then(|| elsewhere.get(&place.entry.revision().sha))
+            .flatten();
+        let entry = match moved {
+            // Its other entry is still to come.
+            Some(&other) if other > at => None,
+            Some(&other) => entries[other].take(),
+            None => Some(place.entry),
+        };
+        entries.push(entry);
+    }
+    entries.into_iter().flatten().collect()
 }
 
 /// Every revision of `path`, oldest first, each with its stored text or as

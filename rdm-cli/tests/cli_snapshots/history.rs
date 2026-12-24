@@ -12,7 +12,7 @@
 //! - roadmap `moved`, archived by a commit and never brought back: its phase
 //!   `phase-1-core` changes on both sides of the move, and its phase
 //!   `phase-2-late` is created in the archive, so only the archive layout
-//!   has its revisions, sorted by commit date;
+//!   has its revisions, in commit order though the last has an earlier date;
 //! - roadmap `returned`, archived and then unarchived, so its phase's
 //!   archive history ends in a removal that stays in the merged history.
 
