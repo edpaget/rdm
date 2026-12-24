@@ -10,8 +10,9 @@ use crate::diff::Side;
 use crate::json::{Broken, CitationJson, CoversJson, SkippedJson};
 use crate::outline::LineRange;
 use crate::tour_json::{
-    AtHead, BrokenJson, List, NotExplainedJson, OmittedJson, RunJson, SectionRefJson, Status,
-    StopJson, TourJson, UnexplainedItemJson, UnexplainedJson, WholeChange, WholeFileJson,
+    AtHead, BrokenJson, List, MoreBrokenJson, NotExplainedJson, OmittedJson, RunJson,
+    SectionRefJson, Status, StopJson, TourJson, UncodedJson, UnexplainedItemJson, UnexplainedJson,
+    WholeChange, WholeFileJson,
 };
 
 /// `text` with every control character but tab written out, and those that
@@ -100,6 +101,11 @@ pub(crate) fn at_head(at_head: AtHead) -> &'static str {
 /// explains.
 pub(crate) const BY_FILE: &str = "Covered only by a citation of the whole file:";
 
+/// What stands for the changed lines of a section when there is no room for
+/// them.
+pub(crate) const TEXT_CHANGES_LEFT_OUT: &str =
+    "Too much changed to show which lines: its document is among the files not analysed.";
+
 pub(crate) fn status(status: Status) -> &'static str {
     match status {
         Status::Unchanged => "text unchanged",
@@ -133,7 +139,9 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Ite
         not_analysed,
         whole_files,
         broken,
+        more_broken,
         sections,
+        more_sections,
         file_citations,
         partly_parsed,
         skipped,
@@ -158,11 +166,12 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Ite
                         }),
                     }),
                     ..file(&found.path, {
-                        let changed = match &found.changes[..] {
-                            [] => counted(found.lines, "changed line"),
-                            changes => places(changes),
+                        let lines = counted(found.lines, "changed line");
+                        let places = match &found.changes[..] {
+                            [] => String::new(),
+                            changes => format!(", {}", places(changes)),
                         };
-                        format!(": {}: {changed}", found.reason)
+                        format!(": {}: {lines}{places}", found.reason)
                     })
                 })
                 .collect(),
@@ -192,10 +201,27 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Ite
         ),
         (
             "Citations that name no section",
-            broken.iter().map(broken_citation).collect(),
+            broken
+                .iter()
+                .map(broken_citation)
+                .chain(more_broken.iter().map(|found| {
+                    let MoreBrokenJson { path, lines } = found;
+                    let numbers: Vec<String> = lines.iter().map(u32::to_string).collect();
+                    let lines = if lines.len() == 1 { "line" } else { "lines" };
+                    file(
+                        path,
+                        format!(
+                            ": too many to show what each cites: {lines} {}",
+                            numbers.join(", ")
+                        ),
+                    )
+                }))
+                .collect(),
         ),
         ("Sections changed without the code citing them", {
-            let cited = sections.iter().filter(|found| !found.citations.is_empty());
+            let uncited =
+                |found: &&UncodedJson| found.citations.is_empty() && found.more_citations == 0;
+            let cited = sections.iter().filter(|found| !uncited(found));
             let cited = cited.map(|found| {
                 let citing: Vec<String> = found
                     .citations
@@ -205,28 +231,47 @@ pub(crate) fn lists(not_explained: &NotExplainedJson) -> [(&'static str, Vec<Ite
                         format!("{path}:{} {}", citing.line, covers(&citing.covers))
                     })
                     .collect();
+                let shown = match &citing[..] {
+                    [] => None,
+                    citing => Some(format!("at {}", citing.join(", "))),
+                };
+                let more = match found.more_citations {
+                    0 => None,
+                    more => Some(format!(
+                        "in {} there is no room to show",
+                        counted(more, "place")
+                    )),
+                };
+                let places: Vec<String> = shown.into_iter().chain(more).collect();
                 let name = section(&found.document, found.heading.as_deref());
-                file(&name, format!(": cited at {}", citing.join(", ")))
+                file(&name, format!(": cited {}", places.join(", and ")))
             });
-            let uncited: Vec<_> = sections
-                .iter()
-                .filter(|found| found.citations.is_empty())
-                .collect();
-            let uncited = uncited.chunk_by(|a, b| a.document == b.document);
-            let uncited = uncited.map(|found| {
-                let names: Vec<String> = found
-                    .iter()
-                    .map(|found| match &found.heading {
+            let names = |headings: &mut dyn Iterator<Item = Option<&str>>| {
+                let names: Vec<String> = headings
+                    .map(|heading| match heading {
                         Some(heading) => format!("#{}", visible(heading)),
                         None => "the text above its first heading".to_string(),
                     })
                     .collect();
+                names.join(", ")
+            };
+            let uncited: Vec<_> = sections.iter().filter(uncited).collect();
+            let uncited = uncited.chunk_by(|a, b| a.document == b.document);
+            let uncited = uncited.map(|found| {
+                let names = names(&mut found.iter().map(|found| found.heading.as_deref()));
                 file(
                     &found[0].document,
-                    format!(": no code cites {}", names.join(", ")),
+                    format!(": no citation found of {names}"),
                 )
             });
-            cited.chain(uncited).collect()
+            let more = more_sections.iter().map(|found| {
+                let names = names(&mut found.headings.iter().map(Option::as_deref));
+                file(
+                    &found.document,
+                    format!(": too many to show what cites each: {names}"),
+                )
+            });
+            cited.chain(uncited).chain(more).collect()
         }),
         (
             "Covered only by a citation of the whole file",
@@ -397,14 +442,12 @@ pub(crate) fn count<'r>(runs: impl IntoIterator<Item = &'r RunJson>) -> u32 {
 /// How much of the change is where.
 pub(crate) fn summary(tour: &TourJson) -> String {
     let left = &tour.not_explained;
-    let text = count(tour.stops.iter().flat_map(|stop| &stop.text_changes));
+    let text = count(tour.stops.iter().flat_map(text_changes));
     let code = tour.stops.iter().flat_map(|stop| &stop.code);
     let explained = count(code.flat_map(|code| &code.changes));
     let items = left.code.iter().flat_map(|file| &file.items);
     let unexplained = count(items.flat_map(|item| &item.changes));
-    let listed = left.not_analysed.iter().map(|file| file.lines);
-    let unlisted = tour.omitted.unlisted.iter().map(|rest| rest.lines);
-    let not_analysed: u32 = listed.chain(unlisted).sum();
+    let not_analysed: u32 = left.not_analysed.iter().map(|file| file.lines).sum();
     if text + explained + unexplained + not_analysed == 0 && left.whole_files.is_empty() {
         return "Nothing changed.".to_string();
     }
@@ -443,20 +486,12 @@ pub(crate) fn omitted(omitted: &OmittedJson) -> Vec<(&'static str, String)> {
     }
     for rest in unlisted {
         let what = match rest.list {
-            List::NotAnalysed => "changed files not analysed",
-            List::WholeFiles => "files changed as a whole",
-            List::Broken => "citations that name no section",
-            List::Citing => "citations of sections changed without the code citing them",
             List::PartlyParsed => "files read in part",
             List::Skipped => "files not searched for citations",
             List::Undiffed => "files not compared line by line",
         };
-        let lines = match rest.lines {
-            0 => String::new(),
-            lines => format!(", with {}", counted(lines, "changed line")),
-        };
         said.push(format!(
-            "Too many {what} to list them all: {} more{lines}, from {} to {}.",
+            "Too many {what} to list them all: {} more, from {} to {}.",
             rest.count,
             visible(&rest.first),
             visible(&rest.last)
@@ -480,6 +515,11 @@ pub(crate) fn omitted(omitted: &OmittedJson) -> Vec<(&'static str, String)> {
     said
 }
 
+/// The changed lines of the text of `stop` there is room for.
+pub(crate) fn text_changes(stop: &StopJson) -> &[RunJson] {
+    stop.text_changes.as_deref().unwrap_or_default()
+}
+
 /// What happened to the text of `stop` when that is all there is to say of its
 /// changed lines: they are the text shown.
 pub(crate) fn whole_text(stop: &StopJson) -> Option<String> {
@@ -489,7 +529,7 @@ pub(crate) fn whole_text(stop: &StopJson) -> Option<String> {
         Status::Unchanged | Status::Unknown | Status::Changed => return None,
     };
     let lines = stop.text.as_deref()?.split_inclusive('\n').count();
-    let whole = usize::try_from(count(&stop.text_changes)) == Ok(lines);
+    let whole = usize::try_from(count(text_changes(stop))) == Ok(lines);
     let LineRange { start, end } = stop.lines;
     whole.then(|| format!("Lines {start}-{end}, all {done}."))
 }
@@ -515,13 +555,13 @@ pub(crate) struct Changed<'t> {
 impl<'t> Changed<'t> {
     pub(crate) fn new(tour: &'t TourJson) -> Changed<'t> {
         let stops = tour.stops.iter().flat_map(|stop| {
-            let text = (stop.document.as_str(), &stop.text_changes);
+            let text = (stop.document.as_str(), text_changes(stop));
             let code = stop.code.iter();
-            std::iter::once(text).chain(code.map(|code| (code.path.as_str(), &code.changes)))
+            std::iter::once(text).chain(code.map(|code| (code.path.as_str(), &code.changes[..])))
         });
         let code = tour.not_explained.code.iter().flat_map(|file| {
             let items = file.items.iter();
-            items.map(|item| (file.path.as_str(), &item.changes))
+            items.map(|item| (file.path.as_str(), &item.changes[..]))
         });
         let mut before: HashMap<(&str, Side), Vec<(u32, u32)>> = HashMap::new();
         for (path, runs) in stops.chain(code) {

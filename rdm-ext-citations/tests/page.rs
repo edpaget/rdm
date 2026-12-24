@@ -117,7 +117,7 @@ fn the_page_and_the_text_say_the_same_of_each_stop_and_in_each_list() {
         &[
             "Changed code no citation covers src/part.rs: function a (1-1) \
              -1 fn a() {} +1 fn a() { 1 }",
-            "Changed files not analysed notes.txt: no language definition: +1",
+            "Changed files not analysed notes.txt: no language definition: 1 changed line, +1",
             "Files changed as a whole src/new.rs: moved, unchanged, from src/old.rs",
             "Citations that name no section \
              src/citing.rs:3 cites docs/a.md#never: no such heading",

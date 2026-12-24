@@ -64,7 +64,7 @@
   {% if !stop.subsections.is_empty() %}
   <p>Subsections, not shown: {{ stop.subsections }}</p>
   {% endif %}
-  {% if let Some(change) = stop.whole %}
+  {% if let Some(change) = stop.changed %}
   <p>{{ change }}</p>
   {% endif %}
   {% if !stop.changes.is_empty() %}

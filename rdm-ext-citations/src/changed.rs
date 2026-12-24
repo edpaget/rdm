@@ -15,8 +15,8 @@ use crate::tour_json::{WholeChange, WholeFileJson};
 
 /// A file with changed lines.
 #[derive(Debug)]
-pub(crate) struct ChangedFile {
-    pub(crate) path: String,
+pub(crate) struct ChangedFile<'s> {
+    pub(crate) path: &'s str,
     pub(crate) symlink: bool,
     /// Whether the base has it.
     pub(crate) base: bool,
@@ -28,10 +28,10 @@ pub(crate) struct ChangedFile {
 
 /// The files with changed lines and those that changed as a whole, each by
 /// path. A path whose file became something else is two changes.
-pub(crate) fn changed_files<S: SourceRepo>(
-    base: &Scan<'_, S>,
-    head: &Scan<'_, S>,
-) -> Result<(Vec<ChangedFile>, Vec<WholeFileJson>)> {
+pub(crate) fn changed_files<'s, S: SourceRepo>(
+    base: &'s Scan<'_, S>,
+    head: &'s Scan<'_, S>,
+) -> Result<(Vec<ChangedFile<'s>>, Vec<WholeFileJson>)> {
     let paths: BTreeSet<&String> = base.files().keys().chain(head.files().keys()).collect();
     let mut pairs: Vec<Pair<'_>> = Vec::new();
     for path in paths {
@@ -109,7 +109,7 @@ pub(crate) fn changed_files<S: SourceRepo>(
             changed(WholeChange::Empty);
         } else {
             files.push(ChangedFile {
-                path: path.clone(),
+                path,
                 symlink: kind == Some(ListedKind::Symlink),
                 base: old.is_some(),
                 head: new.is_some(),

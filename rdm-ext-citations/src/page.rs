@@ -18,10 +18,11 @@ use crate::KIT;
 use crate::diff::Side;
 use crate::outline::LineRange;
 use crate::present::{
-    self, Changed, Source, covers, numbered, place, section, section_ref, sign, status, visible,
-    visible_lines, whole_text, without_blank,
+    self, Changed, Source, covers, numbered, place, section, section_ref, sign, status,
+    text_changes, visible, visible_lines, whole_text, without_blank,
 };
 use crate::range::Asked;
+use crate::room::{LIST, Room};
 use crate::tour_json::{CodeJson, RunJson, StopJson, TourJson};
 
 /// The operation of the route.
@@ -94,21 +95,22 @@ pub(crate) fn answer(
         Some(_) => 409,
     };
     let Asked { base, head, .. } = asked.unwrap_or_default();
-    let links = tour.as_ref().map(|tour| Links {
-        pages: &request.pages,
-        project,
-        base: &tour.base,
-        head: &tour.head,
+    // The tour is gone before the page is written: each holds every name.
+    let tour = tour.map(|tour| {
+        let links = Links {
+            pages: &request.pages,
+            project,
+            base: &tour.base,
+            head: &tour.head,
+        };
+        Shown::new(&tour, &links)
     });
     let page = Page {
         action: &request.path,
         base: base.unwrap_or_default(),
         head: head.unwrap_or_default(),
         refusal: refusal.map(|err| visible(&err.message).into_owned()),
-        tour: tour
-            .as_ref()
-            .zip(links)
-            .map(|(tour, links)| Shown::new(tour, &links)),
+        tour,
     };
     let html = page
         .render()
@@ -170,8 +172,8 @@ struct Stop {
     /// The section's own text, or its lines when that is not shown.
     text: Result<String, LineRange>,
     subsections: String,
-    /// What happened to all of the text, when all of it changed.
-    whole: Option<String>,
+    /// What there is to say of the changed lines in place of `changes`.
+    changed: Option<String>,
     changes: Block,
     code: Vec<Code>,
     /// `None` when they could not be read.
@@ -229,7 +231,7 @@ struct Links<'t> {
 }
 
 impl Links<'_> {
-    fn source(&self, text: String, source: &Source<'_>) -> Link {
+    fn source(&self, source: &Source<'_>) -> Option<String> {
         let rev = match source.side {
             Side::Base => self.base,
             Side::Head => self.head,
@@ -242,15 +244,13 @@ impl Links<'_> {
             rev: Some(rev.to_string()),
             fragment,
         };
-        Link {
-            text,
-            href: self.pages.source(self.project, &link.to_string()),
-        }
+        self.pages.source(self.project, &link.to_string())
     }
 
     fn lines(&self, text: String, path: &str, side: Side, lines: LineRange) -> Link {
         let lines = Some(lines);
-        self.source(text, &Source { path, side, lines })
+        let href = self.source(&Source { path, side, lines });
+        Link { text, href }
     }
 
     /// `runs` of the file at `path`.
@@ -341,17 +341,15 @@ impl Shown {
             }
         }
         let lists = present::lists(&tour.not_explained).map(|(title, items)| {
+            // Every changed file is in a list, but not every one is a link.
+            let mut room = Room::new(LIST);
             let items = items
                 .into_iter()
                 .map(|item| {
-                    let label = match &item.source {
-                        Some(source) => links.source(item.label, source),
-                        None => Link {
-                            text: item.label,
-                            href: None,
-                        },
-                    };
-                    (label, item.rest)
+                    let href = item.source.and_then(|source| links.source(&source));
+                    let href = href.filter(|href| room.take(href.len()));
+                    let text = item.label;
+                    (Link { text, href }, item.rest)
                 })
                 .collect();
             (title, items)
@@ -392,10 +390,11 @@ impl Stop {
             .iter()
             .map(|beneath| format!("#{}", visible(&beneath.heading)))
             .collect();
-        let whole = whole_text(stop);
-        let changes = match whole {
+        let left_out = || present::TEXT_CHANGES_LEFT_OUT.to_string();
+        let changed = whole_text(stop).or_else(|| stop.text_changes.is_none().then(left_out));
+        let changes = match changed {
             Some(_) => Block::default(),
-            None => links.block(&stop.document, &stop.text_changes),
+            None => links.block(&stop.document, text_changes(stop)),
         };
         let document = |label: &str| {
             let (kind, id) = label.split_once('/')?;
@@ -409,7 +408,7 @@ impl Stop {
             status: status(stop.status),
             text: stop.text.as_deref().map(visible_lines).ok_or(stop.lines),
             subsections: subsections.join(", "),
-            whole,
+            changed,
             changes,
             code: stop
                 .code

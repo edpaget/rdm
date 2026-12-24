@@ -96,6 +96,8 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
       }
     ],
     "file_citations": [],
+    "more_broken": [],
+    "more_sections": [],
     "not_analysed": [
       {
         "changes": [
@@ -124,6 +126,7 @@ source: rdm-cli/tests/cli_snapshots/harness.rs
         "citations": [],
         "document": "docs/landing.md",
         "heading": "landing",
+        "more_citations": 0,
         "title": "Landing"
       }
     ],

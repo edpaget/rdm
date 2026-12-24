@@ -234,7 +234,8 @@ fn a_section_changed_without_its_code_is_not_explained() {
                 "covers": {
                     "kind": "function", "name": "note", "lines": { "start": 1, "end": 4 }
                 }
-            }]
+            }],
+            "more_citations": 0
         }])
     );
     let text = repos.text(&["--base", "main~1", "--head", "main"]);

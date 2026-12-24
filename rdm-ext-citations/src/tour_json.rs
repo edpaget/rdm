@@ -53,8 +53,10 @@ pub struct StopJson {
     pub text: Option<String>,
     /// The sections directly beneath it.
     pub subsections: Vec<SubsectionJson>,
-    /// The changed lines of its own text.
-    pub text_changes: Vec<RunJson>,
+    /// The changed lines of its own text; always serialized, `null` when it
+    /// changed and there is no room for them: then the document is one of
+    /// those [not analysed](NotExplainedJson::not_analysed).
+    pub text_changes: Option<Vec<RunJson>>,
     /// The changed code citing it.
     pub code: Vec<CodeJson>,
     /// The plan documents that link it; always serialized, `null` when they
@@ -183,10 +185,14 @@ pub struct NotExplainedJson {
     pub not_analysed: Vec<NotAnalysedJson>,
     /// The files that changed in another way than by lines.
     pub whole_files: Vec<WholeFileJson>,
-    /// Every citation at the head that names no section.
+    /// The citations at the head that name no section.
     pub broken: Vec<BrokenJson>,
+    /// The others of them, which there is no room to show, by file.
+    pub more_broken: Vec<MoreBrokenJson>,
     /// The sections whose own text changed while no code citing them did.
     pub sections: Vec<UncodedJson>,
+    /// The others of them, which there is no room to show, by document.
+    pub more_sections: Vec<MoreSectionsJson>,
     /// The files with changed lines only a citation of the whole file
     /// explains.
     pub file_citations: Vec<FileCitationJson>,
@@ -225,8 +231,8 @@ pub struct NotAnalysedJson {
     pub reason: Reason,
     /// How many lines changed.
     pub lines: u32,
-    /// The lines, without their text; empty when there are too many places to
-    /// name.
+    /// The lines, without their text; empty when there is no room to say where
+    /// they are.
     pub changes: Vec<RunJson>,
 }
 
@@ -273,6 +279,15 @@ pub struct BrokenJson {
     pub by_this_range: bool,
 }
 
+/// The citations of one file that name no section, by their lines alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoreBrokenJson {
+    /// The file.
+    pub path: String,
+    /// The lines with such a citation.
+    pub lines: Vec<u32>,
+}
+
 /// A section whose own text changed, with the code citing it, which did not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UncodedJson {
@@ -285,6 +300,18 @@ pub struct UncodedJson {
     pub title: Option<String>,
     /// The citations of it at the head.
     pub citations: Vec<CitingJson>,
+    /// How many more there are, which there is no room to show.
+    pub more_citations: u32,
+}
+
+/// The sections of one document that changed without the code citing them, by
+/// their names alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoreSectionsJson {
+    /// The document.
+    pub document: String,
+    /// The heading of each; `null` for the text above the first.
+    pub headings: Vec<Option<String>>,
 }
 
 /// Code citing a section.
@@ -327,18 +354,10 @@ pub struct OmittedJson {
     pub unlisted: Vec<UnlistedJson>,
 }
 
-/// A list with an entry for each of many files or citations, by its key.
+/// A list that ends where there is no more room for it, by its key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum List {
-    /// [`NotExplainedJson::not_analysed`].
-    NotAnalysed,
-    /// [`NotExplainedJson::whole_files`].
-    WholeFiles,
-    /// [`NotExplainedJson::broken`].
-    Broken,
-    /// The citations of all of [`NotExplainedJson::sections`].
-    Citing,
     /// [`NotExplainedJson::partly_parsed`].
     PartlyParsed,
     /// [`NotExplainedJson::skipped`].
@@ -352,10 +371,8 @@ pub enum List {
 pub struct UnlistedJson {
     /// The list.
     pub list: List,
-    /// How many files, or citations, are not in it.
+    /// How many files are not in it.
     pub count: u32,
-    /// How many changed lines they have; only those not analysed have any.
-    pub lines: u32,
     /// The first of them, by its path, or its extension where files are only
     /// counted; the end of a long one.
     pub first: String,

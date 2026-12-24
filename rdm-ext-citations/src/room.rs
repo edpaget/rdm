@@ -3,14 +3,14 @@
 //! Source text is not trusted, and a small change can ask for a large tour:
 //! each of 60,000 changed lines repeats the path of its file in a link. So
 //! what a tour is made of is counted before it is kept, as what it comes to on
-//! the page.
+//! the page. What there is no room for loses its detail, not its name: every
+//! changed file, changed section and broken citation is in the tour. Only the
+//! lists that are [`Entry`]s end where their room does.
 
 use std::borrow::Cow;
 
-use crate::json::{CoversJson, PartlyParsedJson, SkippedJson};
-use crate::tour_json::{
-    BrokenJson, CitingJson, List, NotAnalysedJson, UnlistedJson, WholeFileJson,
-};
+use crate::json::{CitationJson, CoversJson, PartlyParsedJson, SkippedJson};
+use crate::tour_json::{CitingJson, List, UnlistedJson};
 
 const MIB: usize = 1024 * 1024;
 
@@ -21,8 +21,9 @@ pub(crate) const TEXT: usize = 4 * MIB;
 /// cites them, and each run of lines with its link.
 pub(crate) const PLACES: usize = 8 * MIB;
 
-/// The most one list of files or citations comes to, and the line numbers of
-/// the files not analysed.
+/// The most the detail of one list comes to: its entries that are more than a
+/// name, its links on the page, and the line numbers of the files not
+/// analysed.
 pub(crate) const LIST: usize = MIB;
 
 /// What an entry, a heading or a link comes to beside the names in it.
@@ -69,7 +70,26 @@ impl Room {
     }
 }
 
-/// An entry of one of the lists there may be no room for.
+/// What `covers` comes to beside its markup.
+pub(crate) fn covers_size(covers: &CoversJson) -> usize {
+    spelled(&covers.kind) + spelled(&covers.name)
+}
+
+/// What a broken citation comes to.
+pub(crate) fn broken_size(citation: &CitationJson) -> usize {
+    let names = [&citation.document, &citation.heading, &citation.text];
+    MARKUP
+        + 3 * spelled(&citation.path)
+        + 2 * names.into_iter().map(|name| spelled(name)).sum::<usize>()
+        + covers_size(&citation.covers)
+}
+
+/// What the code citing a section that changed without it comes to.
+pub(crate) fn citing_size(citing: &CitingJson) -> usize {
+    MARKUP + spelled(&citing.path) + covers_size(&citing.covers)
+}
+
+/// An entry of a list that ends where there is no more room for it.
 pub(crate) trait Entry {
     /// The list.
     const LIST: List;
@@ -80,134 +100,38 @@ pub(crate) trait Entry {
     /// What it comes to.
     fn size(&self) -> usize;
 
-    /// How many files or citations it is.
+    /// How many files it is.
     fn count(&self) -> u32 {
         1
     }
-
-    /// How many changed lines it stands for.
-    fn lines(&self) -> u32 {
-        0
-    }
 }
 
-/// The first entries of a list, up to [`LIST`], and how many more there are.
-pub(crate) struct Listed<T> {
-    entries: Vec<T>,
-    room: Room,
-    rest: Option<UnlistedJson>,
-}
-
-impl<T: Entry> Listed<T> {
-    pub(crate) fn new() -> Listed<T> {
-        Listed {
-            entries: Vec::new(),
-            room: Room::new(LIST),
-            rest: None,
-        }
-    }
-
-    /// Adds `entry`, or counts it when there is no room for it or was none for
-    /// an earlier one: what is left out is all from one entry on.
-    pub(crate) fn push(&mut self, entry: T) {
-        if self.rest.is_none() && self.room.take(entry.size()) {
-            self.entries.push(entry);
-            return;
+/// The first of `entries`, up to [`LIST`]. The others, all from one entry on,
+/// are counted in `unlisted`.
+pub(crate) fn listed<T: Entry>(
+    entries: impl IntoIterator<Item = T>,
+    unlisted: &mut Vec<UnlistedJson>,
+) -> Vec<T> {
+    let mut room = Room::new(LIST);
+    let mut listed = Vec::new();
+    let mut rest: Option<UnlistedJson> = None;
+    for entry in entries {
+        if rest.is_none() && room.take(entry.size()) {
+            listed.push(entry);
+            continue;
         }
         let name = shortened(&entry.name());
-        let rest = self.rest.get_or_insert_with(|| UnlistedJson {
+        let rest = rest.get_or_insert_with(|| UnlistedJson {
             list: T::LIST,
             count: 0,
-            lines: 0,
             first: name.clone(),
             last: String::new(),
         });
         rest.count = rest.count.saturating_add(entry.count());
-        rest.lines = rest.lines.saturating_add(entry.lines());
         rest.last = name;
     }
-
-    /// The entries; what they leave out is added to `unlisted`.
-    pub(crate) fn into_entries(self, unlisted: &mut Vec<UnlistedJson>) -> Vec<T> {
-        unlisted.extend(self.rest);
-        self.entries
-    }
-}
-
-impl<T: Entry> Extend<T> for Listed<T> {
-    fn extend<I: IntoIterator<Item = T>>(&mut self, entries: I) {
-        entries.into_iter().for_each(|entry| self.push(entry));
-    }
-}
-
-/// What `covers` comes to beside its markup.
-pub(crate) fn covers_size(covers: &CoversJson) -> usize {
-    spelled(&covers.kind) + spelled(&covers.name)
-}
-
-impl Entry for NotAnalysedJson {
-    const LIST: List = List::NotAnalysed;
-
-    fn name(&self) -> Cow<'_, str> {
-        Cow::Borrowed(&self.path)
-    }
-
-    /// Its line numbers have a limit of their own.
-    fn size(&self) -> usize {
-        MARKUP + 3 * spelled(&self.path)
-    }
-
-    fn lines(&self) -> u32 {
-        self.lines
-    }
-}
-
-impl Entry for WholeFileJson {
-    const LIST: List = List::WholeFiles;
-
-    fn name(&self) -> Cow<'_, str> {
-        Cow::Borrowed(&self.path)
-    }
-
-    fn size(&self) -> usize {
-        MARKUP + 3 * spelled(&self.path) + 2 * self.from.as_deref().map_or(0, spelled)
-    }
-}
-
-impl Entry for BrokenJson {
-    const LIST: List = List::Broken;
-
-    fn name(&self) -> Cow<'_, str> {
-        Cow::Borrowed(&self.citation.path)
-    }
-
-    fn size(&self) -> usize {
-        let citation = &self.citation;
-        let names = [&citation.document, &citation.heading, &citation.text];
-        MARKUP
-            + 3 * spelled(&citation.path)
-            + 2 * names.into_iter().map(|name| spelled(name)).sum::<usize>()
-            + covers_size(&citation.covers)
-    }
-}
-
-/// A citation of a section that changed without its code, the one at `section`
-/// of those.
-pub(crate) struct Citing {
-    pub(crate) section: usize,
-    pub(crate) citation: CitingJson,
-}
-
-impl Entry for Citing {
-    const LIST: List = List::Citing;
-
-    fn name(&self) -> Cow<'_, str> {
-        Cow::Borrowed(&self.citation.path)
-    }
-
-    fn size(&self) -> usize {
-        MARKUP + spelled(&self.citation.path) + covers_size(&self.citation.covers)
-    }
+    unlisted.extend(rest);
+    listed
 }
 
 impl Entry for PartlyParsedJson {
@@ -274,21 +198,18 @@ mod tests {
     #[test]
     fn a_list_is_cut_after_the_last_entry_with_room_and_counts_the_rest() {
         let file = |path: &str| Undiffed(path.to_string());
-        let mut listed = Listed::new();
-        let half = "a".repeat(LIST / 2);
-        listed.extend([&half, &half, "short", "other"].map(file));
         let mut unlisted = Vec::new();
-        assert_eq!(listed.into_entries(&mut unlisted).len(), 1);
+        let half = "a".repeat(LIST / 2);
+        let files = [&half, &half, "short", "other"].map(file);
+        assert_eq!(listed(files, &mut unlisted).len(), 1);
         let rest = &unlisted[0];
         assert_eq!((rest.list, rest.count), (List::Undiffed, 3));
         assert_eq!(
             (rest.first.as_str(), rest.last.as_str()),
             (shortened(&half).as_str(), "other")
         );
-        let mut listed = Listed::new();
-        listed.extend([file("a")]);
         unlisted.clear();
-        assert_eq!(listed.into_entries(&mut unlisted).len(), 1);
+        assert_eq!(listed([file("a")], &mut unlisted).len(), 1);
         assert_eq!(unlisted, []);
     }
 }

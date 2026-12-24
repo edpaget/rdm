@@ -8,7 +8,7 @@ use rdm_ext_citations::diff::{Changes, Side};
 use rdm_ext_citations::json::Reason;
 use rdm_ext_citations::language::Languages;
 use rdm_ext_citations::tour_display;
-use rdm_ext_citations::tour_json::{AtHead, List, RunJson, SectionRefJson, TourJson};
+use rdm_ext_citations::tour_json::{AtHead, RunJson, SectionRefJson, TourJson};
 use rdm_host::{ErrorClass, ExtensionError, NoSpell, Workspace};
 use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 use serde_json::{Value, json};
@@ -45,8 +45,10 @@ fn stops(tour: &Value) -> Vec<String> {
         let name = section(&stop.document, stop.heading.as_deref());
         let status = serde_json::to_value(stop.status).unwrap();
         told.push(format!("{name} {}", status.as_str().unwrap()));
-        if !stop.text_changes.is_empty() {
-            told.push(format!("  text: {}", runs(&stop.text_changes)));
+        match stop.text_changes.as_deref() {
+            None => told.push("  text: no room".to_string()),
+            Some([]) => {}
+            Some(changes) => told.push(format!("  text: {}", runs(changes))),
         }
         for code in &stop.code {
             let mut line = format!("  {} {}: ", code.covers.kind, code.covers.name);
@@ -175,8 +177,9 @@ fn a_change_is_at_the_section_its_code_cites() {
                         }
                     ]
                 }],
-                "not_analysed": [], "whole_files": [], "broken": [], "sections": [],
-                "file_citations": [], "partly_parsed": [], "skipped": []
+                "not_analysed": [], "whole_files": [], "broken": [], "more_broken": [],
+                "sections": [], "more_sections": [], "file_citations": [],
+                "partly_parsed": [], "skipped": []
             },
             "omitted": {
                 "files": 0, "lines": 0, "sections": 0, "undiffed": [], "unlisted": []
@@ -414,7 +417,8 @@ fn a_section_changed_without_the_code_citing_it_is_listed_with_that_code() {
                 "covers": {
                     "kind": "function", "name": "refuse", "lines": { "start": 1, "end": 5 }
                 }
-            }]
+            }],
+            "more_citations": 0
         }])
     );
     assert_eq!(
@@ -698,31 +702,39 @@ fn changed(runs: &[RunJson]) -> u32 {
     runs.iter().map(|run| run.end - run.start + 1).sum()
 }
 
-/// How many changed lines `tour` accounts for: those it places, those of the
-/// files it does not analyse, and those of files it does not even name.
-fn accounted(tour: &TourJson) -> u32 {
-    let stops = tour.stops.iter();
-    let stops = stops.map(|stop| {
-        let code: u32 = stop.code.iter().map(|code| changed(&code.changes)).sum();
-        changed(&stop.text_changes) + code
+/// How many changed lines of each file `tour` has: those it places, and those
+/// of the files it does not analyse.
+fn changed_by_file(tour: &TourJson) -> BTreeMap<&str, u32> {
+    let stops = tour.stops.iter().flat_map(|stop| {
+        let text = stop.text_changes.as_deref().unwrap_or_default();
+        let code = stop.code.iter();
+        let code = code.map(|code| (&code.path, changed(&code.changes)));
+        code.chain([(&stop.document, changed(text))])
     });
-    let items = tour.not_explained.code.iter().flat_map(|file| &file.items);
+    let code = tour.not_explained.code.iter().flat_map(|file| {
+        let items = file.items.iter();
+        items.map(|item| (&file.path, changed(&item.changes)))
+    });
     let not_analysed = tour.not_explained.not_analysed.iter();
-    stops
-        .chain(items.map(|item| changed(&item.changes)))
-        .chain(not_analysed.map(|file| file.lines))
-        .chain(tour.omitted.unlisted.iter().map(|rest| rest.lines))
-        .sum()
+    let mut found = BTreeMap::new();
+    for (path, lines) in stops
+        .chain(code)
+        .chain(not_analysed.map(|file| (&file.path, file.lines)))
+        .filter(|(_, lines)| *lines > 0)
+    {
+        *found.entry(path.as_str()).or_default() += lines;
+    }
+    found
 }
 
-/// The tour of `tour`, after checking that it accounts for `lines` changed
-/// lines, and that it, its page and its text are no longer than a megabyte.
+/// The tour of `tour`, after checking that it has `lines` changed lines, and
+/// that it, its page and its text are no longer than two megabytes.
 fn small(tour: &Tour, lines: u32) -> (TourJson, Vec<String>) {
     let Answer { output, warnings } = tour.answer(json!({}));
     let longest = [output.to_string(), page(tour), text(&output)].map(|shown| shown.len());
-    assert!(longest.iter().all(|len| *len < MIB), "{longest:?}");
+    assert!(longest.iter().all(|len| *len < 2 * MIB), "{longest:?}");
     let shown: TourJson = serde_json::from_value(output).unwrap();
-    assert_eq!(accounted(&shown), lines);
+    assert_eq!(changed_by_file(&shown).values().sum::<u32>(), lines);
     (shown, warnings)
 }
 
@@ -785,30 +797,52 @@ fn a_file_with_more_changes_than_there_is_room_for_is_counted() {
 }
 
 #[test]
-fn a_document_of_too_many_sections_is_counted_and_not_called_unchanged() {
+fn the_sections_of_a_document_with_more_than_there_is_room_for_are_named() {
     let sections =
         |text: &str| -> String { (0..8_000).map(|n| format!("# S {n}\n{text}")).collect() };
     let (was, is) = (sections(""), sections("x\n"));
     let base = [("docs/a.md", was.as_str()), ("src/land.rs", CITING)];
     let changed_code = CITING.replace("1", "2");
     let head = [("docs/a.md", is.as_str()), ("src/land.rs", &changed_code)];
-    let (shown, _) = small(&Tour::new(&base, &head), 8_002);
+    let tour = Tour::new(&base, &head);
+    let (shown, _) = small(&tour, 8_002);
     let entry = ("a.md".to_string(), Reason::TooManyChanges, 8_000, true);
     assert_eq!(not_analysed(&shown), [entry]);
     let output = serde_json::to_value(&shown).unwrap();
     assert_eq!(
         stops(&output),
-        ["docs/a.md#s-7 unknown", "  function land: -2-2, +2-2"]
+        [
+            "docs/a.md#s-7 changed",
+            "  text: no room",
+            "  function land: -2-2, +2-2"
+        ]
     );
-    let shown = self::text(&output);
+    // The code of the seventh changed with it.
+    let not = &shown.not_explained;
+    let headings = not.sections.iter().map(|section| section.heading.clone());
+    let [more] = &not.more_sections[..] else {
+        panic!("{:?}", not.more_sections.len())
+    };
+    assert!(headings.len() > 0, "none is there with its title");
+    assert_eq!(more.document, "docs/a.md");
+    let headings: Vec<_> = headings.chain(more.headings.clone()).flatten().collect();
+    let all = (0..8_000).filter(|n| *n != 7).map(|n| format!("s-{n}"));
     assert!(
-        shown.contains("docs/a.md#s-7 — S 7 (text not compared)"),
-        "{shown}"
+        headings.iter().eq(all.collect::<Vec<_>>().iter()),
+        "{headings:?}"
     );
-    assert!(
-        shown.contains("docs/a.md: too many changes to show: +2, +4,"),
-        "{shown}"
-    );
+    for shown in [text(&output), page(&tour)] {
+        for said in [
+            "S 7 ",
+            "(text changed)",
+            "Too much changed to show which lines",
+            "too many changes to show: 8000 changed lines, +2, +4,",
+            "too many to show what cites each: #s-",
+            ", #s-7998, #s-7999",
+        ] {
+            assert!(shown.contains(said), "{said}: {shown}");
+        }
+    }
 }
 
 /// A short text brings the names of all the sections beneath it.
@@ -861,85 +895,118 @@ fn a_section_cited_by_a_file_without_a_place_is_not_called_uncited() {
     assert_eq!(headings, [&Some("alone".to_string())]);
 }
 
-/// Each list of files or citations ends where there is no more room for it,
-/// and what is left out is counted.
+/// More files than any list has room for the detail of.
 #[test]
-fn a_list_too_long_to_show_is_cut_and_its_rest_counted() {
-    let code = "// docs/a.md#gone\nfn a() {}\nfn (\n";
-    let other = "// docs/a.md#s-7\nfn b() {}\n";
-    let names: Vec<[String; 5]> = (1_000..1_400)
-        .map(|n| {
-            ["cited.rs", "part.rs", "x.txt", "y.png", "z.w"].map(|end| {
-                let extension = if end == "z.w" {
-                    n.to_string()
-                } else {
-                    String::new()
-                };
-                long_path(&format!("{n}{end}{extension}"))
-            })
-        })
+fn every_changed_file_is_named_with_its_changed_lines_however_many_there_are() {
+    let paths: Vec<String> = (0..4_000)
+        .map(|n| format!("packages/web/src/components/feature{n:04}/index.ts"))
         .collect();
-    let document = |text: &str| format!("# S 7\n{text}\n");
-    let repo = MemorySourceRepo::new()
-        .with_head(HEAD)
-        .with_rev(HEAD, HEAD)
-        .with_rev(BASE, BASE)
-        .with_file(BASE, "docs/a.md", &document("a"))
-        .with_file(HEAD, "docs/a.md", &document("b"));
-    let repo = names
-        .iter()
-        .fold(repo, |repo, [cited, part, text, image, odd]| {
-            repo.with_file(BASE, cited, other)
-                .with_file(HEAD, cited, other)
-                .with_file(BASE, part, code)
-                .with_file(HEAD, part, code)
-                .with_file(HEAD, text, &format!("{text}\nb\n"))
-                .with_bytes(HEAD, image, image.as_bytes())
-                .with_bytes(HEAD, image, &[image.as_bytes(), b"\0"].concat())
-                .with_file(BASE, odd, "a")
-                .with_file(HEAD, odd, "a")
-        });
+    let repo = paths.iter().fold(
+        Tour::new(&[], &[]).repo,
+        // The first ones changed in three places, the others in one.
+        |repo, path| {
+            let (was, is) = if path.as_str() < "packages/web/src/components/feature3" {
+                ("a\nb\nc\nd\ne\n", "a\n1\nc\n2\ne\n3\n")
+            } else {
+                ("a\nb\n", "a\nc\n")
+            };
+            repo.with_file(BASE, path, was).with_file(HEAD, path, is)
+        },
+    );
     let tour = Tour::of(repo);
     let output = tour.show();
-    let sizes = [output.to_string(), page(&tour), text(&output)].map(|shown| shown.len());
-    assert!(sizes.iter().all(|size| *size < 5 * MIB), "{sizes:?}");
-    let shown: TourJson = serde_json::from_value(output).unwrap();
-    assert_eq!(accounted(&shown), 2 + 2 * 400);
-
-    let not = &shown.not_explained;
-    let citing = not.sections.iter().map(|section| section.citations.len());
-    for (list, there, all) in [
-        (List::NotAnalysed, not.not_analysed.len(), 400),
-        (List::WholeFiles, not.whole_files.len(), 400),
-        (List::Broken, not.broken.len(), 400),
-        (List::Citing, citing.sum(), 400),
-        (List::PartlyParsed, not.partly_parsed.len(), 400),
-    ] {
-        let rest: Vec<_> = shown
-            .omitted
-            .unlisted
-            .iter()
-            .filter(|rest| rest.list == list)
-            .collect();
-        let [rest] = rest[..] else {
-            panic!("{list:?} is not cut: {there}")
-        };
-        assert!(there > 0, "{list:?}");
-        assert_eq!(
-            there + usize::try_from(rest.count).unwrap(),
-            all,
-            "{list:?}"
-        );
-        // The names left out are those that follow, by their ends.
-        let after = |name: &str, n: usize| name.contains(&format!("/{}", 1_000 + n));
-        assert!(
-            after(&rest.first, there) && after(&rest.last, all - 1),
-            "{rest:?}"
-        );
-        assert!(rest.first.len() < 250, "{rest:?}");
+    let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
+    let files = &shown.not_explained.not_analysed;
+    let named: Vec<_> = files.iter().map(|file| (&file.path, file.lines)).collect();
+    let all = (0..).zip(&paths);
+    let all: Vec<_> = all
+        .map(|(n, path)| (path, if n < 3_000 { 5 } else { 2 }))
+        .collect();
+    assert_eq!(named, all);
+    // What gives way is where the lines are, and with them the link there.
+    let placed = files.iter().filter(|file| !file.changes.is_empty()).count();
+    assert!((1_000..3_000).contains(&placed), "{placed}");
+    let page = page(&tour);
+    let links = page.matches("</a>: no language definition").count();
+    assert_eq!(links, placed);
+    for shown in [text(&output), page.replace("</a>", "")] {
+        let mut rest = shown.as_str();
+        for (path, lines) in &all {
+            let said = format!("{path}: no language definition: {lines} changed lines");
+            let found = rest.split_once(&said);
+            rest = found.unwrap_or_else(|| panic!("no {said}")).1;
+        }
+        assert!(shown.contains("0 of code none explains, 17000 not analysed."));
     }
-    // Few enough to be there whole, though there is one for each extension.
-    assert_eq!(not.skipped.len(), 401 + 1);
+}
+
+/// A section is not said to be cited by nothing when there is only no room to
+/// say by what.
+#[test]
+fn the_citations_of_a_changed_section_there_is_no_room_for_are_counted_with_it() {
+    let citing = |section: &str| format!("// docs/a.md#{section}\nfn a() {{}}\n");
+    let paths: Vec<String> = (0..300).map(|n| long_path(&format!("{n:03}.rs"))).collect();
+    let document = |text: &str| format!("# One\n{text}\n# Two\n{text}\n# Three\n{text}\n");
+    let repo = Tour::new(
+        &[("docs/a.md", &document("a"))],
+        &[("docs/a.md", &document("b"))],
+    )
+    .repo;
+    let repo = paths.iter().enumerate().fold(repo, |repo, (n, path)| {
+        let code = citing(if n < 295 { "one" } else { "two" });
+        repo.with_file(BASE, path, &code)
+            .with_file(HEAD, path, &code)
+    });
+    let tour = Tour::of(repo);
+    let output = tour.show();
+    let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
+    let found: Vec<_> = shown
+        .not_explained
+        .sections
+        .iter()
+        .map(|section| {
+            let shown = u32::try_from(section.citations.len()).unwrap();
+            (shown > 0, shown + section.more_citations)
+        })
+        .collect();
+    assert_eq!(found, [(true, 295), (false, 5), (false, 0)]);
+    for shown in [text(&output), page(&tour)] {
+        for said in [
+            "docs/a.md#one: cited at ",
+            ", and in ",
+            "docs/a.md#two: cited in 5 places there is no room to show",
+            "docs/a.md: no citation found of #three",
+        ] {
+            assert!(shown.contains(said), "{said}");
+        }
+    }
+}
+
+/// A list no changed line depends on ends where there is no more room for it.
+#[test]
+fn the_files_read_in_part_are_counted_where_there_is_no_room_to_name_them() {
+    let code = "// docs/a.md#a\nfn a() {}\nfn (\n";
+    let names: Vec<String> = (100..500)
+        .map(|n| long_path(&format!("{n}part.rs")))
+        .collect();
+    let files = names.iter().fold(Tour::new(&[], &[]).repo, |repo, name| {
+        repo.with_file(BASE, name, code).with_file(HEAD, name, code)
+    });
+    let output = Tour::of(files).show();
+    let shown: TourJson = serde_json::from_value(output).unwrap();
+    let there = shown.not_explained.partly_parsed.len();
+    let [rest] = &shown.omitted.unlisted[..] else {
+        panic!("{:?}", shown.omitted.unlisted)
+    };
+    assert!(there > 0);
+    assert_eq!(there + usize::try_from(rest.count).unwrap(), names.len());
+    // The names left out are those that follow, by their ends.
+    let ends = |name: &str, n: usize| name.ends_with(&format!("/{}part.rs", 100 + n));
+    assert!(
+        ends(&rest.first, there) && ends(&rest.last, 399),
+        "{rest:?}"
+    );
+    assert!(rest.first.len() < 250, "{rest:?}");
 }
 
 #[test]
@@ -1218,8 +1285,7 @@ fn the_text_says_what_was_left_out() {
     output["omitted"] = json!({
         "files": 3, "lines": 7, "sections": 2, "undiffed": ["big.txt"],
         "unlisted": [
-            { "list": "whole_files", "count": 12, "lines": 0, "first": "a.png", "last": "z.png" },
-            { "list": "not_analysed", "count": 1, "lines": 40, "first": "a.py", "last": "a.py" }
+            { "list": "partly_parsed", "count": 12, "first": "a.rs", "last": "z.rs" }
         ]
     });
     output["not_explained"]["code"][0]["items"][0]["changes"][0]["text"] = Value::Null;
@@ -1228,9 +1294,7 @@ fn the_text_says_what_was_left_out() {
     for said in [
         "3 files are listed as not analysed",
         "7 changed lines and 2 sections",
-        "files changed as a whole to list them all: 12 more, from a.png to z.png.",
-        "not analysed to list them all: 1 more, with 40 changed lines, from a.py to a.py.",
-        "1 of code none explains, 40 not analysed",
+        "files read in part to list them all: 12 more, from a.rs to z.rs.",
         "big.txt",
         "+1  (too much to show)",
         "unreadable",
@@ -1367,7 +1431,7 @@ fn every_changed_line_is_in_the_tour_once() {
             }
         };
         for stop in &tour.stops {
-            add(&stop.document, &stop.text_changes);
+            add(&stop.document, stop.text_changes.as_deref().unwrap());
             for code in &stop.code {
                 add(&code.path, &code.changes);
             }
@@ -1403,5 +1467,199 @@ fn every_changed_line_is_in_the_tour_once() {
             }
         }
         assert_eq!(found, wanted, "{base:#?} {head:#?}");
+    }
+}
+
+/// What a tour names, with the directory of the code taken out of the paths:
+/// how many lines of each file changed, the files changed as a whole, the
+/// lines with a broken citation, and the sections changed without their code.
+#[derive(Debug, PartialEq)]
+struct Named {
+    changed: BTreeMap<String, u32>,
+    whole: Vec<(String, Option<String>)>,
+    broken: BTreeSet<(String, u32)>,
+    sections: BTreeSet<(String, Option<String>)>,
+}
+
+impl Named {
+    fn new(tour: &TourJson, directory: &str) -> Named {
+        let short = |path: &str| path.replacen(directory, "", 1);
+        let changed = changed_by_file(tour).into_iter();
+        let not = &tour.not_explained;
+        let whole = not.whole_files.iter();
+        let broken = not.broken.iter().map(|found| &found.citation);
+        let broken = broken.map(|found| (short(&found.path), found.line));
+        let more = not.more_broken.iter().flat_map(|found| {
+            let lines = found.lines.iter();
+            lines.map(|line| (short(&found.path), *line))
+        });
+        let sections = not.sections.iter();
+        let sections = sections.map(|found| (found.document.clone(), found.heading.clone()));
+        let more_sections = not.more_sections.iter().flat_map(|found| {
+            let headings = found.headings.iter();
+            headings.map(|heading| (found.document.clone(), heading.clone()))
+        });
+        let mut all = Named {
+            changed: changed.map(|(path, lines)| (short(path), lines)).collect(),
+            whole: whole
+                .map(|file| (short(&file.path), file.from.as_deref().map(short)))
+                .collect(),
+            broken: broken.collect(),
+            sections: sections.collect(),
+        };
+        // One line may hold a citation that is shown and one that is not.
+        all.broken.extend(more);
+        for section in more_sections {
+            assert!(all.sections.insert(section.clone()), "{section:?}");
+        }
+        all
+    }
+}
+
+/// One change twice: under paths so long that every limit is reached, and
+/// under short ones that reach none. Both tours have to name the same, and the
+/// text and the page of the first each file with how many of its lines
+/// changed.
+#[test]
+fn a_tour_that_reaches_its_limits_names_all_that_one_without_them_does() {
+    let mut seeded = Seeded(0x2545_f491_4f6c_dd1d);
+    let titles: Vec<String> = ["One", "Two", "Three", "Four"]
+        .iter()
+        .map(|title| format!("# {title} {}\n", "x".repeat(1_500)))
+        .collect();
+    let parts = [
+        "text\n", "\n", &titles[0], &titles[1], &titles[2], &titles[3],
+    ];
+    let short = "code/";
+    let long = long_path("").replacen("d/", "code/", 1);
+    for _ in 0..2 {
+        // The path beneath the directory of the code, and both contents.
+        let mut code: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+        let some = |seeded: &mut Seeded, text| (seeded.below(8) > 0).then_some(text);
+        for n in 0..260 {
+            let (was, is) = (seeded.file(RUST), seeded.file(RUST));
+            let sides = (some(&mut seeded, was), some(&mut seeded, is));
+            code.push((format!("a{n}.rs"), sides.0, sides.1));
+            let text: &[&str] = &["a\n", "b\n", "c\n"];
+            let (was, is) = (seeded.file(text), seeded.file(text));
+            let sides = (some(&mut seeded, was), some(&mut seeded, is));
+            code.push((format!("b{n}.txt"), sides.0, sides.1));
+            let calm = "// docs/calm.md#calm\nfn a() {}\n// docs/calm.md#gone\n".to_string();
+            code.push((format!("c{n}.rs"), Some(calm.clone()), Some(calm)));
+            code.push((format!("d{n}.png"), None, Some(format!("\0{n}"))));
+            code.push((format!("e{n}.txt"), Some(format!("moved {n}")), None));
+            code.push((format!("f{n}.txt"), None, Some(format!("moved {n}"))));
+        }
+        // Fewer and fewer places, until the room for their numbers is full.
+        for (n, count) in [4_000, 500, 500, 100, 100, 100, 20, 20, 20, 20, 20]
+            .into_iter()
+            .enumerate()
+        {
+            let lines = |of: &str| -> String {
+                let lines = (0..count).map(|line| format!("{line}\n{of}\n"));
+                lines.collect()
+            };
+            let name = format!("b/{n:02}.txt");
+            code.push((name, Some(lines("a")), Some(lines("b"))));
+        }
+        let documents: Vec<(String, String, String)> = (0..150)
+            .map(|n| {
+                let path = format!("docs/{n:03}.md");
+                (path, seeded.file(&parts), seeded.file(&parts))
+            })
+            .collect();
+        let tour = |directory: &str| {
+            let calm = |text: &str| format!("# Calm\n{text}\n");
+            let repo = Tour::new(
+                &[("docs/a.md", "# One\n"), ("docs/calm.md", &calm("a"))],
+                &[
+                    ("docs/a.md", "# One\n# Two\n"),
+                    ("docs/calm.md", &calm("b")),
+                ],
+            )
+            .repo;
+            let repo = code.iter().fold(repo, |repo, (name, was, is)| {
+                let path = format!("{directory}{name}");
+                let sides = [(BASE, was), (HEAD, is)].into_iter();
+                sides.fold(repo, |repo, (rev, text)| match text {
+                    Some(text) => repo.with_file(rev, &path, text),
+                    None => repo,
+                })
+            });
+            Tour::of(documents.iter().fold(repo, |repo, (path, was, is)| {
+                repo.with_file(BASE, path, was).with_file(HEAD, path, is)
+            }))
+        };
+
+        let whole = tour(short).show();
+        let whole: TourJson = serde_json::from_value(whole).unwrap();
+        assert_eq!(whole.omitted.files, 0);
+        assert_eq!(whole.not_explained.more_broken, []);
+        assert_eq!(whole.not_explained.more_sections, []);
+
+        let cut = tour(&long);
+        let output = cut.show();
+        let shown: TourJson = serde_json::from_value(output.clone()).unwrap();
+        assert_eq!(Named::new(&shown, &long), Named::new(&whole, short));
+        let calm = |tour: &TourJson| {
+            let mut sections = tour.not_explained.sections.iter();
+            let calm = sections.find(|found| found.document == "docs/calm.md");
+            let calm = calm.unwrap();
+            let shown = u32::try_from(calm.citations.len()).unwrap();
+            (shown + calm.more_citations, calm.more_citations > 0)
+        };
+        assert_eq!((calm(&whole), calm(&shown)), ((260, false), (260, true)));
+
+        let not = &shown.not_explained;
+        let page = page(&cut);
+        let mut rest = page.as_str();
+        let linked = not.whole_files.iter().filter(|file| {
+            let found = rest.split_once(&format!(">{}", file.path));
+            rest = found.unwrap_or_else(|| panic!("no {}", file.path)).1;
+            rest.starts_with("</a>")
+        });
+        let linked = linked.count();
+        let without_numbers = not
+            .not_analysed
+            .iter()
+            .filter(|file| file.changes.is_empty());
+        for (limit, over) in [
+            ("places", shown.omitted.files > 100),
+            ("numbers", without_numbers.count() > 100),
+            ("broken", not.more_broken.len() > 100),
+            ("sections", !not.more_sections.is_empty()),
+            ("links", (1..not.whole_files.len()).contains(&linked)),
+        ] {
+            assert!(over, "the limit of {limit} is not reached");
+        }
+        let lines = not.not_analysed.iter().map(|file| {
+            let more = if file.lines == 1 { "" } else { "s" };
+            let reason = file.reason;
+            format!("{}: {reason}: {} changed line{more}", file.path, file.lines)
+        });
+        let whole_files = not
+            .whole_files
+            .iter()
+            .map(|file| format!("{}: ", file.path));
+        let cites = "too many to show what each cites: line";
+        let broken = not.more_broken.iter();
+        let broken = broken.map(|found| format!("{}: {cites}", found.path));
+        let cited = "too many to show what cites each: ";
+        let sections = not.more_sections.iter();
+        let sections = sections.map(|found| format!("{}: {cited}", found.document));
+        let all: Vec<String> = lines
+            .chain(whole_files)
+            .chain(broken)
+            .chain(sections)
+            .collect();
+        for shown in [text(&output), page.replace("</a>", "")] {
+            // Each after the one before: there are too many to look for from
+            // the start.
+            let mut rest = shown.as_str();
+            for said in &all {
+                let found = rest.split_once(said);
+                rest = found.unwrap_or_else(|| panic!("no {said}")).1;
+            }
+        }
     }
 }

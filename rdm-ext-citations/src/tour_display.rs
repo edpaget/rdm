@@ -8,8 +8,9 @@ use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::present::{
-    BY_FILE, Changed, at_head, covers, lists, numbered, omitted, place, said, section, section_ref,
-    sign, status, summary, visible, visible_lines, whole_text, without_blank,
+    BY_FILE, Changed, TEXT_CHANGES_LEFT_OUT, at_head, covers, lists, numbered, omitted, place,
+    said, section, section_ref, sign, status, summary, text_changes, visible, visible_lines,
+    whole_text, without_blank,
 };
 use crate::tour_json::{CodeJson, RunJson, StopJson, TourJson};
 
@@ -72,10 +73,12 @@ fn stop(view: View, stop: &StopJson) -> View {
     }
     if let Some(change) = whole_text(stop) {
         view = view.paragraph(change);
-    } else if !stop.text_changes.is_empty() {
+    } else if stop.text_changes.is_none() {
+        view = view.paragraph(TEXT_CHANGES_LEFT_OUT);
+    } else if !text_changes(stop).is_empty() {
         view = view
             .heading(3, format!("Its text: {}", visible(&stop.document)))
-            .body(changes(&stop.text_changes));
+            .body(changes(text_changes(stop)));
     }
     for code in &stop.code {
         view = self::code(view, code);

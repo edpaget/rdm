@@ -17,9 +17,7 @@ use crate::json::{CoversJson, Reason};
 use crate::lookup::Sections;
 use crate::outline::{Covered, LineRange, Outline};
 use crate::place::{Analysis, Home, Run, place};
-use crate::room::{
-    LIST, Listed, MARKUP, NUMBER, NUMBERS, PLACES, Room, covers_size, shortened, spelled,
-};
+use crate::room::{LIST, MARKUP, NUMBER, NUMBERS, PLACES, Room, covers_size, shortened, spelled};
 use crate::scan::{Code, LARGEST, Scan};
 use crate::tour_json::{AtHead, CitedJson, NotAnalysedJson, RunJson, Status, SubsectionJson};
 
@@ -27,7 +25,7 @@ use crate::tour_json::{AtHead, CitedJson, NotAnalysedJson, RunJson, Status, Subs
 /// the head no longer has after the last one before it that it still has.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct Place {
-    pub(crate) document: String,
+    pub(crate) document: Rc<str>,
     /// The section of the head, or the one a removed section comes after.
     at: usize,
     /// The section of the base when it was removed, else 0.
@@ -172,7 +170,7 @@ pub(crate) struct Gathered<'s, 'a, S> {
     pub(crate) shown: BTreeMap<Place, Shown>,
     /// By file.
     pub(crate) unexplained: Vec<(usize, Vec<Unexplained>)>,
-    pub(crate) not_analysed: Listed<NotAnalysedJson>,
+    pub(crate) not_analysed: Vec<NotAnalysedJson>,
     /// The files read in part, with the first line not understood.
     pub(crate) partly_parsed: BTreeMap<String, u32>,
     /// What is left for the places of changed lines.
@@ -182,8 +180,10 @@ pub(crate) struct Gathered<'s, 'a, S> {
     /// How many files there was no room for.
     pub(crate) unplaced: u32,
     /// The sections the changed code of those cites.
-    pub(crate) cited_by_unplaced: HashSet<Place>,
-    /// The documents with changed lines that are not placed.
+    cited_by_unplaced: HashSet<Place>,
+    /// The sections of those that changed.
+    changed_unplaced: BTreeSet<Place>,
+    /// The documents that changed where it is not known.
     in_doubt: HashSet<String>,
     /// The sections beneath each one of the document last asked about, by
     /// side.
@@ -263,12 +263,13 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             entries: Vec::new(),
             shown: BTreeMap::new(),
             unexplained: Vec::new(),
-            not_analysed: Listed::new(),
+            not_analysed: Vec::new(),
             partly_parsed: BTreeMap::new(),
             room: Room::new(PLACES),
             numbers: Room::new(LIST),
             unplaced: 0,
             cited_by_unplaced: HashSet::new(),
+            changed_unplaced: BTreeSet::new(),
             in_doubt: HashSet::new(),
             beneath: HashMap::new(),
         }
@@ -305,13 +306,13 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
     }
 
     /// Where section `number` of the document at `path` on `side` is.
-    fn place(&mut self, side: Side, path: &str, number: usize) -> Result<Place> {
+    fn place(&mut self, side: Side, path: &Rc<str>, number: usize) -> Result<Place> {
         let (at, removed) = match side {
             Side::Base => self.places(path)?.of[number],
             Side::Head => (number, 0),
         };
         Ok(Place {
-            document: path.to_string(),
+            document: Rc::clone(path),
             at,
             removed,
         })
@@ -325,7 +326,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             if from == Side::Head || side == Side::Base {
                 let found = self.document(from, path)?.and_then(find);
                 if let Some(number) = found {
-                    return self.place(from, path, number).map(Some);
+                    return self.place(from, &path.into(), number).map(Some);
                 }
             }
         }
@@ -357,18 +358,43 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         let changed = || {
             let shown = self.shown.get(place);
             shown.is_some_and(|shown| !shown.runs.is_empty())
+                || self.changed_unplaced.contains(place)
         };
         Ok(Section {
             status: match (was, is) {
                 (_, false) => Status::Removed,
                 (false, true) => Status::Added,
                 (true, true) if changed() => Status::Changed,
-                (true, true) if self.in_doubt.contains(document) => Status::Unknown,
+                (true, true) if self.in_doubt.contains(&**document) => Status::Unknown,
                 (true, true) => Status::Unchanged,
             },
             side: if is { Side::Head } else { Side::Base },
             number: *at,
         })
+    }
+
+    /// Whether the section at `place` changed and there is no room for where.
+    pub(crate) fn is_unplaced(&self, place: &Place) -> bool {
+        self.changed_unplaced.contains(place)
+    }
+
+    /// The sections that changed while no code citing them did, in order.
+    pub(crate) fn uncoded(&self) -> Vec<Place> {
+        let changed = |shown: &Shown| !shown.runs.is_empty();
+        let coded = |place: &Place| {
+            let shown = self.shown.get(place);
+            shown.is_some_and(|shown| !shown.entries.is_empty())
+                || self.cited_by_unplaced.contains(place)
+        };
+        let placed = self.shown.iter().filter(|(_, shown)| changed(shown));
+        let mut places: Vec<Place> = placed
+            .map(|(place, _)| place)
+            .chain(&self.changed_unplaced)
+            .filter(|place| !coded(place))
+            .cloned()
+            .collect();
+        places.sort_unstable();
+        places
     }
 
     /// Analyses one side of `file`, whose content is `content`.
@@ -379,8 +405,8 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         if file.symlink {
             return Ok(Read::Skipped(Reason::Symlink));
         }
-        if is_markdown_path(&file.path) {
-            return Ok(if self.document(side, &file.path)?.is_none() {
+        if is_markdown_path(file.path) {
+            return Ok(if self.document(side, file.path)?.is_none() {
                 Read::Skipped(Reason::Markdown)
             } else if content.len() > LARGEST {
                 Read::Skipped(Reason::TooLarge)
@@ -390,7 +416,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
                 Read::Document
             });
         }
-        let code = match self.scan(side).code(&file.path, content)? {
+        let code = match self.scan(side).code(file.path, content)? {
             Ok(code) => code,
             Err(reason) => return Ok(Read::Skipped(reason)),
         };
@@ -420,7 +446,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
     /// first and its last one too unless `exact`.
     pub(crate) fn add(&mut self, at: usize, file: &ChangedFile, exact: bool) -> Result<()> {
         let content = |side, there| match there {
-            true => self.scan(side).content(&file.path),
+            true => self.scan(side).content(file.path),
             false => Ok(None),
         };
         let base = content(Side::Base, file.base)?;
@@ -435,8 +461,8 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         let head_read = self.read(Side::Head, file, head.as_deref())?;
         let placement = place(
             &changes,
-            &analysis(&base_read, &mut self.base_sections, &file.path)?,
-            &analysis(&head_read, &mut self.head_sections, &file.path)?,
+            &analysis(&base_read, &mut self.base_sections, file.path)?,
+            &analysis(&head_read, &mut self.head_sections, file.path)?,
         );
         let lines = [&base, &head].map(|side| Lines::new(side.as_deref().unwrap_or_default()));
         let read = |side| match side {
@@ -451,7 +477,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
         // The head's line, when both sides have one.
         for side in [Side::Base, Side::Head] {
             if let Some(line) = outline(side).and_then(Outline::first_error) {
-                self.partly_parsed.insert(file.path.clone(), line);
+                self.partly_parsed.insert(file.path.to_string(), line);
             }
         }
 
@@ -477,7 +503,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
                 continue;
             };
             let (kind, name) = match found.covers {
-                Covered::File => ("file", file.path.as_str()),
+                Covered::File => ("file", file.path),
                 Covered::Item(item) => {
                     let item = &outline.items()[item];
                     (item.kind.as_str(), item.name.as_str())
@@ -520,6 +546,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
 
         let mut items: HashMap<(Side, Option<usize>), usize> = HashMap::new();
         let mut names: HashMap<(Side, usize), Rc<str>> = HashMap::new();
+        let document: Rc<str> = file.path.into();
         for found in placement.runs {
             let Run {
                 side, home, item, ..
@@ -554,7 +581,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
                     continue;
                 }
                 Home::Section(number) => {
-                    let place = self.place(side, &file.path, number)?;
+                    let place = self.place(side, &document, number)?;
                     part.sections.entry(place).or_default().push(run);
                 }
                 Home::Cited(side, covered) => {
@@ -578,13 +605,16 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             }
             part.runs.push(held);
         }
-        self.accept(at, &file.path, part)
+        self.accept(at, file.path, part)
     }
 
     /// Adds `part`, that of the file at `path`. When there is no room for its
     /// places, the file is one of those not analysed: its lines are counted
     /// there, and nowhere else.
     fn accept(&mut self, at: usize, path: &str, mut part: Part) -> Result<()> {
+        if !part.not_analysed.is_empty() && is_markdown_path(path) {
+            self.in_doubt.insert(path.to_string());
+        }
         let size = self.size(path, &part)?;
         if self.room.take(size) {
             for (entry, found) in (self.entries.len()..).zip(&part.entries) {
@@ -606,10 +636,8 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
             let entries = part.entries.into_iter();
             let cited = entries.flat_map(|entry| entry.cited.into_keys());
             self.cited_by_unplaced.extend(cited);
+            self.changed_unplaced.extend(part.sections.into_keys());
             part.not_analysed.insert(Reason::TooManyChanges, part.runs);
-        }
-        if !part.not_analysed.is_empty() && is_markdown_path(path) {
-            self.in_doubt.insert(path.to_string());
         }
         for (reason, mut runs) in part.not_analysed {
             self.not_analysed.push(NotAnalysedJson {
@@ -653,7 +681,7 @@ impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
     }
 
     /// What the name of the section at `place` comes to, with its heading.
-    fn name_size(&mut self, place: &Place) -> Result<usize> {
+    pub(crate) fn name_size(&mut self, place: &Place) -> Result<usize> {
         let Section { side, number, .. } = self.section(place)?;
         let heading = self
             .document(side, &place.document)?

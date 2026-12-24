@@ -4,10 +4,11 @@
 //! The changed files are read one at a time and only the places of their
 //! changed lines kept ([`Gathered`]). What the output limit has room for is
 //! read again at the end, so a tour never holds more source text than it
-//! shows. Of what is not text, too, it holds what [`room`](crate::room) there
-//! is; the rest is counted.
+//! shows. What else it says of a change is limited too, to what
+//! [`room`](crate::room) there is, but for the names of what changed.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
 use rdm_kernel::source::SourceRepo;
 
@@ -17,12 +18,14 @@ use crate::error::Result;
 use crate::gather::{Gathered, Place, Section, Shown, Unexplained};
 use crate::json::PartlyParsedJson;
 use crate::outline::{Covered, LineRange};
-use crate::room::{Citing, Entry, Listed, NUMBERS, Room, TEXT, Undiffed, spelled};
+use crate::room::{
+    LIST, MARKUP, NUMBERS, Room, TEXT, Undiffed, broken_size, citing_size, listed, spelled,
+};
 use crate::scan::{Findings, Scan};
 use crate::tour_json::{
-    BrokenJson, CitingJson, CodeJson, FileCitationJson, NotExplainedJson, OmittedJson,
-    SectionRefJson, StopJson, TourJson, UncodedJson, UnexplainedItemJson, UnexplainedJson,
-    UnlistedJson,
+    BrokenJson, CitingJson, CodeJson, FileCitationJson, MoreBrokenJson, MoreSectionsJson,
+    NotExplainedJson, OmittedJson, SectionRefJson, StopJson, TourJson, UncodedJson,
+    UnexplainedItemJson, UnexplainedJson,
 };
 
 /// The changes from `base` to `head`, without the plan documents that link
@@ -43,12 +46,17 @@ pub(crate) fn tour<S: SourceRepo>(
 
     let (texts, mut omitted) = texts(&mut gathered, &files)?;
     omitted.files = gathered.unplaced;
-    let mut sections = uncoded(&mut gathered)?;
+    let (mut sections, more_sections) = uncoded(&mut gathered)?;
     let Cited {
         broken,
+        more_broken,
         citing,
         findings,
     } = cited(&mut gathered, &sections)?;
+    for (section, Citing { shown, more }) in sections.iter_mut().zip(citing) {
+        section.citations = shown;
+        section.more_citations = more;
+    }
     let file_citations = file_citations(&mut gathered, &files)?;
     let stops = stops(&mut gathered, &files, texts)?;
 
@@ -64,19 +72,13 @@ pub(crate) fn tour<S: SourceRepo>(
     read_in_part.extend(searched.map(|file| (file.path, file.line)));
 
     let unlisted = &mut omitted.unlisted;
-    let not_analysed = not_analysed.into_entries(unlisted);
-    let whole_files = listed(whole_files, unlisted);
-    let broken = broken.into_entries(unlisted);
-    for Citing { section, citation } in citing.into_entries(unlisted) {
-        sections[section].citations.push(citation);
-    }
     let read_in_part = read_in_part.into_iter();
     let partly_parsed = listed(
         read_in_part.map(|(path, line)| PartlyParsedJson { path, line }),
         unlisted,
     );
     let skipped = listed(skipped, unlisted);
-    let undiffed = undiffed.iter().map(|&at| files[at].path.clone());
+    let undiffed = undiffed.iter().map(|&at| files[at].path.to_string());
     let undiffed = listed(undiffed.map(Undiffed), unlisted);
     omitted.undiffed = undiffed.into_iter().map(|Undiffed(path)| path).collect();
 
@@ -85,7 +87,7 @@ pub(crate) fn tour<S: SourceRepo>(
     let code = unexplained
         .into_iter()
         .map(|(file, items)| UnexplainedJson {
-            path: files[file].path.clone(),
+            path: files[file].path.to_string(),
             items: items
                 .into_iter()
                 .map(|Unexplained { item, side, runs }| UnexplainedItemJson {
@@ -108,7 +110,9 @@ pub(crate) fn tour<S: SourceRepo>(
             not_analysed,
             whole_files,
             broken,
+            more_broken,
             sections,
+            more_sections,
             file_citations,
             partly_parsed,
             skipped,
@@ -117,28 +121,19 @@ pub(crate) fn tour<S: SourceRepo>(
     })
 }
 
-/// The entries there is room for; the others are added to `unlisted`.
-fn listed<T: Entry>(
-    entries: impl IntoIterator<Item = T>,
-    unlisted: &mut Vec<UnlistedJson>,
-) -> Vec<T> {
-    let mut listed = Listed::new();
-    listed.extend(entries);
-    listed.into_entries(unlisted)
-}
-
 /// Reads the text a tour has room for, in its order: that of a section, its
 /// changes, those of the code, and at last what nothing explains. Returns the
 /// sections', and how much was left out.
 fn texts<S: SourceRepo>(
     gathered: &mut Gathered<'_, '_, S>,
-    files: &[ChangedFile],
+    files: &[ChangedFile<'_>],
 ) -> Result<(HashMap<Place, String>, OmittedJson)> {
     let mut omitted = OmittedJson::default();
     let mut room = Room::new(TEXT);
     let mut fits = |bytes: usize| room.take(bytes);
 
-    let mut sections: BTreeMap<(String, Side), Vec<(usize, Place)>> = BTreeMap::new();
+    // By document and side.
+    let mut sections = BTreeMap::new();
     let mut chosen: Vec<usize> = Vec::new();
     let mut choose = |runs: &[usize],
                       gathered: &Gathered<'_, '_, S>,
@@ -165,8 +160,8 @@ fn texts<S: SourceRepo>(
             .iter()
             .map(|section| NUMBERS + 2 * spelled(&section.heading) + spelled(&section.title));
         if fits(own + names.sum::<usize>()) {
-            let of = (place.document.clone(), side);
-            let wanted = sections.entry(of).or_default();
+            let of = (Rc::clone(&place.document), side);
+            let wanted = sections.entry(of).or_insert_with(Vec::new);
             wanted.push((number, place.clone()));
         } else {
             omitted.sections += 1;
@@ -205,7 +200,7 @@ fn texts<S: SourceRepo>(
             continue;
         }
         let end = chosen.partition_point(|&run| of(run, gathered) <= (file, side));
-        gathered.run_texts(side, &files[file].path, &chosen[start..end])?;
+        gathered.run_texts(side, files[file].path, &chosen[start..end])?;
     }
     Ok((texts, omitted))
 }
@@ -221,7 +216,7 @@ fn name<S: SourceRepo>(
         .and_then(|document| document.heading(number));
     Ok((
         SectionRefJson {
-            document: place.document.clone(),
+            document: place.document.to_string(),
             heading: heading.map(|heading| heading.slug.clone()),
         },
         heading.map(|heading| heading.text.clone()),
@@ -231,7 +226,7 @@ fn name<S: SourceRepo>(
 /// The stops, whose sections' text is in `texts`.
 fn stops<S: SourceRepo>(
     gathered: &mut Gathered<'_, '_, S>,
-    files: &[ChangedFile],
+    files: &[ChangedFile<'_>],
     mut texts: HashMap<Place, String>,
 ) -> Result<Vec<StopJson>> {
     let mut stops = Vec::with_capacity(gathered.shown.len());
@@ -251,7 +246,7 @@ fn stops<S: SourceRepo>(
             let entry = &mut gathered.entries[at];
             let changes = std::mem::take(&mut entry.runs);
             code.push(CodeJson {
-                path: files[entry.file].path.clone(),
+                path: files[entry.file].path.to_string(),
                 side: entry.side,
                 at_head: entry.at_head,
                 covers: entry.covers.clone(),
@@ -267,7 +262,10 @@ fn stops<S: SourceRepo>(
                 shown_at.insert(at, name.clone());
             }
         }
-        let text_changes = runs.iter().map(|&run| gathered.runs[run].take()).collect();
+        let text_changes = match gathered.is_unplaced(&place) {
+            true => None,
+            false => Some(runs.iter().map(|&run| gathered.runs[run].take()).collect()),
+        };
         let own = gathered
             .document(side, &place.document)?
             .and_then(|document| document.own_text(number));
@@ -293,37 +291,56 @@ fn stops<S: SourceRepo>(
 }
 
 /// The sections whose own text changed while no code citing them did, still
-/// without their citations.
-fn uncoded<S: SourceRepo>(gathered: &mut Gathered<'_, '_, S>) -> Result<Vec<UncodedJson>> {
-    let places: Vec<Place> = gathered
-        .shown
-        .iter()
-        .filter(|(place, shown)| {
-            shown.entries.is_empty() && !gathered.cited_by_unplaced.contains(place)
-        })
-        .map(|(place, _)| place.clone())
-        .collect();
-    places
-        .iter()
-        .map(|place| {
-            let (SectionRefJson { document, heading }, title) = name(gathered, place)?;
-            Ok(UncodedJson {
+/// without their citations, and the names of those there is no room for. The
+/// ones that are stops had their room as such.
+fn uncoded<S: SourceRepo>(
+    gathered: &mut Gathered<'_, '_, S>,
+) -> Result<(Vec<UncodedJson>, Vec<MoreSectionsJson>)> {
+    let (mut sections, mut more) = (Vec::new(), Vec::<MoreSectionsJson>::new());
+    let mut room = Room::new(LIST);
+    for place in gathered.uncoded() {
+        let there =
+            !gathered.is_unplaced(&place) || room.take(MARKUP + 2 * gathered.name_size(&place)?);
+        let (SectionRefJson { document, heading }, title) = name(gathered, &place)?;
+        if there {
+            sections.push(UncodedJson {
                 document,
                 heading,
                 title,
                 citations: Vec::new(),
-            })
-        })
-        .collect()
+                more_citations: 0,
+            });
+            continue;
+        }
+        match more.last_mut() {
+            Some(last) if last.document == document => last.headings.push(heading),
+            _ => more.push(MoreSectionsJson {
+                document,
+                headings: vec![heading],
+            }),
+        }
+    }
+    Ok((sections, more))
 }
 
 /// What the citations of the head say of a change.
 struct Cited {
-    broken: Listed<BrokenJson>,
-    /// Those of the sections that changed without the code citing them.
-    citing: Listed<Citing>,
+    broken: Vec<BrokenJson>,
+    /// The lines of the broken ones there is no room for.
+    more_broken: Vec<MoreBrokenJson>,
+    /// Those of each section that changed without the code citing it.
+    citing: Vec<Citing>,
     /// What the search for them found beside them.
     findings: Findings,
+}
+
+/// The citations of one section.
+#[derive(Clone, Default)]
+struct Citing {
+    /// Those there is room for.
+    shown: Vec<CitingJson>,
+    /// How many others there are.
+    more: u32,
 }
 
 /// Searches the head for citations that are broken and for those of `sections`.
@@ -339,7 +356,9 @@ fn cited<S: SourceRepo>(
             of.insert(heading, at);
         }
     }
-    let (mut broken, mut citing) = (Listed::new(), Listed::new());
+    let (mut broken, mut more_broken) = (Vec::new(), Vec::<MoreBrokenJson>::new());
+    let mut citing = vec![Citing::default(); sections.len()];
+    let (mut broken_room, mut citing_room) = (Room::new(LIST), Room::new(LIST));
     let head = gathered.head;
     let findings = head.search(
         |_| true,
@@ -347,28 +366,49 @@ fn cited<S: SourceRepo>(
             let citation = gathered.head_sections.resolve(found)?;
             let headings = wanted.get(citation.document.as_str());
             if let Some(&section) = headings.and_then(|of| of.get(citation.heading.as_str())) {
-                citing.push(Citing {
-                    section,
-                    citation: CitingJson {
-                        path: citation.path.clone(),
-                        line: citation.line,
-                        covers: citation.covers.clone(),
-                    },
-                });
+                let found = CitingJson {
+                    path: citation.path.clone(),
+                    line: citation.line,
+                    covers: citation.covers.clone(),
+                };
+                let citing = &mut citing[section];
+                if citing_room.take(citing_size(&found)) {
+                    citing.shown.push(found);
+                } else {
+                    citing.more = citing.more.saturating_add(1);
+                }
             }
-            if citation.broken.is_some() {
+            if citation.broken.is_none() {
+                return Ok(());
+            }
+            if broken_room.take(broken_size(&citation)) {
                 let was = gathered.document(Side::Base, &citation.document)?;
                 let was = was.and_then(|document| document.find(&citation.heading));
                 broken.push(BrokenJson {
                     by_this_range: was.is_some(),
                     citation,
                 });
+                return Ok(());
+            }
+            let line = citation.line;
+            match more_broken.last_mut() {
+                Some(last) if last.path == citation.path => {
+                    // One line may hold several.
+                    if last.lines.last() != Some(&line) {
+                        last.lines.push(line);
+                    }
+                }
+                _ => more_broken.push(MoreBrokenJson {
+                    path: citation.path,
+                    lines: vec![line],
+                }),
             }
             Ok(())
         },
     )?;
     Ok(Cited {
         broken,
+        more_broken,
         citing,
         findings,
     })
@@ -377,7 +417,7 @@ fn cited<S: SourceRepo>(
 /// The files with lines only a citation of the whole file explains.
 fn file_citations<S: SourceRepo>(
     gathered: &mut Gathered<'_, '_, S>,
-    files: &[ChangedFile],
+    files: &[ChangedFile<'_>],
 ) -> Result<Vec<FileCitationJson>> {
     let mut found = Vec::new();
     for entry in &gathered.entries {
@@ -391,7 +431,7 @@ fn file_citations<S: SourceRepo>(
         .into_iter()
         .map(|(file, lines, places)| {
             Ok(FileCitationJson {
-                path: files[file].path.clone(),
+                path: files[file].path.to_string(),
                 lines,
                 sections: places
                     .iter()
