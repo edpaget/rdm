@@ -20,7 +20,11 @@
 //! - [`tree_sitter`]: a language read through a tree-sitter grammar, which
 //!   makes adding one a matter of data;
 //! - [`rust`]: that data for Rust, the one language rdm ships.
+//!
+//! [`citation`] finds the citations in a comment and the text that goes with
+//! each.
 
+pub mod citation;
 pub mod language;
 mod lines;
 pub mod outline;

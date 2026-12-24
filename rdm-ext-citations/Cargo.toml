@@ -8,6 +8,8 @@ repository.workspace = true
 description = "rdm's built-in citations extension: which code comments of a source repository cite which sections of its documents"
 
 [dependencies]
+rdm-kernel = { path = "../rdm-kernel" }
+rdm-extkit = { path = "../rdm-extkit" }
 tree-sitter = { workspace = true }
 tree-sitter-language = { workspace = true }
 tree-sitter-rust = { workspace = true }
