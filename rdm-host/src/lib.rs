@@ -61,6 +61,8 @@ pub mod event;
 pub mod executable;
 /// The [`Extension`] trait and its error.
 pub mod extension;
+/// The last commit of every path, kept between calls.
+pub mod history_index;
 /// The [`Host`] trait.
 pub mod host_api;
 /// HTTP contributions: the routes and assets a manifest declares.
@@ -110,6 +112,7 @@ pub use executable::{ExecutableExtension, ManifestCache, SharedExecutable};
 pub use extension::{
     ErrorClass, Extension, ExtensionError, Fault, RenderRequest, ViewRequest, Warning,
 };
+pub use history_index::{HistoryIndex, LastChange, LastChanges};
 pub use host_api::{EdgeQuery, Host};
 pub use http::{
     AssetSpec, HttpBody, HttpMounts, NavEntry, NavLink, PageOf, Pages, Resolved, RouteMethod,
