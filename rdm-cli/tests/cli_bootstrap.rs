@@ -764,6 +764,26 @@ fn bootstrap_format_json_reports_up_to_date() {
     assert!(json["commits_merged"].is_null());
 }
 
+/// A plan repo that was just created: its remote has no branch at all, so
+/// there is nothing to pull from.
+#[test]
+fn bootstrap_again_before_anything_is_pushed_is_up_to_date() {
+    let bare = TempDir::new().unwrap();
+    git(bare.path(), &["init", "-q", "--bare"]);
+    let target_parent = TempDir::new().unwrap();
+    let target = target_parent.path().join("plan");
+    for (args, status) in [
+        (&["--format", "json", "--init"][..], "initialized"),
+        (&["--format", "json"], "up-to-date"),
+    ] {
+        let output = bootstrap(bare.path(), &target).args(args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{status}: {stderr}");
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["status"], status);
+    }
+}
+
 /// `rdm bootstrap` of `url` at `target`.
 fn bootstrap(url: &std::path::Path, target: &std::path::Path) -> assert_cmd::Command {
     let mut command = rdm();
