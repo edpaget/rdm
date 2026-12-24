@@ -428,9 +428,11 @@ pub(crate) fn omitted(omitted: &OmittedJson) -> Vec<(&'static str, String)> {
     let mut said = Vec::new();
     if *files > 0 {
         said.push(format!(
-            "Too many changes to say where each one is: of {} only the number of changed lines \
-             is given.",
-            counted(*files, "file")
+            "Too many changes to show where each one belongs: {} listed as not analysed.",
+            match files {
+                1 => "1 file is".to_string(),
+                files => format!("{files} files are"),
+            }
         ));
     }
     if *lines > 0 || *sections > 0 {

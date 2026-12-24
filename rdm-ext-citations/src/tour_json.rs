@@ -312,8 +312,8 @@ pub struct FileCitationJson {
 /// What the bounds of a tour left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OmittedJson {
-    /// How many changed files have too many changes to show where each one is,
-    /// and are among those not analysed.
+    /// How many changed files have too many changes to show where each one
+    /// belongs, and are among those not analysed.
     pub files: u32,
     /// How many changed lines are without their text.
     pub lines: u32,

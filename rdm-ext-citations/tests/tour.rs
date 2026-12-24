@@ -700,7 +700,10 @@ fn a_file_with_more_changes_than_there_is_room_for_is_counted() {
     assert_eq!(shown.not_explained.code[0].path, few);
     assert_eq!(shown.omitted.files, 2);
     assert_eq!(warnings.len(), 1);
-    assert!(warnings[0].contains("of 2 files"), "{warnings:?}");
+    assert!(
+        warnings[0].contains("2 files are listed as not analysed"),
+        "{warnings:?}"
+    );
 }
 
 #[test]
@@ -1146,7 +1149,7 @@ fn the_text_says_what_was_left_out() {
     output["links_note"] = json!("unreadable");
     let shown = text(&output);
     for said in [
-        "of 3 files only the number of changed lines is given",
+        "3 files are listed as not analysed",
         "7 changed lines and 2 sections",
         "files changed as a whole to list them all: 12 more, from a.png to z.png.",
         "not analysed to list them all: 1 more, with 40 changed lines, from a.py to a.py.",
