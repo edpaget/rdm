@@ -14,6 +14,11 @@ Each record gives the date, the decision, the reasons, what was rejected and wha
 | [Prefer splitting a session](prefer-splitting-a-session.md) | When session identity is uncertain, one session's work is split and two sessions are never merged |
 | [The server stages by default](server-stages-by-default.md) | `rdm serve` stages writes, says so on every one, and commits only with `--autocommit` |
 | [Refuse stale writes by content](refuse-stale-writes-by-content.md) | A write or commit over content another session changed is refused, by comparing the content |
+| [Session state in the git directory](session-state-in-the-git-directory.md) | What rdm records about sessions is kept where a commit of the whole tree cannot take it in |
+| [Changeset journals are appended to](changeset-journals-are-appended-to.md) | A commit adds to a session's journal. Only a clean-up rewrites it, under a lock |
+| [Phase files are never renamed](phase-files-are-never-renamed.md) | A phase is named by its file and ordered by a number in it. Old files keep their names |
+| [Commit links are source links](commit-links-are-source-links.md) | A commit is linked as `rdm:src@<sha>`, and has no link name of its own |
+| [Annotations of any revision](annotations-of-any-revision.md) | A path without a revision finds annotations of every revision, and lines are never translated |
 
 ## Review and the autonomous lane
 
