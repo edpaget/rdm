@@ -1,0 +1,13 @@
+[package]
+name = "rdm-ext-citations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "rdm's built-in citations extension: which code comments of a source repository cite which sections of its documents"
+
+[dependencies]
+tree-sitter = { workspace = true }
+tree-sitter-language = { workspace = true }
+tree-sitter-rust = { workspace = true }
