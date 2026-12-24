@@ -842,8 +842,8 @@ call.
   store is, not on the adapter's machine. Whether a remote caller may run
   one is an adapter's policy, not the `local` hint: `rdm serve`'s is the
   `POST /ops/<name>` allowlist (`docs/rest-api.md` § Operations), which
-  refuses the `remote.*` operations for now — current policy, pending task
-  `remote-commands-over-http`.
+  serves fetching, pulling, pushing and listing remotes only with
+  `--allow-sync`, and never adding or removing one.
 
 ## Deadlines and transport faults
 
