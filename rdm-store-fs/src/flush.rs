@@ -152,7 +152,15 @@ impl Prepared {
         #[cfg(test)]
         crate::run_seam(&crate::BEFORE_APPLY_SEAM)?;
         match self.text.take() {
-            Some(text) => text.persist(&self.target).map_err(|failed| failed.error),
+            Some(text) => {
+                // What was found here has gone since: it was the file of a
+                // name that differs in case, which a delete before this one
+                // removed and which that puts back.
+                if self.saved.is_some() && !self.target.try_exists().unwrap_or(true) {
+                    self.saved = None;
+                }
+                text.persist(&self.target).map_err(|failed| failed.error)
+            }
             None => fs::remove_file(&self.target),
         }
     }

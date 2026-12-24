@@ -1593,21 +1593,31 @@ mod tests {
     /// One file on a disk that ignores case, two on another.
     #[test]
     fn a_name_that_changes_only_in_case_keeps_its_file() {
-        let (dir, store) = setup();
-        write_disk(&dir, "Doc.md", "text");
-        let lock = store.lock_tree().unwrap();
-        let same = NewFile {
-            content: b"text".to_vec(),
-            executable: false,
-        };
-        let files = [("doc.md", Some(same)), ("Doc.md", None)]
-            .map(|(path, new)| (RelPath::new(path).unwrap(), new));
-        drop(store.apply_files(&lock, &files).unwrap());
-        assert_eq!(everything(dir.path()).len(), 1);
-        assert_eq!(
-            fs::read_to_string(dir.path().join("doc.md")).unwrap(),
-            "text"
-        );
+        for text in ["text", "edited"] {
+            let (dir, store) = setup();
+            write_disk(&dir, "Doc.md", "text");
+            let names = || {
+                let entries = fs::read_dir(dir.path()).unwrap();
+                let names = entries.map(|entry| entry.unwrap().file_name());
+                names.collect::<Vec<_>>()
+            };
+            let lock = store.lock_tree().unwrap();
+            let new = NewFile {
+                content: text.as_bytes().to_vec(),
+                executable: false,
+            };
+            let files = [("doc.md", Some(new)), ("Doc.md", None)]
+                .map(|(path, new)| (RelPath::new(path).unwrap(), new));
+            let applied = store.apply_files(&lock, &files).unwrap();
+            assert_eq!(names(), ["doc.md"]);
+            let found = fs::read_to_string(dir.path().join("doc.md")).unwrap();
+            assert_eq!(found, text);
+
+            applied.undo(&lock).unwrap();
+            assert_eq!(names(), ["Doc.md"]);
+            let found = fs::read_to_string(dir.path().join("Doc.md")).unwrap();
+            assert_eq!(found, "text");
+        }
     }
 
     /// A reader on another thread, sent off before the first change, answers
