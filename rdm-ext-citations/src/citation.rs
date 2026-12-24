@@ -26,6 +26,9 @@
 //! punctuation or a line break between them share the text after the last
 //! one. Where words precede it, its text is the whole paragraph.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use rdm_extkit::glob::Pattern;
 use rdm_kernel::heading::{is_markdown_path, slug_prefix};
 
@@ -49,8 +52,9 @@ pub struct Citation {
     pub document: String,
     /// The heading, as written.
     pub heading: String,
-    /// What the comment says of it; empty when that is nothing.
-    pub text: String,
+    /// What the comment says of it; empty when that is nothing. Citations with
+    /// the same text share it.
+    pub text: Arc<str>,
 }
 
 /// The citations in the comment `lines` of the documents `documents`
@@ -72,7 +76,7 @@ pub struct Citation {
 /// assert_eq!(found.len(), 1);
 /// assert_eq!((found[0].line, found[0].document.as_str()), (7, "specs/landing.md"));
 /// assert_eq!(found[0].heading, "refuse-a-stale-review");
-/// assert_eq!(found[0].text, "Compares the heads.");
+/// assert_eq!(&*found[0].text, "Compares the heads.");
 /// ```
 #[must_use]
 pub fn find(lines: &[CommentLine], documents: &Pattern) -> Vec<Citation> {
@@ -85,28 +89,31 @@ pub fn find(lines: &[CommentLine], documents: &Pattern) -> Vec<Citation> {
     }
     let following = following(&read);
     let mut paragraph = 0;
+    // The text of the paragraph, once a citation has asked for it.
+    let mut whole: Option<Arc<str>> = None;
     let mut citations: Vec<Citation> = Vec::new();
     for (at, line) in read.iter().enumerate() {
         if line.text.is_empty() {
             paragraph = at + 1;
+            whole = None;
         }
-        let first = citations.len();
+        let mut seen = HashSet::new();
         for spot in &line.spots {
-            let seen = citations[first..].iter().any(|citation| {
-                citation.document == spot.document && citation.heading == spot.heading
-            });
-            if seen {
+            if !seen.insert((spot.document, spot.heading)) {
                 continue;
             }
+            let text = if spot.leads {
+                &following[at]
+            } else {
+                whole.get_or_insert_with(|| {
+                    joined(to_paragraph_end(&read[paragraph..]).map(|line| line.text))
+                })
+            };
             citations.push(Citation {
                 line: lines[at].number,
                 document: spot.document.to_string(),
                 heading: spot.heading.to_string(),
-                text: if spot.leads {
-                    following[at].clone()
-                } else {
-                    joined(to_paragraph_end(&read[paragraph..]).map(|line| line.text))
-                },
+                text: Arc::clone(text),
             });
         }
     }
@@ -225,8 +232,8 @@ fn without_punctuation(rest: &str) -> &str {
 
 /// For each line that starts with a citation, the text that follows it;
 /// nothing for the others.
-fn following(lines: &[Line<'_>]) -> Vec<String> {
-    let mut found = vec![String::new(); lines.len()];
+fn following(lines: &[Line<'_>]) -> Vec<Arc<str>> {
+    let mut found: Vec<Arc<str>> = vec![Arc::default(); lines.len()];
     for at in (0..lines.len()).rev() {
         let Some(rest) = lines[at].rest() else {
             continue;
@@ -234,7 +241,7 @@ fn following(lines: &[Line<'_>]) -> Vec<String> {
         let after = &lines[at + 1..];
         let starts = |line: &Line<'_>| line.rest().is_some();
         if rest.is_empty() && after.first().is_some_and(starts) {
-            found[at] = found[at + 1].clone();
+            found[at] = Arc::clone(&found[at + 1]);
             continue;
         }
         let skipped = if rest.is_empty() {
@@ -255,7 +262,7 @@ fn to_paragraph_end<'l, 'a>(lines: &'l [Line<'a>]) -> impl Iterator<Item = &'l L
 }
 
 /// `lines` as one text, cut to [`TEXT_LENGTH`] characters.
-fn joined<'a>(lines: impl Iterator<Item = &'a str>) -> String {
+fn joined<'a>(lines: impl Iterator<Item = &'a str>) -> Arc<str> {
     let mut text = String::new();
     let mut room = TEXT_LENGTH;
     for line in lines {
@@ -271,7 +278,7 @@ fn joined<'a>(lines: impl Iterator<Item = &'a str>) -> String {
         text.push('…');
         break;
     }
-    text
+    text.into()
 }
 
 #[cfg(test)]
@@ -307,7 +314,7 @@ mod tests {
             .map(|citation| {
                 (
                     format!("{}#{}", citation.document, citation.heading),
-                    citation.text,
+                    citation.text.to_string(),
                 )
             })
             .collect()
@@ -453,6 +460,32 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn a_shared_text_is_kept_once() {
+        for text in [
+            "docs/a.md#x, docs/b.md#y: both",
+            "docs/a.md#x\ndocs/b.md#y\nboth",
+            "both docs/a.md#x and docs/b.md#y\nand docs/c.md#z",
+        ] {
+            let found = find(&comment(text), &docs());
+            assert!(found.len() > 1, "{text}");
+            for citation in &found {
+                assert!(Arc::ptr_eq(&citation.text, &found[0].text), "{text}");
+            }
+        }
+    }
+
+    // Comparing each citation with all before it on the line would take longer
+    // here than a test may run.
+    #[test]
+    fn a_line_can_hold_any_number_of_citations() {
+        let count = 200_000;
+        let sections: Vec<String> = (0..count).map(|at| format!("docs/a.md#{at}")).collect();
+        let once = sections.join(" ");
+        let twice = format!("{once} {once}");
+        assert_eq!(targets(&twice, &docs()), sections);
     }
 
     #[test]

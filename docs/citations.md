@@ -65,8 +65,11 @@ Every file of that commit is searched but markdown files, symlinks and submodule
 | `not-text` | It is not UTF-8 |
 | `too-large` | It is over 1 MiB and may hold a citation |
 | `too-complex` | It may hold a citation, and takes too many steps to parse |
+| `too-many-citations` | Its citations, each with its text and the name of the code it covers, come to over 1 MiB |
 
-What a file may take to parse is a number of steps for its size, not a time, so the answer is the same on every machine. Ordinary code takes less than a fifth of it. A file that goes over is one no compiler would accept, such as thousands of brackets that are never closed.
+What a file may take to parse is a number of steps for its size, not a time, so the answer is the same on every machine. Ordinary code takes less than a fifth of it. A file that goes over is broken or made up, such as one of thousands of brackets that are never closed.
+
+A file with too many citations is left out whole, and by every lookup, also one for a section it does not cite. At 5000 citations it always has too many, and earlier when they share a long text.
 
 rdm ships a definition for Rust (`.rs`).
 
@@ -131,7 +134,7 @@ All three take `--project` and `--at <rev>`, change nothing, and print a table, 
 }
 ```
 
-- `broken` is `null`, `document-missing` or `heading-missing`. `title` is `null` when `broken` is not, and in `target` for a whole document.
+- `broken` is `null`, `document-missing` or `heading-missing`. `title` is `null` when `broken` is not, and in `target` for a whole document. One longer than 200 characters is cut, and ends with `…`.
 - `citations` is in path order, then line order. Lines count from 1, and `end` is the last line of the item.
 - `covers.kind` is the item's kind, or `file` for a whole file, whose `name` is its path.
 - `extension` is in lower case, and `null` for files without one.

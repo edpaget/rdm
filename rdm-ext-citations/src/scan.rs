@@ -21,6 +21,18 @@ use crate::outline::{Covered, LineRange, Outline};
 /// and a syntax tree takes several hundred times the memory its file does.
 const LARGEST: usize = 1024 * 1024;
 
+/// The most that the citations of one file come to in an answer, in bytes.
+/// Source text is not trusted, and each of thousands of citations repeats the
+/// text it shares with the others and the name of the code around it.
+const MOST_CITED: usize = 1024 * 1024;
+
+/// What a citation comes to in an answer beside its own text and names, about.
+const ENTRY: usize = 200;
+
+/// How many characters of a heading's text are kept: every citation of it
+/// repeats them.
+const TITLE_LENGTH: usize = 200;
+
 /// One revision of a source repository, as the citations of its code are
 /// looked up in it.
 pub(crate) struct Scan<'a, S> {
@@ -149,18 +161,26 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
             return Ok(None);
         }
         let bytes = self.content(path)?;
-        Ok(Some(headings(&String::from_utf8_lossy(&bytes))))
+        let mut headings = headings(&String::from_utf8_lossy(&bytes));
+        for heading in &mut headings {
+            if let Some((end, _)) = heading.text.char_indices().nth(TITLE_LENGTH) {
+                heading.text.truncate(end);
+                heading.text.push('…');
+            }
+        }
+        Ok(Some(headings))
     }
 
-    /// What every source file of the revision holds.
-    pub(crate) fn all(&self) -> Result<Findings> {
+    /// What every source file of the revision holds, of its citations the
+    /// `wanted` ones.
+    pub(crate) fn all(&self, wanted: impl Fn(&Citation) -> bool) -> Result<Findings> {
         let mut findings = Findings::default();
         for (path, kind) in &self.files {
             // docs/citations.md#which-files-are-read
             // A link's target is read under its own path, and a submodule is
             // another repository.
             if *kind == ListedKind::File && !is_markdown_path(path) {
-                let read = self.read(path)?;
+                let read = self.read(path, &wanted)?;
                 findings.add(path, read);
             }
         }
@@ -174,7 +194,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
         if is_markdown_path(path) {
             return Ok((findings, Some(Reason::Markdown)));
         }
-        let read = self.read(path)?;
+        let read = self.read(path, |_| true)?;
         let skipped = match &read {
             Read::Skipped(reason) => Some(*reason),
             Read::Analysed(..) => None,
@@ -183,7 +203,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
         Ok((findings, skipped))
     }
 
-    fn read(&self, path: &str) -> Result<Read> {
+    fn read(&self, path: &str, wanted: impl Fn(&Citation) -> bool) -> Result<Read> {
         let Some(language) = self.languages.for_path(path) else {
             return Ok(Read::Skipped(Reason::NoLanguage));
         };
@@ -201,42 +221,63 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
             parsed => parsed?,
         };
         let outline = Outline::new(&text, parsed, language.separator());
-        let found = self.cited(path, &text, &outline);
-        Ok(Read::Analysed(found, outline.first_error()))
+        Ok(match self.cited(path, &text, &outline, wanted) {
+            Some(found) => Read::Analysed(found, outline.first_error()),
+            None => Read::Skipped(Reason::TooManyCitations),
+        })
     }
 
-    /// The citations in the comments of `outline`, the outline of the file
-    /// `text` at `path`.
-    fn cited(&self, path: &str, text: &str, outline: &Outline) -> Vec<Found> {
+    /// The `wanted` citations in the comments of `outline`, the outline of the
+    /// file `text` at `path`; `None` when all of the file's citations, wanted
+    /// or not, come to more than [`MOST_CITED`].
+    fn cited(
+        &self,
+        path: &str,
+        text: &str,
+        outline: &Outline,
+        wanted: impl Fn(&Citation) -> bool,
+    ) -> Option<Vec<Found>> {
+        let lines = u32::try_from(text.lines().count()).unwrap_or(u32::MAX);
         let mut found = Vec::new();
+        let mut room = MOST_CITED;
         for placed in outline.comments() {
-            for citation in find(&placed.comment.lines, self.documents) {
-                let covers = match placed.covers {
-                    Covered::File => CoversJson {
-                        kind: "file".to_string(),
-                        name: path.to_string(),
-                        lines: LineRange {
-                            start: 1,
-                            end: u32::try_from(text.lines().count()).unwrap_or(u32::MAX),
-                        },
+            let (kind, name, lines) = match placed.covers {
+                Covered::File => (
+                    "file",
+                    path,
+                    LineRange {
+                        start: 1,
+                        end: lines,
                     },
-                    Covered::Item(index) => {
-                        let item = &outline.items()[index];
-                        CoversJson {
-                            kind: item.kind.clone(),
-                            name: item.name.clone(),
-                            lines: item.lines,
-                        }
-                    }
-                };
-                found.push(Found {
-                    path: path.to_string(),
-                    citation,
-                    covers,
-                });
+                ),
+                Covered::Item(index) => {
+                    let item = &outline.items()[index];
+                    (item.kind.as_str(), item.name.as_str(), item.lines)
+                }
+            };
+            for citation in find(&placed.comment.lines, self.documents) {
+                let Citation {
+                    document,
+                    heading,
+                    text,
+                    ..
+                } = &citation;
+                let size = [path, document, heading, text, name].map(str::len);
+                room = room.checked_sub(ENTRY + size.iter().sum::<usize>())?;
+                if wanted(&citation) {
+                    found.push(Found {
+                        path: path.to_string(),
+                        citation,
+                        covers: CoversJson {
+                            kind: kind.to_string(),
+                            name: name.to_string(),
+                            lines,
+                        },
+                    });
+                }
             }
         }
-        found
+        Some(found)
     }
 
     /// The bytes of the file at `path`, one the listing names.

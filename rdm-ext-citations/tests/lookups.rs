@@ -328,6 +328,65 @@ fn a_file_too_complex_to_parse_leaves_the_others_answered() {
     assert_eq!(from["citations"], json!([]));
 }
 
+// A thousand short lines that share one long text, or name one deep item,
+// would each repeat it in the answer.
+#[test]
+fn a_file_whose_citations_come_to_too_much_is_reported_and_not_cut_short() {
+    let lines = |count: usize| {
+        (0..count)
+            .map(|at| format!("// docs/a.md#h{at}\n"))
+            .collect::<String>()
+    };
+    let shared = format!("{}// {}\n", lines(1000), "long ".repeat(1000));
+    let long = "m".repeat(200);
+    let named = format!(
+        "{}{}{}",
+        format!("mod {long} {{\n").repeat(30),
+        lines(1000),
+        "}".repeat(30)
+    );
+    let ordinary = format!("{}// Of all of them.\n", lines(1000));
+    let repo = repo(&[
+        ("docs/a.md", "# A\n"),
+        ("named.rs", &named),
+        ("ordinary.rs", &ordinary),
+        ("shared.rs", &shared),
+    ]);
+    let list = call(&repo, "citation.list", json!({}));
+    assert_eq!(told(&list).len(), 1000);
+    assert_eq!(list["citations"][999]["text"], "Of all of them.");
+    assert_eq!(
+        list["not_analysed"],
+        json!([{
+            "reason": "too-many-citations", "extension": "rs", "count": 2,
+            "paths": ["named.rs", "shared.rs"]
+        }])
+    );
+    // Whatever is asked for: a file's own citations decide.
+    for (target, found) in [("docs/a.md#h7", 1), ("docs/a.md#none", 0)] {
+        let to = call(&repo, "citation.to", json!({ "target": target }));
+        assert_eq!(told(&to).len(), found, "{target}");
+        assert_eq!(to["not_analysed"][0]["count"], 2, "{target}");
+    }
+    let from = call(&repo, "citation.from", json!({ "path": "shared.rs" }));
+    assert_eq!(from["not_analysed"], "too-many-citations");
+    assert_eq!(from["citations"], json!([]));
+}
+
+#[test]
+fn a_long_heading_is_cut() {
+    let words = "é ".repeat(200);
+    let slug = "é-".repeat(200);
+    let repo = repo(&[
+        ("docs/a.md", &format!("# {words}end\n\n## {words}other\n")),
+        ("a.rs", &format!("// docs/a.md#{slug}end\n")),
+    ]);
+    let list = call(&repo, "citation.list", json!({}));
+    let cut = format!("{}…", &words[..words.len() / 2]);
+    assert_eq!(list["citations"][0]["title"], cut);
+    assert_eq!(list["uncited"][0]["title"], cut);
+}
+
 #[test]
 fn a_file_read_in_part_is_listed_with_what_was_found_in_it() {
     let repo = repo(&[

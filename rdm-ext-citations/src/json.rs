@@ -78,6 +78,9 @@ pub enum Reason {
     /// It may hold a citation and takes more steps to parse than a file of its
     /// size is given.
     TooComplex,
+    /// Its citations, each with its text and the name of the code it covers,
+    /// come to more than an answer takes from one file.
+    TooManyCitations,
     /// It is a markdown file, which is never searched. Only
     /// `citation.from` says so.
     Markdown,
@@ -90,6 +93,7 @@ impl fmt::Display for Reason {
             Reason::NotText => "not UTF-8 text",
             Reason::TooLarge => "over 1 MiB",
             Reason::TooComplex => "too many steps to parse",
+            Reason::TooManyCitations => "over 1 MiB of citations",
             Reason::Markdown => "a markdown file, which is not searched",
         })
     }

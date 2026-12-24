@@ -97,7 +97,7 @@ impl<'s, 'a, S: SourceRepo> Sections<'s, 'a, S> {
             title: title.ok(),
             document: citation.document,
             heading: citation.heading,
-            text: citation.text,
+            text: citation.text.to_string(),
             covers,
         })
     }
@@ -118,15 +118,14 @@ pub(crate) fn to<S: SourceRepo>(
             .map(|_| None)
             .ok_or(Broken::DocumentMissing),
     };
-    let mut findings = scan.all()?;
+    let mut findings = scan.all(|citation| {
+        citation.document == document
+            && heading
+                .as_ref()
+                .is_none_or(|heading| *heading == citation.heading)
+    })?;
     let citations = std::mem::take(&mut findings.citations)
         .into_iter()
-        .filter(|found| {
-            found.citation.document == document
-                && heading
-                    .as_ref()
-                    .is_none_or(|heading| *heading == found.citation.heading)
-        })
         .map(|found| sections.resolve(found))
         .collect::<Result<_>>()?;
     Ok(ToJson {
@@ -170,7 +169,7 @@ pub(crate) fn from<S: SourceRepo>(
 
 /// Every citation, and the sections none names.
 pub(crate) fn list<S: SourceRepo>(scan: &Scan<'_, S>, documents: &Pattern) -> Result<ListJson> {
-    let mut findings = scan.all()?;
+    let mut findings = scan.all(|_| true)?;
     let mut sections = Sections::new(scan);
     let citations: Vec<CitationJson> = std::mem::take(&mut findings.citations)
         .into_iter()
