@@ -362,23 +362,37 @@ impl Page<'_> {
         let mut start = item;
         let mut above = self.pieces.partition_point(|piece| piece.range.end <= item);
         while let Some(piece) = above.checked_sub(1).map(|at| &self.pieces[at]) {
-            let gap = &self.text[piece.range.end..start];
-            let breaks = gap.iter().filter(|&&byte| byte == b'\n').count();
-            let trails = breaks > 0
+            let Some(breaks) = self.breaks_between(piece.range.end, start) else {
+                break;
+            };
+            let trails = breaks
                 && self.first_code[self.line_index(piece.range.start)]
                     .is_some_and(|code| code < piece.range.start);
-            if !piece.attaches
-                || piece.range.start < within
-                || breaks > 1
-                || trails
-                || !gap.iter().all(u8::is_ascii_whitespace)
-            {
+            if !piece.attaches || piece.range.start < within || trails {
                 break;
             }
             start = piece.range.start;
             above -= 1;
         }
         start
+    }
+
+    /// Whether a line break is between a piece that ends at `end` and what
+    /// starts at `start`; `None` when code or a blank line is, so that the two
+    /// are apart.
+    ///
+    /// Read backwards from `start`, only as far as the answer takes: the
+    /// nearest piece above an item can be the whole file away, and every item
+    /// below it asks.
+    fn breaks_between(&self, end: usize, start: usize) -> Option<bool> {
+        let mut breaks = false;
+        for byte in self.text[end..start].iter().rev() {
+            if !byte.is_ascii_whitespace() || (breaks && *byte == b'\n') {
+                return None;
+            }
+            breaks |= *byte == b'\n';
+        }
+        Some(breaks)
     }
 }
 
@@ -556,6 +570,41 @@ mod tests {
         let parents: Vec<Option<usize>> = outline.items().iter().map(|item| item.parent).collect();
         assert_eq!(parents, [None, Some(0), Some(0)]);
         assert_eq!(outline.first_error(), Some(7));
+    }
+
+    // Reading back to the one comment from every item would take longer here
+    // than a test may run.
+    #[test]
+    fn a_comment_far_above_many_items_covers_none_of_them() {
+        let head = "# apart\nx\n";
+        let count = 200_000;
+        let text = head.to_string() + &"a{ }\n".repeat(count);
+        let items = (0..count)
+            .map(|at| head.len() + at * 5)
+            .map(|start| RawItem {
+                range: start..start + 4,
+                kind: "item".to_string(),
+                name: "a".to_string(),
+            })
+            .collect();
+        let comment = Comment {
+            range: 0..7,
+            marker: "#".to_string(),
+            inner: false,
+            lines: vec![CommentLine {
+                number: 1,
+                text: "apart".to_string(),
+            }],
+        };
+        let parsed = Parsed {
+            comments: vec![comment],
+            items,
+            ..Parsed::default()
+        };
+        let outline = Outline::new(&text, parsed, ".");
+        assert_eq!(covered(&outline), [("apart", "the file")]);
+        let last = u32::try_from(count).unwrap() + 2;
+        assert_eq!(lines(&outline)[count - 1], ("a", last, last));
     }
 
     #[test]
