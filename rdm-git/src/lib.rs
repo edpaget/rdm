@@ -48,6 +48,26 @@ pub struct HeadCommitInfo {
     pub message: String,
 }
 
+/// The one-line text of a gix error: its message, then each cause under it,
+/// joined with `: `.
+///
+/// A gix error's own `Display` is its outermost message only, which often says
+/// what failed but not why (a held lock, a permission). Its alternate form
+/// (`{:#}`) is no substitute: unless gix is built with `auto-chain-error`, that
+/// is a multi-line tree.
+#[must_use]
+pub fn gix_error_text(error: &gix::Error) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for cause in error.iter_errors() {
+        let text = cause.to_string();
+        // An error that only wraps another prints the same text as it.
+        if parts.last() != Some(&text) {
+            parts.push(text);
+        }
+    }
+    parts.join(": ")
+}
+
 /// Run a git command without a working directory (e.g. for `git clone`).
 ///
 /// # Errors
@@ -88,7 +108,7 @@ pub fn run_git_at(path: &Path, args: &[&str]) -> Result<std::process::Output> {
 ///
 /// Returns [`Error::Git`] if no git repository is found at or above `path`.
 pub fn discover_git_dir(path: &Path) -> Result<PathBuf> {
-    let repo = gix::discover(path).map_err(|e| Error::Git(e.to_string()))?;
+    let repo = gix::discover(path).map_err(|e| Error::Git(gix_error_text(&e)))?;
     Ok(repo.git_dir().to_owned())
 }
 
@@ -102,7 +122,7 @@ pub fn discover_git_dir(path: &Path) -> Result<PathBuf> {
 ///
 /// Returns [`Error::Git`] if no git repository is found at or above `path`.
 pub fn discover_hooks_dir(path: &Path) -> Result<PathBuf> {
-    let repo = gix::discover(path).map_err(|e| Error::Git(e.to_string()))?;
+    let repo = gix::discover(path).map_err(|e| Error::Git(gix_error_text(&e)))?;
     let config = repo.config_snapshot();
     if let Some(hooks_path) = config.string("core.hooksPath") {
         let p = PathBuf::from(hooks_path.to_string());
@@ -126,7 +146,7 @@ pub fn discover_hooks_dir(path: &Path) -> Result<PathBuf> {
 ///
 /// Returns [`Error::Git`] if no git repository is found at or above `path`.
 pub fn head_commit_info_at(path: &Path) -> Result<Option<HeadCommitInfo>> {
-    let repo = gix::discover(path).map_err(|e| Error::Git(e.to_string()))?;
+    let repo = gix::discover(path).map_err(|e| Error::Git(gix_error_text(&e)))?;
     let commit = match repo.head().ok().and_then(|mut h| h.peel_to_commit().ok()) {
         Some(c) => c,
         None => return Ok(None),
@@ -456,6 +476,16 @@ mod tests {
     fn discover_git_dir_errors_for_non_repo() {
         let dir = TempDir::new().unwrap();
         assert!(discover_git_dir(dir.path()).is_err());
+    }
+
+    #[test]
+    fn gix_error_text_joins_every_cause_once_on_one_line() {
+        use gix::error::{ErrorExt, message};
+
+        let cause = std::io::Error::other("disk full");
+        let error = cause.and_raise(message("could not write"));
+        assert_eq!(error.to_string(), "could not write");
+        assert_eq!(gix_error_text(&error), "could not write: disk full");
     }
 
     #[test]

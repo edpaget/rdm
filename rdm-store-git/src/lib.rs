@@ -151,7 +151,7 @@ impl GitStore {
     pub fn new(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
         let repo = gix::open(&root)
-            .map_err(|e| Error::Git(e.to_string()))?
+            .map_err(|e| Error::Git(rdm_git::gix_error_text(&e)))?
             .into_sync();
         let git = GitRepo::new(root.clone(), repo);
         Ok(Self::compose(FsStore::new(&root), git))
@@ -171,7 +171,7 @@ impl GitStore {
         let root = root.into();
         let repo = match gix::init(&root) {
             Ok(repo) => repo,
-            Err(_) => gix::open(&root).map_err(|e| Error::Git(e.to_string()))?,
+            Err(_) => gix::open(&root).map_err(|e| Error::Git(rdm_git::gix_error_text(&e)))?,
         };
 
         // Ensure the repo has a local user identity so that CLI git operations
@@ -254,7 +254,12 @@ impl GitStore {
         }
         // Open the cloned repo
         let repo = gix::open(&root)
-            .map_err(|e| Error::Git(format!("failed to open cloned repo: {e}")))?
+            .map_err(|e| {
+                Error::Git(format!(
+                    "failed to open cloned repo: {}",
+                    rdm_git::gix_error_text(&e)
+                ))
+            })?
             .into_sync();
         let git = GitRepo::new(root.clone(), repo);
         Ok(Self::compose(FsStore::new(&root), git))
@@ -4885,6 +4890,30 @@ with its new content identity: {after:?}"
             b"held by a live process",
             "the holder's lock file must be left untouched"
         );
+    }
+
+    #[test]
+    fn a_commit_refused_by_a_held_branch_lock_names_the_lock() {
+        let _guard = serial_scoped();
+        let dir = TempDir::new().unwrap();
+        let mut store = scoped_repo(&dir, "unit-ref-lock");
+        make_task(&mut store, "blocked");
+
+        // What a git process that crashed mid-update leaves behind.
+        let head = std::fs::read_to_string(dir.path().join(".git/HEAD")).unwrap();
+        let branch = head.trim().strip_prefix("ref: ").unwrap();
+        let lock = dir.path().join(".git").join(format!("{branch}.lock"));
+        std::fs::write(&lock, b"").unwrap();
+
+        let msg = store
+            .commit_changeset(Some("scoped"), &[])
+            .expect_err("a held branch lock must fail the commit")
+            .to_string();
+        assert!(
+            msg.contains(&format!("{branch}.lock")),
+            "the message does not name the lock: {msg}"
+        );
+        assert_eq!(msg.lines().count(), 1, "not a one-line message: {msg}");
     }
 
     #[test]

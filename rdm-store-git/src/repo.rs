@@ -65,7 +65,7 @@ impl GitRepo {
     /// mutate refs or config behind gix's back.
     pub(crate) fn reopen(&mut self) -> Result<()> {
         self.repo = gix::open(&self.root)
-            .map_err(|e| Error::Git(e.to_string()))?
+            .map_err(|e| Error::Git(rdm_git::gix_error_text(&e)))?
             .into_sync();
         Ok(())
     }

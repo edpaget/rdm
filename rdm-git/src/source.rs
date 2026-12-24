@@ -94,7 +94,7 @@ impl GitSourceRepo {
         // The same options whoever owns the repository, in place of gix's
         // defaults for each trust level.
         let repo = gix::ThreadSafeRepository::discover_opts(&self.root, discovery, |_, _| options)
-            .map_err(|e| Error::Git(with_causes(&e)))?;
+            .map_err(|e| Error::Git(crate::gix_error_text(&e)))?;
         Ok(self.opened.get_or_init(|| repo).to_thread_local())
     }
 
@@ -190,8 +190,11 @@ impl GitSourceRepo {
             return Ok(SourceEntry::PathMissing);
         };
         let hash = repo.object_hash();
-        let unreadable = |what: &str, id, e: &dyn std::fmt::Display| {
-            Error::Git(format!("unreadable {what} {id}: {e}"))
+        let unreadable = |what: &str, id, e: &gix::Error| {
+            Error::Git(format!(
+                "unreadable {what} {id}: {}",
+                crate::gix_error_text(e)
+            ))
         };
 
         let content = self.object(repo, commit, Kind::Commit)?;
@@ -296,17 +299,6 @@ impl GitSourceRepo {
                 prefix.split_terminator('/').map(str::to_string).collect()
             }))
     }
-}
-
-/// `error` followed by what caused it, outermost first.
-fn with_causes(error: &dyn std::error::Error) -> String {
-    let mut message = error.to_string();
-    let mut cause = error.source();
-    while let Some(error) = cause {
-        message.push_str(&format!(": {error}"));
-        cause = error.source();
-    }
-    message
 }
 
 /// `error`, a failure of the `git` started because opening the repository

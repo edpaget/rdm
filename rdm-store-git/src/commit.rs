@@ -98,6 +98,11 @@ impl ChangesetScope {
     }
 }
 
+/// The error for a gix call that failed: `what` failed, then every cause.
+fn gix_failure(what: impl std::fmt::Display, error: &gix::Error) -> Error {
+    Error::Git(format!("{what}: {}", rdm_git::gix_error_text(error)))
+}
+
 /// What a commit's tree is built from.
 #[derive(Clone, Copy, Debug)]
 pub enum CommitScope<'a> {
@@ -300,7 +305,7 @@ impl TreeNode {
         let tree = gix::objs::Tree { entries };
         Ok(repo
             .write_object(&tree)
-            .map_err(|e| Error::Git(format!("failed to write tree: {e}")))?
+            .map_err(|e| gix_failure("failed to write tree", &e))?
             .detach())
     }
 }
@@ -396,7 +401,7 @@ impl GitRepo {
                 })?;
                 let blob_id = repo
                     .write_blob(&content)
-                    .map_err(|e| Error::Git(format!("failed to write blob for {name}: {e}")))?
+                    .map_err(|e| gix_failure(format!("failed to write blob for {name}"), &e))?
                     .detach();
                 entries.push(gix::objs::tree::Entry {
                     mode: EntryMode::from(EntryKind::Blob),
@@ -431,7 +436,7 @@ impl GitRepo {
         let tree = gix::objs::Tree { entries };
         let tree_id = repo
             .write_object(&tree)
-            .map_err(|e| Error::Git(format!("failed to write tree: {e}")))?
+            .map_err(|e| gix_failure("failed to write tree", &e))?
             .detach();
 
         Ok(tree_id)
@@ -504,7 +509,7 @@ impl GitRepo {
 
         let id = repo
             .commit_as(sig_ref, sig_ref, "HEAD", message, tree_id, parents)
-            .map_err(|e| Error::Git(format!("failed to create commit: {e}")))?;
+            .map_err(|e| gix_failure("failed to create commit", &e))?;
 
         // We built the tree directly, bypassing the git index.  Sync the index
         // to HEAD so that `git status` doesn't report every touched file as
@@ -571,7 +576,7 @@ impl GitRepo {
             };
             let commit_id = repo
                 .write_object(&commit)
-                .map_err(|e| Error::Git(format!("failed to write commit object: {e}")))?
+                .map_err(|e| gix_failure("failed to write commit object", &e))?
                 .detach();
 
             // No-op outside `cfg(test)`; see `test_hooks`.
@@ -673,7 +678,7 @@ impl GitRepo {
                 if fresh != expected {
                     Ok(false)
                 } else {
-                    Err(Error::Git(format!("failed to update HEAD: {e}")))
+                    Err(gix_failure("failed to update HEAD", &e))
                 }
             }
         }
@@ -730,7 +735,7 @@ impl GitRepo {
             }
             let blob = repo
                 .write_blob(&content)
-                .map_err(|e| Error::Git(format!("failed to write blob for {path}: {e}")))?
+                .map_err(|e| gix_failure(format!("failed to write blob for {path}"), &e))?
                 .detach();
             if entries.get(path) != Some(&blob) {
                 committed.push(path.clone());
@@ -1249,11 +1254,11 @@ impl GitRepo {
         };
         let tree = repo
             .find_object(oid)
-            .map_err(|e| Error::Git(format!("failed to find commit {oid}: {e}")))?
+            .map_err(|e| gix_failure(format!("failed to find commit {oid}"), &e))?
             .try_into_commit()
-            .map_err(|e| Error::Git(format!("{oid} is not a commit: {e}")))?
+            .map_err(|e| gix_failure(format!("{oid} is not a commit"), &e))?
             .tree()
-            .map_err(|e| Error::Git(format!("failed to get tree for {oid}: {e}")))?;
+            .map_err(|e| gix_failure(format!("failed to get tree for {oid}"), &e))?;
         self.walk_tree(repo, &tree, "", &mut files)?;
         Ok(files)
     }
@@ -1276,11 +1281,11 @@ impl GitRepo {
         };
         let tree = repo
             .find_object(oid)
-            .map_err(|e| Error::Git(format!("failed to find commit {oid}: {e}")))?
+            .map_err(|e| gix_failure(format!("failed to find commit {oid}"), &e))?
             .try_into_commit()
-            .map_err(|e| Error::Git(format!("{oid} is not a commit: {e}")))?
+            .map_err(|e| gix_failure(format!("{oid} is not a commit"), &e))?
             .tree()
-            .map_err(|e| Error::Git(format!("failed to get tree for {oid}: {e}")))?;
+            .map_err(|e| gix_failure(format!("failed to get tree for {oid}"), &e))?;
         self.walk_tree_blobs(repo, &tree, "", &mut files)?;
         Ok(files)
     }
@@ -1294,7 +1299,7 @@ impl GitRepo {
         files: &mut BTreeMap<String, gix::ObjectId>,
     ) -> Result<()> {
         for entry in tree.iter() {
-            let entry = entry.map_err(|e| Error::Git(format!("tree entry error: {e}")))?;
+            let entry = entry.map_err(|e| gix_failure("tree entry error", &e))?;
             let name = std::str::from_utf8(entry.filename())
                 .map_err(|_| Error::Git("non-UTF-8 filename in tree".to_string()))?;
             let path = if prefix.is_empty() {
@@ -1306,10 +1311,10 @@ impl GitRepo {
             if mode.is_tree() {
                 let subtree_obj = repo
                     .find_object(entry.oid())
-                    .map_err(|e| Error::Git(format!("failed to find object: {e}")))?;
+                    .map_err(|e| gix_failure("failed to find object", &e))?;
                 let subtree = subtree_obj
                     .try_into_tree()
-                    .map_err(|e| Error::Git(format!("failed to convert to tree: {e}")))?;
+                    .map_err(|e| gix_failure("failed to convert to tree", &e))?;
                 self.walk_tree(repo, &subtree, &path, files)?;
             } else if mode.is_blob() {
                 files.insert(path, entry.oid().to_owned());
@@ -1327,7 +1332,7 @@ impl GitRepo {
         files: &mut BTreeMap<String, Vec<u8>>,
     ) -> Result<()> {
         for entry in tree.iter() {
-            let entry = entry.map_err(|e| Error::Git(format!("tree entry error: {e}")))?;
+            let entry = entry.map_err(|e| gix_failure("tree entry error", &e))?;
             let name = std::str::from_utf8(entry.filename())
                 .map_err(|_| Error::Git("non-UTF-8 filename in tree".to_string()))?;
             let path = if prefix.is_empty() {
@@ -1339,15 +1344,15 @@ impl GitRepo {
             if mode.is_tree() {
                 let subtree_obj = repo
                     .find_object(entry.oid())
-                    .map_err(|e| Error::Git(format!("failed to find object: {e}")))?;
+                    .map_err(|e| gix_failure("failed to find object", &e))?;
                 let subtree = subtree_obj
                     .try_into_tree()
-                    .map_err(|e| Error::Git(format!("failed to convert to tree: {e}")))?;
+                    .map_err(|e| gix_failure("failed to convert to tree", &e))?;
                 self.walk_tree_blobs(repo, &subtree, &path, files)?;
             } else if mode.is_blob() {
                 let blob = repo
                     .find_object(entry.oid())
-                    .map_err(|e| Error::Git(format!("failed to find blob: {e}")))?;
+                    .map_err(|e| gix_failure("failed to find blob", &e))?;
                 files.insert(path, blob.data.to_vec());
             }
         }
@@ -1397,7 +1402,7 @@ impl GitRepo {
                 };
                 let blob_id = repo
                     .write_blob(&content)
-                    .map_err(|e| Error::Git(format!("failed to write blob: {e}")))?
+                    .map_err(|e| gix_failure("failed to write blob", &e))?
                     .detach();
                 files.insert(path, blob_id);
             }
