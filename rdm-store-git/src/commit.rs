@@ -1436,7 +1436,7 @@ impl GitRepo {
     }
 
     /// Lists the commits that changed `path`, oldest first, without following
-    /// renames.
+    /// renames. A `*`, `?` or `[` in `path` is a character of its name.
     ///
     /// An unborn HEAD has no commits, so it yields an empty list.
     ///
@@ -1449,7 +1449,9 @@ impl GitRepo {
             return Ok(Vec::new());
         }
         // `log.follow` would make a single-path log follow renames; the
-        // contract is that it does not.
+        // contract is that it does not. A pathspec that is not literal is a
+        // pattern, and would list the commits of every path it matches: a
+        // path can come from a URL.
         let output = self.run_git(&[
             "-c",
             "log.follow=false",
@@ -1458,7 +1460,7 @@ impl GitRepo {
             "--no-color",
             "--format=%H%x00%cI%x00%s",
             "--",
-            path.as_str(),
+            &format!(":(literal){}", path.as_str()),
         ])?;
         if !output.status.success() {
             return Err(Error::Git(

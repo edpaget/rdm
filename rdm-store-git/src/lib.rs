@@ -3899,6 +3899,46 @@ with its new content identity: {after:?}"
         assert_eq!(store.fetch_body_at(&path, &revs[0].sha).unwrap(), "v1");
     }
 
+    /// A path's `*`, `?` and `[...]` are characters of its name, not a
+    /// pattern over the others'.
+    #[test]
+    fn revisions_of_takes_a_path_literally() {
+        let dir = TempDir::new().unwrap();
+        let mut store = GitStore::init(dir.path()).unwrap();
+        for name in ["p/tasks/secret.md", "q/tasks/other.md"] {
+            store
+                .write(&RelPath::new(name).unwrap(), "x".to_string())
+                .unwrap();
+        }
+        store.commit().unwrap();
+        store.commit_whole_tree("add the others").unwrap();
+        let revisions = |store: &GitStore, path: &str| -> Vec<String> {
+            let path = RelPath::new(path).unwrap();
+            let revisions = store.revisions_of(&path).unwrap();
+            revisions.into_iter().map(|r| r.summary).collect()
+        };
+        for path in [
+            "*/tasks/secret.md",
+            "p/tasks/*.md",
+            "p/tasks/secre?.md",
+            "p/tasks/sec[r]et.md",
+            ":(glob)p/tasks/*.md",
+        ] {
+            assert!(revisions(&store, path).is_empty(), "{path}");
+        }
+
+        // A file that is named so has its own history alone. (Windows allows
+        // no `*` or `?` in a file name.)
+        let own = "p/tasks/sec[r]et.md";
+        store
+            .write(&RelPath::new(own).unwrap(), "x".to_string())
+            .unwrap();
+        store.commit().unwrap();
+        store.commit_whole_tree("add its own").unwrap();
+        assert_eq!(revisions(&store, own), ["add its own"]);
+        assert_eq!(revisions(&store, "p/tasks/secret.md"), ["add the others"]);
+    }
+
     #[test]
     fn revisions_of_is_empty_on_unborn_head_and_for_untouched_paths() {
         let dir = TempDir::new().unwrap();

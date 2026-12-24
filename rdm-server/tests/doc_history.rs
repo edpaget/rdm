@@ -434,6 +434,32 @@ async fn a_history_that_cannot_be_asked_for_is_refused() {
 }
 
 #[tokio::test]
+async fn a_wildcard_in_the_address_names_no_other_document() {
+    let repo = Repo::start().await;
+    repo.commit(FILE, note("First", ""), "Add", "2026-03-01T12:00:00Z");
+    for page in [
+        "/projects/*/docs/note/first",
+        "/projects/%2A/docs/note/%2A",
+        "/projects/dem%3F/docs/note/first",
+        "/projects/demo/docs/note/*",
+        "/projects/demo/docs/note/f%5Bi%5Drst",
+        "/projects/demo/docs/note/firs%3F",
+    ] {
+        for accept in ALL {
+            let path = format!("{page}?view=history");
+            repo.problem(&path, accept, 404).await;
+        }
+    }
+
+    // A document that is named so has its own history alone.
+    let own = "projects/demo/notes/f[i]rst.md";
+    let added = repo.commit(own, note("Own", ""), "Add its own", "2026-03-02T12:00:00Z");
+    let path = "/projects/demo/docs/note/f%5Bi%5Drst?view=history";
+    assert_eq!(each(&repo.json(path, JSON).await, "sha"), [added]);
+    assert_eq!(each(&repo.json(HISTORY, JSON).await, "summary"), ["Add"]);
+}
+
+#[tokio::test]
 async fn a_repository_without_a_commit_has_no_history() {
     let bare = TempDir::new().unwrap();
     let mut store = GitStore::init(bare.path()).unwrap();
