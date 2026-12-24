@@ -28,6 +28,11 @@ pub fn launch(output: &Value) -> Result<View, serde_json::Error> {
             session.id
         )
     };
+    Ok(View::new().paragraph(said).fields(fields_of(session)))
+}
+
+/// What a launch and a registration show of `session` beside its id.
+fn fields_of(session: Session) -> Vec<(&'static str, String)> {
     let mut fields = vec![
         ("Agent", session.agent),
         ("Place", session.place),
@@ -35,7 +40,18 @@ pub fn launch(output: &Value) -> Result<View, serde_json::Error> {
     ];
     fields.extend(session.name.map(|name| ("Name", name)));
     fields.extend(session.label.map(|label| ("Label", label)));
-    Ok(View::new().paragraph(said).fields(fields))
+    fields
+}
+
+/// `agent.register`: the session, with the id it got.
+///
+/// # Errors
+///
+/// [`serde_json::Error`] when `output` is not a session.
+pub fn register(output: &Value) -> Result<View, serde_json::Error> {
+    let session: Session = serde_json::from_value(output.clone())?;
+    let said = format!("Registered session {}.", session.id);
+    Ok(View::new().paragraph(said).fields(fields_of(session)))
 }
 
 /// `agent.list`: a table of the sessions, each directory last so that no
@@ -79,7 +95,7 @@ pub fn list(output: &Value) -> Result<View, serde_json::Error> {
                 ]
             })
             .collect(),
-        Some("No launched sessions.".to_string()),
+        Some("No agent sessions.".to_string()),
     ))
 }
 
@@ -191,7 +207,16 @@ mod tests {
                 if rows == &[vec!["the-id", "claude", "tmux", "alive", "busy", "Fixer", "-", "/work"]]
         ));
         let empty = list(&json!({ "sessions": [] })).unwrap();
-        assert_eq!(empty.text(&NoSpell), "No launched sessions.\n");
+        assert_eq!(empty.text(&NoSpell), "No agent sessions.\n");
+    }
+
+    #[test]
+    fn a_registration_shows_the_id_the_session_got() {
+        assert_eq!(
+            register(&session()).unwrap().text(&NoSpell),
+            "Registered session the-id.\n\n\
+             Agent: claude\nPlace: tmux\nDirectory: /work\nName: Fixer\n"
+        );
     }
 
     #[test]
@@ -235,7 +260,7 @@ mod tests {
 
     #[test]
     fn another_shape_is_an_error() {
-        for view in [launch, list, focus, stop, unregister] {
+        for view in [launch, list, focus, stop, register, unregister] {
             assert!(view(&json!({ "id": 1 })).is_err());
         }
     }

@@ -14,13 +14,13 @@ use serde_json::{Value, json};
 use crate::Environment;
 use crate::config::EditorSettings;
 use crate::registry::Registry;
-use crate::sessions::{LOCK_WAIT, Launch, Session, Sessions};
+use crate::sessions::{LOCK_WAIT, Launch, Register, Session, Sessions};
 use crate::state::StateDirectory;
 
 /// The built-in `agents` extension.
 ///
-/// Its operations, `agent.launch`, `agent.list`, `agent.focus`, `agent.stop`
-/// and `agent.unregister`, are **local**: they start and find programs on the
+/// Its operations, `agent.launch`, `agent.list`, `agent.focus`, `agent.stop`,
+/// `agent.register` and `agent.unregister`, are **local**: they start and find programs on the
 /// machine the adapter runs on, in the environment it was invoked in, so a
 /// server refuses them. They stage no plan-repo write and need no plan repo;
 /// a launch reads the `rdm.toml` of one, only to refuse editor commands in it.
@@ -138,7 +138,7 @@ fn operations() -> Vec<OperationSpec> {
         ),
         local(
             "agent.list",
-            "List the launched agent sessions, whether each is alive and what it is doing",
+            "List the agent sessions, whether each is alive and what it is doing",
             object(&[], json!({})),
             object(
                 &["sessions"],
@@ -155,7 +155,7 @@ fn operations() -> Vec<OperationSpec> {
         ),
         local(
             "agent.focus",
-            "Go to the window of a launched agent session, or say how to attach to it",
+            "Go to the window of an agent session, or say how to attach to it",
             selector("go to"),
             object_with(&[&SESSION[..], &["command"]].concat()),
             text(AdapterHints::default(), "session").positional(&["session"]),
@@ -173,6 +173,37 @@ fn operations() -> Vec<OperationSpec> {
             "stop",
             "It ends only sessions that `rdm agent launch` started, and none in an editor: end \
              that one there. Ids are looked at first, then labels, then names.",
+        ),
+        local(
+            "agent.register",
+            "Put an agent session that an editor started on the list",
+            object(
+                &["dir", "agent"],
+                json!({
+                    "dir": described(string(), "Directory the agent runs in"),
+                    "agent": described(string(), "Agent that runs, such as `claude`; any name"),
+                    "name": described(string(), "Name to show for the session"),
+                    "label": described(
+                        string(),
+                        "Label that says what the session is for; no other session on the list \
+                         may have it"
+                    ),
+                    "focus": described(
+                        array_of(string()),
+                        "Program that shows the session, and its arguments, after `--`; `rdm \
+                         agent focus` runs it as it is, without a shell"
+                    )
+                }),
+            ),
+            object_with(&SESSION),
+            ["name", "label"]
+                .into_iter()
+                .fold(AdapterHints::default(), text)
+                .positional(&["focus"]),
+            "register",
+            "Editors run this for a session they start by themselves, and keep the id it \
+             answers with for `rdm agent unregister`. A session that `rdm agent launch` opened \
+             is on the list already. Nothing is started.",
         ),
         local(
             "agent.unregister",
@@ -234,6 +265,17 @@ struct LaunchInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RegisterInput {
+    dir: String,
+    agent: String,
+    name: Option<String>,
+    label: Option<String>,
+    #[serde(default)]
+    focus: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ListInput {}
 
 #[derive(Deserialize)]
@@ -245,15 +287,18 @@ struct SessionInput {
 /// Runs the operation `op` for a caller with `environment`.
 fn run(op: &str, raw: Value, sessions: &mut Sessions<'_>) -> Result<Value, ExtensionError> {
     let fail = crate::Error::into_extension_error;
+    let cwd = || {
+        std::env::current_dir().map_err(|err| {
+            KIT.internal(
+                "no-invoking-directory",
+                format!("cannot determine current directory: {err}"),
+            )
+        })
+    };
     match op {
         "agent.launch" => {
             let input: LaunchInput = KIT.input(raw)?;
-            let cwd = std::env::current_dir().map_err(|err| {
-                KIT.internal(
-                    "no-invoking-directory",
-                    format!("cannot determine current directory: {err}"),
-                )
-            })?;
+            let cwd = cwd()?;
             let launch = Launch {
                 directory: input.dir,
                 prompt: input.prompt,
@@ -286,6 +331,17 @@ fn run(op: &str, raw: Value, sessions: &mut Sessions<'_>) -> Result<Value, Exten
             output["stopped"] = Value::Bool(stopped);
             Ok(output)
         }
+        "agent.register" => {
+            let input: RegisterInput = KIT.input(raw)?;
+            let register = Register {
+                directory: input.dir,
+                agent: input.agent,
+                name: input.name,
+                label: input.label,
+                focus: input.focus,
+            };
+            KIT.output(sessions.register(&cwd()?, &register).map_err(fail)?)
+        }
         "agent.unregister" => {
             let SessionInput { session } = KIT.input(raw)?;
             KIT.output(sessions.unregister(&session).map_err(fail)?)
@@ -317,6 +373,7 @@ impl Extension for AgentsExtension {
             "agent.list" => crate::display::list(request.output),
             "agent.focus" => crate::display::focus(request.output),
             "agent.stop" => crate::display::stop(request.output),
+            "agent.register" => crate::display::register(request.output),
             "agent.unregister" => crate::display::unregister(request.output),
             other => return Err(KIT.unknown_operation(other)),
         };
@@ -370,7 +427,7 @@ mod tests {
             .build();
         assert!(host.refusals().is_empty(), "{:?}", host.refusals());
         let reserved = ["root", "format", "no-index", "help", "body"];
-        for verb in ["launch", "list", "focus", "stop", "unregister"] {
+        for verb in ["launch", "list", "focus", "stop", "register", "unregister"] {
             let (extension, spec) = host.operation(&format!("agent.{verb}")).unwrap();
             assert_eq!(extension, "agents", "{verb}");
             let shape = rdm_host::adapter::CommandShape::new(spec, &reserved).unwrap();

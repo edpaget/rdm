@@ -187,6 +187,7 @@ fn agent_operations_are_refused() {
         ("agent.list", json!({})),
         ("agent.focus", json!({ "session": "fix" })),
         ("agent.stop", json!({ "session": "fix" })),
+        ("agent.register", json!({ "dir": ".", "agent": "claude" })),
         ("agent.unregister", json!({ "session": "fix" })),
     ] {
         let resp = served.post(&format!("/ops/{name}"), &input);

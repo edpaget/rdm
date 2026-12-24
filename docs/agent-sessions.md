@@ -23,6 +23,7 @@ of their own: `codex-drives-rdm-items`, `codex-autopilot` and
 | `rdm agent list` | lists the sessions, whether each is alive and what it is doing |
 | `rdm agent focus <session>` | goes to a session's window, asks your editor to show it, or prints the command that attaches to it |
 | `rdm agent stop <session>` | ends a session and leaves its directory as it is |
+| `rdm agent register` | puts a session your editor started by itself on the list |
 | `rdm agent unregister <session>` | takes a session in your editor off the list, once it has ended there |
 
 ## Launching
@@ -227,9 +228,9 @@ is not, clear it with `rdm agent unregister <id>`.
 
 A launch in the background waits until `claude` has started the session, which
 can take a while when its service has to start first. A launch in your editor
-waits up to 20 seconds for the command. Another `launch`, `stop` or `unregister`
-waits meanwhile, for up to 30 seconds, and then says that another command is
-still running. Run it again.
+waits up to 20 seconds for the command. Another `launch`, `stop`, `register` or
+`unregister` waits meanwhile, for up to 30 seconds, and then says that another
+command is still running. Run it again.
 
 ### Labels
 
@@ -266,6 +267,9 @@ launch rather than start a second one.
 That is always so for a session in your editor. A launch with its label is
 refused until the session is off the list: go to it with `rdm agent focus`, or
 remove it with `rdm agent unregister` once it has ended.
+
+`rdm agent register` never answers with another session. It is refused while a
+session with its label is running or may be, wherever that one runs.
 
 ## Listing
 
@@ -451,6 +455,37 @@ the sessions you already have.
 The command has 10 seconds. It should bring the session to the front and exit
 with 0, or exit with something else if the editor has no such session.
 
+### Registering a session the editor started
+
+You may also start an agent from the editor's own menu, without rdm. The editor
+can put that session on the list:
+
+```bash
+rdm agent register --dir ~/fbm-parser --agent claude --name "Parser" -- emacsclient --eval -- '(my-agent-focus)' 17
+```
+
+```text
+Registered session 3f1c9a52-7f0e-4e0b-9a55-2a4c1f6d8b10.
+
+Agent: claude
+Place: editor
+Directory: /home/me/fbm-parser
+Name: Parser
+```
+
+The id is rdm's, and the editor needs it to unregister the session. With
+`--format json`, given before the `--`, it is `id`. `--name` and `--label` are
+optional. rdm starts nothing, so `--agent` may name an agent it does not know.
+
+What follows `--` is the command that shows the session. `rdm agent focus` runs
+it exactly as given: the id is **not** added, because the editor did not know it
+yet, so the command has to name the session in the editor's own way, such as the
+`17` above. Its program follows [the same rules](#the-commands) as the
+configured ones. Without a command, `rdm agent focus` fails for this session.
+
+Register only what the editor started by itself. A session that `rdm agent
+launch` opened is on the list already.
+
 ### When a session ends
 
 rdm cannot see that. The editor has to say so:
@@ -465,7 +500,7 @@ session stays in the list until you run the command yourself.
 
 ### Do not wait for rdm
 
-A launch lets no other `launch`, `stop` or `unregister` in until
+A launch lets no other `launch`, `stop`, `register` or `unregister` in until
 `editor_command` has ended. So the command must not run one of these and wait for
 it.
 
@@ -473,6 +508,75 @@ Nor must the editor itself. It may be asked to open one session just as another
 ends. If it then stands still until `rdm agent unregister` is done, each waits
 for the other until the 20 seconds are over. Have the editor start `rdm agent`
 commands and go on without waiting for them.
+
+### An example for Emacs
+
+This opens each session in a terminal buffer. It needs Emacs 30 or newer, with
+its server running (`M-x server-start`), and `rdm` and the agent must be on the
+`PATH` that Emacs has. The configuration is the one [above](#the-commands). Load
+this file in Emacs:
+
+```elisp
+;;; my-agent.el --- Agent sessions of rdm in Emacs  -*- lexical-binding: t -*-
+
+(require 'server)
+(require 'term)
+
+(defun my-agent-open ()
+  "Open the session that `rdm agent launch' describes."
+  (pcase-let ((`(,directory ,agent ,name ,prompt ,id) server-eval-args-left))
+    ;; What is left here, Emacs evaluates as Lisp.
+    (setq server-eval-args-left nil)
+    (unless (executable-find agent)
+      (error "%s is not installed" agent))
+    (let* ((default-directory (file-name-as-directory directory))
+           (options (unless (or (string-empty-p name) (equal agent "codex"))
+                      (list "--name" name)))
+           (buffer (apply #'make-term (format "agent %s" id) agent nil
+                          (append options (list "--" prompt)))))
+      (with-current-buffer buffer
+        (term-mode)
+        (term-char-mode))
+      (add-function :after (process-sentinel (get-buffer-process buffer))
+                    (lambda (process _event)
+                      (unless (process-live-p process)
+                        (my-agent-unregister id)))))))
+
+(defun my-agent-unregister (id)
+  "Take the session ID off rdm's list, without waiting for rdm."
+  (let ((default-directory temporary-file-directory))
+    (start-process "rdm" nil "rdm" "agent" "unregister" id)))
+
+(defun my-agent-focus ()
+  "Show the session that `rdm agent focus' names."
+  (let ((buffer (get-buffer (format "*agent %s*" (car server-eval-args-left)))))
+    (setq server-eval-args-left nil)
+    (unless buffer
+      (error "This Emacs has no such session"))
+    (pop-to-buffer buffer)
+    (select-frame-set-input-focus (selected-frame))))
+```
+
+`emacsclient --eval` puts the arguments that follow the expression in
+`server-eval-args-left`. Taking them from there, rather than writing them into
+the expression, keeps a prompt with quotes in it from being read as Lisp. An
+older Emacs has no such variable.
+
+An editor without anything like it can be reached through a script that you name
+in `editor_command`. This one passes the values on in a file:
+
+```sh
+#!/bin/sh
+# my-editor-open <directory> <agent> <name> <prompt> <id>
+umask 077
+request=$(mktemp) || exit 1
+printf '%s\0' "$@" >"$request" || exit 1
+exec my-editor --run open-agent-session "$request"
+```
+
+`my-editor` stands for your editor's own way to run one of its functions. That
+function reads the five values, which a zero byte ends each, and deletes the
+file.
 
 ## Which tmux
 
@@ -514,11 +618,12 @@ is not set. There is one JSON file for each session, which only you can read,
 and a file `lock` that keeps two launches apart.
 
 A session's file holds its id, agent, place, directory, name, label, the time
-it was launched, and what finds it again: the path of its tmux server's socket,
-Claude Code's id for it and the `CLAUDE_CONFIG_DIR` it was launched with, or the
-editor's focus command. It holds neither the prompt nor the state, though others can see the prompt [while
-the session runs](#launching). If you delete the file, rdm forgets the session;
-the agent goes on running.
+it was launched or registered, and what finds it again: the path of its tmux
+server's socket, Claude Code's id for it and the `CLAUDE_CONFIG_DIR` it was
+launched with, or the editor's focus command. It holds neither the prompt nor
+the state, though others can see the prompt [while the session
+runs](#launching). If you delete the file, rdm forgets the session; the agent
+goes on running.
 
 `rdm serve` refuses all of these operations: they act on the machine they run on,
 so run the commands there.

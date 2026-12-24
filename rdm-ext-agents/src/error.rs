@@ -189,6 +189,19 @@ pub enum Error {
     },
     /// Another command that changes the records holds the lock.
     Busy,
+    /// The command that is to show a registered session cannot be run.
+    UnusableFocusCommand {
+        /// Why not.
+        reason: String,
+    },
+    /// The label's session is running, so another one cannot be registered
+    /// under it.
+    LabelTaken {
+        /// The label.
+        label: String,
+        /// The session that has it.
+        id: String,
+    },
     /// The label's session is in an editor, so nobody can say whether it has
     /// ended.
     LabelHeldInEditor {
@@ -409,7 +422,7 @@ impl fmt::Display for Error {
             Error::UnusableDirectory { directory, reason } => {
                 write!(
                     f,
-                    "cannot start a session in `{directory}`: {reason}; use a directory that \
+                    "no session can run in `{directory}`: {reason}; use a directory that \
                      exists and that you can enter, with a path in UTF-8"
                 )
             }
@@ -489,6 +502,17 @@ impl fmt::Display for Error {
                 "another `rdm agent` command that changes the list of sessions is still running: \
                  try again when it is done",
             ),
+            Error::UnusableFocusCommand { reason } => write!(
+                f,
+                "cannot use the command that is to show the session: {reason}; nothing was \
+                 recorded: give a program (a name on PATH or an absolute path) and then its \
+                 arguments, or none"
+            ),
+            Error::LabelTaken { label, id } => write!(
+                f,
+                "session {id} is running under the label `{label}`, so nothing was recorded: \
+                 register with another label, or end that session first"
+            ),
             Error::LabelHeldInEditor { label, id } => write!(
                 f,
                 "session {id} has the label `{label}` and is in an editor, where rdm cannot tell \
@@ -499,7 +523,7 @@ impl fmt::Display for Error {
             Error::LabelUndecided { label, id, reason } => write!(
                 f,
                 "session {id} has the label `{label}` and may still be running ({reason}), so \
-                 nothing was started: solve that and launch again, or launch with another label"
+                 nothing was started or recorded: solve that and try again, or use another label"
             ),
             Error::UnreadableRecord {
                 label,
@@ -508,12 +532,12 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "{} cannot be read ({reason}) and may hold the label `{label}`, so nothing was \
-                 started: remove that file if its session has ended",
+                 started or recorded: remove that file if its session has ended",
                 path.display()
             ),
             Error::SessionNotFound { session } => write!(
                 f,
-                "no launched session has the id, label or name `{session}`: `rdm agent list` \
+                "no session on the list has the id, label or name `{session}`: `rdm agent list` \
                  shows them"
             ),
             Error::NotLaunched { session } => write!(
@@ -597,6 +621,7 @@ impl Error {
             | Error::UnsupportedOption { .. }
             | Error::OptionNotCarried { .. }
             | Error::UnusableDirectory { .. }
+            | Error::UnusableFocusCommand { .. }
             | Error::PromptTooLong { .. } => ErrorClass::InvalidInput,
             Error::SessionNotFound { .. } => ErrorClass::NotFound,
             Error::Busy | Error::AmbiguousSession { .. } => ErrorClass::Conflict,
@@ -606,6 +631,7 @@ impl Error {
             | Error::EditorCommandNotSet { .. }
             | Error::UnusableEditorCommand { .. }
             | Error::EditorCommandInPlanRepo { .. }
+            | Error::LabelTaken { .. }
             | Error::LabelHeldInEditor { .. }
             | Error::NoFocusCommand { .. }
             | Error::EditorOwned { .. }

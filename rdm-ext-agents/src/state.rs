@@ -1,5 +1,5 @@
-//! The machine-local records of launched sessions: one JSON file for each,
-//! in a directory only the user can read.
+//! The machine-local records of launched and registered sessions: one JSON
+//! file for each, in a directory only the user can read.
 //!
 //! This is no plan data. A session exists on one machine, in no project, and
 //! its record outlives no reinstall, so it is not in the plan repo and goes

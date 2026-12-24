@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::claude::Claude;
 use crate::agent::{self, Activity, LaunchOption, LaunchRequest};
-use crate::config::Defaults;
+use crate::config::{Defaults, unusable_command};
 use crate::place::background::Background;
+use crate::place::editor::Editor;
 use crate::place::tmux::Tmux;
 use crate::place::{
     CommandLine, Handle, Located, Place, Start, StartError, Started, State, Stopped,
@@ -33,7 +34,7 @@ pub struct Session {
     pub agent: String,
     /// The place's name.
     pub place: String,
-    /// The directory it was started in.
+    /// The directory it was started in, as the launch or the editor said.
     pub directory: String,
     /// Its name.
     pub name: Option<String>,
@@ -44,7 +45,7 @@ pub struct Session {
     /// `busy`, `waiting`, `idle` or `unknown`: what an alive session is doing,
     /// as far as its agent was asked and says so.
     pub activity: String,
-    /// When it was launched.
+    /// When it was launched or registered.
     pub started_at: Timestamp,
 }
 
@@ -85,6 +86,22 @@ pub struct Launch {
     pub place: Option<String>,
 }
 
+/// A session that an editor started by itself.
+#[derive(Debug, Clone, Default)]
+pub struct Register {
+    /// The directory it runs in, relative to the caller's.
+    pub directory: String,
+    /// The agent's name. rdm starts nothing, so it may be one it does not
+    /// know.
+    pub agent: String,
+    /// A name to show.
+    pub name: Option<String>,
+    /// What it is for. No other session on the list may hold the same.
+    pub label: Option<String>,
+    /// The program that shows it, and its arguments; empty when there is none.
+    pub focus: Vec<String>,
+}
+
 /// Something the caller should know although the command went on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
@@ -94,7 +111,7 @@ pub struct Notice {
     pub message: String,
 }
 
-/// The launched sessions, for one command.
+/// The launched and registered sessions, for one command.
 pub struct Sessions<'a> {
     registry: &'a Registry,
     state: &'a StateDirectory,
@@ -495,6 +512,76 @@ impl<'a> Sessions<'a> {
         ))
     }
 
+    /// Puts a session that an editor started on the list. Nothing is run, and
+    /// nobody is asked whether the session is there.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is recorded then.
+    ///
+    /// - [`Error::EmptyValue`] when the directory is empty, or the agent, the
+    ///   name or the label is empty or blank;
+    /// - [`Error::ControlCharacter`] when one of those three holds a control
+    ///   character;
+    /// - [`Error::UnusableFocusCommand`] when the focus command cannot be run
+    ///   as it stands;
+    /// - [`Error::UnusableDirectory`] when the directory does not exist, is no
+    ///   directory, cannot be entered or has a path that is not UTF-8;
+    /// - [`Error::Busy`] when another command held the lock for as long as
+    ///   this one was to wait;
+    /// - [`Error::State`] when the lock cannot be taken, the records cannot be
+    ///   listed or the new one cannot be written;
+    /// - [`Error::LabelTaken`] when a session with the label is running;
+    /// - [`Error::LabelHeldInEditor`], [`Error::LabelUndecided`] and
+    ///   [`Error::UnreadableRecord`] when one may be, as for a
+    ///   [`launch`](Self::launch).
+    pub fn register(&mut self, cwd: &Path, register: &Register) -> Result<Session> {
+        check_values(&[
+            ("--agent", Some(&register.agent)),
+            ("--name", register.name.as_ref()),
+            ("--label", register.label.as_ref()),
+        ])?;
+        let focus = (!register.focus.is_empty()).then(|| register.focus.clone());
+        if let Some(reason) = focus.as_deref().and_then(unusable_command) {
+            return Err(Error::UnusableFocusCommand { reason });
+        }
+        let directory = resolve_directory(cwd, &register.directory)?;
+
+        let listings = Listings::new(self.environment);
+        let _lock = self.state.lock(self.lock_wait)?;
+        let ended = match &register.label {
+            Some(label) => match self.holders(label, &listings)? {
+                // docs/agent-sessions.md#labels: a launch is answered with
+                // this one, but the editor's session exists beside it, and
+                // the label can mean only one of them.
+                Holders::Running(session) => {
+                    return Err(Error::LabelTaken {
+                        label: label.clone(),
+                        id: session.id,
+                    });
+                }
+                Holders::Ended(records) => records,
+            },
+            None => Vec::new(),
+        };
+        let record = Record {
+            version: RECORD_VERSION,
+            id: uuid::Uuid::new_v4().to_string(),
+            agent: register.agent.clone(),
+            place: Editor::NAME.to_string(),
+            directory,
+            name: register.name.clone(),
+            label: register.label.clone(),
+            started_at: Timestamp::now(),
+            handle: Handle::Editor { focus },
+        };
+        self.state.write(&record)?;
+        for old in ended {
+            self.forget(&old.id);
+        }
+        Ok(Session::new(&record, &State::Hosted, Activity::Unknown))
+    }
+
     /// Takes the session `selector` names off the list. It must be in an
     /// editor, which says this way that the session has ended: rdm cannot find
     /// that out, and does not ask.
@@ -774,12 +861,18 @@ fn check_input(launch: &Launch) -> Result<()> {
     if launch.prompt.contains('\0') {
         return Err(Error::ControlCharacter { option: "--prompt" });
     }
-    for (option, value) in [
-        ("--name", &launch.name),
-        ("--label", &launch.label),
-        ("--model", &launch.model),
-        ("--permission-mode", &launch.permission_mode),
-    ] {
+    check_values(&[
+        ("--name", launch.name.as_ref()),
+        ("--label", launch.label.as_ref()),
+        ("--model", launch.model.as_ref()),
+        ("--permission-mode", launch.permission_mode.as_ref()),
+    ])
+}
+
+/// Refuses an option that was given with nothing in it, or with what does not
+/// fit on a line.
+fn check_values(options: &[(&'static str, Option<&String>)]) -> Result<()> {
+    for &(option, value) in options {
         let Some(value) = value else { continue };
         if value.trim().is_empty() {
             return Err(Error::EmptyValue { option });
@@ -1643,6 +1736,34 @@ mod tests {
         assert_eq!(fx.sessions().unregister("fix").unwrap().id, "e1");
         assert!(fx.recorded().is_empty());
         fx.started(&labelled("fix"));
+    }
+
+    #[test]
+    fn a_registration_never_shares_a_label_with_a_session_that_may_run() {
+        let fx = Fixture::new();
+        let register = Register {
+            directory: ".".to_string(),
+            agent: "any".to_string(),
+            label: Some("fix".to_string()),
+            ..Register::default()
+        };
+        let ask = || fx.sessions().register(fx.dir.path(), &register);
+        let running = fx.started(&labelled("fix"));
+        let err = ask().unwrap_err();
+        assert!(
+            matches!(&err, Error::LabelTaken { id, .. } if *id == running.id),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("is running"), "{err}");
+        fx.set(&running.id, State::Unknown("no answer".to_string()));
+        assert!(matches!(ask(), Err(Error::LabelUndecided { .. })));
+        assert_eq!(fx.recorded(), [running.id.as_str()]);
+
+        // One that has ended gives the label up, as for a launch.
+        fx.set(&running.id, State::Gone);
+        let registered = ask().unwrap();
+        assert_eq!(registered.place, Editor::NAME);
+        assert_eq!(fx.recorded(), [registered.id]);
     }
 
     #[test]

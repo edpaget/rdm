@@ -1828,6 +1828,24 @@ impl User {
         command
     }
 
+    /// `rdm agent register` of a session of Claude in the work directory.
+    fn register_command(&self, more: &[&str]) -> Command {
+        let work = self.work();
+        let mut command = self.agent(&["register", "--dir", &work, "--agent", "claude"]);
+        command.args(more);
+        command
+    }
+
+    /// Registers such a session and returns it.
+    fn register(&self, more: &[&str]) -> Value {
+        // The output is asked for first: what follows a `--` is a command.
+        let mut args = vec!["--format", "json"];
+        args.extend(more);
+        let out = self.register_command(&args).output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
     /// Asserts that a refused launch ran no editor command and left no record.
     fn assert_editor_untouched(&self) {
         assert_eq!(self.editor_calls(), Vec::<Vec<String>>::new());
@@ -2034,14 +2052,17 @@ fn stopping_an_editor_session_says_the_editor_owns_it() {
     user.configure(EDITOR);
     user.editor("");
     let launched = json_of(user.launch_in_editor("fix it", &[]));
-    let id = id_of(&launched["session"]);
-    let said = refusal_of(user.agent(&["stop", id]));
-    assert!(said.contains("belongs to the editor"), "{said}");
-    assert!(
-        said.contains(&format!("rdm agent unregister {id}")),
-        "{said}"
-    );
-    assert_eq!(user.records().len(), 1);
+    let registered = user.register(&["--", "ed"]);
+    for session in [&launched["session"], &registered] {
+        let id = id_of(session);
+        let said = refusal_of(user.agent(&["stop", id]));
+        assert!(said.contains("belongs to the editor"), "{said}");
+        assert!(
+            said.contains(&format!("rdm agent unregister {id}")),
+            "{said}"
+        );
+    }
+    assert_eq!(user.records().len(), 2);
     assert_eq!(
         user.editor_calls().len(),
         1,
@@ -2083,6 +2104,7 @@ fn a_label_an_editor_session_holds_is_refused() {
     for again in [
         user.launch_in_editor("fix it", &label),
         user.launch_command(&["--label", "fix", "--place", "background"]),
+        user.register_command(&label),
     ] {
         let said = refusal_of(again);
         for command in ["focus", "unregister"] {
@@ -2098,4 +2120,85 @@ fn a_label_an_editor_session_holds_is_refused() {
     json_of(user.agent(&["unregister", "fix"]));
     json_of(user.launch_in_editor("fix it", &label));
     assert_eq!(user.records().len(), 1);
+}
+
+#[test]
+fn a_registered_session_is_listed_beside_launched_ones() {
+    let Some(fx) = Fixture::new("claude") else {
+        return;
+    };
+    let user = &fx.user;
+    user.configure(EDITOR);
+    user.editor("");
+    let in_tmux = fx.launch(&[]);
+    let in_background = user.launch(&["--place", "background"]);
+    let in_editor = json_of(user.launch_in_editor("fix it", &[]))["session"].clone();
+    // rdm need not know the agent, and the directory is relative to the
+    // caller's.
+    let more = ["--agent", "someone", "--dir", "work"];
+    let own = ["--name", "Its own", "--label", "own"];
+    let registered = json_of(user.agent(&[&["register"], &more[..], &own[..]].concat()));
+    for (key, value) in [
+        ("agent", "someone"),
+        ("place", "editor"),
+        ("directory", &*user.work()),
+        ("state", "unknown"),
+        ("activity", "unknown"),
+        ("name", "Its own"),
+        ("label", "own"),
+    ] {
+        assert_eq!(registered[key], value, "{registered}");
+    }
+    assert_eq!(
+        fx.list().iter().map(id_of).collect::<Vec<_>>(),
+        [&in_tmux, &in_background, &in_editor, &registered].map(id_of)
+    );
+    assert_eq!(fx.list().last(), Some(&registered));
+    assert_eq!(user.editor_calls().len(), 1, "a registration runs nothing");
+
+    json_of(user.agent(&["unregister", "own"]));
+    assert_eq!(fx.list().len(), 3);
+}
+
+#[test]
+fn focus_runs_the_registered_command() {
+    let user = User::new();
+    user.editor("");
+    let words = ["-x", "$HOME `id`", "", "--format", "two words", "--"];
+    let more = [&["--name", "shown", "--", "ed"], &words[..]].concat();
+    let session = user.register(&more);
+    let out = user.agent(&["focus", "shown"]).output().unwrap();
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "The editor was asked to show session {}.\n",
+            id_of(&session)
+        )
+    );
+    // Nothing is added to it, and no shell reads it.
+    assert_eq!(user.editor_calls().len(), 1);
+    assert_eq!(user.editor_calls()[0][1..], words);
+
+    user.register(&["--name", "hidden"]);
+    let said = refusal_of(user.agent(&["focus", "hidden"]));
+    assert!(said.contains("no command that shows it"), "{said}");
+}
+
+#[test]
+fn a_registration_with_an_unusable_value_records_nothing() {
+    let user = User::new();
+    for (more, named) in [
+        (&["--", "./ed"][..], "./ed"),
+        (&["--", "", "x"], "program"),
+        (&["--name", " "], "--name"),
+        (&["--label", "a\nb"], "--label"),
+    ] {
+        let said = refusal_of(user.register_command(more));
+        assert!(said.contains(named), "{named}: {said}");
+    }
+    for (dir, agent, named) in [(".", " ", "--agent"), ("nowhere", "claude", "nowhere")] {
+        let said = refusal_of(user.agent(&["register", "--dir", dir, "--agent", agent]));
+        assert!(said.contains(named), "{named}: {said}");
+    }
+    assert_eq!(user.records(), Vec::<PathBuf>::new());
 }

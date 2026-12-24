@@ -5,9 +5,9 @@
 //! It offers **local** operations, the `rdm agent …` commands: `agent.launch`
 //! starts an agent on a prompt in a directory, `agent.list` says which
 //! sessions are alive and what they are doing, `agent.focus` brings one to the
-//! front or says how to attach to it, `agent.stop` ends one, and
-//! `agent.unregister` takes one that ended in an editor off the list. None of
-//! them writes to the plan repo, and none needs one. A launch reads the
+//! front or says how to attach to it, and `agent.stop` ends one. With
+//! `agent.register` an editor puts a session it started on the list, and with
+//! `agent.unregister` it takes one that ended there off it. None of them writes to the plan repo, and none needs one. A launch reads the
 //! `rdm.toml` of one, through the host, only to refuse editor commands in it.
 //!
 //! Two interfaces keep the commands apart from what they drive:
@@ -34,8 +34,9 @@
 //!
 //! It depends on `rdm-host`, `rdm-kernel`, `rdm-core` (the global
 //! configuration file) and the shared `rdm-extkit`, on `rdm-process`, which
-//! runs the agents' programs and the editor commands, and on no other extension crate. The `rdm` binary
-//! compiles it in behind its default `ext-agents` cargo feature.
+//! runs the agents' programs and the editor commands, and on no other
+//! extension crate. The `rdm` binary compiles it in behind its default
+//! `ext-agents` cargo feature.
 
 pub mod agent;
 pub mod config;

@@ -1522,7 +1522,7 @@ host's store, only to refuse an editor command there:
 | `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove`, `verify.run` |
 | `rdm-ext-guidance` | `ext-guidance` | `guidance.list`, `guidance.show` |
 | `rdm-ext-citations` | `ext-citations` | `citation.to`, `citation.from`, `citation.list`, `tour.show`, `tour.page` (the route of [its page](tours.md#the-page)) |
-| `rdm-ext-agents` | `ext-agents` | local: `agent.launch`, `agent.list`, `agent.focus`, `agent.stop`, `agent.unregister` |
+| `rdm-ext-agents` | `ext-agents` | local: `agent.launch`, `agent.list`, `agent.focus`, `agent.stop`, `agent.register`, `agent.unregister` |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
@@ -1720,7 +1720,7 @@ rows, run on two copies of one seeded repo).
   so `rdm list --all` runs with none resolvable; `describe.show` and the
   `agent.*` operations hint no project and run without a plan repo.
 
-### In scope (113)
+### In scope (114)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -1819,6 +1819,7 @@ rows, run on two copies of one seeded repo).
 | agent list | local read; needs no plan repo | `agent.list` | agents |
 | agent focus | local: selects a session's window, asks the user's editor to show it, or says how to attach to it; needs no plan repo | `agent.focus` | agents |
 | agent stop | local: ends a session; needs no plan repo | `agent.stop` | agents |
+| agent register | local: records a session that the user's editor started; needs no plan repo | `agent.register` | agents |
 | agent unregister | local: removes the record of a session in the user's editor; needs no plan repo | `agent.unregister` | agents |
 | status | JSON read (bare) | `repo.status` | rdm-host |
 | commit | git commit (bare JSON) | `repo.commit` | rdm-host |
