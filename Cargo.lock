@@ -2558,6 +2558,7 @@ dependencies = [
  "rdm-core",
  "rdm-kernel",
  "rustix",
+ "sha2",
  "tempfile",
 ]
 

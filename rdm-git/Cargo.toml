@@ -10,6 +10,7 @@ description = "Repo-agnostic git primitives for rdm: run-at-a-path helpers, HEAD
 rdm-kernel = { path = "../rdm-kernel" }
 gix = { workspace = true, features = ["basic", "index", "revision", "parallel", "sha1"] }
 percent-encoding = { workspace = true }
+sha2 = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]

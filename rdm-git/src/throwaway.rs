@@ -22,6 +22,15 @@
 //! still name each other, and passes git both explicitly; one that fails the
 //! check is deleted and created again.
 //!
+//! Nor does a reset ask git whether a tracked file is unchanged. git goes by
+//! its index, whose flags and times anyone can set, and by the content as it
+//! would add it, from which attributes remove line endings and `$Id$`. Creating
+//! a worktree records the mode and the digest of every file the checkout wrote.
+//! A reset deletes each file that differs from the record, has git write those
+//! again, and holds all of them against the record once more. If one still
+//! differs, a setting has changed what git writes, and the worktree is created
+//! again.
+//!
 //! No git command here runs a hook or a file monitor. With a relative
 //! `core.hooksPath`, `worktree add` and `checkout` would run the
 //! `post-checkout` hook of the commit being checked out, and a relative
@@ -36,18 +45,25 @@
 //!
 //! A linked worktree shares its refs, its config and its stash with the
 //! repository. Neither a reset nor a removal undoes a branch, a commit or a
-//! stash its user made.
+//! stash its user made, or a change to the repository's settings, which include
+//! its `info/attributes` and `info/exclude`.
 
+use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::Output;
+
+use sha2::{Digest as _, Sha256};
 
 use crate::worktree::{Result, WorktreeError, run_git_at, worktrees_dir};
 
 /// How old a throwaway worktree is, in seconds, before creating another one
 /// deletes it: its user ended without removing it.
 const MAX_AGE_SECONDS: u64 = 24 * 60 * 60;
+
+/// The file in a worktree's admin directory that holds its [`Record`].
+const RECORD: &str = "rdm-throwaway-files";
 
 /// A throwaway worktree, as [`prepare`] leaves it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,11 +82,12 @@ pub struct Throwaway {
 /// Creates the throwaway worktree `id` at the commit `head`, or resets it when
 /// it exists.
 ///
-/// A reset restores tracked files and deletes untracked ones, nested
-/// repositories and the contents of submodules included. It keeps ignored
-/// files, and leaves unchanged tracked ones untouched, so a build in the
-/// worktree stays warm. A worktree it cannot clean, or whose sparse checkout is
-/// no longer the repository's, is deleted and created again.
+/// A reset gives every tracked file the bytes and the mode it was created with
+/// and deletes untracked ones, nested repositories and the contents of
+/// submodules included. It keeps ignored files, and leaves unchanged tracked
+/// ones untouched, so a build in the worktree stays warm. A worktree it cannot
+/// clean, or whose sparse checkout is no longer the repository's, is deleted
+/// and created again.
 ///
 /// `now` is the current time in seconds since the Unix epoch. Creating one
 /// also deletes, as far as possible, the repository's throwaway worktrees
@@ -128,6 +145,9 @@ pub fn prepare(repo_root: &Path, id: &str, head: &str, now: u64) -> Result<Throw
         head,
     ]);
     succeed(git(repo_root, &add)?)?;
+    if let Some(made) = find(repo_root, id)? {
+        record(repo_root, &made)?;
+    }
     // Best effort: what stays is swept by the next creation.
     for old in owned_worktrees(repo_root).unwrap_or_default() {
         if now.saturating_sub(old.created) > MAX_AGE_SECONDS {
@@ -332,12 +352,126 @@ fn is_intact(owned: &Owned) -> bool {
         })
 }
 
+/// What a checkout made of the commit's files: the [`fingerprint`] of each by
+/// its path in the worktree.
+type Record = BTreeMap<PathBuf, String>;
+
+/// Records the files of a worktree that was just created.
+fn record(repo_root: &Path, made: &Owned) -> Result<()> {
+    let listing = git(
+        repo_root,
+        &[
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--full-tree",
+            &made.head,
+        ],
+    )?;
+    let listed = listing.stdout.clone();
+    succeed(listing)?;
+    let failed = |path: &Path, err: io::Error| {
+        WorktreeError::Git(format!("failed to record {}: {err}", path.display()))
+    };
+    let mut text = Vec::new();
+    for name in listed.split(|b| *b == 0).filter(|name| !name.is_empty()) {
+        let path = made.path.join(path_from(name)?);
+        // A gitlink, which a reset empties.
+        if fs::symlink_metadata(&path).is_ok_and(|found| found.is_dir()) {
+            continue;
+        }
+        text.extend(fingerprint(&path).map_err(|e| failed(&path, e))?.bytes());
+        text.push(b'\t');
+        text.extend(name);
+        text.push(0);
+    }
+    // Renamed into place, so that there is never part of a record.
+    let place = made.admin.join(RECORD);
+    let partial = place.with_extension("new");
+    fs::write(&partial, text)
+        .and_then(|()| fs::rename(&partial, &place))
+        .map_err(|e| failed(&place, e))
+}
+
+fn read_record(admin: &Path) -> Option<Record> {
+    let text = fs::read(admin.join(RECORD)).ok()?;
+    let entries = text.split(|b| *b == 0).filter(|entry| !entry.is_empty());
+    entries
+        .map(|entry| {
+            let tab = entry.iter().position(|b| *b == b'\t')?;
+            let fingerprint = String::from_utf8(entry[..tab].to_vec()).ok()?;
+            Some((path_from(&entry[tab + 1..]).ok()?, fingerprint))
+        })
+        .collect()
+}
+
+/// The mode of the file or symlink at `path`, and the digest of its bytes or
+/// its target. A sparse checkout leaves out files, so that nothing is there has
+/// a fingerprint too.
+fn fingerprint(path: &Path) -> io::Result<String> {
+    let found = match fs::symlink_metadata(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok("absent".to_string()),
+        found => found?,
+    };
+    let mut digest = Sha256::new();
+    if found.is_symlink() {
+        digest.update(fs::read_link(path)?.as_os_str().as_encoded_bytes());
+    } else if found.is_file() {
+        let mut file = fs::File::open(path)?;
+        let mut buffer = vec![0; 64 * 1024];
+        loop {
+            match file.read(&mut buffer)? {
+                0 => break,
+                n => digest.update(&buffer[..n]),
+            }
+        }
+    } else {
+        return Err(io::Error::other("neither a file nor a symlink"));
+    }
+    #[cfg(unix)]
+    let mode = std::os::unix::fs::MetadataExt::mode(&found);
+    #[cfg(not(unix))]
+    let mode = u32::from(found.is_symlink());
+    let digest: String = digest
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(format!("{mode:o} {digest}"))
+}
+
+/// The files of the record that are not in the worktree as recorded.
+fn changed<'a>(owned: &'a Owned, files: &'a Record) -> impl Iterator<Item = PathBuf> + 'a {
+    files.iter().filter_map(|(path, recorded)| {
+        let path = owned.path.join(path);
+        let same = fingerprint(&path).is_ok_and(|found| found == *recorded);
+        (!same).then_some(path)
+    })
+}
+
+/// A path as git prints it with `-z`.
+fn path_from(name: &[u8]) -> Result<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(std::ffi::OsStr::from_bytes(name).into())
+    }
+    #[cfg(not(unix))]
+    str::from_utf8(name)
+        .map(PathBuf::from)
+        .map_err(|err| WorktreeError::Git(format!("a file name is not valid UTF-8: {err}")))
+}
+
 /// Resets the worktree to its commit, and returns whether it is clean at it
 /// now.
 fn reset(repo_root: &Path, owned: &Owned) -> bool {
     if !is_intact(owned) {
         return false;
     }
+    let Some(files) = read_record(&owned.admin) else {
+        return false;
+    };
     let (Some(admin), Some(path)) = (owned.admin.to_str(), owned.path.to_str()) else {
         return false;
     };
@@ -359,15 +493,15 @@ fn reset(repo_root: &Path, owned: &Owned) -> bool {
     if patterns.is_none() || patterns != sparse_patterns(run) {
         return false;
     }
-    // git takes the index's word for a file marked skip-worktree or
-    // assume-unchanged. So the index is made again: `read-tree` lists the
-    // commit's files and the refresh compares each with the one on disk, which
-    // leaves the checkout only those that differ to write.
-    empty_nested(owned, run).is_some()
+    // What is left of the files after this is as recorded, so the new index may
+    // take it as it is: the refresh notes each file's times, and the checkout
+    // writes only the missing ones.
+    clear_planted(owned, &files, run).is_some()
+        && changed(owned, &files).all(|path| delete_path(&path).is_ok())
         && delete_path(&owned.admin.join("index")).is_ok()
         && run(&["read-tree", &owned.head]).is_some()
         && {
-            // It fails when a file differs.
+            // It fails when a file is missing.
             let _ = run(&["update-index", "-q", "--refresh"]);
             true
         }
@@ -384,13 +518,9 @@ fn reset(repo_root: &Path, owned: &Owned) -> bool {
         .is_some()
         && run(&["clean", "-ffdq"]).is_some()
         && run(&["rev-parse", "--verify", "HEAD"]).is_some_and(|h| h.trim_end() == owned.head)
-        && run(&[
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-            "--ignore-submodules=all",
-        ])
-        .is_some_and(|changes| changes.is_empty())
+        // An ignore file that `clean` deleted may have hidden others from it.
+        && run(&["ls-files", "--others", "--exclude-standard"]).is_some_and(|left| left.is_empty())
+        && changed(owned, &files).next().is_none()
 }
 
 /// Which files of a commit the checkout `run` runs git in leaves out: whether
@@ -417,10 +547,23 @@ fn sparse_patterns(run: impl Fn(&[&str]) -> Option<String>) -> Option<Option<(bo
     Some(Some((is_set("core.sparseCheckoutCone")?, text)))
 }
 
-/// Empties every gitlink of the worktree's commit, and deletes any `.git` in a
-/// directory with tracked files, which git neither reports nor cleans. `None`
-/// when that fails.
-fn empty_nested(owned: &Owned, run: impl Fn(&[&str]) -> Option<String>) -> Option<()> {
+/// Empties every gitlink of the worktree's commit, and deletes from each of its
+/// directories what git would act on and the checkout did not write: a `.git`,
+/// which git neither reports nor cleans, and an attributes or ignore file,
+/// which has a say in what git writes and cleans. `None` when that fails.
+fn clear_planted(
+    owned: &Owned,
+    files: &Record,
+    run: impl Fn(&[&str]) -> Option<String>,
+) -> Option<()> {
+    let delete_unrecorded = |dir: &Path, names: &[&str]| {
+        names
+            .iter()
+            .map(|name| dir.join(name))
+            .filter(|path| !files.contains_key(path))
+            .try_for_each(|path| delete_path(&owned.path.join(path)).ok())
+    };
+    delete_unrecorded(Path::new(""), &[".gitattributes", ".gitignore"])?;
     // The commit's directories and gitlinks, each directory before what is in
     // it.
     let listing = run(&["ls-tree", "-r", "-d", "-z", "--full-tree", &owned.head])?;
@@ -431,7 +574,8 @@ fn empty_nested(owned: &Owned, run: impl Fn(&[&str]) -> Option<String>) -> Optio
     }
     for entry in listing.split_terminator('\0') {
         let (kind, path) = entry.split_once('\t')?;
-        let path = owned.path.join(path);
+        let dir = Path::new(path);
+        let path = owned.path.join(dir);
         match fs::symlink_metadata(&path) {
             Ok(found) if found.is_dir() => {}
             // Nothing below a symlink is looked at: with it gone, everything
@@ -449,7 +593,7 @@ fn empty_nested(owned: &Owned, run: impl Fn(&[&str]) -> Option<String>) -> Optio
                 fs::create_dir(&path).ok()?;
             }
         } else {
-            delete_path(&path.join(".git")).ok()?;
+            delete_unrecorded(dir, &[".git", ".gitattributes", ".gitignore"])?;
         }
     }
     Some(())

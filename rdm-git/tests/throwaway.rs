@@ -2,8 +2,10 @@
 //! what a reset restores and keeps, and what a reset or a removal never
 //! touches.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use rdm_git::throwaway::{self, Throwaway};
 use rdm_git::worktree::{self, ItemRef, WorktreeError};
@@ -39,6 +41,10 @@ impl Repo {
         // environment, for an identity.
         git(&root, &["config", "user.name", "test"]);
         git(&root, &["config", "user.email", "test@test.com"]);
+        // Nor does what the library checks out follow the user's own settings.
+        git(&root, &["config", "core.autocrlf", "false"]);
+        git(&root, &["config", "core.attributesFile", "/dev/null"]);
+        git(&root, &["config", "core.excludesFile", "/dev/null"]);
         fs::write(root.join("tracked.txt"), "one\n").unwrap();
         fs::write(root.join(".gitignore"), "build/\n").unwrap();
         git(&root, &["add", "."]);
@@ -685,6 +691,405 @@ fn a_reset_does_not_believe_the_index_it_finds() {
     }
 }
 
+/// Every file of a checkout with its mode and its bytes, without its `.git`
+/// and the build output.
+fn snapshot(root: &Path) -> BTreeMap<PathBuf, (u32, Vec<u8>)> {
+    fn walk(dir: &Path, root: &Path, found: &mut BTreeMap<PathBuf, (u32, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap().to_owned();
+            if relative == Path::new(".git") || relative == Path::new("build") {
+                continue;
+            }
+            let meta = fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                walk(&path, root, found);
+                continue;
+            }
+            #[cfg(unix)]
+            let mode = std::os::unix::fs::MetadataExt::mode(&meta);
+            #[cfg(not(unix))]
+            let mode = 0;
+            let bytes = if meta.is_symlink() {
+                let target = fs::read_link(&path).unwrap();
+                target.to_str().unwrap().as_bytes().to_vec()
+            } else {
+                fs::read(&path).unwrap()
+            };
+            found.insert(relative, (mode, bytes));
+        }
+    }
+    let mut found = BTreeMap::new();
+    walk(root, root, &mut found);
+    found
+}
+
+fn modified(path: impl AsRef<Path>) -> SystemTime {
+    fs::metadata(path).unwrap().modified().unwrap()
+}
+
+fn set_modified(path: impl AsRef<Path>, time: SystemTime) {
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
+}
+
+/// Writes `bytes` so that git, once it has looked at the file, takes its
+/// index's word for it: a file as young as the index is read again.
+fn write_a_while_ago(path: impl AsRef<Path>, bytes: &str) {
+    fs::write(&path, bytes).unwrap();
+    set_modified(&path, SystemTime::now() - Duration::from_secs(10));
+}
+
+/// A repository whose commit has files that git converts, runs or links, and
+/// `still.txt`, which no test edits. `attributes` is the `.gitattributes` it
+/// commits, if any.
+fn varied(attributes: Option<&str>) -> (Repo, String) {
+    let repo = Repo::new();
+    let write = |path: &str, text: &str| fs::write(repo.root.join(path), text).unwrap();
+    if let Some(attributes) = attributes {
+        write(".gitattributes", attributes);
+    }
+    fs::create_dir(repo.root.join("dir")).unwrap();
+    write("dir/deep.txt", "deep\n");
+    write("id.txt", "$Id$\nbody\n");
+    write("run.sh", "exit 0\n");
+    write("still.txt", "still\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        fs::set_permissions(repo.root.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        symlink("tracked.txt", repo.root.join("link")).unwrap();
+    }
+    git(&repo.root, &["add", "."]);
+    git(&repo.root, &["commit", "-m", "varied"]);
+    let commit = head(&repo.root);
+    (repo, commit)
+}
+
+/// What a checkout of `commit` that nobody used looks like.
+fn fresh(repo: &Repo, commit: &str) -> BTreeMap<PathBuf, (u32, Vec<u8>)> {
+    let path = repo.base.join("fresh");
+    let place = path.to_str().unwrap();
+    git(&repo.root, &["worktree", "add", "--detach", place, commit]);
+    let found = snapshot(&path);
+    git(&repo.root, &["worktree", "remove", "--force", place]);
+    found
+}
+
+type Edit = (&'static str, fn(&Path));
+
+/// Applies each edit to a throwaway worktree of `commit` and resets it: every
+/// file must be the one a fresh checkout has, in place, with the build output
+/// and the unedited file left alone.
+fn assert_resets(repo: &Repo, commit: &str, setting: &str, edits: &[Edit]) {
+    let expected = fresh(repo, commit);
+    let prepare = || throwaway::prepare(&repo.root, "bytes", commit, NOW).unwrap();
+    let path = prepare().path;
+    assert_eq!(snapshot(&path), expected, "{setting}: on creation");
+    fs::create_dir(path.join("build")).unwrap();
+    fs::write(path.join("build/out"), "ignored\n").unwrap();
+    let still = modified(path.join("still.txt"));
+    for (what, edit) in edits {
+        edit(&path);
+        assert!(!prepare().created, "{setting}: {what}");
+        let found = snapshot(&path);
+        for (file, wanted) in &expected {
+            let file = file.display();
+            assert_eq!(
+                found.get(Path::new(&file.to_string())),
+                Some(wanted),
+                "{setting}: {what}: {file}"
+            );
+        }
+        assert_eq!(found.len(), expected.len(), "{setting}: {what}");
+        assert_eq!(read(path.join("build/out")), "ignored\n");
+        assert_eq!(modified(path.join("still.txt")), still, "{setting}: {what}");
+    }
+    assert!(throwaway::remove(&repo.root, "bytes").unwrap());
+}
+
+/// Without a setting, and with those under which git looks at files less
+/// closely and keeps more in its index.
+const SETTINGS: [(&str, &[(&str, &str)]); 2] = [
+    ("no setting", &[]),
+    (
+        "settings",
+        &[
+            ("core.trustctime", "false"),
+            ("core.checkStat", "minimal"),
+            ("core.splitIndex", "true"),
+            ("core.untrackedCache", "true"),
+        ],
+    ),
+];
+
+/// git compares a file with the commit as it would add it, after converting
+/// line endings and `$Id$`. So it calls an edit no change at all when the
+/// conversion takes it back out.
+#[test]
+fn an_edit_that_the_commits_attributes_hide_does_not_survive_a_reset() {
+    let edits: &[Edit] = &[
+        ("line endings", |at| {
+            write_a_while_ago(at.join("tracked.txt"), "two\r\n")
+        }),
+        ("line endings, below", |at| {
+            write_a_while_ago(at.join("dir/deep.txt"), "deep\r\n")
+        }),
+        ("line endings, just now", |at| {
+            fs::write(at.join("tracked.txt"), "two\r\n").unwrap()
+        }),
+        ("line endings, of an index entry left alone", |at| {
+            write_a_while_ago(at.join("tracked.txt"), "two\r\n");
+            git(at, &["update-index", "--skip-worktree", "tracked.txt"]);
+        }),
+        ("line endings, staged", |at| {
+            write_a_while_ago(at.join("tracked.txt"), "two\r\n");
+            git(at, &["add", "--renormalize", "tracked.txt"]);
+        }),
+        ("an id of the same length, at the same time", |at| {
+            let path = at.join("id.txt");
+            let (before, text) = (modified(&path), read(&path));
+            assert!(text.starts_with("$Id: "), "{text}");
+            fs::write(
+                &path,
+                text.replacen("$Id: ", "$Id: x", 1).replacen(" $", "$", 1),
+            )
+            .unwrap();
+            assert_eq!(fs::metadata(&path).unwrap().len(), text.len() as u64);
+            set_modified(&path, before);
+        }),
+        ("the attributes themselves", |at| {
+            write_a_while_ago(at.join("tracked.txt"), "two\r\n");
+            write_a_while_ago(at.join(".gitattributes"), "* text eol=crlf\n");
+        }),
+    ];
+    let (repo, commit) = varied(Some("* text=auto\nid.txt ident\n"));
+    for (setting, config) in SETTINGS {
+        for (key, value) in config {
+            git(&repo.root, &["config", key, value]);
+        }
+        assert_resets(&repo, &commit, setting, edits);
+    }
+}
+
+/// Attributes the commit does not have: whoever used the worktree wrote them.
+/// They must neither hide an edit nor have a say in what a reset writes.
+#[test]
+fn an_edit_that_planted_attributes_hide_does_not_survive_a_reset() {
+    let edits: &[Edit] = &[
+        ("line endings", |at| {
+            fs::write(at.join(".gitattributes"), "* text\n").unwrap();
+            write_a_while_ago(at.join("tracked.txt"), "two\r\n");
+        }),
+        ("an id", |at| {
+            fs::write(at.join(".gitattributes"), "id.txt ident\n").unwrap();
+            write_a_while_ago(at.join("id.txt"), "$Id: planted $\nbody\n");
+        }),
+        ("line endings, below", |at| {
+            fs::write(at.join("dir/.gitattributes"), "* text\n").unwrap();
+            write_a_while_ago(at.join("dir/deep.txt"), "deep\r\n");
+        }),
+        ("a say in what is written", |at| {
+            fs::write(at.join(".gitattributes"), "* text eol=crlf\n").unwrap();
+            fs::write(at.join("tracked.txt"), "edited\n").unwrap();
+        }),
+        ("a say in what is written, below", |at| {
+            fs::write(at.join("dir/.gitattributes"), "* text eol=crlf\n").unwrap();
+            fs::remove_file(at.join("dir/deep.txt")).unwrap();
+        }),
+        ("ignored, so that git does not clean them", |at| {
+            fs::write(at.join("dir/.gitignore"), "*\n").unwrap();
+            fs::write(at.join("dir/.gitattributes"), "* text eol=crlf\n").unwrap();
+            fs::write(at.join("dir/deep.txt"), "edited\n").unwrap();
+        }),
+        // The repository's own file, which a reset leaves; it comes last.
+        ("in the repository", |at| {
+            let file = text(at, &["rev-parse", "--git-path", "info/attributes"]);
+            fs::create_dir_all(Path::new(&file).parent().unwrap()).unwrap();
+            fs::write(file, "*.txt text\n").unwrap();
+            write_a_while_ago(at.join("tracked.txt"), "two\r\n");
+        }),
+    ];
+    for (setting, config) in SETTINGS {
+        let (repo, commit) = varied(None);
+        for (key, value) in config {
+            git(&repo.root, &["config", key, value]);
+        }
+        assert_resets(&repo, &commit, setting, edits);
+    }
+}
+
+/// Edits that need no attribute: some keep what git compares, some change no
+/// byte, some leave no file.
+#[cfg(unix)]
+#[test]
+fn a_reset_restores_the_bytes_the_mode_and_the_kind_of_every_tracked_file() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    fn chmod(path: PathBuf, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let edits: &[Edit] = &[
+        ("the same size and time", |at| {
+            let path = at.join("tracked.txt");
+            let before = modified(&path);
+            fs::write(&path, "TWO\n").unwrap();
+            set_modified(&path, before);
+        }),
+        ("the same size, just now", |at| {
+            fs::write(at.join("tracked.txt"), "TWO\n").unwrap()
+        }),
+        ("made executable", |at| chmod(at.join("tracked.txt"), 0o755)),
+        ("no longer executable", |at| chmod(at.join("run.sh"), 0o644)),
+        ("read-only", |at| chmod(at.join("tracked.txt"), 0o400)),
+        ("edited and unreadable", |at| {
+            write_a_while_ago(at.join("tracked.txt"), "edited\n");
+            chmod(at.join("tracked.txt"), 0o000);
+        }),
+        ("deleted", |at| {
+            fs::remove_file(at.join("tracked.txt")).unwrap()
+        }),
+        ("a link to the same bytes", |at| {
+            fs::rename(at.join("tracked.txt"), at.join("build/moved")).unwrap();
+            symlink("build/moved", at.join("tracked.txt")).unwrap();
+        }),
+        ("a directory", |at| {
+            fs::remove_file(at.join("tracked.txt")).unwrap();
+            fs::create_dir(at.join("tracked.txt")).unwrap();
+            fs::write(at.join("tracked.txt/file"), "x\n").unwrap();
+        }),
+        ("a link elsewhere", |at| {
+            fs::remove_file(at.join("link")).unwrap();
+            symlink("still.txt", at.join("link")).unwrap();
+        }),
+        ("a file for a link", |at| {
+            fs::remove_file(at.join("link")).unwrap();
+            fs::write(at.join("link"), "tracked.txt").unwrap();
+        }),
+        ("a file for a directory", |at| {
+            fs::remove_dir_all(at.join("dir")).unwrap();
+            fs::write(at.join("dir"), "x\n").unwrap();
+        }),
+    ];
+    let (repo, commit) = varied(None);
+    git(&repo.root, &["config", "core.fileMode", "false"]);
+    for (setting, config) in SETTINGS {
+        for (key, value) in config {
+            git(&repo.root, &["config", key, value]);
+        }
+        assert_resets(&repo, &commit, setting, edits);
+    }
+}
+
+/// The worktree's own config can change what git writes, on a reset too. The
+/// worktree is then made again, without that config.
+#[test]
+fn a_setting_planted_in_the_worktree_has_no_say_in_the_bytes_after_a_reset() {
+    let (repo, commit) = varied(None);
+    let expected = fresh(&repo, &commit);
+    let prepare = || throwaway::prepare(&repo.root, "setting", &commit, NOW).unwrap();
+    let path = prepare().path;
+    git(&path, &["config", "extensions.worktreeConfig", "true"]);
+    git(&path, &["config", "--worktree", "core.autocrlf", "true"]);
+    fs::write(path.join("tracked.txt"), "edited\n").unwrap();
+    prepare();
+    assert_eq!(snapshot(&path), expected);
+}
+
+/// git calls a file changed as soon as it is checked out when its line endings
+/// are not the ones its attributes ask for. That is no reason to give up the
+/// build output.
+#[test]
+fn a_file_git_always_calls_changed_does_not_cost_the_build_output() {
+    let repo = Repo::new();
+    fs::write(repo.root.join("run.bat"), "exit\r\n").unwrap();
+    git(&repo.root, &["add", "."]);
+    git(&repo.root, &["commit", "-m", "not normalized"]);
+    fs::write(repo.root.join(".gitattributes"), "*.bat text\n").unwrap();
+    git(&repo.root, &["add", ".gitattributes"]);
+    git(&repo.root, &["commit", "-m", "attributes"]);
+    let commit = head(&repo.root);
+    let expected = fresh(&repo, &commit);
+    let prepare = || throwaway::prepare(&repo.root, "bat", &commit, NOW).unwrap();
+    let path = prepare().path;
+    fs::create_dir(path.join("build")).unwrap();
+    fs::write(path.join("build/out"), "ignored\n").unwrap();
+    for edited in [false, true] {
+        if edited {
+            fs::write(path.join("run.bat"), "edited\r\n").unwrap();
+        }
+        assert!(!prepare().created, "edited: {edited}");
+        assert_eq!(snapshot(&path), expected, "edited: {edited}");
+        assert_eq!(read(path.join("build/out")), "ignored\n");
+    }
+}
+
+/// A file with a new inode or change time but the same bytes is no edit.
+#[cfg(unix)]
+#[test]
+fn a_file_that_was_only_touched_keeps_its_modification_time_over_a_reset() {
+    let repo = Repo::new();
+    let made = repo.prepare("touched");
+    let tracked = made.path.join("tracked.txt");
+    let before = modified(&tracked);
+    fs::copy(&tracked, made.path.join("copy")).unwrap();
+    fs::rename(made.path.join("copy"), &tracked).unwrap();
+    set_modified(&tracked, before);
+    assert!(!repo.prepare("touched").created);
+    assert_eq!(modified(&tracked), before);
+    assert_fresh(&made.path, &repo.first);
+}
+
+/// An untracked file is one git neither tracks nor ignores, by the commit's
+/// word and not by that of whoever wrote the file.
+#[test]
+fn a_planted_ignore_file_does_not_keep_an_untracked_file_over_a_reset() {
+    let (repo, commit) = varied(None);
+    let expected = fresh(&repo, &commit);
+    let prepare = || throwaway::prepare(&repo.root, "ignore", &commit, NOW).unwrap();
+    let path = prepare().path;
+    for ignore in ["*\n", "planted.txt\n"] {
+        fs::write(path.join("dir/.gitignore"), ignore).unwrap();
+        fs::write(path.join("dir/planted.txt"), "x\n").unwrap();
+        assert!(!prepare().created, "{ignore:?}");
+        assert_eq!(snapshot(&path), expected, "{ignore:?}");
+    }
+}
+
+/// Without a record of what the checkout wrote there is nothing to hold the
+/// files against.
+#[test]
+fn a_worktree_without_a_record_of_its_files_is_made_again() {
+    let repo = Repo::new();
+    let made = repo.prepare("unrecorded");
+    let record = text(
+        &made.path,
+        &["rev-parse", "--git-path", "rdm-throwaway-files"],
+    );
+    fs::remove_file(made.path.join(record)).unwrap();
+    fs::write(made.path.join("tracked.txt"), "edited\n").unwrap();
+    assert!(repo.prepare("unrecorded").created);
+    assert_fresh(&made.path, &repo.first);
+    assert!(!repo.prepare("unrecorded").created);
+}
+
+/// macOS refuses such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_is_not_utf8_is_reset_in_place() {
+    use std::os::unix::ffi::OsStrExt;
+    let repo = Repo::new();
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+    fs::write(repo.root.join(name), "one\n").unwrap();
+    git(&repo.root, &["add", "."]);
+    git(&repo.root, &["commit", "-m", "name"]);
+    let commit = head(&repo.root);
+    let prepare = || throwaway::prepare(&repo.root, "name", &commit, NOW).unwrap();
+    let made = prepare();
+    fs::write(made.path.join(name), "edited\n").unwrap();
+    assert!(!prepare().created);
+    assert_eq!(read(made.path.join(name)), "one\n");
+}
+
 /// The files of a worktree, relative and sorted, without its `.git`.
 fn files(root: &Path) -> Vec<String> {
     fn walk(dir: &Path, root: &Path, found: &mut Vec<String>) {
@@ -757,6 +1162,23 @@ fn a_reset_keeps_the_sparse_checkout_of_the_repository_and_only_that() {
         prepare("sparse");
         assert_eq!(files(&made.path), sparse, "{change:?}");
         assert!(!prepare("sparse").created, "{change:?}");
+    }
+}
+
+/// A file the sparse checkout leaves out is not there after a reset, whether or
+/// not git sees a difference in the one its user put there.
+#[test]
+fn a_file_planted_where_the_checkout_is_sparse_does_not_survive_a_reset() {
+    let (repo, commit) = varied(Some("* text=auto\n"));
+    git(&repo.root, &["sparse-checkout", "set", "other"]);
+    let prepare = || throwaway::prepare(&repo.root, "sparse", &commit, NOW).unwrap();
+    let path = prepare().path;
+    assert!(!path.join("dir").exists());
+    for planted in ["deep\n", "deep\r\n", "edited\n"] {
+        fs::create_dir(path.join("dir")).unwrap();
+        write_a_while_ago(path.join("dir/deep.txt"), planted);
+        assert!(!prepare().created, "{planted:?}");
+        assert!(!path.join("dir").exists(), "{planted:?}");
     }
 }
 
