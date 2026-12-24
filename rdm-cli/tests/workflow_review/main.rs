@@ -32,6 +32,7 @@ mod effort;
 mod engine;
 mod generators;
 mod guidance;
+mod late;
 mod outcome;
 mod persist;
 mod pipeline;

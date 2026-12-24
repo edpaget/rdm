@@ -1479,7 +1479,7 @@ refuter saw.
 
 | `verdict` | For | `disposition` |
 |---|---|---|
-| `confirmed` | every claim | `confirmed`. In a code review `out-of-scope` for a defect with `inScope: false`, and `advisory` for a broken rule that is not of kind `architecture` |
+| `confirmed` | every claim | `confirmed`. In a code review `out-of-scope` for a defect with `inScope: false`, `advisory` for a broken rule that is not of kind `architecture`, and `let-through` for a small finding of a late review (see "What decides an outcome") |
 | `not-reproduced` | every claim | `not-reproduced`: the finding leaves the survivors, and stays on the record |
 | `not-behavioral` | code `defect` | `observation`: the reproduction only reads text |
 | `pre-existing` | code `violation`, `structural` | `observation`: true, and there before the change |
@@ -1499,6 +1499,7 @@ An entry may also carry:
 | `quote_ok` | code | `false` when the finding's `quote` is not in the reviewed text verbatim. Strips the quote, never the finding |
 | `unchanged` | code | for a finding that an earlier review confirmed and that is checked again, beside `confirmed`: whether it fails as one of its records says. **Needed** there (see "`context.priorDefects`") |
 | `plan_change` | code | `{ quote, change }`, asked for only when there is an approved plan: the passage of the plan a fix would contradict or extend, and what the plan would have to say. For a defect in what this change does that no implementation of the plan could avoid. Kept, as `planChange`, on a `confirmed` finding of any kind and dropped from any other, and when a field is blank. It has no outcome of its own: triage writes a new plan instead of dispatching a fix |
+| `ground`, `ground_evidence` | code | beside `confirmed`: the consequence that makes the finding serious, `acceptance-criterion`, `data-loss`, `security-hole` or `regression`, and what shows it; or `none`. Not asked for a `violation`, or for a finding with `criteria` or `recheck.criteria`. Both are plain optional strings, so a missing answer or an unknown word fails no call and makes the finding serious. A value of another type does fail the call on a host that validates the reply, as the Codex runtime does, like one in any other field |
 | `inScope` | code | for a defect, asked for only when there is an approved plan or a follow-up range to judge by. Only an explicit `false` takes the finding out |
 | `premise`, `repeats` | both, code | as on a finding |
 | `correction` | both | a narrower claim the refuter verified while rejecting the finding's central one, with the evidence it checked. It never changes the finding's grade and never gates. It is kept in `record.corrections` and persisted as an open comment of its own |
@@ -1550,20 +1551,43 @@ Whether to batch it was measured in [`refuter-batching.md`](refuter-batching.md)
 
 ### What decides an outcome
 
-**A code review** (`classifyOutcome({ codeReviews, evidence })`) is decided by its last round, first
+**A code review** (`classifyOutcome({ codeReviews, evidence, fixRounds })`) is decided by its last round, first
 match:
 
 | | Condition | Outcome |
 |---|---|---|
 | 1 | missing coverage or acceptance table (a reviewer that could not start is missing coverage, and `reason` has its error), or no round at all | `escalated` |
 | 2 | a finding of an earlier review that is `confirmed` and `unchanged` (`failsAsBefore`) | `escalated` |
-| 3 | any other `confirmed` finding, a failed acceptance criterion among them | `rework` |
-| 4 | a claim that could have gated and is `could-not-run` (`couldHaveGated`: not a broken rule that is only advice) | `escalated` |
-| 5 | nothing of these | `reviewed` |
+| 3 | four or more fix rounds (`PERSON_AFTER`) and any `confirmed` finding, which is a serious one by then | `escalated` |
+| 4 | any other `confirmed` finding, a failed acceptance criterion among them | `rework` |
+| 5 | a claim that could have gated and is `could-not-run` (`couldHaveGated`: not a broken rule that is only advice) | `escalated` |
+| 6 | nothing of these | `reviewed` |
 
-No count enters. `rework` comes before the unchecked claim because the review after it checks the
+`rework` comes before the unchecked claim because the review after it checks the
 claim again. `unfixedFindings` names the findings of rule 2 with their first record and what was run,
-and `reason` carries that text.
+`lateSerious` those of rule 3 with their ground and the choice there is, and `reason` carries both. The
+text begins `code review incomplete:` when the review did not finish, and `a person decides:` for every
+other escalation.
+
+**Late reviews.** A **fix round** is a move of HEAD after a code review of the item. `countFixRounds(reviews,
+head)` counts them from the item's change reviews: the distinct heads, other than the one under review, of
+the entries that have a full commit id and a verdict. A draft does not count, and every submitted review
+does, whatever its verdict or state and whoever wrote it. From two fix rounds on (`LATE_AFTER`) a review is
+late: a `confirmed` finding with no serious ground gets the disposition `let-through`. It is on the record,
+is not marked `--gating`, loses its `plan_change`, and neither holds the work back nor escalates, also when
+it is an earlier finding that is unchanged.
+
+**What is serious** (`seriousGround`), first match:
+
+| The finding | Ground |
+|---|---|
+| is about an acceptance criterion that failed (`criteria`, or `recheck.criteria` of an earlier one) | `acceptance-criterion` |
+| breaks a rule of kind `architecture` | `architecture-rule` |
+| has `ground: 'none'` | none: it is small |
+| has one of `acceptance-criterion`, `data-loss`, `security-hole`, `regression` in `ground`, and a `ground_evidence` | that one |
+| anything else | `unreadable`: it counts as serious |
+
+A serious finding carries `serious: { ground, evidence }`, in an early review too.
 
 **A plan review** (`classifyPlanOutcome(survivors, prior, coverage)`), first match:
 
@@ -1676,7 +1700,7 @@ The six keys always come in this order and none is ever left out.
 
 - `kind` is the finding's, or `gate` for the gate comment. `verdict` is the refuter's,
   or `none`. `dimension` is the representative's reviewer.
-- `disposition` is `confirmed`, `could-not-run`, `out-of-scope`, `advisory`,
+- `disposition` is `confirmed`, `could-not-run`, `let-through`, `out-of-scope`, `advisory`,
   `observation` or `not-reproduced`; `wont-fixed` for a finding the plan driver dropped
   because it matches a task closed `wont-fix`; `correction` for a refuter's correction;
   or `gate` for the gate comment. A `not-reproduced` or `wont-fixed` comment is written
@@ -1684,7 +1708,9 @@ The six keys always come in this order and none is ever left out.
 - The prose holds the evidence: the reproduction (of each merged member), the rule
   and its kind (`Rule: <source>#<anchor> (kind: …): <text>`), the problem, what is
   missing, and each place. Then `Refuter:`, what the refuter `found`, and one
-  `Evidence:` line for each passage it quoted. A finding with `contradictsIntent` gets
+  `Evidence:` line for each passage it quoted. A serious finding of a code review gets
+  `Serious: <ground>: <evidence>`, and one that was let through `Let through: <n> fix rounds
+  came before this review, …`. A finding with `contradictsIntent` gets
   `Contradicts: the recorded Intent`.
 - `anchor` is the CLOSED `PERSIST_ANCHOR_STATES` vocabulary and records the
   anchor the writer REQUESTED:
@@ -1722,7 +1748,7 @@ The six keys always come in this order and none is ever left out.
   misread as a finding.
 - `parseCommentHeader` also returns `rule`, `{ source, anchor, kind }`, read from the
   first `Rule:` line of a violation's comment; `location`; `recheckOf`, the links of its
-  `Re-check of:` line; and `reproductions`, one `{ command, expected, observed }` for each
+  `Re-check of:` line; `criteria`, the texts of its `Criterion (failed):` lines; and `reproductions`, one `{ command, expected, observed }` for each
   `Reproduction:` line, each value read whole although it may span lines.
 - Every comment of a change review that holds the work back is written with `--gating`: a
   `confirmed` finding, a claim that `couldHaveGated`, and the gate comment (see
@@ -2531,7 +2557,7 @@ table, and the summary names it.
 **Ranking (`rankFindings`).** A total order, so `OUTCOME` is deterministic across
 runs (the convention bans `Date.now()`/`Math.random()`, see § "The
 `.claude/workflows/` convention" above): survivors are ordered by disposition, in the
-order `confirmed`, `could-not-run`, `out-of-scope`, `advisory`, `observation`, and
+order `confirmed`, `could-not-run`, `let-through`, `out-of-scope`, `advisory`, `observation`, and
 within one in the order the finders reported them.
 
 ## `buildReviewPipeline(mode, deps?)`
@@ -2809,7 +2835,7 @@ the new ones.
 | key | value |
 | --- | --- |
 | `command` | the ready command line `<rdm> review gating --on <item>`, which prints the records whole. The refuter runs what they say, because a row of its prompt may hold only part |
-| `findings` | one entry for each finding, with its kind, text, location, rule and reproduction from the OLDEST record of it, and `recheck: { comments, checked }`: the links of all its records, and whether one of them was `confirmed` |
+| `findings` | one entry for each finding, with its kind, text, location, rule and reproduction from the OLDEST record of it, and `recheck: { comments, checked, criteria }`: the links of all its records, whether one of them was `confirmed`, and the acceptance criteria that a record says failed, left out when there are none |
 | `unreadable` | the links (or `entry <n>`) of comments with the pipeline's header that cannot be read. They are not checked again, and the result and the review's summary name them |
 
 Left out are gate comments and comments without the pipeline's header, such as a person's. A
@@ -3901,11 +3927,19 @@ The workflow's source validation and a plan Store write are not a transaction ac
 ### Re-review after triage: `prior`, `reReview` and the follow-up mode
 
 A source-bound call may carry one more optional key, `prior: { review, verdict,
-head, implements, gating }`: the id of the item's latest change review, its verdict,
-the head it reviewed, the plan it implements, and the array
-`rdm review gating --on <item> --format json` prints, unchanged. With it the engine decides which review the pinned head still needs
+head, implements, gating, reviews }`: the id of the item's latest change review, its verdict,
+the head it reviewed, the plan it implements, the array
+`rdm review gating --on <item> --format json` prints, unchanged, and in one array the
+`change_reviews` entries that `rdm plan show <plan> --format json` prints for every plan of the
+item, superseded ones included. With it the engine decides which review the pinned head still needs
 and reports the decision as `reReview`. Without it nothing changes and the
 result has no `reReview` key.
+
+From `reviews` the engine counts the fix rounds before this review (see "What decides an
+outcome") and returns their number as `fixRounds` beside `reReview`, except with `none`, where no
+review runs. When `reviews` is left out,
+`fixRounds` is `null` and the review is not late: every confirmed finding holds the work back. A
+plan that the caller forgot only lowers the count, which is the strict direction too.
 
 The decision is `reReviewDecision(prior, head, plan)` in `lib/review.mjs`, a pure,
 total function over `prior`, the pinned head and the plan this call implements,
@@ -3929,7 +3963,7 @@ function cannot classify is `full`, the safe and expensive direction, so the
 engine validates nothing about `prior` before calling it.
 
 A follow-up and a full review both check the findings of `prior.gating` again (see
-"`context.priorDefects`"). A caller that passes only `prior: { gating }` gets a `full`
+"`context.priorDefects`"). A caller that passes only `prior: { gating, reviews }` gets a `full`
 review that does so.
 
 What each result does:
@@ -3940,7 +3974,7 @@ What each result does:
   script. The engine reviewed nothing, so the standing verdict is the prior
   review's.
 - **`full`** is the ordinary review above, `reviewers` included. The result
-  also carries `reReview: 'full'`.
+  also carries `reReview: 'full'` and `fixRounds`.
 - **`follow-up`** reviews only the commits since the prior review:
   - **Range.** The finder's source command names the pinned checkout with
     `--base <prior.head>`, so `rdm review source` reports only
@@ -3978,7 +4012,7 @@ What each result does:
 
 A follow-up ladder's `review start` is refused when the prior head is no longer
 an ancestor of the new head (the branch was amended or rebased). The caller
-then re-runs the engine with `prior: { gating }` alone, which is a full review.
+then re-runs the engine with `prior: { gating, reviews }` alone, which is a full review.
 
 
 ### Source-bound acceptance and implementation-plan identity

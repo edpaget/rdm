@@ -284,6 +284,61 @@ fn classify_outcome_completeness_cases() {
     });
 }
 
+/// The count sends a confirmed finding to a person, and nothing else.
+#[test]
+fn classify_outcome_counts_fix_rounds() {
+    run_real(|lib| -> Outcome {
+        let mut js = Js::open(lib)?;
+        let unchanged = merge(&[
+            graded("defect", "confirmed"),
+            json!({ "unchanged": true, "recheck": { "comments": [], "checked": true } }),
+        ]);
+        let missing = json!({ "coverage": { "complete": false, "acDimensionRan": false } });
+        for (what, finding, evidence, want) in [
+            (
+                "a confirmed finding",
+                graded("defect", "confirmed"),
+                Host::undefined(),
+                ["rework", "rework", "escalated"],
+            ),
+            (
+                "an unchanged one",
+                unchanged,
+                Host::undefined(),
+                ["escalated"; 3],
+            ),
+            (
+                "one let through",
+                graded("defect", "let-through"),
+                Host::undefined(),
+                ["reviewed"; 3],
+            ),
+            (
+                "an unchecked claim",
+                graded("defect", "could-not-run"),
+                Host::undefined(),
+                ["escalated"; 3],
+            ),
+            (
+                "incomplete evidence",
+                graded("defect", "let-through"),
+                missing,
+                ["escalated"; 3],
+            ),
+        ] {
+            for (rounds, want) in [0, 3, 4].into_iter().zip(want) {
+                let input = json!({ "codeReviews": [[finding]], "evidence": evidence, "fixRounds": rounds });
+                check_eq!(
+                    classify(&mut js, input)?,
+                    json!(want),
+                    "{what}, {rounds} fix rounds"
+                );
+            }
+        }
+        Ok(())
+    });
+}
+
 // --- Re-review after triage: the decision and a follow-up's evidence ---------------
 
 const PRIOR_HEAD: &str = "1111111111111111111111111111111111111111";

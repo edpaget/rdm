@@ -125,7 +125,9 @@ export const meta = {
 //|code| A reproduction that only reads text shows staleness or wording, not behaviour,
 //|code| so its finding is an observation. A broken rule or a structural problem counts
 //|code| only when the change introduces it. A claim without the evidence its kind asks
-//|code| for becomes an observation that records what it claimed to be.
+//|code| for becomes an observation that records what it claimed to be. In a late review a
+//|code| confirmed defect or structural problem holds the work back only when it is serious
+//|code| (see § Verdict).
 //|plan| Sizing, restraint, wording, missing or excess detail, an open point and a flaw
 //|plan| in one proposed line of code are observations: they are recorded, and the
 //|plan| implementer reads them. A claim without the evidence its kind asks for becomes
@@ -576,9 +578,10 @@ const PLAN_TARGET_REVIEWERS = {
 // follow-up exists to remove.
 //|code|
 //|code| **Follow-up reviews.** Given the earlier review of the same change as `prior`
-//|code| (`{ review, verdict, head, implements, gating }`, where `gating` is what
-//|code| `rdm review gating` printed for the item), the engine decides the re-review
-//|code| itself and reports the decision as `reReview`:
+//|code| (`{ review, verdict, head, implements, gating, reviews }`, where `gating` is what
+//|code| `rdm review gating` printed for the item and `reviews` holds the `change_reviews`
+//|code| that `rdm plan show --format json` printed for every plan of the item), the engine
+//|code| decides the re-review itself and reports the decision as `reReview`:
 //|code|
 //|code| - `none` — that review approved the head under review and nothing has been
 //|code|   committed since. Nothing is dispatched and its approval stands.
@@ -603,6 +606,12 @@ const PLAN_TARGET_REVIEWERS = {
 //|code| or read the rule and the places again. A finding that was confirmed before and
 //|code| fails as before is `unchanged`. A comment that the engine cannot read is not
 //|code| checked again, and the summary names it.
+//|code|
+//|code| **Fix rounds are counted from `reviews`.** A fix round is a move of HEAD after a
+//|code| code review of the item, whatever that review said, and the result reports their
+//|code| number as `fixRounds`. After two of them a review is *late*: only a serious finding
+//|code| holds the work back (see § Verdict). `fixRounds: null` means that `reviews` was
+//|code| left out, and then no review is late.
 const FOLLOW_UP_REVIEWERS = [
   {
     key: 'follow-up',
@@ -963,6 +972,24 @@ function recheckBlock(units, context) {
   ];
 }
 
+// groundClause(context) — the question whether a confirmed finding is serious, for both
+// refuters of a code review (see seriousGround). It does not say what depends on the
+// answer, or how many rounds of review there were, because neither is a reason for one.
+function groundClause(context) {
+  const base = nonBlank((context || {}).itemBase);
+  return [
+    'For each `confirmed` finding also add `ground`, the consequence that makes it serious, and `ground_evidence`, what shows that consequence. Leave both out for a `violation` and for a finding with `criteria` or `recheck.criteria`. `ground` is one of:',
+    '- `acceptance-criterion`: an acceptance criterion of the item does not hold. Quote the criterion.',
+    '- `data-loss`: data is lost or corrupted. Say which data, and what showed it.',
+    '- `security-hole`: someone can do what they must not. Say who can now do what, and with what access.',
+    '- `regression`: something that worked before this change' +
+      (base === undefined ? '' : ' (at `' + base + '`)') +
+      ' or before the commits under review no longer works. Say how you know that it worked. Behaviour that is new in this change and never worked is no regression.',
+    '- `none`: none of these. It needs no `ground_evidence`.',
+    'Judge the consequence, not the size of the fix. A finding that was reported more than once has a ground when one of the reports you confirmed has it. For a finding with `recheck`, judge what you see now: the `Serious:` line of a record is what was found then. When you cannot tell, leave `ground` out.',
+  ];
+}
+
 // planChangeClause(context) — the question that tells a defect of the approved plan from
 // one of its implementation, for both refuters of a code review; none without a plan.
 function planChangeClause(context) {
@@ -1301,6 +1328,22 @@ function findPrompt(mode, dim, context) {
 //|code| the plan that the fix would contradict or extend, and what the plan would have to
 //|code| say instead. The outcome is the same, but the plan is what has to change.
 //|code|
+//|code| **A serious finding has a ground.** Beside `confirmed` the refuter names the
+//|code| consequence that makes a finding serious, and what shows it, or `none`:
+//|code|
+//|code| | Ground | The finding |
+//|code| |---|---|
+//|code| | `acceptance-criterion` | fails an acceptance criterion of the item |
+//|code| | `data-loss` | loses or corrupts data |
+//|code| | `security-hole` | opens a security hole |
+//|code| | `regression` | breaks something that worked before the change, or before the fix |
+//|code| | `architecture-rule` | breaks a rule of kind `architecture` |
+//|code|
+//|code| The engine sets the last one itself, and the first for a criterion that the `ac`
+//|code| reviewer found failed. A finding with `none` is small. One whose refuter gave no
+//|code| readable answer counts as serious, with the ground `unreadable`. This is a statement
+//|code| of consequence, not a severity: there are no other levels.
+//|code|
 //| **A correction is kept.** A refuter that verified a narrower claim than the
 //| finding makes returns it as `correction`, with the evidence it checked. It is
 //| recorded as a comment of its own that names the finding it came from, and never
@@ -1326,8 +1369,9 @@ function findPrompt(mode, dim, context) {
 //|
 //| | Disposition | Which findings | Holds the work back |
 //| |---|---|---|
-//|code| | `confirmed` | a reproduced defect, a broken `architecture` rule, a structural problem | yes |
+//|code| | `confirmed` | a reproduced defect, a broken `architecture` rule, a structural problem; in a late review only a serious one | yes |
 //|code| | `could-not-run` | a claim nobody could check | it escalates, except for a rule that is not of kind `architecture` |
+//|code| | `let-through` | a small finding that a refuter confirmed in a late review | no |
 //|code| | `out-of-scope` | a reproduced defect the approved plan did not change, or outside a follow-up's range | no |
 //|code| | `advisory` | a broken rule of kind `practice`, or whose document is not in the rule list | no |
 //|plan| | `confirmed` | a defect, a broken rule of any kind, a structural problem | yes |
@@ -1370,7 +1414,7 @@ function findPrompt(mode, dim, context) {
 //|code| - An `ac` reviewer that did not run produces **no table of criteria**. The
 //|code|   review then escalates, and the summary says so.
 //| - Survivors are ordered: what holds the work back, what could not be run, then
-//|code|   out of scope, advisory and observations.
+//|code|   let through, out of scope, advisory and observations.
 //|plan|   observations.
 //| - **A criterion that is not demonstrated is a finding**, consolidated, checked and
 //|   recorded like the others. A `not-demonstrable` row is an observation whose
@@ -1486,7 +1530,7 @@ function defectRefutePrompt(units, context) {
       'The change implements the approved plan you were told how to read. For each `confirmed` finding also say whether it is in scope of that plan. It is out of scope, `inScope: false`, when either holds: the defect was there before this change, in behaviour the plan did not change, even if the plan touches code nearby; or the only adequate fix would add new surface outside the plan, such as a flag, a public API or a mechanism. Otherwise leave `inScope` out. A defect in new or changed code is in scope although the plan never mentions it, and stays in scope when its proof sits in code the plan did not change. Adding a missing test or editing a file the change missed is not new surface. Out of scope does not mean untrue.'
     );
   }
-  lines.push(...planChangeClause(c), CODE_REFUTER_REPLY);
+  lines.push(...groundClause(c), ...planChangeClause(c), CODE_REFUTER_REPLY);
   return lines.join('\n');
 }
 
@@ -1520,6 +1564,7 @@ function readingRefutePrompt(units, context) {
     '- `not-reproduced`: the rule, the hunk or a place is not there, or they do not show what the finding says. `found` says what you found instead.',
     '- `pre-existing`: true, but it was there before this change.',
     ...REFUTER_RULES,
+    ...groundClause(c),
     ...planChangeClause(c),
     CODE_REFUTER_REPLY,
   ].join('\n');
@@ -1583,15 +1628,25 @@ function planRefutePrompt(units, context) {
 //|code| 2. **escalated** — else if a finding of an earlier review is `confirmed` and
 //|code|    `unchanged`. The fix changed nothing, and another round would not either, so a
 //|code|    person decides; the reason names each such finding with its reproduction.
-//|code| 3. **rework** — else if any finding is `confirmed`: a reproduced defect, a failed
+//|code| 3. **escalated** — else if four or more fix rounds came before this review and any
+//|code|    finding is `confirmed`, which in a late review means serious. The reason names
+//|code|    each with its ground. A person chooses between a new plan and another round; it
+//|code|    is no statement that the work is wrong.
+//|code| 4. **rework** — else if any finding is `confirmed`: a reproduced defect, a failed
 //|code|    acceptance criterion among them, a broken `architecture` rule or a structural
 //|code|    problem. The work goes back for another round. This comes before the next rule
 //|code|    because the review after a rework checks an unchecked claim again.
-//|code| 4. **escalated** — else if a claim that could have held the work back is
+//|code| 5. **escalated** — else if a claim that could have held the work back is
 //|code|    `could-not-run`. A person decides; the reason names each such finding and why
 //|code|    it was not run.
-//|code| 5. **reviewed** — else. Advisory findings, observations and defects outside the
-//|code|    approved plan are recorded and do **not** hold the work back.
+//|code| 6. **reviewed** — else. Findings that were let through, advisory findings,
+//|code|    observations and defects outside the approved plan are recorded and do **not**
+//|code|    hold the work back.
+//|code|
+//|code| **A late review** is one that two or more fix rounds came before. In it a small
+//|code| confirmed finding, new or from an earlier review, changed or not, is `let-through`:
+//|code| it is on the record and neither holds the work back nor escalates. The persisted
+//|code| summary of such a review has a line that begins `Late review:`.
 //|plan| 1. **escalated** — a reviewer could not read what it was to review. No edit of
 //|plan|    the document repairs that; the reason has the error.
 //|plan| 2. **escalated** — else if a `confirmed` defect contradicts the recorded Intent.
@@ -2132,6 +2187,12 @@ const CODE_VERDICT_FIELDS = {
   // Read only beside `confirmed`. Does a finding that an earlier review confirmed fail as
   // one of its records says (see `unusableRecheck`)?
   unchanged: { type: 'boolean' },
+  // Read only beside `confirmed`. Why is the finding serious (see `seriousGround`)? No enum
+  // and not required, so an unknown word or a missing answer fails no call: the finding is
+  // then serious. A value that is not a string is rejected where the host checks a reply
+  // against this schema, like one of any other property, and is unreadable where it does not.
+  ground: { type: 'string' },
+  ground_evidence: { type: 'string' },
   // What the approved plan says that no fix could satisfy, and what it would have to say.
   plan_change: {
     type: 'object',
@@ -2208,6 +2269,45 @@ function bundledVerdicts(units, reply, schema) {
   return ordered.map((own) => own[0]);
 }
 
+// LATE_AFTER, PERSON_AFTER — how many fix rounds an item may take before only a serious
+// finding holds its work back, and before a serious one goes to a person.
+const LATE_AFTER = 2;
+const PERSON_AFTER = 4;
+
+// countFixRounds(reviews, head) — how many fix rounds came before a code review of
+// `head`: how often HEAD moved after a change review of the item, whatever that review
+// said. `reviews` holds the `change_reviews` entries, `{ id, head, state, verdict,
+// submitted }`, that `rdm plan show --format json` prints for every plan of the item, so
+// two reviews of one head are one round and a new plan does not start the count again. A
+// draft has no verdict and was no review yet, and one of `head` itself is no round,
+// because HEAD has not moved since. null, for unknown, when `reviews` is no array. Pure
+// and total.
+function countFixRounds(reviews, head) {
+  if (!Array.isArray(reviews)) return null;
+  const submitted = reviews.filter((r) => r && isFullHexSha(r.head) && nonBlank(r.verdict) !== undefined);
+  return new Set(submitted.map((r) => r.head).filter((reviewed) => reviewed !== head)).size;
+}
+
+// SERIOUS_GROUNDS — what a refuter of a code review may name as the reason why a confirmed
+// finding is serious (see groundClause).
+const SERIOUS_GROUNDS = ['acceptance-criterion', 'data-loss', 'security-hole', 'regression'];
+
+// seriousGround(finding, verdict) — why a `confirmed` finding of a code review is serious,
+// `{ ground, evidence }`, or null when it is small. What the finding itself shows, a failed
+// criterion or a broken rule of kind `architecture`, counts whatever the refuter says. An
+// answer that cannot be read makes it serious: only a plain `none` lets a finding through.
+// It is a statement of consequence; there are no other levels. Pure and total.
+function seriousGround(finding, verdict) {
+  const criteria = [finding.criteria, (finding.recheck || {}).criteria].filter((list) => Array.isArray(list) && list.length)[0];
+  if (criteria) return { ground: 'acceptance-criterion', evidence: criteria.map(persistHeaderValue).join('; ') };
+  if (finding.kind === 'violation' && finding.rule.kind === 'architecture') return { ground: 'architecture-rule', evidence: ruleKey(finding.rule) };
+  const ground = String(nonBlank(verdict.ground) || '').trim();
+  if (ground === 'none') return null;
+  const evidence = nonBlank(verdict.ground_evidence);
+  if (SERIOUS_GROUNDS.indexOf(ground) !== -1 && evidence !== undefined) return { ground: ground, evidence: evidence };
+  return { ground: 'unreadable', evidence: 'its refuter gave no readable ground' };
+}
+
 // applyVerdict(finding, verdict, mode, context) — `finding` with what its refuter said
 // and the `disposition` that follows. The ONE place a verdict becomes one. Pure.
 function applyVerdict(finding, verdict, mode, context) {
@@ -2237,6 +2337,15 @@ function applyVerdict(finding, verdict, mode, context) {
     if (finding.kind === 'defect' && verdict.inScope === false && !finding.criteria && !checked) disposition = 'out-of-scope';
     if (finding.kind === 'violation' && finding.rule.kind !== 'architecture') disposition = 'advisory';
     if (checked) graded.unchanged = verdict.unchanged;
+    if (disposition === 'confirmed') {
+      const serious = seriousGround(finding, verdict);
+      const fixRounds = (context || {}).fixRounds;
+      if (serious !== null) graded.serious = serious;
+      else if (fixRounds >= LATE_AFTER) {
+        disposition = 'let-through';
+        graded.fixRounds = fixRounds;
+      }
+    }
     const planChange = nonBlankFields(verdict.plan_change, ['quote', 'change']);
     if (disposition === 'confirmed' && nonBlank((context || {}).planCommand) !== undefined && planChange && planChange.quote && planChange.change) {
       graded.planChange = planChange;
@@ -2246,9 +2355,10 @@ function applyVerdict(finding, verdict, mode, context) {
 }
 
 // DISPOSITIONS — what became of a finding, in the order survivors are listed; the last
-// one is no survivor (see DROPPED_DISPOSITIONS). A plan review never gives
-// `out-of-scope` or `advisory`.
-const DISPOSITIONS = ['confirmed', 'could-not-run', 'out-of-scope', 'advisory', 'observation', 'not-reproduced'];
+// one is no survivor (see DROPPED_DISPOSITIONS). `let-through` is a finding that its
+// refuter confirmed as small in a late review (see LATE_AFTER). A plan review never gives
+// that, `out-of-scope` or `advisory`.
+const DISPOSITIONS = ['confirmed', 'could-not-run', 'let-through', 'out-of-scope', 'advisory', 'observation', 'not-reproduced'];
 
 // couldHaveGated(finding, mode) — did a claim go unchecked that would have held the
 // work back if it had been confirmed? In a plan review every claim would have. In a
@@ -2292,6 +2402,17 @@ function unfixedFindings(findings) {
       return persistHeaderValue(f.id) + ' (' + f.recheck.comments[0] + '): ' + persistHeaderValue(ran.length ? ran.join('; ') : f.what_fails);
     })
     .join('; ');
+}
+
+// lateSerious(findings, fixRounds) — which confirmed findings of a code review go to a
+// person because the item already had PERSON_AFTER fix rounds, each with its ground, and
+// what there is to choose, on one line; '' before that and when there is none. Every
+// confirmed finding of such a review is serious (see applyVerdict).
+function lateSerious(findings, fixRounds) {
+  const serious = fixRounds >= PERSON_AFTER ? (Array.isArray(findings) ? findings : []).filter((f) => hasBlocking([f])) : [];
+  if (serious.length === 0) return '';
+  const named = serious.map((f) => persistHeaderValue(f.id) + ' (' + f.serious.ground + ': ' + persistHeaderValue(f.serious.evidence) + ')');
+  return 'after ' + fixRounds + ' fix rounds a serious finding still holds the work back, so a person chooses between a new plan and another round: ' + named.join('; ');
 }
 
 // stoppedReviewers(coverage) — the reviewers of a round that could not read what they
@@ -2973,8 +3094,8 @@ function resolveReviewers(mode, reviewers, target) {
 
 // hasBlocking(findings) — does a finding hold the work back? It does when its claim was
 // checked and is `confirmed`, and for no other reason: `applyVerdict` already gave a
-// premise, a settled comment, an advisory rule and a defect outside the plan a
-// disposition of their own.
+// premise, a settled comment, an advisory rule, a defect outside the plan and a small
+// finding of a late review a disposition of their own.
 function hasBlocking(findings) {
   return (Array.isArray(findings) ? findings : []).some((f) => !!f && f.disposition === 'confirmed');
 }
@@ -3143,11 +3264,12 @@ function persistMemberLine(member) {
 
 // persistEvidence(finding) — the body lines on what was claimed and checked: the
 // acceptance criteria it is about with their final verdict, what the finding showed,
-// what its refuter found and quoted, what it claimed to be before it became an
+// what its refuter found and quoted, why it is serious or that a late review let it
+// through, what it claimed to be before it became an
 // observation, what the approved plan would have to say, and which findings were checked
 // in the same call. `Observed:` is what the reviewer said would happen; what did happen
-// is on the `Refuter:` line. `parseCommentHeader` reads the reproductions and the `Rule:`
-// line back. What can follow the last reproduction is listed in END_OF_REPRODUCTIONS. Pure.
+// is on the `Refuter:` line. `parseCommentHeader` reads the failed criteria, the
+// reproductions and the `Rule:` line back. What can follow the last reproduction is listed in END_OF_REPRODUCTIONS. Pure.
 function persistEvidence(finding) {
   const f = finding;
   const lines = (f.criteria || []).map((criterion) => 'Criterion (' + criterionVerdict(f) + '): ' + persistHeaderValue(criterion));
@@ -3165,6 +3287,10 @@ function persistEvidence(finding) {
   for (const place of f.places || []) lines.push('Place: ' + persistHeaderValue(place.path) + ': ' + persistHeaderValue(place.quote));
   if (f.found) lines.push('Refuter: ' + String(f.found));
   for (const place of f.evidence || []) lines.push('Evidence: ' + persistHeaderValue(place.path) + ': ' + persistHeaderValue(place.quote));
+  if (f.serious) lines.push('Serious: ' + f.serious.ground + ': ' + persistHeaderValue(f.serious.evidence));
+  if (f.disposition === 'let-through') {
+    lines.push('Let through: ' + f.fixRounds + ' fix rounds came before this review, and its refuter found no serious consequence');
+  }
   if (f.contradictsIntent) lines.push('Contradicts: the recorded Intent');
   // Triage reads the first of these lines: the plan is revised, not the code.
   if (f.planChange) {
@@ -3323,6 +3449,9 @@ function parseReproductions(lines) {
   return found;
 }
 
+// FAILED_CRITERION — how the line of `persistEvidence` on a criterion that failed begins.
+const FAILED_CRITERION = 'Criterion (failed): ';
+
 // parseCommentHeader(body) — the INVERSE of formatCommentBody, single-sourced
 // beside it so the two cannot drift. Returns null when the header is absent or
 // malformed (a human-written comment), never throws. `whatFails` is recovered
@@ -3337,8 +3466,9 @@ function parseReproductions(lines) {
 // (see parseRuleLine) and null otherwise, and leaves `severity`, `confidence`,
 // `refuted` and `unrefutedReason` `undefined`; its `inScope` is false for the
 // disposition `out-of-scope` and null for every other. Only a current one has
-// `location` ('' without a `Location:` line), `reproductions` (see parseReproductions)
-// and `recheckOf`, the links of its `Re-check of:` line.
+// `location` ('' without a `Location:` line), `criteria`, the acceptance criteria that it
+// says failed, `reproductions` (see parseReproductions) and `recheckOf`, the links of its
+// `Re-check of:` line.
 function parseCommentHeader(body) {
   const lines = (typeof body === 'string' ? body : '').split('\n');
   const keys = [PERSIST_HEADER_KEYS].concat(LEGACY_PERSIST_HEADERS).filter((shape) => tryParseHeaderKeys(lines, shape))[0];
@@ -3361,6 +3491,7 @@ function parseCommentHeader(body) {
       disposition: values.disposition,
       rule: values.kind === 'violation' ? parseRuleLine(rest) : null,
       location: stated('Location: '),
+      criteria: rest.filter((l) => l.indexOf(FAILED_CRITERION) === 0).map((l) => l.slice(FAILED_CRITERION.length)),
       reproductions: parseReproductions(rest),
       recheckOf: Array.from(stated('Re-check of: ').matchAll(/\((rdm:review\/[^#\s()]+#c[1-9][0-9]*)\)/g), (m) => m[1]),
       ...prose,
@@ -3435,7 +3566,7 @@ function recheckSummary(rechecked) {
   ];
   const first = count((f) => confirmed(f) && f.unchanged === undefined);
   if (first > 0) parts.push('confirmed for the first time ' + first);
-  const other = count((f) => ['out-of-scope', 'advisory', 'observation'].indexOf(f.disposition) !== -1 && !citesSettled(f));
+  const other = count((f) => ['let-through', 'out-of-scope', 'advisory', 'observation'].indexOf(f.disposition) !== -1 && !citesSettled(f));
   if (other > 0) parts.push('not holding the work back ' + other);
   return ' Re-checked ' + rechecked.length + ': ' + parts.join(', ') + '.';
 }
@@ -3467,6 +3598,7 @@ function recordSummary(record) {
     'observations ' + counts.observation,
     'not reproduced ' + counts['not-reproduced'],
   ];
+  if (counts['let-through'] > 0) parts.push('let through ' + counts['let-through']);
   if (counts['wont-fixed'] > 0) parts.push('already closed wont-fix ' + counts['wont-fixed']);
   const clauses = [parts.join(', ')];
   if (record.units < record.produced) {
@@ -3477,8 +3609,8 @@ function recordSummary(record) {
 }
 
 // persistEscalationCause(result) — why the review escalated, or ''. `failure` is the
-// text of a review that did not finish; `cause` is what a finished plan review leaves
-// to a person (see planEscalationReason).
+// text of a review that did not finish, or what a finished code review leaves to a person;
+// `cause` is what a finished plan review does (see planEscalationReason).
 function persistEscalationCause(result) {
   return [result.failure, result.cause].filter((text) => typeof text === 'string' && text !== '')[0] || '';
 }
@@ -3487,10 +3619,12 @@ function persistEscalationCause(result) {
 // NON-EMPTY: rdm-core's submit_review raises ReviewEmpty for a review with
 // neither comments nor a summary, which is exactly the clean `reviewed` case.
 // A result with no `record` (a review that threw) makes no claim about findings
-// beyond the survivors it was handed.
+// beyond the survivors it was handed. The `Late review:` paragraph tells whoever triages
+// the review, in this session or a later one, that it was a late one (see LATE_AFTER).
 function persistReviewSummary(result) {
   const r = result || {};
-  const base = summarizeFindings(persistReviewSurvivors(r)) + (r.record ? '\n\n' + recordSummary(r.record) : '') + (r.evidence ? '\n\nReview evidence:\n' + JSON.stringify(r.evidence, null, 2) : '');
+  const late = r.fixRounds >= LATE_AFTER ? '\n\nLate review: ' + r.fixRounds + ' fix rounds came before it, so only a serious finding holds the work back.' : '';
+  const base = summarizeFindings(persistReviewSurvivors(r)) + (r.record ? '\n\n' + recordSummary(r.record) : '') + late + (r.evidence ? '\n\nReview evidence:\n' + JSON.stringify(r.evidence, null, 2) : '');
   if (r.outcome === 'escalated') {
     const cause = persistEscalationCause(r);
     const failure = cause !== '' ? cause + '\n\n' : '';
@@ -4601,13 +4735,15 @@ function readGatingEntry(entry) {
 // of:` line, are ONE entry:
 //
 //   { id, kind, concern, location?, what_fails, reproduction | reproductions?, rule?,
-//     recheck: { comments: [<links, oldest first>], checked } }
+//     recheck: { comments: [<links, oldest first>], checked, criteria? } }
 //
 // Its fields are those of its OLDEST readable record, because a re-check only copies them.
 // A defect has its reproduction in the shape a reviewer gives it, `{ command, expected,
 // observed }`, and a merged one has `reproductions`, one for each member, as `mergeCluster`
-// gives them. `checked` is true when one of the records was confirmed. An entry carries no
-// `criteria`: what the table of criteria says is for the reviewer of that round.
+// gives them. `checked` is true when one of the records was confirmed. `recheck.criteria`
+// holds the acceptance criteria that a record says failed, and is absent without one: it
+// makes the finding serious (see seriousGround). An entry carries no `criteria` of its own:
+// what the table of criteria says is for the reviewer of that round.
 function priorFindings(gating) {
   const findings = [];
   const unreadable = [];
@@ -4624,6 +4760,8 @@ function priorFindings(gating) {
     if (known) {
       if (known.recheck.comments.indexOf(link) === -1) known.recheck.comments.push(link);
       known.recheck.checked = known.recheck.checked || checked;
+      const criteria = Array.from(new Set((known.recheck.criteria || []).concat(header.criteria)));
+      if (criteria.length) known.recheck.criteria = criteria;
       return;
     }
     const ran = header.kind === 'defect' ? header.reproductions : [];
@@ -4636,7 +4774,7 @@ function priorFindings(gating) {
       what_fails: header.whatFails,
       ...(ran.length > 1 ? { reproductions: ran } : ran.length ? { reproduction: ran[0] } : {}),
       ...(header.rule ? { rule: { source: source, anchor: anchor, ...(kind ? { kind: kind } : {}) } } : {}),
-      recheck: { comments: [link], checked: checked },
+      recheck: { comments: [link], checked: checked, ...(header.criteria.length ? { criteria: header.criteria } : {}) },
     });
   });
   return { findings: findings, unreadable: unreadable };
@@ -4679,19 +4817,24 @@ function reReviewDecision(prior, head, plan) {
   return own.length > 0 && own.every((entry) => entry.header) ? 'follow-up' : 'full';
 }
 
-// classifyOutcome({ codeReviews, evidence }) — the total, deterministic decision tree of a
-// code review. Returns one of the OUTCOMES. `codeReviews` holds the graded findings of
-// every round, newest last, and the LAST round decides alone. First match:
+// classifyOutcome({ codeReviews, evidence, fixRounds }) — the total, deterministic decision
+// tree of a code review. Returns one of the OUTCOMES. `codeReviews` holds the graded
+// findings of every round, newest last, and the LAST round decides alone. `fixRounds` is
+// what countFixRounds said; without it no review is late. First match:
 //
 //   * a selected reviewer did not run, or no round at all        → 'escalated'
 //   * a finding of an earlier review is confirmed and unchanged  → 'escalated'
+//   * PERSON_AFTER fix rounds, and any finding is `confirmed`    → 'escalated'
 //   * any other `confirmed` finding                              → 'rework'
 //   * a claim nobody could check that could have held it back    → 'escalated'
 //   * otherwise                                                  → 'reviewed'
 //
-// NOTHING IS COUNTED. Rework goes on while each round shows a confirmed finding that no
-// earlier record shows, and stops when a fix changed nothing: that is a person's, and
-// another round would find the same.
+// REWORK ENDS. It stops when a fix changed nothing, in any round: another round would find
+// the same. The count bounds what goes on because each round shows something new. After
+// LATE_AFTER fix rounds a small finding is no longer `confirmed` (see applyVerdict), so it
+// neither holds the work back nor escalates. After PERSON_AFTER a serious one is a
+// person's, who chooses between a new plan and another round. That says nothing about
+// whether the work is wrong.
 //
 // AN UNMET CRITERION IS A FINDING like any other (see criterionFinding), so the findings
 // decide alone. The table of criteria counts only as evidence that somebody judged them.
@@ -4705,7 +4848,7 @@ function classifyOutcome(input) {
   if ((i.evidence && !reviewersReported(i.evidence)) || rounds.length === 0) return 'escalated';
   const last = rounds[rounds.length - 1] || [];
   if (last.some(failsAsBefore)) return 'escalated';
-  if (hasBlocking(last)) return 'rework';
+  if (hasBlocking(last)) return i.fixRounds >= PERSON_AFTER ? 'escalated' : 'rework';
   return last.some((f) => couldHaveGated(f, 'code')) ? 'escalated' : 'reviewed';
 }
 
@@ -4961,7 +5104,9 @@ async function checkClaims(units, mode, context, o) {
 // unreadable }`, code mode) holds the findings of earlier reviews to check again, as
 // `priorFindings` returns them, and the command that prints their records;
 // `context.itemBase` is the base of the item's whole change, against which a claim among
-// them that nobody checked is judged (see recheckBlock). `context.rules` (`[{ path, kind }]`) is
+// them that nobody checked is judged (see recheckBlock). `context.fixRounds` (code mode) is
+// the number of fix rounds before this review: from LATE_AFTER on, a small finding is let
+// through (see applyVerdict). Absent, none is. `context.rules` (`[{ path, kind }]`) is
 // the project's list of rules for the stage, from which a violation's rule gets its kind
 // (see ruleKind). In plan mode `context.rdmBin`, `context.projectFlag` and
 // `context.tagsCommand` give the refuter the commands with which it checks a declared

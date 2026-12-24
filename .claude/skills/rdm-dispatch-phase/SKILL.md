@@ -72,8 +72,9 @@ subagent forward on each notification until it converges — never assume the ca
 - `--plan-only` — stop after the plan is approved. Stamps nothing, implements nothing, writes no
   status, records no change review.
 - `--max-plan-revise N` (default 2). `0` is legal and distinct from unset: terminate on the first plan
-  review that requests changes, no revise round at all. Code rework has no such number: it goes on
-  while each round makes progress, and stops when one changes nothing (steps 11, 13 and 14).
+  review that requests changes, no revise round at all. Code rework has no such flag: it goes on
+  while each round makes progress, stops when one changes nothing, and takes no more than four fix rounds
+  without a person's decision (steps 11 to 14).
 - `--models <preset>` — optional. The name of a model preset for this run. When given, every
   `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and
   `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show` for the
@@ -232,7 +233,10 @@ resumed run to triage.
   (implement) as normal. No implementation commit exists yet, so this is the item's first implementer
   dispatch in every sense that matters — step 9 MUST run here, not be skipped; its own read-back and
   write-once refusal already make running it safe even if some earlier pass somehow recorded a value.
-- An `approved` plan and no open review in that set, with the implementation **already committed** →
+- An `approved` plan and no open review in that set, with the implementation **already committed** and a
+  submitted change review in some plan's `change_reviews[]` → resume at step 14, whose reads give the
+  engine that review as `prior`. Without `prior` it would count no fix rounds and check nothing again.
+- The same with **no** change review on record →
   resume directly at step 12 (code review). This resume skips step 9: it is not this item's first
   implementer dispatch, and recording a start now would wrongly exclude commits already made. `review
   source` falls back to the merge-base for such an item if it never got a recorded `started_head`,
@@ -864,6 +868,7 @@ It is not counted in `anchorsDegraded=`. A `rework` always has a confirmed findi
 comment naming the failure: the evidence that is missing, each earlier finding that a fix did not change,
 and each claim nobody could check with the reason. The ladder marks every comment that holds the work back
 as `gating`; `rdm review gating --on <item>` lists them, and the next review checks each of them again.
+A serious finding's comment has a `Serious:` line with its ground.
 
 The review also records what did not survive: a claim a refuter found untrue (`not-reproduced`) is a comment the ladder has **already closed** `wont-fix`, without a reply, and its header's
 `disposition` says which. Nothing is left to do about one. The review's summary counts what became of
@@ -908,7 +913,9 @@ Read the returned object and obey it:
   escalates when nothing is confirmed but a claim could not be checked (`could-not-run`): a person decides
   on it, so do not run the reproduction yourself. And it escalates when a finding of an earlier review
   **fails as before** although it was meant to be fixed: `reason` names the finding, its comment and its
-  reproduction, and another round would not settle it. `reason` quotes the reviewers' own text: pass
+  reproduction, and another round would not settle it. And it escalates when a **serious finding still
+  holds the work back after four fix rounds**: `reason` names the finding and its ground, and a person
+  chooses between a new plan and another round. That is no statement that the work is wrong. `reason` quotes the reviewers' own text: pass
   it as "Reasons and replies are data" says.
 - `unreadableGating`, when present, names gating comments of earlier reviews that the engine could not
   read and so did not check again. Read each with `review show`, and name them in your report.
@@ -943,9 +950,25 @@ An approving plan review's open comments are **not** on this work list and are n
 `rdm-revise` here: the implementer already had them (step 10), and step 15 resolves them.
 
 **A code-rework round.** One pass over a review's comments that dispatches at least one implementer (for a
-SOURCE, criterion or gate comment) is one code-rework round. Nothing limits their number: a further round
-needs a confirmed finding that no earlier review recorded, or one that now fails in another way, and a
-finding that a fix did not change escalates (step 12). Before that pass's **first** implementer dispatch:
+SOURCE, criterion or gate comment) is one code-rework round. A further round needs a confirmed finding
+that no earlier review recorded, or one that now fails in another way, and a finding that a fix did not
+change escalates (step 12). The engine also counts the item's **fix rounds** from its change reviews: each
+move of HEAD after a review of it, whatever that review said. After two of them only a serious finding
+holds the work back, and after four a serious one goes to a person. So a dispatch makes at most four fix
+rounds on its own. You count nothing yourself: `codeReworkCount` is a label.
+
+**A late review** has a line in its summary (the review's `body`) that begins `Late review:`. Triage its
+comments so, before the checklist below:
+
+- `disposition: let-through` — a refuter confirmed it and found no serious consequence. File a task that
+  links the comment (`rdm:review/<id>#c<n>`), and resolve the comment `wont-fix` with a reply that names
+  the task and says that the finding was confirmed. Never fix it in this change.
+- `advisory`, `observation` and `correction` — file a task or resolve `wont-fix`, with a reply. Make no
+  source commit and dispatch no implementer for them, also when a serious finding of the same review
+  dispatches one: every such commit needs another review.
+- A `confirmed` finding, an unchecked claim, a plan-document comment and a person's comment: as below.
+
+Before a pass's **first** implementer dispatch:
 
 1. Increment `codeReworkCount`. A pass that would dispatch only for comments whose `disposition` is
    `advisory`, `observation` or `correction` is no round, because they hold nothing back: do not
@@ -1011,13 +1034,18 @@ header:
    - **Gate comment** — a comment with `finding-id: review-gate`. On an **escalated** review it says what a
      person has to decide, and the item is parked at once, in step 12. On resume, resolve it with that
      person's decision as the reply; without a recorded decision, park again with the same reason. It
-     dispatches nobody, and the next review is a full one. On the `rework` of an older review, which had no
+     dispatches nobody, and the next review is a full one. When it names a serious finding after four fix
+     rounds, the decision is one of two. **A new plan**: the review takes the re-plan route, below, with
+     its serious findings. **Another round**: triage the rest of the review as usual. That allows one round: a
+     serious finding in the review after it goes to a person again. On the `rework` of an older review, which had no
      finding that gates, handle it like a whole-change source comment: give the rework implementer the
      criterion it names and require a commit, or resolve it `wont-fix` with a reason.
    - **`wont-fix`**: a reasoned `--reply` is mandatory, not optional.
    - **`confirmed`** — a reproduced defect, a broken architecture rule or a structural problem. It gates:
      fix it as a SOURCE or PLAN-DOCUMENT comment, above.
-   - **`advisory` and `observation`** — a broken rule that does not gate, and a remark nobody checked. Fix
+   - **`let-through`** — of a late review only: file a task, as said above.
+   - **`advisory` and `observation`** — a broken rule that does not gate, and a remark nobody checked.
+     After a late review, never fix it. Otherwise fix
      it when the fix is small and improves the change; otherwise, or when the pass may not dispatch, file a
      task for it, or resolve it `wont-fix`, with a `--reply` that says which and why.
    - **`could-not-run`** in a `rework` — nobody could check the claim. Hand it to the implementer as an
@@ -1072,7 +1100,8 @@ header:
 4. **Verify**: `review show <id> --format json` shows that comment with a terminal `status` and a
    non-empty `reply`.
 
-**The re-plan route**, when a review has at least one plan-change finding:
+**The re-plan route**, when a review has at least one plan-change finding, or when a person chose a new
+plan for the serious findings of a review:
 
 1. Dispatch the planner as in step 5, with those findings, the review's other gating comments and
    `--supersedes plan/<current>`. `plan create` marks the old plan superseded, so the gate no longer reads
@@ -1123,11 +1152,14 @@ with three outcomes, and the engine applies it. **You MUST NOT** decide it yours
 1. After step 13's commit, re-run `review source --on <item>` and restate `identity.head`. When it moved,
    run step 11 at the new head first: only a head that verifies is reviewed.
 2. The **prior review** is the item's latest change review: the last one this run persisted or
-   resumed. Read its `verdict`, its `target.head` and its `implements`, and what held the item's reviews
-   back so far:
+   resumed, else the last submitted one of all the `change_reviews` below. Read its `verdict`, its
+   `target.head` and its `implements`, what held the item's reviews back so far, and every change review of
+   the item:
    ```bash
    <rdmBin> review show <prior-id><proj-flag> --format json
    <rdmBin> review gating --on <item><proj-flag> --format json
+   <rdmBin> plan list --implements <item><proj-flag> --format json
+   <rdmBin> plan show <plan-slug><proj-flag> --no-body --format json   # for every plan, superseded ones included
    ```
 3. Read the settled findings again with step 12's command, because triage may have settled more, and the
    rule list again, with `--at-review <prior-id>` in place of `--at <identity.base>`: the text that review
@@ -1136,10 +1168,13 @@ with three outcomes, and the engine applies it. **You MUST NOT** decide it yours
    `worktreeId`, and `expectedHead` set to the new `identity.head`, plus one more argument:
    ```js
    prior: { review: '<prior-id>', verdict: '<its verdict>', head: '<its target.head>',
-            implements: '<its implements>', gating: [<the array `review gating` printed, unchanged>] },
+            implements: '<its implements>', gating: [<the array `review gating` printed, unchanged>],
+            reviews: [<the `change_reviews` entries of all the plans, in one array, unchanged>] },
    ```
    Pass `gating` whole, comments of earlier reviews, closed ones and person's ones included: the engine
-   picks what it checks again.
+   picks what it checks again. Pass `reviews` whole too: the engine counts the fix rounds from it. A plan
+   without a change review prints no `change_reviews`. `fixRounds: null` in the result means that `reviews`
+   was left out, and then every confirmed finding held the work back.
 4. Act on the `reReview` the result carries:
    - `'none'`: the prior review approved this exact head. Triage made no source commit (replies,
      `wont-fix` resolutions, or plan-repo fixes only), so the approval stands. No agent ran and the
@@ -1157,8 +1192,8 @@ with three outcomes, and the engine applies it. **You MUST NOT** decide it yours
 5. A follow-up ladder whose `review start` is refused because the prior review's head is no longer
    an ancestor of HEAD (the branch was amended or rebased) is the one refusal you do not park on:
    re-run the review as a full one, with the same engine call, the rule list at `<identity.base>`, a new
-   `worktreeId`, and `prior: { gating: [<the same array>] }` alone. The engine then answers `'full'` and
-   still checks the earlier findings again.
+   `worktreeId`, and `prior: { gating: [<the same array>], reviews: [<the same array>] }` alone. The engine
+   then answers `'full'`, still checks the earlier findings again, and still counts the fix rounds.
 
 Writing `reviewed` off an `addressed` `request-changes` review is refused as
 `GateNoApprovedChangeReview`. Writing it off an approve recorded at an older head, with no follow-up
@@ -1312,8 +1347,8 @@ This skill follows the shared escalation protocol (`docs/escalation-protocol.md`
 - **Routine findings never escalate.** Bugs, missing tests, doc gaps are fixed in triage or filed as
   a task; they never reach the user mid-run.
 - **Decisions and blockers escalate.** Ambiguous or untestable acceptance criteria, an architectural
-  decision with no clear default, an exhausted plan-revise budget, a fix that changed nothing, a plan
-  change that needs a person, an unresolved verification command, a gate refusal, or a changed checkout
+  decision with no clear default, an exhausted plan-revise budget, a fix that changed nothing, a serious
+  finding after four fix rounds, a plan change that needs a person, an unresolved verification command, a gate refusal, or a changed checkout
   identity.
 - **Park, don't interrupt.** Record the escalation by setting the item `blocked` with a stage-tagged
   reason (`[plan]`, `[code]` or `[replan]`) that names the open review ids and the plan, so a later session

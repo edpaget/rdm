@@ -20,15 +20,15 @@ use crate::support::{
     listed, merge, observation, run_real, structural, violation,
 };
 
-const PHASE: &str = "phase/rm-rev/phase-2-dirty";
+pub(crate) const PHASE: &str = "phase/rm-rev/phase-2-dirty";
 /// The document of the rules in these tests.
-const RULES: &str = "docs/architecture.md";
+pub(crate) const RULES: &str = "docs/architecture.md";
 
 // --- Scripted agents -----------------------------------------------------------------------
 
 /// Reviewers of which one reports `found`, an `ac` reviewer that demonstrates
 /// its criterion, and refuters that answer with `verdicts` by finding id.
-fn judges(found: Vec<Value>, verdicts: Value) -> Agent {
+pub(crate) fn judges(found: Vec<Value>, verdicts: Value) -> Agent {
     Agent::scripted(move |call| {
         let label = call.label.as_str();
         if label.starts_with("refute:") {
@@ -46,11 +46,11 @@ fn judges(found: Vec<Value>, verdicts: Value) -> Agent {
 }
 
 /// A verdict that the finding fails as `found` says, as before or not.
-fn still_fails(unchanged: bool, found: &str) -> Value {
+pub(crate) fn still_fails(unchanged: bool, found: &str) -> Value {
     json!({ "verdict": "confirmed", "unchanged": unchanged, "found": found })
 }
 
-fn fixed() -> Value {
+pub(crate) fn fixed() -> Value {
     json!({ "verdict": "not-reproduced", "found": "it printed 0" })
 }
 
@@ -66,13 +66,18 @@ fn row(agent: &Agent, id: &str) -> Result<Value, Failure> {
 
 // --- The pipeline ----------------------------------------------------------------------------
 
-fn link(n: usize) -> String {
+pub(crate) fn link(n: usize) -> String {
     format!("rdm:review/2026-01-0{n}-0900-aaaa#c1")
 }
 
 /// The entry of `rdm review gating` for the comment `link`, which records
 /// `finding` as confirmed, plus `extra`.
-fn entry(js: &mut Js, link: &str, finding: Value, extra: Value) -> Result<Value, Failure> {
+pub(crate) fn entry(
+    js: &mut Js,
+    link: &str,
+    finding: Value,
+    extra: Value,
+) -> Result<Value, Failure> {
     let graded =
         json!({ "verdict": "confirmed", "disposition": "confirmed", "found": "it printed 1" });
     let body = js.call("formatCommentBody", vec![merge(&[finding, graded, extra])])?;
@@ -90,7 +95,7 @@ fn prior_defects(js: &mut Js, gating: Vec<Value>) -> Result<Value, Failure> {
 
 /// Runs a full review beside which `gating` is checked again; the result and
 /// its outcome.
-fn review(
+pub(crate) fn review(
     js: &mut Js,
     agent: &Agent,
     gating: Vec<Value>,
@@ -113,8 +118,8 @@ fn classify(js: &mut Js, out: &Value) -> Result<Value, Failure> {
 // --- Rounds of review and fix ----------------------------------------------------------------
 
 /// An item in rework: its reviews so far, and the head after the last fix.
-struct Rounds {
-    fx: Fx,
+pub(crate) struct Rounds {
+    pub(crate) fx: Fx,
     reviews: Vec<Value>,
     head: String,
 }
@@ -127,13 +132,13 @@ impl Rounds {
         if gated {
             gate_on(&fx)?;
         }
-        Self::begin(lib, fx, &fleet(findings))
+        Self::begin(lib, fx, &fleet(findings), "rework")
     }
 
-    /// A first full review by `agent` that asks for changes and is on record.
-    fn begin(lib: &Lib, fx: Fx, agent: &Agent) -> Result<Self, Failure> {
+    /// A first full review by `agent` that ends as `outcome` and is on record.
+    pub(crate) fn begin(lib: &Lib, fx: Fx, agent: &Agent, outcome: &str) -> Result<Self, Failure> {
         let r = drive_as(lib, persist_args(&fx.roadmap_pin), agent)?;
-        check_eq!(r["outcome"], json!("rework"), "the first review: {r}");
+        check_eq!(r["outcome"], json!(outcome), "the first review: {r}");
         let head = fx.roadmap_pin.expected_head.clone();
         let mut rounds = Self {
             fx,
@@ -144,7 +149,7 @@ impl Rounds {
         Ok(rounds)
     }
 
-    fn land(&mut self, r: &Value) -> Result<Value, Failure> {
+    pub(crate) fn land(&mut self, r: &Value) -> Result<Value, Failure> {
         let (review, _) = land(&self.fx, r)?;
         self.reviews.push(review.clone());
         Ok(review)
@@ -164,7 +169,7 @@ impl Rounds {
 
     /// Commits `file` and resolves every open comment of the last review:
     /// `addressed` by that commit, or `wont-fix` with a reply.
-    fn fix(&mut self, file: &str, status: &str) -> Outcome {
+    pub(crate) fn fix(&mut self, file: &str, status: &str) -> Outcome {
         self.head = commit_file(&self.fx.roadmap_wt(), file, "fixed\n", "fix: try again");
         let review = self.last().clone();
         let id = review["id"].as_str().unwrap_or_default();
@@ -194,7 +199,7 @@ impl Rounds {
         Ok(())
     }
 
-    fn pin(&self) -> Pin {
+    pub(crate) fn pin(&self) -> Pin {
         Pin {
             expected_head: self.head.clone(),
             ..self.fx.roadmap_pin.clone()
@@ -202,7 +207,7 @@ impl Rounds {
     }
 
     /// What `rdm review gating` prints for the item.
-    fn gating(&self) -> Result<Value, Failure> {
+    pub(crate) fn gating(&self) -> Result<Value, Failure> {
         let on = [
             "review",
             "gating",
@@ -216,20 +221,67 @@ impl Rounds {
         self.fx.repo.json(&on)
     }
 
+    /// The change reviews of all plans of the item, as `rdm plan show` prints
+    /// them.
+    fn change_reviews(&self) -> Result<Value, Failure> {
+        let plan = |rest: &[&str]| {
+            let common = ["--project", PROJECT, "--format", "json"];
+            self.fx.repo.json(&[&["plan"], rest, &common].concat())
+        };
+        let mut reviews = Vec::new();
+        for p in plan(&["list", "--implements", PHASE])?
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let slug = p["slug"].as_str().unwrap_or_default();
+            let shown = plan(&["show", slug, "--no-body"])?;
+            reviews.extend(
+                shown["change_reviews"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+        }
+        Ok(json!(reviews))
+    }
+
+    /// Replaces the item's plan with `plan/second-plan`.
+    pub(crate) fn replan(&self) -> Outcome {
+        let mut plan = vec!["plan", "create", "second-plan", "--title", "Second"];
+        plan.extend([
+            "--implements",
+            PHASE,
+            "--supersedes",
+            "plan/rev-verify-plan",
+        ]);
+        plan.extend([
+            "--body",
+            "Do it otherwise.",
+            "--no-edit",
+            "--project",
+            PROJECT,
+        ]);
+        self.fx.repo.seed(&[plan.as_slice()])?;
+        Ok(())
+    }
+
     /// The arguments of the next review, with the last one as `prior`.
-    fn args(&self) -> Result<Value, Failure> {
+    pub(crate) fn args(&self) -> Result<Value, Failure> {
         let last = self.last();
         Ok(merge(&[
             persist_args(&self.pin()),
             json!({ "prior": {
                 "review": last["id"], "verdict": last["verdict"], "head": last["target"]["head"],
                 "implements": last["implements"], "gating": self.gating()?,
+                "reviews": self.change_reviews()?,
             } }),
         ]))
     }
 
     /// The next review, by [`judges`].
-    fn next(
+    pub(crate) fn next(
         &self,
         lib: &Lib,
         found: Vec<Value>,
@@ -249,7 +301,7 @@ fn finding_id(comment: &Value) -> Option<&str> {
 }
 
 /// The comment of `review` that records the finding `id`.
-fn stored(review: &Value, id: &str) -> Result<Value, Failure> {
+pub(crate) fn stored(review: &Value, id: &str) -> Result<Value, Failure> {
     let mut comments = review["comments"].as_array().into_iter().flatten();
     comments
         .find(|c| finding_id(c) == Some(id))
@@ -392,9 +444,14 @@ fn each_kind_is_checked_again_by_its_own_call() {
                     vec![label],
                     "{what}: one call"
                 );
+                // Only a failed criterion says so in its row.
+                let told = json!({ "comments": [link(1)], "checked": true });
+                let criteria = extra
+                    .get("criteria")
+                    .map_or(json!({}), |c| json!({ "criteria": c }));
                 check_eq!(
                     row(&agent, "bug")?["recheck"],
-                    json!({ "comments": [link(1)], "checked": true }),
+                    merge(&[told, criteria]),
                     "{what}: its row"
                 );
             }
@@ -570,21 +627,7 @@ fn a_full_review_after_a_new_plan_checks_prior_findings() {
         let mut rounds = Rounds::start(lib, false, vec![defect("bug", json!({}))])?;
         let link = rounds.link("bug")?;
         rounds.fix("fix.txt", "addressed")?;
-        let mut plan = vec!["plan", "create", "second-plan", "--title", "Second"];
-        plan.extend([
-            "--implements",
-            PHASE,
-            "--supersedes",
-            "plan/rev-verify-plan",
-        ]);
-        plan.extend([
-            "--body",
-            "Do it otherwise.",
-            "--no-edit",
-            "--project",
-            PROJECT,
-        ]);
-        rounds.fx.repo.seed(&[plan.as_slice()])?;
+        rounds.replan()?;
         let next = merge(&[rounds.args()?, json!({ "implements": "plan/second-plan" })]);
         let agent = judges(vec![], json!({ "bug": still_fails(true, "it printed 1") }));
         let r = drive_as(lib, next, &agent)?;
@@ -612,7 +655,7 @@ fn an_unchecked_claim_is_carried_beside_a_confirmed_finding() {
         let found = vec![defect("bug", json!({})), defect("claim", json!({}))];
         let no_tool = json!({ "verdict": "could-not-run", "found": "no tool" });
         let agent = judges(found, json!({ "claim": no_tool }));
-        let mut rounds = Rounds::begin(lib, fixture()?, &agent)?;
+        let mut rounds = Rounds::begin(lib, fixture()?, &agent, "rework")?;
         let (bug, claim) = (rounds.link("bug")?, rounds.link("claim")?);
         rounds.fix("fix.txt", "addressed")?;
         let gating = rounds.gating()?;
@@ -775,6 +818,7 @@ fn a_summary_counts_the_results_of_a_re_check() {
             json!({ "repeats": settled }),
         ]);
         let no_tool = json!({ "verdict": "could-not-run", "found": "no tool" });
+        let small = merge(&[still_fails(true, "as before"), json!({ "ground": "none" })]);
         let none = json!({});
         // Each finding, what its record adds, its new verdict, and the counts of
         // a review that checked it alone.
@@ -810,9 +854,17 @@ fn a_summary_counts_the_results_of_a_re_check() {
                 [0; 5],
                 ", not holding the work back 1",
             ),
+            (
+                "small",
+                &none,
+                small,
+                [0; 5],
+                ", not holding the work back 1",
+            ),
         ];
         let context = json!({
             "planCommand": "rdm plan show p",
+            "fixRounds": 2,
             "settled": { "command": "rdm review settled --on it", "comments": [settled] },
         });
         let sentence = |n: usize, [fixed, same, other, stuck, closed]: [u32; 5], rest: &str| {
@@ -840,9 +892,9 @@ fn a_summary_counts_the_results_of_a_re_check() {
         // All of them, beside a finding of a reviewer, which is counted apart.
         let agent = judges(vec![defect("new", json!({}))], merge(&verdicts));
         review(&mut js, &agent, entries, context)?;
-        let rest = ", confirmed for the first time 1, not holding the work back 1";
+        let rest = ", confirmed for the first time 1, not holding the work back 2";
         let text = summary(&agent);
-        for want in ["- confirmed 1, ", &sentence(7, [1; 5], rest)] {
+        for want in ["- confirmed 1, ", &sentence(8, [1; 5], rest)] {
             check!(text.contains(want), "{want:?} in {text}");
         }
         Ok(())
@@ -884,7 +936,7 @@ fn a_stored_re_check_keeps_every_reproduction() {
                 json!([long, short]),
             ),
         ] {
-            let mut rounds = Rounds::begin(lib, fixture()?, &first)?;
+            let mut rounds = Rounds::begin(lib, fixture()?, &first, "rework")?;
             for n in 1..=2 {
                 rounds.fix(&format!("fix-{n}.txt"), "addressed")?;
                 let verdicts = json!({ "bug": still_fails(false, &format!("failure {n}")) });

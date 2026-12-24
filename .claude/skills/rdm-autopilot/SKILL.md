@@ -161,7 +161,7 @@ that agent no longer exists, so such a payload now falls through to `unparseable
 - `--max-phases N` — bounded run: dispatch at most `N` phases this pass, then stop and summarize. Use it to take a roadmap a few phases at a time.
 - `--plan-only` — dry-run the planning half: each dispatch stops after its plan gate, so you get cheap plan vetting without writing any code.
 - `--models <preset>` — run the whole roadmap on one model preset: forwarded unchanged to every `rdm-dispatch-phase` unit, which adds `--preset <preset>` to each of its model resolutions. Absent, nothing is added and `RDM_MODEL_PRESET` / the `[models] preset` key still select.
-- `--max-plan-revise N` — override the orchestrator's **in-run** plan-revise budget, which defaults to **2** (N revise rounds after the original plan, i.e. N + 1 attempts). `0` is legal and means "terminate on the first blocking plan review". Code rework has no number: the orchestrator goes on while each round makes progress. The plan-revise budget is distinct from this skill's global step budget (step 4.1, default 50); see [`docs/escalation-protocol.md`](docs/escalation-protocol.md) § Budgets.
+- `--max-plan-revise N` — override the orchestrator's **in-run** plan-revise budget, which defaults to **2** (N revise rounds after the original plan, i.e. N + 1 attempts). `0` is legal and means "terminate on the first blocking plan review". Code rework has no flag: the orchestrator goes on while each round makes progress, for at most four fix rounds without a person's decision. The plan-revise budget is distinct from this skill's global step budget (step 4.1, default 50); see [`docs/escalation-protocol.md`](docs/escalation-protocol.md) § Budgets.
 
 ## Recovering a crashed dispatch
 

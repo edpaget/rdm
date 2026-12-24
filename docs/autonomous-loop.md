@@ -203,17 +203,25 @@ finding: it never gates, and triage fixes it when the fix is small, files it, or
 with a reason. A finding that did not survive is on the review too, as a comment already closed when
 the review was written, and triage skips it.
 
+**Triage of a late review.** A code review that two or more fix rounds came before is late, and its summary
+has a line that begins `Late review:`. A small finding that it confirmed has `disposition: let-through` and
+holds nothing back: triage files a task for it and closes the comment `wont-fix`, with a reply that names
+the task. Triage also makes no source commit for an `advisory` finding, an `observation` or a `correction`
+of such a review, because every commit needs another review.
+
 **Three routes out of a review that holds the work back.**
 
-- **Fix.** A confirmed finding goes to the rework implementer, and the next review checks it again. There
-  is no limit on the number of rounds, because each further one needs a finding that no earlier review
-  recorded, or one that now fails in another way.
+- **Fix.** A confirmed finding goes to the rework implementer, and the next review checks it again. Each
+  further round needs a finding that no earlier review recorded, or one that now fails in another way, and
+  after two fix rounds a serious one. [`docs/escalation-protocol.md`](escalation-protocol.md) § "Bounds"
+  has the rule.
 - **Re-plan.** A refuter marks a finding with a `Plan change:` line when no implementation of the approved
   plan could avoid it. The planner then writes a plan that supersedes the current one, a plan review
   approves it, and the implementer works from it on the same branch. The item's start commit does not
   change.
 - **Escalate.** A finding that fails as before after a fix goes to a person, as does a claim nobody could
-  check and a new plan that would contradict the Intent or change an acceptance criterion.
+  check, a serious finding that is still confirmed after four fix rounds, and a new plan that would
+  contradict the Intent or change an acceptance criterion.
 
 **Reproductions run in a throwaway worktree.** A claimed defect counts only when a refuter
 reproduced it. The dispatch always opts in to that, because it reviews its own implementer's commits:
@@ -223,7 +231,9 @@ in [`docs/workflow-schemas.md`](workflow-schemas.md) § "Who may let a review ru
 
 **Re-review by rule.** After triage the orchestrator does not choose what to review again. It
 calls the code-review engine once more with the item's latest change review as `prior`: its id,
-verdict, head and plan, and the item's gating comments as `rdm review gating --on <item>` prints them.
+verdict, head and plan, the item's gating comments as `rdm review gating --on <item>` prints them, and as
+`reviews` the change reviews of all the item's plans, as `rdm plan show --format json` prints them. The
+engine counts the fix rounds from `reviews`, so a resumed run counts the same.
 Like every code-review call, this one also carries the item's settled findings
 (`rdm review settled`), read again after triage, so a finding just resolved `wont-fix` does not come
 back as a blocker. The engine returns one of three `reReview` results:

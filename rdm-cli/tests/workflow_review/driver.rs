@@ -2078,12 +2078,17 @@ fn no_ac_reviewer_escalates() {
 
 // --- Escalations are persisted ---------------------------------------------------
 
+/// How the summary of an escalation begins when the review did not finish.
+const INCOMPLETE: &str = "code review incomplete: ";
+/// How it begins when a finished review leaves something to a person.
+const PERSON_DECIDES: &str = "a person decides: ";
+
 /// The four escalations the persist rule covers, each as `(name, extra args,
-/// fleet)`: two that still have findings (defects nobody ran, because the
+/// fleet, how its summary begins)`: two that still have findings (defects nobody ran, because the
 /// caller did not opt in, and an empty acceptance-criteria table) and two failures
 /// that produced none (an engine refusal before any agent, every finder
 /// failing).
-fn escalation_cases() -> Vec<(&'static str, Value, Agent)> {
+fn escalation_cases() -> Vec<(&'static str, Value, Agent, &'static str)> {
     vec![
         (
             "claims nobody could run",
@@ -2093,6 +2098,7 @@ fn escalation_cases() -> Vec<(&'static str, Value, Agent)> {
                 finding("unrun-b", "defect", json!({ "concern": "tests" })),
                 finding("note", "observation", json!({ "concern": "architecture" })),
             ]),
+            PERSON_DECIDES,
         ),
         (
             "empty AC table",
@@ -2101,16 +2107,19 @@ fn escalation_cases() -> Vec<(&'static str, Value, Agent)> {
                 json!([]),
                 vec![finding("empty-ac", "observation", json!({}))],
             ),
+            INCOMPLETE,
         ),
         (
             "engine failure",
             json!({ "findEffort": "turbo" }),
             fleet(vec![]),
+            INCOMPLETE,
         ),
         (
             "failed reviewers",
             json!({}),
             Agent::scripted(|_| Reply::Null),
+            INCOMPLETE,
         ),
     ]
 }
@@ -2131,11 +2140,11 @@ fn escalate(
     run_driver(lib, REVIEW_ENGINE, a, agent)?.map_err(Failure::Js)
 }
 
-/// The failure text an escalated run's summary carries after its prefix.
-fn failure_text(r: &Value) -> Result<String, Failure> {
+/// The failure text an escalated run's summary carries after `prefix`.
+fn failure_text(r: &Value, prefix: &str) -> Result<String, Failure> {
     r["summary"]
         .as_str()
-        .and_then(|s| s.strip_prefix("code review incomplete: "))
+        .and_then(|s| s.strip_prefix(prefix))
         .map(str::to_owned)
         .ok_or_else(|| Failure::Check(format!("an escalated summary names its failure: {r}")))
 }
@@ -2171,8 +2180,9 @@ fn land_escalation(fx: &Fx, pin: &Pin, r: &Value) -> Result<(Value, String), Fai
 fn could_not_run_escalation_persists_every_finding_and_the_cause() {
     run_real(|lib| {
         let fx = fixture()?;
-        let (_, extra, agent) = escalation_cases().remove(0);
+        let (_, extra, agent, prefix) = escalation_cases().remove(0);
         let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, true)?;
+        failure_text(&r, prefix)?;
         let (review, gate) = land_escalation(&fx, &fx.roadmap_pin, &r)?;
         for id in ["unrun-a", "unrun-b", "note"] {
             comment_with(&review, &format!("finding-id: {id}"))?;
@@ -2196,8 +2206,9 @@ fn could_not_run_escalation_persists_every_finding_and_the_cause() {
 fn empty_ac_table_escalation_persists_the_finding_and_the_cause() {
     run_real(|lib| {
         let fx = fixture()?;
-        let (_, extra, agent) = escalation_cases().remove(1);
+        let (_, extra, agent, prefix) = escalation_cases().remove(1);
         let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, true)?;
+        failure_text(&r, prefix)?;
         let (review, gate) = land_escalation(&fx, &fx.roadmap_pin, &r)?;
         comment_with(&review, "finding-id: empty-ac")?;
         check_eq!(
@@ -2217,10 +2228,10 @@ fn empty_ac_table_escalation_persists_the_finding_and_the_cause() {
 fn engine_failure_persists_the_failure_verbatim() {
     run_real(|lib| {
         let fx = fixture()?;
-        let (_, extra, agent) = escalation_cases().remove(2);
+        let (_, extra, agent, prefix) = escalation_cases().remove(2);
         let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, true)?;
         check!(agent.calls().is_empty(), "refused before any agent ran");
-        let failure = failure_text(&r)?;
+        let failure = failure_text(&r, prefix)?;
         check!(
             failure.contains("turbo"),
             "the refusal names the bad effort: {failure}"
@@ -2251,10 +2262,10 @@ fn engine_failure_persists_the_failure_verbatim() {
 fn failed_reviewers_escalation_persists_the_failure() {
     run_real(|lib| {
         let fx = fixture()?;
-        let (_, extra, agent) = escalation_cases().remove(3);
+        let (_, extra, agent, prefix) = escalation_cases().remove(3);
         let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, true)?;
         check_eq!(r["findings"], json!([]), "no finding was produced");
-        let failure = failure_text(&r)?;
+        let failure = failure_text(&r, prefix)?;
         let (review, gate) = land_escalation(&fx, &fx.roadmap_pin, &r)?;
         check_eq!(
             comments(&review).len(),
@@ -2328,7 +2339,7 @@ fn a_change_that_a_reviewer_could_not_read_is_not_approved() {
 fn escalation_result_is_unchanged_by_persist() {
     run_real(|lib| {
         let fx = fixture()?;
-        for ((name, extra, on), (_, _, off)) in
+        for ((name, extra, on, _), (_, _, off, _)) in
             escalation_cases().into_iter().zip(escalation_cases())
         {
             let with = escalate(lib, &fx.roadmap_pin, &extra, &on, true)?;
@@ -2354,7 +2365,7 @@ fn escalation_result_is_unchanged_by_persist() {
 fn escalation_without_persist_or_source_returns_no_ladder() {
     run_real(|lib| {
         let fx = fixture()?;
-        let (_, extra, agent) = escalation_cases().remove(0);
+        let (_, extra, agent, _) = escalation_cases().remove(0);
         let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, false)?;
         check_eq!(r["outcome"], json!("escalated"), "it escalates");
         for key in ["persistCommands", "persistScript"] {

@@ -35,6 +35,7 @@ can decide for itself:
 | **Disputed architecture rule** | A plan breaks the same architecture rule in two review rounds, or its planner closed the finding `wont-fix` with a reason. |
 | **Unchecked claim** | Nobody could check a review finding that would have held the work back. |
 | **A fix that changed nothing** | A finding of an earlier code review was meant to be fixed and fails as before, or verification fails with a set of checks this run has already seen (see *Bounds*). |
+| **Serious findings in late rounds** | After four fix rounds a code review still confirms a serious finding: a failed criterion, lost or corrupted data, a security hole, a regression or a broken architecture rule (see *Bounds*). A person chooses between a new plan and another round. |
 | **A plan that needs a person** | A finding shows that the approved plan itself is wrong, and the new plan would contradict the Intent, would change an acceptance criterion, or was reviewed and has the same defect. |
 | **Exhausted budget** | The plan-revise budget ran out without converging (see *Bounds*). |
 | **Hard blocker** | A missing dependency, an external credential, or a requirement that conflicts with another phase — work cannot proceed at all. |
@@ -49,9 +50,9 @@ Every escalation is tagged with the **stage** that raised it:
 
 Two different things end a run: a round that makes no progress, and a count.
 
-### Code rework is bounded by progress
+### Code rework is bounded by progress, and by consequence
 
-No number limits the rework rounds of a dispatch. A further round needs something new:
+**By progress.** A further round needs something new:
 
 - **After a code review.** The next review checks every finding that held the work back again. One that
   fails as a record of it says escalates (stage `code`), because the last fix changed nothing. One that
@@ -64,6 +65,26 @@ No number limits the rework rounds of a dispatch. A further round needs somethin
 
 An implementer that commits nothing leaves HEAD where it was. The full review that follows finds the same
 failures unchanged, and escalates.
+
+**By consequence.** Every fix can bring one more small defect, so progress alone does not end the rounds.
+The engine therefore counts the item's **fix rounds** from its recorded change reviews: each move of HEAD
+after a code review of the item, whatever that review said. Two reviews of one head are one round, and a
+new plan does not start the count again.
+
+| Fix rounds before the review | A small confirmed finding | A serious one |
+|---|---|---|
+| 0 or 1 | another round | another round |
+| 2 or 3 | let through: recorded, and filed as a task | another round |
+| 4 or more | let through | a person decides (stage `code`) |
+
+A finding is serious when the refuter that confirmed it names what makes it so: it fails an acceptance
+criterion, loses or corrupts data, opens a security hole, or breaks something that worked before. A broken
+rule of kind `architecture` always is, and so is a finding whose refuter gave no readable answer. It is a
+statement of consequence, not of the size of the fix.
+
+The count never ends a run over small findings, and an escalation by it does not say that the work is
+wrong. It puts one choice to a person: a new plan, or another round. A dispatch on its own makes at most
+four fix rounds, and after such an escalation each further round is a person's decision again.
 
 ### Plan-revise budget = 2, per dispatch
 

@@ -726,9 +726,10 @@ A follow-up is otherwise an ordinary change review: comments anchor into its
 own range, so a quote must fall inside a hunk of `followed.head..head`.
 
 **How the review engine produces one.** The `rdm-wf-review-refute-fix` engine
-takes the earlier review as `prior: { review, verdict, head, implements, gating }`,
-`gating` being what `rdm review gating` printed, and decides the re-review
-itself. When commits were made since that review, and it approved or its gating
+takes the earlier review as `prior: { review, verdict, head, implements, gating, reviews }`,
+`gating` being what `rdm review gating` printed and `reviews` the `change_reviews`
+that `rdm plan show --format json` printed for every plan of the item, and decides
+the re-review itself. It counts the item's fix rounds from `reviews`. When commits were made since that review, and it approved or its gating
 comments can be checked again, the run is a follow-up: one dedicated reviewer
 reads the range `prior.head..head` and the followed review's comments (through
 `rdm review show <prior.review> --format json`, which it runs itself), and the
@@ -757,6 +758,9 @@ has checked it again. The mark says what a `request-changes` verdict was about,
 as opposed to the remarks beside it. It is set when the comment is written and
 never changed: resolving the comment does not remove it. `--gating` is refused
 on a review that is not of a change (`Error::CommentGatingNotApplicable`).
+The review engine does not mark a small finding that it let through because two
+or more fix rounds came before the review, so no later review checks that comment
+again.
 
 `rdm review gating --on <item>` lists the gating comments of a phase or task,
 whatever became of them. It reads the same reviews as `rdm review settled`
