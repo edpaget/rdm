@@ -22,7 +22,7 @@ use rdm_kernel::session::{harness_barrier, journal};
 use rdm_kernel::store::RelPath;
 use rdm_store_fs::{NewFile, TreeLock};
 
-use crate::remote::CurrentBranch;
+use crate::remote::{CurrentBranch, same_file};
 use crate::repo::GitRepo;
 use crate::{GitStore, MergeConflictResult, PullOutcome, PullResult};
 
@@ -460,6 +460,13 @@ impl GitRepo {
             match self.on_disk(file.path.as_str())? {
                 OnDisk::Nothing if file.old.is_none() || new.is_none() => {}
                 OnDisk::File(found) if Some(found) == file.old || Some(found) == new => {}
+                OnDisk::File(found)
+                    if self.other_case(file, incoming).is_some_and(|other| {
+                        // One file with two names here. What it holds is
+                        // judged once, at the deleted one, and may already be
+                        // what the pull brings.
+                        other.new.is_none() || Some(found) == other.new.map(|(id, _)| id)
+                    }) => {}
                 OnDisk::Nothing | OnDisk::File(_) => {
                     documents.insert(self.label(file.path.as_str()));
                 }
@@ -475,6 +482,23 @@ impl GitRepo {
             documents: documents.into_iter().collect(),
         }
         .into())
+    }
+
+    /// The other half of a rename that changes only the case of `file`'s
+    /// path, on a disk where both names are one file: the deleted name for
+    /// an added one, and the reverse. Deletes are made first, so the file
+    /// goes away before the new name is written.
+    fn other_case<'a>(&self, file: &Incoming, incoming: &'a [Incoming]) -> Option<&'a Incoming> {
+        let path = file.path.as_str();
+        let lower = path.to_lowercase();
+        incoming.iter().find(|other| {
+            let name = other.path.as_str();
+            let renames = |from: &Incoming, to: &Incoming| from.new.is_none() && to.old.is_none();
+            (renames(file, other) || renames(other, file))
+                && name != path
+                && name.to_lowercase() == lower
+                && same_file(&self.root.join(name), &self.root.join(path))
+        })
     }
 
     /// What the working tree has at `path`, no symbolic link followed.
@@ -870,6 +894,95 @@ mod tests {
                 ["unrelated.md"],
                 "what was pulled is nobody's change any more"
             );
+        }
+    }
+
+    /// A plan repo with a clean `d/Doc.md`, which the remote has since
+    /// renamed to `d/doc.md` and edited.
+    fn renamed_in_case(diverged: bool) -> Synced {
+        let synced = Synced::new();
+        synced.other_pushes(&[("d/Doc.md", Some("old\n"))]);
+        assert_pulled(synced.store("a").pull("origin").unwrap(), 1);
+        let other = synced.other();
+        git(&other, &["mv", "d/Doc.md", "d/doc.md"]);
+        std::fs::write(other.join("d/doc.md"), "new\n").unwrap();
+        git(&other, &["commit", "-q", "-a", "-m", "rename"]);
+        git(&other, &["push", "-q", "origin", "HEAD:main"]);
+        if diverged {
+            synced.plan_commits(&[("ours.md", Some("ours\n"))]);
+        }
+        synced
+    }
+
+    /// The names in the directory of the document of [`renamed_in_case`], as
+    /// the disk has them.
+    fn names(synced: &Synced) -> Vec<String> {
+        let entries = std::fs::read_dir(synced.plan().join("d")).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<String> = names.collect();
+        names.sort();
+        names
+    }
+
+    /// Both names are one file on a disk that ignores case, whose content is
+    /// then the old one's.
+    #[test]
+    fn a_file_renamed_only_in_case_and_edited_is_pulled() {
+        for diverged in [false, true] {
+            let synced = renamed_in_case(diverged);
+            let before = synced.everything();
+            let installed = before_head_runs(|| Err(Error::Git("no HEAD today".to_string())));
+            synced.store("puller").pull("origin").unwrap_err();
+            drop(installed);
+            assert_eq!(names(&synced), ["Doc.md"]);
+            assert_eq!(synced.everything(), before);
+
+            assert_pulled(synced.store("puller").pull("origin").unwrap(), 1);
+            assert_eq!(names(&synced), ["doc.md"]);
+            assert_eq!(synced.text("d/doc.md").as_deref(), Some("new\n"));
+            assert_eq!(synced.git(&["status", "--porcelain"]), "");
+        }
+    }
+
+    /// The state a pull leaves that died between its files and HEAD.
+    #[test]
+    fn a_file_already_renamed_in_case_and_edited_is_not_in_the_way() {
+        let synced = renamed_in_case(false);
+        std::fs::remove_file(synced.plan().join("d/Doc.md")).unwrap();
+        std::fs::write(synced.plan().join("d/doc.md"), "new\n").unwrap();
+        assert_pulled(synced.store("puller").pull("origin").unwrap(), 1);
+        assert_eq!(names(&synced), ["doc.md"]);
+        assert_eq!(synced.text("d/doc.md").as_deref(), Some("new\n"));
+        assert_eq!(synced.git(&["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn an_edited_file_that_the_pull_renames_in_case_is_in_the_way() {
+        type Obstruct = fn(&Synced);
+        let edited: Obstruct = |synced| write(&mut synced.store("other"), "d/Doc.md", "mine");
+        let mut cases = vec![(edited, "d/Doc.md")];
+        let probe = tempfile::NamedTempFile::with_prefix("PROBE").unwrap();
+        let lower = path(probe.path()).replace("PROBE", "probe");
+        if !std::path::Path::new(&lower).exists() {
+            // Here it is a file of its own, and nobody else's even with the
+            // old text of the other.
+            cases.push((
+                |synced| std::fs::write(synced.plan().join("d/doc.md"), "mine").unwrap(),
+                "d/doc.md",
+            ));
+            cases.push((
+                |synced| std::fs::write(synced.plan().join("d/doc.md"), "old\n").unwrap(),
+                "d/doc.md",
+            ));
+        }
+        for (at, (obstruct, named)) in cases.into_iter().enumerate() {
+            let synced = renamed_in_case(false);
+            obstruct(&synced);
+            let before = synced.everything();
+            let refused = sync_error(synced.store("puller").pull("origin"));
+            let documents = vec![named.to_string()];
+            assert_eq!(refused, SyncError::InTheWay { documents }, "{at}");
+            assert_eq!(synced.everything(), before, "{at}");
         }
     }
 

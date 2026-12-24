@@ -467,7 +467,7 @@ fn sections_of<'a>(
 }
 
 /// Whether both paths lead to one file, however they are spelled.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
