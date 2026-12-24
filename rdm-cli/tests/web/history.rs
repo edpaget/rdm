@@ -1,8 +1,8 @@
 //! The history of every kind `rdm serve` registers, at `?view=history` of its
 //! generic page: the commits that changed a document, each with its diff,
-//! over a git plan repo. What an entry holds is tested in
-//! `rdm-host/tests/doc_history.rs`, and the page over any kind in
-//! `rdm-server/tests/doc_history.rs`.
+//! over a git plan repo; and the pages that link to it. What an entry holds
+//! is tested in `rdm-host/tests/doc_history.rs`, and the page over any kind
+//! in `rdm-server/tests/doc_history.rs`.
 
 use crate::sandbox::git_test_support::{git, git_command};
 use crate::support;
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const JSON: &str = "application/json";
+const HAL: &str = "application/hal+json";
 const HTML: &str = "text/html";
 
 /// A served plan repo with project `demo`: roadmap `r`, its phase `r/one`,
@@ -194,4 +195,141 @@ async fn every_registered_kind_has_its_history_newest_first() {
         assert!(places.iter().all(Option::is_some), "{path}: {html}");
         assert!(places.is_sorted(), "{path}: {html}");
     }
+}
+
+/// The links of `html` whose text starts with `text`, unescaped.
+fn links(html: &str, text: &str) -> Vec<String> {
+    html.split("<a href=\"")
+        .skip(1)
+        .filter_map(|link| {
+            let (href, rest) = link.split_once('"').unwrap();
+            let (_, shown) = rest.split_once('>').unwrap();
+            shown.starts_with(text).then(|| href.replace("&#38;", "&"))
+        })
+        .collect()
+}
+
+/// The pages of the roadmap, the phase, the task and the plan, with what each
+/// is.
+const PAGES: [(&str, &str, &str, &str); 4] = [
+    ("/projects/demo/roadmaps/r", "roadmap", "r", "Road"),
+    (
+        "/projects/demo/roadmaps/r/phases/one",
+        "phase",
+        "r/one",
+        "One",
+    ),
+    ("/projects/demo/tasks/t1", "task", "t1", "Task"),
+    ("/projects/demo/docs/plan/p1", "plan", "p1", "Plan"),
+];
+
+#[tokio::test]
+async fn the_pages_link_to_their_history_and_its_entries_to_each_revision() {
+    let served = Served::start().await;
+    for (page, kind, id, title) in PAGES {
+        let html = served.html(page).await;
+        let link = if kind == "plan" {
+            links(&html, "History")
+        } else {
+            links(&html, "Revisions and diffs")
+        };
+        assert_eq!(link, [history(kind, id)], "{page}");
+        let hal = served.json(page, HAL).await;
+        assert_eq!(hal["_links"]["rdm:history"]["href"], link[0], "{page}");
+
+        let entries = links(&served.html(&link[0]).await, "<code>");
+        let at = |sha: &String| format!("/projects/demo/docs/{kind}/{id}?at={sha}");
+        assert_eq!(entries, served.commits.each_ref().map(at));
+        for (entry, title, edited) in [
+            (&entries[0], format!("New {title}"), true),
+            (&entries[1], title.to_string(), false),
+        ] {
+            let html = served.html(entry).await;
+            let row = format!("<th scope=\"row\">title</th><td>{title}</td>");
+            assert!(html.contains(&row), "{entry}: {html}");
+            assert_eq!(html.contains("An added line."), edited, "{entry}");
+        }
+    }
+
+    // A phase asked for by its number is the document of its stem.
+    let html = served.html("/projects/demo/roadmaps/r/phases/1").await;
+    assert_eq!(
+        links(&html, "Revisions and diffs"),
+        [history("phase", "r/one")]
+    );
+}
+
+#[tokio::test]
+async fn an_archived_roadmap_and_a_deleted_task_keep_their_history() {
+    let served = Served::start().await;
+    let root = served.dir.path();
+    let archive = json!({ "project": "demo", "slug": "r", "force": true });
+    support::call(root, "roadmap.archive", archive);
+    std::fs::remove_file(served.file("task", "t1")).unwrap();
+    let last = served.commit("Put away", "2026-05-01T12:00:00Z");
+    let [second, first] = served.commits.clone();
+    let shas = [last, second, first];
+
+    for (kind, id) in [("roadmap", "r"), ("phase", "r/one")] {
+        let path = history(kind, id);
+        let page = served.json(&path, JSON).await;
+        assert_eq!(each(&page, "sha"), shas, "{path}");
+        assert!(page["revisions"][0]["moved_from"].is_string(), "{page}");
+        let html = served.html(&path).await;
+        let entries = links(&html, "<code>");
+        assert_eq!(entries.len(), 3, "{html}");
+        for entry in &entries[..2] {
+            assert!(served.html(entry).await.contains("An added line."));
+        }
+        assert!(!served.html(&entries[2]).await.contains("An added line."));
+    }
+
+    let path = history("task", "t1");
+    let page = served.json(&path, JSON).await;
+    assert_eq!(each(&page, "sha"), shas);
+    assert_eq!(page["revisions"][0]["path"], Value::Null);
+    let entries = links(&served.html(&path).await, "<code>");
+    assert_eq!(entries.len(), 2);
+    for entry in &entries {
+        served.html(entry).await;
+    }
+}
+
+#[tokio::test]
+async fn a_revision_that_is_no_task_is_listed_with_its_diff() {
+    let served = Served::start().await;
+    let file = served.file("task", "t1");
+    let good = std::fs::read_to_string(&file).unwrap();
+    // A status rdm does not know, then YAML that does not read.
+    let status = good.replace("status: open", "status: parked");
+    assert_ne!(status, good);
+    std::fs::write(&file, status).unwrap();
+    let parked = served.commit("Park it", "2026-05-01T12:00:00Z");
+    std::fs::write(&file, good.replace("status: open", "status: [open")).unwrap();
+    served.commit("Spoil it", "2026-05-02T12:00:00Z");
+    std::fs::write(&file, &good).unwrap();
+    let mended = served.commit("Mend it", "2026-05-03T12:00:00Z");
+
+    let path = history("task", "t1");
+    let page = served.json(&path, JSON).await;
+    assert_eq!(
+        each(&page, "summary"),
+        ["Mend it", "Spoil it", "Park it", "Edit them", "Write them"]
+    );
+    let diffs = each(&page, "diff");
+    for (diff, lines) in diffs.iter().zip([
+        "-status: [open\n+status: open\n",
+        "-status: parked\n+status: [open\n",
+        "-status: open\n+status: parked\n",
+    ]) {
+        assert!(diff.contains(lines), "{diff}");
+    }
+    let html = served.html(&path).await;
+    assert!(html.contains("cannot be read as this commit left it"));
+    let entries = links(&html, "<code>");
+    let at = |sha: &String| format!("/projects/demo/docs/task/t1?at={sha}");
+    let [second, first] = &served.commits;
+    assert_eq!(entries, [&mended, &parked, second, first].map(at));
+    let html = served.html(&entries[1]).await;
+    assert!(html.contains("<td>parked</td>"), "{html}");
 }

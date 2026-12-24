@@ -65,6 +65,7 @@ A build of `rdm` without the `ext-web` feature serves `/healthz`, `/ops`,
 | `GET` | `/projects/:project/docs` | List the registered kinds of document (see [Documents](#documents-projectsprojectdocs)) |
 | `GET` | `/projects/:project/docs/:kind` | List a kind's documents |
 | `GET` | `/projects/:project/docs/:kind/:id` | Show one document; the id may hold slashes (a phase is `<roadmap>/<stem>`) |
+| `GET` | `/projects/:project/docs/:kind/:id?view=history` | List the commits that changed a document, with their diffs (see [A document's history](#a-documents-history)) |
 
 ## Extension routes: `/x/<extension>`
 
@@ -172,6 +173,9 @@ subscriber sees `web`'s as the event's `operation`.
   - A history that cannot be read fails no request: `/ops` reports it in
     `warnings`, as `roadmaps.last-changed-unavailable` or
     `tasks.last-changed-unavailable`.
+- **`rdm:history`** in the `_links` of a roadmap, phase or task resource is
+  [the document's history](#a-documents-history), which its page links to as
+  well. Neither has the link when the plan repo has no history.
 
 ## Operations: `/ops`
 

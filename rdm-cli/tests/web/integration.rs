@@ -1147,6 +1147,35 @@ async fn there_is_no_history_without_a_git_repository() {
 }
 
 #[tokio::test]
+async fn no_page_links_to_a_history_there_is_not() {
+    let (dir, addr, client) = spawn_server().await;
+    let plan = serde_json::json!({
+        "project": "demo", "slug": "fix", "title": "Fix", "implements": "task/bug-1",
+    });
+    support::call(dir.path(), "plan.create", plan);
+    for path in [
+        "/projects/demo/roadmaps/api",
+        "/projects/demo/roadmaps/api/phases/phase-1-design",
+        "/projects/demo/tasks/bug-1",
+        "/projects/demo/docs/plan/fix",
+    ] {
+        let get = |accept| client.get(url(addr, path)).header("accept", accept).send();
+        let page = get("text/html").await.unwrap();
+        assert_eq!(page.status(), 200, "{path}");
+        let page = page.text().await.unwrap();
+        assert!(!page.contains("view=history"), "{path}: {page}");
+        let hal: serde_json::Value = get("application/hal+json")
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(hal["_links"]["self"].is_object(), "{path}: {hal}");
+        assert!(hal["_links"].get("rdm:history").is_none(), "{path}: {hal}");
+    }
+}
+
+#[tokio::test]
 async fn roadmap_show_without_at_omits_revision_field() {
     let (_dir, addr, client) = spawn_server().await;
     let resp = client

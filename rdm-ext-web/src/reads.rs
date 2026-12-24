@@ -3,7 +3,7 @@
 
 use rdm_core::config::QuickFilter;
 use rdm_host::{Error, ExtensionError, Fragment, Host, HostStore, Pages, SlotQuery};
-use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::kind::{DocRef, KindRegistry};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -93,6 +93,14 @@ impl<'h> Reads<'h> {
     /// The pages to link documents to.
     pub(crate) fn pages(&self) -> &'h Pages {
         self.pages
+    }
+
+    /// The page of the history of document `doc` of project `project`, or
+    /// `None` when the plan repo has no history to read: the page then has no
+    /// link to it.
+    pub(crate) fn history(&self, project: &str, doc: &DocRef) -> Option<String> {
+        self.host.head().ok()?;
+        Some(self.pages.history(project, doc))
     }
 
     /// The statuses a document of kind `kind` may have, in the order the

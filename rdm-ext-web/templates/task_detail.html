@@ -48,6 +48,7 @@
   <dd>{{ created }}</dd>
   <dt>Last changed</dt>
   <dd>{% let changed = &last_changed %}{% include "_last_changed.html" %}</dd>
+  {% include "_history_link.html" %}
   {% if let Some(tags) = tags %}
   {% if !tags.is_empty() %}
   <dt>Tags</dt>

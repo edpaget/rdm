@@ -1,6 +1,7 @@
 //! The task list and task pages, and the writes of a task.
 
 use rdm_html::hal::{HalLink, HalResource};
+use rdm_kernel::kind::DocRef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -164,14 +165,18 @@ pub(crate) fn get_task(reads: &mut Reads<'_>, request: &Request) -> Answer {
         author.as_deref(),
     )?;
     let body = text(&task, "body");
+    let history = reads.history(&project, &DocRef::new("task", task_slug.as_str()));
 
     match sections {
         PageSections::Hal(sections) => {
             let self_href = format!("/projects/{project}/tasks/{task_slug}");
-            let resource = sections.apply(
+            let mut resource = sections.apply(
                 HalResource::new(task, self_href)
                     .with_link("project", HalLink::new(format!("/projects/{project}"))),
             );
+            if let Some(history) = history {
+                resource = resource.with_link("rdm:history", HalLink::new(history));
+            }
             respond::data(request, resource)
         }
         PageSections::Html(sections) => {
@@ -213,6 +218,7 @@ pub(crate) fn get_task(reads: &mut Reads<'_>, request: &Request) -> Answer {
                 draft_error: filters.draft_error.filter(|s| !s.trim().is_empty()),
                 annotated,
                 last_changed: LastChangedView::of(&task),
+                history,
             };
             respond::page(&page)
         }

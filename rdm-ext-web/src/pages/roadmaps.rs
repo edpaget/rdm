@@ -2,6 +2,7 @@
 
 use rdm_html::hal::{HalLink, HalResource};
 use rdm_html::markdown::{render_markdown_annotated_with_links, render_markdown_with_links};
+use rdm_kernel::kind::DocRef;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -238,6 +239,7 @@ pub(crate) fn get_roadmap(reads: &mut Reads<'_>, request: &Request) -> Answer {
     };
     let body = text(&detail, "body");
     let status = text(&detail, "status");
+    let history = reads.history(&project, &DocRef::new("roadmap", roadmap.as_str()));
 
     match sections {
         PageSections::Hal(sections) => {
@@ -257,11 +259,14 @@ pub(crate) fn get_roadmap(reads: &mut Reads<'_>, request: &Request) -> Answer {
                 fields.remove("phases");
             }
             let self_href = format!("/projects/{project}/roadmaps/{roadmap}");
-            let resource = sections.apply(
+            let mut resource = sections.apply(
                 HalResource::new(detail, self_href)
                     .with_link("project", HalLink::new(format!("/projects/{project}")))
                     .with_embedded("phases", phase_embedded),
             );
+            if let Some(history) = history {
+                resource = resource.with_link("rdm:history", HalLink::new(history));
+            }
 
             respond::data(request, resource)
         }
@@ -342,6 +347,7 @@ pub(crate) fn get_roadmap(reads: &mut Reads<'_>, request: &Request) -> Answer {
                 draft_error: filters.draft_error.filter(|s| !s.trim().is_empty()),
                 annotated,
                 last_changed: LastChangedView::of(&detail),
+                history,
             };
             respond::page(&page)
         }

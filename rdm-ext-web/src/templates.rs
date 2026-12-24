@@ -461,6 +461,8 @@ pub(crate) struct RoadmapDetailPage {
     pub(crate) annotated: bool,
     /// When it last changed.
     pub(crate) last_changed: LastChangedView,
+    /// The page of its history (`_history_link.html`), when there is any.
+    pub(crate) history: Option<String>,
 }
 
 /// Phase detail page with rendered markdown body.
@@ -517,6 +519,8 @@ pub(crate) struct PhaseDetailPage {
     pub(crate) annotated: bool,
     /// When it last changed.
     pub(crate) last_changed: LastChangedView,
+    /// The page of its history (`_history_link.html`), when there is any.
+    pub(crate) history: Option<String>,
 }
 
 /// A task row for the task list page.
@@ -608,6 +612,8 @@ pub(crate) struct TaskDetailPage {
     pub(crate) annotated: bool,
     /// When it last changed.
     pub(crate) last_changed: LastChangedView,
+    /// The page of its history (`_history_link.html`), when there is any.
+    pub(crate) history: Option<String>,
 }
 
 /// A single search result row for the search results page.
@@ -721,6 +727,7 @@ mod tests {
     fn revision_page_html(revision: Option<String>) -> String {
         let page = TaskDetailPage {
             last_changed: LastChangedView::default(),
+            history: None,
             chrome: Chrome::default(),
             aside: Fragments::default(),
             project: "demo".to_string(),
@@ -778,6 +785,7 @@ mod tests {
     fn roadmap_detail_html(revision: Option<String>) -> String {
         let page = RoadmapDetailPage {
             last_changed: LastChangedView::default(),
+            history: None,
             chrome: Chrome::default(),
             header: Fragments::default(),
             project: "demo".to_string(),
@@ -811,6 +819,7 @@ mod tests {
     fn roadmap_detail_pinned_revision_renders_summary_only_disclosures() {
         let page = RoadmapDetailPage {
             last_changed: LastChangedView::default(),
+            history: None,
             chrome: Chrome::default(),
             header: Fragments::default(),
             project: "demo".to_string(),
@@ -872,6 +881,7 @@ mod tests {
     fn phase_detail_html(revision: Option<String>) -> String {
         let page = PhaseDetailPage {
             last_changed: LastChangedView::default(),
+            history: None,
             chrome: Chrome::default(),
             aside: Fragments::default(),
             project: "demo".to_string(),
