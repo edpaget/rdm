@@ -291,6 +291,9 @@ mod over_git {
             let html = site.html(path).await;
             assert_eq!(html.matches(BANNER).count(), 1, "{path}: {html}");
             assert!(html.contains("3 uncommitted file(s)"), "{path}: {html}");
+            // Without it the controls stay hidden.
+            let script = "<script src=\"/static/uncommitted.js\" defer>";
+            assert!(html.contains(script), "{path}: {html}");
             for (change, file) in &staged {
                 let row = format!("{change}</span> <code>{file}</code>");
                 assert!(html.contains(&row), "{path}: {row}: {html}");
