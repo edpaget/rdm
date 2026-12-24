@@ -257,6 +257,26 @@ async fn each_surface_needs_its_level() {
     }
 }
 
+/// Without the level, a request is told so and not what is wrong with its
+/// input.
+#[tokio::test]
+async fn ops_checks_the_level_before_the_input() {
+    let server = proxied().await;
+    for (path, body, needs) in [
+        ("/ops/note.create", "{", "write"),
+        ("/ops/repo.commit", r#"{"changeset":"another"}"#, "commit"),
+    ] {
+        let response = granted(server.request(Method::POST, path), "read")
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .unwrap();
+        // It checks that there is no `X-Rdm-Staged` too.
+        assert_lacks(response, needs, path).await;
+    }
+}
+
 #[tokio::test]
 async fn a_fixed_level_is_every_named_user_s() {
     let server = Server::start_with(ext::host(), |state| AppState {
