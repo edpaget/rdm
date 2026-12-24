@@ -36,7 +36,8 @@ rdm review start --on change/HEAD    --project <p>   # from inside a checkout
   line, not over `rdm serve`.** A rebase leaves the reviewed commits like that.
   Over `rdm serve`, a review of such a change can be shown, submitted and
   commented on as a whole, but none can be started and no comment placed in its
-  files, because the answers would tell a client what the commit holds
+  files: the server answers as if the commit were not there, because any other
+  answer would tell a client what it holds
   ([`rest-api.md` § "Policy"](rest-api.md#policy)). The command line has no such
   limit.
 - The review additionally records `change_branch`: the source-repo branch the

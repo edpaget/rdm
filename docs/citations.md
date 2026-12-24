@@ -154,8 +154,8 @@ Every refusal exits 1:
 |---|---|
 | `citations.project-not-found` | The plan repo has no such project |
 | `citations.no-source-repo` | The project has no source repository on this machine, or this rdm is built without `git` |
-| `citations.revision-missing` | The source repository does not hold the revision |
-| `citations.revision-unreachable` | `--at` names a commit on no branch or tag that is not part of `HEAD`, such as a stash. Create a branch at it to read it |
+| `citations.revision-missing` | The source repository does not hold the revision. A server also gives it for a commit on no branch or tag ([why](rest-api.md#policy)) |
+| `citations.revision-unreachable` | Only at the command line: `--at` names a commit on no branch or tag that is not part of `HEAD`, such as a stash. Create a branch at it to read it |
 | `citations.invalid-location` | `citations.documents` is not a valid glob |
 | `citations.not-a-document` | `to` was given a path that is no markdown file `citations.documents` matches |
 | `citations.file-missing` | `from` was given a path the revision does not hold |

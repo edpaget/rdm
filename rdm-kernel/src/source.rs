@@ -231,7 +231,8 @@ pub trait SourceRepo {
     ///
     /// Returns an error when the repository cannot be queried at all.
     /// Also returns [`crate::error::Error::InvalidRevisionInput`]
-    /// for option-shaped input, before any subprocess.
+    /// for option-shaped input, and for an expression the implementation does
+    /// not take from its caller, before any subprocess.
     fn rev_parse(&self, rev: &str) -> Result<Option<String>>;
 
     /// What `path` holds at `rev`: a file with its complete content, a

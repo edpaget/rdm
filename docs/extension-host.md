@@ -743,12 +743,23 @@ no checkout, so a `checkout` read fails with
 
 An operation that reads the source repository at a revision its caller names
 answers whoever may read from the server, unless it is local or changes
-something. `repo_rev_parse` resolves a stash like any other commit, so such an
-operation should ask `repo_reachable` first, and refuse what no branch or tag
-leads to. One that has to keep working on such a commit at the command line, as
-a review of a rebased change does, may ask only when
+something. `repo_rev_parse` resolves a stash like any other commit, and
+`repo_reachable` says whether a branch or tag leads to one. Asking it of what a
+client's revision resolves to is not enough, since the client learns from the
+answer whether there was a match: `stash^{/text}` finds a commit by its message,
+and `stash~1` is one that a branch holds. So:
+
+- take a name or an ID with nothing but `~`, `^` and digits after it, and check
+  the commit the name or the ID stands for before walking from it;
+- give a commit that nothing leads to the answer of one that is not there, in
+  the same words;
+- hold a revision that a document or the configuration recorded to the same, as
+  a client may have written it.
+
+An operation that has to keep working on such a commit at the command line, as a
+review of a rebased change does, may do this only when
 [`adapter.access`](#the-call-context) is in the context, as the built-in
-extensions do.
+extensions do ([the policy](rest-api.md#policy)).
 
 **Local operations.** An operation whose hints set `local` acts on the
 machine the adapter runs on: it writes files outside the plan repo,
@@ -1153,9 +1164,9 @@ request may not do is refused where it is done
 `rdm_host::adapter::access(context)`, which takes a malformed entry as none.
 
 That the entry is there, whatever it holds, says that the call answers somebody
-other than the user of this machine. Operations refuse
-[source commits that no branch or tag leads to](rest-api.md#policy) by it, and a
-call without it is not checked, since the command line sets none. So an adapter
+other than the user of this machine. Operations hold back
+[source commits that no branch or tag leads to](rest-api.md#policy) by it, and
+nothing in a call without it, since the command line sets none. So an adapter
 that serves others must set it on every call.
 
 ## Re-entry is refused
@@ -1485,7 +1496,8 @@ cannot have. They may share `rdm-extkit`, which is not an extension: it is
 the glue every family needs — input decoding, `FromStr` parsing, output
 serialisation, the one core-error class table, schema fragments, the one
 rule for which revisions of the source repository are read for whom
-(`source::resolve`, `source::refuse_unreachable`), the one
+(`source::CallerSource`, the repository as a call's caller may name revisions
+in it, with `source::resolve` and `source::refuse_unreachable`), the one
 helper through which an extension reads plan items over the host
 (`items::PlanItems`, with `Hosted` for a direct caller's store and a
 stand-in item extension behind its `test-support` feature), the

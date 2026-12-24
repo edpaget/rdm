@@ -96,11 +96,11 @@ impl fmt::Display for Error {
             Error::SourceRevisionNotFound { rev, location } => match location {
                 Some(location) => write!(
                     f,
-                    "'{rev}' does not name a commit in the source repository (read from {location}) — fetch it, or name a revision this checkout has"
+                    "'{rev}' does not name a commit in the source repository (read from {location}) — fetch it, or name another"
                 ),
                 None => write!(
                     f,
-                    "'{rev}' does not name a commit in the source repository — fetch it, or name a revision this checkout has"
+                    "'{rev}' does not name a commit in the source repository — fetch it, or name another"
                 ),
             },
             Error::SourcePathNotFound { path, rev } => {
@@ -247,7 +247,7 @@ mod tests {
                 },
                 "links.source-revision-not-found",
                 ErrorClass::NotFound,
-                "'deadbeef' does not name a commit in the source repository (read from /srv/source) — fetch it, or name a revision this checkout has",
+                "'deadbeef' does not name a commit in the source repository (read from /srv/source) — fetch it, or name another",
             ),
             (
                 Error::SourceRevisionNotFound {
@@ -256,7 +256,7 @@ mod tests {
                 },
                 "links.source-revision-not-found",
                 ErrorClass::NotFound,
-                "'deadbeef' does not name a commit in the source repository — fetch it, or name a revision this checkout has",
+                "'deadbeef' does not name a commit in the source repository — fetch it, or name another",
             ),
             (
                 Error::SourcePathNotFound {

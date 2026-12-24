@@ -344,11 +344,15 @@ pub trait Host {
     /// or `HEAD` of role `role`'s repository; as
     /// [`rdm_kernel::source::ChangeSource::is_reachable`]. Since API `0.1.15`.
     ///
-    /// An operation that reads a revision its caller names, and can be called
-    /// over HTTP, asks this first: a stash resolves like any other commit. One
-    /// that has to read such a commit at the command line asks only when the
-    /// call answers somebody else, which
-    /// [`ACCESS_CONTEXT`](crate::adapter::ACCESS_CONTEXT) in its context says.
+    /// An operation that can be called over HTTP asks this before it reads a
+    /// revision that a client may have written, in the call or in a document: a
+    /// stash resolves like any other commit. It asks it of the commit an
+    /// expression starts from, not of what the expression resolves to, and
+    /// answers for one that nothing leads to as for one that is not there, since
+    /// a difference tells the client what the commit holds. One that has to read
+    /// such a commit at the command line does so only when the call answers
+    /// somebody else, which [`ACCESS_CONTEXT`](crate::adapter::ACCESS_CONTEXT)
+    /// in its context says.
     ///
     /// # Errors
     ///

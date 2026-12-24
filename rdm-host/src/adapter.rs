@@ -369,9 +369,10 @@ impl FromStr for AccessLevel {
 /// what the request may not do, whatever a page offers.
 ///
 /// That the entry is there, whatever it holds, says that the call answers
-/// somebody other than the user of this machine. Operations refuse by it to
-/// read source commits that no branch or tag leads to, and check nothing
-/// without it. So an adapter that serves others must set it on every call.
+/// somebody other than the user of this machine. By it, operations hold back
+/// source commits that no branch or tag leads to, answering as if there were
+/// none, and without it they do not. So an adapter that serves others must set
+/// it on every call.
 pub const ACCESS_CONTEXT: &str = "adapter.access";
 
 /// The highest level the request the call serves can use, or `None` when the

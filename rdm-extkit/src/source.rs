@@ -2,24 +2,34 @@
 //! reads for whom (docs/rest-api.md#policy).
 //!
 //! A repository also holds commits that no branch or tag leads to: stashes,
-//! and what a rebase or a deleted branch left behind. [`resolve`] refuses
-//! those for every caller, and [`refuse_unreachable`] only for one that is
-//! not the user of this machine, so that an operation the command line needs
-//! on such a commit keeps working there. Both refuse with a
-//! [`RevisionError`], which [`Kit::revision`](crate::Kit::revision) reports.
+//! and what a rebase or a deleted branch left behind. For a caller other than
+//! the user of this machine ([`is_remote`]), those do not exist: a revision
+//! that starts from one is answered exactly as one that names nothing.
+//! [`CallerSource`] is the repository with that rule applied, whoever wrote the
+//! revision down: the call, a document or the project's configuration.
+//!
+//! For the user of this machine it is the plain repository. An operation that
+//! does not read such commits for them either calls [`resolve`], which says
+//! that the commit is there but nothing leads to it.
+//!
+//! Refusals are a [`RevisionError`], which
+//! [`Kit::revision`](crate::Kit::revision) reports.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fmt;
 
 use rdm_host::adapter::ACCESS_CONTEXT;
 use rdm_host::{Host, HostChangeSource, RepoFacet, RepoRole};
-use rdm_kernel::source::{ChangeSource, SourceRepo};
+use rdm_kernel::source::{ChangeSource, SourceEntry, SourceListing, SourceRepo};
 
 /// Why a revision of the source repository is not read.
 #[derive(Debug)]
 pub enum RevisionError {
-    /// The repository could not be asked.
+    /// The repository could not be asked, or refuses `rev` as an expression.
     Source(rdm_kernel::Error),
-    /// The repository does not hold it.
+    /// The repository does not hold it, or, for a caller other than the user of
+    /// this machine, nothing leads to it.
     Missing {
         /// The revision as given.
         rev: String,
@@ -28,7 +38,8 @@ pub enum RevisionError {
         /// The input that names it.
         input: &'static str,
     },
-    /// No branch, remote-tracking branch or tag leads to it, nor `HEAD`.
+    /// No branch, remote-tracking branch or tag leads to it, nor `HEAD`. Only
+    /// the user of this machine is told so.
     Unreachable {
         /// The revision as given.
         rev: String,
@@ -82,16 +93,17 @@ impl From<rdm_kernel::Error> for RevisionError {
     }
 }
 
-/// The project's source repository as `host` attaches it.
+/// The project's source repository as `host` attaches it, for the caller of its
+/// call.
 ///
 /// # Errors
 ///
 /// Why there is none to read: the reason the host recorded, or that the
 /// recorded place is not a git checkout, or that nothing is attached. It is
 /// worded to follow a colon, so each extension refuses in its own words.
-pub fn attached(host: &dyn Host) -> Result<HostChangeSource<'_>, String> {
+pub fn attached(host: &dyn Host) -> Result<CallerSource<'_>, String> {
     if host.repo_attached(RepoRole::Source, RepoFacet::Changes) {
-        return Ok(HostChangeSource::new(host, RepoRole::Source));
+        return Ok(CallerSource::new(host));
     }
     Err(match host.repo_location(RepoRole::Source) {
         Some(Err(reason)) => reason,
@@ -104,8 +116,10 @@ pub fn attached(host: &dyn Host) -> Result<HostChangeSource<'_>, String> {
 /// `rev`.
 ///
 /// One in no branch's or tag's history, nor `HEAD`'s, is refused, whoever
-/// asks: a stash holds work nobody committed. An operation that has to read
-/// one at the command line asks [`refuse_unreachable`] instead.
+/// asks: a stash holds work nobody committed. In a [`CallerSource`] that
+/// answers somebody else it is [`RevisionError::Missing`], as the source does
+/// not tell. An operation that has to read one at the command line asks the
+/// [`CallerSource`] itself.
 ///
 /// An extension that calls this has to require host API `^0.1.15`, the first
 /// that says what is reachable.
@@ -114,7 +128,8 @@ pub fn attached(host: &dyn Host) -> Result<HostChangeSource<'_>, String> {
 ///
 /// [`RevisionError::Missing`] when `source` does not hold the revision,
 /// [`RevisionError::Unreachable`] when nothing leads to the one `rev` names,
-/// and [`RevisionError::Source`] when `source` cannot say.
+/// and [`RevisionError::Source`] when `source` cannot say, or refuses the
+/// expression `rev` is.
 pub fn resolve(
     source: &impl ChangeSource,
     rev: Option<&str>,
@@ -146,49 +161,240 @@ pub fn location(source: &impl SourceRepo) -> String {
         .unwrap_or_else(|| "the source repository".to_string())
 }
 
+/// Whether the call answers somebody other than the user of this machine.
+///
+/// Its context tells: an adapter that serves others sets [`ACCESS_CONTEXT`] on
+/// every call.
+// docs/extension-host.md#the-call-context
+// That the entry is there is the signal, whatever it holds, so a malformed one
+// counts too. The host cannot tell an adapter that forgot it from one that has
+// no caller but this machine's user: the command line, `rdm op call` and a
+// library that calls the host directly set nothing, and holding back without
+// the entry would break them.
+//
+// docs/guidance/threat-model.md#trust-1--plan-repo-writers-are-trusted
+// A client of `rdm serve` is a network client here, even one that may write
+// through it, and not one of the plan-repo writers that section trusts. So a
+// revision it could have written into a document is no more trusted than one it
+// names in the call.
+#[must_use]
+pub fn is_remote(host: &dyn Host) -> bool {
+    host.context().get(ACCESS_CONTEXT).is_some()
+}
+
+/// The project's source repository as the caller may name revisions in it.
+///
+/// For the user of this machine it is the repository itself. For anybody else
+/// ([`is_remote`]), only commits that a branch, a remote-tracking branch, a tag
+/// or `HEAD` leads to are in it, and each method treats another commit as it
+/// treats one that is not there:
+///
+/// - A revision is a name or a commit ID, long or short, followed by nothing
+///   but `~`, `^` and digits. Any other expression is
+///   [`rdm_kernel::Error::InvalidRevisionInput`], before the repository is
+///   asked.
+/// - The name or the ID is resolved first, and only from a commit that
+///   something leads to are the steps after it walked.
+///
+/// Both are needed. git resolves `stash^{/text}` and `:/text` by what commit
+/// messages say, and answers `stash~1` with a commit of a branch: whatever is
+/// done with a result, whether there is one, and which, tells what the hidden
+/// commit holds. The steps from a commit that something leads to only reach
+/// others like it, so what is answered after the start was found depends on
+/// nothing hidden.
+///
+/// What a revision resolves to is kept for the life of the value.
+///
+/// An extension that uses it has to require host API `^0.1.15`, the first that
+/// says what is reachable.
+pub struct CallerSource<'a> {
+    source: HostChangeSource<'a>,
+    remote: bool,
+    /// What each revision asked about resolved to.
+    commits: RefCell<HashMap<String, Option<String>>>,
+}
+
+impl<'a> CallerSource<'a> {
+    /// The source repository `host` attaches, for the caller of its call. With
+    /// none attached, each method fails as [`HostChangeSource`]'s does.
+    #[must_use]
+    pub fn new(host: &'a dyn Host) -> CallerSource<'a> {
+        CallerSource {
+            source: HostChangeSource::new(host, RepoRole::Source),
+            remote: is_remote(host),
+            commits: RefCell::default(),
+        }
+    }
+
+    /// The commit a remote caller's `rev` names, or `None` when there is none
+    /// that something leads to.
+    // docs/rest-api.md#policy
+    // The two steps of the rule: what the text may be, then where it starts.
+    // Why the start was not found is not kept, so that no caller can tell.
+    fn commit(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
+        let (start, steps) = rev.split_at(rev.find(['~', '^']).unwrap_or(rev.len()));
+        let stepwise = |c: char| matches!(c, '~' | '^') || c.is_ascii_digit();
+        if start.is_empty()
+            || [":", "..", "@{"].iter().any(|part| start.contains(part))
+            || !steps.chars().all(stepwise)
+        {
+            return Err(rdm_kernel::Error::InvalidRevisionInput(rev.to_string()));
+        }
+        let from = self.kept(start, || {
+            let commit = self.source.rev_parse(start)?;
+            Ok(match commit {
+                Some(commit) if self.source.is_reachable(&commit)? => Some(commit),
+                _ => None,
+            })
+        })?;
+        match from {
+            Some(from) if !steps.is_empty() => {
+                self.kept(rev, || self.source.rev_parse(&format!("{from}{steps}")))
+            }
+            from => Ok(from),
+        }
+    }
+
+    /// What `rev` was found to resolve to, else what `find` answers. A commit
+    /// it finds is one that something leads to, so its ID is answered too.
+    fn kept(
+        &self,
+        rev: &str,
+        find: impl FnOnce() -> rdm_kernel::Result<Option<String>>,
+    ) -> rdm_kernel::Result<Option<String>> {
+        if let Some(kept) = self.commits.borrow().get(rev) {
+            return Ok(kept.clone());
+        }
+        let found = find()?;
+        let mut commits = self.commits.borrow_mut();
+        if let Some(commit) = &found {
+            commits.insert(commit.clone(), found.clone());
+        }
+        commits.insert(rev.to_string(), found.clone());
+        Ok(found)
+    }
+
+    /// The commits a remote caller's `a` and `b` name, when both are there.
+    fn both(&self, a: &str, b: &str) -> rdm_kernel::Result<Option<(String, String)>> {
+        let (a, b) = (self.commit(a)?, self.commit(b)?);
+        Ok(a.zip(b))
+    }
+}
+
+impl SourceRepo for CallerSource<'_> {
+    fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
+        if !self.remote {
+            return self.source.rev_parse(rev);
+        }
+        self.commit(rev)
+    }
+
+    fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<SourceEntry> {
+        if !self.remote {
+            return self.source.read_at(rev, path);
+        }
+        match self.commit(rev)? {
+            Some(commit) => self.source.read_at(&commit, path),
+            None => Ok(SourceEntry::RevMissing),
+        }
+    }
+
+    fn list_at(&self, rev: &str, dir: &str) -> rdm_kernel::Result<SourceListing> {
+        if !self.remote {
+            return self.source.list_at(rev, dir);
+        }
+        match self.commit(rev)? {
+            Some(commit) => self.source.list_at(&commit, dir),
+            None => Ok(SourceListing::RevMissing),
+        }
+    }
+
+    /// As the repository answers: `id` comes from a listing, and so from a
+    /// commit that was allowed.
+    fn read_object(&self, id: &str) -> rdm_kernel::Result<Option<Vec<u8>>> {
+        self.source.read_object(id)
+    }
+
+    fn unified_diff(
+        &self,
+        base: &str,
+        head: &str,
+        path: &str,
+    ) -> rdm_kernel::Result<Option<String>> {
+        if !self.remote {
+            return self.source.unified_diff(base, head, path);
+        }
+        match self.both(base, head)? {
+            Some((base, head)) => self.source.unified_diff(&base, &head, path),
+            None => Ok(None),
+        }
+    }
+
+    /// For a remote caller, what of the repository is searched for a revision:
+    /// a message that one is not there is then true of a hidden commit too.
+    fn location(&self) -> Option<String> {
+        let location = self.source.location()?;
+        Some(if self.remote {
+            format!("the history of the branches, tags and HEAD of {location}")
+        } else {
+            location
+        })
+    }
+}
+
+impl ChangeSource for CallerSource<'_> {
+    fn merge_base(&self, a: &str, b: &str) -> rdm_kernel::Result<Option<String>> {
+        if !self.remote {
+            return self.source.merge_base(a, b);
+        }
+        match self.both(a, b)? {
+            Some((a, b)) => self.source.merge_base(&a, &b),
+            None => Ok(None),
+        }
+    }
+
+    fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
+        self.source.current_branch()
+    }
+
+    fn is_reachable(&self, commit: &str) -> rdm_kernel::Result<bool> {
+        if !self.remote {
+            return self.source.is_reachable(commit);
+        }
+        Ok(self.commit(commit)?.is_some())
+    }
+}
+
 /// Refuses `rev`, which `input` names, when the call answers somebody other
-/// than the user of this machine and nothing leads to it.
+/// than the user of this machine and `rev` names no commit that something leads
+/// to.
 ///
-/// Whom the call answers is told by its context: an adapter that serves
-/// others sets [`ACCESS_CONTEXT`] on every call, and one without the entry is
-/// not checked. An operation asks this before it reads anything at `rev`, and
-/// before it records it. A revision the source repository does not hold, and a
-/// call with no such repository, pass: the operation words those itself.
+/// For an operation that has to read any commit at the command line, and reads
+/// or records one that it does not resolve through a [`CallerSource`]. It asks
+/// this before it does either. A call for the user of this machine passes, and
+/// so does one with no source repository attached, which the operation words
+/// itself.
 ///
-/// Pass `rev` as the client wrote it. The refusal repeats it, so a resolved
-/// commit would tell the client its ID.
+/// Pass `rev` as it was written, since the refusal repeats it.
 ///
 /// An extension that calls this has to require host API `^0.1.15`, the first
 /// that says what is reachable.
 ///
 /// # Errors
 ///
-/// [`RevisionError::Unreachable`] when no branch, remote-tracking branch or
-/// tag leads to `rev`, nor `HEAD`, and [`RevisionError::Source`] when the
-/// repository cannot say.
-// docs/extension-host.md#the-call-context
-// That the entry is there is the signal, whatever it holds, so a malformed one
-// is checked too. The host cannot tell an adapter that forgot it from one that
-// has no caller but this machine's user: the command line, `rdm op call` and a
-// library that calls the host directly set nothing, and refusing without the
-// entry would break them.
-//
-// docs/guidance/threat-model.md#trust-1--plan-repo-writers-are-trusted
-// A client of `rdm serve` is a network client here, even one that may write
-// through it, and not one of the plan-repo writers that section trusts.
+/// [`RevisionError::Missing`] when `rev` is not there or nothing leads to it,
+/// which it does not tell apart, and [`RevisionError::Source`] when `rev` is an
+/// expression a [`CallerSource`] refuses or the repository cannot say.
 pub fn refuse_unreachable(
     host: &dyn Host,
     rev: &str,
     input: &'static str,
 ) -> Result<(), RevisionError> {
-    if host.context().get(ACCESS_CONTEXT).is_none() {
+    if !is_remote(host) {
         return Ok(());
     }
-    let Ok(source) = attached(host) else {
-        return Ok(());
-    };
-    match resolve(&source, Some(rev), input) {
-        Ok(_) | Err(RevisionError::Missing { .. }) => Ok(()),
-        Err(err) => Err(err),
+    match attached(host) {
+        Ok(source) => resolve(&source, Some(rev), input).map(|_| ()),
+        Err(_) => Ok(()),
     }
 }

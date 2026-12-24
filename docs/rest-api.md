@@ -291,25 +291,43 @@ configure a local `source.repo` on a server only when its clients may.
 
 A repository holds commits that no branch or tag leads to: a stash, which is
 uncommitted work, untracked files included, and what a rebase or a deleted
-branch left behind. Every operation that resolves a source revision which its
-caller names, or which a review recorded, refuses one that names such a commit,
-`409`, before it reads or records it:
+branch left behind. **For a client of the server, those do not exist.** Every
+operation that resolves a source revision for a client holds it to this rule,
+whether the client named it or a document or the configuration did:
+
+1. A revision is a branch, a tag, `HEAD` or another ref, or a commit ID, long or
+   short, followed by nothing but `~`, `^` and digits: `main~2`, `v1^2`. Any
+   other expression is refused, `400`, whatever the repository holds: `^{…}`,
+   `:/…`, `<rev>:<path>`, `@{…}`, `a..b`.
+2. The ref or the ID has to be, or be behind, a branch, a remote-tracking
+   branch, a tag or `HEAD`. If it is not, the answer is the one for a revision
+   that is not there, `404`, in the same words.
+
+Both parts are there because an answer tells something by being different. git
+finds `stash^{/text}` by what a commit's message says, so a client that could
+tell a match from a miss could spell the message out, letter by letter; and a
+status of its own for a hidden commit would confirm its ID the same way. How long
+an answer takes is not evened out.
 
 | Operation | What names the revision |
 |---|---|
-| `tour.show` and [its page](#the-tour-of-a-change) | `base`, `head` |
+| `tour.show` and [its page](#the-tour-of-a-change) | `base`, `head`; without `base`, the project's source branch |
 | `citation.list`, `citation.from`, `citation.to` | `at` |
-| `guidance.list`, `guidance.show` | `at`, `base`, `head`, and the review of `at_review` |
-| `review.start` | the commit of `on: change/<rev>`, `base` |
+| `guidance.list`, `guidance.show` | `at`, `base`, `head`, and the review of `at_review`; without any, the project's source branch |
+| `review.start` | the commit of `on: change/<rev>`, `base`; without `base`, the project's source branch |
 | `review.comment` with `quote` or `intended_path` | the change the review is of, head and base |
 | `review.add-comment` with `anchor` or `intended_path`, `review.edit-comment` with an `anchor`, and [their routes](#review-comments) | the same |
-| `review.update`, `review.edit-comment` and its route | `applied_commit`, when it is a commit of the source repository |
+| `review.update`, `review.edit-comment` and its route | `applied_commit`, looked for in the source repository; what is not found is `400` here |
 | `link.annotations`, `link.backlinks` and [the annotations page](#code-location-annotations) | the revision of an `rdm:src` reference |
+| the same | the revisions of the links and review comments they compare with the reference. One that is not there does not refuse the call: its link is not at a commit that was asked for, and where only the text at it could tell whether the link is about the heading or the lines asked for, the link is listed |
 
-The refusal says to create a branch at the commit, or to name another revision.
-A review of such a commit can still be read, submitted and commented on as a
-whole. At the command line only the tour and the citation commands refuse these
-commits.
+A project's source branch that is not there is refused in each operation's own
+words and with its own status, which are the same for a hidden commit.
+
+A client that misses a commit it knows of needs a branch made at it, in the
+source repository. A review of such a commit can still be read, submitted and
+commented on as a whole. The command line takes every form of revision, and
+there only the tour and the citation commands refuse these commits, saying so.
 
 A refusal is `403`, and its detail names the command to run at the server's
 shell instead. The plan-repo allowlist:
@@ -844,7 +862,8 @@ Every review response also carries the review-level `anchors_degraded` count.
 
 | Request | Status |
 |---------|--------|
-| `anchor` or `intended_path` on a review of a commit that no branch or tag leads to (here or on `PATCH …/comments/:id`, which takes no `intended_path`) | `409` ([why](#policy)) |
+| `anchor` or `intended_path` on a review of a commit that no branch or tag leads to (here or on `PATCH …/comments/:id`, which takes no `intended_path`) | `404` ([why](#policy)) |
+| `applied_commit` that is not found, or that no branch or tag of the source repository leads to (`PATCH …/comments/:id`) | `400` |
 | `document` that is not an item reference | `400` |
 | `document` naming a roadmap, phase, task or plan that does not exist | `404` |
 | `document` on a review that is not a `change/` review, alongside `anchor`, `line`, `intended_path` or a lost-anchor `anchor_state`, or naming a `change/` reference | `400` |
@@ -953,9 +972,8 @@ distinct code or commit link in the body.
 | Status | When |
 |--------|------|
 | `200` | the annotations, or — with no readable source repository — the fail-open note and no list |
-| `400` | `target` missing or empty, not a source-side reference (e.g. `task/x`), or malformed; or the path is a directory or a submodule |
-| `404` | the revision does not resolve in the source repository, or the path does not exist there, or nothing annotates the queried heading and the file does not have it there |
-| `409` | no branch or tag leads to the revision ([why](#policy)). The `annotations` link of a commit that was since rebased away gets this answer |
+| `400` | `target` missing or empty, not a source-side reference (e.g. `task/x`), or malformed; or its revision is an expression a client may not use ([which](#policy)); or the path is a directory or a submodule |
+| `404` | the revision does not resolve in the source repository, or no branch or tag leads to it ([why](#policy)), or the path does not exist there, or nothing annotates the queried heading and the file does not have it there. The `annotations` link of a commit that was since rebased away gets this answer |
 
 **No source repository fails open.** The server reads only a project's
 configured local `source.repo` (never its own working directory or the plan
@@ -999,15 +1017,17 @@ repository made to be costly can make the server send and hold.
 
 **It serves only what a branch or tag leads to.** A revision has to be in the
 history of a branch, a remote-tracking branch, a tag or the source's `HEAD`.
-Any other commit is refused, though the repository holds it: one behind a
-stash, whose uncommitted work would be served, and one that a rebase or a
-deleted branch left behind.
+Any other commit is answered as one that is not there, though the repository
+holds it: one behind a stash, whose uncommitted work would be served, and one
+that a rebase or a deleted branch left behind. [The policy](#policy) says how a
+revision may be written.
 
 | Status | When |
 |--------|------|
 | `200` | the tour, or the form |
-| `404` | the project does not exist, or a revision does not resolve |
-| `409` | the project has no source repository the server can read; a revision names a commit on no branch or tag; or no `base` was given, and there is no default branch or no common commit to start from |
+| `400` | a revision is an expression a client may not use |
+| `404` | the project does not exist, or a revision does not resolve, or no branch or tag leads to it |
+| `409` | the project has no source repository the server can read; or no `base` was given, and there is no default branch or no common commit to start from |
 
 A refused page is the form with the reason.
 

@@ -12,7 +12,10 @@ pub enum Error {
         /// The rejected value, preserved without normalization.
         value: String,
     },
-    /// A source revision operand starts with a dash and could be a Git option.
+    /// A source revision operand is written in a way the source port refuses: it
+    /// starts with a dash and could be a Git option, or it is an expression the
+    /// caller may not use ([`rdm_kernel::Error::InvalidRevisionInput`], whose
+    /// message it prints).
     InvalidChangeRevisionInput(String),
     /// A document's YAML frontmatter could not be read, or could not be
     /// written. The payload names the document when one is known, the
@@ -285,10 +288,9 @@ impl std::fmt::Display for Error {
                 f,
                 "invalid stored change {field} {value:?}: restore a full resolved commit SHA (40 lowercase ASCII hexadecimal characters)"
             ),
-            Error::InvalidChangeRevisionInput(value) => write!(
-                f,
-                "invalid change revision {value:?}: a revision must not start with '-'"
-            ),
+            Error::InvalidChangeRevisionInput(value) => {
+                rdm_kernel::Error::InvalidRevisionInput(value.clone()).fmt(f)
+            }
             Error::FrontmatterParse(e) => {
                 if e.document().is_some() {
                     write!(f, "failed to parse frontmatter in {e}")
@@ -699,6 +701,9 @@ mod tests {
                 |e| matches!(e, Error::FrontmatterParse(_)),
             ),
             (K::InvalidRevisionInput("--output=x".to_string()), |e| {
+                matches!(e, Error::InvalidChangeRevisionInput(_))
+            }),
+            (K::InvalidRevisionInput("main^{/x}".to_string()), |e| {
                 matches!(e, Error::InvalidChangeRevisionInput(_))
             }),
             (K::FrontmatterMissing, |e| {

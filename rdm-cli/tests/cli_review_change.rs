@@ -6783,7 +6783,7 @@ fn backlinks_on_binary_directory_and_submodule_paths_as_before() {
         (
             format!("src/src/lib.rs@{zeros}"),
             format!(
-                "'{zeros}' does not name a commit in the source repository (read from {location}) — fetch it, or name a revision this checkout has"
+                "'{zeros}' does not name a commit in the source repository (read from {location}) — fetch it, or name another"
             ),
         ),
     ] {

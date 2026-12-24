@@ -92,6 +92,7 @@ pub(crate) fn answer(
     let status = match refusal.as_ref().map(|err| err.class) {
         None => 200,
         Some(ErrorClass::NotFound) => 404,
+        Some(ErrorClass::InvalidInput) => 400,
         Some(_) => 409,
     };
     let Asked { base, head, .. } = asked.unwrap_or_default();
@@ -130,6 +131,7 @@ fn is_of_the_range(err: &ExtensionError) -> bool {
         "citations.revision-unreachable",
         "citations.no-default-branch",
         "citations.no-common-base",
+        "citations.invalid-change-revision-input",
     ]
     .contains(&err.code.as_str())
 }

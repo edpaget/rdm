@@ -866,8 +866,13 @@ fn a_commit_no_branch_leads_to_is_read_at_the_command_line() {
     git(&repos.source, &["checkout", "main"]);
     git(&repos.source, &["branch", "--delete", "--force", "gone"]);
 
+    // Only a server limits what an expression may be.
+    let message = git(&repos.source, &["log", "-1", "--format=%s", &gone]).stdout;
+    let message = String::from_utf8(message).unwrap();
+    let searched = format!("{gone}^{{/{}}}", message.trim());
     for args in [
         vec!["show", "--at", &gone],
+        vec!["show", "--at", &searched],
         vec!["show", "--base", &gone, "--head", &on_main],
     ] {
         let shown = repos.guidance(&args);

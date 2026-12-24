@@ -464,8 +464,12 @@ pub enum Error {
     /// A kind's view check refused a stored document. The payload is the
     /// check's own error, and the message is its message.
     ViewRefused(ViewError),
-    /// A source revision operand starts with a dash and could be taken for a
-    /// command-line option by the tool that reads the source repository.
+    /// A source revision operand is written in a way the source port refuses,
+    /// whatever the repository holds. It starts with a dash and could be taken
+    /// for a command-line option by the tool that reads the repository, or it is
+    /// an expression that the caller may not use. The forms the message then
+    /// names are the ones `rdm-extkit`'s `CallerSource` takes from a client of a
+    /// server; the git adapter alone refuses only the dash.
     InvalidRevisionInput(String),
     /// A write was refused before it was staged: a rule the write is subject
     /// to (an extension subscribed to `pre-write`, or a host delivering an
@@ -550,9 +554,14 @@ impl std::fmt::Display for Error {
                 write!(f, "invalid tag '{tag}': a tag cannot be empty")
             }
             Error::ViewRefused(e) => e.fmt(f),
-            Error::InvalidRevisionInput(value) => write!(
+            Error::InvalidRevisionInput(value) if value.starts_with('-') => write!(
                 f,
                 "invalid change revision {value:?}: a revision must not start with '-'"
+            ),
+            Error::InvalidRevisionInput(value) => write!(
+                f,
+                "invalid change revision {value:?}: write a branch, a tag, HEAD or a commit ID, \
+                 with ~<n> or ^<n> after it to go back from there; a server takes no other form"
             ),
             Error::WriteRefused { path, reason } => write!(
                 f,
@@ -622,6 +631,21 @@ mod tests {
         for of_the_command in ["Nothing was written", "re-run the command"] {
             assert!(!text.contains(of_the_command), "{text}");
         }
+    }
+
+    #[test]
+    fn a_refused_revision_says_what_to_write_in_its_place() {
+        let option = Error::InvalidRevisionInput("--all".to_string()).to_string();
+        assert_eq!(
+            option,
+            "invalid change revision \"--all\": a revision must not start with '-'"
+        );
+        let search = Error::InvalidRevisionInput("main^{/x}".to_string()).to_string();
+        assert_eq!(
+            search,
+            "invalid change revision \"main^{/x}\": write a branch, a tag, HEAD or a commit ID, \
+             with ~<n> or ^<n> after it to go back from there; a server takes no other form"
+        );
     }
 
     /// A remote may take a push and its program still be busy when git is

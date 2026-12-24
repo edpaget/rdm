@@ -24,7 +24,7 @@ use rdm_host::{EventDetail, EventName, Pages, Subscription};
 use serde_json::{Value, json};
 
 use ext_fixture::{Fixture, log_of, path_str, starts, trusted_acme};
-use sandbox::git_test_support::git;
+use sandbox::git_test_support::{git, git_command};
 use serve::Served;
 
 /// One non-local read of each built-in extension, and its input, over the
@@ -626,6 +626,13 @@ fn a_repository_created_after_the_server_started_is_found() {
 const SECRET: &str = "// docs/guidance/rules.md#r-1--one-rule\nfn a() { one() } // secret\n\
                       fn b() { one() } // secret\n";
 
+/// `notes.md` as a branch holds it.
+const NOTES: &str = "# Public\n\nfiller\n";
+
+/// `notes.md` as only commits no branch or tag leads to hold it: a section in
+/// lines 3 to 5 that nobody else can know of.
+const SECRET_NOTES: &str = "# Public\n\n## Merger with Acme\n\ntext\n";
+
 /// The source repository of project `p`, with commits that no branch or tag
 /// leads to: a stash of an edited and of an untracked file, and one a deleted
 /// branch left behind.
@@ -640,8 +647,10 @@ struct Hidden {
 }
 
 impl Hidden {
-    /// `main` is the guidance document, then `a.rs`, tagged `v1`, then
-    /// `c.rs`. The stash and the deleted branch edit the document and `a.rs`.
+    /// `main` is the guidance document, then `a.rs` and `notes.md`, tagged
+    /// `v1`, then `c.rs`, with the message `more`. The stash, whose message is
+    /// `merger with Acme`, and the commit of the deleted branch, whose message
+    /// is `hidden`, edit the document, `a.rs` and `notes.md`.
     fn new(fx: &Fixture) -> Hidden {
         attach_source(fx);
         let source = fx.dir("source");
@@ -655,9 +664,11 @@ impl Hidden {
             text.push_str("\nA secret rule.\n");
             std::fs::write(rules, text).unwrap();
             std::fs::write(source.join("a.rs"), SECRET).unwrap();
+            std::fs::write(source.join("notes.md"), SECRET_NOTES).unwrap();
         };
         let shown = "fn a() { one() } // here\nfn b() { one() } // there\nfn only() {}\n";
         std::fs::write(source.join("a.rs"), shown).unwrap();
+        std::fs::write(source.join("notes.md"), NOTES).unwrap();
         commit("code");
         git(&source, &["tag", "v1"]);
         std::fs::write(source.join("c.rs"), "fn c() {}\n").unwrap();
@@ -670,7 +681,15 @@ impl Hidden {
         git(&source, &["branch", "--delete", "--force", "gone"]);
         hide();
         std::fs::write(source.join("b.rs"), SECRET).unwrap();
-        git(&source, &["stash", "push", "--include-untracked"]);
+        // Later than the rest, so that a search of every ref finds it first.
+        let stashed = git_command()
+            .current_dir(&source)
+            .args(["stash", "push", "--include-untracked"])
+            .args(["-m", "merger with Acme"])
+            .env("GIT_COMMITTER_DATE", "2099-01-01T00:00:00Z")
+            .output()
+            .unwrap();
+        assert!(stashed.status.success(), "{stashed:?}");
         Hidden {
             stash: sha_in(&source, "stash"),
             untracked: sha_in(&source, "stash^3"),
@@ -704,15 +723,78 @@ impl Hidden {
         ]
     }
 
+    /// What git makes of `rev`: the commit it names, or `None`. git takes a
+    /// full ID for a name whether or not there is such an object, so all but a
+    /// range and a path is asked for as a commit.
+    fn resolved(&self, rev: &str) -> Option<String> {
+        let mut args = vec!["rev-parse"];
+        let peeled = format!("{rev}^{{object}}");
+        if rev.contains("..") {
+            args.push(rev);
+        } else if rev.contains(':') {
+            args.extend(["--verify", "--quiet", rev]);
+        } else {
+            args.extend(["--verify", "--quiet", &peeled]);
+        }
+        let mut cmd = git_command();
+        let out = cmd.current_dir(&self.source).args(args).output().unwrap();
+        let named = String::from_utf8(out.stdout).unwrap().trim().to_string();
+        out.status.success().then_some(named)
+    }
+
+    /// Pairs of a right and a wrong guess at what the repository hides, which
+    /// git tells apart: each right one resolves, and each wrong one to nothing,
+    /// or, where the pattern names one too, to a commit of `main`.
+    fn guesses(&self) -> Vec<(String, String)> {
+        let gone = self.dangling.as_str();
+        let short = &gone[..7];
+        let other = (0..16)
+            .map(|digit| format!("{}{digit:x}", &gone[..6]))
+            .find(|id| self.resolved(id).is_none())
+            .unwrap();
+        let mut pairs: Vec<(String, String)> = [
+            ("stash", "nope"),
+            ("stash^3", "stash^4"),
+            ("stash~1", "nope~1"),
+            ("refs/stash", "refs/nope"),
+            (gone, &"f".repeat(40)),
+            (short, &other),
+            ("stash^{/merger.with.A}", "stash^{/merger.with.B}"),
+            (RIGHT_OR_PUBLIC, WRONG_OR_PUBLIC),
+            // `:/` takes all that follows it for the pattern, what rdm adds to
+            // a revision too, so the last alternative is one nothing matches.
+            (":/merger.with.A|zz", ":/merger.with.B|zz"),
+            (":/merger.with.A|code|zz", ":/merger.with.B|code|zz"),
+            ("stash@{0}", "stash@{9}"),
+            ("main..stash", "main..nope"),
+            ("stash:a.rs", "nope:a.rs"),
+            ("stash^{tree}", "nope^{tree}"),
+        ]
+        .map(|(right, wrong)| (right.to_string(), wrong.to_string()))
+        .into();
+        for (right, wrong) in [("hidd", "hidx"), ("hidd|^more", "hidx|^more")] {
+            pairs.push((
+                format!("{gone}^{{/{right}}}"),
+                format!("{gone}^{{/{wrong}}}"),
+            ));
+        }
+        for (right, wrong) in &pairs {
+            let hidden = self.resolved(right);
+            assert!(hidden.is_some(), "{right} names nothing");
+            let public = [("|^more", "main"), ("|code", "v1")]
+                .into_iter()
+                .find(|(pattern, _)| wrong.contains(pattern))
+                .map(|(_, rev)| self.sha(rev));
+            assert_eq!(self.resolved(wrong), public, "{wrong}");
+            assert_ne!(hidden, public, "{right}");
+        }
+        pairs
+    }
+
     /// Requires that `resp`, answering a request that named `rev`, refuses it
-    /// and gives away neither what it holds nor its ID.
-    fn assert_refused(&self, resp: &serve::Response, rev: &str, asked: &str) {
-        assert_eq!(resp.status, 409, "{asked}: {}", resp.body);
-        assert!(
-            resp.body.contains("create a branch"),
-            "{asked}: {}",
-            resp.body
-        );
+    /// with `status` and gives away neither what it holds nor its ID.
+    fn assert_refused(&self, resp: &serve::Response, status: u16, rev: &str, asked: &str) {
+        assert_eq!(resp.status, status, "{asked}: {}", resp.body);
         assert!(!resp.body.contains("secret"), "{asked}: {}", resp.body);
         for id in [&self.stash, &self.untracked, &self.dangling] {
             let told = id != rev && resp.body.contains(id.as_str());
@@ -720,6 +802,12 @@ impl Hidden {
         }
     }
 }
+
+/// A right guess at the stash's message, and a wrong one that goes on to a
+/// commit of `main`. The stash's other commits hold `more` too, but no line of
+/// theirs starts with it, so which one git finds does not depend on their dates.
+const RIGHT_OR_PUBLIC: &str = "stash^{/merger.with.A|^more}";
+const WRONG_OR_PUBLIC: &str = "stash^{/merger.with.B|^more}";
 
 /// The commit `rev` names in the repository `source`.
 fn sha_in(source: &Path, rev: &str) -> String {
@@ -734,13 +822,37 @@ fn answer(served: &Served, op: &str, input: &Value) -> Value {
     resp.json()["output"].clone()
 }
 
-/// `POST /ops/<op>`, requiring that it refuses `rev`, which `named` names.
-fn refused(served: &Served, hidden: &Hidden, op: &str, input: &Value, rev: &str, named: &str) {
+/// `POST /ops/<op>`, requiring that it refuses `rev` with `status`, in a
+/// message that holds `named`.
+fn refused(
+    served: &Served,
+    hidden: &Hidden,
+    (op, input): (&str, &Value),
+    status: u16,
+    rev: &str,
+    named: &str,
+) {
     let resp = served.post(&format!("/ops/{op}"), input);
     let asked = format!("{op} {input}");
-    hidden.assert_refused(&resp, rev, &asked);
+    hidden.assert_refused(&resp, status, rev, &asked);
     let detail = resp.json()["detail"].as_str().unwrap().to_string();
-    assert!(detail.contains(&format!("`{named}`")), "{asked}: {detail}");
+    assert!(detail.contains(named), "{asked}: {detail}");
+}
+
+/// `text` as a value in a query.
+fn in_query(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(byte).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// The status and the body of `resp`, with what it repeats of `rev` left out.
+fn without(resp: &serve::Response, rev: &str) -> String {
+    let body = resp.body.replace(rev, "REV").replace(&in_query(rev), "REV");
+    format!("{} {body}", resp.status)
 }
 
 /// Creates the plan `pl` of task `t`, for change reviews to implement.
@@ -774,9 +886,15 @@ const FORMATS: [&str; 3] = ["text/html", "application/hal+json", "application/js
 
 /// `GET` the annotations page of `target`.
 fn annotations(served: &Served, target: &str, media: &str) -> serve::Response {
-    let target = target.replace('^', "%5E");
-    let path = format!("/projects/p/annotations?target={target}");
+    let path = format!("/projects/p/annotations?target={}", in_query(target));
     served.get(&path, media)
+}
+
+/// `GET` the tour page of the range `base..head`.
+fn tour_page(served: &Served, base: &str, head: &str, media: &str) -> serve::Response {
+    let (base, head) = (in_query(base), in_query(head));
+    let path = "/x/citations/projects/p/tour";
+    served.get(&format!("{path}?base={base}&head={head}"), media)
 }
 
 /// Whoever may read from the server reads what the repository's branches and tags
@@ -787,11 +905,7 @@ fn a_commit_on_no_branch_or_tag_is_not_served() {
     let fx = Fixture::new();
     let hidden = Hidden::new(&fx);
     let served = Served::start(&fx, &[]);
-    let page = |base: &str, head: &str, media: &str| {
-        let path = "/x/citations/projects/p/tour";
-        let query = format!("?base={base}&head={head}").replace('^', "%5E");
-        served.get(&format!("{path}{query}"), media)
-    };
+    let page = |base: &str, head: &str, media: &str| tour_page(&served, base, head, media);
     // One operation reading `rev` by each input that names a revision.
     let calls = |rev: &str| {
         [
@@ -815,16 +929,18 @@ fn a_commit_on_no_branch_or_tag_is_not_served() {
         for media in ["text/html", "application/json"] {
             for (base, head) in [("main", rev), (rev, "main")] {
                 let resp = page(base, head, media);
-                assert_eq!(resp.status, 409, "{base} {head}: {}", resp.body);
-                assert!(!resp.body.contains("secret"), "{}", resp.body);
-                assert!(resp.body.contains("create a branch"), "{}", resp.body);
+                hidden.assert_refused(&resp, 404, rev, &format!("{base} {head} as {media}"));
             }
         }
-        for (op, input) in calls(rev) {
-            let resp = served.post(&format!("/ops/{op}"), &input);
-            assert_eq!(resp.status, 409, "{op} {input}: {}", resp.body);
-            assert!(!resp.body.contains("secret"), "{}", resp.body);
+        for ((op, input), named) in calls(rev).iter().zip(["head", "base", "at", "at", "at"]) {
+            let named = format!("`{named}`");
+            refused(&served, &hidden, (op, input), 404, rev, &named);
         }
+    }
+    let form = page("main", "main^{commit}", "text/html");
+    assert_eq!(form.status, 400, "{}", form.body);
+    for part in ["<form", "a commit ID, with ~"] {
+        assert!(form.body.contains(part), "{part}: {}", form.body);
     }
     let first = hidden.sha("main~2");
     for rev in ["main", "HEAD", "v1", "v1^0", &first] {
@@ -852,15 +968,15 @@ fn older_operations_refuse_a_commit_on_no_branch_or_tag() {
     create_plan(&fx);
     let served = Served::start(&fx, &[]);
     let refused = |op: &str, input: Value, rev: &str, named: &str| {
-        refused(&served, &hidden, op, &input, rev, named);
+        refused(&served, &hidden, (op, &input), 404, rev, named);
     };
     for rev in hidden.revisions() {
         for op in ["guidance.list", "guidance.show"] {
-            refused(op, json!({ "project": "p", "at": rev }), rev, "at");
+            refused(op, json!({ "project": "p", "at": rev }), rev, "`at`");
             let range =
                 |base: &str, head: &str| json!({ "project": "p", "base": base, "head": head });
-            refused(op, range(rev, "main"), rev, "base");
-            refused(op, range("main", rev), rev, "head");
+            refused(op, range(rev, "main"), rev, "`base`");
+            refused(op, range("main", rev), rev, "`head`");
         }
         let start = |head: &str, base: &str| {
             json!({
@@ -868,8 +984,8 @@ fn older_operations_refuse_a_commit_on_no_branch_or_tag() {
                 "implements": "plan/pl", "author": "me",
             })
         };
-        refused("review.start", start(rev, "main~1"), rev, "on");
-        refused("review.start", start("main", rev), rev, "base");
+        refused("review.start", start(rev, "main~1"), rev, "`on`");
+        refused("review.start", start("main", rev), rev, "`base`");
 
         let mut targets = vec![format!("rdm:src/a.rs@{rev}")];
         // Only an ID names a commit there.
@@ -879,11 +995,11 @@ fn older_operations_refuse_a_commit_on_no_branch_or_tag() {
         for target in targets {
             for op in ["link.annotations", "link.backlinks"] {
                 let input = json!({ "project": "p", "reference": target });
-                refused(op, input, rev, "reference");
+                refused(op, input, rev, rev);
             }
             for media in FORMATS {
                 let resp = annotations(&served, &target, media);
-                hidden.assert_refused(&resp, rev, &format!("{target} as {media}"));
+                hidden.assert_refused(&resp, 404, rev, &format!("{target} as {media}"));
             }
         }
     }
@@ -915,14 +1031,9 @@ fn a_review_of_an_unreachable_commit_is_not_read_from_its_repository() {
         };
         // The review names the commit, so the refusal may too.
         let refused = |op: &str, fields: Value| {
-            refused(
-                &served,
-                &hidden,
-                op,
-                &on_review(fields),
-                commit,
-                "review_id",
-            );
+            let input = on_review(fields);
+            let named = "`review_id`";
+            refused(&served, &hidden, (op, &input), 404, commit, named);
         };
         let comments = || {
             let shown = answer(&served, "review.show", &on_review(json!({})));
@@ -977,8 +1088,21 @@ fn a_recorded_guidance_revision_is_held_to_the_same_rule() {
     let served = Served::start(&fx, &[]);
     for op in ["guidance.list", "guidance.show"] {
         let input = json!({ "project": "p", "at_review": review });
-        refused(&served, &hidden, op, &input, gone, "at");
+        refused(&served, &hidden, (op, &input), 404, gone, "`at_review`");
     }
+}
+
+/// A submitted review of `main` with one comment that asks for a change: its
+/// id.
+fn review_to_apply(fx: &Fixture) -> String {
+    let review = start_review(fx, "main~1", "main", &[]);
+    let mut comment = vec!["review", "comment", &review, "--body", "Fix it."];
+    comment.extend(["--no-edit", "--project", "p"]);
+    fx.run_ok(&comment);
+    let mut submit = vec!["review", "submit", &review, "--verdict", "request-changes"];
+    submit.extend(["--body", "No.", "--no-edit", "--project", "p"]);
+    fx.run_ok(&submit);
+    review
 }
 
 #[test]
@@ -986,14 +1110,8 @@ fn an_applied_commit_has_to_be_reachable() {
     let fx = Fixture::new();
     let hidden = Hidden::new(&fx);
     create_plan(&fx);
-    let review = start_review(&fx, "main~1", "main", &[]);
+    let review = review_to_apply(&fx);
     let review = review.as_str();
-    let mut comment = vec!["review", "comment", review, "--body", "Fix it."];
-    comment.extend(["--no-edit", "--project", "p"]);
-    fx.run_ok(&comment);
-    let mut submit = vec!["review", "submit", review, "--verdict", "request-changes"];
-    submit.extend(["--body", "No.", "--no-edit", "--project", "p"]);
-    fx.run_ok(&submit);
 
     let served = Served::start(&fx, &[]);
     let input = |rev: &str| json!({ "project": "p", "review_id": review, "comment": 1, "applied_commit": rev });
@@ -1013,10 +1131,12 @@ fn an_applied_commit_has_to_be_reachable() {
     };
     for rev in hidden.revisions() {
         for op in ["review.update", "review.edit-comment"] {
-            refused(&served, &hidden, op, &input(rev), rev, "applied_commit");
+            let input = input(rev);
+            refused(&served, &hidden, (op, &input), 400, rev, "`applied_commit`");
+            refused(&served, &hidden, (op, &input), 400, rev, "over a server");
         }
         let resp = patch(rev);
-        hidden.assert_refused(&resp, rev, &format!("PATCH {rev}"));
+        hidden.assert_refused(&resp, 400, rev, &format!("PATCH {rev}"));
         assert!(resp.body.contains("`applied_commit`"), "{}", resp.body);
     }
     assert_eq!(applied(), Value::Null);
@@ -1028,6 +1148,253 @@ fn an_applied_commit_has_to_be_reachable() {
     let resp = patch("v1");
     assert_eq!(resp.status, 200, "{}", resp.body);
     assert_eq!(applied(), hidden.sha("v1"));
+}
+
+/// Whether an answer is `404`, `409` or `200` tells as much as a text does: a
+/// client that can tell a right guess from a wrong one reads a hidden commit's
+/// message, or its ID, one letter at a time.
+#[test]
+fn an_answer_does_not_tell_a_hidden_commit_from_none() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    create_plan(&fx);
+    let review = review_to_apply(&fx);
+    let served = Served::start(&fx, &[]);
+    // Every request that names `rev`, with what it is.
+    let ask = |rev: &str| {
+        let mut calls = Vec::new();
+        for op in ["guidance.list", "guidance.show"] {
+            calls.push((op, "at", json!({ "at": rev })));
+            calls.push((op, "base", json!({ "base": rev, "head": "main" })));
+            calls.push((op, "head", json!({ "base": "main", "head": rev })));
+        }
+        calls.push(("tour.show", "base", json!({ "base": rev, "head": "main" })));
+        calls.push(("tour.show", "head", json!({ "head": rev })));
+        calls.push(("citation.list", "at", json!({ "at": rev })));
+        let from = json!({ "at": rev, "path": "a.rs" });
+        calls.push(("citation.from", "at", from));
+        let to = json!({ "at": rev, "target": "docs/guidance/rules.md" });
+        calls.push(("citation.to", "at", to));
+        let [path, commit] = [format!("rdm:src/a.rs@{rev}"), format!("rdm:src@{rev}")];
+        for op in ["link.annotations", "link.backlinks"] {
+            calls.push((op, "path", json!({ "reference": path })));
+            calls.push((op, "commit", json!({ "reference": commit })));
+        }
+        let start = |head: &str, base: &str| {
+            json!({
+                "on": format!("change/{head}"), "base": base, "implements": "plan/pl",
+                "author": "me",
+            })
+        };
+        calls.push(("review.start", "on", start(rev, "main~1")));
+        calls.push(("review.start", "base", start("main", rev)));
+        let applied = json!({ "review_id": review, "comment": 1, "applied_commit": rev });
+        calls.push(("review.update", "applied_commit", applied));
+        let mut told: Vec<(String, String)> = calls
+            .into_iter()
+            .map(|(op, what, mut input)| {
+                input["project"] = json!("p");
+                let resp = served.post(&format!("/ops/{op}"), &input);
+                (format!("{op} {what}"), without(&resp, rev))
+            })
+            .collect();
+        for (what, resp) in [
+            (
+                "tour page base",
+                tour_page(&served, rev, "main", "application/json"),
+            ),
+            (
+                "tour page head",
+                tour_page(&served, "main", rev, "application/json"),
+            ),
+            (
+                "annotations page",
+                annotations(&served, &path, "application/json"),
+            ),
+        ] {
+            told.push((what.to_string(), without(&resp, rev)));
+        }
+        told
+    };
+    let mut differ = Vec::new();
+    for (right, wrong) in hidden.guesses() {
+        for ((what, of_right), (_, of_wrong)) in ask(&right).into_iter().zip(ask(&wrong)) {
+            if of_right != of_wrong {
+                differ.push(format!(
+                    "{what}: {right}: {of_right}\n  {wrong}: {of_wrong}"
+                ));
+            }
+        }
+    }
+    assert!(differ.is_empty(), "{}\n{}", differ.len(), differ.join("\n"));
+}
+
+/// Creates task `slug`, whose body links `target`, as a client.
+fn create_linking_task(served: &Served, slug: &str, target: &str) {
+    let body = format!("See [x]({target}).");
+    let input = json!({ "project": "p", "slug": slug, "title": slug, "body": body });
+    answer(served, "task.create", &input);
+}
+
+/// The names of `listed` that `op` lists for the location `reference`.
+fn listed_at(served: &Served, op: &str, reference: &str, listed: &[&str]) -> Vec<String> {
+    let input = json!({ "project": "p", "reference": reference });
+    let found = answer(served, op, &input).to_string();
+    let listed = listed.iter().map(ToString::to_string);
+    listed
+        .filter(|name| found.contains(&format!("{name}\"")))
+        .collect()
+}
+
+/// A client writes the revision into a document, and asks what the document
+/// refers to.
+#[test]
+fn a_written_link_does_not_probe_a_hidden_commit() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    hidden.guesses();
+    let served = Served::start(&fx, &[]);
+    for (slug, rest) in [
+        ("right-heading", "@stash#merger-with-acme".to_string()),
+        ("wrong-heading", "@stash#merger-with-other".to_string()),
+        ("right-message", format!("@{RIGHT_OR_PUBLIC}")),
+        ("wrong-message", format!("@{WRONG_OR_PUBLIC}")),
+        ("before-stash", "@stash~1".to_string()),
+        ("on-main", "@main".to_string()),
+        ("right-public", "@v1#public".to_string()),
+        ("wrong-public", "@v1#private".to_string()),
+    ] {
+        create_linking_task(&served, slug, &format!("rdm:src/notes.md{rest}"));
+    }
+    let headings = ["task/right-heading", "task/wrong-heading"];
+    let commits = [
+        "task/right-message",
+        "task/wrong-message",
+        "task/before-stash",
+        "task/on-main",
+    ];
+    let public = ["task/right-public", "task/wrong-public"];
+    let mut wrong = Vec::new();
+    for op in ["link.annotations", "link.backlinks"] {
+        let mut check = |query: &str, asked: &[&str], expected: &[&str]| {
+            let query = format!("rdm:src/notes.md{query}");
+            let listed = listed_at(&served, op, &query, asked);
+            if listed != expected {
+                wrong.push(format!("{op} {query}: {listed:?}, not {expected:?}"));
+            }
+        };
+        // A line in the hidden section, and one outside.
+        check("#L3", &headings, &headings);
+        check("#L1", &headings, &headings);
+        check("@main", &commits, &["task/on-main"]);
+        check("#L1", &public, &["task/right-public"]);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// At the command line the stash is the user's own, and rdm says what is in it.
+#[test]
+fn the_command_line_tells_what_a_hidden_commit_holds() {
+    let fx = Fixture::new();
+    Hidden::new(&fx);
+    let served = Served::start(&fx, &[]);
+    for (slug, heading) in [
+        ("right", "merger-with-acme"),
+        ("wrong", "merger-with-other"),
+    ] {
+        let target = format!("rdm:src/notes.md@stash#{heading}");
+        create_linking_task(&served, slug, &target);
+    }
+    drop(served);
+    let mut args = vec!["backlinks", "rdm:src/notes.md#L3", "--project", "p"];
+    args.extend(["--format", "json"]);
+    let found = fx.run_json(&args).to_string();
+    assert!(found.contains("task/right"), "{found}");
+    assert!(!found.contains("task/wrong"), "{found}");
+
+    for (rev, way_out) in [("stash", "create a branch"), ("nope", "fetch it")] {
+        let mut cmd = fx.rdm();
+        cmd.args(["tour", "--head", rev, "--project", "p"]);
+        let out = cmd.output().unwrap();
+        assert!(!out.status.success(), "{rev}");
+        let said = String::from_utf8(out.stderr).unwrap();
+        assert!(said.contains(way_out), "{rev}: {said}");
+    }
+}
+
+/// The review is of a commit that was rebased away, and what it says is on
+/// record. The client chooses the heading it asks for.
+#[test]
+fn a_queried_heading_does_not_probe_a_reviewed_hidden_commit() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    create_plan(&fx);
+    let review = start_review(&fx, "main~1", &hidden.dangling, &[]);
+    let mut comment = vec!["review", "comment", &review, "--body", "Not yet."];
+    comment.extend(["--path", "notes.md", "--quote", "## Merger with Acme"]);
+    comment.extend(["--no-edit", "--project", "p"]);
+    fx.run_ok(&comment);
+    let served = Served::start(&fx, &[]);
+    let mut wrong = Vec::new();
+    for op in ["link.annotations", "link.backlinks"] {
+        for heading in ["merger-with-acme", "merger-with-other"] {
+            let reference = format!("rdm:src/notes.md#{heading}");
+            let input = json!({ "project": "p", "reference": reference });
+            let resp = served.post(&format!("/ops/{op}"), &input);
+            if resp.status != 200 || !resp.body.contains(&review) {
+                wrong.push(format!("{op} {heading}: {} {}", resp.status, resp.body));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A client may set the branch that an operation starts from when its call
+/// names no revision.
+#[test]
+fn a_project_s_source_branch_does_not_probe_a_hidden_commit() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    hidden.guesses();
+    create_plan(&fx);
+    let source = &hidden.source;
+    git(source, &["checkout", "-b", "ahead"]);
+    std::fs::write(source.join("d.rs"), "fn d() {}\n").unwrap();
+    git(source, &["add", "--all"]);
+    git(source, &["commit", "-m", "ahead"]);
+    let served = Served::start(&fx, &[]);
+    let ask = |branch: &str| {
+        let update = json!({ "name": "p", "source_branch": branch });
+        answer(&served, "project.update", &update);
+        [
+            ("tour.show", json!({ "project": "p" })),
+            (
+                "review.start",
+                json!({
+                    "project": "p", "on": "change/ahead", "implements": "plan/pl", "author": "me",
+                }),
+            ),
+            ("guidance.show", json!({ "project": "p" })),
+        ]
+        .map(|(op, input)| (op, served.post(&format!("/ops/{op}"), &input)))
+    };
+    let mut differ = Vec::new();
+    for (right, wrong) in [
+        ("stash", "nope"),
+        ("stash^{/merger.with.A}", "stash^{/merger.with.B}"),
+        (RIGHT_OR_PUBLIC, WRONG_OR_PUBLIC),
+    ] {
+        for ((op, of_right), (_, of_wrong)) in ask(right).into_iter().zip(ask(wrong)) {
+            let [of_right, of_wrong] = [without(&of_right, right), without(&of_wrong, wrong)];
+            if of_right != of_wrong {
+                differ.push(format!("{op}: {right}: {of_right}\n  {wrong}: {of_wrong}"));
+            }
+        }
+    }
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
+    for (op, resp) in ask("main") {
+        assert_eq!(resp.status, 200, "{op}: {}", resp.body);
+    }
 }
 
 #[test]

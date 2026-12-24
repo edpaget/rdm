@@ -22,7 +22,8 @@
 //!
 //! Documents are read and written through a [`HostStore`]. A `change/`
 //! review's anchors are read through the source the caller attached
-//! ([`HostChangeSource`]). Starting a `change/` review, following one,
+//! ([`HostChangeSource`]), and what a caller names in it through a
+//! [`CallerSource`]. Starting a `change/` review, following one,
 //! deriving a comment's anchor in source, and resolving an applied commit
 //! read the caller's repositories, which reach an operation through the
 //! workspace ports; until those are attached, such input is refused as
@@ -46,7 +47,7 @@ use rdm_extkit::schema::{
     array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
     strings, with_contributed,
 };
-use rdm_extkit::source::refuse_unreachable;
+use rdm_extkit::source::{CallerSource, is_remote, refuse_unreachable};
 use rdm_host::adapter::printed_format;
 use rdm_host::semver::VersionReq;
 use rdm_host::{
@@ -55,6 +56,7 @@ use rdm_host::{
     ViewRequest,
 };
 use rdm_kernel::kind::DocRef;
+use rdm_kernel::source::SourceRepo;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -1018,19 +1020,20 @@ fn core(err: impl Into<crate::Error>) -> ExtensionError {
     err.into().into_extension_error()
 }
 
-/// The workspace's source repository a `change/` review reads, or why there
-/// is none (as the caller found it).
-fn change_source(host: &dyn Host) -> Result<HostChangeSource<'_>, ExtensionError> {
+/// The workspace's source repository, for the caller to start a `change/`
+/// review in or place a comment in, or why there is none (as the caller found
+/// it).
+fn change_source(host: &dyn Host) -> Result<CallerSource<'_>, ExtensionError> {
     match anchor_source(host) {
-        Ok(Some(source)) => Ok(source),
+        Ok(Some(_)) => Ok(CallerSource::new(host)),
         Ok(None) => Err(KIT.invalid_input("no source repository is attached to this call")),
         Err(reason) => Err(KIT.invalid_input(reason)),
     }
 }
 
 /// Refuses to look into the commits a `change/` review of `target` is of when
-/// the call answers somebody else and nothing leads to one of them. A plan
-/// item's review reads no source.
+/// the call answers somebody else and one of them is not there or nothing leads
+/// to it. A plan item's review reads no source.
 // docs/rest-api.md#policy
 // Every operation given a place in the reviewed source calls this before it
 // looks there or stores the place: what is said of a quote or a path that the
@@ -1057,13 +1060,13 @@ struct StartEnv<'s, 'h> {
 
 impl<'s> crate::ops::StartEnv for StartEnv<'s, '_> {
     type Error = ExtensionError;
-    type Source = HostChangeSource<'s>;
+    type Source = CallerSource<'s>;
 
     fn core(&self, err: crate::Error) -> ExtensionError {
         core(err)
     }
 
-    fn source(&self) -> Result<HostChangeSource<'s>, ExtensionError> {
+    fn source(&self) -> Result<CallerSource<'s>, ExtensionError> {
         let store: &'s HostStore<'_> = self.store;
         change_source(store.host_ref())
     }
@@ -1097,8 +1100,9 @@ fn conflicts(pairs: &[(&str, bool, &str, bool)]) -> Result<(), ExtensionError> {
 /// `review update`'s applied commit `sha` resolved for a review of
 /// `target`: in the plan repo through the store, and in the workspace's
 /// source role, as the command looks for it, with the command's refusal
-/// when it resolves in neither, and the one of a source commit that nothing
-/// leads to when the call answers somebody else.
+/// when it resolves in neither. When the call answers somebody else, a source
+/// commit that nothing leads to resolves as little as a missing one, and the
+/// refusal says so of both.
 fn applied_commit_in(
     store: &HostStore<'_>,
     target: &ReviewTarget,
@@ -1120,9 +1124,12 @@ fn applied_commit_in(
             "the caller attached no plan repository location".to_string(),
         ),
     };
+    // docs/rest-api.md#policy
+    // A hidden source commit is a miss like any other here, so the plan repo is
+    // tried after both and one refusal answers both.
+    let caller_source = CallerSource::new(host);
     let source_resolve = |rev: &str| -> rdm_core::error::Result<Option<String>> {
-        host.repo_rev_parse(RepoRole::Source, rev)
-            .map_err(|e| rdm_core::error::Error::Git(e.to_string()))
+        Ok(caller_source.rev_parse(rev)?)
     };
     let source = match host.repo_location(RepoRole::Source) {
         Some(Ok(location))
@@ -1140,19 +1147,26 @@ fn applied_commit_in(
             "the caller attached no source repository".to_string(),
         ),
     };
-    let (commit, repo) = crate::ops::resolve_applied_commit(target, sha, plan, source)
+    crate::ops::resolve_applied_commit(target, sha, plan, source)
         .map_err(core)?
-        .map_err(|refusal| KIT.invalid_input(refusal))?;
-    // docs/rest-api.md#policy
-    // Checked as given: the resolved commit would be told in the refusal.
-    if repo == crate::model::CommitRepo::Source {
-        refuse_unreachable(host, sha, "applied_commit").map_err(|err| KIT.revision(err))?;
-    }
-    Ok((commit, repo))
+        .map_err(|mut refusal| {
+            if is_remote(host) {
+                refusal.push_str(
+                    " — over a server, a commit of the source repository counts only when a \
+                     branch, a tag or its HEAD leads to it",
+                );
+            }
+            KIT.invalid_input(refusal)
+        })
 }
 
 /// What a `change/` review's anchors read: the workspace's source role, or
 /// why there is none.
+// docs/change-reviews.md#the-target
+// Not the caller's view of it, so that a review of a rebased change still shows
+// where its comments stand. What is read is where a quote on record stands in a
+// commit on record: a client can add none to a commit it is not told of
+// (`refuse_unreachable_change`), so it cannot try guesses.
 fn anchor_source(host: &dyn Host) -> Result<Option<HostChangeSource<'_>>, String> {
     if host.repo_attached(RepoRole::Source, rdm_host::RepoFacet::Changes) {
         return Ok(Some(HostChangeSource::new(host, RepoRole::Source)));

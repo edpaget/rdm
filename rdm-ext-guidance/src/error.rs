@@ -7,7 +7,6 @@
 use std::fmt;
 
 use rdm_extkit::glob::PathError;
-use rdm_extkit::source::RevisionError;
 use rdm_host::{ErrorClass, ExtensionError};
 
 use crate::KIT;
@@ -28,18 +27,6 @@ pub enum RevisionRole {
     DefaultBranch,
 }
 
-impl RevisionRole {
-    /// The input that names another revision in its place.
-    #[must_use]
-    pub fn input(self) -> &'static str {
-        match self {
-            RevisionRole::Base => "base",
-            RevisionRole::Head => "head",
-            RevisionRole::At | RevisionRole::AtReview | RevisionRole::DefaultBranch => "at",
-        }
-    }
-}
-
 /// Errors the guidance operations return.
 #[derive(Debug)]
 pub enum Error {
@@ -54,7 +41,8 @@ pub enum Error {
     /// A range asked of a host that attaches no way to compare two revisions
     /// of the source repository, as `rdm serve`'s does not.
     RangeUnavailable,
-    /// A revision the source repository does not hold.
+    /// A revision the source repository does not hold, as far as it tells the
+    /// caller.
     RevisionMissing {
         /// The revision as given.
         rev: String,
@@ -63,12 +51,6 @@ pub enum Error {
         /// The repository looked in.
         location: String,
     },
-    /// A revision nothing leads to, refused to a caller other than the user
-    /// of this machine. Never [`RevisionError::Missing`]: a revision the
-    /// repository does not hold is [`RevisionMissing`](Self::RevisionMissing),
-    /// worded by its role. [`From`] makes a repository that could not be asked
-    /// a [`Core`](Self::Core) instead.
-    Revision(RevisionError),
     /// Files at the guidance location that are not valid guidance
     /// documents.
     InvalidDocuments(Vec<Problem>),
@@ -136,7 +118,6 @@ impl fmt::Display for Error {
                 };
                 write!(f, "{what} `{rev}` is not in {location} — {next}")
             }
-            Error::Revision(err) => fmt::Display::fmt(err, f),
             Error::InvalidDocuments(problems) => {
                 f.write_str("the project's guidance is invalid:")?;
                 for problem in problems {
@@ -170,7 +151,6 @@ impl std::error::Error for Error {
             // Transparent: the core error's own source, not the core error,
             // so a chain does not print its message twice.
             Error::Core(err) => std::error::Error::source(err),
-            Error::Revision(err) => std::error::Error::source(err),
             _ => None,
         }
     }
@@ -188,15 +168,6 @@ impl From<rdm_kernel::Error> for Error {
     }
 }
 
-impl From<RevisionError> for Error {
-    fn from(err: RevisionError) -> Self {
-        match err {
-            RevisionError::Source(err) => err.into(),
-            err => Error::Revision(err),
-        }
-    }
-}
-
 impl From<PathError> for Error {
     fn from(PathError { path, reason }: PathError) -> Self {
         Error::InvalidPath { path, reason }
@@ -208,7 +179,6 @@ impl From<Error> for ExtensionError {
     fn from(err: Error) -> ExtensionError {
         let (code, class) = match err {
             Error::Core(err) => return KIT.core(err),
-            Error::Revision(err) => return KIT.revision(err),
             Error::NoSourceRepo { .. } => ("no-source-repo", ErrorClass::Refused),
             Error::RangeUnavailable => ("range-unavailable", ErrorClass::Refused),
             Error::RevisionMissing { .. } => ("revision-missing", ErrorClass::NotFound),
@@ -265,17 +235,6 @@ mod tests {
                 "guidance.revision-missing",
                 ErrorClass::NotFound,
                 &["default branch", "`v9`", "/src/demo", "`at`"],
-            ),
-            (
-                RevisionError::Unreachable {
-                    rev: "stash".to_string(),
-                    location: "/src/demo".to_string(),
-                    input: RevisionRole::Head.input(),
-                }
-                .into(),
-                "guidance.revision-unreachable",
-                ErrorClass::Refused,
-                &["`stash`", "/src/demo", "create a branch", "`head`"],
             ),
             (
                 Error::InvalidDocuments(vec![

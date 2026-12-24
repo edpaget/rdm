@@ -13,13 +13,12 @@ use rdm_extkit::items::{Calls, PlanItems};
 use rdm_extkit::schema::{
     array_of, described, enum_of, object, object_with, project, slug, string, strings,
 };
-use rdm_extkit::source::{attached, location, refuse_unreachable};
+use rdm_extkit::source::{CallerSource, attached, location};
 use rdm_extkit::status::{default_branch, global_config, repo_config, source_default_branch};
 use rdm_host::semver::VersionReq;
 use rdm_host::{
-    AdapterHints, CommandHint, Extension, ExtensionError, FlagHint, Host, HostChangeSource,
-    HostStore, HostWorktreeRepo, Manifest, OperationSpec, RepoFacet, RepoRole, View, ViewRequest,
-    Warning,
+    AdapterHints, CommandHint, Extension, ExtensionError, FlagHint, Host, HostStore,
+    HostWorktreeRepo, Manifest, OperationSpec, RepoFacet, RepoRole, View, ViewRequest, Warning,
 };
 use rdm_kernel::source::{SourceListing, SourceRepo, WorktreeRepo};
 use rdm_kernel::store::Store;
@@ -172,21 +171,20 @@ struct SelectionInput {
 }
 
 /// The project's source repository, or why there is none to read.
-fn source(host: &dyn Host) -> Result<HostChangeSource<'_>, Error> {
+// docs/rest-api.md#policy
+// Every revision a selection reads is resolved in it, so the rule for who is
+// told of which commit holds for one a review recorded too, as `review.start`
+// records any commit its guidance names, and for the project's default branch.
+fn source(host: &dyn Host) -> Result<CallerSource<'_>, Error> {
     attached(host).map_err(|reason| Error::NoSourceRepo { reason })
 }
 
-/// `rev`'s full SHA in `source`, `host`'s source repository.
-// docs/rest-api.md#policy
-// Every revision a selection reads goes through here, one a review recorded
-// too: `review.start` records any commit its guidance names.
+/// `rev`'s full SHA in `source`.
 fn resolve_revision(
-    host: &dyn Host,
     source: &impl SourceRepo,
     rev: &str,
     role: RevisionRole,
 ) -> Result<String, Error> {
-    refuse_unreachable(host, rev, role.input())?;
     source
         .rev_parse(rev)?
         .ok_or_else(|| missing(source, rev, role))
@@ -394,13 +392,12 @@ fn selection(
     })?;
 
     let (tree, changed) = {
-        let host = store.host_ref();
-        let source = source(host)?;
+        let source = source(store.host_ref())?;
         let range = range
             .map(|(base, head)| {
                 Ok::<_, Error>((
-                    resolve_revision(host, &source, &base, RevisionRole::Base)?,
-                    resolve_revision(host, &source, &head, RevisionRole::Head)?,
+                    resolve_revision(&source, &base, RevisionRole::Base)?,
+                    resolve_revision(&source, &head, RevisionRole::Head)?,
                 ))
             })
             .transpose()?;
@@ -415,7 +412,7 @@ fn selection(
                 )
             }
         };
-        let revision = resolve_revision(host, &source, &rev, role)?;
+        let revision = resolve_revision(&source, &rev, role)?;
         let tree = match source.list_at(&revision, "").map_err(Error::from)? {
             SourceListing::Files(files) => Tree::new(revision, files),
             SourceListing::RevMissing => return Err(missing(&source, &rev, role).into()),

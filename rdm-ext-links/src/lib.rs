@@ -11,7 +11,7 @@
 //! backlink carries its document's label (`document`), which the view
 //! prints. Documents are read and written through a
 //! [`HostStore`]; a source-repository backlinks target reads the source the
-//! caller attached through a [`HostChangeSource`], and asks the host's
+//! caller attached through a [`CallerSource`], and asks the host's
 //! `review.annotations` operation for the review comments anchored on it
 //! (none when no extension offers it).
 //!
@@ -45,7 +45,7 @@ use rdm_extkit::Kit;
 use rdm_extkit::schema::{
     array_of, boolean, described, object, object_with, project, slug, string,
 };
-use rdm_extkit::source::refuse_unreachable;
+use rdm_extkit::source::CallerSource;
 use rdm_host::semver::VersionReq;
 use rdm_host::{
     AdapterHints, CommandHint, EdgeQuery, Extension, ExtensionError, Host, HostChangeSource,
@@ -548,25 +548,6 @@ fn project_edges(
         })
 }
 
-/// Refuses the source revision `target` names when the call answers somebody
-/// else and nothing leads to it.
-// docs/rest-api.md#policy
-// The answer says whether the path is in the commit.
-fn refuse_unreachable_target(
-    host: &dyn Host,
-    target: &BacklinkTarget,
-) -> std::result::Result<(), ExtensionError> {
-    let rev = match target {
-        BacklinkTarget::Item(_) => None,
-        BacklinkTarget::Commit { rev } => Some(rev),
-        BacklinkTarget::Code { rev, .. } => rev.as_ref(),
-    };
-    match rev {
-        Some(rev) => refuse_unreachable(host, rev, "reference").map_err(|err| KIT.revision(err)),
-        None => Ok(()),
-    }
-}
-
 impl Extension for LinksExtension {
     fn manifest(&mut self) -> std::result::Result<Manifest, ExtensionError> {
         let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), operations())?;
@@ -720,15 +701,17 @@ impl Extension for LinksExtension {
                         entries.iter().map(|entry| entry.document.label()),
                     ));
                 }
-                refuse_unreachable_target(store.host_ref(), &target)?;
-                let query = crate::ops::annotation_query(
-                    &HostChangeSource::new(store.host_ref(), RepoRole::Source),
-                    &target,
-                )
-                .map_err(links)?;
+                // docs/rest-api.md#policy
+                // Each revision the answer depends on is resolved in the
+                // caller's source: the one asked about here, and below those of
+                // the links and comments it is compared with, which a client may
+                // have written.
+                let query =
+                    crate::ops::annotation_query(&CallerSource::new(store.host_ref()), &target)
+                        .map_err(links)?;
                 let parts = part_annotations(kinds, &mut store, &project, &query)?;
                 let table = project_edges(&store, &project)?;
-                let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
+                let source = CallerSource::new(store.host_ref());
                 let annotations = crate::ops::code_annotations(
                     kinds, &store, &table, &source, &project, &target, parts,
                 )
@@ -826,15 +809,17 @@ impl Extension for LinksExtension {
                     };
                     return Ok(json!({ "target": label, "source_note": note }));
                 }
-                refuse_unreachable_target(store.host_ref(), &target)?;
-                let query = crate::ops::annotation_query(
-                    &HostChangeSource::new(store.host_ref(), RepoRole::Source),
-                    &target,
-                )
-                .map_err(links)?;
+                // docs/rest-api.md#policy
+                // Each revision the answer depends on is resolved in the
+                // caller's source: the one asked about here, and below those of
+                // the links and comments it is compared with, which a client may
+                // have written.
+                let query =
+                    crate::ops::annotation_query(&CallerSource::new(store.host_ref()), &target)
+                        .map_err(links)?;
                 let parts = part_annotations(kinds, &mut store, &project, &query)?;
                 let table = project_edges(&store, &project)?;
-                let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
+                let source = CallerSource::new(store.host_ref());
                 let annotations = crate::ops::code_annotations(
                     kinds, &store, &table, &source, &project, &target, parts,
                 )
