@@ -3,12 +3,22 @@
 
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
 use rdm_ext_citations::CitationsExtension;
 use rdm_ext_citations::language::Languages;
+use rdm_ext_citations::tree_sitter::{Definition, Grammar};
+use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
-    CallContext, ExtensionError, ExtensionHost, Ports, RepoLocation, RepoPorts, Workspace,
+    AdapterHints, CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest,
+    OperationSpec, Ports, RepoLocation, RepoPorts, Workspace,
 };
-use rdm_kernel::source::{ChangeSource, MemorySourceRepo, SourceEntry, SourceListing, SourceRepo};
+use rdm_kernel::kind::{KindHooks, KindSpec, Layout, Roles};
+use rdm_kernel::source::{
+    ChangeSource, LinkedWorktree, MemorySourceRepo, SourceEntry, SourceListing, SourceRepo,
+    WorktreeRepo,
+};
 use rdm_kernel::store::{MemoryStore, RelPath, Store};
 use serde_json::{Value, json};
 
@@ -51,10 +61,28 @@ pub fn call_over(
     languages: Languages,
     workspace: Workspace<'_>,
     op: &str,
+    input: Value,
+) -> Result<Answer, ExtensionError> {
+    let extension = Box::new(CitationsExtension::with_languages(languages));
+    call_beside(store, vec![extension], None, workspace, op, input)
+}
+
+/// Calls `op` of one of `extensions`, or of the one that answers
+/// `review.source` with `review_source`.
+fn call_beside(
+    store: &mut MemoryStore,
+    extensions: Vec<Box<dyn Extension>>,
+    review_source: Option<Result<Value, ExtensionError>>,
+    workspace: Workspace<'_>,
+    op: &str,
     mut input: Value,
 ) -> Result<Answer, ExtensionError> {
-    let mut host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
-        .extension(Box::new(CitationsExtension::with_languages(languages)))
+    let reviews = review_source.map(|answer| Box::new(Reviews(answer)) as Box<dyn Extension>);
+    let builder = ExtensionHost::builder(rdm_core::vocabulary::base_registry());
+    let mut host = extensions
+        .into_iter()
+        .chain(reviews)
+        .fold(builder, |builder, extension| builder.extension(extension))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
     if input.get("project").is_none() {
@@ -82,7 +110,10 @@ pub fn call_with(
     op: &str,
     input: Value,
 ) -> Result<Answer, ExtensionError> {
-    let source = Source(repo.clone());
+    let source = Source {
+        repo: repo.clone(),
+        merge_bases: Vec::new(),
+    };
     let location = Ok(RepoLocation {
         path: "/src/demo".to_string(),
         git_checkout: true,
@@ -131,21 +162,43 @@ pub fn told(output: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A [`ChangeSource`] over a [`MemorySourceRepo`] with no merge bases and no
-/// branch.
-struct Source(MemorySourceRepo);
+/// Python, which rdm does not ship.
+pub fn python() -> Grammar {
+    Grammar::new(Definition {
+        name: "Python",
+        extensions: &["py"],
+        grammar: tree_sitter_python::LANGUAGE,
+        query: "
+            (comment) @comment
+            (decorator) @attached
+            (function_definition name: (_) @name) @item.function
+            (class_definition name: (_) @name) @item.class
+        ",
+        line_comments: &["#"],
+        block_comments: &[],
+        separator: ".",
+    })
+}
+
+/// A [`ChangeSource`] over a [`MemorySourceRepo`], on no branch.
+struct Source {
+    repo: MemorySourceRepo,
+    /// The two revisions asked about, and their merge base; other pairs have
+    /// none.
+    merge_bases: Vec<[&'static str; 3]>,
+}
 
 impl SourceRepo for Source {
     fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
-        self.0.rev_parse(rev)
+        self.repo.rev_parse(rev)
     }
 
     fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<SourceEntry> {
-        self.0.read_at(rev, path)
+        self.repo.read_at(rev, path)
     }
 
     fn list_at(&self, rev: &str, dir: &str) -> rdm_kernel::Result<SourceListing> {
-        self.0.list_at(rev, dir)
+        self.repo.list_at(rev, dir)
     }
 
     fn unified_diff(
@@ -154,16 +207,244 @@ impl SourceRepo for Source {
         head: &str,
         path: &str,
     ) -> rdm_kernel::Result<Option<String>> {
-        self.0.unified_diff(base, head, path)
+        self.repo.unified_diff(base, head, path)
+    }
+
+    fn location(&self) -> Option<String> {
+        self.repo.location()
     }
 }
 
 impl ChangeSource for Source {
-    fn merge_base(&self, _a: &str, _b: &str) -> rdm_kernel::Result<Option<String>> {
-        Ok(None)
+    fn merge_base(&self, a: &str, b: &str) -> rdm_kernel::Result<Option<String>> {
+        let found = self
+            .merge_bases
+            .iter()
+            .find(|[one, other, _]| [a, b] == [*one, *other]);
+        Ok(found.map(|[_, _, base]| base.to_string()))
     }
 
     fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
         Ok(None)
+    }
+}
+
+/// The commit a tour starts from.
+pub const BASE: &str = "2222222222222222222222222222222222222222";
+
+/// What a tour is asked of, over the change of a source repository from
+/// [`BASE`] to [`HEAD`], which has it as its ancestor and is one commit ahead
+/// of the branch `main`.
+pub struct Tour {
+    pub config: &'static str,
+    pub languages: fn() -> Languages,
+    pub repo: MemorySourceRepo,
+    pub merge_bases: Vec<[&'static str; 3]>,
+    /// What `review.source` answers, over a source with worktrees; no
+    /// extension offers it when absent.
+    pub review_source: Option<Result<Value, ExtensionError>>,
+    pub worktrees: bool,
+    /// Plan documents of the kind `note`, by their name.
+    pub notes: Vec<(&'static str, String)>,
+}
+
+impl Tour {
+    /// The change from the files `base` to the files `head`.
+    pub fn new(base: &[(&str, &str)], head: &[(&str, &str)]) -> Tour {
+        let repo = base
+            .iter()
+            .fold(repo(head).with_rev(BASE, BASE), |repo, (path, content)| {
+                repo.with_file(BASE, path, content)
+            });
+        Tour::of(repo)
+    }
+
+    /// The change in `repo`.
+    pub fn of(repo: MemorySourceRepo) -> Tour {
+        Tour {
+            config: "",
+            languages: Languages::shipped,
+            repo,
+            merge_bases: vec![["main", HEAD, BASE], [BASE, HEAD, BASE]],
+            review_source: None,
+            worktrees: true,
+            notes: Vec::new(),
+        }
+    }
+
+    /// Calls `op` with `input`.
+    pub fn call(&self, op: &str, input: Value) -> Result<Answer, ExtensionError> {
+        let source = Source {
+            repo: self.repo.clone(),
+            merge_bases: self.merge_bases.clone(),
+        };
+        let location = Ok(RepoLocation {
+            path: "/src/demo".to_string(),
+            git_checkout: true,
+        });
+        let workspace = Workspace {
+            source: RepoPorts {
+                changes: Some(&source),
+                worktrees: self.worktrees.then_some(&NoWorktrees),
+                location: Some(&location),
+                ..RepoPorts::default()
+            },
+            ..Workspace::default()
+        };
+        let mut store = store(self.config);
+        for (name, text) in &self.notes {
+            let path = RelPath::new(&format!("projects/{PROJECT}/notes/{name}.md")).unwrap();
+            store.write(&path, text.clone()).unwrap();
+        }
+        store.commit().unwrap();
+        let languages = (self.languages)();
+        call_beside(
+            &mut store,
+            vec![
+                Box::new(Notes),
+                Box::new(CitationsExtension::with_languages(languages)),
+            ],
+            self.review_source.clone(),
+            workspace,
+            op,
+            input,
+        )
+    }
+
+    /// The tour `input` asks for.
+    pub fn answer(&self, input: Value) -> Answer {
+        self.call("tour.show", input).unwrap()
+    }
+
+    /// The output for the whole change.
+    pub fn show(&self) -> Value {
+        self.answer(json!({})).output
+    }
+
+    /// The refusal of `input`.
+    pub fn refusal(&self, input: Value) -> ExtensionError {
+        self.call("tour.show", input).unwrap_err()
+    }
+}
+
+/// An extension with the kind `note` and no operation.
+struct Notes;
+
+impl Extension for Notes {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        Ok(bare_manifest("notes", Vec::new()))
+    }
+
+    fn kinds(&self) -> Vec<KindSpec> {
+        vec![KindSpec {
+            name: "note",
+            id: "{note}",
+            layouts: &[Layout {
+                name: "active",
+                template: "projects/{project}/notes/{note}.md",
+            }],
+            aliases: &[],
+            roles: Roles::default(),
+            references: &[],
+            view_check: None,
+            hooks: KindHooks::default(),
+            parts: None,
+        }]
+    }
+
+    fn call(&mut self, _: &str, _: Value, _: &mut dyn Host) -> Result<Value, ExtensionError> {
+        unreachable!("it has no operation")
+    }
+}
+
+/// An extension that answers `review.source`.
+struct Reviews(Result<Value, ExtensionError>);
+
+impl Extension for Reviews {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        let operation = OperationSpec {
+            name: "review.source".to_string(),
+            summary: "answers what the test says".to_string(),
+            input: json!({
+                "type": "object",
+                "required": ["project", "on", "no_code"],
+                "additionalProperties": false,
+                "properties": { "project": {}, "on": {}, "no_code": { "const": true } }
+            }),
+            output: json!({}),
+            mutates: false,
+            hints: AdapterHints::default(),
+            renders: Vec::new(),
+            view: false,
+        };
+        Ok(bare_manifest("reviews", vec![operation]))
+    }
+
+    fn call(&mut self, _: &str, _: Value, _: &mut dyn Host) -> Result<Value, ExtensionError> {
+        self.0.clone()
+    }
+}
+
+fn bare_manifest(name: &str, operations: Vec<OperationSpec>) -> Manifest {
+    Manifest {
+        name: name.to_string(),
+        version: Version::new(1, 0, 0),
+        api: VersionReq::parse("^0.1").unwrap(),
+        requires: BTreeMap::new(),
+        operations,
+        subscriptions: Vec::new(),
+        routes: Vec::new(),
+        assets: Vec::new(),
+        slots: Vec::new(),
+        fields: Vec::new(),
+    }
+}
+
+/// A repository whose worktrees nothing reads.
+struct NoWorktrees;
+
+impl WorktreeRepo for NoWorktrees {
+    fn linked_worktrees(&self) -> rdm_kernel::Result<Vec<LinkedWorktree>> {
+        unreachable!()
+    }
+
+    fn status_porcelain(&self, _: &Path) -> rdm_kernel::Result<String> {
+        unreachable!()
+    }
+
+    fn current_branch(&self, _: &Path) -> rdm_kernel::Result<Option<String>> {
+        unreachable!()
+    }
+
+    fn head(&self, _: &Path) -> rdm_kernel::Result<String> {
+        unreachable!()
+    }
+
+    fn resolve_commit(&self, _: &Path, _: &str) -> rdm_kernel::Result<String> {
+        unreachable!()
+    }
+
+    fn is_ancestor(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<bool> {
+        unreachable!()
+    }
+
+    fn merge_base(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<String> {
+        unreachable!()
+    }
+
+    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<Vec<String>> {
+        unreachable!()
+    }
+
+    fn diff(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<String> {
+        unreachable!()
+    }
+
+    fn common_dir(&self, _: &Path) -> rdm_kernel::Result<PathBuf> {
+        unreachable!()
+    }
+
+    fn canonical_path(&self, _: &Path) -> std::io::Result<PathBuf> {
+        unreachable!()
     }
 }

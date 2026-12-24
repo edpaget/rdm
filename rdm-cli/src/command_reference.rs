@@ -51,9 +51,10 @@ mod tests {
 
     /// The built-in operations with no command: the kernel's queries, the
     /// models, gates, reviews, worktrees, roadmaps and tasks extensions'
-    /// operations other extensions call through the host, and the reviews
-    /// and links operations only an adapter such as the server calls.
-    const OPERATION_ONLY: [&str; 28] = [
+    /// operations other extensions call through the host, the reviews and
+    /// links operations only an adapter such as the server calls, and the
+    /// citations extension's page.
+    const OPERATION_ONLY: [&str; 29] = [
         "doc.list",
         "doc.get",
         "doc.history",
@@ -82,11 +83,12 @@ mod tests {
         "task.records",
         "task.stamp-review",
         "task.fold-into",
+        "tour.page",
     ];
 
     /// The top-level verbs as `docs/extension-host.md` § "First-party
     /// operations" lists them, as `(command, operation)`.
-    const DOCUMENTED_TOP_LEVEL: [(&str, &str); 14] = [
+    const DOCUMENTED_TOP_LEVEL: [(&str, &str); 15] = [
         ("list", "roadmap.overview"),
         ("next", "phase.next"),
         ("tree", "tree.show"),
@@ -95,6 +97,7 @@ mod tests {
         ("backlinks", "link.backlinks"),
         ("promote", "roadmap.promote"),
         ("cost", "cost.session"),
+        ("tour", "tour.show"),
         ("agent-config", "agent-config.emit"),
         ("status", "repo.status"),
         ("commit", "repo.commit"),

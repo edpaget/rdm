@@ -280,6 +280,7 @@ rdm serve --port 8400
 - [Guidance documents](docs/guidance/) — the rules, practices and premises that govern the codebase, one document per topic
 - [Running the server](docs/running-the-server.md) — the web UI on your own machine, or shared over Tailscale
 - [Citing documents from code](docs/citations.md) — how a code comment names the document section it implements, and how to look the citations up
+- [Tours of a change](docs/tours.md) — `rdm tour`: a change in the order of the document sections that explain it, and what no section explains
 - [REST API](docs/rest-api.md) — endpoint reference, content negotiation, and error format
 - [Bootstrap & Init](docs/bootstrap-init.md) — detailed guide to initializing and configuring a plan repo
 - [Emacs package](docs/emacs.md) — installing and using the in-repo Emacs integration

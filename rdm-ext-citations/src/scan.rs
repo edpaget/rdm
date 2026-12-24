@@ -8,18 +8,19 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rdm_extkit::glob::Pattern;
-use rdm_kernel::heading::{Heading, headings, is_markdown_path};
-use rdm_kernel::source::{ListedKind, SourceEntry, SourceListing, SourceRepo};
+use rdm_kernel::heading::is_markdown_path;
+use rdm_kernel::source::{ListedFile, ListedKind, SourceEntry, SourceListing, SourceRepo};
 
 use crate::citation::{Citation, find, may_cite};
+use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::json::{CoversJson, PartlyParsedJson, Reason, SkippedJson};
-use crate::language::{Languages, ParseError};
+use crate::language::{Language, Languages, ParseError};
 use crate::outline::{Covered, LineRange, Outline};
 
 /// The largest file a parser is given, in bytes. Source text is not trusted,
 /// and a syntax tree takes several hundred times the memory its file does.
-const LARGEST: usize = 1024 * 1024;
+pub(crate) const LARGEST: usize = 1024 * 1024;
 
 /// The most that the citations of one file come to in an answer, in bytes.
 /// Source text is not trusted, and each of thousands of citations repeats the
@@ -29,10 +30,6 @@ const MOST_CITED: usize = 1024 * 1024;
 /// What a citation comes to in an answer beside its own text and names, about.
 const ENTRY: usize = 200;
 
-/// How many characters of a heading's text are kept: every citation of it
-/// repeats them.
-const TITLE_LENGTH: usize = 200;
-
 /// One revision of a source repository, as the citations of its code are
 /// looked up in it.
 pub(crate) struct Scan<'a, S> {
@@ -41,14 +38,29 @@ pub(crate) struct Scan<'a, S> {
     /// What matches the documents that can be cited.
     documents: &'a Pattern,
     revision: String,
-    files: BTreeMap<String, ListedKind>,
+    files: BTreeMap<String, Listed>,
+}
+
+/// One file of a revision, as listed.
+pub(crate) struct Listed {
+    pub(crate) kind: ListedKind,
+    /// What names its content, when the repository says.
+    pub(crate) id: Option<String>,
 }
 
 /// One citation with the code its comment covers.
 pub(crate) struct Found {
     pub(crate) path: String,
     pub(crate) citation: Citation,
+    /// That code in the file's outline.
+    pub(crate) covered: Covered,
     pub(crate) covers: CoversJson,
+}
+
+/// An analysed file: its outline, and its citations by line.
+pub(crate) struct Code {
+    pub(crate) outline: Outline,
+    pub(crate) found: Vec<Found>,
 }
 
 /// What reading one file gave.
@@ -70,12 +82,14 @@ pub(crate) struct Findings {
 }
 
 impl<'a, S: SourceRepo> Scan<'a, S> {
-    /// The files of `source` at `rev`, or at its `HEAD`.
+    /// The files of `source` at `rev`, or at its `HEAD`; `input` is what names
+    /// `rev`.
     pub(crate) fn open(
         source: &'a S,
         languages: &'a Languages,
         documents: &'a Pattern,
         rev: Option<&str>,
+        input: &'static str,
     ) -> Result<Scan<'a, S>> {
         let rev = rev.unwrap_or("HEAD");
         let missing = || Error::RevisionMissing {
@@ -83,6 +97,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
             location: source
                 .location()
                 .unwrap_or_else(|| "the source repository".to_string()),
+            input,
         };
         let revision = source.rev_parse(rev)?.ok_or_else(missing)?;
         let files = match source.list_at(&revision, "")? {
@@ -99,7 +114,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
             revision,
             files: files
                 .into_iter()
-                .map(|file| (file.path, file.kind))
+                .map(|ListedFile { path, kind, id }| (path, Listed { kind, id }))
                 .collect(),
         })
     }
@@ -113,7 +128,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
     pub(crate) fn check_file(&self, path: &str) -> Result<()> {
         let named = path.strip_suffix('/').unwrap_or(path);
         let beneath = format!("{named}/");
-        let what = match self.files.get(named) {
+        let what = match self.files.get(named).map(|file| file.kind) {
             Some(ListedKind::File) if named == path => return Ok(()),
             Some(ListedKind::Symlink) => "a symlink",
             Some(ListedKind::Gitlink) => "a submodule",
@@ -142,7 +157,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
     pub(crate) fn documents(&self) -> impl Iterator<Item = &str> {
         self.files
             .iter()
-            .filter(|(path, kind)| self.is_document(path, **kind))
+            .filter(|(path, file)| self.is_document(path, file.kind))
             .map(|(path, _)| path.as_str())
     }
 
@@ -150,36 +165,33 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
         kind == ListedKind::File && is_markdown_path(path) && self.documents.matches(path)
     }
 
-    /// The headings of the document at `path`; `None` when the revision has
-    /// no such document.
-    pub(crate) fn headings(&self, path: &str) -> Result<Option<Vec<Heading>>> {
+    /// The document at `path`; `None` when the revision has no such document.
+    pub(crate) fn document(&self, path: &str) -> Result<Option<Document>> {
         let there = self
             .files
             .get(path)
-            .is_some_and(|kind| self.is_document(path, *kind));
+            .is_some_and(|file| self.is_document(path, file.kind));
         if !there {
             return Ok(None);
         }
-        let bytes = self.content(path)?;
-        let mut headings = headings(&String::from_utf8_lossy(&bytes));
-        for heading in &mut headings {
-            if let Some((end, _)) = heading.text.char_indices().nth(TITLE_LENGTH) {
-                heading.text.truncate(end);
-                heading.text.push('…');
-            }
-        }
-        Ok(Some(headings))
+        let content = self.content(path)?;
+        Ok(content.map(|content| Document::new(&String::from_utf8_lossy(&content))))
+    }
+
+    /// The files, submodules and symlinks of the revision, by path.
+    pub(crate) fn files(&self) -> &BTreeMap<String, Listed> {
+        &self.files
     }
 
     /// What every source file of the revision holds, of its citations the
     /// `wanted` ones.
     pub(crate) fn all(&self, wanted: impl Fn(&Citation) -> bool) -> Result<Findings> {
         let mut findings = Findings::default();
-        for (path, kind) in &self.files {
+        for (path, file) in &self.files {
             // docs/citations.md#which-files-are-read
             // A link's target is read under its own path, and a submodule is
             // another repository.
-            if *kind == ListedKind::File && !is_markdown_path(path) {
+            if file.kind == ListedKind::File && !is_markdown_path(path) {
                 let read = self.read(path, &wanted)?;
                 findings.add(path, read);
             }
@@ -207,37 +219,65 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
         let Some(language) = self.languages.for_path(path) else {
             return Ok(Read::Skipped(Reason::NoLanguage));
         };
-        let Ok(text) = String::from_utf8(self.content(path)?) else {
+        let content = self.content(path)?.map(String::from_utf8);
+        let Some(Ok(text)) = content else {
             return Ok(Read::Skipped(Reason::NotText));
         };
         if !may_cite(&text, self.documents) {
             return Ok(Read::Analysed(Vec::new(), None));
         }
-        if text.len() > LARGEST {
-            return Ok(Read::Skipped(Reason::TooLarge));
-        }
-        let parsed = match language.parse(&text) {
-            Err(ParseError::TooComplex) => return Ok(Read::Skipped(Reason::TooComplex)),
-            parsed => parsed?,
-        };
-        let outline = Outline::new(&text, parsed, language.separator());
-        Ok(match self.cited(path, &text, &outline, wanted) {
-            Some(found) => Read::Analysed(found, outline.first_error()),
-            None => Read::Skipped(Reason::TooManyCitations),
+        Ok(match self.analyse(path, language, &text, wanted)? {
+            Ok(Code { outline, found }) => Read::Analysed(found, outline.first_error()),
+            Err(reason) => Read::Skipped(reason),
         })
     }
 
-    /// The `wanted` citations in the comments of `outline`, the outline of the
-    /// file `text` at `path`; `None` when all of the file's citations, wanted
-    /// or not, come to more than [`MOST_CITED`].
+    /// The outline of the file `text` at `path` and all its citations, or why
+    /// it is not analysed. It is even when nothing in it is a citation.
+    pub(crate) fn code(
+        &self,
+        path: &str,
+        text: &[u8],
+    ) -> Result<std::result::Result<Code, Reason>> {
+        let Some(language) = self.languages.for_path(path) else {
+            return Ok(Err(Reason::NoLanguage));
+        };
+        match std::str::from_utf8(text) {
+            Ok(text) => self.analyse(path, language, text, |_| true),
+            Err(_) => Ok(Err(Reason::NotText)),
+        }
+    }
+
+    fn analyse(
+        &self,
+        path: &str,
+        language: &dyn Language,
+        text: &str,
+        wanted: impl Fn(&Citation) -> bool,
+    ) -> Result<std::result::Result<Code, Reason>> {
+        if text.len() > LARGEST {
+            return Ok(Err(Reason::TooLarge));
+        }
+        let parsed = match language.parse(text) {
+            Err(ParseError::TooComplex) => return Ok(Err(Reason::TooComplex)),
+            parsed => parsed?,
+        };
+        let outline = Outline::new(text, parsed, language.separator());
+        Ok(match self.cited(path, &outline, wanted) {
+            Some(found) => Ok(Code { outline, found }),
+            None => Err(Reason::TooManyCitations),
+        })
+    }
+
+    /// The `wanted` citations in the comments of `outline`, that of the file
+    /// at `path`; `None` when all of the file's citations, wanted or not, come
+    /// to more than [`MOST_CITED`].
     fn cited(
         &self,
         path: &str,
-        text: &str,
         outline: &Outline,
         wanted: impl Fn(&Citation) -> bool,
     ) -> Option<Vec<Found>> {
-        let lines = u32::try_from(text.lines().count()).unwrap_or(u32::MAX);
         let mut found = Vec::new();
         let mut room = MOST_CITED;
         for placed in outline.comments() {
@@ -247,7 +287,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
                     path,
                     LineRange {
                         start: 1,
-                        end: lines,
+                        end: outline.line_count(),
                     },
                 ),
                 Covered::Item(index) => {
@@ -268,6 +308,7 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
                     found.push(Found {
                         path: path.to_string(),
                         citation,
+                        covered: placed.covers,
                         covers: CoversJson {
                             kind: kind.to_string(),
                             name: name.to_string(),
@@ -280,15 +321,14 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
         Some(found)
     }
 
-    /// The bytes of the file at `path`, one the listing names.
-    fn content(&self, path: &str) -> Result<Vec<u8>> {
-        match self.source.read_at(&self.revision, path)? {
-            SourceEntry::Blob(bytes) => Ok(bytes),
-            _ => Err(Error::FileMissing {
-                path: path.to_string(),
-                revision: self.revision.clone(),
-            }),
-        }
+    /// The bytes of the file or symlink at `path`, one the listing names;
+    /// `None` when it cannot be read under that name, which is so for one
+    /// whose name is not UTF-8.
+    pub(crate) fn content(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        Ok(match self.source.read_at(&self.revision, path)? {
+            SourceEntry::Blob(bytes) => Some(bytes),
+            _ => None,
+        })
     }
 }
 

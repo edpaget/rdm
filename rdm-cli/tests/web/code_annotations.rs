@@ -818,10 +818,10 @@ async fn a_heading_lists_the_documents_linking_it() {
     }
 }
 
-/// AC4, the roadmap's principal non-goal: rdm never serves source file
-/// contents. The annotations resource — the only route that reads the source
-/// repository — returns none of the source file's text in either
-/// representation, and plausible blob-at-revision paths do not exist.
+/// AC4, a non-goal of the annotations resource: it names code and never shows
+/// it. It returns none of the source file's text in either representation, and
+/// no path beside it answers with the file. The tour of a change does show
+/// source text, and is not covered here.
 #[cfg(feature = "git")]
 #[tokio::test]
 async fn no_route_serves_source_file_contents() {

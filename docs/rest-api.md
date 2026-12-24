@@ -54,7 +54,7 @@ The server itself answers `/healthz`, [`/ops`](#operations-ops) and
 [`/projects/:project/docs`](#documents-projectsprojectdocs). Every other
 route is an extension's. The project pages and resources below, `/`, the
 review forms, `/static/*` and `/favicon.ico` are the built-in `web`
-extension's (`rdm-ext-web`), mounted at `/`; a trusted extension's are under
+extension's (`rdm-ext-web`), mounted at `/`; any other extension's are under
 [`/x/<extension>/`](#extension-routes-xextension). All endpoints accept and
 return JSON by default.
 
@@ -74,6 +74,7 @@ A build of `rdm` without the `ext-web` feature serves `/healthz`, `/ops`,
 | `POST` | `/projects/:project/tasks` | Create a new task |
 | `PATCH` | `/projects/:project/tasks/:task` | Update a task |
 | `GET` | `/projects/:project/annotations?target=…` | List what annotates a code location (see [Code-location annotations](#code-location-annotations)) |
+| `GET` | `/x/citations/projects/:project/tour?base=…&head=…` | Show a change of the source repository in the order of the documents it cites (see [The tour of a change](#the-tour-of-a-change)) |
 | `GET` | `/ops` | List every registered operation (see [Operations](#operations-ops)) |
 | `GET` | `/ops/:name` | Describe one operation: its summary, input and output schemas, `mutates` |
 | `POST` | `/ops/:name` | Run one operation (see [Operations](#operations-ops)) |
@@ -84,8 +85,10 @@ A build of `rdm` without the `ext-web` feature serves `/healthz`, `/ops`,
 
 ## Extension routes: `/x/<extension>`
 
-A trusted executable extension's HTTP routes and assets, declared in its
-manifest ([HTTP routes and assets](extension-host.md#http-routes-and-assets)),
+The HTTP routes and assets of a trusted executable extension, and of the
+built-in `citations` one ([The tour of a change](#the-tour-of-a-change)),
+declared in the manifest
+([HTTP routes and assets](extension-host.md#http-routes-and-assets)),
 are served under `/x/<extension>/`. Each is subject to everything a
 first-party route is:
 
@@ -279,8 +282,10 @@ project whose `source.repo` the operator set to a local directory is given
 that repository, and operations answer with content from it: a
 `review.comment` with `path` and `quote`, for one, reports the text around
 each match of an ambiguous quote, at any revision a `change/` review names.
-Whoever may read from the server can read that repository's committed files, so
-configure a local `source.repo` on a server only when its clients may.
+[The tour of a change](#the-tour-of-a-change) and its page show the changed
+lines of any range. Whoever may read from the server can read that repository's
+committed files, so configure a local `source.repo` on a server only when its
+clients may.
 
 A refusal is `403`, and its detail names the command to run at the server's
 shell instead. The plan-repo allowlist:
@@ -888,9 +893,10 @@ prefix optional, percent-encoded in the query. The grammar and matching rules
 are core's: see [`link-grammar.md` § "Reverse lookup from a code
 location"](link-grammar.md#reverse-lookup-from-a-code-location).
 
-**It returns annotations, never file contents.** No route serves a file, a blob
-at a revision, blame or highlighting; each annotation links *out* to the code at
-its pinned revision instead.
+**It returns annotations, never file contents.** Each annotation links *out* to
+the code at its pinned revision instead. The route that does show source text is
+[the tour of a change](#the-tour-of-a-change). None serves blame or
+highlighting.
 
 The HAL+JSON representation:
 
@@ -940,6 +946,34 @@ the natural place to jump to the line). A permalink is navigable only when
 forge URL. Clickable forge links matter only when the web UI is served away
 from the code (e.g. a shared host); they are the follow-up task
 `source-repo-web-url-separate-from-local-checkout`.
+
+## The tour of a change
+
+`GET /x/citations/projects/:project/tour?base=<rev>&head=<rev>` shows a change of
+the project's source repository in the order of the document sections its code
+cites: [`tours.md`](tours.md) says what is in it. It is the built-in `citations`
+extension's, and a build without the `ext-citations` feature answers `404`.
+
+`application/json` is the document `rdm tour --format json` prints for the same
+range, and `POST /ops/tour.show` returns it too. `text/html` is the page. With
+neither revision, the page is a form that asks for them, and JSON is the tour of
+the source's `HEAD`.
+
+**It serves source text.** The tour holds the changed lines of any committed
+range the client names. That includes the whole text of every file the range
+adds or deletes, and an early enough `base` adds nearly all of them. The page and
+`tour.show` need the [level](#access-levels) `read`, as everything does that
+changes nothing. So treat it as [`/ops`](#policy): whoever may read from the
+server can read the committed files of the configured `source.repo`. What is not
+committed is never served.
+
+| Status | When |
+|--------|------|
+| `200` | the tour, or the form |
+| `404` | the project does not exist, or a revision does not resolve |
+| `409` | the project has no source repository the server can read, or no `base` was given and there is no common one |
+
+A refused page is the form with the reason.
 
 ## Mutations Are Staged, Not Committed
 

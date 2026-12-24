@@ -1,0 +1,210 @@
+# Tours of a change
+
+`rdm tour` shows a change in the order of the documents that explain it. Each section that the changed code [cites](citations.md) is one stop: the section's text, the citation, and the changed lines it explains. Whatever no citation explains comes last, under its own heading. No changed line is left out.
+
+```bash
+rdm tour --project web                                     # what HEAD changed since it left the default branch
+rdm tour --base v1.2.0 --head main --project web           # any range
+rdm tour --on phase/auth/phase-1-design --project web      # the change of a phase or a task
+```
+
+The command changes nothing and exits 0 whatever it finds. It judges nothing either: a line without an explanation may need none.
+
+`rdm serve` shows the same tour as a page, `/x/citations/projects/<project>/tour`, which the navigation of every project page lists. See [The page](#the-page).
+
+## Which range it shows
+
+A tour compares two commits of the project's source repository, never the working tree.
+
+- `--head` is the revision to show. It is `HEAD` when absent. Inside a worktree of the project that is the worktree's own `HEAD`.
+- `--base` is the revision to compare it with, directly. When it is absent, it is the commit where the head left the source's default branch.
+- `--on <phase|task>` takes both from the item's review source, as `rdm review source --on` prints them. It needs the item's worktree, and cannot be combined with the other two.
+
+A base that is not an ancestor of the head has changes of its own, and the tour shows those reversed. It says so in a note, and names the commit the two share: with that as `--base` they are gone.
+
+## Which changes it shows
+
+| Change | How it appears |
+|---|---|
+| Lines added or removed | Each line once: at a stop, or under what the tour cannot explain |
+| A file added or deleted | All its lines, added or removed |
+| A file moved without an edit | One entry that names both paths, and no lines |
+| A file moved and edited | All lines removed at the old path, all lines added at the new one |
+| A binary file, a submodule, an empty file | One entry for the file |
+| A file that became a symlink, or a symlink that became a file | A removal and an addition; the target of a symlink is its one line |
+| A line feed at the end of the file, gained or lost | A change of the last line, with a remark on the side that has none |
+| Only the mode, such as the executable bit | Not shown |
+
+A line that moved is a line removed and a line added.
+
+## Where a changed line goes
+
+The head decides, and what is gone answers for itself. The first of these that applies:
+
+1. **The file cannot be analysed**, for a reason `rdm citation` [gives too](citations.md#which-files-are-read), or because it is a symlink or a markdown file that is not one of the project's documents. The tour lists its path, the reason and the line numbers. The head and the base of a file are judged separately.
+2. **The file is a document.** The line belongs to the innermost section around it. The text above the first heading is a section without a heading.
+3. **The line was added.** It belongs to the innermost item around it that has a citation, and so to the section cited. The file is the outermost item. A comment, an attribute or an empty line in an item is a line like any other.
+4. **The line was removed.** The items around it are asked in turn, from the innermost. An item that the head still has hands over to rule 3, so a citation the change removed explains nothing and one it added explains the old lines too. An item that is gone answers with its own citations: a deleted function is shown at the section it cited.
+5. **No citation explains it.**
+
+A [broken](citations.md#the-commands) citation explains nothing. An item is the same on both sides when it has the same kind and name. When a file has several of them, it is the one that holds an unchanged line of the other.
+
+## The stops
+
+A section is a stop when a citation of it covers changed code, or when its own text changed. Its own text ends at the next heading, so a change in a subsection makes a stop of the subsection alone. Documents are in path order and sections in the order of the document. A section the change removed follows the one that came before it.
+
+A stop shows:
+
+- the section's title and whether the range left it `unchanged`, or it was `changed`, `added` or `removed`;
+- its own text at the head, or at the base when it was removed, and the names of the sections beneath it;
+- the changed lines of its text, unless it was added or removed as a whole;
+- each item citing it, with the text of the citations and the changed lines;
+- the plan documents that link to the section with a [heading link](link-grammar.md#headings-of-a-markdown-file).
+
+An item that cites two sections has its changed lines at the first of the two stops. The other one says where they are. Lines in the item that have a nearer citation are at the stop of that one, and counted here.
+
+An item's removed and added lines are together. Runs of nothing but empty lines are only named, as `(blank: +7, +12-13)`.
+
+## What it cannot explain
+
+The end of every tour has these lists, with `None.` under an empty one:
+
+| List | Holds |
+|---|---|
+| Changed code no citation covers | The lines of rule 5, by file and item |
+| Changed files not analysed | The files of rule 1 |
+| Files changed as a whole | Files moved, and changed binary files, submodules and empty files |
+| Citations that name no section | Every broken citation at the head, and whether this change broke it |
+| Sections changed without the code citing them | Where the text changed and the code may have to follow, or nothing cites it |
+| Covered only by a citation of the whole file | Files with lines that only a citation at the top explains, which may say little of them |
+| Files read in part | Changed or citing files with a syntax error; what is there may be missing or in the wrong place |
+| Files not searched for citations | The files of the head, counted by reason and extension |
+
+## Bounds
+
+Source text is not trusted, so a tour has limits. None depends on time: the same range gives the same tour on every machine.
+
+- **Reading.** A file is read as `rdm citation` reads it, with the same limits on size, steps and citations. A document over 1 MiB is not analysed; the state of its sections then says only what the lines that were placed show.
+- **Comparing.** Finding which lines of a file changed can take the product of its two line counts, without the start and end they share. A tour spends at most 10^10 on that, on the cheapest files first. In a file that is not reached, everything between the first and the last change is shown as changed. The tour names the file, and a warning goes to stderr. Such a file is over 100,000 lines long on both sides, or one of very many.
+- **Output.** At most 4 MiB of sections and changed lines are printed, in the order of the tour. A text that no longer fits is replaced by its line numbers, while a shorter one after it may still fit. The tour counts what was left out, and warns.
+
+A tour of 115 files and 9400 changed lines, in a repository of 2150 files, takes about half a second.
+
+## The page
+
+`rdm serve` answers `GET /x/citations/projects/<project>/tour?base=<rev>&head=<rev>`. Without either revision the page is a form that asks for them. A revision left empty is the one the command takes. Each line number, citation and section links to what [annotates it](rest-api.md#code-location-annotations). `Accept: application/json` gives the JSON below, by the command's rules also when neither revision is given.
+
+The page cannot take a phase or a task: the server knows no worktrees. `rdm review source --on <item>` prints the two revisions to use.
+
+It shows the source to whoever may read from the server, the [level](rest-api.md#access-levels) `read`: see [the REST API](rest-api.md#the-tour-of-a-change).
+
+## JSON
+
+`rdm tour --format json`, shortened:
+
+```json
+{
+  "base": "0123456789abcdef0123456789abcdef01234567",
+  "head": "89abcdef0123456789abcdef0123456789abcdef",
+  "note": null,
+  "documents": "docs/**/*.md",
+  "links_note": null,
+  "stops": [
+    {
+      "document": "docs/landing.md",
+      "heading": "refuse-a-stale-review",
+      "title": "Refuse a stale review",
+      "status": "unchanged",
+      "lines": { "start": 12, "end": 15 },
+      "text": "## Refuse a stale review\n\nA review of another head is refused.\n\n",
+      "subsections": [{ "heading": "exceptions", "title": "Exceptions" }],
+      "text_changes": [],
+      "code": [
+        {
+          "path": "src/land.rs",
+          "side": "head",
+          "covers": {
+            "kind": "function",
+            "name": "Landing::refuse",
+            "lines": { "start": 2, "end": 8 }
+          },
+          "citations": [{ "line": 2, "text": "Compares the reviewed head with the branch tip." }],
+          "changes": [
+            {
+              "side": "head",
+              "start": 6,
+              "end": 6,
+              "item": null,
+              "text": "        self.compare()\n",
+              "no_newline": false
+            }
+          ],
+          "shown_at": null,
+          "narrower_lines": 0
+        }
+      ],
+      "linked_from": [
+        {
+          "document": "phase/auth/phase-1-design",
+          "part": null,
+          "link": "rdm:src/docs/landing.md#refuse-a-stale-review"
+        }
+      ]
+    }
+  ],
+  "not_explained": {
+    "code": [],
+    "not_analysed": [],
+    "whole_files": [],
+    "broken": [],
+    "sections": [],
+    "file_citations": [],
+    "partly_parsed": [],
+    "skipped": [{ "reason": "no-language", "extension": "py", "count": 12 }]
+  },
+  "omitted": { "lines": 0, "sections": 0, "undiffed": [] }
+}
+```
+
+Every key is always there. Lines count from 1.
+
+- `note` is what to know of the range. `links_note` is why the plan documents could not be read; `linked_from` is then `null` at every stop.
+- `heading` and `title` are `null` for the text above the first heading. `heading` is `""` for one with nothing in it a link could name.
+- `lines` is the first and last line of the section's own text, and `subsections` the sections directly beneath it.
+- `side` is `head`, or `base` for what is gone.
+- A run is consecutive lines of one side. Its `text` includes the line feeds, and is `null` when the output limit left it out. `no_newline` is true when the last line of the file is in it and has no line feed.
+- A run's `item` is the function or type it is in, where only a citation of the whole file explains it. `shown_at` is `{ "document", "heading" }` of the stop that has the changes, and `narrower_lines` how many lines a nearer citation explains.
+
+In `not_explained`:
+
+- `code`: `{ "path", "items": [{ "item", "side", "changes" }] }`. `item` is as `covers`, and `null` between items. The name of an item longer than 200 characters is cut, and starts with `…`.
+- `not_analysed`: `{ "path", "reason", "changes" }`. The runs never have a text, and `omitted` does not count them. The reason is `symlink`, `markdown`, or one of `rdm citation`'s.
+- `whole_files`: `{ "path", "change", "from", "base", "head" }`. `change` is `moved`, `binary`, `submodule`, `empty`, or `unknown` for a file that could not be compared. `from` is where a moved file was; `base` and `head` are the git objects.
+- `broken`: a citation as `rdm citation` prints it, and `by_this_range`.
+- `sections`: `{ "document", "heading", "title", "citations" }`, with `{ "path", "line", "covers" }` of each citation. Each one is a stop as well.
+- `file_citations`: `{ "path", "lines", "sections" }`, `lines` being how many.
+- `partly_parsed` and `skipped`: as `rdm citation` prints them. The line is that of the head, or of the base when only the base has a syntax error.
+
+`omitted` counts the lines and the sections without their text, and names the files of the [comparing](#bounds) limit.
+
+The text output and the page show control characters, and those that change the direction of text, as an escape such as `\u{1b}`. JSON has them as they are.
+
+The operation behind the command is `tour.show`, of the built-in `citations` extension.
+
+## Errors
+
+Every refusal exits 1. The refusals of [`rdm citation`](citations.md#errors) about the project, its source and the glob apply too:
+
+| Code | Cause |
+|---|---|
+| `citations.revision-missing` | The source repository does not hold the base or the head |
+| `citations.no-common-base` | No base was given, and the head has no commit in common with the default branch |
+| `citations.no-review-source` | `--on` in a build without worktrees, or where there are none, such as over HTTP |
+
+A refusal of `rdm review source --on` is passed on as it is, such as the one for an item without a worktree.
+
+## What it does not do
+
+- It does not judge whether the change is right, or whether the section still describes it.
+- It does not find code that was moved to another place.
+- It does not replace the diff: `git diff` has the lines around a change, and the changes of mode.

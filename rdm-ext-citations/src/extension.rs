@@ -1,4 +1,7 @@
-//! [`CitationsExtension`]: the citation lookups as host operations.
+//! [`CitationsExtension`]: the citation lookups and the tour of a change as
+//! host operations.
+
+use std::collections::HashMap;
 
 use rdm_core::config::resolve_citations_documents;
 use rdm_core::paths::project_md_path;
@@ -8,11 +11,15 @@ use rdm_extkit::schema::{
 };
 use rdm_extkit::source::attached;
 use rdm_extkit::status::{global_config, repo_config};
+use rdm_host::http::{RouteRequest, request_schema, response_schema};
 use rdm_host::semver::VersionReq;
 use rdm_host::{
-    AdapterHints, CommandHint, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec,
-    View, ViewRequest,
+    AdapterHints, CommandHint, EdgeQuery, Extension, ExtensionError, Host, HostStore, Manifest,
+    OperationSpec, View, ViewRequest,
 };
+use rdm_kernel::edge::EdgeFilter;
+use rdm_kernel::kind::SRC;
+use rdm_kernel::link::{CodeFragment, Link};
 use rdm_kernel::store::Store;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,8 +28,10 @@ use crate::error::{Error, Result};
 use crate::json::{Broken, TargetJson};
 use crate::language::Languages;
 use crate::lookup::{self, Target};
+use crate::range::{self, Asked, Range};
 use crate::scan::Scan;
-use crate::{KIT, display};
+use crate::tour_json::{LinkedFromJson, OmittedJson, TourJson};
+use crate::{KIT, display, page, tour, tour_display};
 
 /// The built-in `citations` extension, over the languages it reads.
 #[derive(Debug)]
@@ -187,7 +196,74 @@ fn operations() -> Vec<OperationSpec> {
                 "partly_parsed": partly_parsed()
             }),
         ),
+        tour_operation(),
+        OperationSpec {
+            name: page::OPERATION.to_string(),
+            summary: "Answer the page of a tour".to_string(),
+            input: request_schema(),
+            output: response_schema(),
+            mutates: false,
+            hints: AdapterHints::default(),
+            renders: Vec::new(),
+            view: false,
+        },
     ]
+}
+
+/// `tour.show`: `rdm tour`.
+fn tour_operation() -> OperationSpec {
+    OperationSpec {
+        name: "tour.show".to_string(),
+        summary: "Show a change in the order of the documents its code cites".to_string(),
+        input: object(
+            &["project"],
+            json!({
+                "project": described(project(), "Project whose source repository was changed"),
+                "base": described(
+                    string(),
+                    "The source revision the change starts from; where the head left the \
+                     source's default branch when absent"
+                ),
+                "head": described(
+                    string(),
+                    "The source revision it ends at; the source repository's HEAD when absent"
+                ),
+                "on": described(
+                    string(),
+                    "The phase/<roadmap>/<stem> or task/<slug> whose change to show, as `rdm \
+                     review source` finds it"
+                ),
+            }),
+        ),
+        output: object_with(&[
+            "base",
+            "head",
+            "note",
+            "documents",
+            "links_note",
+            "stops",
+            "not_explained",
+            "omitted",
+        ]),
+        mutates: false,
+        hints: AdapterHints::default()
+            .project("project")
+            .conflict("on", "base")
+            .conflict("on", "head")
+            .command(
+                CommandHint::default()
+                    .path(&["tour"])
+                    .about(
+                        "Shows each cited section with the changed code whose comments cite it, \
+                         and at the end every changed line no citation explains. Reads two \
+                         committed revisions of the project's source repository, never \
+                         uncommitted changes. It exits zero whatever it finds.",
+                    )
+                    .warnings_on_stderr(),
+            ),
+        renders: Vec::new(),
+        view: true,
+    }
 }
 
 #[derive(Deserialize)]
@@ -211,6 +287,51 @@ struct FromInput {
 struct ListInput {
     project: String,
     at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TourInput {
+    project: String,
+    base: Option<String>,
+    head: Option<String>,
+    on: Option<String>,
+}
+
+/// The plan documents linking each section, by the document and the heading
+/// they name; at any revision, as each names one of its own.
+type Links = HashMap<(String, String), Vec<LinkedFromJson>>;
+
+/// The links of `project`'s plan documents to sections of source documents.
+fn links(host: &dyn Host, project: &str) -> std::result::Result<Links, String> {
+    let query = EdgeQuery {
+        filter: EdgeFilter::new().target_kind(SRC),
+        ..EdgeQuery::default()
+    };
+    let edges = host.edges(project, &query).map_err(|err| err.to_string())?;
+    let mut links = Links::new();
+    for edge in edges {
+        let link = edge.target.to_string();
+        let part = edge.part();
+        if let Link::Code {
+            path,
+            fragment: Some(CodeFragment::Heading(heading)),
+            ..
+        } = edge.target
+        {
+            let from = LinkedFromJson {
+                document: edge.source.label(),
+                part,
+                link,
+            };
+            let known = links.entry((path, heading)).or_default();
+            // A document's links are together, and one link may be in it twice.
+            if known.last() != Some(&from) {
+                known.push(from);
+            }
+        }
+    }
+    Ok(links)
 }
 
 /// The documents the code of `project` can cite.
@@ -261,7 +382,13 @@ impl CitationsExtension {
         let documents = documents(&HostStore::new(host), &input.project)?;
         let target = Target::parse(&input.target, &documents)?;
         let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
-        let scan = Scan::open(&source, &self.languages, &documents, input.at.as_deref())?;
+        let scan = Scan::open(
+            &source,
+            &self.languages,
+            &documents,
+            input.at.as_deref(),
+            "at",
+        )?;
         let found = lookup::to(&scan, &documents, target)?;
         if let Some((code, message)) = missing(&found.target, &found.revision) {
             host.warn(KIT.warning(code, message));
@@ -276,7 +403,13 @@ impl CitationsExtension {
     ) -> std::result::Result<Value, ExtensionError> {
         let documents = documents(&HostStore::new(host), &input.project)?;
         let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
-        let scan = Scan::open(&source, &self.languages, &documents, input.at.as_deref())?;
+        let scan = Scan::open(
+            &source,
+            &self.languages,
+            &documents,
+            input.at.as_deref(),
+            "at",
+        )?;
         KIT.output(lookup::from(&scan, &documents, &input.path)?)
     }
 
@@ -287,17 +420,83 @@ impl CitationsExtension {
     ) -> std::result::Result<Value, ExtensionError> {
         let documents = documents(&HostStore::new(host), &input.project)?;
         let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
-        let scan = Scan::open(&source, &self.languages, &documents, input.at.as_deref())?;
+        let scan = Scan::open(
+            &source,
+            &self.languages,
+            &documents,
+            input.at.as_deref(),
+            "at",
+        )?;
         KIT.output(lookup::list(&scan, &documents)?)
+    }
+
+    /// The change `asked` names in `project`, with a warning for what the
+    /// tour's bounds left out.
+    fn tour(
+        &self,
+        project: &str,
+        asked: &Asked,
+        host: &mut dyn Host,
+    ) -> std::result::Result<TourJson, ExtensionError> {
+        let documents = documents(&HostStore::new(host), project)?;
+        let Range { base, head, note } = range::resolve(host, project, asked)?;
+        let mut tour = {
+            let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
+            let open = |rev: &str, input| {
+                Scan::open(&source, &self.languages, &documents, Some(rev), input)
+            };
+            let (base, head) = (open(&base, "base")?, open(&head, "head")?);
+            tour::tour(&base, &head, documents.as_str(), note)?
+        };
+        match links(host, project) {
+            Err(reason) => tour.links_note = Some(reason),
+            Ok(mut links) => {
+                for stop in &mut tour.stops {
+                    let section = stop
+                        .heading
+                        .clone()
+                        .map(|heading| (stop.document.clone(), heading));
+                    let found = section.and_then(|section| links.remove(&section));
+                    stop.linked_from = Some(found.unwrap_or_default());
+                }
+            }
+        }
+        let OmittedJson {
+            lines,
+            sections,
+            undiffed,
+        } = &tour.omitted;
+        if *lines > 0 || *sections > 0 {
+            host.warn(KIT.warning(
+                "output-limit",
+                format!(
+                    "the change is too large to show whole: {lines} changed lines and {sections} \
+                     sections are named without their text"
+                ),
+            ));
+        }
+        if !undiffed.is_empty() {
+            host.warn(KIT.warning(
+                "diff-budget",
+                format!(
+                    "too much changed to compare line by line, so lines that did not change are \
+                     shown as changed in {}",
+                    undiffed.join(", ")
+                ),
+            ));
+        }
+        Ok(tour)
     }
 }
 
 impl Extension for CitationsExtension {
     fn manifest(&mut self) -> std::result::Result<Manifest, ExtensionError> {
         let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), operations())?;
-        // Listing a source revision's files is new in 0.1.9.
-        manifest.api =
-            VersionReq::parse("^0.1.9").map_err(|err| KIT.internal("manifest", err.to_string()))?;
+        // A listing of a source revision names what each file holds since
+        // 0.1.15.
+        manifest.api = VersionReq::parse("^0.1.15")
+            .map_err(|err| KIT.internal("manifest", err.to_string()))?;
+        manifest.routes.push(page::route());
         Ok(manifest)
     }
 
@@ -311,6 +510,24 @@ impl Extension for CitationsExtension {
             "citation.to" => self.to(&KIT.input(raw)?, host),
             "citation.from" => self.from(&KIT.input(raw)?, host),
             "citation.list" => self.list(&KIT.input(raw)?, host),
+            "tour.show" => {
+                let TourInput {
+                    project,
+                    base,
+                    head,
+                    on,
+                } = KIT.input(raw)?;
+                if on.is_some() && (base.is_some() || head.is_some()) {
+                    return Err(KIT.invalid_input("on cannot be combined with base or head"));
+                }
+                KIT.output(self.tour(&project, &Asked { base, head, on }, host)?)
+            }
+            page::OPERATION => {
+                let request: RouteRequest = KIT.input(raw)?;
+                let (project, asked) = page::asked(&request)?;
+                let tour = asked.as_ref().map(|asked| self.tour(&project, asked, host));
+                KIT.output(page::answer(&request, &project, asked, tour)?)
+            }
             other => Err(KIT.unknown_operation(other)),
         }
     }
@@ -320,6 +537,7 @@ impl Extension for CitationsExtension {
             "citation.to" => display::to(request.output),
             "citation.from" => display::from(request.output),
             "citation.list" => display::list(request.output),
+            "tour.show" => tour_display::show(request.output),
             other => return Err(KIT.unknown_operation(other)),
         };
         built.map_err(|err| {

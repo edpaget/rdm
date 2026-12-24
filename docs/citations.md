@@ -1,6 +1,6 @@
 # Citing documents from code
 
-A code comment can cite a section of a document in the same repository, to say that the code below it implements what the section says. `rdm citation` looks the citations up in both directions: which code cites a section, and which sections a file cites. The document names no code, so it does not have to change when the code moves.
+A code comment can cite a section of a document in the same repository, to say that the code below it implements what the section says. `rdm citation` looks the citations up in both directions: which code cites a section, and which sections a file cites. The document names no code, so it does not have to change when the code moves. [`rdm tour`](tours.md) shows a whole change in the order of the sections its code cites.
 
 ```bash
 rdm citation to docs/landing.md#refuse-a-stale-review --project web   # the code citing a section

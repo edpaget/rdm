@@ -1504,7 +1504,7 @@ operations read git only through the host's workspace ports:
 | `rdm-ext-web` | `ext-web` | `web.*`, one for each HTTP route of the project pages, and `web.layout`, which no route has ([Extension pages](#extension-pages)); no command (see below) |
 | `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove`, `verify.run` |
 | `rdm-ext-guidance` | `ext-guidance` | `guidance.list`, `guidance.show` |
-| `rdm-ext-citations` | `ext-citations` | `citation.to`, `citation.from`, `citation.list` |
+| `rdm-ext-citations` | `ext-citations` | `citation.to`, `citation.from`, `citation.list`, `tour.show`, `tour.page` (the route of [its page](tours.md#the-page)) |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
@@ -1632,8 +1632,8 @@ rows, run on two copies of one seeded repo).
   `rdm list`, `rdm next`, `rdm tree`, `rdm promote`, `rdm describe`,
   `rdm run …`, `rdm cost`, `rdm cost report`, `rdm model …`, `rdm
   project …`, `rdm config …`, `rdm worktree …`, `rdm verify …`, `rdm
-  guidance …`, `rdm status`, `rdm commit`, `rdm discard`, `rdm conflicts`,
-  `rdm resolve`, `rdm session …` and `rdm remote …` are generated from their operations
+  guidance …`, `rdm citation …`, `rdm tour`, `rdm status`, `rdm commit`,
+  `rdm discard`, `rdm conflicts`, `rdm resolve`, `rdm session …` and `rdm remote …` are generated from their operations
   (the last seven from the host's own [host
   operations](#host-operations)) (see
   [The generated CLI](#the-generated-cli)): their adapter hints state the
@@ -1689,8 +1689,8 @@ rows, run on two copies of one seeded repo).
   generated as the `cost` group's own command (`rdm cost report` is
   `cost.report`). `rdm backlinks` is `link.backlinks`, `rdm search` `search.query`, `rdm
   list` `roadmap.overview`, `rdm next` `phase.next`, `rdm tree`
-  `tree.show`, `rdm promote` `roadmap.promote`, `rdm agent-config`
-  `agent-config.emit`, `rdm describe`
+  `tree.show`, `rdm promote` `roadmap.promote`, `rdm tour` `tour.show`,
+  `rdm agent-config` `agent-config.emit`, `rdm describe`
   `describe.show`, and `rdm status`, `rdm commit`, `rdm discard`, `rdm
   conflicts` and `rdm resolve` the host's `repo.status`, `repo.commit`,
   `repo.discard`, `repo.conflicts` and `repo.resolve`, each generated at
@@ -1700,7 +1700,7 @@ rows, run on two copies of one seeded repo).
   so `rdm list --all` runs with none resolvable; `describe.show` hints no
   project and runs without a plan repo.
 
-### In scope (107)
+### In scope (108)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -1792,6 +1792,7 @@ rows, run on two copies of one seeded repo).
 | citation to | JSON read; source | `citation.to` | citations |
 | citation from | JSON read; source | `citation.from` | citations |
 | citation list | JSON read; source | `citation.list` | citations |
+| tour | JSON read; source, with `--on` the item's worktree | `tour.show` | citations |
 | describe | JSON read | `describe.show` | projects |
 | agent-config | local: writes the guide, skills, plugin tree, agents or starter guidance into a consumer's repo; needs no plan repo | `agent-config.emit` | agent-config |
 | status | JSON read (bare) | `repo.status` | rdm-host |
@@ -1878,7 +1879,10 @@ does; a plan that does not exist is `plans.plan-not-found` (class
 `not-found`). It is what `review.submit` and `rdm review submit` call on an
 `approve` or `request-changes` plan review, in the same changeset as the
 review; a `comment` one never calls it, and with no extension offering
-it the review lands alone.
+it the review lands alone. And the `citations` extension's `tour.page`
+(read-only; input a `RouteRequest`), which answers the route of the
+[tour page](tours.md#the-page) with the document `tour.show` returns or a
+page of it.
 
 ### Excluded (8)
 

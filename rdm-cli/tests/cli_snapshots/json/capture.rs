@@ -1,4 +1,4 @@
-//! Builds the fixture and runs the 36-command `--format json`
+//! Builds the fixture and runs the 37-command `--format json`
 //! inventory against it.
 //!
 //! The fixture is [`SeededPlan`] plus a code repo, then, in this order: one
@@ -15,7 +15,8 @@
 //! The three `create` snapshots come after every read, so no other sees
 //! what they create. The two `guidance` and three `citation` snapshots follow,
 //! over a code repo that gains two guidance documents, then a document and the
-//! source files citing it, and becomes the project's source only then.
+//! source files citing it, and becomes the project's source only then. The
+//! `tour` snapshot is of one more commit to it.
 //! `status`, `commit` and `discard` come last of all: an
 //! uncaptured `rdm commit` first lands everything seeded so far (including the
 //! review, whose file path is volatile), and each captured command then acts
@@ -99,6 +100,34 @@ fn seed_citations(fixture: &SeededPlan, code: &Path) -> Result<(), Failure> {
     fixture
         .sandbox
         .git(code, &["commit", "--quiet", "-m", "feat: landing"])?;
+    Ok(())
+}
+
+/// Commits to `code`, after [`seed_citations`], a change of a cited function,
+/// of one whose citation is broken, of a section no code cites, and of a file
+/// no language definition reads.
+fn seed_change(fixture: &SeededPlan, code: &Path) -> Result<(), Failure> {
+    for (path, text) in [
+        (
+            "docs/landing.md",
+            "# Landing\n\nHow work lands.\n\n## Refuse a stale review\n\n\
+             Nothing lands unreviewed.\n",
+        ),
+        (
+            "src/land.rs",
+            "impl Landing {\n    // docs/landing.md#refuse-a-stale-review\n    \
+             // Compares the reviewed head with the branch tip.\n    \
+             fn refuse() {\n        compare();\n    }\n}\n\n\
+             // docs/landing.md#undo\nfn undo() {\n    revert();\n}\n",
+        ),
+        ("src/land.py", "# docs/landing.md#landing\nland()\n"),
+    ] {
+        std::fs::write(code.join(path), text).map_err(infra)?;
+    }
+    fixture.sandbox.git(code, &["add", "docs", "src"])?;
+    fixture
+        .sandbox
+        .git(code, &["commit", "--quiet", "-m", "feat: compare"])?;
     Ok(())
 }
 
@@ -442,6 +471,19 @@ pub fn capture() -> Result<Capture, Failure> {
         args.extend(["--format", "json", "--project", p]);
         raw.insert(format!("citation-{}", query[0]), fixture.ok(&args)?);
     }
+    seed_change(&fixture, &code)?;
+    raw.insert(
+        "tour".to_owned(),
+        fixture.ok(&[
+            "tour",
+            "--base",
+            "HEAD~1",
+            "--format",
+            "json",
+            "--project",
+            p,
+        ])?,
+    );
 
     // Land everything seeded so far, uncaptured, so the working-tree snapshots
     // below see only the one deterministic mutation each makes.

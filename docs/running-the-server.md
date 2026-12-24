@@ -37,8 +37,9 @@ reference.
   below. Do not share it by giving `--bind` another address either: without a
   service of your own, the server then asks nobody who they are.
 - **Whoever may read can read everything**: every project in the plan repo and,
-  where a project's source repository is configured as a local path, possibly
-  the files committed there. See the [policy of `/ops`](rest-api.md#policy).
+  where a project's source repository is configured as a local path, the files
+  committed there, which the [tour of a change](tours.md#the-page) shows. See
+  the [policy of `/ops`](rest-api.md#policy).
 - **Whoever can push to the plan repo's remote** is trusted like someone at the
   server's shell.
 

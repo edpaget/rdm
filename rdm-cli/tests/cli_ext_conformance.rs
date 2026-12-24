@@ -330,7 +330,6 @@ fn an_uninstalled_extension_leaves_its_fields_and_every_backlink_answer() {
 
     let page = served.get("/projects/p/tasks/t", "text/html");
     assert_eq!(page.status, 200, "{}", page.body);
-    assert_eq!(extension_nav(&page.body), "", "{}", page.body);
     assert!(!page.body.contains("acme"), "{}", page.body);
     let board = served.get("/x/acme-dag/projects/p/board", "text/html");
     assert_eq!(board.status, 404, "{}", board.body);

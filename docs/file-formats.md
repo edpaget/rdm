@@ -232,7 +232,7 @@ A project-scopable key resolves for a project in this order: its environment ove
 
 `guidance.documents` is resolved this way for the command's project by `rdm guidance list` and `rdm guidance show`, with `RDM_GUIDANCE_DOCUMENTS` overriding it. The guidance documents themselves live in the source repository, not the plan repo; [`guidance.md`](guidance.md) describes their format.
 
-`citations.documents` is resolved this way for the command's project by `rdm citation to`, `from` and `list`, with `RDM_CITATIONS_DOCUMENTS` overriding it. The documents live in the source repository, as the code citing them does; see [`citations.md`](citations.md).
+`citations.documents` is resolved this way for the command's project by `rdm citation to`, `from` and `list` and by `rdm tour`, with `RDM_CITATIONS_DOCUMENTS` overriding it. The documents live in the source repository, as the code citing them does; see [`citations.md`](citations.md).
 
 A global config file at `~/.config/rdm/config.toml` supports the same fields plus `root` (path to the plan repo). Repo-level settings in `rdm.toml` override global settings. The `--project` flag, `RDM_PROJECT` env var, and `default_project` config form a resolution chain (flag wins).
 

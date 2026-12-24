@@ -1,30 +1,12 @@
-//! A language rdm does not ship, defined here alone: Python, which opens a
-//! comment with `#` and separates names with a dot.
+//! A language rdm does not ship, defined by the tests alone: Python, which
+//! opens a comment with `#` and separates names with a dot.
 
 mod support;
 
 use rdm_ext_citations::language::Languages;
-use rdm_ext_citations::tree_sitter::{Definition, Grammar};
 use rdm_kernel::source::MemorySourceRepo;
 use serde_json::{Value, json};
-use support::{call_with, repo, told};
-
-fn python() -> Grammar {
-    Grammar::new(Definition {
-        name: "Python",
-        extensions: &["py"],
-        grammar: tree_sitter_python::LANGUAGE,
-        query: "
-            (comment) @comment
-            (decorator) @attached
-            (function_definition name: (_) @name) @item.function
-            (class_definition name: (_) @name) @item.class
-        ",
-        line_comments: &["#"],
-        block_comments: &[],
-        separator: ".",
-    })
-}
+use support::{call_with, python, repo, told};
 
 const LAND: &str = "\
 # docs/landing.md#landing

@@ -145,6 +145,9 @@ required-features = ["git"]
 name = "cli_citation"
 required-features = ["git", "ext-projects", "ext-citations"]
 [[test]]
+name = "cli_tour"
+required-features = ["git", "ext-projects", "ext-roadmaps", "ext-worktrees", "ext-citations"]
+[[test]]
 name = "cli_commit"
 required-features = ["git", "ext-tasks", "ext-projects", "ext-roadmaps"]
 [[test]]

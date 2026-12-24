@@ -2,7 +2,7 @@
 
 Editors, scripts and other programs read what `rdm` prints with
 `--format json`. The `json` family of the `cli_snapshots` tests records that
-output for 36 commands, one snapshot per command, in
+output for 37 commands, one snapshot per command, in
 `rdm-cli/tests/cli_snapshots/snapshots/json/`. The commands run against a plan
 repo built the same way every time, and values that change from run to run are
 masked, so the snapshots are the same on every machine and every day.
@@ -11,7 +11,7 @@ Every `cargo nextest run` runs the commands again and compares the text they
 print with the snapshots. A renamed, reordered, added or removed field, or a
 different value, fails the test `json::every_command_prints_its_snapshot`.
 
-## The 36 captured commands
+## The 37 captured commands
 
 Each command below is captured with `--format json` (or the bare form,
 noted) against a hermetic fixture plan repo built by
@@ -60,6 +60,7 @@ invocation of each.
 | `citation-to.snap` | `rdm citation to docs/landing.md#refuse-a-stale-review --format json --project <proj>` (over the same source repository, which also holds a document and source files citing it) |
 | `citation-from.snap` | `rdm citation from src/land.rs --format json --project <proj>` (one citation that names a section, one that is broken) |
 | `citation-list.snap` | `rdm citation list --format json --project <proj>` (with the broken citations, the uncited sections, and the files not analysed or read in part) |
+| `tour.snap` | `rdm tour --base HEAD~1 --format json --project <proj>` (after one more commit to the source repository: a changed cited function, one whose citation is broken, a changed section no code cites, and a changed file not analysed) |
 | `status.snap` | `rdm status --format json` (repo-wide, no `--project`; captured last, against a landed tree: an uncaptured `rdm commit` first lands everything seeded above, then one `task update fixture-task-open --status in-progress` is staged, so the report names only that path; `merge` and `sync` are `null`) |
 | `commit.snap` | `rdm commit -m "golden: capture commit" --format json` (repo-wide; lands that staged update under the fixture's fixed `RDM_SESSION`, so `changeset` is stable; `commit` is redacted to `<SHA>`) |
 | `discard.snap` | `rdm discard --force --format json` (repo-wide; discards one staged `task update fixture-task-active --status done`, listing it in `restored`) |
@@ -112,10 +113,11 @@ different ones, on the same day or months apart — are byte-identical:
    which moves with every release) → `<VERSION>`, and `binary` (the path of
    the executable under test, which depends on the build directory) →
    `<BINARY>`. Only the values are dropped; the keys stay in the snapshot.
-8. **A guidance selection's or a citation lookup's `revision`** — the source commit read, exactly 40
+8. **A guidance selection's or a citation lookup's `revision`, and a tour's
+   `base` and `head`** — the source commits read, exactly 40
    hex digits → `<REVISION>`. An abbreviated SHA is not redacted, so it would
-   show as drift; `json::guidance_and_citation_goldens_name_the_code_repo_head`
-   checks the value itself.
+   show as drift; `json::guidance_citation_and_tour_goldens_name_the_code_repo_commits`
+   checks the values themselves.
 
 These eight rules cover the volatile fields of the seeded fixture (temp paths,
 dates, commit SHAs, the source revision) plus four categories found

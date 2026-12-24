@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rdm_extkit::glob::{Pattern, queried_path};
-use rdm_kernel::heading::{Heading, is_markdown_path};
+use rdm_kernel::heading::is_markdown_path;
 use rdm_kernel::source::SourceRepo;
 
+use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::json::{Broken, CitationJson, FromJson, ListJson, SectionJson, TargetJson, ToJson};
 use crate::outline::LineRange;
@@ -43,27 +44,27 @@ impl Target {
     }
 }
 
-/// The headings of the documents looked up so far.
-struct Sections<'s, 'a, S> {
+/// The documents looked up so far.
+pub(crate) struct Sections<'s, 'a, S> {
     scan: &'s Scan<'a, S>,
-    documents: BTreeMap<String, Option<Vec<Heading>>>,
+    documents: BTreeMap<String, Option<Document>>,
 }
 
 impl<'s, 'a, S: SourceRepo> Sections<'s, 'a, S> {
-    fn new(scan: &'s Scan<'a, S>) -> Sections<'s, 'a, S> {
+    pub(crate) fn new(scan: &'s Scan<'a, S>) -> Sections<'s, 'a, S> {
         Sections {
             scan,
             documents: BTreeMap::new(),
         }
     }
 
-    /// The headings of `document`; `None` when there is no such document.
-    fn of(&mut self, document: &str) -> Result<Option<&[Heading]>> {
-        if !self.documents.contains_key(document) {
-            let headings = self.scan.headings(document)?;
-            self.documents.insert(document.to_string(), headings);
+    /// The document at `path`; `None` when there is no such document.
+    pub(crate) fn of(&mut self, path: &str) -> Result<Option<&Document>> {
+        if !self.documents.contains_key(path) {
+            let document = self.scan.document(path)?;
+            self.documents.insert(path.to_string(), document);
         }
-        Ok(self.documents[document].as_deref())
+        Ok(self.documents[path].as_ref())
     }
 
     /// The text of `heading` in `document`, or why there is none.
@@ -74,20 +75,21 @@ impl<'s, 'a, S: SourceRepo> Sections<'s, 'a, S> {
     ) -> Result<std::result::Result<String, Broken>> {
         Ok(match self.of(document)? {
             None => Err(Broken::DocumentMissing),
-            Some(headings) => headings
-                .iter()
-                .find(|found| !found.slug.is_empty() && found.slug == heading)
+            Some(document) => document
+                .find(heading)
+                .and_then(|section| document.heading(section))
                 .map(|found| found.text.clone())
                 .ok_or(Broken::HeadingMissing),
         })
     }
 
     /// `found` with the section it names.
-    fn resolve(&mut self, found: Found) -> Result<CitationJson> {
+    pub(crate) fn resolve(&mut self, found: Found) -> Result<CitationJson> {
         let Found {
             path,
             citation,
             covers,
+            ..
         } = found;
         let title = self.title(&citation.document, &citation.heading)?;
         Ok(CitationJson {
@@ -181,7 +183,7 @@ pub(crate) fn list<S: SourceRepo>(scan: &Scan<'_, S>, documents: &Pattern) -> Re
         .collect();
     let mut uncited = Vec::new();
     for document in scan.documents() {
-        for heading in sections.of(document)?.unwrap_or_default() {
+        for heading in sections.of(document)?.map_or(&[][..], Document::headings) {
             // No citation can name a heading without a slug.
             if heading.slug.is_empty() || cited.contains(&(document, heading.slug.as_str())) {
                 continue;

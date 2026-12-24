@@ -28,7 +28,7 @@ These harnesses were ported to Rust by the `rust-test-suite-consolidation` roadm
 
 `rdm-cli/tests/cli_snapshots/` runs `rdm` against throwaway plan repos and compares what it records with one stored file per case, `snapshots/<family>/<case>.snap`. A file holds the case's commands, each with its exit status, stdout and stderr, and any files the case reads back, with paths, dates and other values that change from run to run masked. The families are command families, one module each; `cost` records `rdm cost` and `rdm cost report`.
 
-The `json` family differs. It records what 36 commands print with `--format json`, which editors, scripts and other programs read, and nothing but their stdout. The commands run in one fixed order against one plan repo, because the later ones depend on what the earlier ones wrote. `rdm-cli/tests/cli_snapshots/json/README.md` lists them, and what is masked.
+The `json` family differs. It records what 37 commands print with `--format json`, which editors, scripts and other programs read, and nothing but their stdout. The commands run in one fixed order against one plan repo, because the later ones depend on what the earlier ones wrote. `rdm-cli/tests/cli_snapshots/json/README.md` lists them, and what is masked.
 
 A test run never writes a snapshot (`.config/insta.yaml`), in CI or on your machine. A case whose record differs from its file, or that has no file, fails, and the failure names every such case in its test. When the change is intended:
 

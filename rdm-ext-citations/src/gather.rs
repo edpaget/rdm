@@ -1,0 +1,635 @@
+//! [`Gathered`]: the changed lines of a range by the section that explains
+//! them, without their text.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+
+use rdm_kernel::heading::is_markdown_path;
+use rdm_kernel::source::SourceRepo;
+
+use crate::changed::ChangedFile;
+use crate::diff::{Changes, Side, count, lines};
+use crate::document::Document;
+use crate::error::Result;
+use crate::json::{CoversJson, Reason};
+use crate::lookup::Sections;
+use crate::outline::{Covered, LineRange, Outline};
+use crate::place::{Analysis, Home, Run, place};
+use crate::scan::{Code, LARGEST, Scan};
+use crate::tour_json::{CitedJson, RunJson, Status};
+
+/// How many characters of the name of an uncited item are kept, the last
+/// ones. Source text is not trusted, and each of thousands of small items
+/// would repeat the long names around it.
+const NAME_LENGTH: usize = 200;
+
+/// Where a section is in a tour: by document, then as the head has them, one
+/// the head no longer has after the last one before it that it still has.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Place {
+    pub(crate) document: String,
+    /// The section of the head, or the one a removed section comes after.
+    at: usize,
+    /// The section of the base when it was removed, else 0.
+    removed: usize,
+}
+
+/// What the documents say of the section at a [`Place`].
+#[derive(Clone, Copy)]
+pub(crate) struct Section {
+    pub(crate) status: Status,
+    /// The side to show it from.
+    pub(crate) side: Side,
+    /// It, among that side's sections.
+    pub(crate) number: usize,
+}
+
+/// Consecutive changed lines that belong together.
+pub(crate) struct Held {
+    /// The file they are in, by its place among the changed ones.
+    pub(crate) file: usize,
+    pub(crate) side: Side,
+    pub(crate) lines: LineRange,
+    /// How long their text is, with the name of their item.
+    pub(crate) bytes: usize,
+    pub(crate) text: Option<String>,
+    item: Option<Rc<str>>,
+    no_newline: bool,
+}
+
+impl Held {
+    /// How many lines they are.
+    pub(crate) fn count(&self) -> u32 {
+        self.lines.end - self.lines.start + 1
+    }
+
+    /// The run as JSON, which its text moves to. A run without its text is
+    /// without its item too: thousands of small ones in one item would each
+    /// repeat the name.
+    pub(crate) fn take(&mut self) -> RunJson {
+        let text = self.text.take();
+        let item = self.item.as_deref().filter(|_| text.is_some());
+        RunJson {
+            side: self.side,
+            start: self.lines.start,
+            end: self.lines.end,
+            item: item.map(str::to_string),
+            text,
+            no_newline: self.no_newline,
+        }
+    }
+}
+
+/// Cited code with a changed line in it.
+pub(crate) struct Entry {
+    pub(crate) file: usize,
+    pub(crate) side: Side,
+    pub(crate) covered: Covered,
+    pub(crate) covers: CoversJson,
+    pub(crate) runs: Vec<usize>,
+    pub(crate) narrower: u32,
+    /// The sections cited, with the citations of each.
+    pub(crate) cited: BTreeMap<Place, Vec<CitedJson>>,
+}
+
+/// What a tour shows of one section.
+#[derive(Default)]
+pub(crate) struct Shown {
+    /// The changed lines of its own text.
+    pub(crate) runs: Vec<usize>,
+    /// The changed code citing it, in file order.
+    pub(crate) entries: Vec<usize>,
+}
+
+/// The changed lines of one item no citation explains.
+pub(crate) struct Unexplained {
+    pub(crate) item: Option<CoversJson>,
+    pub(crate) side: Side,
+    pub(crate) runs: Vec<usize>,
+}
+
+/// Where the sections of a document's base are in a tour.
+struct Places {
+    /// [`Place::at`] and [`Place::removed`] of each section.
+    of: Vec<(usize, usize)>,
+    /// The sections of the head that the base has.
+    kept: HashSet<usize>,
+}
+
+impl Places {
+    fn new(base: &Document, head: Option<&Document>) -> Places {
+        // Headings without a slug are the same when their text is, in order.
+        let mut unnamed: HashMap<&str, Vec<usize>> = HashMap::new();
+        let headings = head.map_or(&[][..], Document::headings);
+        for (at, heading) in headings.iter().enumerate().rev() {
+            if heading.slug.is_empty() {
+                unnamed.entry(&heading.text).or_default().push(at + 1);
+            }
+        }
+        let mut of = vec![(0, 0)];
+        let mut last = 0;
+        for (number, heading) in (1..).zip(base.headings()) {
+            let same = if heading.slug.is_empty() {
+                unnamed.get_mut(heading.text.as_str()).and_then(Vec::pop)
+            } else {
+                head.and_then(|head| head.find(&heading.slug))
+            };
+            last = same.unwrap_or(last);
+            of.push((last, if same.is_some() { 0 } else { number }));
+        }
+        let kept = of
+            .iter()
+            .filter(|(_, removed)| *removed == 0)
+            .map(|(at, _)| *at)
+            .collect();
+        Places { of, kept }
+    }
+}
+
+/// The changed lines of a range, by the section that explains them.
+pub(crate) struct Gathered<'s, 'a, S> {
+    base: &'s Scan<'a, S>,
+    head: &'s Scan<'a, S>,
+    pub(crate) base_sections: Sections<'s, 'a, S>,
+    pub(crate) head_sections: Sections<'s, 'a, S>,
+    places: HashMap<String, Places>,
+    pub(crate) runs: Vec<Held>,
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) shown: BTreeMap<Place, Shown>,
+    /// By file.
+    pub(crate) unexplained: Vec<(usize, Vec<Unexplained>)>,
+    pub(crate) not_analysed: BTreeMap<(usize, Reason), Vec<usize>>,
+    /// The files read in part, with the first line not understood.
+    pub(crate) partly_parsed: BTreeMap<String, u32>,
+}
+
+/// What reading one side of a changed file gave.
+enum Read {
+    Absent,
+    Skipped(Reason),
+    Document,
+    Code(Box<Cited>),
+}
+
+/// An analysed file, with what each of its citations names.
+struct Cited {
+    code: Code,
+    /// Where the section of each citation is; `None` for a broken one.
+    places: Vec<Option<Place>>,
+    /// What the others cover.
+    covered: HashSet<Covered>,
+}
+
+/// The lines of one side of a changed file.
+struct Lines {
+    starts: Vec<usize>,
+    /// Whether the last line has no line feed.
+    open: bool,
+}
+
+impl Lines {
+    fn new(content: &[u8]) -> Lines {
+        Lines {
+            starts: line_starts(content),
+            open: content.last().is_some_and(|last| *last != b'\n'),
+        }
+    }
+}
+
+/// The byte each line of `content` starts at, and where the last one ends.
+fn line_starts(content: &[u8]) -> Vec<usize> {
+    let mut starts = vec![0];
+    let mut at = 0;
+    for line in lines(content) {
+        at += line.len();
+        starts.push(at);
+    }
+    starts
+}
+
+/// The bytes of `lines` in a file whose lines start at `starts`.
+fn bytes(starts: &[usize], lines: LineRange) -> std::ops::Range<usize> {
+    let at = |line: u32| starts[usize::try_from(line).unwrap_or(usize::MAX)];
+    at(lines.start - 1)..at(lines.end)
+}
+
+/// The lines of what `covered` is in `outline`.
+fn lines_of(outline: &Outline, covered: Covered) -> LineRange {
+    match covered {
+        Covered::File => LineRange {
+            start: 1,
+            end: outline.line_count(),
+        },
+        Covered::Item(item) => outline.items()[item].lines,
+    }
+}
+
+/// `name`, or its last [`NAME_LENGTH`] characters after an ellipsis.
+fn shortened(name: &str) -> String {
+    match name.char_indices().rev().nth(NAME_LENGTH - 1) {
+        Some((start, _)) if start > 0 => format!("…{}", &name[start..]),
+        _ => name.to_string(),
+    }
+}
+
+impl<'s, 'a, S: SourceRepo> Gathered<'s, 'a, S> {
+    pub(crate) fn new(base: &'s Scan<'a, S>, head: &'s Scan<'a, S>) -> Gathered<'s, 'a, S> {
+        Gathered {
+            base,
+            head,
+            base_sections: Sections::new(base),
+            head_sections: Sections::new(head),
+            places: HashMap::new(),
+            runs: Vec::new(),
+            entries: Vec::new(),
+            shown: BTreeMap::new(),
+            unexplained: Vec::new(),
+            not_analysed: BTreeMap::new(),
+            partly_parsed: BTreeMap::new(),
+        }
+    }
+
+    fn scan(&self, side: Side) -> &'s Scan<'a, S> {
+        match side {
+            Side::Base => self.base,
+            Side::Head => self.head,
+        }
+    }
+
+    /// The document at `path` on `side`.
+    pub(crate) fn document(&mut self, side: Side, path: &str) -> Result<Option<&Document>> {
+        match side {
+            Side::Base => self.base_sections.of(path),
+            Side::Head => self.head_sections.of(path),
+        }
+    }
+
+    /// Where the sections of the base's document at `path` are.
+    fn places(&mut self, path: &str) -> Result<&Places> {
+        if !self.places.contains_key(path) {
+            let places = match self.base_sections.of(path)? {
+                Some(base) => Places::new(base, self.head_sections.of(path)?),
+                None => Places {
+                    of: Vec::new(),
+                    kept: HashSet::new(),
+                },
+            };
+            self.places.insert(path.to_string(), places);
+        }
+        Ok(&self.places[path])
+    }
+
+    /// Where section `number` of the document at `path` on `side` is.
+    fn place(&mut self, side: Side, path: &str, number: usize) -> Result<Place> {
+        let (at, removed) = match side {
+            Side::Base => self.places(path)?.of[number],
+            Side::Head => (number, 0),
+        };
+        Ok(Place {
+            document: path.to_string(),
+            at,
+            removed,
+        })
+    }
+
+    /// Where the section a citation names is: the head's, or for a citation
+    /// at the base also one this range removed.
+    fn cited_place(&mut self, side: Side, path: &str, slug: &str) -> Result<Option<Place>> {
+        let find = |document: &Document| document.find(slug);
+        for from in [Side::Head, Side::Base] {
+            if from == Side::Head || side == Side::Base {
+                let found = self.document(from, path)?.and_then(find);
+                if let Some(number) = found {
+                    return self.place(from, path, number).map(Some);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The section at `place`.
+    pub(crate) fn section(&mut self, place: &Place) -> Result<Section> {
+        let Place {
+            document,
+            at,
+            removed,
+        } = place;
+        if *removed > 0 {
+            return Ok(Section {
+                status: Status::Removed,
+                side: Side::Base,
+                number: *removed,
+            });
+        }
+        // The text above the first heading is there when it has a line.
+        let there =
+            |document: Option<&Document>| document.is_some_and(|it| it.own_text(*at).is_some());
+        let is = there(self.head_sections.of(document)?);
+        let was = match at {
+            0 => there(self.base_sections.of(document)?),
+            at => self.places(document)?.kept.contains(at),
+        };
+        let changed = || {
+            let shown = self.shown.get(place);
+            shown.is_some_and(|shown| !shown.runs.is_empty())
+        };
+        Ok(Section {
+            status: match (was, is) {
+                (_, false) => Status::Removed,
+                (false, true) => Status::Added,
+                (true, true) if changed() => Status::Changed,
+                (true, true) => Status::Unchanged,
+            },
+            side: if is { Side::Head } else { Side::Base },
+            number: *at,
+        })
+    }
+
+    /// Analyses one side of `file`, whose content is `content`.
+    fn read(&mut self, side: Side, file: &ChangedFile, content: Option<&[u8]>) -> Result<Read> {
+        let Some(content) = content else {
+            return Ok(Read::Absent);
+        };
+        if file.symlink {
+            return Ok(Read::Skipped(Reason::Symlink));
+        }
+        if is_markdown_path(&file.path) {
+            return Ok(if self.document(side, &file.path)?.is_none() {
+                Read::Skipped(Reason::Markdown)
+            } else if content.len() > LARGEST {
+                Read::Skipped(Reason::TooLarge)
+            } else if std::str::from_utf8(content).is_err() {
+                Read::Skipped(Reason::NotText)
+            } else {
+                Read::Document
+            });
+        }
+        let code = match self.scan(side).code(&file.path, content)? {
+            Ok(code) => code,
+            Err(reason) => return Ok(Read::Skipped(reason)),
+        };
+        let places: Vec<Option<Place>> = code
+            .found
+            .iter()
+            .map(|found| {
+                let citation = &found.citation;
+                self.cited_place(side, &citation.document, &citation.heading)
+            })
+            .collect::<Result<_>>()?;
+        let covered = code
+            .found
+            .iter()
+            .zip(&places)
+            .filter(|(_, place)| place.is_some())
+            .map(|(found, _)| found.covered)
+            .collect();
+        Ok(Read::Code(Box::new(Cited {
+            code,
+            places,
+            covered,
+        })))
+    }
+
+    /// Adds every changed line of `file`, the one at `at`; those between its
+    /// first and its last one too unless `exact`.
+    pub(crate) fn add(&mut self, at: usize, file: &ChangedFile, exact: bool) -> Result<()> {
+        let content = |side, there| match there {
+            true => self.scan(side).content(&file.path),
+            false => Ok(None),
+        };
+        let base = content(Side::Base, file.base)?;
+        let head = content(Side::Head, file.head)?;
+        let changes = match (&base, &head) {
+            (Some(base), Some(head)) => Changes::between(base, head, exact),
+            (Some(base), None) => Changes::deletion(count(base)),
+            (None, Some(head)) => Changes::addition(count(head)),
+            (None, None) => return Ok(()),
+        };
+        let base_read = self.read(Side::Base, file, base.as_deref())?;
+        let head_read = self.read(Side::Head, file, head.as_deref())?;
+        let placement = place(
+            &changes,
+            &analysis(&base_read, &mut self.base_sections, &file.path)?,
+            &analysis(&head_read, &mut self.head_sections, &file.path)?,
+        );
+        let lines = [&base, &head].map(|side| Lines::new(side.as_deref().unwrap_or_default()));
+        let read = |side| match side {
+            Side::Base => &base_read,
+            Side::Head => &head_read,
+        };
+        let outline = |side| match read(side) {
+            Read::Code(cited) => Some(&cited.code.outline),
+            _ => None,
+        };
+
+        // The head's line, when both sides have one.
+        for side in [Side::Base, Side::Head] {
+            if let Some(line) = outline(side).and_then(Outline::first_error) {
+                self.partly_parsed.insert(file.path.clone(), line);
+            }
+        }
+
+        let mut covering = placement.covering;
+        covering.sort_by_key(|found| {
+            let lines = outline(found.side).map(|outline| lines_of(outline, found.covers));
+            (
+                lines.map(|lines| (lines.start, Reverse(lines.end))),
+                found.side,
+            )
+        });
+        let mut entries: HashMap<(Side, Covered), usize> = HashMap::new();
+        let first = self.entries.len();
+        for found in covering {
+            let Some(outline) = outline(found.side) else {
+                continue;
+            };
+            let (kind, name) = match found.covers {
+                Covered::File => ("file", file.path.as_str()),
+                Covered::Item(item) => {
+                    let item = &outline.items()[item];
+                    (item.kind.as_str(), item.name.as_str())
+                }
+            };
+            entries.insert((found.side, found.covers), self.entries.len());
+            self.entries.push(Entry {
+                file: at,
+                side: found.side,
+                covered: found.covers,
+                covers: CoversJson {
+                    kind: kind.to_string(),
+                    name: name.to_string(),
+                    lines: lines_of(outline, found.covers),
+                },
+                runs: Vec::new(),
+                narrower: found.narrower,
+                cited: BTreeMap::new(),
+            });
+        }
+        for side in [Side::Base, Side::Head] {
+            let Read::Code(cited) = read(side) else {
+                continue;
+            };
+            for (found, place) in cited.code.found.iter().zip(&cited.places) {
+                let entry = entries.get(&(side, found.covered));
+                if let (Some(place), Some(&entry)) = (place, entry) {
+                    let cited = &mut self.entries[entry].cited;
+                    cited.entry(place.clone()).or_default().push(CitedJson {
+                        line: found.citation.line,
+                        text: found.citation.text.to_string(),
+                    });
+                }
+            }
+        }
+        for (entry, found) in self.entries.iter().enumerate().skip(first) {
+            for place in found.cited.keys() {
+                let shown = self.shown.entry(place.clone()).or_default();
+                shown.entries.push(entry);
+            }
+        }
+
+        let mut unexplained: Vec<Unexplained> = Vec::new();
+        let mut items: HashMap<(Side, Option<usize>), usize> = HashMap::new();
+        let mut names: HashMap<(Side, usize), Rc<str>> = HashMap::new();
+        for found in placement.runs {
+            let Run {
+                side, home, item, ..
+            } = found;
+            let run = self.runs.len();
+            let of = &lines[usize::from(side == Side::Head)];
+            let item_of = |item: usize| outline(side).map(|outline| &outline.items()[item]);
+            let item_there = item.and_then(item_of);
+            let name = match (home, item, item_there) {
+                (Home::Cited(_, Covered::File), Some(number), Some(item)) => {
+                    let name = names.entry((side, number));
+                    Some(Rc::clone(
+                        name.or_insert_with(|| shortened(&item.name).into()),
+                    ))
+                }
+                _ => None,
+            };
+            let named = name.as_ref().map_or(0, |name| name.len());
+            self.runs.push(Held {
+                file: at,
+                side,
+                lines: found.lines,
+                bytes: bytes(&of.starts, found.lines).len() + named,
+                text: None,
+                item: name,
+                no_newline: of.open && usize::try_from(found.lines.end) == Ok(of.starts.len() - 1),
+            });
+            match home {
+                Home::NotAnalysed(reason) => {
+                    self.not_analysed.entry((at, reason)).or_default().push(run);
+                }
+                Home::Section(number) => {
+                    let place = self.place(side, &file.path, number)?;
+                    self.shown.entry(place).or_default().runs.push(run);
+                }
+                Home::Cited(side, covered) => {
+                    self.entries[entries[&(side, covered)]].runs.push(run);
+                }
+                Home::Unexplained => {
+                    let group = *items.entry((side, item)).or_insert_with(|| {
+                        unexplained.push(Unexplained {
+                            item: item_there.map(|item| CoversJson {
+                                kind: item.kind.clone(),
+                                name: shortened(&item.name),
+                                lines: item.lines,
+                            }),
+                            side,
+                            runs: Vec::new(),
+                        });
+                        unexplained.len() - 1
+                    });
+                    unexplained[group].runs.push(run);
+                }
+            }
+        }
+        if !unexplained.is_empty() {
+            self.unexplained.push((at, unexplained));
+        }
+        Ok(())
+    }
+
+    /// The text of the sections `wanted` of the document at `path` on `side`.
+    pub(crate) fn section_texts(
+        &mut self,
+        side: Side,
+        path: &str,
+        wanted: &HashSet<usize>,
+    ) -> Result<HashMap<usize, String>> {
+        let content = self.scan(side).content(path)?.unwrap_or_default();
+        let by_line = match self.document(side, path)? {
+            Some(document) => document.sections_by_line(),
+            None => Vec::new(),
+        };
+        let mut texts: HashMap<usize, String> = HashMap::new();
+        let text = String::from_utf8_lossy(&content);
+        for (section, line) in by_line.iter().zip(text.split_inclusive('\n')) {
+            if wanted.contains(section) {
+                texts.entry(*section).or_default().push_str(line);
+            }
+        }
+        Ok(texts)
+    }
+
+    /// Reads the text of `runs`, all of one side of the file at `path`.
+    pub(crate) fn run_texts(&mut self, side: Side, path: &str, runs: &[usize]) -> Result<()> {
+        let content = self.scan(side).content(path)?.unwrap_or_default();
+        let starts = line_starts(&content);
+        for &run in runs {
+            let run = &mut self.runs[run];
+            let text = &content[bytes(&starts, run.lines)];
+            run.text = Some(String::from_utf8_lossy(text).into_owned());
+        }
+        Ok(())
+    }
+}
+
+/// `read` for its lines to be placed, the file at `path` when it is a
+/// document.
+fn analysis<'r, S: SourceRepo>(
+    read: &'r Read,
+    sections: &'r mut Sections<'_, '_, S>,
+    path: &str,
+) -> Result<Analysis<'r>> {
+    Ok(match read {
+        Read::Absent => Analysis::Absent,
+        Read::Skipped(reason) => Analysis::NotAnalysed(*reason),
+        Read::Document => sections
+            .of(path)?
+            .map_or(Analysis::Absent, Analysis::Document),
+        Read::Code(cited) => Analysis::Code(&cited.code.outline, &cited.covered),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_name_keeps_its_end() {
+        assert_eq!(shortened("Landing::refuse"), "Landing::refuse");
+        let whole = "é".repeat(NAME_LENGTH);
+        assert_eq!(shortened(&whole), whole);
+        let long = format!("{whole}::refuse");
+        let short = shortened(&long);
+        assert!(short.starts_with('…') && short.ends_with("::refuse"));
+        assert_eq!(short.chars().count(), NAME_LENGTH + 1);
+    }
+
+    #[test]
+    fn a_removed_section_comes_after_the_last_one_that_is_left() {
+        let base = Document::new("# A\n# Gone\n# Gone too\n# !!!\n# B\n# ???\n");
+        let head = Document::new("# New\n# A\n# B\n# !!!\n");
+        let places = Places::new(&base, Some(&head));
+        assert_eq!(
+            places.of,
+            [(0, 0), (2, 0), (2, 2), (2, 3), (4, 0), (3, 0), (3, 6)]
+        );
+        assert_eq!(places.kept, HashSet::from([0, 2, 3, 4]));
+        let none = Places::new(&base, None);
+        assert_eq!(none.of[3], (0, 3));
+    }
+}

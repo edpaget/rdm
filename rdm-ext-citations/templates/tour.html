@@ -1,0 +1,126 @@
+{%- macro link(to) -%}
+{%- if let Some(href) = to.href -%}<a href="{{ href }}">{{ to.text }}</a>{%- else -%}{{ to.text }}{%- endif -%}
+{%- endmacro -%}
+
+{%- macro lines(block) -%}
+{%- if !block.is_empty() -%}
+<pre>
+<code>
+{%- for run in block.runs -%}
+{%- if let Some(item) = run.item -%}in {{ item }}:{{ "\n" }}{%- endif -%}
+{{ run.pad }}{%- call link(run.first) -%}{%- endcall -%}{{ run.rest }}{{ "\n" }}
+{%- endfor -%}
+{%- if !block.blank.is_empty() -%}
+(blank:{%- for run in block.blank %} {% call link(run) -%}{%- endcall -%}{%- if !loop.last -%},{%- endif -%}{%- endfor -%}){{ "\n" }}
+{%- endif -%}
+</code></pre>
+{%- endif -%}
+{%- endmacro -%}
+
+<h1>Tour of a change</h1>
+<form class="tag-edit-form" action="{{ action }}" method="get">
+  <label for="tour-base">From</label>
+  <input type="text" id="tour-base" name="base" value="{{ base }}" placeholder="where the head left the default branch">
+  <label for="tour-head">to</label>
+  <input type="text" id="tour-head" name="head" value="{{ head }}" placeholder="HEAD">
+  <button type="submit">Show</button>
+</form>
+{% if let Some(message) = refusal %}
+<p class="form-error" role="alert">{{ message }}</p>
+{% endif %}
+{% if let Some(tour) = tour %}
+<dl class="meta">
+  <dt>Base</dt> <dd>{{ tour.base }}</dd>
+  <dt>Head</dt> <dd>{{ tour.head }}</dd>
+  <dt>Documents</dt> <dd>{{ tour.documents }}</dd>
+  {% if let Some(note) = tour.note %}<dt>Note</dt> <dd>{{ note }}</dd>{% endif %}
+  {% if let Some(note) = tour.links_note %}<dt>Plan documents</dt> <dd>unavailable: {{ note }}</dd>{% endif %}
+</dl>
+<p>{{ tour.summary }}</p>
+{% if !tour.omitted.is_empty() %}
+{% for said in tour.omitted %}
+<p role="status">{{ said }}</p>
+{% endfor %}
+{% endif %}
+<nav aria-label="Stops">
+  <ol>
+    {% for stop in tour.stops %}
+    <li><a href="#{{ stop.id }}">{{ stop.name.text }}</a> ({{ stop.status }})</li>
+    {% endfor %}
+    <li><a href="#not-explained">What this tour cannot explain</a></li>
+  </ol>
+</nav>
+<div class="body-content">
+{% for stop in tour.stops %}
+<section id="{{ stop.id }}">
+  <h2>{% call link(stop.name) %}{% endcall %}{% if !stop.title.is_empty() %} — {{ stop.title }}{% endif %} <small>({{ stop.status }})</small></h2>
+  {% match stop.text %}
+  {% when Ok(text) %}
+  <pre>
+{{ text }}</pre>
+  {% when Err(lines) %}
+  <p>Lines {{ lines.start }}-{{ lines.end }}, too much to show.</p>
+  {% endmatch %}
+  {% if !stop.subsections.is_empty() %}
+  <p>Subsections, not shown: {{ stop.subsections }}</p>
+  {% endif %}
+  {% if let Some(change) = stop.whole %}
+  <p>{{ change }}</p>
+  {% endif %}
+  {% if !stop.changes.is_empty() %}
+  <h3>Its text</h3>
+  {% call lines(stop.changes) %}{% endcall %}
+  {% endif %}
+  {% for code in stop.code %}
+  <h3>{% call link(code.place) %}{% endcall %}: {{ code.covers }}{% if code.gone %}, gone at the head{% endif %}</h3>
+  <ul>
+    {% for (line, text) in code.citations %}
+    <li>{% call link(line) %}{% endcall %}: {{ text }}</li>
+    {% endfor %}
+  </ul>
+  {% if code.file %}
+  <p>Covered only by the citation at the top of the file:</p>
+  {% endif %}
+  {% call lines(code.changes) %}{% endcall %}
+  {% if let Some(at) = code.shown_at %}
+  <p>Its changes are shown at {% call link(at) %}{% endcall %}.</p>
+  {% endif %}
+  {% if code.narrower > 0 %}
+  <p>Changed lines in it shown with a nearer citation: {{ code.narrower }}.</p>
+  {% endif %}
+  {% endfor %}
+  {% match stop.linked_from %}
+  {% when None %}
+  <p>Linked from: unavailable</p>
+  {% when Some(from) %}
+  {% if !from.is_empty() %}
+  <p>Linked from:{% for document in from %} {% call link(document) %}{% endcall %}{% if !loop.last %},{% endif %}{% endfor %}</p>
+  {% endif %}
+  {% endmatch %}
+</section>
+{% endfor %}
+<section id="not-explained">
+  <h2>What this tour cannot explain</h2>
+  <h3>Changed code no citation covers</h3>
+  {% if tour.unexplained.is_empty() %}
+  <p>None.</p>
+  {% endif %}
+  {% for found in tour.unexplained %}
+  <h4>{% call link(found.item) %}{% endcall %}</h4>
+  {% call lines(found.changes) %}{% endcall %}
+  {% endfor %}
+  {% for (title, items) in tour.lists %}
+  <h3>{{ title }}</h3>
+  {% if items.is_empty() %}
+  <p>None.</p>
+  {% else %}
+  <ul>
+    {% for (label, rest) in items %}
+    <li>{% call link(label) %}{% endcall %}{{ rest }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% endfor %}
+</section>
+</div>
+{% endif %}

@@ -602,6 +602,73 @@ fn a_repository_created_after_the_server_started_is_found() {
     assert_eq!(documents.as_array().unwrap().len(), 1, "{documents}");
 }
 
+#[test]
+fn the_tour_page_shows_the_commands_tour() {
+    let fx = Fixture::new();
+    attach_source(&fx);
+    let source = fx.dir("source");
+    std::fs::create_dir(source.join("src")).unwrap();
+    let land = "// docs/guidance/rules.md\n\n// docs/guidance/rules.md#r-1--one-rule\n\
+                fn refuse() { 1 }\n";
+    let other = "fn other() -> Vec<u8> {\n    old()\n}\n";
+    std::fs::write(source.join("src/land.rs"), land).unwrap();
+    std::fs::write(source.join("src/other.rs"), other).unwrap();
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "-m", "land"]);
+    let rules = "---\ntitle: Rules\nkind: practice\nstages: [review]\n---\n\n\
+                 ### R-0 — Another\n\n### R-1 — One rule\n";
+    std::fs::write(source.join("docs/guidance/rules.md"), rules).unwrap();
+    std::fs::write(source.join("src/land.rs"), land.replace("{ 1 }", "{ 2 }")).unwrap();
+    std::fs::write(source.join("src/other.rs"), other.replace("old", "new")).unwrap();
+    git(&source, &["commit", "--all", "-m", "change"]);
+
+    let served = Served::start(&fx, &[]);
+    let page = "/x/citations/projects/p/tour";
+    let range = format!("{page}?base=main~1&head=main");
+    let command = [
+        "tour",
+        "--base",
+        "main~1",
+        "--head",
+        "main",
+        "--project",
+        "p",
+        "--format",
+        "json",
+    ];
+    let tour = fx.run_json(&command);
+    let answer = served.get(&range, "application/json");
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.json(), tour);
+
+    let html = served.get(&range, "text/html");
+    assert_eq!(html.status, 200, "{}", html.body);
+    let stops = tour["stops"].as_array().unwrap();
+    assert_eq!(stops.len(), 2, "{tour:#}");
+    let ids = (1..=stops.len()).map(|n| format!("id=\"stop-{n}\""));
+    let at: Vec<_> = ids.map(|id| html.body.find(&id).unwrap()).collect();
+    assert!(at.is_sorted(), "{at:?}");
+    // What no citation covers: its file, its item and its lines.
+    for text in [
+        ">src/other.rs: function other (1-3)</a>",
+        ">-2</a>      old()\n",
+        ">+2</a>      new()\n",
+    ] {
+        assert!(html.body.contains(text), "{text}: {}", html.body);
+    }
+    // The page is in the navigation of the project's other pages.
+    let tasks = served.get("/projects/p/tasks", "text/html");
+    assert!(
+        tasks.body.contains(&format!("href=\"{page}\"")),
+        "{}",
+        tasks.body
+    );
+
+    let refused = served.get(&format!("{page}?base=nowhere"), "text/html");
+    assert_eq!(refused.status, 404, "{}", refused.body);
+    assert!(refused.body.contains("`nowhere`"), "{}", refused.body);
+}
+
 /// The fixture `fx` that fills `slots` and, with `pages`, has pages of its
 /// own; trusted, and served.
 #[cfg(unix)]

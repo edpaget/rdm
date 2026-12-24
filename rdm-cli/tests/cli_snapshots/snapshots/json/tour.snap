@@ -1,0 +1,230 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+--- stdout
+{
+  "base": "<REVISION>",
+  "documents": "docs/**/*.md",
+  "head": "<REVISION>",
+  "links_note": null,
+  "not_explained": {
+    "broken": [
+      {
+        "broken": "heading-missing",
+        "by_this_range": false,
+        "covers": {
+          "kind": "function",
+          "lines": {
+            "end": 12,
+            "start": 9
+          },
+          "name": "undo"
+        },
+        "document": "docs/landing.md",
+        "heading": "undo",
+        "line": 9,
+        "path": "src/land.rs",
+        "text": "",
+        "title": null
+      },
+      {
+        "broken": "heading-missing",
+        "by_this_range": false,
+        "covers": {
+          "kind": "function",
+          "lines": {
+            "end": 4,
+            "start": 1
+          },
+          "name": "a"
+        },
+        "document": "docs/landing.md",
+        "heading": "undo",
+        "line": 1,
+        "path": "src/part.rs",
+        "text": "",
+        "title": null
+      }
+    ],
+    "code": [
+      {
+        "items": [
+          {
+            "changes": [
+              {
+                "end": 8,
+                "item": null,
+                "no_newline": false,
+                "side": "base",
+                "start": 8,
+                "text": "fn undo() {}\n"
+              }
+            ],
+            "item": {
+              "kind": "function",
+              "lines": {
+                "end": 8,
+                "start": 7
+              },
+              "name": "undo"
+            },
+            "side": "base"
+          },
+          {
+            "changes": [
+              {
+                "end": 12,
+                "item": null,
+                "no_newline": false,
+                "side": "head",
+                "start": 10,
+                "text": "fn undo() {\n    revert();\n}\n"
+              }
+            ],
+            "item": {
+              "kind": "function",
+              "lines": {
+                "end": 12,
+                "start": 9
+              },
+              "name": "undo"
+            },
+            "side": "head"
+          }
+        ],
+        "path": "src/land.rs"
+      }
+    ],
+    "file_citations": [],
+    "not_analysed": [
+      {
+        "changes": [
+          {
+            "end": 2,
+            "item": null,
+            "no_newline": false,
+            "side": "head",
+            "start": 2,
+            "text": null
+          }
+        ],
+        "path": "src/land.py",
+        "reason": "no-language"
+      }
+    ],
+    "partly_parsed": [
+      {
+        "line": 3,
+        "path": "src/part.rs"
+      }
+    ],
+    "sections": [
+      {
+        "citations": [],
+        "document": "docs/landing.md",
+        "heading": "landing",
+        "title": "Landing"
+      }
+    ],
+    "skipped": [
+      {
+        "count": 1,
+        "extension": "py",
+        "reason": "no-language"
+      }
+    ],
+    "whole_files": []
+  },
+  "note": null,
+  "omitted": {
+    "lines": 0,
+    "sections": 0,
+    "undiffed": []
+  },
+  "stops": [
+    {
+      "code": [],
+      "document": "docs/landing.md",
+      "heading": "landing",
+      "lines": {
+        "end": 4,
+        "start": 1
+      },
+      "linked_from": [],
+      "status": "changed",
+      "subsections": [
+        {
+          "heading": "refuse-a-stale-review",
+          "title": "Refuse a stale review"
+        }
+      ],
+      "text": "# Landing\n\nHow work lands.\n\n",
+      "text_changes": [
+        {
+          "end": 4,
+          "item": null,
+          "no_newline": false,
+          "side": "head",
+          "start": 3,
+          "text": "How work lands.\n\n"
+        }
+      ],
+      "title": "Landing"
+    },
+    {
+      "code": [
+        {
+          "changes": [
+            {
+              "end": 4,
+              "item": null,
+              "no_newline": false,
+              "side": "base",
+              "start": 4,
+              "text": "    fn refuse() {}\n"
+            },
+            {
+              "end": 6,
+              "item": null,
+              "no_newline": false,
+              "side": "head",
+              "start": 4,
+              "text": "    fn refuse() {\n        compare();\n    }\n"
+            }
+          ],
+          "citations": [
+            {
+              "line": 2,
+              "text": "Compares the reviewed head with the branch tip."
+            }
+          ],
+          "covers": {
+            "kind": "function",
+            "lines": {
+              "end": 6,
+              "start": 2
+            },
+            "name": "Landing::refuse"
+          },
+          "narrower_lines": 0,
+          "path": "src/land.rs",
+          "shown_at": null,
+          "side": "head"
+        }
+      ],
+      "document": "docs/landing.md",
+      "heading": "refuse-a-stale-review",
+      "lines": {
+        "end": 7,
+        "start": 5
+      },
+      "linked_from": [],
+      "status": "unchanged",
+      "subsections": [],
+      "text": "## Refuse a stale review\n\nNothing lands unreviewed.\n",
+      "text_changes": [],
+      "title": "Refuse a stale review"
+    }
+  ]
+}
+--- end

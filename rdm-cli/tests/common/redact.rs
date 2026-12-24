@@ -13,9 +13,9 @@
 //!    included) → `<SNAPSHOT>`.
 //! 7. `rdm info`'s running-binary identity: `version` (a semver) →
 //!    `<VERSION>` and `binary` (the build's executable path) → `<BINARY>`.
-//! 8. The source `revision` a guidance selection or a citation lookup read, a
-//!    full 40-digit SHA → `<REVISION>`; an abbreviated one is left as it is,
-//!    and so drifts.
+//! 8. The source `revision` a guidance selection or a citation lookup read, and
+//!    the `base` and `head` of a tour, a full 40-digit SHA → `<REVISION>`; an
+//!    abbreviated one is left as it is, and so drifts.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -70,8 +70,8 @@ impl Redactor {
                 r#""binary": "<BINARY>""#,
             ),
             (
-                rule(r#""revision": "[0-9a-f]{40}""#),
-                r#""revision": "<REVISION>""#,
+                rule(r#""(revision|base|head)": "[0-9a-f]{40}""#),
+                r#""$1": "<REVISION>""#,
             ),
         ];
         Self { roots, rules }

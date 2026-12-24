@@ -6,9 +6,8 @@
 use rdm_host::View;
 use serde_json::Value;
 
-use crate::json::{
-    Broken, CitationJson, FromJson, ListJson, PartlyParsedJson, SkippedJson, ToJson,
-};
+use crate::json::{Broken, CitationJson, FromJson, ListJson, PartlyParsedJson, ToJson};
+use crate::present::group;
 
 /// `citation.to`: the revision read, a row per citation, and in one line what
 /// was not analysed.
@@ -167,15 +166,6 @@ fn parts(view: View, partly_parsed: &[PartlyParsedJson]) -> View {
             file.path, file.line
         ))
     })
-}
-
-/// `skipped` as a number of files: "970 `.snap` files".
-fn group(skipped: &SkippedJson) -> String {
-    let files = if skipped.count == 1 { "file" } else { "files" };
-    match &skipped.extension {
-        Some(extension) => format!("{} `.{extension}` {files}", skipped.count),
-        None => format!("{} {files} without an extension", skipped.count),
-    }
 }
 
 #[cfg(test)]

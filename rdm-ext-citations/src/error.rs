@@ -29,6 +29,23 @@ pub enum Error {
         rev: String,
         /// The repository looked in.
         location: String,
+        /// The input that names it.
+        input: &'static str,
+    },
+    /// A range whose base is to be found, between revisions with no common
+    /// ancestor.
+    NoCommonBase {
+        /// The range's head.
+        head: String,
+        /// The branch it was compared with.
+        branch: String,
+    },
+    /// No review source to take an item's range from.
+    NoReviewSource {
+        /// The item as given.
+        item: String,
+        /// Why there is none.
+        reason: &'static str,
     },
     /// A configured `citations.documents` that is not a usable glob.
     InvalidLocation {
@@ -81,9 +98,24 @@ impl fmt::Display for Error {
                 "citations are read from the project's source repository, and there is none to \
                  read: {reason}"
             ),
-            Error::RevisionMissing { rev, location } => write!(
+            Error::RevisionMissing {
+                rev,
+                location,
+                input,
+            } => write!(
                 f,
-                "the revision `{rev}` is not in {location} — fetch it, or name another with `at`"
+                "the revision `{rev}` is not in {location} — fetch it, or name another with \
+                 `{input}`"
+            ),
+            Error::NoCommonBase { head, branch } => write!(
+                f,
+                "no commit to start from is both in `{head}` and in the source's default branch \
+                 `{branch}` — name one with --base"
+            ),
+            Error::NoReviewSource { item, reason } => write!(
+                f,
+                "the range `{item}` is reviewed at cannot be found: {reason} — pass the `base` \
+                 and `head` that `rdm review source --on {item}` prints"
             ),
             Error::InvalidLocation { pattern, reason } => {
                 write!(f, "`citations.documents` is `{pattern}`, which {reason}")
@@ -153,6 +185,8 @@ impl From<Error> for ExtensionError {
             Error::Core(err) => return KIT.core(err),
             Error::NoSourceRepo { .. } => ("no-source-repo", ErrorClass::Refused),
             Error::RevisionMissing { .. } => ("revision-missing", ErrorClass::NotFound),
+            Error::NoCommonBase { .. } => ("no-common-base", ErrorClass::Refused),
+            Error::NoReviewSource { .. } => ("no-review-source", ErrorClass::Refused),
             Error::InvalidLocation { .. } => ("invalid-location", ErrorClass::InvalidInput),
             Error::NotADocument { .. } => ("not-a-document", ErrorClass::InvalidInput),
             Error::FileMissing { .. } => ("file-missing", ErrorClass::NotFound),
@@ -184,10 +218,33 @@ mod tests {
                 Error::RevisionMissing {
                     rev: text("v9"),
                     location: text("/src/demo"),
+                    input: "at",
                 },
                 "citations.revision-missing",
                 ErrorClass::NotFound,
                 &["`v9`", "/src/demo", "`at`"],
+            ),
+            (
+                Error::NoCommonBase {
+                    head: text("topic"),
+                    branch: text("trunk"),
+                },
+                "citations.no-common-base",
+                ErrorClass::Refused,
+                &["`topic`", "`trunk`", "--base"],
+            ),
+            (
+                Error::NoReviewSource {
+                    item: text("task/fix"),
+                    reason: "no worktrees here",
+                },
+                "citations.no-review-source",
+                ErrorClass::Refused,
+                &[
+                    "no worktrees here",
+                    "`rdm review source --on task/fix`",
+                    "`base`",
+                ],
             ),
             (
                 Error::InvalidLocation {

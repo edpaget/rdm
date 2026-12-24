@@ -1,6 +1,7 @@
 #![warn(missing_docs)]
 //! rdm-ext-citations: which code comments of a project's source repository
-//! cite which sections of its documents.
+//! cite which sections of its documents, and the tour of a change in the order
+//! of those sections.
 //!
 //! A citation is a document's path and a heading, written in a comment:
 //!
@@ -22,13 +23,16 @@
 //! - [`rust`]: that data for Rust, the one language rdm ships.
 //!
 //! [`citation`] finds the citations in a comment and the text that goes with
-//! each. [`diff`] finds the lines two versions of a file do not share.
+//! each. [`diff`] finds the lines two versions of a file do not share, and
+//! [`place`] what explains each of them.
 //!
 //! [`CitationsExtension`] offers three lookups over one committed revision of
 //! the source repository as the host operations `citation.to`,
 //! `citation.from` and `citation.list`, from which the commands `rdm citation
 //! to`, `from` and `list` are generated: their JSON is [`json`]'s and their
-//! text [`display`]'s. [`Error`] is what they refuse.
+//! text [`display`]'s. `tour.show` is `rdm tour`, with the JSON of
+//! [`tour_json`] and the text of [`tour_display`], and `tour.page` answers the
+//! route of the same tour as a page. [`Error`] is what they refuse.
 //!
 //! The source paths a *plan item* cites are something else, and the guidance
 //! extension's (`rdm_ext_guidance::citations`): there a document of the plan
@@ -38,20 +42,28 @@
 //! `rdm-extkit`, and on no other extension crate. The `rdm` binary compiles it
 //! in behind its default `ext-citations` cargo feature.
 
+mod changed;
 pub mod citation;
 pub mod diff;
 pub mod display;
 pub mod document;
 mod error;
 mod extension;
+mod gather;
 pub mod json;
 pub mod language;
 mod lines;
 mod lookup;
 pub mod outline;
+mod page;
 pub mod place;
+mod present;
+mod range;
 pub mod rust;
 mod scan;
+mod tour;
+pub mod tour_display;
+pub mod tour_json;
 pub mod tree_sitter;
 
 pub use error::{Error, Result};
