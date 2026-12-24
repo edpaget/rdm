@@ -24,6 +24,7 @@ use tempfile::TempDir;
 
 const JSON: &str = "application/json";
 const HAL: &str = "application/hal+json";
+const HTML: &str = "text/html";
 
 const ROADMAPS: &str = "/projects/demo/roadmaps";
 const ALPHA: &str = "/projects/demo/roadmaps/alpha";
@@ -37,6 +38,16 @@ const ROUTES: [(&str, &[&str]); 6] = [
     (ROADMAPS, &["alpha", "beta"]),
     (ALPHA, &["alpha", "one", "two"]),
     (PHASES, &["one", "two"]),
+    (ONE, &["one"]),
+    (TASKS, &["chore", "fix"]),
+    (FIX, &["fix"]),
+];
+
+/// The pages that show when an item last changed, and those items: the list
+/// pages in a column, the others of the item they are.
+const PAGES: [(&str, &[&str]); 5] = [
+    (ROADMAPS, &["alpha", "beta"]),
+    (ALPHA, &["alpha"]),
     (ONE, &["one"]),
     (TASKS, &["chore", "fix"]),
     (FIX, &["fix"]),
@@ -175,6 +186,31 @@ impl Served {
             .collect()
     }
 
+    /// The last change the page at `path` shows of each item it is about, as
+    /// [`shown`](Self::shown) gives them, `—` where the page has a dash.
+    async fn displayed(&self, path: &str) -> BTreeMap<String, String> {
+        let page = self.get(path, HTML).await.text().await.unwrap();
+        if let Some((_, entry)) = page.split_once("<dt>Last changed</dt>") {
+            let (entry, _) = entry.split_once("</dd>").unwrap();
+            let item = path.split('?').next().unwrap();
+            let item = item.rsplit('/').next().unwrap();
+            return changes(&[(item, &displayed(entry))]);
+        }
+        let mut rows = page.split("<tr>").skip(1);
+        let mut headers = rows.next().unwrap().split("<th").skip(1);
+        let column = headers
+            .position(|header| header.contains(">Last changed<"))
+            .unwrap_or_else(|| panic!("{path} has no such column"));
+        rows.map(|row| {
+            let cells: Vec<_> = row.split("<td>").skip(1).collect();
+            let (_, href) = cells[0].split_once("href=\"").unwrap();
+            let (href, _) = href.split_once('"').unwrap();
+            let item = href.rsplit('/').next().unwrap();
+            (item.to_string(), displayed(cells[column]))
+        })
+        .collect()
+    }
+
     /// Changes the item at `path`, and returns the answer.
     async fn edit(&self, path: &str) -> Value {
         let request = self.client.patch(format!("http://{}{path}", self.addr));
@@ -215,6 +251,24 @@ fn named(item: &Value) -> Option<(String, String)> {
     ))
 }
 
+/// The last change `html` shows: its date or dash, then `*` when it has the
+/// badge.
+fn displayed(html: &str) -> String {
+    let date = match html.split_once("<time datetime=\"") {
+        Some((_, time)) => {
+            let (date, rest) = time.split_once("\">").unwrap();
+            assert!(rest.starts_with(&format!("{date}</time>")), "{html}");
+            date
+        }
+        None => {
+            assert!(html.contains('—'), "{html}");
+            "—"
+        }
+    };
+    let marked = html.contains(r#"<span class="badge badge-uncommitted">uncommitted</span>"#);
+    format!("{date}{}", if marked { "*" } else { "" })
+}
+
 /// Items with their last changes, as [`Served::shown`] gives them.
 fn changes(expected: &[(&str, &str)]) -> BTreeMap<String, String> {
     expected
@@ -223,12 +277,16 @@ fn changes(expected: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Asserts that no resource has either key, and that every page answers.
+/// Asserts that no resource has either key, and that every page has a dash and
+/// no badge.
 async fn assert_nothing_known(served: &Served) {
     for (path, items) in ROUTES {
         let blank: Vec<_> = items.iter().map(|item| (*item, "")).collect();
         assert_eq!(served.shown(path, JSON).await, changes(&blank), "{path}");
-        served.get(path, "text/html").await;
+    }
+    for (path, items) in PAGES {
+        let dashes: Vec<_> = items.iter().map(|item| (*item, "—")).collect();
+        assert_eq!(served.displayed(path).await, changes(&dashes), "{path}");
     }
 }
 
@@ -302,6 +360,15 @@ async fn every_item_has_the_utc_date_of_its_last_commit() {
 }
 
 #[tokio::test]
+async fn every_page_shows_the_date() {
+    let served = Served::indexed().await;
+    for (path, items) in PAGES {
+        let seeded: Vec<_> = items.iter().map(|item| (*item, SEEDED)).collect();
+        assert_eq!(served.displayed(path).await, changes(&seeded), "{path}");
+    }
+}
+
+#[tokio::test]
 async fn a_commit_to_one_phase_dates_it_and_its_roadmap_alone() {
     let served = Served::indexed().await;
     served.edit(ONE).await;
@@ -316,6 +383,10 @@ async fn a_commit_to_one_phase_dates_it_and_its_roadmap_alone() {
     // The filter is on the phases shown on the page, not on the date.
     let filtered = served.shown(&format!("{ALPHA}?tag=none"), JSON).await;
     assert_eq!(filtered, changes(&[("alpha", LATER)]));
+    assert_eq!(
+        served.displayed(&format!("{ALPHA}?tag=none")).await,
+        changes(&[("alpha", LATER)])
+    );
 }
 
 #[tokio::test]
@@ -339,12 +410,26 @@ async fn an_edited_item_is_marked_until_it_is_committed() {
     assert_eq!(served.shown(TASKS, JSON).await, tasks);
     assert_eq!(served.shown(FIX, JSON).await, changes(&[("fix", marked)]));
 
+    assert_eq!(served.displayed(ROADMAPS).await, roadmaps);
+    assert_eq!(served.displayed(TASKS).await, tasks);
+    for path in [ALPHA, ONE, FIX] {
+        let item = path.rsplit('/').next().unwrap();
+        assert_eq!(served.displayed(path).await, changes(&[(item, marked)]));
+    }
+
     served.commit(LATER_AT);
     let alpha = changes(&[("alpha", LATER), ("one", LATER), ("two", SEEDED)]);
     assert_eq!(served.shown(ALPHA, JSON).await, alpha);
     assert_eq!(served.shown(ONE, JSON).await, changes(&[("one", LATER)]));
     let tasks = changes(&[("chore", SEEDED), ("fix", LATER)]);
     assert_eq!(served.shown(TASKS, JSON).await, tasks);
+    assert_eq!(served.displayed(TASKS).await, tasks);
+    let roadmaps = changes(&[("alpha", LATER), ("beta", SEEDED)]);
+    assert_eq!(served.displayed(ROADMAPS).await, roadmaps);
+    for path in [ALPHA, ONE, FIX] {
+        let item = path.rsplit('/').next().unwrap();
+        assert_eq!(served.displayed(path).await, changes(&[(item, LATER)]));
+    }
 }
 
 #[tokio::test]
@@ -365,6 +450,11 @@ async fn an_item_never_committed_is_marked_and_has_no_date() {
     assert_eq!(served.shown(ALPHA, JSON).await, changes(&alpha));
     let tasks = changes(&[("chore", SEEDED), ("fix", SEEDED), ("new", "*")]);
     assert_eq!(served.shown(TASKS, JSON).await, tasks);
+    for path in [format!("{PHASES}/new"), format!("{TASKS}/new")] {
+        assert_eq!(served.displayed(&path).await, changes(&[("new", "—*")]));
+    }
+    let tasks = changes(&[("chore", SEEDED), ("fix", SEEDED), ("new", "—*")]);
+    assert_eq!(served.displayed(TASKS).await, tasks);
 }
 
 #[tokio::test]

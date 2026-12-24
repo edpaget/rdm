@@ -1,6 +1,7 @@
 //! The pages' templates.
 
 use askama::Template;
+use serde_json::Value;
 
 use crate::chrome::{Chrome, Fragments};
 use crate::quick_filters::QuickFilterView;
@@ -292,6 +293,27 @@ pub(crate) struct DraftPanelFragment {
     pub(crate) panel: DraftPanelView,
 }
 
+/// When an item last changed (`_last_changed.html`), as its operation
+/// reports it; the default when that is not known.
+#[derive(Default)]
+pub(crate) struct LastChangedView {
+    /// The date of its last commit, `YYYY-MM-DD`.
+    pub(crate) date: Option<String>,
+    /// Whether it has changes that are not committed.
+    pub(crate) uncommitted: bool,
+}
+
+impl LastChangedView {
+    /// The last change of `item`, a roadmap, phase or task as an operation
+    /// returns it.
+    pub(crate) fn of(item: &Value) -> LastChangedView {
+        LastChangedView {
+            date: item["last_changed"].as_str().map(str::to_string),
+            uncommitted: item["uncommitted"] == true,
+        }
+    }
+}
+
 /// A project entry for the index page.
 pub(crate) struct ProjectView {
     /// Project slug.
@@ -333,6 +355,8 @@ pub(crate) struct RoadmapSummaryView {
     pub(crate) open_reviews: usize,
     /// Number of open comments across those reviews.
     pub(crate) open_comments: usize,
+    /// When it last changed.
+    pub(crate) last_changed: LastChangedView,
 }
 
 /// Roadmaps list page for a project.
@@ -435,6 +459,8 @@ pub(crate) struct RoadmapDetailPage {
     /// `true` when the rendered bodies carry `rdm-src` selection
     /// annotations (the viewer has an open draft on this document).
     pub(crate) annotated: bool,
+    /// When it last changed.
+    pub(crate) last_changed: LastChangedView,
 }
 
 /// Phase detail page with rendered markdown body.
@@ -489,6 +515,8 @@ pub(crate) struct PhaseDetailPage {
     /// `true` when the rendered body carries `rdm-src` selection
     /// annotations (the viewer has an open draft on this document).
     pub(crate) annotated: bool,
+    /// When it last changed.
+    pub(crate) last_changed: LastChangedView,
 }
 
 /// A task row for the task list page.
@@ -509,6 +537,8 @@ pub(crate) struct TaskRow {
     pub(crate) open_reviews: usize,
     /// Number of open comments across those reviews.
     pub(crate) open_comments: usize,
+    /// When it last changed.
+    pub(crate) last_changed: LastChangedView,
 }
 
 /// Task list page for a project.
@@ -576,6 +606,8 @@ pub(crate) struct TaskDetailPage {
     /// `true` when the rendered body carries `rdm-src` selection
     /// annotations (the viewer has an open draft on this document).
     pub(crate) annotated: bool,
+    /// When it last changed.
+    pub(crate) last_changed: LastChangedView,
 }
 
 /// A single search result row for the search results page.
@@ -688,6 +720,7 @@ mod tests {
 
     fn revision_page_html(revision: Option<String>) -> String {
         let page = TaskDetailPage {
+            last_changed: LastChangedView::default(),
             chrome: Chrome::default(),
             aside: Fragments::default(),
             project: "demo".to_string(),
@@ -744,6 +777,7 @@ mod tests {
 
     fn roadmap_detail_html(revision: Option<String>) -> String {
         let page = RoadmapDetailPage {
+            last_changed: LastChangedView::default(),
             chrome: Chrome::default(),
             header: Fragments::default(),
             project: "demo".to_string(),
@@ -776,6 +810,7 @@ mod tests {
     #[test]
     fn roadmap_detail_pinned_revision_renders_summary_only_disclosures() {
         let page = RoadmapDetailPage {
+            last_changed: LastChangedView::default(),
             chrome: Chrome::default(),
             header: Fragments::default(),
             project: "demo".to_string(),
@@ -836,6 +871,7 @@ mod tests {
 
     fn phase_detail_html(revision: Option<String>) -> String {
         let page = PhaseDetailPage {
+            last_changed: LastChangedView::default(),
             chrome: Chrome::default(),
             aside: Fragments::default(),
             project: "demo".to_string(),

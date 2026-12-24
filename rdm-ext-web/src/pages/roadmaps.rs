@@ -15,7 +15,8 @@ use crate::review_views::{
     DetailSections, PageDoc, PageSections, detail_sections, hal_sections, phases_of,
 };
 use crate::templates::{
-    PhaseRow, RoadmapDetailPage, RoadmapSummaryView, RoadmapsPage, phase_status_class,
+    LastChangedView, PhaseRow, RoadmapDetailPage, RoadmapSummaryView, RoadmapsPage,
+    phase_status_class,
 };
 
 /// The string at `key` of `value`, when it is one.
@@ -115,6 +116,7 @@ pub(crate) fn list_roadmaps(reads: &mut Reads<'_>, request: &Request) -> Answer 
                         priority,
                         open_reviews,
                         open_comments,
+                        last_changed: LastChangedView::of(roadmap),
                         slug,
                     }
                 })
@@ -339,6 +341,7 @@ pub(crate) fn get_roadmap(reads: &mut Reads<'_>, request: &Request) -> Answer {
                 // A bare `?draft_error=` must not render an empty alert banner.
                 draft_error: filters.draft_error.filter(|s| !s.trim().is_empty()),
                 annotated,
+                last_changed: LastChangedView::of(&detail),
             };
             respond::page(&page)
         }

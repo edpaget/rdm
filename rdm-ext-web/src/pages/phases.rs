@@ -10,7 +10,7 @@ use crate::reads::Reads;
 use crate::request::{Format, Request};
 use crate::respond::{self, Answer};
 use crate::review_views::{DetailSections, PageDoc, PageSections, page_sections};
-use crate::templates::{PhaseDetailPage, phase_status_class, status_options};
+use crate::templates::{LastChangedView, PhaseDetailPage, phase_status_class, status_options};
 
 /// Empty data for the phases collection wrapper.
 #[derive(Serialize)]
@@ -228,6 +228,7 @@ pub(crate) fn get_phase(reads: &mut Reads<'_>, request: &Request) -> Answer {
                 // A bare `?draft_error=` must not render an empty alert banner.
                 draft_error: filters.draft_error.filter(|s| !s.trim().is_empty()),
                 annotated,
+                last_changed: LastChangedView::of(&phase),
             };
             respond::page(&page)
         }

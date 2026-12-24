@@ -62,6 +62,10 @@
   --badge-revision-text: #7a4a00;
   --badge-revision-border: #d99a3a;
 
+  --badge-uncommitted-bg: #fff4e0;
+  --badge-uncommitted-text: #7a4a00;
+  --badge-uncommitted-border: #d99a3a;
+
   --badge-submitted-bg: #e8f4fd;
   --badge-submitted-text: #0a558c;
   --badge-submitted-border: #b6d9f0;
@@ -156,6 +160,10 @@
   --badge-revision-bg: #3a2a00;
   --badge-revision-text: #f0c060;
   --badge-revision-border: #6a4a00;
+
+  --badge-uncommitted-bg: #3a2a00;
+  --badge-uncommitted-text: #f0c060;
+  --badge-uncommitted-border: #6a4a00;
 
   --badge-submitted-bg: #1a2a4a;
   --badge-submitted-text: #6db3f2;
@@ -330,6 +338,7 @@ th { font-weight: 600; }
 .badge-high { background: var(--badge-high-bg); color: var(--badge-high-text); border-color: var(--badge-high-border); }
 .badge-critical { background: var(--badge-critical-bg); color: var(--badge-critical-text); border-color: var(--badge-critical-border); }
 .badge-revision { background: var(--badge-revision-bg); color: var(--badge-revision-text); border-color: var(--badge-revision-border); }
+.badge-uncommitted { background: var(--badge-uncommitted-bg); color: var(--badge-uncommitted-text); border-color: var(--badge-uncommitted-border); }
 .badge-submitted { background: var(--badge-submitted-bg); color: var(--badge-submitted-text); border-color: var(--badge-submitted-border); }
 .badge-addressed { background: var(--badge-addressed-bg); color: var(--badge-addressed-text); border-color: var(--badge-addressed-border); }
 .badge-dismissed { background: var(--badge-dismissed-bg); color: var(--badge-dismissed-text); border-color: var(--badge-dismissed-border); }

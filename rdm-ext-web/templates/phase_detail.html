@@ -46,6 +46,8 @@
   <dt>Completed</dt>
   <dd>{{ date }}</dd>
   {% endif %}
+  <dt>Last changed</dt>
+  <dd>{% let changed = &last_changed %}{% include "_last_changed.html" %}</dd>
   {% if let Some(tag_list) = tags %}{% if !tag_list.is_empty() %}
   <dt>Tags</dt>
   <dd>{{ tag_list.join(", ") }}</dd>

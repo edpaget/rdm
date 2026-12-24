@@ -9,7 +9,9 @@ use crate::reads::Reads;
 use crate::request::{Format, Request};
 use crate::respond::{self, Answer};
 use crate::review_views::{DetailSections, PageDoc, PageSections, page_sections};
-use crate::templates::{TaskDetailPage, TaskListPage, TaskRow, status_options, task_status_class};
+use crate::templates::{
+    LastChangedView, TaskDetailPage, TaskListPage, TaskRow, status_options, task_status_class,
+};
 
 /// Query parameters for filtering the task list.
 #[derive(Debug, Deserialize, Default)]
@@ -116,6 +118,7 @@ pub(crate) fn list_tasks(reads: &mut Reads<'_>, request: &Request) -> Answer {
                         priority,
                         open_reviews,
                         open_comments,
+                        last_changed: LastChangedView::of(task),
                         slug,
                     }
                 })
@@ -209,6 +212,7 @@ pub(crate) fn get_task(reads: &mut Reads<'_>, request: &Request) -> Answer {
                 // A bare `?draft_error=` must not render an empty alert banner.
                 draft_error: filters.draft_error.filter(|s| !s.trim().is_empty()),
                 annotated,
+                last_changed: LastChangedView::of(&task),
             };
             respond::page(&page)
         }

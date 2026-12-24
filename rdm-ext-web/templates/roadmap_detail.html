@@ -33,6 +33,8 @@
   <dt>Priority</dt>
   <dd><span class="badge badge-{{ priority_class.as_deref().unwrap_or("") }}">{{ pri }}</span></dd>
   {% endif %}
+  <dt>Last changed</dt>
+  <dd>{% let changed = &last_changed %}{% include "_last_changed.html" %}</dd>
   {% if let Some(deps) = dependencies %}{% if !deps.is_empty() %}
   <dt>Dependencies</dt>
   <dd>{% for d in deps %}{% if !loop.first %}, {% endif %}<a href="/projects/{{ project }}/roadmaps/{{ d }}">{{ d }}</a>{% endfor %}</dd>

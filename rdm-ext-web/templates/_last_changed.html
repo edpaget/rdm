@@ -1,0 +1,1 @@
+{% if let Some(date) = changed.date %}<time datetime="{{ date }}">{{ date }}</time>{% else %}—{% endif %}{% if changed.uncommitted %} <span class="badge badge-uncommitted">uncommitted</span>{% endif %}
