@@ -296,7 +296,7 @@ pub struct AccessArgs {
     ///
     /// Turns access levels on: a request without it is refused, and one with
     /// it may do what `--access-capability` or `--access-level` gives the
-    /// user. Needs a loopback `--bind`, since whoever reaches the server
+    /// user. Does not go with `--access-cloudflare`. Needs a loopback `--bind`, since whoever reaches the server
     /// directly could write the header. Overrides the
     /// `RDM_SERVER_ACCESS_USER_HEADER` env var, which overrides
     /// `server.access.user_header` in your own configuration; the plan
@@ -316,4 +316,15 @@ pub struct AccessArgs {
     /// `write`, `commit` or `sync`, each including the ones before it.
     #[arg(long = "access-level", value_name = "LEVEL")]
     pub level: Option<String>,
+    /// Take the user from the token Cloudflare Access adds to each request
+    /// (`Cf-Access-Jwt-Assertion`), instead of from a header. Needs
+    /// `--access-level`, which every user then has, and a loopback `--bind`.
+    ///
+    /// rdm does not check the token's signature: `cloudflared` on this
+    /// machine must validate it (`access.required`). A request without a
+    /// token, or with one that names no user, is refused. Also
+    /// `RDM_SERVER_ACCESS_CLOUDFLARE=1` (or `true`), else
+    /// `server.access.cloudflare` in your own configuration.
+    #[arg(long = "access-cloudflare")]
+    pub cloudflare: bool,
 }

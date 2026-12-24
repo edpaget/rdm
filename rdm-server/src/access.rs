@@ -17,10 +17,16 @@
 //! - everything else takes `read`.
 //!
 //! Under [`AccessPolicy::ProxyHeaders`] the headers of a trusted proxy decide:
-//! Tailscale Serve's, say. They are believed only while the server is bound
-//! to loopback, since whoever can reach it directly could write them.
-//! Whatever is unclear in them is refused, never guessed at, and no refusal
-//! and no warning repeats a header's value.
+//! Tailscale Serve's, say. Under [`AccessPolicy::CloudflareAccess`] the token
+//! Cloudflare Access adds to a request names the user. Both are believed only
+//! while the server is bound to loopback, since whoever can reach it directly
+//! could write them. Whatever is unclear in them is refused, never guessed at,
+//! and no refusal and no warning repeats a header's value.
+//!
+//! **The token's signature is not checked**, nor when it expires, who issued
+//! it or for whom: `cloudflared` does that before it passes the request on,
+//! when its `access.required` is set. Looking at one of them here, without the
+//! signature, would stop nobody who can write the header.
 
 use std::fmt;
 use std::str::FromStr;
@@ -30,7 +36,11 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rdm_host::adapter::AccessLevel;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::content_type::{ResponseFormat, negotiate};
@@ -40,8 +50,15 @@ use crate::state::{AppState, MutationPolicy};
 
 /// The header naming who is making a request, by the caller's own word: the
 /// actor of every host call the request makes under [`AccessPolicy::Open`].
-/// [`AccessPolicy::ProxyHeaders`] ignores it.
+/// The other policies ignore it.
 pub const ACTOR_HEADER: &str = "x-rdm-actor";
+
+/// The header Cloudflare Access passes its token in.
+const TOKEN_HEADER: &str = "Cf-Access-Jwt-Assertion";
+
+/// The longest token read, in bytes. Cloudflare keeps the same token in a
+/// browser's cookie, which holds about a quarter of that.
+const MAX_TOKEN: usize = 16 * 1024;
 
 /// The longest user header read, in bytes as sent.
 const MAX_USER_HEADER: usize = 1024;
@@ -66,6 +83,11 @@ pub enum AccessPolicy {
         /// What a named user may do.
         grant: Grant,
     },
+    /// The user is the `email` of the token Cloudflare Access adds to a
+    /// request, and has this level. The token is taken as `cloudflared` has
+    /// validated it: see the [module](self). A request without one, or whose
+    /// token names no user, has no access.
+    CloudflareAccess(AccessLevel),
 }
 
 /// What a user the proxy names may do.
@@ -228,7 +250,8 @@ impl Access {
     }
 
     /// Who is calling: under [`AccessPolicy::Open`] who the request says, if
-    /// it says; under [`AccessPolicy::ProxyHeaders`] who the proxy says.
+    /// it says; under [`AccessPolicy::ProxyHeaders`] who the proxy says; under
+    /// [`AccessPolicy::CloudflareAccess`] who the token says.
     #[must_use]
     pub fn actor(&self) -> Option<&str> {
         self.actor.as_deref()
@@ -242,10 +265,15 @@ pub enum Denied {
     /// The proxy named no user: a tagged device, say, or a request that did
     /// not come through it.
     NoUser,
-    /// One of the proxy's headers could not be read.
+    /// The request has no Cloudflare Access token: it did not come through
+    /// Access, or `cloudflared` does not pass the token on.
+    NoToken,
+    /// The request's Cloudflare Access token names no user: a service's.
+    NoEmail,
+    /// A header the request's access depends on could not be read.
     Unreadable {
-        /// The header.
-        header: ProxyHeader,
+        /// The header's name.
+        header: String,
         /// What is wrong with it, for the operator.
         why: &'static str,
     },
@@ -262,10 +290,15 @@ impl fmt::Display for Denied {
             Denied::NoUser => f.write_str(
                 "The proxy in front of this server named no user, so this request has no access.",
             ),
+            Denied::NoToken => {
+                f.write_str("This request carries no Cloudflare Access token, so it has no access.")
+            }
+            Denied::NoEmail => f.write_str(
+                "This request's Cloudflare Access token names no user, so it has no access.",
+            ),
             Denied::Unreadable { header, .. } => write!(
                 f,
-                "This server could not read the proxy's `{header}` header, so this request has \
-                 no access."
+                "This server could not read this request's `{header}` header, so it has no access."
             ),
             Denied::NoLevel => f.write_str(&sentence(&lacks(AccessLevel::Read))),
             Denied::Exposed => f.write_str(
@@ -290,16 +323,28 @@ pub(crate) fn sentence(text: &str) -> String {
 }
 
 impl AccessPolicy {
+    /// Whether it takes what a proxy in front of the server says of a request,
+    /// which it does only while the server is bound to loopback.
+    #[must_use]
+    pub fn believes_proxy(&self) -> bool {
+        match self {
+            AccessPolicy::Open(_) => false,
+            AccessPolicy::ProxyHeaders { .. } | AccessPolicy::CloudflareAccess(_) => true,
+        }
+    }
+
     /// What a request with `headers` may do, on a server that is bound to
     /// loopback when `loopback_only`.
     ///
     /// # Errors
     ///
-    /// Never under [`AccessPolicy::Open`]. Under
-    /// [`AccessPolicy::ProxyHeaders`], the first of these that holds:
+    /// Never under [`AccessPolicy::Open`]. Under one that
+    /// [believes a proxy](Self::believes_proxy), [`Denied::Exposed`] when
+    /// `loopback_only` is false, whatever the headers say.
     ///
-    /// - [`Denied::Exposed`] when `loopback_only` is false, whatever the
-    ///   headers say.
+    /// Else, under [`AccessPolicy::ProxyHeaders`], the first of these that
+    /// holds:
+    ///
     /// - [`Denied::NoUser`] when the user header is absent.
     /// - [`Denied::Unreadable`] when the user header is there more than once,
     ///   is empty or too long, is not visible ASCII, or names no user in a
@@ -311,32 +356,38 @@ impl AccessPolicy {
     /// - Under [`Grant::Capability`], [`Denied::NoLevel`] when the permissions
     ///   header is absent or holds no entry for the capability.
     ///
+    /// And under [`AccessPolicy::CloudflareAccess`]:
+    ///
+    /// - [`Denied::NoToken`] when the token's header is absent.
+    /// - [`Denied::Unreadable`] when that header is there more than once, is
+    ///   empty or too long, or is no token whose payload can be read; and when
+    ///   the token's `email` is no name the server takes.
+    /// - [`Denied::NoEmail`] when the token has no `email`.
+    ///
     /// A header that cannot be read refuses the request rather than grant
     /// nothing, so that a mistake in the proxy's configuration shows.
     pub fn decide(&self, headers: &HeaderMap, loopback_only: bool) -> Result<Access, Denied> {
-        let (user_header, grant) = match self {
-            AccessPolicy::Open(level) => {
-                return Ok(Access {
-                    level: *level,
-                    actor: claimed_actor(headers),
-                });
-            }
-            AccessPolicy::ProxyHeaders { user_header, grant } => (user_header, grant),
-        };
-        if !loopback_only {
+        if self.believes_proxy() && !loopback_only {
             return Err(Denied::Exposed);
         }
-        let user = read(headers, user_header, user)?.ok_or(Denied::NoUser)?;
-        let level = match grant {
-            Grant::Level(level) => Some(*level),
-            Grant::Capability { header, name } => {
-                read(headers, header, |value| granted(value, name))?.flatten()
+        let (level, actor) = match self {
+            AccessPolicy::Open(level) => (*level, claimed_actor(headers)),
+            AccessPolicy::ProxyHeaders { user_header, grant } => {
+                let user = user_header.read(headers, user)?.ok_or(Denied::NoUser)?;
+                let level = match grant {
+                    Grant::Level(level) => Some(*level),
+                    Grant::Capability { header, name } => header
+                        .read(headers, |value| granted(value, name))?
+                        .flatten(),
+                };
+                (level.ok_or(Denied::NoLevel)?, Some(user))
+            }
+            AccessPolicy::CloudflareAccess(level) => {
+                let token = read(headers, TOKEN_HEADER, token_email)?.ok_or(Denied::NoToken)?;
+                (*level, Some(token.ok_or(Denied::NoEmail)?))
             }
         };
-        Ok(Access {
-            level: level.ok_or(Denied::NoLevel)?,
-            actor: Some(user),
-        })
+        Ok(Access { level, actor })
     }
 }
 
@@ -351,13 +402,24 @@ fn claimed_actor(headers: &HeaderMap) -> Option<String> {
         .map(str::to_string)
 }
 
+impl ProxyHeader {
+    /// What `parse` makes of its value, or `None` when it is absent.
+    fn read<T>(
+        &self,
+        headers: &HeaderMap,
+        parse: impl FnOnce(&[u8]) -> Result<T, &'static str>,
+    ) -> Result<Option<T>, Denied> {
+        read(headers, &self.given, parse)
+    }
+}
+
 /// What `parse` makes of the value of `header`, or `None` when it is absent.
 fn read<T>(
     headers: &HeaderMap,
-    header: &ProxyHeader,
+    header: &str,
     parse: impl FnOnce(&[u8]) -> Result<T, &'static str>,
 ) -> Result<Option<T>, Denied> {
-    let mut values = headers.get_all(&header.name).iter();
+    let mut values = headers.get_all(header).iter();
     let Some(value) = values.next() else {
         return Ok(None);
     };
@@ -367,7 +429,7 @@ fn read<T>(
         parse(value.as_bytes())
     };
     parsed.map(Some).map_err(|why| Denied::Unreadable {
-        header: header.clone(),
+        header: header.to_string(),
         why,
     })
 }
@@ -380,9 +442,14 @@ fn user(value: &[u8]) -> Result<String, &'static str> {
         // it is one that looks like it, and decoding it names someone else.
         return Err("it encodes text that needs no encoding");
     }
-    let name = user.text.trim();
+    user_name(&user.text)
+}
+
+/// The user `text` names, trimmed.
+fn user_name(text: &str) -> Result<String, &'static str> {
+    let name = text.trim();
     if name.is_empty() {
-        return Err("it is empty");
+        return Err("the user it names is empty");
     }
     if name.len() > MAX_USER {
         return Err("the user it names is too long");
@@ -391,9 +458,50 @@ fn user(value: &[u8]) -> Result<String, &'static str> {
         .chars()
         .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
     {
-        return Err("it holds a control character or a line break");
+        return Err("the user it names holds a control character or a line break");
     }
     Ok(name.to_string())
+}
+
+/// The user the `email` of `value`, a JSON Web Token, names; `None` when it
+/// has none. Nothing else of the token is looked at: see the [module](self).
+fn token_email(value: &[u8]) -> Result<Option<String>, &'static str> {
+    /// What is read of a token's payload.
+    #[derive(Deserialize)]
+    struct Claims {
+        email: Option<Value>,
+    }
+
+    let mut parts = visible(value, MAX_TOKEN)?.split('.');
+    let (Some(header), Some(payload), Some(signature), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err("it is not three parts with dots between them");
+    };
+    if [header, payload, signature].contains(&"") {
+        return Err("one of its three parts is empty");
+    }
+    let payload = URL_SAFE_NO_PAD
+        .decode(payload)
+        .map_err(|_| "its second part is not base64url")?;
+    let claims: Claims =
+        json_object(&payload).ok_or("its second part is no JSON object with one `email`")?;
+    match claims.email {
+        None => Ok(None),
+        Some(Value::String(email)) => user_name(&email).map(Some),
+        Some(_) => Err("its `email` is not a string"),
+    }
+}
+
+/// `json` as a `T`, a struct, when it is one JSON object in UTF-8 that holds
+/// none of its properties twice. An array of the struct's fields, which serde
+/// takes too, is none.
+fn json_object<T: DeserializeOwned>(json: &[u8]) -> Option<T> {
+    let json = std::str::from_utf8(json).ok()?;
+    let object = json.trim_start_matches([' ', '\t', '\r', '\n']);
+    object
+        .starts_with('{')
+        .then(|| serde_json::from_str(object).ok())?
 }
 
 /// The highest level the entries of `capability` grant in `value`, a JSON
@@ -432,21 +540,27 @@ struct Decoded {
     encoded: bool,
 }
 
-/// The text of `value`, at most `limit` bytes of visible ASCII and spaces,
-/// that is not blank. One that begins as an RFC 2047 encoded word does must
-/// be made of them.
-fn decode(value: &[u8], limit: usize) -> Result<Decoded, &'static str> {
+/// The text of `value`, trimmed: at most `limit` bytes of visible ASCII and
+/// spaces that are not all blank.
+fn visible(value: &[u8], limit: usize) -> Result<&str, &'static str> {
     if value.len() > limit {
         return Err("it is too long");
     }
-    if !value.iter().all(|byte| matches!(byte, b' '..=b'~')) {
-        return Err("it holds a byte that is not visible ASCII");
-    }
-    let text = String::from_utf8_lossy(value);
-    let text = text.trim();
+    let text = std::str::from_utf8(value)
+        .ok()
+        .filter(|text| text.bytes().all(|byte| matches!(byte, b' '..=b'~')))
+        .ok_or("it holds a byte that is not visible ASCII")?
+        .trim();
     if text.is_empty() {
         return Err("it is empty");
     }
+    Ok(text)
+}
+
+/// The text of `value`, [`visible`] and at most `limit` bytes. One that begins
+/// as an RFC 2047 encoded word does must be made of them.
+fn decode(value: &[u8], limit: usize) -> Result<Decoded, &'static str> {
+    let text = visible(value, limit)?;
     let encoded = text.starts_with("=?");
     let text = if encoded {
         let mut bytes = Vec::with_capacity(text.len());
@@ -635,7 +749,7 @@ mod tests {
     fn assert_unreadable<T: fmt::Debug>(result: Result<T, Denied>, header: &str, sent: &str) {
         match result {
             Err(Denied::Unreadable { header: named, .. }) => {
-                assert_eq!(named, header.parse().unwrap(), "{sent}");
+                assert_eq!(named, header, "{sent}");
             }
             other => panic!("{sent}: {other:?}"),
         }
@@ -670,6 +784,161 @@ mod tests {
         let policy = proxied(Grant::Level(AccessLevel::Sync));
         assert!(policy.decide(&sent, true).is_ok());
         assert_eq!(policy.decide(&sent, false), Err(Denied::Exposed));
+    }
+
+    /// A token with `payload`; no other part of it is one.
+    fn token(payload: impl AsRef<[u8]>) -> String {
+        format!("head.{}.signature", URL_SAFE_NO_PAD.encode(payload))
+    }
+
+    /// Who the token headers `sent` name, everyone being given `read`.
+    fn token_user(sent: &[&[u8]]) -> Result<String, Denied> {
+        let sent: Vec<(&str, &[u8])> = sent.iter().map(|value| (TOKEN_HEADER, *value)).collect();
+        AccessPolicy::CloudflareAccess(AccessLevel::Read)
+            .decide(&headers(&sent), true)
+            .map(|access| access.actor.unwrap())
+    }
+
+    /// The payload of a user's token, as Cloudflare documents it: it expired
+    /// in 2022.
+    const USER_TOKEN: &str = r#"{
+        "aud": ["32eafc7626e737904c985a5be3a35a49f53c82a57c80e8b89ba5c5ba0dc8ea6c"],
+        "email": "user@example.com",
+        "exp": 1659474457,
+        "iat": 1659474397,
+        "nbf": 1659474397,
+        "iss": "https://yourteam.cloudflareaccess.com",
+        "type": "app",
+        "identity_nonce": "6ei69kawdKzMIAPF",
+        "sub": "7335d417-61da-459d-899c-0a01c76a2f94",
+        "country": "US"
+    }"#;
+
+    /// The payload of a service's token, as Cloudflare documents it.
+    const SERVICE_TOKEN: &str = r#"{
+        "type": "app",
+        "aud": "32eafc7626e737904c985a5be3a35a49f53c82a57c80e8b89ba5c5ba0dc8ea6c",
+        "exp": 1659474457,
+        "iss": "https://yourteam.cloudflareaccess.com",
+        "common_name": "e367826f93b8d71185e03fe518aff3b4.access",
+        "iat": 1659474397,
+        "sub": ""
+    }"#;
+
+    #[test]
+    fn a_cloudflare_user_has_the_operator_s_level_on_loopback_only() {
+        let token = token(USER_TOKEN);
+        let sent = headers(&[
+            ("cf-access-jwt-assertion", token.as_bytes()),
+            (ACTOR_HEADER, b"mallory"),
+            (USER, b"mallory"),
+        ]);
+        for level in AccessLevel::ALL {
+            let policy = AccessPolicy::CloudflareAccess(level);
+            let access = policy.decide(&sent, true).unwrap();
+            assert_eq!(access.level(), level);
+            assert_eq!(access.actor(), Some("user@example.com"));
+            assert_eq!(policy.decide(&sent, false), Err(Denied::Exposed));
+        }
+    }
+
+    #[test]
+    fn a_token_s_email_names_the_user() {
+        let long = format!("{}@example.com", "a".repeat(MAX_USER - 12));
+        for (email, user) in [
+            ("ed@example.com", "ed@example.com"),
+            ("  ed@example.com ", "ed@example.com"),
+            ("b\u{fc}ller@example.com", "b\u{fc}ller@example.com"),
+            // It is JSON, and no encoded word is looked for in it.
+            ("=?utf-8?q?=C3=BC?=", "=?utf-8?q?=C3=BC?="),
+            (&long, &long),
+        ] {
+            let sent = token(serde_json::json!({ "email": email }).to_string());
+            assert_eq!(token_user(&[sent.as_bytes()]).as_deref(), Ok(user));
+        }
+        // However its name is written, whatever stands around it and whatever
+        // claims come with it.
+        for payload in [
+            r#" {"em\u0061il":"ed@example.com"} "#,
+            r#"{"email":"ed@example.com","custom":{"email":"mallory"},"exp":"never"}"#,
+        ] {
+            let sent = format!(" {} ", token(payload));
+            assert_eq!(
+                token_user(&[sent.as_bytes()]).as_deref(),
+                Ok("ed@example.com"),
+                "{payload}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_without_a_token_or_an_email_is_refused() {
+        assert_eq!(token_user(&[]), Err(Denied::NoToken));
+        for payload in [SERVICE_TOKEN, "{}", r#"{"email":null}"#] {
+            let sent = token(payload);
+            assert_eq!(token_user(&[sent.as_bytes()]), Err(Denied::NoEmail));
+        }
+        // A user header is no token.
+        let sent = headers(&[(USER, b"ed@example.com")]);
+        let policy = AccessPolicy::CloudflareAccess(AccessLevel::Read);
+        assert_eq!(policy.decide(&sent, true), Err(Denied::NoToken));
+    }
+
+    #[test]
+    fn a_token_that_is_unclear_is_refused() {
+        let good = token(USER_TOKEN);
+        let twice: [&[u8]; 2] = [good.as_bytes(), good.as_bytes()];
+        assert_unreadable(token_user(&twice), TOKEN_HEADER, "the same twice");
+        let payload = URL_SAFE_NO_PAD.encode(USER_TOKEN);
+        for sent in [
+            "".to_string(),
+            "   ".to_string(),
+            "ed@example.com".to_string(),
+            payload.clone(),
+            format!("a.{payload}"),
+            format!("a.{payload}.b.c"),
+            format!(".{payload}.b"),
+            format!("a.{payload}."),
+            "a..b".to_string(),
+            format!("a.{payload}.b\t"),
+            format!("a.{payload}.\u{fc}"),
+            // No base64url: padding, the other alphabet, a space.
+            r"a.e30=.b".to_string(),
+            "a.e+/w.b".to_string(),
+            "a.e3 0.b".to_string(),
+            format!("{}.{payload}.b", "a".repeat(MAX_TOKEN)),
+        ] {
+            assert_unreadable(token_user(&[sent.as_bytes()]), TOKEN_HEADER, &sent);
+        }
+        let too_long = format!(r#"{{"email":"{}"}}"#, "a".repeat(MAX_USER + 1));
+        for payload in [
+            &b""[..],
+            b"ed@example.com",
+            b"null",
+            br#""ed@example.com""#,
+            br#"["ed@example.com"]"#,
+            br#"{"email":"ed@example.com""#,
+            br#"{"email":"ed@example.com"} {}"#,
+            br#"{"email":"ed@example.com","email":"ed@example.com"}"#,
+            br#"{"email":"ed@example.com","em\u0061il":null}"#,
+            b"{\"email\":\"ed@example.com\",\"x\":\"\xff\"}",
+            br#"{"email":3}"#,
+            br#"{"email":["ed@example.com"]}"#,
+            br#"{"email":""}"#,
+            br#"{"email":"  "}"#,
+            br#"{"email":"ed\nadmin"}"#,
+            br#"{"email":"ed\u0000"}"#,
+            br#"{"email":"ed\u2028admin"}"#,
+            br#"{"email":"ed\u2029admin"}"#,
+            too_long.as_bytes(),
+        ] {
+            let what = String::from_utf8_lossy(payload);
+            assert_unreadable(
+                token_user(&[token(payload).as_bytes()]),
+                TOKEN_HEADER,
+                &what,
+            );
+        }
     }
 
     #[test]
@@ -861,8 +1130,8 @@ mod tests {
         let denied = level_of(&[br#"{"secret"#]).unwrap_err();
         assert_eq!(
             denied.to_string(),
-            "This server could not read the proxy's `Tailscale-App-Capabilities` header, so this \
-             request has no access."
+            "This server could not read this request's `Tailscale-App-Capabilities` header, so it \
+             has no access."
         );
     }
 

@@ -98,8 +98,9 @@ pub struct AppState {
     ///
     /// By default every request that passes the request-forgery check may
     /// read, write and commit; `rdm serve` sets it from its `--access-*`
-    /// flags. [`AccessPolicy::ProxyHeaders`] refuses every request while
-    /// [`loopback_only`](Self::loopback_only) is unset.
+    /// flags. A policy that [believes a proxy](AccessPolicy::believes_proxy)
+    /// refuses every request while [`loopback_only`](Self::loopback_only) is
+    /// unset.
     pub access: AccessPolicy,
     /// Whether requests may fetch, pull and push the plan repo's remotes, and
     /// if so for how long a remote is waited for, and the flag that stops

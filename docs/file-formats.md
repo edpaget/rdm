@@ -298,6 +298,7 @@ capability = "example.com/cap/rdm"
 | `server.access.capability_header` | string (header name) | The header with what the user was granted |
 | `server.access.capability` | string | The capability in it that holds the user's level |
 | `server.access.level` | string (`read`, `write`, `commit` or `sync`) | One level for every named user, instead of a capability |
+| `server.access.cloudflare` | boolean | Whether the user is the one [Cloudflare Access's token](rest-api.md#behind-cloudflare-access) names, instead of a header's. Needs `level`. `false` when absent |
 
 Set them with `rdm config set <key> <value> --global`. A flag of `rdm serve`, or its `RDM_SERVER_*` variable, overrides each. In `rdm.toml` they have no effect, and `rdm serve` warns about them. See [Access levels](rest-api.md#access-levels) for which of the access settings go together.
 

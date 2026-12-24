@@ -130,6 +130,28 @@ impl Served {
         self.stderr.lock().unwrap().clone()
     }
 
+    /// The lines of [`stderr`](Served::stderr) that hold each of `parts`,
+    /// once there is one: what the server writes before it answers may be read
+    /// here after the answer.
+    pub fn logged(&self, parts: &[&str]) -> Vec<String> {
+        let asked = Instant::now();
+        loop {
+            let said = self.stderr();
+            let lines = said
+                .lines()
+                .filter(|line| parts.iter().all(|part| line.contains(part)));
+            let lines: Vec<String> = lines.map(str::to_string).collect();
+            if !lines.is_empty() {
+                return lines;
+            }
+            assert!(
+                asked.elapsed() < Duration::from_secs(60),
+                "{parts:?} was never logged: {said}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Sends `method path` with `headers` and `body`, and reads the whole
     /// response.
     pub fn request(

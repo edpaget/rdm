@@ -72,8 +72,12 @@ pub fn set_field(config: &mut GlobalConfig, key: &str, value: &str) -> Result<()
             let level: AccessLevel = value.parse().map_err(|e| format!("invalid {key}: {e}"))?;
             access(config).level = Some(level.to_string());
         }
+        "server.access.cloudflare" => {
+            let on = rdm_core::config::parse_switch(key, value).map_err(|e| e.to_string())?;
+            access(config).cloudflare = Some(on);
+        }
         "server.allow_sync" => {
-            let on = rdm_core::config::parse_allow_sync(key, value).map_err(|e| e.to_string())?;
+            let on = rdm_core::config::parse_switch(key, value).map_err(|e| e.to_string())?;
             config
                 .server
                 .get_or_insert_with(Default::default)

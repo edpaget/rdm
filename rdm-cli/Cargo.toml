@@ -84,6 +84,8 @@ server = ["dep:rdm-server", "dep:tokio", "dep:axum"]
 [dev-dependencies]
 jiff = { workspace = true }
 assert_cmd = "2"
+# The tokens `tests/cli_serve_access.rs` sends.
+base64 = { workspace = true }
 # Repository-only test tooling (the workflow test binding); path-only, so it is
 # stripped on publish.
 rdm-devtools = { path = "../rdm-devtools" }

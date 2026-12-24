@@ -27,6 +27,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "server.access.capability_header",
     "server.access.capability",
     "server.access.level",
+    "server.access.cloudflare",
     "server.allow_sync",
     "server.sync_timeout",
 ];
@@ -42,6 +43,7 @@ pub const GLOBAL_ONLY_KEYS: &[&str] = &[
     "server.access.capability_header",
     "server.access.capability",
     "server.access.level",
+    "server.access.cloudflare",
     "server.allow_sync",
     "server.sync_timeout",
 ];
@@ -360,17 +362,21 @@ pub struct GlobalAccessConfig {
     /// The level of every user the proxy names, instead of a capability.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
+    /// Whether the user is the one Cloudflare Access's token names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloudflare: Option<bool>,
 }
 
 impl GlobalAccessConfig {
-    /// The setting of the key `server.access.<name>`, or `None` for another
-    /// name.
-    fn field(&self, name: &str) -> Option<&Option<String>> {
+    /// The setting of the key `server.access.<name>` as text, or `None` when
+    /// it is unset or there is no such key.
+    fn field(&self, name: &str) -> Option<String> {
         match name {
-            "user_header" => Some(&self.user_header),
-            "capability_header" => Some(&self.capability_header),
-            "capability" => Some(&self.capability),
-            "level" => Some(&self.level),
+            "user_header" => self.user_header.clone(),
+            "capability_header" => self.capability_header.clone(),
+            "capability" => self.capability.clone(),
+            "level" => self.level.clone(),
+            "cloudflare" => self.cloudflare.map(|on| on.to_string()),
             _ => None,
         }
     }
@@ -1378,8 +1384,8 @@ pub fn parse_max_refutations(key: &str, value: &str) -> Result<u64> {
     digits.parse::<u64>().map_err(|_| invalid())
 }
 
-/// Parses `value` as whether `rdm serve` lets requests fetch, pull and push:
-/// `1` or `true`, `0` or `false`. `key` names the source in the error.
+/// Parses `value` as a setting of `rdm serve` that is on or off: `1` or
+/// `true`, `0` or `false`. `key` names the source in the error.
 ///
 /// # Errors
 ///
@@ -1388,14 +1394,14 @@ pub fn parse_max_refutations(key: &str, value: &str) -> Result<u64> {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::config::parse_allow_sync;
+/// use rdm_core::config::parse_switch;
 ///
-/// assert!(parse_allow_sync("server.allow_sync", "true")?);
-/// assert!(!parse_allow_sync("server.allow_sync", "0")?);
-/// assert!(parse_allow_sync("server.allow_sync", "yes").is_err());
+/// assert!(parse_switch("server.allow_sync", "true")?);
+/// assert!(!parse_switch("server.allow_sync", "0")?);
+/// assert!(parse_switch("server.allow_sync", "yes").is_err());
 /// # Ok::<(), rdm_core::error::Error>(())
 /// ```
-pub fn parse_allow_sync(key: &str, value: &str) -> Result<bool> {
+pub fn parse_switch(key: &str, value: &str) -> Result<bool> {
     match value {
         "1" | "true" => Ok(true),
         "0" | "false" => Ok(false),
@@ -1832,7 +1838,7 @@ pub fn global_value(config: &GlobalConfig, key: &str) -> Option<String> {
         _ => {
             let name = key.strip_prefix("server.access.")?;
             let access = config.server.as_ref()?.access.as_ref()?;
-            access.field(name)?.clone()
+            access.field(name)
         }
     }
 }
@@ -2379,7 +2385,8 @@ mod tests {
     fn access_settings_are_read_from_the_global_config_only() {
         let text = "[server]\nallow_sync = false\nsync_timeout = 90\n\
                     [server.access]\nuser_header = \"X-User\"\ncapability_header = \"X-Caps\"\n\
-                    capability = \"example.com/cap/rdm\"\nlevel = \"read\"\n";
+                    capability = \"example.com/cap/rdm\"\nlevel = \"read\"\n\
+                    cloudflare = false\n";
         let global = GlobalConfig::from_toml(text).unwrap();
         let again = GlobalConfig::from_toml(&global.to_toml().unwrap()).unwrap();
         assert_eq!(again, global, "rewriting the file keeps it");
@@ -2391,6 +2398,7 @@ mod tests {
             ("server.access.capability_header", "X-Caps"),
             ("server.access.capability", "example.com/cap/rdm"),
             ("server.access.level", "read"),
+            ("server.access.cloudflare", "false"),
             ("server.allow_sync", "false"),
             ("server.sync_timeout", "90"),
         ] {

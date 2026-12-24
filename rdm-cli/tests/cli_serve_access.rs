@@ -1,6 +1,7 @@
 //! What a request to `rdm serve` may do: everything without `--access-*`
-//! settings, and what a proxy's headers say with them, on the project pages,
-//! `/ops` and a trusted executable's routes. Which settings stop the start,
+//! settings, and what a proxy's headers or a Cloudflare Access token say with
+//! them, on the project pages, `/ops` and a trusted executable's routes. Which
+//! settings stop the start,
 //! and that the plan repo's own are not among them.
 //!
 //! Every test runs a real `rdm serve` with its own `HOME` and XDG config,
@@ -15,6 +16,8 @@ mod sandbox;
 #[path = "support/serve.rs"]
 mod serve;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rdm_devtools::ext_fixture::Scenario;
 use serde_json::{Value, json};
 
@@ -36,7 +39,37 @@ const PROXIED: [&str; 6] = [
     CAPABILITY,
 ];
 
+/// The header Cloudflare Access passes its token in.
+const TOKEN: &str = "Cf-Access-Jwt-Assertion";
+
+/// The flags of a server behind Cloudflare Access, whose users may write.
+const CLOUDFLARE: [&str; 3] = ["--access-cloudflare", "--access-level", "write"];
+
 const TASK: &str = "/projects/p/tasks/t";
+
+/// A token with `payload`, which nobody signed.
+fn token(payload: &Value) -> String {
+    let encoded = |text: &str| URL_SAFE_NO_PAD.encode(text);
+    let header = json!({ "alg": "RS256", "kid": "k", "typ": "JWT" }).to_string();
+    let payload = payload.to_string();
+    [&header, &payload, "signature"].map(encoded).join(".")
+}
+
+/// A request for JSON that Cloudflare Access passes on with each of `tokens`,
+/// and that claims to be somebody else's.
+fn with_tokens(
+    served: &Served,
+    tokens: &[&str],
+    (method, path, body): (&str, &str, &Value),
+) -> Response {
+    let mut headers = vec![
+        ("Accept", "application/json"),
+        ("Content-Type", "application/json"),
+        ("X-Rdm-Actor", "mallory"),
+    ];
+    headers.extend(tokens.iter().map(|token| (TOKEN, *token)));
+    served.request(method, path, &headers, &body.to_string())
+}
 
 /// A request the proxy passes on for `ed@example.com`, granted `level`, or
 /// nothing.
@@ -257,17 +290,7 @@ fn an_unreadable_header_is_logged_without_its_value() {
     let headers = [(USER, "ed@example.com"), (CAPABILITIES, "{\"hunter2\"")];
     let answer = served.request("GET", "/ops", &headers, "");
     assert_eq!(answer.status, 403);
-    let warned = || {
-        let said = served.stderr();
-        said.lines()
-            .any(|line| line.starts_with("WARN: ") && line.contains(CAPABILITIES))
-    };
-    // It is written before the answer, but read here by another thread.
-    let asked = std::time::Instant::now();
-    while !warned() {
-        assert!(asked.elapsed().as_secs() < 30, "{}", served.stderr());
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    served.logged(&["WARN: ", CAPABILITIES]);
     for secret in ["hunter2", "ed@example"] {
         assert!(!served.stderr().contains(secret), "{}", served.stderr());
         assert!(!answer.body.contains(secret), "{}", answer.body);
@@ -275,15 +298,98 @@ fn an_unreadable_header_is_logged_without_its_value() {
 }
 
 #[test]
+fn a_cloudflare_user_has_the_operator_s_level() {
+    let fx = Fixture::new();
+    let served = Served::start(&fx, &CLOUDFLARE);
+    served.logged(&[
+        "rdm serve: access from the Cloudflare Access token, level `write` for every user",
+        "cloudflared must validate it",
+    ]);
+    // It expired long ago: the tunnel is trusted to have checked that.
+    let token = token(&json!({ "email": "ed@example.com", "type": "app", "exp": 1 }));
+    let ask = |request| with_tokens(&served, &[&token], request);
+    let edit = json!({ "body": "Edited." });
+    let edited = ask(("PATCH", TASK, &edit));
+    assert_eq!(edited.status, 200, "{}", edited.body);
+    let input = json!({ "project": "p", "on": "task/t" });
+    let started = ask(("POST", "/ops/review.start", &input));
+    assert_eq!(started.status, 200, "{}", started.body);
+    assert_eq!(started.json()["output"]["author"], "ed@example.com");
+    let before = state_of(&fx);
+    let message = json!({ "message": "m" });
+    let commit = ask(("POST", "/ops/repo.commit", &message));
+    assert_eq!(commit.status, 403, "{}", commit.body);
+    assert!(commit.body.contains("needs the `commit` level"));
+    assert_eq!(state_of(&fx), before);
+}
+
+#[test]
+fn a_request_without_a_usable_token_is_refused() {
+    let fx = Fixture::new();
+    let served = Served::start(&fx, &CLOUDFLARE);
+    let before = state_of(&fx);
+    let good = token(&json!({ "email": "ed@example.com" }));
+    let service = token(&json!({ "common_name": "e367.access", "sub": "", "type": "app" }));
+    let edit = json!({ "title": "Edited" });
+    let new = json!({ "project": "p", "slug": "new", "title": "New" });
+    for (tokens, says) in [
+        (&[][..], "carries no Cloudflare Access token"),
+        (&["garbage"], "could not read this request's"),
+        (&[&good, &good], "could not read this request's"),
+        (&[&service], "names no user"),
+    ] {
+        for request in [
+            ("GET", TASK, &Value::Null),
+            ("PATCH", TASK, &edit),
+            ("POST", "/ops/task.create", &new),
+        ] {
+            let answer = with_tokens(&served, tokens, request);
+            assert_eq!(answer.status, 403, "{says}: {}", answer.body);
+            assert!(answer.body.contains(says), "{says}: {}", answer.body);
+        }
+    }
+    assert_eq!(state_of(&fx), before, "something was written");
+}
+
+#[test]
+fn a_token_is_never_shown() {
+    let fx = Fixture::new();
+    let served = Served::start(&fx, &CLOUDFLARE);
+    let good = token(&json!({ "email": "ed@example.com", "custom": "hunter2" }));
+    let bad = format!("{}.more", good);
+    let mut said = String::new();
+    for token in [&good, &bad] {
+        for (accept, path) in [
+            ("text/html", TASK),
+            ("application/json", TASK),
+            ("application/json", "/ops"),
+            ("text/html", "/nowhere"),
+        ] {
+            let answer = served.request("GET", path, &[("Accept", accept), (TOKEN, token)], "");
+            assert_eq!(answer.status == 403, *token == bad, "{}", answer.body);
+            said.push_str(&format!("{:?}{}", answer.headers, answer.body));
+        }
+    }
+    served.logged(&["WARN: ", TOKEN]);
+    said.push_str(&served.stderr());
+    for secret in good.split('.').chain(["hunter2"]) {
+        assert!(!said.contains(secret), "{secret}: {said}");
+    }
+}
+
+#[test]
 fn proxy_headers_need_a_loopback_bind() {
     let fx = Fixture::new();
-    for bind in ["0.0.0.0", "::", "192.0.2.1", "rdm.example"] {
-        let args = [&PROXIED[..], &["--bind", bind]].concat();
-        let said = refused(&fx, &args, &[]);
-        assert!(
-            said.contains("only believed on a loopback bind") && said.contains("--bind 127.0.0.1"),
-            "{bind}: {said}"
-        );
+    for proxied in [&PROXIED[..], &CLOUDFLARE] {
+        for bind in ["0.0.0.0", "::", "192.0.2.1", "rdm.example"] {
+            let args = [proxied, &["--bind", bind]].concat();
+            let said = refused(&fx, &args, &[]);
+            assert!(
+                said.contains("only believed on a loopback bind")
+                    && said.contains("--bind 127.0.0.1"),
+                "{bind}: {said}"
+            );
+        }
     }
 }
 
@@ -313,6 +419,17 @@ fn access_settings_that_make_no_sense_stop_the_start() {
             &["--access-user-header", USER, "--access-level", "read"],
             &[("RDM_SERVER_ACCESS_LEVEL", " ")],
             "RDM_SERVER_ACCESS_LEVEL",
+        ),
+        (&["--access-cloudflare"], &[], "--access-level too"),
+        (
+            &CLOUDFLARE,
+            &[("RDM_SERVER_ACCESS_USER_HEADER", USER)],
+            "set one of them",
+        ),
+        (
+            &CLOUDFLARE,
+            &[("RDM_SERVER_ACCESS_CLOUDFLARE", "yes")],
+            "RDM_SERVER_ACCESS_CLOUDFLARE",
         ),
     ] {
         let said = refused(&fx, args, env);

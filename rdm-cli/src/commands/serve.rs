@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use rdm_core::config::{
-    DEFAULT_SYNC_TIMEOUT, GlobalAccessConfig, GlobalServerConfig, env_key, parse_allow_sync,
+    DEFAULT_SYNC_TIMEOUT, GlobalAccessConfig, GlobalServerConfig, env_key, parse_switch,
     parse_sync_timeout, repo_server_keys,
 };
 use rdm_host::adapter::AccessLevel;
@@ -92,7 +92,7 @@ pub fn run(
         AccessPolicy::Open(_) if sync.is_some() => AccessPolicy::Open(AccessLevel::Sync),
         access => access,
     };
-    let proxied = matches!(access, AccessPolicy::ProxyHeaders { .. });
+    let proxied = access.believes_proxy();
     if proxied && !loopback_only {
         bail!(PROXY_NEEDS_LOOPBACK);
     }
@@ -179,25 +179,27 @@ pub fn run(
 const PROXY_NEEDS_LOOPBACK: &str = "the proxy's headers are only believed on a loopback bind, \
      because anyone who can reach this server directly could write them; use --bind 127.0.0.1";
 
-/// What each request may do: every one everything, or what a proxy's headers
-/// say, when any `server.access.*` setting is given. Each setting is its flag,
-/// else its environment variable, read with `env`, else `configured`, the
-/// user's own configuration. Never the plan repo's `rdm.toml`, which a pull
-/// could change to widen access.
+/// A setting: where it was given, and its value.
+type Setting = (String, String);
+
+/// What each request may do: every one everything, or what a proxy says, when
+/// any `server.access.*` setting is given. Each setting is its flag, else its
+/// environment variable, read with `env`, else `configured`, the user's own
+/// configuration. Never the plan repo's `rdm.toml`, which a pull could change
+/// to widen access.
 ///
 /// # Errors
 ///
-/// No case that is unclear leaves the server open. Refused are a setting
-/// without a user header; a user header with neither a level nor a
-/// capability, or with both; a capability without its header, or the reverse;
-/// a header that is no name a proxy could use, or named for both; an unknown
-/// level; a blank capability; and a variable that is set but blank, or not
-/// UTF-8, even when a flag replaces it.
+/// No case that is unclear leaves the server open. Refused are two sources of
+/// the user, whichever places they were given in; what [`proxy_policy`] and
+/// [`cloudflare_policy`] refuse; any other setting without a source; and a
+/// variable that is set but blank, or not UTF-8, even when a flag replaces it.
 fn access_policy(
     flags: &AccessArgs,
     env: impl Fn(&str) -> Option<OsString>,
     configured: Option<&GlobalAccessConfig>,
 ) -> Result<AccessPolicy> {
+    let env = &env;
     let setting = |name: &str, flag: &Option<String>, configured: Option<&String>| {
         let key = format!("server.access.{name}");
         let variable = env_key(&key);
@@ -236,21 +238,101 @@ fn access_policy(
     )?;
     let capability = setting("capability", &flags.capability, of(|a| &a.capability))?;
     let level = setting("level", &flags.level, of(|a| &a.level))?;
+    let cloudflare = cloudflare(flags.cloudflare, env, configured)?;
 
-    let Some(user) = user else {
-        return match header.or(capability).or(level) {
-            None => Ok(AccessPolicy::default()),
-            Some((source, _)) => Err(anyhow!(
+    match (user, cloudflare) {
+        (Some((user, _)), Some(cloudflare)) => Err(anyhow!(
+            "{user} and {cloudflare} each say who is calling, and may disagree: set one of them"
+        )),
+        (Some(user), None) => proxy_policy(user, header, capability, level),
+        (None, Some(cloudflare)) => cloudflare_policy(&cloudflare, header.or(capability), level),
+        (None, None) => match (header.or(capability), level) {
+            (None, None) => Ok(AccessPolicy::default()),
+            (Some((source, _)), _) => Err(anyhow!(
                 "{source} needs the header the proxy names the user in: set \
                  --access-user-header too"
             )),
-        };
+            (None, Some((source, _))) => Err(anyhow!(
+                "{source} says what a user may do, but nothing says who is calling: set \
+                 --access-user-header or --access-cloudflare too"
+            )),
+        },
+    }
+}
+
+/// Where the user is said to come from Cloudflare Access's token, or `None`
+/// when it does not. An off switch counts as none.
+///
+/// # Errors
+///
+/// A variable that [`parse_switch`] refuses, even when the flag replaces it.
+fn cloudflare(
+    flag: bool,
+    env: impl Fn(&str) -> Option<OsString>,
+    configured: Option<&GlobalAccessConfig>,
+) -> Result<Option<String>> {
+    let key = "server.access.cloudflare";
+    let variable = env_key(key);
+    let given = env(&variable)
+        // What is not UTF-8 is no switch once it is replaced.
+        .map(|value| parse_switch(&variable, &value.to_string_lossy()))
+        .transpose()?;
+    let (source, on) = match (flag, given) {
+        (true, _) => ("--access-cloudflare".to_string(), true),
+        (false, Some(on)) => (variable, on),
+        (false, None) => (
+            format!("{key} in your configuration"),
+            configured.and_then(|access| access.cloudflare) == Some(true),
+        ),
     };
+    Ok(on.then_some(source))
+}
+
+/// The level `setting` gives.
+fn access_level((source, level): &Setting) -> Result<AccessLevel> {
+    AccessLevel::from_str(level).with_context(|| format!("invalid {source}"))
+}
+
+/// The policy of a server that takes the user from Cloudflare Access's token,
+/// as `cloudflare` says; `granting` is a setting for a proxy that says what a
+/// user may do.
+///
+/// # Errors
+///
+/// No level, or one that is none, and any `granting`.
+fn cloudflare_policy(
+    cloudflare: &str,
+    granting: Option<Setting>,
+    level: Option<Setting>,
+) -> Result<AccessPolicy> {
+    if let Some((granting, _)) = granting {
+        bail!(
+            "{granting} does not go with {cloudflare}: Cloudflare sets no such header, so a \
+             client could send its own and choose what it may do; set --access-level instead"
+        );
+    }
+    let Some(level) = level else {
+        bail!("{cloudflare} says who a user is but not what a user may do: set --access-level too")
+    };
+    Ok(AccessPolicy::CloudflareAccess(access_level(&level)?))
+}
+
+/// The policy of a server that takes the user from the header `user` names.
+///
+/// # Errors
+///
+/// Neither a level nor a capability, or both; a capability without its header,
+/// or the reverse; a header that is no name a proxy could use, or named for
+/// both; an unknown level; and a blank capability.
+fn proxy_policy(
+    user: Setting,
+    header: Option<Setting>,
+    capability: Option<Setting>,
+    level: Option<Setting>,
+) -> Result<AccessPolicy> {
     let user_header = proxy_header(&user)?;
     let grant = match (level, header, capability) {
-        (Some((source, level)), None, None) => Grant::Level(
-            AccessLevel::from_str(&level).with_context(|| format!("invalid {source}"))?,
-        ),
+        (Some(level), None, None) => Grant::Level(access_level(&level)?),
         (None, Some(header), Some((source, name))) => {
             if name.trim().is_empty() {
                 bail!("{source} is blank: it must name a capability");
@@ -292,7 +374,7 @@ fn access_policy(
 /// # Errors
 ///
 /// A value of either, wherever it is given and whether or not it is the one
-/// that counts, that [`parse_allow_sync`] or [`parse_sync_timeout`] refuses;
+/// that counts, that [`parse_switch`] or [`parse_sync_timeout`] refuses;
 /// a variable that is set but blank, or not UTF-8, included.
 fn sync_limit(
     flags: &SyncArgs,
@@ -306,7 +388,7 @@ fn sync_limit(
     };
     let key = "server.allow_sync";
     let allowed = variable(key)
-        .map(|(name, value)| parse_allow_sync(&name, &value))
+        .map(|(name, value)| parse_switch(&name, &value))
         .transpose()?;
     let allowed = flags.allow_sync
         || allowed
@@ -340,7 +422,7 @@ fn sync_notice(limit: Duration) -> String {
 }
 
 /// The header `value` names, which `source` gave.
-fn proxy_header((source, value): &(String, String)) -> Result<ProxyHeader> {
+fn proxy_header((source, value): &Setting) -> Result<ProxyHeader> {
     ProxyHeader::from_str(value).with_context(|| format!("invalid {source}"))
 }
 
@@ -361,6 +443,11 @@ fn access_notice(access: &AccessPolicy) -> String {
             };
             format!("rdm serve: access from the proxy header `{user_header}`, {levels}")
         }
+        AccessPolicy::CloudflareAccess(level) => format!(
+            "rdm serve: access from the Cloudflare Access token, level `{level}` for every user; \
+             rdm does not check the token's signature, so cloudflared must validate it \
+             (access.required)"
+        ),
     }
 }
 
@@ -596,6 +683,10 @@ mod access {
                 "capability_header" => &mut config.capability_header,
                 "capability" => &mut config.capability,
                 "level" => &mut config.level,
+                "cloudflare" => {
+                    config.cloudflare = Some(*value == "true");
+                    continue;
+                }
                 other => panic!("{other}"),
             };
             *field = Some(value.to_string());
@@ -609,12 +700,14 @@ mod access {
             capability_header,
             capability,
             level,
+            cloudflare,
         } = configured(given);
         AccessArgs {
             user_header,
             capability_header,
             capability,
             level,
+            cloudflare: cloudflare == Some(true),
         }
     }
 
@@ -666,6 +759,73 @@ mod access {
                  capability `example.com/cap/rdm` in `Tailscale-App-Capabilities`"
             );
         }
+        for policy in everywhere(&[("cloudflare", "true"), ("level", "write")]) {
+            let policy = policy.unwrap();
+            assert_eq!(policy, AccessPolicy::CloudflareAccess(AccessLevel::Write));
+            assert_eq!(
+                access_notice(&policy),
+                "rdm serve: access from the Cloudflare Access token, level `write` for every \
+                 user; rdm does not check the token's signature, so cloudflared must validate it \
+                 (access.required)"
+            );
+        }
+        // Off is as if it were not given.
+        for policy in everywhere(&[("cloudflare", "false")]) {
+            assert_eq!(policy.unwrap(), AccessPolicy::default());
+        }
+        let user = [
+            ("cloudflare", "false"),
+            ("user_header", USER),
+            ("level", "read"),
+        ];
+        for policy in everywhere(&user) {
+            assert_eq!(policy.unwrap(), level(AccessLevel::Read));
+        }
+    }
+
+    /// The sources of the user are counted once each is resolved, wherever
+    /// they were given.
+    #[test]
+    fn two_sources_of_the_user_are_refused() {
+        let cloudflare = ("cloudflare", "true");
+        let user = ("user_header", USER);
+        let read = ("level", "read");
+        for policy in everywhere(&[cloudflare, user, read]) {
+            let said = policy.unwrap_err().to_string();
+            assert!(said.contains("set one of them"), "{said}");
+        }
+        let config = configured(&[cloudflare, read]);
+        let said = access_policy(&flags(&[user]), |_| None, Some(&config)).unwrap_err();
+        for source in [
+            "--access-user-header",
+            "server.access.cloudflare in your configuration",
+        ] {
+            assert!(said.to_string().contains(source), "{said}");
+        }
+        // A variable that turns it off settles it.
+        let off = |key: &str| (key == "RDM_SERVER_ACCESS_CLOUDFLARE").then(|| "0".into());
+        let resolved = access_policy(&flags(&[user]), off, Some(&config)).unwrap();
+        assert_eq!(resolved, level(AccessLevel::Read));
+        // The flag turns it on again.
+        let resolved = access_policy(&flags(&[cloudflare]), off, Some(&config)).unwrap();
+        assert_eq!(resolved, AccessPolicy::CloudflareAccess(AccessLevel::Read));
+    }
+
+    #[test]
+    fn a_switch_that_is_not_clear_stops_the_start() {
+        for value in ["", " ", "yes", "TRUE"] {
+            let variable =
+                |key: &str| (key == "RDM_SERVER_ACCESS_CLOUDFLARE").then(|| OsString::from(value));
+            for flags in [
+                flags(&[]),
+                flags(&[("cloudflare", "true"), ("level", "read")]),
+            ] {
+                let said = access_policy(&flags, variable, None)
+                    .unwrap_err()
+                    .to_string();
+                assert!(said.contains("RDM_SERVER_ACCESS_CLOUDFLARE"), "{said}");
+            }
+        }
     }
 
     #[test]
@@ -688,8 +848,17 @@ mod access {
         let header = ("capability_header", CAPABILITIES);
         let capability = ("capability", "example.com/cap/rdm");
         let level = ("level", "read");
+        let cloudflare = ("cloudflare", "true");
         for (given, says) in [
-            (&[level][..], "--access-user-header too"),
+            (&[level][..], "nothing says who is calling"),
+            (&[cloudflare], "not what a user may do"),
+            (&[cloudflare, header, level], "does not go with"),
+            (&[cloudflare, capability, level], "does not go with"),
+            (&[cloudflare, header, capability], "does not go with"),
+            (
+                &[cloudflare, ("level", "admin")],
+                "read, write, commit, sync",
+            ),
             (&[header], "--access-user-header too"),
             (&[capability], "--access-user-header too"),
             (&[header, capability], "--access-user-header too"),

@@ -5,7 +5,7 @@ rdm includes a REST API server for programmatic integrations beyond the CLI.
 ## Starting the Server
 
 [Running the server](running-the-server.md) is a guide to running it on your own
-machine or sharing it over Tailscale. This page is the reference.
+machine or sharing it over Tailscale or Cloudflare Tunnel. This page is the reference.
 
 ```bash
 rdm serve --port 8400
@@ -25,9 +25,8 @@ variable; the two do not merge. A value that is not a plain hostname (one with
 a scheme, port, path or wildcard, or an IPv6 address) stops the start. See
 [Request-forgery check](#request-forgery-check).
 
-`--access-user-header`, `--access-capability-header`, `--access-capability` and
-`--access-level` limit what each request may do by what a proxy in front of the
-server says of its user. Without them, every request may do everything the
+The `--access-*` flags limit what each request may do by what a proxy in front of
+the server says of its user. Without them, every request may do everything the
 server does. See [Access levels](#access-levels).
 
 `--allow-sync` lets requests fetch, pull and push the plan repo's git remotes,
@@ -454,8 +453,8 @@ rdm serve --port 8400 --allowed-host devbox.example.ts.net   # behind a proxy to
 By default the server asks nobody who they are: every request that passes the
 [request-forgery check](#request-forgery-check) may read, write and commit, and
 with [`--allow-sync`](#syncing-with-a-remote) also sync. Behind a proxy that
-knows its users, such as [Tailscale Serve](https://tailscale.com/kb/1312/serve),
-it can give each user a level instead. Each level includes the ones before it:
+knows its users, such as [Tailscale Serve](https://tailscale.com/kb/1312/serve)
+or [Cloudflare Access](#behind-cloudflare-access), it can give each user a level instead. Each level includes the ones before it:
 
 | Level | Allows |
 |---|---|
@@ -491,13 +490,21 @@ configuration, `~/.config/rdm/config.toml`, has under `[server.access]`:
 | `--access-capability-header <NAME>` | `RDM_SERVER_ACCESS_CAPABILITY_HEADER` | `capability_header` | the header with what the user was granted |
 | `--access-capability <NAME>` | `RDM_SERVER_ACCESS_CAPABILITY` | `capability` | the capability in it that holds the level |
 | `--access-level <LEVEL>` | `RDM_SERVER_ACCESS_LEVEL` | `level` | one level for every named user, instead of a capability |
+| `--access-cloudflare` | `RDM_SERVER_ACCESS_CLOUDFLARE`, `1` or `0` | `cloudflare`, `true` or `false` | take the user from [Cloudflare Access's token](#behind-cloudflare-access); turns access levels on |
 
-- Give the user header with either the capability and its header, or a level.
-  Anything else stops the start, as does a header, level or capability that is
-  not valid and a variable that is set but blank. No mistake here leaves the
-  server open.
-- The server says at start which of the two it does, open or by proxy. Check
-  that line after a change.
+- The user comes from one place. Give one of these, and nothing else:
+
+  | The user is named by | Set | What a user may do |
+  |---|---|---|
+  | a proxy's header | the user header, the capability and its header | the level the capability holds |
+  | a proxy's header | the user header and a level | that level |
+  | Cloudflare Access's token | `cloudflare` and a level | that level |
+
+- Any other combination stops the start, wherever its parts were given, as does a
+  header, level or capability that is not valid and a variable that is set but
+  blank. No mistake here leaves the server open. A `cloudflare` that is off counts
+  as not given.
+- The server says at start what it goes by. Check that line after a change.
 - The plan repo's `rdm.toml` cannot set any of this, since a pull could widen
   access. The server warns about a setting it finds there, and ignores it.
 - For a service, prefer the flags. A service started without `HOME` does not
@@ -548,6 +555,36 @@ What the server makes of the headers, with a capability:
 For the last two the server also prints a `WARN:` line that names the header and
 what is wrong with it, not its value: look there when a grant does not work.
 
+### Behind Cloudflare Access
+
+[Running the server](running-the-server.md#sharing-it-over-cloudflare-tunnel) goes
+through this setup step by step. It follows Cloudflare's documentation and **has
+not been tried against a real tunnel**.
+
+With `--access-cloudflare --access-level <LEVEL>` the server reads the header
+`Cf-Access-Jwt-Assertion`, in which Cloudflare Access passes a JSON Web Token.
+The user is the token's `email`, and has the level given.
+
+**The server does not validate the token.** It does not look at its signature, or
+at `exp`, `iss`, `aud` or any claim but `email`. `cloudflared` must do that before
+it passes a request on, with `access.required` in the tunnel's `originRequest`, or
+**Protect with Access** in the dashboard. Without it, whoever gets a request
+through the tunnel can claim any email address.
+
+| The token | The request |
+|---|---|
+| has an `email` | is that user's, with the level given |
+| is absent | is refused |
+| has no `email`, as that of a Cloudflare service token | is refused |
+| is there twice, blank, longer than 16 KiB, or not three base64url parts with a JSON object as the second | is refused |
+| has an `email` that is no text, blank, longer than 256 bytes, holds a control character or line break, or is there twice | is refused |
+
+For the last two the server also prints a `WARN:` line that says what is wrong,
+without the token.
+
+`--access-capability` and its header do not go with it. Cloudflare sets no such
+header, so a client could send one and choose its own level.
+
 ### Who can still get in
 
 The headers are only as good as the way to the server:
@@ -558,8 +595,10 @@ The headers are only as good as the way to the server:
   any user of that machine, and then has whatever access it claims. Access
   levels separate the users of the proxy, not those of the machine.
 - **The proxy must remove these headers from what clients send**, as Tailscale
-  Serve does. Behind one that passes them on, anybody can be anybody.
-- **Do not expose the server publicly**, through Tailscale Funnel or otherwise.
+  Serve does. Behind one that passes them on, anybody can be anybody. Behind
+  Cloudflare it is `cloudflared`'s validation that catches a forged token.
+- **Do not expose the server publicly**, through Tailscale Funnel or otherwise,
+  except behind a Cloudflare Access application that covers its whole hostname.
   It limits what a known user may do; it is not made to face strangers.
 - **A trusted executable extension runs as the server's user**, whoever the
   request is from. What it does through rdm is held to the request's level;

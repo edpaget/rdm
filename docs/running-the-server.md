@@ -4,12 +4,13 @@
 repo your other `rdm` commands use. For a second plan repo, run a second server
 on another port.
 
-There are two ways to run it:
+There are three ways to run it:
 
 | | Who can reach it | What they may do |
 |---|---|---|
 | [On your own machine](#on-your-own-machine) | programs on that machine, your browser included | everything the server does |
 | [Shared over Tailscale Serve](#sharing-it-over-tailscale-serve) | also the people your tailnet policy lets in | what the policy grants each of them: read, write, commit or sync |
+| [Shared over Cloudflare Tunnel](#sharing-it-over-cloudflare-tunnel), not yet tried against a real tunnel | also the people your Cloudflare Access policy lets in | one level for all of them, which you choose |
 
 This guide says how to set up each one. [REST API](rest-api.md) has the
 reference.
@@ -18,14 +19,19 @@ reference.
 
 - **The server has no login.** On its own it answers only the machine it runs
   on. Every program there, under any user, may do everything the server does.
-- **Shared, it also answers whoever the tailnet policy lets reach port 443** of
-  that machine, and Tailscale tells it who each of them is. Programs on the
-  machine can still claim to be anyone, so you still trust all of them.
+- **Shared over Tailscale, it also answers whoever the tailnet policy lets reach
+  port 443** of that machine, and Tailscale tells it who each of them is.
+- **Shared over Cloudflare, it has a public hostname.** Two things keep strangers
+  out: a Cloudflare Access application in front of the whole hostname, and
+  `cloudflared` checking the token of every request. Both must be on.
+- **Shared, programs on the machine can still claim to be anyone**, so you still
+  trust all of them.
 - **Web pages from elsewhere are not trusted.** When one is open in a browser on
   the machine and tries to change something, the server refuses. See
   [Request-forgery check](rest-api.md#request-forgery-check).
 - **The server is not meant for the public internet.** Do not put it behind
-  Tailscale Funnel or a public proxy. Do not share it by giving `--bind` another
+  Tailscale Funnel or a public proxy other than a Cloudflare Tunnel set up as
+  below. Do not share it by giving `--bind` another
   address either: the server then asks nobody who they are.
 - **Whoever may read can read everything**: every project in the plan repo and,
   where a project's source repository is configured as a local path, possibly
@@ -266,6 +272,113 @@ The access settings work only while the server listens on its default address,
 `127.0.0.1`, or another loopback address. With any other `--bind` it does not
 start.
 
+## Sharing it over Cloudflare Tunnel
+
+> **This setup has not been tried against a real tunnel.** It follows what
+> Cloudflare documents. Cloudflare does not say whether `cloudflared` still
+> passes a request's token on after checking it, and rdm reads the user from that
+> token. If the token does not reach rdm, every request is refused with "carries
+> no Cloudflare Access token".
+
+A [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/) gives the server
+a public hostname. Cloudflare Access asks each visitor to log in, and adds a
+signed token to every request that names the user by email address.
+
+**rdm does not check the token's signature.** `cloudflared`, which runs on the
+server's machine, must do that, and only does when you tell it to (`access` with
+`required: true` in step 3). Without it, a request that gets past Access, or
+around it, can claim any email address.
+
+You need a domain on Cloudflare, a Zero Trust team, and `cloudflared` on the
+machine that runs the server, with a tunnel created. The names below are
+examples. Replace `rdm.example.com` with your hostname.
+
+### Step 1: the Access application
+
+Do this before the hostname leads anywhere. In Cloudflare Zero Trust, add a
+[self-hosted application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+for `rdm.example.com`:
+
+- It must cover the **whole hostname**, with no path.
+- Its policy names who may in, such as a list of email addresses. Add no policy
+  that bypasses Access.
+
+Note the application's audience (AUD) tag and your team name, the first part of
+`<your-team-name>.cloudflareaccess.com`.
+
+### Step 2: rdm
+
+```bash
+rdm serve --port 8400 --changeset web-ui \
+  --allowed-host rdm.example.com \
+  --access-cloudflare --access-level write
+```
+
+It must print a line that begins with
+`rdm serve: access from the Cloudflare Access token`. **If it prints
+`rdm serve: every request may` instead, stop.**
+
+`--access-level` is what everyone the Access policy lets in may do: `read`,
+`write`, `commit` or `sync`, as in [the table above](#step-1-the-tailnet-policy).
+With `write`, people save edits, and you commit them at the shell with
+`rdm commit --changeset web-ui`. There is no level per person.
+
+### Step 3: the tunnel
+
+In the tunnel's configuration file:
+
+```yaml
+tunnel: <TUNNEL_UUID>
+credentials-file: /etc/cloudflared/<TUNNEL_UUID>.json
+ingress:
+  - hostname: rdm.example.com
+    service: http://127.0.0.1:8400
+    originRequest:
+      access:
+        required: true
+        teamName: <your-team-name>
+        audTag:
+          - <Access-application-audience-tag>
+  - service: http_status:404
+```
+
+- `access` with `required: true` makes `cloudflared` check the token. For a
+  tunnel that you manage in the dashboard, turn on **Protect with Access** for the
+  hostname instead.
+- Set no `path` for the hostname, and no `httpHostHeader`: with it the server sees
+  another host than the browser asked for, and may take forms for forged.
+
+Then add the hostname's DNS record and run the tunnel:
+
+```bash
+cloudflared tunnel route dns <TUNNEL_UUID> rdm.example.com
+cloudflared tunnel run <TUNNEL_UUID>
+```
+
+### Step 4: check it
+
+- In a private browser window, `https://rdm.example.com` must show the login of
+  Cloudflare Access, not rdm.
+- On the server's machine, rdm itself must refuse a request that did not come
+  through the tunnel:
+
+  ```bash
+  curl http://127.0.0.1:8400/
+  ```
+
+  The answer is a `403` that says "carries no Cloudflare Access token".
+- After you log in, rdm's pages must open. If each says "carries no Cloudflare
+  Access token", the token does not reach rdm, and this setup does not work.
+
+### Who is refused
+
+- **A request without a token.**
+- **A program that logs in with a Cloudflare service token**: its token names no
+  user.
+
+As with Tailscale, the server does not start with any other `--bind` than a
+loopback address.
+
 ## When it does not work
 
 | You see | Look at |
@@ -273,7 +386,9 @@ start.
 | `403`, and the answer mentions `--allowed-host` | `--allowed-host` must be the name in the browser's address bar |
 | `403`, "named no user" | the request did not come through Tailscale Serve, or came from a tagged device |
 | `403`, "needs the `read` level" | `--accept-app-caps`, the grant, and the capability's name, which must be the same in all three steps |
-| `403`, "could not read the proxy's … header" | the `WARN:` line the server printed, which says what is wrong |
+| `403`, "carries no Cloudflare Access token" | the request did not come through the tunnel; or the hostname has no Access application; or `cloudflared` does not pass the token on |
+| `403`, "token names no user" | the request was made with a Cloudflare service token |
+| `403`, "could not read this request's … header" | the `WARN:` line the server printed, which says what is wrong |
 | No commit or sync buttons | whether anything is uncommitted, for the commit buttons; the user's level; `--allow-sync` for the sync buttons; JavaScript |
 | A sync fails for want of a password or key | run `rdm remote fetch` at a shell as the user who runs the server |
 
