@@ -38,6 +38,8 @@ const FETCH: &str = "data-rdm-fetch";
 const PULL: &str = "data-rdm-pull";
 const PUSH: &str = "data-rdm-push";
 const OUTCOME: &str = "data-rdm-sync-outcome";
+/// Who looks at the pages, as their cookie says.
+const VIEWER: &str = "viewer";
 /// The task's text, being edited.
 const BODY: &str = "rows";
 
@@ -116,6 +118,7 @@ impl Site {
 
     async fn get(&self, path: &str) -> String {
         let request = Client::new().get(format!("http://{}{path}", self.addr));
+        let request = request.header("cookie", format!("rdm_author={VIEWER}"));
         let answer = request.header("accept", "text/html,*/*").send().await;
         let answer = answer.unwrap();
         assert_eq!(answer.status(), 200, "{path}");
@@ -338,20 +341,40 @@ fn the_page_shows_the_counts_and_its_buttons_fetch_pull_and_push() {
     });
 }
 
+/// Nor what was chosen: the task's page also has its status, and the verdict
+/// of the viewer's review of it.
 #[test]
 fn a_pull_does_not_lose_what_was_typed() {
     isolated(async {
         let site = Site::start().await;
-        site.others_push(TASK_FILE, "theirs");
+        let review = json!({ "project": "demo", "on": "task/t", "author": VIEWER });
+        support::call(&site.at("plan"), "review.start", review);
+        let edits: [fn(&mut Page); 3] = [
+            |page| page.fill(BODY, "My own words."),
+            |page| page.choose("value=done"),
+            |page| page.choose("value=approve"),
+        ];
+        for (at, edit) in edits.into_iter().enumerate() {
+            let line = format!("theirs {at}");
+            site.others_push(TASK_FILE, &line);
+            let mut page = site.open().await;
+            edit(&mut page);
+            page.click(&[PULL]);
+            assert!(site.text(TASK_FILE).contains(&line));
+            assert_eq!(page.reloads(), 0, "{at}");
+            let said = page.text(OUTCOME);
+            assert!(said.contains("Copy what you typed, and reload"), "{said}");
+            is_ready(&mut page);
+            if at == 0 {
+                assert_eq!(page.value(BODY), "My own words.");
+            }
+        }
+
+        // The same page, with nothing changed in it.
+        site.others_push(TASK_FILE, "theirs at last");
         let mut page = site.open().await;
-        page.fill(BODY, "My own words.");
         page.click(&[PULL]);
-        assert!(site.text(TASK_FILE).contains("theirs"));
-        assert_eq!(page.reloads(), 0);
-        assert_eq!(page.value(BODY), "My own words.");
-        let said = page.text(OUTCOME);
-        assert!(said.contains("Copy what you typed, and reload"), "{said}");
-        is_ready(&mut page);
+        assert_eq!(page.reloads(), 1);
     });
 }
 

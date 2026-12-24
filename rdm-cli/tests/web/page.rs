@@ -9,7 +9,7 @@ use rdm_devtools::workflow::Host;
 use serde_json::{Value, json};
 
 /// A page whose script has run. An element is named by the attribute that
-/// marks it, without the brackets of its selector.
+/// marks it, `name` or `name=value`, without the brackets of its selector.
 ///
 /// Its actions wait for the server's answers, so the server must have another
 /// thread to answer on.
@@ -50,6 +50,11 @@ impl Page {
         self.act("fill", vec![json!(selector(field)), json!(value)]);
     }
 
+    /// Chooses an option of a select, a radio or a checkbox.
+    pub fn choose(&mut self, choice: &str) {
+        self.act("choose", vec![json!(selector(choice))]);
+    }
+
     /// What a field holds.
     pub fn value(&mut self, field: &str) -> String {
         self.string("value", field)
@@ -88,7 +93,8 @@ impl Page {
     }
 }
 
-/// The selector of the elements with attribute `name`.
+/// The selector of the elements with attribute `name`, or with that value of
+/// it.
 fn selector(name: &str) -> String {
     format!("[{name}]")
 }

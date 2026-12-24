@@ -37,6 +37,9 @@ const strict = (target, what) =>
 class Element {
   #listeners = new Map();
   #value;
+  // Whether an option is selected, or a radio or checkbox checked, once
+  // somebody has chosen in its group.
+  #chosen;
 
   constructor(tag, attributes = {}) {
     this.tag = tag;
@@ -59,15 +62,24 @@ class Element {
   get tagName() { return this.tag.toUpperCase(); }
   get defaultValue() { return this.tag === 'textarea' ? this.textContent : (this.attributes.value ?? ''); }
   get defaultChecked() { return 'checked' in this.attributes; }
-  get checked() { return this.defaultChecked; }
+  get checked() { return this.#chosen ?? this.defaultChecked; }
   get multiple() { return 'multiple' in this.attributes; }
-  /** A select's options, none of which can be chosen here. */
+  /** A select's options. */
   get options() { return [...this.descendants()].filter((at) => at.tag === 'option').map((at) => at.self); }
   get defaultSelected() { return 'selected' in this.attributes; }
   get selected() {
+    if (this.#chosen !== undefined) return this.#chosen;
     const select = this.parent;
     const options = [...select.descendants()].filter((at) => at.tag === 'option');
     return this.defaultSelected || (!select.multiple && !options.some((at) => at.defaultSelected) && options[0] === this);
+  }
+  /**
+   * Chooses this option, radio or checkbox as a click does, where `group`
+   * holds those of which one at a time is chosen, this one among them.
+   */
+  choose(group) {
+    if (group) for (const one of group) one.#chosen = one === this;
+    else this.#chosen = !(this.tag === 'option' ? this.selected : this.checked);
   }
   getAttribute(name) { return this.attributes[name] ?? null; }
 
@@ -115,15 +127,21 @@ class Element {
       yield* child.descendants();
     }
   }
-  /** The elements `selector`, one attribute in brackets or tags, selects. */
+  /**
+   * The elements `selector` selects: one attribute in brackets, with a value
+   * or without, or tags.
+   */
   all(selector) {
     if (/^[a-z]+(, [a-z]+)*$/.test(selector)) {
       const tags = selector.split(', ');
       return [...this.descendants()].filter((element) => tags.includes(element.tag));
     }
-    const named = /^\[([a-z-]+)\]$/.exec(selector);
+    const named = /^\[([a-z-]+)(?:=([a-z-]+))?\]$/.exec(selector);
     if (!named) throw new Error(`\`${selector}\` is no selector here`);
-    return [...this.descendants()].filter((element) => named[1] in element.attributes);
+    const [, name, value] = named;
+    return [...this.descendants()].filter(
+      ({ attributes }) => name in attributes && (value === undefined || attributes[name] === value),
+    );
   }
   querySelector(selector) { return this.all(selector)[0]?.self ?? null; }
   querySelectorAll(selector) { return this.all(selector).map((element) => element.self); }
@@ -251,6 +269,23 @@ export async function open(html, script, origin) {
       await settle();
     },
     fill: (selector, value) => { pressed(selector).value = value; },
+    /** Chooses an option of a select, a radio or a checkbox. */
+    choose: (selector) => {
+      const chosen = pressed(selector);
+      const within = (tag) => above(chosen, (at) => at.tag === tag) ?? root;
+      if (chosen.tag === 'option') {
+        const select = within('select');
+        chosen.choose(select.multiple ? null : select.all('option'));
+      } else if (chosen.type === 'radio') {
+        const { name } = chosen.attributes;
+        const inputs = within('form').all('input');
+        chosen.choose(inputs.filter((at) => at.type === 'radio' && at.attributes.name === name));
+      } else if (chosen.type === 'checkbox') {
+        chosen.choose(null);
+      } else {
+        throw new Error(`${selector} is nothing to choose`);
+      }
+    },
     value: (selector) => find(selector).value,
     text: (selector) => find(selector).textContent.replace(/\s+/g, ' ').trim(),
     shown: (selector) => isShown(find(selector)),
