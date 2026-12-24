@@ -21,6 +21,7 @@ fn ports(store: &mut CountingStore<MemoryStore>) -> Ports<'_, CountingStore<Memo
         context: support::context(),
         edge_cache: None,
         history: None,
+        writes_refused: None,
     }
 }
 

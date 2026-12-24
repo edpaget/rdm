@@ -60,6 +60,9 @@ pub struct Ports<'a, S> {
     /// The last commits of the paths of the store's plan repo, kept between
     /// calls; `None`, the default, when none are.
     pub history: Option<&'a HistoryIndex>,
+    /// Why the call may not write; `None`, the default, when it may
+    /// ([`without_writes`](Self::without_writes)).
+    pub writes_refused: Option<String>,
 }
 
 impl<'a, S> Ports<'a, S> {
@@ -71,6 +74,7 @@ impl<'a, S> Ports<'a, S> {
             context,
             edge_cache: None,
             history: None,
+            writes_refused: None,
         }
     }
 
@@ -102,6 +106,27 @@ impl<'a, S> Ports<'a, S> {
     #[must_use]
     pub fn with_history(mut self, index: &'a HistoryIndex) -> Ports<'a, S> {
         self.history = Some(index);
+        self
+    }
+
+    /// These ports for a call that may not write, for `reason`, whatever its
+    /// operations declare.
+    ///
+    /// - An operation that declares itself mutating is refused with
+    ///   [`Error::CallNotServed`] before it runs, at every depth. That
+    ///   poisons nothing, so a caller may handle it.
+    /// - A write another operation makes all the same is not staged, and the
+    ///   top-level call fails with [`Error::CallNotServed`], naming the
+    ///   operation that wrote, whether or not anyone handled the refusal.
+    ///   While an event is handled or a slot is filled no write is allowed
+    ///   anyway, and one fails as it always does.
+    ///
+    /// The host's own operations ([`ExtensionHost::call`] § Host operations)
+    /// stage nothing in the store, `repo.commit` included, so they are not
+    /// refused: the adapter decides which of those it serves.
+    #[must_use]
+    pub fn without_writes(mut self, reason: impl Into<String>) -> Ports<'a, S> {
+        self.writes_refused = Some(reason.into());
         self
     }
 }
@@ -211,7 +236,9 @@ impl ExtensionHost<'_> {
     /// operation passes it on (see [Host operations](#host-operations)).
     /// [`Error::CallNotServed`] when the adapter's guard refuses `op`
     /// ([`ExtensionHostBuilder::call_guard`](crate::ExtensionHostBuilder::call_guard)),
-    /// which checks nested calls too.
+    /// which checks nested calls too, or when `ports` allow no writes
+    /// ([`Ports::without_writes`]) and `op` is mutating, or it or what it
+    /// calls writes.
     ///
     /// # Host operations
     ///
@@ -323,6 +350,7 @@ impl ExtensionHost<'_> {
             context,
             edge_cache,
             history,
+            writes_refused,
         } = ports;
         let mut state = CallState::new(Some(op));
         let ExtensionHost {
@@ -358,6 +386,8 @@ impl ExtensionHost<'_> {
             deadline_at: None,
             paused: Duration::ZERO,
             mode: Mode::Operation,
+            writes_refused: writes_refused.as_deref(),
+            op: None,
         };
         let (result, _) = scope.invoke(op, input);
 
@@ -368,6 +398,13 @@ impl ExtensionHost<'_> {
                 op: op.to_string(),
                 event: EventName::PreWrite,
                 failures: refused,
+            });
+        }
+        if let (Some(op), Some(reason)) = (scope.state.wrote_unserved.take(), &writes_refused) {
+            scope.store.discard();
+            return Err(Error::CallNotServed {
+                op,
+                reason: reason.clone(),
             });
         }
         let result = match (result, scope.state.poison.take()) {
@@ -447,6 +484,7 @@ impl ExtensionHost<'_> {
             context,
             edge_cache,
             history,
+            writes_refused,
         } = ports;
         let Some(entry) = self.ops.get(op) else {
             return Err(Error::UnknownOperation { op: op.to_string() });
@@ -485,6 +523,7 @@ impl ExtensionHost<'_> {
                     context,
                     edge_cache,
                     history,
+                    writes_refused,
                 },
                 commit,
             ),
@@ -668,6 +707,7 @@ impl ExtensionHost<'_> {
             context,
             edge_cache,
             history,
+            writes_refused,
         } = ports;
         let mut changes: Vec<Change> = commit
             .paths
@@ -717,6 +757,8 @@ impl ExtensionHost<'_> {
             deadline_at: None,
             paused: Duration::ZERO,
             mode: Mode::Event(EventName::PostCommit),
+            writes_refused: writes_refused.as_deref(),
+            op: None,
         }
         .deliver(EventName::PostCommit, &changes, Some(&commit.id))
     }
@@ -761,6 +803,9 @@ struct CallState {
     originals: Vec<(RelPath, Option<String>)>,
     /// The `pre-write` refusals. One dooms the call.
     refusals: Vec<EventFailure>,
+    /// The first operation that wrote in a call that may not. One dooms the
+    /// call.
+    wrote_unserved: Option<String>,
     /// The warnings the call's operations recorded, in the order the host
     /// received them; an operation that fails truncates it back to where
     /// it stood when that operation began.
@@ -780,6 +825,7 @@ impl CallState {
             poison: None,
             originals: Vec::new(),
             refusals: Vec::new(),
+            wrote_unserved: None,
             warnings: Vec::new(),
             filling: Duration::ZERO,
             fragment_failures: Vec::new(),
@@ -805,6 +851,14 @@ enum Blocked {
     InEvent(EventName),
     /// A slot is being filled.
     InFragment,
+    /// The call may not write
+    /// ([`without_writes`](Ports::without_writes)).
+    NotServed {
+        /// The operation that wrote.
+        op: String,
+        /// Why not.
+        reason: String,
+    },
     /// A `pre-write` subscriber refused this write or an earlier one.
     Refused,
     /// It would give a contributed field a value the field may not hold.
@@ -844,6 +898,11 @@ struct CallScope<'a, S> {
     /// that is not its own, so its deadline moves back by it.
     paused: Duration,
     mode: Mode,
+    /// Why the call may not write, when it may not.
+    writes_refused: Option<&'a str>,
+    /// The operation whose extension holds this scope, or called what does;
+    /// `None` before one runs.
+    op: Option<&'a str>,
 }
 
 impl<'a, S: VersionedStore> CallScope<'a, S> {
@@ -870,6 +929,8 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             deadline_at,
             paused: Duration::ZERO,
             mode,
+            writes_refused: self.writes_refused,
+            op: self.op,
         }
     }
 
@@ -877,7 +938,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
     /// staged a write.
     fn invoke(&mut self, op: &str, input: Value) -> (Result<Value>, bool) {
         let ops: &'a BTreeMap<String, OpEntry> = self.ops;
-        let Some(entry) = ops.get(op) else {
+        let Some((name_of_op, entry)) = ops.get_key_value(op) else {
             return (Err(Error::UnknownOperation { op: op.to_string() }), false);
         };
         // A host operation runs only at top level, where the dispatcher
@@ -905,8 +966,14 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             return (Err(Error::WriteInFragment), false);
         }
         let index = entry.extension;
-        // Checked for every call, whatever its depth, and before it runs: a
-        // refusal poisons nothing.
+        // This and the guard are checked for every call, whatever its depth,
+        // and before it runs: a refusal poisons nothing.
+        if let Some(reason) = self.writes_refused
+            && entry.mutates
+        {
+            let (op, reason) = (op.to_string(), reason.to_string());
+            return (Err(Error::CallNotServed { op, reason }), false);
+        }
         if let Some(guard) = self.call_guard
             && let Some(spec) = self.manifests[index]
                 .operations
@@ -959,7 +1026,11 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         let start = self.state.writes.len();
         let mode = self.mode;
         let mark = self.state.warnings.len();
-        let result = extension.call(op, input, &mut self.nested(mode, Some(due)));
+        let result = {
+            let mut inner = self.nested(mode, Some(due));
+            inner.op = Some(name_of_op);
+            extension.call(op, input, &mut inner)
+        };
         self.state.stack.pop();
         let fault = extension.take_fault();
         let written = &self.state.writes[start..];
@@ -1277,8 +1348,9 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
 
     /// Decides whether a write of `new` to `path` (`None`: its deletion)
     /// may be staged: never while an event is delivered or a slot is filled,
-    /// or once the call holds a refusal; otherwise, when `path` is a document whose content
-    /// would change, only when each contributed field the write changes
+    /// in a call that may not write, which it dooms, or once the call holds a
+    /// refusal; otherwise, when `path` is a document whose content would
+    /// change, only when each contributed field the write changes
     /// holds a valid value, and then when every `pre-write` subscriber of
     /// its kind not on the call stack accepts it. Records `path`'s content
     /// on first touch.
@@ -1288,6 +1360,12 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         }
         if self.mode == Mode::Fragment {
             return Err(Blocked::InFragment);
+        }
+        if let Some(reason) = self.writes_refused {
+            let op = self.op.unwrap_or_default().to_string();
+            self.state.wrote_unserved.get_or_insert_with(|| op.clone());
+            let reason = reason.to_string();
+            return Err(Blocked::NotServed { op, reason });
         }
         if !self.state.refusals.is_empty() {
             return Err(Blocked::Refused);
@@ -1369,6 +1447,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         match blocked {
             Blocked::InEvent(event) => Error::WriteInEvent { event },
             Blocked::InFragment => Error::WriteInFragment,
+            Blocked::NotServed { op, reason } => Error::CallNotServed { op, reason },
             Blocked::Refused => Error::WriteRefused {
                 path: path.as_str().to_string(),
                 doc: self.kinds.classify(path.as_str()).map(|at| at.label()),
@@ -1398,6 +1477,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
                 )
             }
             Blocked::InFragment => Error::WriteInFragment.to_string(),
+            Blocked::NotServed { reason, .. } => reason,
             Blocked::Refused => self
                 .state
                 .refusals

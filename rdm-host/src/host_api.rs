@@ -129,7 +129,10 @@ pub trait Host {
     /// extension contributes to the kind to a value the field may not hold,
     /// [`crate::Error::WriteInEvent`] while an event is delivered,
     /// [`crate::Error::WriteInFragment`] while a slot is filled,
-    /// or a [`crate::Error::Kernel`] render or store error.
+    /// [`crate::Error::CallNotServed`] in a call that may not write
+    /// ([`Ports::without_writes`](crate::Ports::without_writes)), which then
+    /// fails whatever the caller does with the error, or a
+    /// [`crate::Error::Kernel`] render or store error.
     fn put(&mut self, project: &str, doc: &DocRef, content: &Doc) -> Result<()>;
 
     /// Deletes document `doc` where it is.
@@ -138,8 +141,8 @@ pub trait Host {
     ///
     /// [`crate::Error::InvalidDocRef`], [`crate::Error::DocumentNotFound`],
     /// [`crate::Error::WriteRefused`], [`crate::Error::WriteInEvent`],
-    /// [`crate::Error::WriteInFragment`], or a [`crate::Error::Kernel`]
-    /// store error.
+    /// [`crate::Error::WriteInFragment`], [`crate::Error::CallNotServed`] as
+    /// [`put`](Self::put), or a [`crate::Error::Kernel`] store error.
     fn delete(&mut self, project: &str, doc: &DocRef) -> Result<()>;
 
     /// Moves document `doc` from where it is to its kind's layout
@@ -151,8 +154,9 @@ pub trait Host {
     ///
     /// [`crate::Error::InvalidDocRef`], [`crate::Error::UnknownLayout`],
     /// [`crate::Error::DocumentNotFound`], [`crate::Error::WriteRefused`],
-    /// [`crate::Error::WriteInEvent`], [`crate::Error::WriteInFragment`], or
-    /// a [`crate::Error::Kernel`] store error.
+    /// [`crate::Error::WriteInEvent`], [`crate::Error::WriteInFragment`],
+    /// [`crate::Error::CallNotServed`] as [`put`](Self::put), or a
+    /// [`crate::Error::Kernel`] store error.
     fn relocate(&mut self, project: &str, doc: &DocRef, to_layout: &str) -> Result<()>;
 
     /// The edges of project `project` that `query` accepts, in edge-table
@@ -505,8 +509,9 @@ pub trait Host {
     /// [`crate::Error::TopLevelOnly`] for a host operation (`repo.*`,
     /// `session.*`, `remote.*`), which runs only as a top-level call,
     /// [`crate::Error::CallNotServed`] when the adapter's guard refuses the
-    /// operation, or when it is called while a slot is filled and the time
-    /// for that is spent, or, while an event is delivered,
+    /// operation, when it is mutating and the call may not write
+    /// ([`Ports::without_writes`](crate::Ports::without_writes)), or when it
+    /// is called while a slot is filled and the time for that is spent, or, while an event is delivered,
     /// [`crate::Error::WriteInEvent`] for a mutating operation — or, while a
     /// slot is filled, [`crate::Error::WriteInFragment`] — before anything
     /// runs; otherwise

@@ -20,6 +20,7 @@ fn call(host: &mut ExtensionHost<'_>, op: &str) -> Result<CallOutcome, Error> {
             context: support::context(),
             edge_cache: None,
             history: None,
+            writes_refused: None,
         },
         op,
         json!({}),

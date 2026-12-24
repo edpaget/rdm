@@ -16,6 +16,7 @@ fn ports(store: &mut MemoryStore) -> Ports<'_, MemoryStore> {
         context: support::context(),
         edge_cache: None,
         history: None,
+        writes_refused: None,
     }
 }
 

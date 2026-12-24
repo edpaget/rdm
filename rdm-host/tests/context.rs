@@ -59,6 +59,7 @@ fn context_entry_is_visible_to_every_operation_and_subscriber() {
             context: support::context(),
             edge_cache: None,
             history: None,
+            writes_refused: None,
         },
         "alpha.outer",
         json!({}),

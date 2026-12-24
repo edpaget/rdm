@@ -1350,6 +1350,22 @@ guard covers operations, not what an extension does itself: a trusted
 executable that writes `project.md` through the store port, or opens a file
 an HTTP client named, acts with the authority the user gave it.
 
+`Ports::without_writes(reason)` is the check of writes themselves, for one
+call that may not make any, whatever its operations declare. It refuses with
+the same `Error::CallNotServed`:
+
+- an operation that declares `mutates`, at any depth, before it runs: a
+  caller may handle that, and nothing is poisoned;
+- a write that any other operation makes through the host, where it would be
+  staged. That dooms the whole top-level call: it fails naming the operation
+  that wrote, even when the extension handled the refusal, and nothing is
+  staged.
+
+A write while a slot is filled or an event is handled fails as it does in any
+call. The host's own operations (`repo.commit`) stage nothing in the store and
+are not refused; the adapter decides which it serves. Like the guard, this
+contains only what goes through the host.
+
 ## The kernel's operations
 
 The built-in `kernel` extension offers the kernel's own queries, all

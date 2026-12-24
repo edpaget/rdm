@@ -195,6 +195,11 @@ pub enum Error {
     /// or it is called to fill a slot of a page, and the time that may take
     /// is spent ([`Host::deadline_is_fixed`](crate::host_api::Host::deadline_is_fixed)).
     /// It is refused before it runs, so the caller's call is not poisoned.
+    ///
+    /// Or the call may not write
+    /// ([`Ports::without_writes`](crate::Ports::without_writes)): a mutating
+    /// operation is refused before it runs likewise, and one that is not but
+    /// writes all the same fails the whole call.
     CallNotServed {
         /// The operation.
         op: String,
