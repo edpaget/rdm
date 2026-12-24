@@ -15,6 +15,7 @@ Each domain rule lives in one place: the extension crate (`rdm-ext-*`) that owns
 |---|---|
 | Kernel, `rdm-kernel` | Mechanism: generic documents and their frontmatter, the kind registry, `rdm:` links, the edge table, tags, the read-only source port, the relocate primitive, and the store, session and lock machinery. It names no domain kind |
 | Core, `rdm-core` | What more than one extension must agree on. It declares no kind, and re-exports nothing from the kernel |
+| Shared libraries | `rdm-host`, which runs extensions; `rdm-extkit`, the glue extensions share, and not one itself; `rdm-html`, the rendering that `rdm-server` and `rdm-ext-web` share |
 | Extension, `rdm-ext-*` | One feature whole: its rules, operations, refusals, JSON and rendering, and the declaration, typed model and parsing of each kind it owns |
 | Adapter, `rdm-cli` and `rdm-server` | Wiring a store to an extension host, dispatching operations and formatting output ([`PRINCIPLE-2`](adapters.md#principle-2--interaction-layers-are-thin-adapters)) |
 
