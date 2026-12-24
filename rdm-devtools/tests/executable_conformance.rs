@@ -155,9 +155,9 @@ fn every_read_host_method_with_a_workspace() {
     assert_eq!(
         source["list"],
         json!({ "ok": { "listing": "files", "files": [
-            { "path": "src/lib.rs", "kind": "file" },
+            { "path": "src/lib.rs", "kind": "file", "id": "id of src/lib.rs" },
             { "path": "src/link.rs", "kind": "symlink" },
-            { "path": "src/vendor", "kind": "gitlink" },
+            { "path": "src/vendor", "kind": "gitlink", "id": "id of src/vendor" },
         ]}})
     );
     assert_eq!(source["rev_parse_failing"]["err"]["code"], "host.kernel");

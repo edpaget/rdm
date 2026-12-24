@@ -92,6 +92,7 @@ mod tests {
                 .map(|path| ListedFile {
                     path: path.to_string(),
                     kind: ListedKind::File,
+                    id: None,
                 })
                 .to_vec(),
         )

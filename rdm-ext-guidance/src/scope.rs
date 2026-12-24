@@ -92,6 +92,7 @@ mod tests {
         let file = |path: &str, kind| ListedFile {
             path: path.to_string(),
             kind,
+            id: None,
         };
         Tree::new(
             "a".repeat(40),

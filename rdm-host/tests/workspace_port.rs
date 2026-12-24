@@ -58,6 +58,7 @@ impl SourceRepo for RecordingSource {
         Ok(SourceListing::Files(vec![ListedFile {
             path: format!("{dir}/{rev}.rs"),
             kind: ListedKind::File,
+            id: Some(format!("id-of-{rev}")),
         }]))
     }
 
@@ -113,7 +114,10 @@ fn use_source(input: Value, host: &mut dyn Host) -> Result<Value, ExtensionError
         other => panic!("expected a blob, got {other:?}"),
     };
     let list: Vec<String> = match host.repo_list(role, &rev, "src")? {
-        SourceListing::Files(files) => files.into_iter().map(|file| file.path).collect(),
+        SourceListing::Files(files) => files
+            .into_iter()
+            .map(|file| format!("{} {}", file.path, file.id.unwrap_or_default()))
+            .collect(),
         other => panic!("expected files, got {other:?}"),
     };
     let diff = host.repo_diff(role, &format!("{rev}~1"), &rev, "src/lib.rs")?;
@@ -155,7 +159,7 @@ fn answers(rev: &str) -> Value {
     json!({
         "rev_parse": format!("sha-of-{rev}"),
         "read": format!("blob {rev}:src/lib.rs"),
-        "list": [format!("src/{rev}.rs")],
+        "list": [format!("src/{rev}.rs id-of-{rev}")],
         "diff": format!("diff {rev}~1..{rev} src/lib.rs"),
     })
 }

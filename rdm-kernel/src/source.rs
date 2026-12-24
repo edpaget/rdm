@@ -29,6 +29,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use crate::error::Result;
 
 /// What kind of object a tree entry names: a file, a directory, or a
@@ -145,6 +147,11 @@ pub struct ListedFile {
     pub path: String,
     /// What it is.
     pub kind: ListedKind,
+    /// What names its content: a file's or a symlink's object, a submodule's
+    /// commit. Two entries of one kind with one ID hold the same; IDs that
+    /// differ say nothing between two repositories. `None` when the repository
+    /// does not say.
+    pub id: Option<String>,
 }
 
 /// What is beneath a directory at a revision, as one
@@ -281,7 +288,8 @@ pub trait SourceRepo {
     ///
     /// A symlink is one [`ListedKind::Symlink`] entry and is never followed;
     /// a submodule is one [`ListedKind::Gitlink`] entry with nothing beneath
-    /// it. A `dir` naming either, or a file, is
+    /// it. Each entry carries its ID ([`ListedFile::id`]) when the
+    /// implementation knows one. A `dir` naming either, or a file, is
     /// [`SourceListing::NotADirectory`], and a `dir` inside a submodule is
     /// [`SourceListing::PathMissing`]. An unresolvable `rev` is
     /// [`SourceListing::RevMissing`]; an implementation must never report one
@@ -297,7 +305,7 @@ pub trait SourceRepo {
     ///
     /// ```
     /// use rdm_kernel::source::{
-    ///     ListedFile, ListedKind, MemorySourceRepo, SourceListing, SourceRepo,
+    ///     ListedKind, MemorySourceRepo, SourceListing, SourceRepo,
     /// };
     ///
     /// let sha = "a".repeat(40);
@@ -305,13 +313,12 @@ pub trait SourceRepo {
     ///     .with_rev("main", &sha)
     ///     .with_file(&sha, "docs/deep/b.md", "b\n")
     ///     .with_file(&sha, "src/lib.rs", "fn main() {}\n");
-    /// assert_eq!(
-    ///     repo.list_at(&sha, "docs").unwrap(),
-    ///     SourceListing::Files(vec![ListedFile {
-    ///         path: "docs/deep/b.md".to_string(),
-    ///         kind: ListedKind::File,
-    ///     }])
-    /// );
+    /// let SourceListing::Files(files) = repo.list_at(&sha, "docs").unwrap() else {
+    ///     panic!("`docs` is a directory");
+    /// };
+    /// assert_eq!(files.len(), 1);
+    /// assert_eq!((files[0].path.as_str(), files[0].kind), ("docs/deep/b.md", ListedKind::File));
+    /// assert!(files[0].id.is_some());
     /// assert_eq!(repo.list_at(&sha, "nope").unwrap(), SourceListing::PathMissing);
     /// assert_eq!(repo.list_at(&sha, "src/lib.rs").unwrap(), SourceListing::NotADirectory);
     /// assert_eq!(repo.list_at("unknown", "docs").unwrap(), SourceListing::RevMissing);
@@ -824,6 +831,22 @@ impl MemorySourceRepo {
                 || self.head.as_deref() == Some(rev))
     }
 
+    /// The ID of the entry at `path`: a digest of a file's content, and for a
+    /// submodule the content seeded for it, which stands for its commit.
+    /// `None` for a submodule with none.
+    fn seeded_id(&self, rev: &str, path: &str, kind: ListedKind) -> Option<String> {
+        let content = self.files.get(&(rev.to_string(), path.to_string()));
+        match kind {
+            ListedKind::Gitlink => {
+                content.map(|commit| String::from_utf8_lossy(commit).into_owned())
+            }
+            ListedKind::File | ListedKind::Symlink => {
+                let digest = Sha256::digest(content.map_or(&[][..], Vec::as_slice));
+                Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+            }
+        }
+    }
+
     /// What the seeds hold at `rev`: every path with its kind, in path order.
     fn seeded(&self, rev: &str) -> BTreeMap<&str, SourceObjectKind> {
         let files = self.files.keys().map(|key| (key, SourceObjectKind::Blob));
@@ -912,6 +935,7 @@ impl SourceRepo for MemorySourceRepo {
             listed.push(ListedFile {
                 path: path.to_string(),
                 kind,
+                id: self.seeded_id(rev, path, kind),
             });
         }
         Ok(if found {
@@ -1004,6 +1028,7 @@ mod tests {
         let file = |path: &str, kind| ListedFile {
             path: path.to_string(),
             kind,
+            id: repo.seeded_id(SHA, path, kind),
         };
         let src = vec![
             file("src/lib.rs", ListedKind::File),
@@ -1047,6 +1072,40 @@ mod tests {
             };
             assert_eq!(repo.list_at(rev, path).unwrap(), listing, "{rev}:{path}");
         }
+    }
+
+    #[test]
+    fn memory_list_at_gives_equal_content_one_id_and_other_content_another() {
+        let old = "2222222222222222222222222222222222222222";
+        let mut repo = MemorySourceRepo::new();
+        for (rev, b, link, commit) in [(old, "b\n", "a", "c1"), (SHA, "changed\n", "b", "c2")] {
+            repo = repo
+                .with_file(rev, "a", "same\n")
+                .with_file(rev, "b", b)
+                .with_file(rev, "copy", "same\n")
+                .with_symlink(rev, "link", link)
+                .with_file(rev, "sub", commit)
+                .with_object_kind(rev, "sub", SourceObjectKind::Gitlink)
+                .with_object_kind(rev, "unknown", SourceObjectKind::Gitlink);
+        }
+        let ids = |rev: &str| {
+            let SourceListing::Files(files) = repo.list_at(rev, "").unwrap() else {
+                panic!("{rev} is listed");
+            };
+            files
+                .into_iter()
+                .map(|file| (file.path, file.id))
+                .collect::<HashMap<_, _>>()
+        };
+        let (before, after) = (ids(old), ids(SHA));
+        assert_eq!(before["a"], before["copy"]);
+        assert_eq!(before["a"], after["a"]);
+        for path in ["b", "link", "sub"] {
+            assert!(before[path].is_some() && after[path].is_some(), "{path}");
+            assert_ne!(before[path], after[path], "{path}");
+        }
+        assert_eq!(after["sub"].as_deref(), Some("c2"));
+        assert_eq!(after["unknown"], None);
     }
 
     #[test]

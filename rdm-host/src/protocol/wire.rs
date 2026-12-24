@@ -556,18 +556,22 @@ pub enum WireListedKind {
     Gitlink,
 }
 
-/// One entry of a listing: `{path, kind}`.
+/// One entry of a listing: `{path, kind, id?}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireListedFile {
     /// The path, from the repository root.
     pub path: String,
     /// What it is.
     pub kind: WireListedKind,
+    /// What names its content; absent when the repository does not say
+    /// (protocol 0.1.15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// What is beneath a directory at a revision: `{listing: "rev-missing" |
 /// "path-missing" | "not-a-directory"}`, or `{listing: "files", files:
-/// [{path, kind}]}`.
+/// [{path, kind, id?}]}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "listing", rename_all = "kebab-case")]
 pub enum WireSourceListing {
@@ -602,6 +606,7 @@ impl WireSourceListing {
                             ListedKind::Symlink => WireListedKind::Symlink,
                             ListedKind::Gitlink => WireListedKind::Gitlink,
                         },
+                        id: file.id.clone(),
                     })
                     .collect(),
             },
@@ -625,6 +630,7 @@ impl WireSourceListing {
                             WireListedKind::Symlink => ListedKind::Symlink,
                             WireListedKind::Gitlink => ListedKind::Gitlink,
                         },
+                        id: file.id,
                     })
                     .collect(),
             ),

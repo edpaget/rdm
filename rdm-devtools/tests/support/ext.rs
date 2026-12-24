@@ -257,6 +257,7 @@ impl SourceRepo for FakeRepo {
         let file = |path: &str, kind| ListedFile {
             path: path.to_string(),
             kind,
+            id: (kind != ListedKind::Symlink).then(|| format!("id of {path}")),
         };
         Ok(match (rev, dir) {
             ("broken", _) => {

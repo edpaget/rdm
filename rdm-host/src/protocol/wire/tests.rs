@@ -178,14 +178,15 @@ fn a_locator_on_the_wire_is_the_edge_list_form_plus_segments() {
 
 #[test]
 fn source_listings_round_trip() {
-    let file = |path: &str, kind| ListedFile {
+    let file = |path: &str, kind, id: Option<&str>| ListedFile {
         path: path.to_string(),
         kind,
+        id: id.map(str::to_string),
     };
     let files = SourceListing::Files(vec![
-        file("src/lib.rs", ListedKind::File),
-        file("src/link.rs", ListedKind::Symlink),
-        file("src/vendor", ListedKind::Gitlink),
+        file("src/lib.rs", ListedKind::File, Some("abc")),
+        file("src/link.rs", ListedKind::Symlink, None),
+        file("src/vendor", ListedKind::Gitlink, None),
     ]);
     for listing in [
         SourceListing::RevMissing,
@@ -200,7 +201,7 @@ fn source_listings_round_trip() {
     assert_eq!(
         serde_json::to_value(WireSourceListing::encode(&files)).unwrap(),
         json!({ "listing": "files", "files": [
-            { "path": "src/lib.rs", "kind": "file" },
+            { "path": "src/lib.rs", "kind": "file", "id": "abc" },
             { "path": "src/link.rs", "kind": "symlink" },
             { "path": "src/vendor", "kind": "gitlink" },
         ]})

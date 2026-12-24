@@ -591,7 +591,8 @@ pub fn ls_tree_files_argv(commit: &str, dir: &str) -> Vec<String> {
 }
 
 /// Parses `git ls-tree -r -z` output — `<mode> <type> <sha>\t<path>` entries,
-/// each ended by NUL — into the entries it lists, by mode.
+/// each ended by NUL — into the entries it lists: each one's kind by its mode,
+/// and its ID, which for a submodule is its commit.
 ///
 /// # Errors
 ///
@@ -601,9 +602,12 @@ fn parse_ls_tree_files(bytes: &[u8]) -> Result<Vec<ListedFile>> {
     let mut files = Vec::new();
     for entry in bytes.split(|byte| *byte == 0).filter(|e| !e.is_empty()) {
         let entry = String::from_utf8_lossy(entry);
-        let (mode, path) = entry
+        let (mode, id, path) = entry
             .split_once('\t')
-            .and_then(|(meta, path)| Some((meta.split_once(' ')?.0, path)))
+            .and_then(|(meta, path)| {
+                let mut fields = meta.split(' ');
+                Some((fields.next()?, fields.nth(1)?, path))
+            })
             .ok_or_else(|| Error::Git(format!("unexpected `git ls-tree` entry: {entry}")))?;
         let kind = match mode {
             "120000" => ListedKind::Symlink,
@@ -613,6 +617,7 @@ fn parse_ls_tree_files(bytes: &[u8]) -> Result<Vec<ListedFile>> {
         files.push(ListedFile {
             path: path.to_string(),
             kind,
+            id: Some(id.to_string()),
         });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1295,13 +1300,20 @@ mod tests {
         );
     }
 
-    fn listed(entries: &[(&str, ListedKind)]) -> SourceListing {
+    /// The listing of `entries` at the `HEAD` of the repository at `dir`, each
+    /// with the ID git itself gives the path there.
+    fn listed(dir: &Path, entries: &[(&str, ListedKind)]) -> SourceListing {
+        let id = |path: &str| {
+            let id = git_test_support::git(dir, &["rev-parse", &format!("HEAD:{path}")]).stdout;
+            String::from_utf8(id).unwrap().trim().to_string()
+        };
         SourceListing::Files(
             entries
                 .iter()
                 .map(|(path, kind)| ListedFile {
                     path: (*path).to_string(),
                     kind: *kind,
+                    id: Some(id(path)),
                 })
                 .collect(),
         )
@@ -1329,10 +1341,13 @@ mod tests {
 
         assert_eq!(
             repo.list_at(&commit, "docs").unwrap(),
-            listed(&[
-                ("docs/a.md", ListedKind::File),
-                ("docs/deep/b.md", ListedKind::File),
-            ])
+            listed(
+                p,
+                &[
+                    ("docs/a.md", ListedKind::File),
+                    ("docs/deep/b.md", ListedKind::File),
+                ]
+            )
         );
     }
 
@@ -1371,22 +1386,28 @@ mod tests {
         let repo = GitSourceRepo::new(dir.path());
         assert_eq!(
             repo.list_at("main", "").unwrap(),
-            listed(&[
-                ("docs/[x]/c.md", ListedKind::File),
-                ("docs/a.md", ListedKind::File),
-                ("docs/deep/b é.md", ListedKind::File),
-                ("docs/link", ListedKind::Symlink),
-                ("vendor/lib", ListedKind::Gitlink),
-            ])
+            listed(
+                dir.path(),
+                &[
+                    ("docs/[x]/c.md", ListedKind::File),
+                    ("docs/a.md", ListedKind::File),
+                    ("docs/deep/b é.md", ListedKind::File),
+                    ("docs/link", ListedKind::Symlink),
+                    ("vendor/lib", ListedKind::Gitlink),
+                ]
+            )
         );
+        let submodule = repo.list_at("main", "vendor/").unwrap();
         assert_eq!(
-            repo.list_at("main", "vendor/").unwrap(),
-            listed(&[("vendor/lib", ListedKind::Gitlink)])
+            submodule,
+            listed(dir.path(), &[("vendor/lib", ListedKind::Gitlink)])
         );
+        assert!(matches!(submodule, SourceListing::Files(files)
+                if files[0].id == Some("a".repeat(40))));
         // A directory's name is taken literally, not as a pattern.
         assert_eq!(
             repo.list_at("main", "docs/[x]").unwrap(),
-            listed(&[("docs/[x]/c.md", ListedKind::File)])
+            listed(dir.path(), &[("docs/[x]/c.md", ListedKind::File)])
         );
     }
 
@@ -1418,7 +1439,7 @@ mod tests {
         let repo = GitSourceRepo::new(dir.path().join("docs/deep"));
         assert_eq!(
             repo.list_at("main", "docs/deep").unwrap(),
-            listed(&[("docs/deep/b é.md", ListedKind::File)])
+            listed(dir.path(), &[("docs/deep/b é.md", ListedKind::File)])
         );
         // No invoking-directory-relative reading of a directory.
         assert_eq!(

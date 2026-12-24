@@ -27,7 +27,7 @@ use crate::tree::Tree;
 ///
 /// let tree = Tree::new(
 ///     "a".repeat(40),
-///     vec![ListedFile { path: "src/lib.rs".to_string(), kind: ListedKind::File }],
+///     vec![ListedFile { path: "src/lib.rs".to_string(), kind: ListedKind::File, id: None }],
 /// );
 /// let body = "Edit `src/lib.rs:12`, not `cargo test`; add [it](rdm:src/src/new.rs).";
 /// let cited = cited_paths(&KindRegistry::new(), body, &tree);
@@ -86,6 +86,7 @@ mod tests {
                 .map(|path| ListedFile {
                     path: path.to_string(),
                     kind: ListedKind::File,
+                    id: None,
                 })
                 .to_vec(),
         );

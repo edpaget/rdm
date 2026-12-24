@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.14`.** It is the host API version,
+**Protocol version: `0.1.15`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -141,6 +141,12 @@ edges against the `0.1.13` schema (a `code` target of only `path`, `rev` and
 with it on the whole [`host/edges`](#calls) answer. The version stays within
 `0.1` for the reason given above. An extension that reads edges should require
 `"^0.1.14"`.
+
+`0.1.15` adds the optional `id` of an entry of a **SourceListing**: a file's
+git object, a submodule's commit. An older child ignores it, and an older host
+sends none, so the change is additive. An extension that compares two
+revisions by it should require `"^0.1.15"`, and must still take an absent `id`
+as unknown.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -954,7 +960,8 @@ depth, or which miss occurred:
         "required": ["path", "kind"],
         "properties": {
           "path": { "type": "string" },
-          "kind": { "enum": ["file", "symlink", "gitlink"] }
+          "kind": { "enum": ["file", "symlink", "gitlink"] },
+          "id": { "type": "string", "$comment": "0.1.15; absent when unknown" }
         }
       }
     }
@@ -966,6 +973,8 @@ depth, or which miss occurred:
 `path` is relative to the repository root, and they are ordered by their
 bytes. A symlink is listed and never followed (`host/repo-read` answers the
 path it names); a submodule is one `gitlink` entry with nothing beneath it.
+`id` names the entry's content: two entries of one kind with the same `id`
+hold the same.
 
 **LinkedWorktree**, **DirEntry**, **Revision** (`committed_at` in RFC 3339)
 and **RepoLocation**:
@@ -1613,7 +1622,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.14"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.15"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}
