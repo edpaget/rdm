@@ -1419,6 +1419,25 @@ mod tests {
     }
 
     #[test]
+    fn a_label_in_use_does_not_excuse_a_prompt_the_agent_would_misread() {
+        let fx = Fixture::new();
+        let first = fx.started(&labelled("fix"));
+        fx.calls();
+        let recorded = fx.state.read().unwrap().0;
+        assert!(matches!(
+            fx.launch(&Launch {
+                prompt: "misread".to_string(),
+                ..labelled("fix")
+            }),
+            Err(Error::MisreadPrompt { agent, .. }) if agent == "near"
+        ));
+        assert_eq!(fx.calls(), Vec::<String>::new());
+        assert_eq!(fx.state.read().unwrap().0, recorded);
+        // The session is still the label's, for a launch that is a valid one.
+        assert_eq!(fx.launch(&labelled("fix")).unwrap(), (first, false));
+    }
+
+    #[test]
     fn a_label_whose_session_may_be_running_starts_nothing() {
         let fx = Fixture::new();
         let first = fx.started(&labelled("fix"));
