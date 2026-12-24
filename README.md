@@ -135,18 +135,20 @@ rdm agent-config claude --project fbm > ~/Projects/fbm/.claude/rdm.md
 # Generate Claude Code skill definitions (fallback: raw skills emission)
 rdm agent-config claude --skills --project fbm --out ~/Projects/fbm
 
-# Or generate AGENTS.md + skills for the Pi coding agent
+# Or install skills, and the extension they need, for the pi coding agent
 rdm agent-config pi --skills --project fbm --out ~/Projects/fbm
 
 # Write starter guidance documents (practices and a threat model) for the project to edit
 rdm agent-config --guidance --project fbm --out ~/Projects/fbm
 ```
 
-The raw skills emission (`--skills --out <dir>`) is a fallback for environments without plugin marketplace access. It emits the same 11 skills and 1 workflow engine to a target directory, but as 13 loose file copies with no collision protection and no namespace prefixing, and you manage workflow discovery yourself. The emitted shims bake in the `--project` you passed and invoke a bare `rdm`, so they assume rdm is on `PATH`; unlike the plugin shims they carry no `--rdm-bin`/`RDM_BIN` resolution section.
+For Claude Code, the raw skills emission (`--skills --out <dir>`) is a fallback for environments without plugin marketplace access. It emits the same 11 skills and 1 workflow engine to a target directory, but as 13 loose file copies with no collision protection and no namespace prefixing, and you manage workflow discovery yourself. The emitted shims bake in the `--project` you passed and invoke a bare `rdm`, so they assume rdm is on `PATH`; unlike the plugin shims they carry no `--rdm-bin`/`RDM_BIN` resolution section.
 
 rdm ships with Claude Code skills covering the full lifecycle: planning (`rdm-roadmap`), reviewing a plan before implementation begins (`rdm-plan-review`), implementation and task work (`rdm-do`), review (`rdm-review`), acting on document reviews that request changes (`rdm-revise`) — which works a submitted review comment by comment, applying edits through rdm and landing each with `rdm commit`, recording per-comment commit provenance until the review is `addressed` — documentation generation (`rdm-document`), autonomous roadmap execution (`rdm-autopilot`) — which drives one roadmap to `reviewed` unattended (see [`docs/autonomous-loop.md`](docs/autonomous-loop.md)) — and landing (`rdm-land`), which integrates a reviewed item into `main` with linear history and then prunes its worktree (see [`docs/landing.md`](docs/landing.md)). There is also backlog grooming (`rdm-backlog`), a propose-only pass that reads `rdm backlog report` and emits a batched, human-reviewable plan of consolidate/merge/retire/archive actions — each paired with the exact `rdm` command that would carry it out — without mutating the plan repo. The same skill set is emitted for Pi under `.pi/skills/`.
 
-For Claude Code, `--skills --out <dir>` also writes a `.claude/workflows/` directory alongside `.claude/skills/`, containing the Claude Code Workflow-tool script (`rdm-wf-review-refute-fix.js`) the autonomous `rdm-autopilot`/`rdm-dispatch-phase` lane calls for its reviews. The script is project- and binary-agnostic: it names no rdm executable and no rdm project of its own, taking an optional `rdmBin` runtime argument (the exact executable to invoke — an explicit value is used verbatim, and omitting it falls back to a plain `rdm` on `PATH`) and an optional `project` applied only to project-scoped subcommands — the emitted skill shims supply both from the `--project` you passed at emission time. This is Claude-only (Pi has no Workflow-tool runtime) and only applies with `--out` (not `--user`, since the scripts are project-scoped).
+For Claude Code, `--skills --out <dir>` also writes a `.claude/workflows/` directory alongside `.claude/skills/`, containing the Claude Code Workflow-tool script (`rdm-wf-review-refute-fix.js`) the autonomous `rdm-autopilot`/`rdm-dispatch-phase` lane calls for its reviews. The script is project- and binary-agnostic: it names no rdm executable and no rdm project of its own, taking an optional `rdmBin` runtime argument (the exact executable to invoke — an explicit value is used verbatim, and omitting it falls back to a plain `rdm` on `PATH`) and an optional `project` applied only to project-scoped subcommands — the emitted skill shims supply both from the `--project` you passed at emission time. This only applies with `--out` (not `--user`, since the scripts are project-scoped).
+
+For the [pi coding agent](https://github.com/earendil-works/pi), `--skills` writes the six skills pi can run (`rdm-roadmap`, `rdm-plan-review`, `rdm-review`, `rdm-estimate`, `rdm-revise` and `rdm-land`) and an extension whose `Workflow` tool runs rdm's review and estimate scripts, with `--out` and with `--user`. It also prints the settings for running Claude behind pi. See [pi support](docs/pi-support.md).
 
 #### Plan-review Stop hook (retired)
 
@@ -156,7 +158,7 @@ An earlier auto-review Stop hook / Pi extension pair, which reprompted whenever 
 
 #### Headless / unattended runs
 
-To run the worktree loop unattended, drive Pi in a non-interactive mode (`pi -p "<prompt>"`, or `--mode json` / `--mode rpc` for structured I/O) backed by a sandbox (OpenShell, Gondolin, or Docker) so the agent can create worktrees and apply changes without an interactive terminal.
+pi can review and estimate unattended in a non-interactive mode (`pi -p "<prompt>"`, or `--mode json` / `--mode rpc` for structured I/O). Add `--approve`, without which it does not load the project's skills. pi does not ask before it runs a command, so run it in a sandbox (OpenShell, Gondolin, or Docker).
 
 ### Claude Code web sandbox
 

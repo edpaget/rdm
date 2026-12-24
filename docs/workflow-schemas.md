@@ -1283,6 +1283,29 @@ Probe run date 2026-09-12. Evidence lives in this session's subagent transcripts
 (`subagents/agent-*.jsonl`), read for `message.model` and tool-surface reports; the probes
 created no workflow runs, which is itself the Q1 evidence.
 
+## The second host: rdm's extension for pi
+
+`rdm agent-config pi --skills` emits `rdm-wf-review-refute-fix.js`,
+`rdm-wf-plan-review.js` and `rdm-wf-estimate.js`, byte-identical to Claude's, in
+the `workflows/` directory of an extension for the pi coding agent
+(`rdm-ext-agent-config/src/templates/pi/`). The extension's `Workflow` tool takes
+`{ name, args }` and runs any script in that directory. For its users, see
+[pi support](pi-support.md). A script gets this from it:
+
+- **`agent()` takes `label`, `phase`, `schema`, `model` and `effort`.** Any other
+  option with a defined value fails the whole call, so a script that starts to
+  use one does not run differently in pi without anyone noticing. An omitted
+  `model` or `effort` is the session's own.
+- **`model` is pi's name for it**, `<provider>/<id>`, as
+  `rdm model resolve --host pi` returns it.
+- **An agent has the shell, and `StructuredOutput` when it has a `schema`**, and
+  no other tool. Each one is a `pi` process of its own. At most eight run at once.
+- **`agent()` rejects when the agent fails.** When it could not run as asked, or
+  the call is cancelled, the call fails whatever the script returns.
+- **`budget` has no total**, and there is no `workflow()`.
+
+`parallel`, `pipeline`, `phase`, `log` and `args` work as they do in Claude Code.
+
 ## Schema contracts
 
 Workflow stages exchange schema-typed values. When an `agent()` call passes a

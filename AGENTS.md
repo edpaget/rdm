@@ -54,7 +54,9 @@ apply. `.claude/` workflows are not executable Codex tools.
 Local Codex skills are generated: change `rdm-ext-agent-config/src/templates/codex/`, then
 run `sh scripts/gen-codex-skills.sh`. Do not hand-maintain a second policy copy.
 Runtime templates are generated from canonical production modules by
-`node scripts/gen-codex-runtime.mjs` (also run by the skill generator).
+`node scripts/gen-codex-runtime.mjs` (also run by the skill generator). One of
+them, `scripts/lib/json-schema.mjs`, is also part of the pi extension, which
+ships the generated copy: a change to it changes both.
 After generation changes run `cargo nextest run -p rdm-core -E 'test(codex)'`
 and `cargo nextest run -p rdm-cli --test cli_agent_config --test codex_distribution --test distribution`.
 Codex acceptance uses Rust-owned tests, not standalone `verify-*.sh` harnesses.

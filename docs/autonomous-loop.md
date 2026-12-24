@@ -17,13 +17,15 @@ that runs estimation (if needed) and dispatch internally and returns only the
 structured outcome. The loop never runs those skills directly with the `Skill`
 tool — see [Context isolation](#context-isolation) for why.
 
-The skill is emitted by `rdm agent-config --skills`, alongside the other
+The skill is emitted by `rdm agent-config claude --skills`, alongside the other
 generated skills:
 
 ```bash
 rdm agent-config claude --skills --project <proj> --out .
-rdm agent-config pi     --skills --project <proj> --out .
 ```
+
+pi does not get `rdm-autopilot` and `rdm-dispatch-phase`, because it cannot run
+them yet (see [pi support](./pi-support.md)).
 
 It is invoked with a **required roadmap slug** (from `$ARGUMENTS`), optionally
 followed by flags. The loop never roams to another roadmap — choosing *which*
