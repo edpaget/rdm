@@ -110,8 +110,8 @@ So the size of a tour has two parts. The detail stays under 50 MiB, on the page 
 
 | Change | Page | JSON | Memory of the server |
 |---|---|---|---|
-| 3000 files of a language rdm does not read | 0.8 MB | 0.8 MB | 27 MB |
-| 20,000 new files with paths of 50 characters | 3.4 MB | 2.9 MB | 41 MB |
+| 3000 files of a language rdm does not read | 0.8 MB | 0.8 MB | 30 MB |
+| 20,000 new files with paths of 50 characters | 3.4 MB | 2.9 MB | 50 MB |
 | 20,000 new files with paths of 3800 characters | 79 MB | 79 MB | 650 MB |
 | 20,000 files moved between such paths | 155 MB | 156 MB | 1300 MB |
 | 2000 files with 4000 broken citations each | 51 MB | 42 MB | 300 MB |
