@@ -7,7 +7,7 @@ use rdm_host::View;
 use serde_json::Value;
 
 use crate::json::{Broken, CitationJson, FromJson, ListJson, PartlyParsedJson, ToJson};
-use crate::present::group;
+use crate::present::{covers, group, one_line, section, visible};
 
 /// `citation.to`: the revision read, a row per citation, and in one line what
 /// was not analysed.
@@ -25,8 +25,8 @@ pub fn to(output: &Value) -> Result<View, serde_json::Error> {
         ..
     } = serde_json::from_value(output.clone())?;
     let target = match target.heading {
-        Some(heading) => format!("{}#{heading}", target.document),
-        None => target.document,
+        Some(heading) => section(&target.document, Some(&heading)),
+        None => visible(&target.document).into_owned(),
     };
     let view = table(
         header(&revision),
@@ -60,6 +60,7 @@ pub fn from(output: &Value) -> Result<View, serde_json::Error> {
         partly_parsed,
         ..
     } = serde_json::from_value(output.clone())?;
+    let path = visible(&path);
     let view = header(&revision);
     if let Some(reason) = not_analysed {
         return Ok(view.paragraph(format!("{path} was not analysed: {reason}.")));
@@ -104,9 +105,17 @@ pub fn list(output: &Value) -> Result<View, serde_json::Error> {
     for document in uncited.chunk_by(|a, b| a.document == b.document) {
         let sections = document
             .iter()
-            .map(|section| format!("#{} — {}", section.heading, section.title))
+            .map(|section| {
+                format!(
+                    "#{} — {}",
+                    visible(&section.heading),
+                    visible(&section.title)
+                )
+            })
             .collect();
-        view = view.heading(3, &document[0].document).list(sections);
+        view = view
+            .heading(3, visible(&document[0].document))
+            .list(sections);
     }
 
     view = view.heading(2, "Not analysed");
@@ -139,21 +148,16 @@ fn table<'c>(view: View, citations: impl Iterator<Item = &'c CitationJson>, empt
 }
 
 fn row(citation: &CitationJson) -> Vec<String> {
-    let covers = &citation.covers;
-    let section = format!("{}#{}", citation.document, citation.heading);
-    let words: Vec<&str> = citation.text.split_whitespace().collect();
+    let section = section(&citation.document, Some(&citation.heading));
     vec![
-        format!("{}:{}", citation.path, citation.line),
-        format!(
-            "{} {} ({}-{})",
-            covers.kind, covers.name, covers.lines.start, covers.lines.end
-        ),
+        format!("{}:{}", visible(&citation.path), citation.line),
+        covers(&citation.covers),
         match citation.broken {
             None => section,
             Some(Broken::DocumentMissing) => format!("{section} (no such document)"),
             Some(Broken::HeadingMissing) => format!("{section} (no such heading)"),
         },
-        words.join(" "),
+        one_line(&citation.text),
     ]
 }
 
@@ -163,7 +167,8 @@ fn parts(view: View, partly_parsed: &[PartlyParsedJson]) -> View {
         view.paragraph(format!(
             "{} was read in part: its line {} is not understood, so what is there may be \
              missing or misplaced.",
-            file.path, file.line
+            visible(&file.path),
+            file.line
         ))
     })
 }
@@ -220,6 +225,49 @@ mod tests {
             text.contains("971 in all: 1 file without an extension, 970 `.snap` files."),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_citation_of_a_whole_file_names_the_file_once() {
+        let mut found = citation(12, Value::Null);
+        found["covers"]["kind"] = json!("file");
+        found["covers"]["name"] = found["path"].clone();
+        let cells = row(&serde_json::from_value(found).unwrap());
+        assert_eq!(cells[..2], ["src/land.rs:12", "the whole file"]);
+    }
+
+    #[test]
+    fn what_steers_a_terminal_is_written_out_in_every_cell() {
+        let mut found = citation(12, json!("heading-missing"));
+        found["path"] = json!("src/a\u{1b}\nb.rs");
+        found["document"] = json!("docs/c\u{1b}\nd.md");
+        found["heading"] = json!("e\u{1b}\nf");
+        found["covers"]["name"] = json!("g\u{1b}\nh");
+        found["text"] = json!("i\u{1b}\nj");
+        assert_eq!(
+            row(&serde_json::from_value(found).unwrap()),
+            [
+                "src/a\\u{1b}\\nb.rs:12",
+                "function g\\u{1b}\\nh (11-40)",
+                "docs/c\\u{1b}\\nd.md#e\\u{1b}\\nf (no such heading)",
+                "i\\u{1b} j",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_heading_of_an_uncited_section_is_written_out() {
+        let output = json!({
+            "revision": REVISION, "documents": "docs/**/*.md", "citations": [],
+            "uncited": [{
+                "document": "docs/a.md", "heading": "x\u{1b}y", "title": "X",
+                "lines": { "start": 1, "end": 2 }
+            }],
+            "not_analysed": [], "partly_parsed": []
+        });
+        let text = list(&output).unwrap().text(&NoSpell);
+        assert!(text.contains("#x\\u{1b}y — X"), "{text}");
+        assert!(!text.contains('\u{1b}'), "{text}");
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! What `rdm tour` prints with `--format human` and `markdown`, decoded from
-//! the JSON `tour.show` returns ([`crate::tour_json`]).
+//! What `rdm tour` prints with `--format human`, `table` and `markdown`,
+//! decoded from the JSON `tour.show` returns ([`crate::tour_json`]).
 
 use std::fmt::Write as _;
 

@@ -1,6 +1,7 @@
 //! What the text and the page of a tour both make of its JSON: text that is
 //! safe to show, lines with their numbers, and the changes of one item
-//! together.
+//! together. The text of the lookups ([`crate::display`]) takes what is safe
+//! to show, and how a section and cited code are named, from here too.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -18,10 +19,17 @@ use crate::tour_json::{
 /// `text` with every control character but tab written out, and those that
 /// change the direction of the text around them. Source text is not trusted:
 /// it could steer a terminal, or show a line as another one.
+// docs/guidance/threat-model.md#trust-3--source-text-from-a-projects-outside-contributors-is-not-trusted
+// This alone decides what of such text is safe to show: every string from the
+// source repository passes it on its way to a reader. The JSON of an
+// operation keeps the text as it is.
 pub(crate) fn visible(text: &str) -> Cow<'_, str> {
     let hidden = |c: char| {
         (c.is_control() && c != '\t')
-            || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || matches!(
+                c,
+                '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            )
     };
     if !text.contains(hidden) {
         return Cow::Borrowed(text);
@@ -37,13 +45,19 @@ pub(crate) fn visible(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+/// `text` in one line, its white space as single spaces, and [`visible`].
+pub(crate) fn one_line(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    visible(&words.join(" ")).into_owned()
+}
+
 /// What a citation says of its section, in one line.
 pub(crate) fn said(text: &str) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
+    let words = one_line(text);
     if words.is_empty() {
         return "cited without a word of its own".to_string();
     }
-    visible(&words.join(" ")).into_owned()
+    words
 }
 
 /// `text` without its line feeds at the end, each line [`visible`].
@@ -684,6 +698,22 @@ mod tests {
         assert_eq!(visible("\u{1b}[2J\r"), "\\u{1b}[2J\\r");
         assert_eq!(visible("x\u{202e}y\u{9b}"), "x\\u{202e}y\\u{9b}");
         assert_eq!(visible_lines("a\r\nb\n\n"), "a\\r\nb");
+        for (control, shown) in [
+            ('\u{061c}', "\\u{61c}"),
+            ('\u{200e}', "\\u{200e}"),
+            ('\u{200f}', "\\u{200f}"),
+            ('\u{202a}', "\\u{202a}"),
+            ('\u{202b}', "\\u{202b}"),
+            ('\u{202c}', "\\u{202c}"),
+            ('\u{202d}', "\\u{202d}"),
+            ('\u{202e}', "\\u{202e}"),
+            ('\u{2066}', "\\u{2066}"),
+            ('\u{2067}', "\\u{2067}"),
+            ('\u{2068}', "\\u{2068}"),
+            ('\u{2069}', "\\u{2069}"),
+        ] {
+            assert_eq!(visible(&control.to_string()), shown);
+        }
     }
 
     #[test]

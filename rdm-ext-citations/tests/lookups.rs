@@ -3,8 +3,9 @@
 
 mod support;
 
+use rdm_ext_citations::display;
 use rdm_ext_citations::language::Languages;
-use rdm_host::{ErrorClass, ExtensionError, RepoPorts, Workspace};
+use rdm_host::{ErrorClass, ExtensionError, NoSpell, RepoPorts, Workspace};
 use rdm_kernel::source::{MemorySourceRepo, SourceObjectKind};
 use serde_json::{Value, json};
 use support::{HEAD, NOT_UTF8, call, call_over, call_with, repo, store, told};
@@ -480,6 +481,91 @@ fn a_missing_target_is_answered_with_a_warning() {
     }
     assert_eq!(told(&to("docs/gone.md").output).len(), 1);
     assert_eq!(to("docs/a.md#a").warnings, [""; 0]);
+}
+
+#[test]
+fn a_sentence_about_a_name_writes_out_what_steers_a_terminal() {
+    let repo = repo(&[
+        // Parsed only because it may hold a citation, which is none.
+        (
+            "src/part\u{1b}\n.rs",
+            "const A: &str = \"docs/a.md#a\";\nfn (\n",
+        ),
+        ("src/tool\u{1b}\n.py", ""),
+    ]);
+    let from = |path: &str| {
+        let output = call(&repo, "citation.from", json!({ "path": path }));
+        display::from(&output).unwrap().text(&NoSpell)
+    };
+    let to = |target: &str| {
+        let output = call(&repo, "citation.to", json!({ "target": target }));
+        display::to(&output).unwrap().text(&NoSpell)
+    };
+    for (text, sentences) in [
+        (
+            from("src/part\u{1b}\n.rs"),
+            &[
+                "src/part\\u{1b}\\n.rs cites no document.",
+                "src/part\\u{1b}\\n.rs was read in part: its line 2 is not understood, so what \
+                 is there may be missing or misplaced.",
+            ][..],
+        ),
+        (
+            from("src/tool\u{1b}\n.py"),
+            &["src/tool\\u{1b}\\n.py was not analysed: no language definition."],
+        ),
+        (
+            to("docs/a\u{1b}\n.md"),
+            &["No code comment cites docs/a\\u{1b}\\n.md."],
+        ),
+        (
+            to("docs/a\u{1b}\n.md#b\u{1b}\nc"),
+            &["No code comment cites docs/a\\u{1b}\\n.md#b\\u{1b}\\nc."],
+        ),
+    ] {
+        for sentence in sentences {
+            assert!(text.lines().any(|line| line == *sentence), "{text:?}");
+        }
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+    }
+}
+
+#[test]
+fn a_warning_and_a_refusal_write_out_what_steers_a_terminal() {
+    let repo = repo(&[("docs/a\u{1b}c.md", "# A\n")]).with_symlink(HEAD, "src/l\u{1b}c.rs", "a.rs");
+    for (target, names) in [
+        ("docs/gone\u{1b}c.md", &["`docs/gone\\u{1b}c.md`"][..]),
+        (
+            "docs/a\u{1b}c.md#go\u{1b}ne",
+            &["`docs/a\\u{1b}c.md`", "`go\\u{1b}ne`"],
+        ),
+    ] {
+        let input = json!({ "target": target });
+        let answer = call_with("", Languages::shipped(), &repo, "citation.to", input).unwrap();
+        assert_eq!(answer.warnings.len(), 1);
+        let warning = &answer.warnings[0];
+        assert!(!warning.contains('\u{1b}'), "{warning:?}");
+        for name in names {
+            assert!(warning.contains(name), "{warning:?}");
+        }
+    }
+    for (path, code, name) in [
+        (
+            "src/gone\u{1b}c.rs",
+            "citations.file-missing",
+            "`src/gone\\u{1b}c.rs`",
+        ),
+        (
+            "src/l\u{1b}c.rs",
+            "citations.not-a-file",
+            "`src/l\\u{1b}c.rs`",
+        ),
+    ] {
+        let err = refusal(&repo, "citation.from", json!({ "path": path }));
+        assert_eq!(err.code, code);
+        assert!(!err.message.contains('\u{1b}'), "{err:?}");
+        assert!(err.message.contains(name), "{err:?}");
+    }
 }
 
 #[test]

@@ -11,6 +11,7 @@ use rdm_host::{ErrorClass, ExtensionError};
 
 use crate::KIT;
 use crate::language::ParseError;
+use crate::present::{visible, visible_lines};
 
 /// Errors the citation operations return.
 #[derive(Debug)]
@@ -217,11 +218,19 @@ impl From<ParseError> for Error {
     }
 }
 
-/// The error as the extension reports it from an operation.
+/// The error as the extension reports it from an operation: a name in it may
+/// be copied from the source repository, so its message is safe to show.
+// docs/citations.md#the-commands
+// A core error keeps its line feeds, as git's messages can have several lines;
+// an own refusal is one line.
 impl From<Error> for ExtensionError {
     fn from(err: Error) -> ExtensionError {
         let (code, class) = match err {
-            Error::Core(err) => return KIT.core(err),
+            Error::Core(err) => {
+                let mut reported = KIT.core(err);
+                reported.message = visible_lines(&reported.message);
+                return reported;
+            }
             Error::NoSourceRepo { .. } => ("no-source-repo", ErrorClass::Refused),
             Error::RevisionMissing { .. } => ("revision-missing", ErrorClass::NotFound),
             Error::RevisionUnreachable { .. } => ("revision-unreachable", ErrorClass::Refused),
@@ -235,7 +244,8 @@ impl From<Error> for ExtensionError {
             Error::InvalidPath { .. } => ("invalid-path", ErrorClass::InvalidInput),
             Error::Language(_) => ("language", ErrorClass::Internal),
         };
-        ExtensionError::new(format!("{}.{code}", KIT.ns()), err.to_string(), class)
+        let message = visible(&err.to_string()).into_owned();
+        ExtensionError::new(format!("{}.{code}", KIT.ns()), message, class)
     }
 }
 
@@ -376,6 +386,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_refusal_writes_out_what_steers_a_terminal() {
+        let reported = ExtensionError::from(Error::NotAFile {
+            path: "src/a\u{1b}[2J\nb".to_string(),
+            what: "a directory",
+        });
+        assert_eq!(
+            reported.message,
+            "`src/a\\u{1b}[2J\\nb` is a directory — name a source file"
+        );
+    }
+
+    #[test]
+    fn a_core_error_keeps_its_lines_and_writes_out_the_rest() {
+        let git = rdm_kernel::Error::Git("a\u{1b}[2J\nb".to_string());
+        let reported = ExtensionError::from(Error::from(git));
+        let lines: Vec<&str> = reported.message.split('\n').collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].ends_with("a\\u{1b}[2J"), "{lines:?}");
+        assert_eq!(lines[1], "b");
     }
 
     #[test]

@@ -15,7 +15,7 @@ use rdm_host::http::{RouteRequest, request_schema, response_schema};
 use rdm_host::semver::VersionReq;
 use rdm_host::{
     AdapterHints, CommandHint, EdgeQuery, Extension, ExtensionError, Host, HostStore, Manifest,
-    OperationSpec, View, ViewRequest,
+    NoSpell, OperationSpec, RenderFormat, RenderRequest, View, ViewRequest,
 };
 use rdm_kernel::edge::EdgeFilter;
 use rdm_kernel::kind::SRC;
@@ -29,6 +29,7 @@ use crate::error::{Error, Result};
 use crate::json::{Broken, TargetJson};
 use crate::language::Languages;
 use crate::lookup::{self, Target};
+use crate::present::visible;
 use crate::range::{self, Asked, Range};
 use crate::scan::Scan;
 use crate::tour_json::{LinkedFromJson, TourJson};
@@ -143,7 +144,7 @@ fn operation(
                     .group_about(CITATION_ABOUT)
                     .warnings_on_stderr(),
             ),
-        renders: Vec::new(),
+        renders: vec![RenderFormat::Table],
         view: true,
     }
 }
@@ -263,7 +264,7 @@ fn tour_operation() -> OperationSpec {
                     )
                     .warnings_on_stderr(),
             ),
-        renders: Vec::new(),
+        renders: vec![RenderFormat::Table],
         view: true,
     }
 }
@@ -360,6 +361,7 @@ fn missing(target: &TargetJson, revision: &str) -> Option<(&'static str, String)
     let TargetJson {
         document, heading, ..
     } = target;
+    let document = visible(document);
     Some(match target.broken? {
         Broken::DocumentMissing => (
             "document-missing",
@@ -369,9 +371,26 @@ fn missing(target: &TargetJson, revision: &str) -> Option<(&'static str, String)
             "heading-missing",
             format!(
                 "`{document}` has no heading `{}` at revision {revision}",
-                heading.as_deref().unwrap_or_default()
+                visible(heading.as_deref().unwrap_or_default())
             ),
         ),
+    })
+}
+
+/// What `op` returned, `output`, for a reader.
+fn view_of(op: &str, output: &Value) -> std::result::Result<View, ExtensionError> {
+    let built = match op {
+        "citation.to" => display::to(output),
+        "citation.from" => display::from(output),
+        "citation.list" => display::list(output),
+        "tour.show" => tour_display::show(output),
+        other => return Err(KIT.unknown_operation(other)),
+    };
+    built.map_err(|err| {
+        KIT.internal(
+            "unreadable-output",
+            format!("`{op}` returned output its view cannot read: {err}"),
+        )
     })
 }
 
@@ -506,21 +525,17 @@ impl Extension for CitationsExtension {
     }
 
     fn view(&mut self, request: &ViewRequest<'_>) -> std::result::Result<View, ExtensionError> {
-        let built = match request.op {
-            "citation.to" => display::to(request.output),
-            "citation.from" => display::from(request.output),
-            "citation.list" => display::list(request.output),
-            "tour.show" => tour_display::show(request.output),
-            other => return Err(KIT.unknown_operation(other)),
-        };
-        built.map_err(|err| {
-            KIT.internal(
-                "unreadable-output",
-                format!(
-                    "`{}` returned output its view cannot read: {err}",
-                    request.op
-                ),
-            )
-        })
+        view_of(request.op, request.output)
+    }
+
+    // docs/citations.md#the-commands
+    // `table` prints the text of the view, as `human` does. Other extensions leave
+    // it to the adapter, which draws a view of one table; these are more than that,
+    // and it would print its generic table, with the output's text as it is.
+    fn render(
+        &mut self,
+        request: &RenderRequest<'_>,
+    ) -> std::result::Result<String, ExtensionError> {
+        Ok(view_of(request.op, request.output)?.text(&NoSpell))
     }
 }

@@ -591,3 +591,39 @@ fn a_question_that_cannot_be_answered_is_refused() {
     assert_eq!(code, Some(1));
     assert!(stderr.contains("source repository"), "{stderr}");
 }
+
+/// The characters that change the direction of text.
+const DIRECTIONS: [char; 12] = [
+    '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
+    '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+];
+
+/// `x<c>y` for each of [`DIRECTIONS`].
+fn directions() -> String {
+    DIRECTIONS.map(|c| format!("x{c}y")).join(" ")
+}
+
+/// [`directions`], written out.
+fn directions_shown() -> String {
+    DIRECTIONS
+        .map(|c| format!("x\\u{{{:x}}}y", u32::from(c)))
+        .join(" ")
+}
+
+#[test]
+fn what_changes_the_direction_of_text_is_written_out() {
+    let repos = landing();
+    let turned = format!(
+        "// docs/landing.md#notes\n// {}\nfn turned() {{}}\n",
+        directions()
+    );
+    repos.commit(&[("src/turned.rs", &turned)]);
+    let range = ["--base", "main~1", "--head", "main"];
+    let text = repos.text(&range);
+    let shown = directions_shown();
+    for line in [format!("Line 1: {shown}"), format!("// {shown}")] {
+        assert!(text.contains(&line), "{line}: {text}");
+    }
+    assert!(!text.contains(DIRECTIONS), "{text:?}");
+    assert_eq!(repos.ok(&repos.args(&range, "table")), text);
+}

@@ -10,6 +10,8 @@ rdm tour --on phase/auth/phase-1-design --project web      # the change of a pha
 
 The command changes nothing and exits 0 whatever it finds. It judges nothing either: a line without an explanation may need none.
 
+`--format table` prints the same text as `human`.
+
 `rdm serve` shows the same tour as a page, `/x/citations/projects/<project>/tour`, which the navigation of every project page lists. See [The page](#the-page).
 
 ## Which range it shows
@@ -228,7 +230,7 @@ In `not_explained`:
 - `undiffed`: the files of the comparing limit.
 - `unlisted`: `{ "list", "count", "first", "last" }` of each list that is cut: `partly_parsed`, `skipped` or `undiffed`. `count` is how many files are not in it. `first` and `last` are paths, or extensions for `skipped`; a long one is cut, and starts with `…`.
 
-The text output and the page show control characters, and those that change the direction of text, as an escape such as `\u{1b}`. JSON has them as they are.
+The text output and the page show control characters, and those that change the direction of text, as an escape such as `\u{1b}`. The JSON of a tour has them as they are. Warnings and refusals show them as an escape in every format.
 
 The operation behind the command is `tour.show`, of the built-in `citations` extension.
 

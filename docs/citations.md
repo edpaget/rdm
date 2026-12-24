@@ -88,7 +88,9 @@ Only the markdown files it matches (`.md` and `.markdown`) are documents.
 
 ## The commands
 
-All three take `--project` and `--at <rev>`, change nothing, and print a table, or JSON with `--format json`.
+All three take `--project` and `--at <rev>`, change nothing, and print a table, or JSON with `--format json`. `--format table` prints the same text as `human`.
+
+The text shows control characters, and those that change the direction of text, as an escape such as `\u{1b}`. The [JSON output](#json) has them as they are. Warnings and refusals show them as an escape in every format.
 
 **`rdm citation to <path>[#<heading>]`** lists the citations of a document or of one section. A section's citations are those naming that heading, not those naming a heading beneath it. When the document or the heading does not exist, the citations of it are still listed, with a warning on stderr that names what is missing: that is how to find the code to correct after renaming a heading.
 
