@@ -14,6 +14,7 @@
 use std::sync::Arc;
 
 use rdm_core::vocabulary::base_registry;
+use rdm_host::adapter::{UNCOMMITTED_CONTEXT, Uncommitted};
 use rdm_host::{
     CallContext, CallOutcome, EdgeCache, ErrorClass, ExtensionError, ExtensionHost,
     ExtensionHostBuilder, HistoryIndex, HttpMounts, Ports, Resolved, RouteOutcome, RouteRequest,
@@ -21,7 +22,7 @@ use rdm_host::{
 };
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::store::VersionedStore;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::source_repo::WorkspaceOwner;
 use crate::state::AppState;
@@ -303,6 +304,33 @@ impl Session {
             history: state.history.clone(),
             mutated: false,
         }
+    }
+
+    /// Tells the session's calls which files of the server's changeset are
+    /// not committed ([`UNCOMMITTED_CONTEXT`]), as they are now. It tells
+    /// them nothing when the host registers no plan-repo operations or the
+    /// store keeps no plan repo: there is nothing to commit with.
+    ///
+    /// A changeset that cannot be read fails no call. The calls are told
+    /// that, and the error, which can name files of the server's, goes to
+    /// stderr as a `WARN:` line.
+    pub(crate) fn note_uncommitted(&mut self) {
+        if self.host.operation("repo.commit").is_none() {
+            return;
+        }
+        let Some(repo) = self.store.plan_repo() else {
+            return;
+        };
+        let uncommitted = match repo.changeset_status() {
+            Ok(files) => Uncommitted::from(files),
+            Err(err) => {
+                eprintln!("WARN: the uncommitted changes could not be read: {err}");
+                Uncommitted::Unreadable
+            }
+        };
+        self.context = std::mem::take(&mut self.context)
+            .with_entry(UNCOMMITTED_CONTEXT, json!(uncommitted))
+            .expect("the server sets only well-formed context keys");
     }
 
     /// Runs operation `op` on `input` as one top-level call, with the

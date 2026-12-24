@@ -1094,6 +1094,20 @@ one of the three that describe the output instead of printing it whole.
 `review.list` and `review.requests` use it to skip locating comments for a
 list that shows no positions.
 
+An adapter that serves pages writes `adapter.uncommitted`
+(`rdm_host::adapter::UNCOMMITTED_CONTEXT`) to say what the changeset it
+writes to holds that is not committed. It has two forms: `{"files":
+[{"path", "change"}]}`, sorted by path, `change` being `added`, `modified`
+or `deleted` as `repo.status` spells it and the list empty when everything
+is committed; and `"unreadable"`, when the adapter could not tell. `rdm
+serve` sets it for a `GET` route answering in `text/html`, and for the
+layout such a page is put in, when its host has the plan-repo operations and
+its plan root is a git repository; it is absent from every other call. It is
+what was on disk when the request began. The entry exists because an
+extension cannot call `repo.status` itself: the plan-repo operations run at
+top level only. Read it with `rdm_host::adapter::uncommitted(context)`,
+which takes a malformed entry as none.
+
 ## Re-entry is refused
 
 An extension calls another only through `host.call`. A call into an

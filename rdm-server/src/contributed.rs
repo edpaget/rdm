@@ -20,6 +20,10 @@
 //! - A route with a **title** is a page of its extension's own: its HTML is
 //!   put in the layout of the other pages ([`in_layout`]), by a second
 //!   top-level call, so the extension is free to fill a slot on it too.
+//! - A `GET` answered in HTML makes a **page**, so its calls, the layout's
+//!   too, are told which files the server has staged and not committed
+//!   ([`Session::note_uncommitted`]), read once before the route runs. No
+//!   other request pays for that.
 //! - An **asset** is answered from the manifest, with a strong `ETag`.
 //! - `HEAD` is the `GET` without its body. A path answered by other methods
 //!   only is 405 with `Allow`, which is also what `OPTIONS` gets: the server
@@ -41,7 +45,8 @@ use axum::response::{IntoResponse, Response};
 use percent_encoding::percent_decode_str;
 use rdm_host::ui::{LayoutAnswer, LayoutRequest};
 use rdm_host::{
-    AssetSpec, HttpBody, Resolved, RouteRequest, RouteResponse, RouteSpec, SetCookie, http,
+    AssetSpec, HttpBody, Resolved, RouteMethod, RouteRequest, RouteResponse, RouteSpec, SetCookie,
+    http,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -181,6 +186,9 @@ fn answer(state: &AppState, parts: &Parts, body: &Bytes, format: ResponseFormat)
         pages: host.pages().clone(),
     };
     let mut session = Session::over(state, host, call);
+    if route.method == RouteMethod::Get && media_type == "text/html" {
+        session.note_uncommitted();
+    }
     match session.serve_route(&route, &request) {
         Ok(outcome) => {
             if outcome.wrote {

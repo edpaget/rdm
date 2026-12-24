@@ -84,7 +84,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use serde::Deserialize;
+use rdm_kernel::store::repo::FileStatus;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::context::CallContext;
@@ -92,6 +93,7 @@ use crate::contributed::Contributed;
 use crate::manifest::{
     AdapterAction, AdapterFlag, BodyInput, FlagHint, OperationSpec, RenderFormat, is_kebab_case,
 };
+use crate::repo_ops::ChangeKind;
 use crate::view::{NoSpell, View};
 
 /// The flag a required or optional body is always read from.
@@ -150,6 +152,71 @@ pub fn printed_format(context: &CallContext, op: &str) -> Option<RenderFormat> {
         return None;
     }
     RenderFormat::deserialize(entry.get("format")?).ok()
+}
+
+/// The call-context entry an adapter sets for a call that makes a page, to
+/// say what the changeset it writes to holds that is not committed: an
+/// [`Uncommitted`]. Read it with [`uncommitted`].
+pub const UNCOMMITTED_CONTEXT: &str = "adapter.uncommitted";
+
+/// What the adapter's changeset holds that is not committed, as it was when
+/// the call began: the value of [`UNCOMMITTED_CONTEXT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Uncommitted {
+    /// These files, by path; none when everything is committed.
+    Files(Vec<UncommittedFile>),
+    /// Unknown: they could not be read.
+    Unreadable,
+}
+
+/// One uncommitted file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UncommittedFile {
+    /// Its path in the plan repo.
+    pub path: String,
+    /// How it differs from the last commit.
+    pub change: ChangeKind,
+}
+
+impl From<Vec<FileStatus>> for Uncommitted {
+    fn from(files: Vec<FileStatus>) -> Uncommitted {
+        let files = files.into_iter().map(|file| UncommittedFile {
+            change: ChangeKind::from(&file.change),
+            path: file.path,
+        });
+        Uncommitted::Files(files.collect())
+    }
+}
+
+/// What the adapter's changeset holds that is not committed, or `None` when
+/// the adapter set no [`UNCOMMITTED_CONTEXT`] entry — it has no plan repo to
+/// commit to, or makes no page — or a malformed one.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::CallContext;
+/// use rdm_host::adapter::{UNCOMMITTED_CONTEXT, Uncommitted, UncommittedFile, uncommitted};
+/// use rdm_host::repo_ops::ChangeKind;
+/// use serde_json::json;
+///
+/// let given = |entry| CallContext::new(None).with_entry(UNCOMMITTED_CONTEXT, entry).unwrap();
+/// let files = json!({ "files": [{ "path": "rdm.toml", "change": "modified" }] });
+/// assert_eq!(
+///     uncommitted(&given(files)),
+///     Some(Uncommitted::Files(vec![UncommittedFile {
+///         path: "rdm.toml".to_string(),
+///         change: ChangeKind::Modified,
+///     }]))
+/// );
+/// assert_eq!(uncommitted(&given(json!("unreadable"))), Some(Uncommitted::Unreadable));
+/// assert_eq!(uncommitted(&given(json!(3))), None);
+/// assert_eq!(uncommitted(&CallContext::new(None)), None);
+/// ```
+#[must_use]
+pub fn uncommitted(context: &CallContext) -> Option<Uncommitted> {
+    Uncommitted::deserialize(context.get(UNCOMMITTED_CONTEXT)?).ok()
 }
 
 /// An operation as an adapter-neutral command: `<group> <verb>` and its

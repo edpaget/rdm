@@ -160,13 +160,26 @@ impl RepoExtension {
 // ---------------------------------------------------------------------------
 // Output shapes: today's `--format json` documents, byte for byte.
 
-/// How one path differs from HEAD.
+/// How one path differs from HEAD, spelled as `repo.status` spells it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum ChangeKind {
+pub enum ChangeKind {
+    /// HEAD has no such file.
     Added,
+    /// Its content is not HEAD's.
     Modified,
+    /// HEAD has it and the working tree does not.
     Deleted,
+}
+
+impl From<&FileChange> for ChangeKind {
+    fn from(change: &FileChange) -> ChangeKind {
+        match change {
+            FileChange::Added => ChangeKind::Added,
+            FileChange::Modified => ChangeKind::Modified,
+            FileChange::Deleted => ChangeKind::Deleted,
+        }
+    }
 }
 
 /// One uncommitted path.
@@ -306,11 +319,7 @@ struct PullOut {
 fn change_out(file: &FileStatus) -> FileChangeOut {
     FileChangeOut {
         path: file.path.clone(),
-        change: match file.change {
-            FileChange::Added => ChangeKind::Added,
-            FileChange::Modified => ChangeKind::Modified,
-            FileChange::Deleted => ChangeKind::Deleted,
-        },
+        change: ChangeKind::from(&file.change),
     }
 }
 
