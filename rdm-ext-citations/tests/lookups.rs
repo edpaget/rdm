@@ -302,6 +302,33 @@ fn what_was_not_analysed_is_counted_by_reason_and_extension() {
 }
 
 #[test]
+fn a_file_too_complex_to_parse_leaves_the_others_answered() {
+    let brackets = format!("// docs/a.md#a\n{}", "(".repeat(20_000));
+    let repo = repo(&[
+        ("docs/a.md", "# A\n"),
+        ("a.rs", "// docs/a.md#a\n"),
+        ("brackets.rs", &brackets),
+        ("c.rs", "// docs/a.md#a\n"),
+    ]);
+    let cited = [
+        "a.rs:1 docs/a.md#a file a.rs 1-1: ",
+        "c.rs:1 docs/a.md#a file c.rs 1-1: ",
+    ];
+    let to = call(&repo, "citation.to", json!({ "target": "docs/a.md#a" }));
+    assert_eq!(told(&to), cited);
+    assert_eq!(
+        to["not_analysed"],
+        json!([{ "reason": "too-complex", "extension": "rs", "count": 1 }])
+    );
+    let list = call(&repo, "citation.list", json!({}));
+    assert_eq!(told(&list), cited);
+    assert_eq!(list["not_analysed"][0]["paths"], json!(["brackets.rs"]));
+    let from = call(&repo, "citation.from", json!({ "path": "brackets.rs" }));
+    assert_eq!(from["not_analysed"], "too-complex");
+    assert_eq!(from["citations"], json!([]));
+}
+
+#[test]
 fn a_file_read_in_part_is_listed_with_what_was_found_in_it() {
     let repo = repo(&[
         ("docs/a.md", "# A\n"),

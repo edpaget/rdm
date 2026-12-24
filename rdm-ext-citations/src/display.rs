@@ -243,6 +243,9 @@ mod tests {
             text.contains("src/a.py was not analysed: no language definition."),
             "{text}"
         );
+        output["not_analysed"] = json!("too-complex");
+        let text = from(&output).unwrap().text(&NoSpell);
+        assert!(text.contains("too many steps to parse"), "{text}");
         output["not_analysed"] = Value::Null;
         output["partly_parsed"] = json!([{ "path": "src/a.py", "line": 129 }]);
         let text = from(&output).unwrap().text(&NoSpell);

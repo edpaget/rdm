@@ -236,7 +236,7 @@ mod tests {
                 &["`/x`", "is absolute"],
             ),
             (
-                ParseError::new("no query").into(),
+                ParseError::Unusable(text("no query")).into(),
                 "citations.language",
                 ErrorClass::Internal,
                 &["no query"],

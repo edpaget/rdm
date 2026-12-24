@@ -75,6 +75,9 @@ pub enum Reason {
     NotText,
     /// It may hold a citation and is over the size a parser is given.
     TooLarge,
+    /// It may hold a citation and takes more steps to parse than a file of its
+    /// size is given.
+    TooComplex,
     /// It is a markdown file, which is never searched. Only
     /// `citation.from` says so.
     Markdown,
@@ -86,6 +89,7 @@ impl fmt::Display for Reason {
             Reason::NoLanguage => "no language definition",
             Reason::NotText => "not UTF-8 text",
             Reason::TooLarge => "over 1 MiB",
+            Reason::TooComplex => "too many steps to parse",
             Reason::Markdown => "a markdown file, which is not searched",
         })
     }

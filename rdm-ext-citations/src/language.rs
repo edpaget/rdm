@@ -25,28 +25,34 @@ pub trait Language: Send + Sync {
     /// A file with a syntax error is read as far as it can be, and says where
     /// the first error is ([`Parsed::first_error`]).
     ///
+    /// The text is not trusted, so a language bounds the work it does on one
+    /// file. The bound is on what it does, not on the time that takes, for the
+    /// same file to be read the same way on every machine.
+    ///
     /// # Errors
     ///
-    /// [`ParseError`] when the language cannot be read at all, whatever the
-    /// file: its definition is wrong.
+    /// - [`ParseError::TooComplex`] when reading the file takes more work than
+    ///   the language's bound.
+    /// - [`ParseError::Unusable`] when the language cannot be read at all,
+    ///   whatever the file: its definition is wrong.
     fn parse(&self, text: &str) -> Result<Parsed, ParseError>;
 }
 
-/// Why a language's definition cannot be used.
+/// Why a file was not parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParseError(String);
-
-impl ParseError {
-    /// The error explained by `reason`.
-    #[must_use]
-    pub fn new(reason: impl Into<String>) -> ParseError {
-        ParseError(reason.into())
-    }
+pub enum ParseError {
+    /// The language's definition cannot be used, for the reason given.
+    Unusable(String),
+    /// This file takes too much work to read.
+    TooComplex,
 }
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(match self {
+            ParseError::Unusable(reason) => reason,
+            ParseError::TooComplex => "the file takes too many steps to parse",
+        })
     }
 }
 

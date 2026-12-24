@@ -1,6 +1,6 @@
 //! Which item each comment of a Rust file covers.
 
-use rdm_ext_citations::language::{Language, Languages};
+use rdm_ext_citations::language::{Language, Languages, ParseError};
 use rdm_ext_citations::outline::{Covered, Outline, PlacedComment};
 
 fn outline(text: &str) -> Outline {
@@ -405,4 +405,64 @@ fn second() {}
     let languages = Languages::shipped();
     let rust: &dyn Language = languages.for_path("a.RS").unwrap();
     assert_eq!(rust.parse("fn whole() {}\n").unwrap().first_error, None);
+}
+
+// The syntax tree is searched a number of levels at a time, and what lies
+// across two of the parts is found all the same.
+#[test]
+fn an_item_is_found_whatever_its_depth() {
+    for depth in (28..36).chain(60..68) {
+        let text = format!(
+            "{}\n{}\n{}",
+            "mod m {".repeat(depth),
+            "\
+// above
+impl<T> Gate for &Landing<T> {
+    // inside
+    fn refuse(&self) {}
+    // of the call
+    gate!();
+}",
+            "}".repeat(depth)
+        );
+        let outline = outline(&text);
+        assert_eq!(outline.items().len(), depth + 3, "{depth}");
+        assert_eq!(outline.comments().len(), 3, "{depth}");
+        for (needle, kind, name) in [
+            ("above", "impl", "Landing"),
+            ("inside", "function", "Landing::refuse"),
+            ("of the call", "macro-call", "Landing::gate"),
+        ] {
+            let covered = covers(&outline, needle);
+            assert!(covered.starts_with(&format!("{kind} ")), "{covered}");
+            assert!(covered.contains(&format!("{name} ")), "{covered}");
+        }
+    }
+}
+
+// One search of the whole tree would take too many steps here.
+#[test]
+fn a_file_that_only_nests_is_read_like_any_other() {
+    let depth = 30_000;
+    let text = format!(
+        "{}\n// innermost\nfn last() {{}}\n{}",
+        "mod a{".repeat(depth),
+        "}".repeat(depth)
+    );
+    let outline = outline(&text);
+    assert_eq!(outline.items().len(), depth + 1);
+    assert!(covers(&outline, "innermost").ends_with("::a::last 2-3"));
+}
+
+#[test]
+fn a_file_that_takes_too_many_steps_is_refused() {
+    let languages = Languages::shipped();
+    let rust = languages.for_path("a.rs").unwrap();
+    for (what, times) in [("(", 60_000), ("r#\" ", 60_000)] {
+        let text = format!("// docs/a.md#x\n{}", what.repeat(times));
+        assert_eq!(rust.parse(&text), Err(ParseError::TooComplex), "{what}");
+        // A few of them are no more than a syntax error.
+        let few = format!("// docs/a.md#x\n{}", what.repeat(100));
+        assert_eq!(rust.parse(&few).unwrap().comments.len(), 1, "{what}");
+    }
 }

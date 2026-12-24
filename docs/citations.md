@@ -64,6 +64,9 @@ Every file of that commit is searched but markdown files, symlinks and submodule
 | `no-language` | No language definition reads its extension |
 | `not-text` | It is not UTF-8 |
 | `too-large` | It is over 1 MiB and may hold a citation |
+| `too-complex` | It may hold a citation, and takes too many steps to parse |
+
+What a file may take to parse is a number of steps for its size, not a time, so the answer is the same on every machine. Ordinary code takes less than a fifth of it. A file that goes over is one no compiler would accept, such as thousands of brackets that are never closed.
 
 rdm ships a definition for Rust (`.rs`).
 

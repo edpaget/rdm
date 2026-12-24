@@ -14,11 +14,11 @@ use rdm_kernel::source::{ListedKind, SourceEntry, SourceListing, SourceRepo};
 use crate::citation::{Citation, find, may_cite};
 use crate::error::{Error, Result};
 use crate::json::{CoversJson, PartlyParsedJson, Reason, SkippedJson};
-use crate::language::Languages;
+use crate::language::{Languages, ParseError};
 use crate::outline::{Covered, LineRange, Outline};
 
 /// The largest file a parser is given, in bytes. Source text is not trusted,
-/// and parsing is what takes time and memory.
+/// and a syntax tree takes several hundred times the memory its file does.
 const LARGEST: usize = 1024 * 1024;
 
 /// One revision of a source repository, as the citations of its code are
@@ -196,7 +196,11 @@ impl<'a, S: SourceRepo> Scan<'a, S> {
         if text.len() > LARGEST {
             return Ok(Read::Skipped(Reason::TooLarge));
         }
-        let outline = Outline::new(&text, language.parse(&text)?, language.separator());
+        let parsed = match language.parse(&text) {
+            Err(ParseError::TooComplex) => return Ok(Read::Skipped(Reason::TooComplex)),
+            parsed => parsed?,
+        };
+        let outline = Outline::new(&text, parsed, language.separator());
         let found = self.cited(path, &text, &outline);
         Ok(Read::Analysed(found, outline.first_error()))
     }

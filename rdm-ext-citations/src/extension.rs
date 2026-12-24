@@ -74,7 +74,7 @@ fn skipped_schema() -> Value {
         "type": "object",
         "required": ["reason", "extension", "count"],
         "properties": {
-            "reason": enum_of(&["no-language", "not-text", "too-large"]),
+            "reason": enum_of(&["no-language", "not-text", "too-large", "too-complex"]),
             "extension": { "type": ["string", "null"] },
             "count": integer(1),
             "paths": strings()
@@ -163,7 +163,9 @@ fn operations() -> Vec<OperationSpec> {
             json!({
                 "path": string(),
                 "not_analysed": {
-                    "enum": ["no-language", "not-text", "too-large", "markdown", null]
+                    "enum": [
+                        "no-language", "not-text", "too-large", "too-complex", "markdown", null
+                    ]
                 },
                 "citations": array_of(citation_schema()),
                 "partly_parsed": partly_parsed()
