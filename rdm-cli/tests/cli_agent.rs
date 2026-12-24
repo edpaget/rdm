@@ -795,6 +795,36 @@ fn stop_ends_the_session_and_leaves_its_directory() {
     assert_eq!(fx.list(), Vec::<Value>::new());
 }
 
+/// Waits as long as `stop` does for a pane to go.
+#[test]
+fn stop_keeps_the_record_of_a_session_that_does_not_end() {
+    let Some(fx) = Fixture::new() else { return };
+    let session = fx.launch(&["--name", "Fixer"]);
+    let pid = fx.user.started(id_of(&session)).pid;
+    let program = fx.user.bin().join("tmux");
+    std::fs::remove_file(&program).unwrap();
+    write_script(
+        &program,
+        &format!(
+            "[ \"$3\" = kill-pane ] || exec '{}' \"$@\"\n\
+             echo 'it broke' >&2\n\
+             exit 1\n",
+            fx.server.tmux.display()
+        ),
+    );
+    let said = refusal_of(fx.agent(&["stop", "Fixer"]));
+    assert!(said.contains(id_of(&session)), "{said}");
+    assert!(said.contains("it broke"), "{said}");
+    assert!(is_running(&pid));
+    assert_eq!(fx.list(), std::slice::from_ref(&session));
+
+    // So it can be stopped when tmux works again.
+    std::fs::remove_file(&program).unwrap();
+    symlink(&fx.server.tmux, &program).unwrap();
+    assert_eq!(json_of(fx.agent(&["stop", "Fixer"]))["stopped"], true);
+    assert_eq!(fx.list(), Vec::<Value>::new());
+}
+
 #[test]
 fn stop_refuses_a_session_it_did_not_start() {
     let Some(fx) = Fixture::new() else { return };
