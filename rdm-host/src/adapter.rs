@@ -365,8 +365,13 @@ impl FromStr for AccessLevel {
 /// sets, to say so: the highest [`AccessLevel`] the request can use. Read it
 /// with [`access`].
 ///
-/// It is what a page leaves a control out by, and enforces nothing: the
-/// adapter refuses what the request may not do, whatever a page offers.
+/// The level is only what a page leaves a control out by: the adapter refuses
+/// what the request may not do, whatever a page offers.
+///
+/// That the entry is there, whatever it holds, says that the call answers
+/// somebody other than the user of this machine. Operations refuse by it to
+/// read source commits that no branch or tag leads to, and check nothing
+/// without it. So an adapter that serves others must set it on every call.
 pub const ACCESS_CONTEXT: &str = "adapter.access";
 
 /// The highest level the request the call serves can use, or `None` when the

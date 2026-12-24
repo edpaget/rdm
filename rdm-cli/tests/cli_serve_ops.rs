@@ -622,33 +622,170 @@ fn a_repository_created_after_the_server_started_is_found() {
     assert_eq!(documents.as_array().unwrap().len(), 1, "{documents}");
 }
 
+/// Text that only commits no branch or tag leads to hold.
+const SECRET: &str = "// docs/guidance/rules.md#r-1--one-rule\nfn a() { one() } // secret\n\
+                      fn b() { one() } // secret\n";
+
+/// The source repository of project `p`, with commits that no branch or tag
+/// leads to: a stash of an edited and of an untracked file, and one a deleted
+/// branch left behind.
+struct Hidden {
+    source: PathBuf,
+    /// The stash.
+    stash: String,
+    /// The commit of its untracked file, `b.rs`, which is all it holds.
+    untracked: String,
+    /// What the deleted branch left.
+    dangling: String,
+}
+
+impl Hidden {
+    /// `main` is the guidance document, then `a.rs`, tagged `v1`, then
+    /// `c.rs`. The stash and the deleted branch edit the document and `a.rs`.
+    fn new(fx: &Fixture) -> Hidden {
+        attach_source(fx);
+        let source = fx.dir("source");
+        let commit = |message: &str| {
+            git(&source, &["add", "--all"]);
+            git(&source, &["commit", "-m", message]);
+        };
+        let hide = || {
+            let rules = source.join("docs/guidance/rules.md");
+            let mut text = std::fs::read_to_string(&rules).unwrap();
+            text.push_str("\nA secret rule.\n");
+            std::fs::write(rules, text).unwrap();
+            std::fs::write(source.join("a.rs"), SECRET).unwrap();
+        };
+        let shown = "fn a() { one() } // here\nfn b() { one() } // there\nfn only() {}\n";
+        std::fs::write(source.join("a.rs"), shown).unwrap();
+        commit("code");
+        git(&source, &["tag", "v1"]);
+        std::fs::write(source.join("c.rs"), "fn c() {}\n").unwrap();
+        commit("more");
+        git(&source, &["checkout", "-b", "gone"]);
+        hide();
+        commit("hidden");
+        let dangling = sha_in(&source, "gone");
+        git(&source, &["checkout", "main"]);
+        git(&source, &["branch", "--delete", "--force", "gone"]);
+        hide();
+        std::fs::write(source.join("b.rs"), SECRET).unwrap();
+        git(&source, &["stash", "push", "--include-untracked"]);
+        Hidden {
+            stash: sha_in(&source, "stash"),
+            untracked: sha_in(&source, "stash^3"),
+            dangling,
+            source,
+        }
+    }
+
+    fn sha(&self, rev: &str) -> String {
+        sha_in(&self.source, rev)
+    }
+
+    /// Every way a client may name one of the commits.
+    fn revisions(&self) -> [&str; 6] {
+        [
+            "stash",
+            "stash^3",
+            &self.stash,
+            &self.untracked,
+            &self.dangling,
+            &self.dangling[..12],
+        ]
+    }
+
+    /// The commits, each with a file it holds the hidden text in.
+    fn commits(&self) -> [(&str, &'static str); 3] {
+        [
+            (&self.stash, "a.rs"),
+            (&self.untracked, "b.rs"),
+            (&self.dangling, "a.rs"),
+        ]
+    }
+
+    /// Requires that `resp`, answering a request that named `rev`, refuses it
+    /// and gives away neither what it holds nor its ID.
+    fn assert_refused(&self, resp: &serve::Response, rev: &str, asked: &str) {
+        assert_eq!(resp.status, 409, "{asked}: {}", resp.body);
+        assert!(
+            resp.body.contains("create a branch"),
+            "{asked}: {}",
+            resp.body
+        );
+        assert!(!resp.body.contains("secret"), "{asked}: {}", resp.body);
+        for id in [&self.stash, &self.untracked, &self.dangling] {
+            let told = id != rev && resp.body.contains(id.as_str());
+            assert!(!told, "{asked}: {}", resp.body);
+        }
+    }
+}
+
+/// The commit `rev` names in the repository `source`.
+fn sha_in(source: &Path, rev: &str) -> String {
+    let out = git(source, &["rev-parse", rev]);
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+/// `POST /ops/<op>`, requiring `200`: its output.
+fn answer(served: &Served, op: &str, input: &Value) -> Value {
+    let resp = served.post(&format!("/ops/{op}"), input);
+    assert_eq!(resp.status, 200, "{op} {input}: {}", resp.body);
+    resp.json()["output"].clone()
+}
+
+/// `POST /ops/<op>`, requiring that it refuses `rev`, which `named` names.
+fn refused(served: &Served, hidden: &Hidden, op: &str, input: &Value, rev: &str, named: &str) {
+    let resp = served.post(&format!("/ops/{op}"), input);
+    let asked = format!("{op} {input}");
+    hidden.assert_refused(&resp, rev, &asked);
+    let detail = resp.json()["detail"].as_str().unwrap().to_string();
+    assert!(detail.contains(&format!("`{named}`")), "{asked}: {detail}");
+}
+
+/// Creates the plan `pl` of task `t`, for change reviews to implement.
+fn create_plan(fx: &Fixture) {
+    let mut args = vec!["plan", "create", "pl", "--implements", "task/t"];
+    args.extend(["--title", "Plan", "--body", "Do it.", "--no-edit"]);
+    args.extend(["--project", "p"]);
+    fx.run_ok(&args);
+}
+
+/// `rdm review start` of the change `base..head` at the command line: its id.
+fn start_review(fx: &Fixture, base: &str, head: &str, extra: &[&str]) -> String {
+    let on = format!("change/{head}");
+    let mut args = vec!["review", "start", "--on", &on, "--base", base];
+    args.extend(["--implements", "plan/pl", "--author", "me", "--no-edit"]);
+    args.extend(extra);
+    args.extend(["--project", "p", "--format", "json"]);
+    fx.run_json(&args)["id"].as_str().unwrap().to_string()
+}
+
+/// An anchor of `quote`, on line `line` of `path`.
+fn file_quote(path: &str, quote: &str, line: u32) -> Value {
+    json!({
+        "anchor_type": "file-quote", "path": path, "quote": quote, "occurrence": 1,
+        "start_line": line, "end_line": line,
+    })
+}
+
+/// The formats the annotations page answers in.
+const FORMATS: [&str; 3] = ["text/html", "application/hal+json", "application/json"];
+
+/// `GET` the annotations page of `target`.
+fn annotations(served: &Served, target: &str, media: &str) -> serve::Response {
+    let target = target.replace('^', "%5E");
+    let path = format!("/projects/p/annotations?target={target}");
+    served.get(&path, media)
+}
+
 /// Whoever may read from the server reads what the repository's branches and tags
 /// hold: not a stash, which holds uncommitted work, nor what a deleted branch
 /// left behind.
 #[test]
 fn a_commit_on_no_branch_or_tag_is_not_served() {
     let fx = Fixture::new();
-    attach_source(&fx);
-    let source = fx.dir("source");
-    let sha = |rev: &str| {
-        let out = git(&source, &["rev-parse", rev]);
-        String::from_utf8(out.stdout).unwrap().trim().to_string()
-    };
-    let secret = "// docs/guidance/rules.md#r-1--one-rule\nfn secret() {}\n";
-    std::fs::write(source.join("a.rs"), "fn a() {}\n").unwrap();
-    git(&source, &["add", "--all"]);
-    git(&source, &["commit", "-m", "code"]);
-    git(&source, &["tag", "v1"]);
-    git(&source, &["checkout", "-b", "gone"]);
-    std::fs::write(source.join("a.rs"), secret).unwrap();
-    git(&source, &["commit", "--all", "-m", "secret"]);
-    let dangling = sha("gone");
-    git(&source, &["checkout", "main"]);
-    git(&source, &["branch", "--delete", "--force", "gone"]);
-    std::fs::write(source.join("a.rs"), secret).unwrap();
-    std::fs::write(source.join("b.rs"), secret).unwrap();
-    git(&source, &["stash", "push", "--include-untracked"]);
-
+    let hidden = Hidden::new(&fx);
     let served = Served::start(&fx, &[]);
     let page = |base: &str, head: &str, media: &str| {
         let path = "/x/citations/projects/p/tour";
@@ -674,9 +811,7 @@ fn a_commit_on_no_branch_or_tag_is_not_served() {
             ),
         ]
     };
-    let (stash, untracked) = (sha("stash"), sha("stash^3"));
-    let short = &dangling[..12];
-    for rev in ["stash", "stash^3", &stash, &untracked, &dangling, short] {
+    for rev in hidden.revisions() {
         for media in ["text/html", "application/json"] {
             for (base, head) in [("main", rev), (rev, "main")] {
                 let resp = page(base, head, media);
@@ -691,7 +826,7 @@ fn a_commit_on_no_branch_or_tag_is_not_served() {
             assert!(!resp.body.contains("secret"), "{}", resp.body);
         }
     }
-    let first = sha("main~1");
+    let first = hidden.sha("main~2");
     for rev in ["main", "HEAD", "v1", "v1^0", &first] {
         for media in ["text/html", "application/json"] {
             let resp = page("main~1", rev, media);
@@ -706,6 +841,247 @@ fn a_commit_on_no_branch_or_tag_is_not_served() {
                 200
             };
             assert_eq!(resp.status, status, "{op} {input}: {}", resp.body);
+        }
+    }
+}
+
+#[test]
+fn older_operations_refuse_a_commit_on_no_branch_or_tag() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    create_plan(&fx);
+    let served = Served::start(&fx, &[]);
+    let refused = |op: &str, input: Value, rev: &str, named: &str| {
+        refused(&served, &hidden, op, &input, rev, named);
+    };
+    for rev in hidden.revisions() {
+        for op in ["guidance.list", "guidance.show"] {
+            refused(op, json!({ "project": "p", "at": rev }), rev, "at");
+            let range =
+                |base: &str, head: &str| json!({ "project": "p", "base": base, "head": head });
+            refused(op, range(rev, "main"), rev, "base");
+            refused(op, range("main", rev), rev, "head");
+        }
+        let start = |head: &str, base: &str| {
+            json!({
+                "project": "p", "on": format!("change/{head}"), "base": base,
+                "implements": "plan/pl", "author": "me",
+            })
+        };
+        refused("review.start", start(rev, "main~1"), rev, "on");
+        refused("review.start", start("main", rev), rev, "base");
+
+        let mut targets = vec![format!("rdm:src/a.rs@{rev}")];
+        // Only an ID names a commit there.
+        if !rev.starts_with("stash") {
+            targets.push(format!("rdm:src@{rev}"));
+        }
+        for target in targets {
+            for op in ["link.annotations", "link.backlinks"] {
+                let input = json!({ "project": "p", "reference": target });
+                refused(op, input, rev, "reference");
+            }
+            for media in FORMATS {
+                let resp = annotations(&served, &target, media);
+                hidden.assert_refused(&resp, rev, &format!("{target} as {media}"));
+            }
+        }
+    }
+    let started = answer(&served, "review.list", &json!({ "project": "p" }));
+    assert_eq!(started, json!([]));
+}
+
+/// A review started at the command line may be of any commit in the
+/// repository, so what a comment is told of the commit is held to the rule too.
+#[test]
+fn a_review_of_an_unreachable_commit_is_not_read_from_its_repository() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    create_plan(&fx);
+    // Each review with the commit to refuse, and a file of the change with a
+    // quote that is in it twice.
+    let mut reviews = Vec::new();
+    for (commit, path) in hidden.commits() {
+        reviews.push((start_review(&fx, "main~1", commit, &[]), commit, path));
+        reviews.push((start_review(&fx, commit, "main", &[]), commit, "a.rs"));
+    }
+    let served = Served::start(&fx, &[]);
+    for (id, commit, path) in &reviews {
+        let on_review = |fields: Value| {
+            let mut input = json!({ "project": "p", "review_id": id });
+            let fields = fields.as_object().unwrap().clone();
+            input.as_object_mut().unwrap().extend(fields);
+            input
+        };
+        // The review names the commit, so the refusal may too.
+        let refused = |op: &str, fields: Value| {
+            refused(
+                &served,
+                &hidden,
+                op,
+                &on_review(fields),
+                commit,
+                "review_id",
+            );
+        };
+        let comments = || {
+            let shown = answer(&served, "review.show", &on_review(json!({})));
+            shown["comments"].clone()
+        };
+
+        let quote = json!({ "body": "x", "quote": "one()", "path": path });
+        refused("review.comment", quote.clone());
+        let mut whole = quote;
+        whole["on_anchor_failure"] = json!("whole-document");
+        refused("review.comment", whole);
+        let intended = json!({ "body": "x", "intended_path": path });
+        refused("review.comment", intended.clone());
+        refused("review.add-comment", intended);
+        let anchor = file_quote(path, "one()", 2);
+        refused(
+            "review.add-comment",
+            json!({ "body": "x", "anchor": anchor }),
+        );
+        assert_eq!(comments(), json!([]));
+
+        let whole = on_review(json!({ "body": "On all of it." }));
+        answer(&served, "review.comment", &whole);
+        let before = comments();
+        assert_eq!(before.as_array().unwrap().len(), 1, "{before}");
+        refused(
+            "review.edit-comment",
+            json!({ "comment": 1, "anchor": anchor }),
+        );
+        assert_eq!(comments(), before);
+        let reworded = json!({ "comment": 1, "anchor": null, "body": "Reworded." });
+        answer(&served, "review.edit-comment", &on_review(reworded));
+        assert_eq!(comments()[0]["body"], "Reworded.");
+    }
+}
+
+#[test]
+fn a_recorded_guidance_revision_is_held_to_the_same_rule() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    create_plan(&fx);
+    let gone = hidden.dangling.as_str();
+    let mut list = vec!["guidance", "list", "--at", gone, "--project", "p"];
+    list.extend(["--format", "json"]);
+    let recorded = fx.run_ok(&list);
+    let review = start_review(&fx, "main~1", "main", &["--guidance", &recorded]);
+    let mut show = vec!["guidance", "show", "--at-review", &review];
+    show.extend(["--project", "p"]);
+    let shown = fx.run_ok(&show);
+    assert!(shown.contains("A secret rule."), "{shown}");
+
+    let served = Served::start(&fx, &[]);
+    for op in ["guidance.list", "guidance.show"] {
+        let input = json!({ "project": "p", "at_review": review });
+        refused(&served, &hidden, op, &input, gone, "at");
+    }
+}
+
+#[test]
+fn an_applied_commit_has_to_be_reachable() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    create_plan(&fx);
+    let review = start_review(&fx, "main~1", "main", &[]);
+    let review = review.as_str();
+    let mut comment = vec!["review", "comment", review, "--body", "Fix it."];
+    comment.extend(["--no-edit", "--project", "p"]);
+    fx.run_ok(&comment);
+    let mut submit = vec!["review", "submit", review, "--verdict", "request-changes"];
+    submit.extend(["--body", "No.", "--no-edit", "--project", "p"]);
+    fx.run_ok(&submit);
+
+    let served = Served::start(&fx, &[]);
+    let input = |rev: &str| json!({ "project": "p", "review_id": review, "comment": 1, "applied_commit": rev });
+    let patch = |rev: &str| {
+        let path = format!("/projects/p/reviews/{review}/comments/1");
+        let body = json!({ "applied_commit": rev }).to_string();
+        served.request(
+            "PATCH",
+            &path,
+            &[("Content-Type", "application/json")],
+            &body,
+        )
+    };
+    let applied = || {
+        let shown = json!({ "project": "p", "review_id": review });
+        answer(&served, "review.show", &shown)["comments"][0]["applied_commit"].clone()
+    };
+    for rev in hidden.revisions() {
+        for op in ["review.update", "review.edit-comment"] {
+            refused(&served, &hidden, op, &input(rev), rev, "applied_commit");
+        }
+        let resp = patch(rev);
+        hidden.assert_refused(&resp, rev, &format!("PATCH {rev}"));
+        assert!(resp.body.contains("`applied_commit`"), "{}", resp.body);
+    }
+    assert_eq!(applied(), Value::Null);
+
+    for (op, rev) in [("review.update", "main"), ("review.edit-comment", "main~1")] {
+        answer(&served, op, &input(rev));
+        assert_eq!(applied(), hidden.sha(rev), "{op}");
+    }
+    let resp = patch("v1");
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    assert_eq!(applied(), hidden.sha("v1"));
+}
+
+#[test]
+fn older_operations_accept_what_a_branch_or_tag_leads_to() {
+    let fx = Fixture::new();
+    let hidden = Hidden::new(&fx);
+    create_plan(&fx);
+    let served = Served::start(&fx, &[]);
+    let older = hidden.sha("main~1");
+    for rev in ["main", "HEAD", "v1", "main~1", &older] {
+        let commit = hidden.sha(rev);
+        for op in ["guidance.list", "guidance.show"] {
+            let read = answer(&served, op, &json!({ "project": "p", "at": rev }));
+            assert_eq!(read["revision"], commit, "{op} {rev}");
+        }
+
+        let start = json!({
+            "project": "p", "on": format!("change/{rev}"), "base": "main~2",
+            "implements": "plan/pl", "author": "me",
+        });
+        let review = answer(&served, "review.start", &start)["id"].clone();
+        let gained = json!({
+            "project": "p", "review_id": review, "body": "x", "quote": "fn only() {}",
+            "path": "a.rs",
+        });
+        let added = answer(&served, "review.comment", &gained);
+        assert_eq!(added["anchored"], true, "{rev}: {added}");
+        let anchor = file_quote("a.rs", "fn only() {}", 3);
+        let stored = json!({ "project": "p", "review_id": review, "body": "x", "anchor": anchor });
+        let shown = answer(&served, "review.add-comment", &stored);
+        for comment in shown["comments"].as_array().unwrap() {
+            assert_eq!(
+                comment["resolution"]["state"], "resolved",
+                "{rev}: {comment}"
+            );
+        }
+        let mut twice = gained;
+        twice["quote"] = json!("one()");
+        let resp = served.post("/ops/review.comment", &twice);
+        assert_eq!(resp.status, 400, "{rev}: {}", resp.body);
+        assert!(resp.body.contains("here"), "{rev}: {}", resp.body);
+
+        let mut targets = vec![format!("rdm:src/a.rs@{rev}")];
+        if rev == older {
+            targets.push(format!("rdm:src@{rev}"));
+        }
+        for target in targets {
+            let input = json!({ "project": "p", "reference": target });
+            answer(&served, "link.annotations", &input);
+            answer(&served, "link.backlinks", &input);
+            for media in FORMATS {
+                let resp = annotations(&served, &target, media);
+                assert_eq!(resp.status, 200, "{target} as {media}: {}", resp.body);
+            }
         }
     }
 }

@@ -282,7 +282,8 @@ authority.
 project whose `source.repo` the operator set to a local directory is given
 that repository, and operations answer with content from it: a
 `review.comment` with `path` and `quote`, for one, reports the text around
-each match of an ambiguous quote, at any revision a `change/` review names.
+each match of an ambiguous quote, for a `change/` review of commits that a
+branch or tag leads to.
 [The tour of a change](#the-tour-of-a-change) and its page show the changed
 lines of any range, and the `citation.*` operations the comments of any commit.
 Whoever may read from the server can read that repository's committed files, so
@@ -290,10 +291,25 @@ configure a local `source.repo` on a server only when its clients may.
 
 A repository holds commits that no branch or tag leads to: a stash, which is
 uncommitted work, untracked files included, and what a rebase or a deleted
-branch left behind. `tour.show`, its page and `citation.*` refuse a revision
-that names one, `409`. Other operations that take a revision do not:
-`guidance.list` and `guidance.show` return guidance documents, and
-`review.comment` text around a quote, from any commit in the repository.
+branch left behind. Every operation that resolves a source revision which its
+caller names, or which a review recorded, refuses one that names such a commit,
+`409`, before it reads or records it:
+
+| Operation | What names the revision |
+|---|---|
+| `tour.show` and [its page](#the-tour-of-a-change) | `base`, `head` |
+| `citation.list`, `citation.from`, `citation.to` | `at` |
+| `guidance.list`, `guidance.show` | `at`, `base`, `head`, and the review of `at_review` |
+| `review.start` | the commit of `on: change/<rev>`, `base` |
+| `review.comment` with `quote` or `intended_path` | the change the review is of, head and base |
+| `review.add-comment` with `anchor` or `intended_path`, `review.edit-comment` with an `anchor`, and [their routes](#review-comments) | the same |
+| `review.update`, `review.edit-comment` and its route | `applied_commit`, when it is a commit of the source repository |
+| `link.annotations`, `link.backlinks` and [the annotations page](#code-location-annotations) | the revision of an `rdm:src` reference |
+
+The refusal says to create a branch at the commit, or to name another revision.
+A review of such a commit can still be read, submitted and commented on as a
+whole. At the command line only the tour and the citation commands refuse these
+commits.
 
 A refusal is `403`, and its detail names the command to run at the server's
 shell instead. The plan-repo allowlist:
@@ -828,6 +844,7 @@ Every review response also carries the review-level `anchors_degraded` count.
 
 | Request | Status |
 |---------|--------|
+| `anchor` or `intended_path` on a review of a commit that no branch or tag leads to (here or on `PATCH …/comments/:id`, which takes no `intended_path`) | `409` ([why](#policy)) |
 | `document` that is not an item reference | `400` |
 | `document` naming a roadmap, phase, task or plan that does not exist | `404` |
 | `document` on a review that is not a `change/` review, alongside `anchor`, `line`, `intended_path` or a lost-anchor `anchor_state`, or naming a `change/` reference | `400` |
@@ -938,6 +955,7 @@ distinct code or commit link in the body.
 | `200` | the annotations, or — with no readable source repository — the fail-open note and no list |
 | `400` | `target` missing or empty, not a source-side reference (e.g. `task/x`), or malformed; or the path is a directory or a submodule |
 | `404` | the revision does not resolve in the source repository, or the path does not exist there, or nothing annotates the queried heading and the file does not have it there |
+| `409` | no branch or tag leads to the revision ([why](#policy)). The `annotations` link of a commit that was since rebased away gets this answer |
 
 **No source repository fails open.** The server reads only a project's
 configured local `source.repo` (never its own working directory or the plan

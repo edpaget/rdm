@@ -851,6 +851,35 @@ fn a_missing_revision_is_refused_by_name() {
     );
 }
 
+/// A rebase leaves the commits an earlier review was judged at on no branch;
+/// only `rdm serve` refuses to read them.
+#[test]
+fn a_commit_no_branch_leads_to_is_read_at_the_command_line() {
+    let repos = Repos::new();
+    let path = "docs/guidance/a.md";
+    let on_main = repos.commit(&[(path, &unscoped())]);
+    git(&repos.source, &["checkout", "-b", "gone"]);
+    let gone = repos.commit(&[
+        (path, &doc("stages: [review]\n", "Rebased text.\n")),
+        ("src/lib.rs", "fn a() {}\n"),
+    ]);
+    git(&repos.source, &["checkout", "main"]);
+    git(&repos.source, &["branch", "--delete", "--force", "gone"]);
+
+    for args in [
+        vec!["show", "--at", &gone],
+        vec!["show", "--base", &gone, "--head", &on_main],
+    ] {
+        let shown = repos.guidance(&args);
+        assert_eq!(shown["revision"], json!(gone), "{args:?}");
+        let body = shown["documents"][0]["body"].as_str().unwrap();
+        assert!(body.contains("Rebased text."), "{args:?}: {body}");
+    }
+    let shown = repos.guidance(&["show", "--base", &on_main, "--head", &gone]);
+    assert_eq!(shown["revision"], json!(on_main));
+    assert_eq!(paths(&shown), [path]);
+}
+
 #[test]
 fn the_location_key_is_read_per_project() {
     let repos = Repos::new();

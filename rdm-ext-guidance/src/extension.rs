@@ -13,7 +13,7 @@ use rdm_extkit::items::{Calls, PlanItems};
 use rdm_extkit::schema::{
     array_of, described, enum_of, object, object_with, project, slug, string, strings,
 };
-use rdm_extkit::source::attached;
+use rdm_extkit::source::{attached, location, refuse_unreachable};
 use rdm_extkit::status::{default_branch, global_config, repo_config, source_default_branch};
 use rdm_host::semver::VersionReq;
 use rdm_host::{
@@ -176,12 +176,17 @@ fn source(host: &dyn Host) -> Result<HostChangeSource<'_>, Error> {
     attached(host).map_err(|reason| Error::NoSourceRepo { reason })
 }
 
-/// `rev`'s full SHA in `source`.
+/// `rev`'s full SHA in `source`, `host`'s source repository.
+// docs/rest-api.md#policy
+// Every revision a selection reads goes through here, one a review recorded
+// too: `review.start` records any commit its guidance names.
 fn resolve_revision(
+    host: &dyn Host,
     source: &impl SourceRepo,
     rev: &str,
     role: RevisionRole,
 ) -> Result<String, Error> {
+    refuse_unreachable(host, rev, role.input())?;
     source
         .rev_parse(rev)?
         .ok_or_else(|| missing(source, rev, role))
@@ -192,9 +197,7 @@ fn missing(source: &impl SourceRepo, rev: &str, role: RevisionRole) -> Error {
     Error::RevisionMissing {
         rev: rev.to_string(),
         role,
-        location: source
-            .location()
-            .unwrap_or_else(|| "the source repository".to_string()),
+        location: location(source),
     }
 }
 
@@ -391,12 +394,13 @@ fn selection(
     })?;
 
     let (tree, changed) = {
-        let source = source(store.host_ref())?;
+        let host = store.host_ref();
+        let source = source(host)?;
         let range = range
             .map(|(base, head)| {
                 Ok::<_, Error>((
-                    resolve_revision(&source, &base, RevisionRole::Base)?,
-                    resolve_revision(&source, &head, RevisionRole::Head)?,
+                    resolve_revision(host, &source, &base, RevisionRole::Base)?,
+                    resolve_revision(host, &source, &head, RevisionRole::Head)?,
                 ))
             })
             .transpose()?;
@@ -411,7 +415,7 @@ fn selection(
                 )
             }
         };
-        let revision = resolve_revision(&source, &rev, role)?;
+        let revision = resolve_revision(host, &source, &rev, role)?;
         let tree = match source.list_at(&revision, "").map_err(Error::from)? {
             SourceListing::Files(files) => Tree::new(revision, files),
             SourceListing::RevMissing => return Err(missing(&source, &rev, role).into()),
@@ -488,9 +492,9 @@ fn changed_paths(host: &dyn Host, base: &str, head: &str) -> Result<Vec<String>,
 impl Extension for GuidanceExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), operations())?;
-        // Listing a source revision's files is new in 0.1.9.
-        manifest.api =
-            VersionReq::parse("^0.1.9").map_err(|err| KIT.internal("manifest", err.to_string()))?;
+        // Asking whether anything leads to a source revision is new in 0.1.15.
+        manifest.api = VersionReq::parse("^0.1.15")
+            .map_err(|err| KIT.internal("manifest", err.to_string()))?;
         Ok(manifest)
     }
 

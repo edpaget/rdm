@@ -7008,3 +7008,56 @@ fn listing_reviews_starts_no_git_per_comment() {
         }
     }
 }
+
+/// The commits of a change that was rebased are on no branch, and a review of
+/// them still has to be started, commented and resolved; only `rdm serve`
+/// refuses them.
+#[test]
+fn a_change_rebased_away_is_still_reviewed_at_the_command_line() {
+    let src = init_source_repo();
+    let source = src.path();
+    let plan = init_plan_repo(source);
+    create_plan(plan.path(), "design-plan", true);
+    let gone = git_out(source, &["rev-parse", "topic"]);
+    git(source, &["checkout", "main"]);
+    git(source, &["branch", "--delete", "--force", "topic"]);
+    let run = |args: &[&str]| {
+        let mut cmd = rdm();
+        cmd.arg("--root").arg(plan.path()).args(args);
+        cmd.args(["--project", "demo"]).current_dir(source);
+        let out = cmd.assert().success().get_output().stdout.clone();
+        String::from_utf8(out).unwrap()
+    };
+
+    let on = format!("change/{gone}");
+    let implements = ["--implements", "rdm:plan/design-plan"];
+    let id = start_change_review(plan.path(), source, &on, &implements);
+    let quote = "fn two_renamed() {}";
+    change_comment(plan.path(), source, &id, "src/lib.rs", quote, &[]).success();
+    let verdict = ["--verdict", "request-changes", "--body", "Needs work."];
+    run(&[&["review", "submit", &id, "--no-edit"], &verdict[..]].concat());
+    run(&[
+        "review",
+        "update",
+        &id,
+        "--comment",
+        "1",
+        "--applied-commit",
+        &gone,
+    ]);
+
+    let shown = review_json(plan.path(), source, &id);
+    let comment = &shown["comments"][0];
+    assert_eq!(comment["anchor"]["quote"], quote, "{comment}");
+    assert_eq!(comment["resolution"]["quote"], quote, "{comment}");
+    assert_eq!(comment["applied_commit"], gone.as_str());
+
+    for target in [
+        format!("rdm:src@{gone}"),
+        format!("rdm:src/src/lib.rs@{gone}"),
+    ] {
+        let found = run(&["backlinks", &target, "--format", "json"]);
+        let found: Value = serde_json::from_str(&found).unwrap();
+        assert!(!found.as_array().unwrap().is_empty(), "{target}: {found}");
+    }
+}

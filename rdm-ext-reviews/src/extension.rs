@@ -46,7 +46,9 @@ use rdm_extkit::schema::{
     array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
     strings, with_contributed,
 };
+use rdm_extkit::source::refuse_unreachable;
 use rdm_host::adapter::printed_format;
+use rdm_host::semver::VersionReq;
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
     HostChangeSource, HostStore, Manifest, OperationSpec, RenderFormat, RepoRole, View,
@@ -1026,6 +1028,24 @@ fn change_source(host: &dyn Host) -> Result<HostChangeSource<'_>, ExtensionError
     }
 }
 
+/// Refuses to look into the commits a `change/` review of `target` is of when
+/// the call answers somebody else and nothing leads to one of them. A plan
+/// item's review reads no source.
+// docs/rest-api.md#policy
+// Every operation given a place in the reviewed source calls this before it
+// looks there or stores the place: what is said of a quote or a path that the
+// client chose tells it what the commit holds. The check of `review.start` is
+// not enough, as a review of such a commit can be started at the command line.
+fn refuse_unreachable_change(host: &dyn Host, target: &ReviewTarget) -> Result<(), ExtensionError> {
+    let ReviewTarget::Change { head, base } = target else {
+        return Ok(());
+    };
+    for rev in std::iter::once(head).chain(base) {
+        refuse_unreachable(host, rev, "review_id").map_err(|err| KIT.revision(err))?;
+    }
+    Ok(())
+}
+
 /// `review.start`'s environment, as [`crate::ops::start_target`]
 /// asks it: the source the caller attached, the default branch the
 /// project's configuration names, and the plan item the caller recorded
@@ -1077,7 +1097,8 @@ fn conflicts(pairs: &[(&str, bool, &str, bool)]) -> Result<(), ExtensionError> {
 /// `review update`'s applied commit `sha` resolved for a review of
 /// `target`: in the plan repo through the store, and in the workspace's
 /// source role, as the command looks for it, with the command's refusal
-/// when it resolves in neither.
+/// when it resolves in neither, and the one of a source commit that nothing
+/// leads to when the call answers somebody else.
 fn applied_commit_in(
     store: &HostStore<'_>,
     target: &ReviewTarget,
@@ -1119,9 +1140,15 @@ fn applied_commit_in(
             "the caller attached no source repository".to_string(),
         ),
     };
-    crate::ops::resolve_applied_commit(target, sha, plan, source)
+    let (commit, repo) = crate::ops::resolve_applied_commit(target, sha, plan, source)
         .map_err(core)?
-        .map_err(|refusal| KIT.invalid_input(refusal))
+        .map_err(|refusal| KIT.invalid_input(refusal))?;
+    // docs/rest-api.md#policy
+    // Checked as given: the resolved commit would be told in the refusal.
+    if repo == crate::model::CommitRepo::Source {
+        refuse_unreachable(host, sha, "applied_commit").map_err(|err| KIT.revision(err))?;
+    }
+    Ok((commit, repo))
 }
 
 /// What a `change/` review's anchors read: the workspace's source role, or
@@ -1272,7 +1299,11 @@ fn reviews_on_document(
 
 impl Extension for ReviewsExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+        let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), operations())?;
+        // Asking whether anything leads to a source revision is new in 0.1.15.
+        manifest.api = VersionReq::parse("^0.1.15")
+            .map_err(|err| KIT.internal("manifest", err.to_string()))?;
+        Ok(manifest)
     }
 
     fn kinds(&self) -> Vec<rdm_kernel::kind::KindSpec> {
@@ -1448,6 +1479,19 @@ impl Extension for ReviewsExtension {
                     &on,
                 )
                 .map_err(core)?;
+                // docs/rest-api.md#policy
+                // Before anything is resolved, as the review it starts tells the
+                // commits' IDs. A follow-up's base is an ancestor of the head.
+                if let ReviewTarget::Change { head, .. } = &parsed {
+                    let host = store.host_ref();
+                    let named = [(Some(head.as_str()), "on"), (base.as_deref(), "base")];
+                    for (rev, input) in named {
+                        if let Some(rev) = rev {
+                            refuse_unreachable(host, rev, input)
+                                .map_err(|err| KIT.revision(err))?;
+                        }
+                    }
+                }
                 let mut start = crate::ops::start_target(
                     &store,
                     &project,
@@ -1596,6 +1640,9 @@ impl Extension for ReviewsExtension {
                 let needs_source =
                     matches!(review_doc.frontmatter.target, ReviewTarget::Change { .. })
                         && (has_quote || path.is_some());
+                if intended_path.is_some() {
+                    refuse_unreachable_change(store.host_ref(), &review_doc.frontmatter.target)?;
+                }
                 // The anchor's source reads go through the host the write
                 // needs too: they are made once now, recorded, and replayed
                 // while the comment is written.
@@ -1605,6 +1652,7 @@ impl Extension for ReviewsExtension {
                     };
                     let host = store.host_ref();
                     let source = change_source(host)?;
+                    refuse_unreachable_change(host, &review_doc.frontmatter.target)?;
                     let recording = rdm_extkit::replay::Recording::new(&source);
                     // Its outcome is the write's: only the reads matter here.
                     let _ = crate::change::derive_change_anchor(
@@ -1878,6 +1926,9 @@ impl Extension for ReviewsExtension {
                 let body = comment_body(body)?;
                 let review_doc =
                     crate::ops::get_review(&store, &project, &review_id).map_err(core)?;
+                if has_anchor || intended_path.is_some() {
+                    refuse_unreachable_change(store.host_ref(), &review_doc.frontmatter.target)?;
+                }
                 let doc = doc
                     .map(|reference| {
                         comment_doc(&mut store, &project, &review_doc.frontmatter, &reference)
@@ -1941,6 +1992,9 @@ impl Extension for ReviewsExtension {
                 let body = body.map(comment_body).transpose()?;
                 let review_doc =
                     crate::ops::get_review(&store, &project, &review_id).map_err(core)?;
+                if matches!(anchor, Some(Some(_))) {
+                    refuse_unreachable_change(store.host_ref(), &review_doc.frontmatter.target)?;
+                }
                 let doc = match doc {
                     None => DocUpdate::Keep,
                     Some(None) => DocUpdate::Clear,

@@ -745,7 +745,10 @@ An operation that reads the source repository at a revision its caller names
 answers whoever may read from the server, unless it is local or changes
 something. `repo_rev_parse` resolves a stash like any other commit, so such an
 operation should ask `repo_reachable` first, and refuse what no branch or tag
-leads to.
+leads to. One that has to keep working on such a commit at the command line, as
+a review of a rebased change does, may ask only when
+[`adapter.access`](#the-call-context) is in the context, as the built-in
+extensions do.
 
 **Local operations.** An operation whose hints set `local` acts on the
 machine the adapter runs on: it writes files outside the plan repo,
@@ -1143,11 +1146,17 @@ can use, `"read"`, `"write"`, `"commit"` or `"sync"`, each including the ones
 before it. `rdm serve` sets it for every call. Where an
 [authorization hook](rest-api.md#authorization-hook) decides, a `GET` route
 answering in `text/html` is told the highest level the hook would allow for a
-later request, and every other call the level this one was allowed. It is there for a page to leave
-out a control that would be refused, and enforces nothing: what the request
-may not do is refused where it is done
+later request, and every other call the level this one was allowed. The level is
+there only for a page to leave out a control that would be refused: what the
+request may not do is refused where it is done
 ([Guarding calls](#guarding-calls)). Read it with
 `rdm_host::adapter::access(context)`, which takes a malformed entry as none.
+
+That the entry is there, whatever it holds, says that the call answers somebody
+other than the user of this machine. Operations refuse
+[source commits that no branch or tag leads to](rest-api.md#policy) by it, and a
+call without it is not checked, since the command line sets none. So an adapter
+that serves others must set it on every call.
 
 ## Re-entry is refused
 
@@ -1475,6 +1484,8 @@ client over it, so the built-in path grows no coupling the executable path
 cannot have. They may share `rdm-extkit`, which is not an extension: it is
 the glue every family needs — input decoding, `FromStr` parsing, output
 serialisation, the one core-error class table, schema fragments, the one
+rule for which revisions of the source repository are read for whom
+(`source::resolve`, `source::refuse_unreachable`), the one
 helper through which an extension reads plan items over the host
 (`items::PlanItems`, with `Hosted` for a direct caller's store and a
 stand-in item extension behind its `test-support` feature), the

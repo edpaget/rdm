@@ -175,6 +175,7 @@ Exit status 2 is a usage error: an unknown `--stage` or `--reviewer`, `--base` w
 | `guidance.no-source-repo` | The project has no source repository on this machine, or this rdm is built without `git` |
 | `guidance.range-unavailable` | `base` and `head` were given where the changed files cannot be listed, as over `rdm serve`; name the files with `paths` and the revision with `at` |
 | `guidance.revision-missing` | The source repository does not hold the revision; the message says which one |
+| `guidance.revision-unreachable` | Only from a server: no branch or tag leads to the revision, such as a stash, or to the one the `at_review` review recorded. Create a branch at it, or name another. At the command line such a commit is read |
 | `guidance.invalid-document` | One or more files at the guidance location are not valid documents; every problem is listed, with its file |
 | `guidance.invalid-location` | `guidance.documents` is not a valid glob |
 | `guidance.invalid-config-value` | `guidance.documents` was edited to a value that could match nothing |

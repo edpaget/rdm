@@ -45,6 +45,8 @@ use rdm_extkit::Kit;
 use rdm_extkit::schema::{
     array_of, boolean, described, object, object_with, project, slug, string,
 };
+use rdm_extkit::source::refuse_unreachable;
+use rdm_host::semver::VersionReq;
 use rdm_host::{
     AdapterHints, CommandHint, EdgeQuery, Extension, ExtensionError, Host, HostChangeSource,
     HostStore, Manifest, OperationSpec, RepoFacet, RepoRole, View, ViewRequest,
@@ -546,9 +548,32 @@ fn project_edges(
         })
 }
 
+/// Refuses the source revision `target` names when the call answers somebody
+/// else and nothing leads to it.
+// docs/rest-api.md#policy
+// The answer says whether the path is in the commit.
+fn refuse_unreachable_target(
+    host: &dyn Host,
+    target: &BacklinkTarget,
+) -> std::result::Result<(), ExtensionError> {
+    let rev = match target {
+        BacklinkTarget::Item(_) => None,
+        BacklinkTarget::Commit { rev } => Some(rev),
+        BacklinkTarget::Code { rev, .. } => rev.as_ref(),
+    };
+    match rev {
+        Some(rev) => refuse_unreachable(host, rev, "reference").map_err(|err| KIT.revision(err)),
+        None => Ok(()),
+    }
+}
+
 impl Extension for LinksExtension {
     fn manifest(&mut self) -> std::result::Result<Manifest, ExtensionError> {
-        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+        let mut manifest = KIT.manifest(env!("CARGO_PKG_VERSION"), operations())?;
+        // Asking whether anything leads to a source revision is new in 0.1.15.
+        manifest.api = VersionReq::parse("^0.1.15")
+            .map_err(|err| KIT.internal("manifest", err.to_string()))?;
+        Ok(manifest)
     }
 
     fn call(
@@ -695,6 +720,7 @@ impl Extension for LinksExtension {
                         entries.iter().map(|entry| entry.document.label()),
                     ));
                 }
+                refuse_unreachable_target(store.host_ref(), &target)?;
                 let query = crate::ops::annotation_query(
                     &HostChangeSource::new(store.host_ref(), RepoRole::Source),
                     &target,
@@ -800,6 +826,7 @@ impl Extension for LinksExtension {
                     };
                     return Ok(json!({ "target": label, "source_note": note }));
                 }
+                refuse_unreachable_target(store.host_ref(), &target)?;
                 let query = crate::ops::annotation_query(
                     &HostChangeSource::new(store.host_ref(), RepoRole::Source),
                     &target,

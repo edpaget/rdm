@@ -345,7 +345,10 @@ pub trait Host {
     /// [`rdm_kernel::source::ChangeSource::is_reachable`]. Since API `0.1.15`.
     ///
     /// An operation that reads a revision its caller names, and can be called
-    /// over HTTP, asks this first: a stash resolves like any other commit.
+    /// over HTTP, asks this first: a stash resolves like any other commit. One
+    /// that has to read such a commit at the command line asks only when the
+    /// call answers somebody else, which
+    /// [`ACCESS_CONTEXT`](crate::adapter::ACCESS_CONTEXT) in its context says.
     ///
     /// # Errors
     ///
