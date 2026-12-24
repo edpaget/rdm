@@ -396,6 +396,11 @@ impl ChangeSource for MemoryChangeSource {
     fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
         Ok(self.branch.clone())
     }
+
+    /// Every commit seeded is.
+    fn is_reachable(&self, commit: &str) -> rdm_kernel::Result<bool> {
+        Ok(self.source.rev_parse(commit)?.is_some())
+    }
 }
 
 /// Pins a `change/<rev>` review target against the source repository.

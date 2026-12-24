@@ -59,6 +59,7 @@ mod page;
 pub mod place;
 mod present;
 mod range;
+mod revision;
 pub mod rust;
 mod scan;
 mod tour;

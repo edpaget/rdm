@@ -315,6 +315,15 @@ pub struct RepoCurrentBranchParams {
     pub role: RepoRole,
 }
 
+/// `host/repo-reachable`. Result: a boolean.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoReachableParams {
+    /// The role.
+    pub role: RepoRole,
+    /// The commit, a full SHA.
+    pub commit: String,
+}
+
 /// `host/worktree-list`. Result:
 /// `[`[`WireLinkedWorktree`](super::wire::WireLinkedWorktree)`]`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

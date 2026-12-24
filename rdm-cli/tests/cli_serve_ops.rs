@@ -602,6 +602,94 @@ fn a_repository_created_after_the_server_started_is_found() {
     assert_eq!(documents.as_array().unwrap().len(), 1, "{documents}");
 }
 
+/// Whoever may read from the server reads what the repository's branches and tags
+/// hold: not a stash, which holds uncommitted work, nor what a deleted branch
+/// left behind.
+#[test]
+fn a_commit_on_no_branch_or_tag_is_not_served() {
+    let fx = Fixture::new();
+    attach_source(&fx);
+    let source = fx.dir("source");
+    let sha = |rev: &str| {
+        let out = git(&source, &["rev-parse", rev]);
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let secret = "// docs/guidance/rules.md#r-1--one-rule\nfn secret() {}\n";
+    std::fs::write(source.join("a.rs"), "fn a() {}\n").unwrap();
+    git(&source, &["add", "--all"]);
+    git(&source, &["commit", "-m", "code"]);
+    git(&source, &["tag", "v1"]);
+    git(&source, &["checkout", "-b", "gone"]);
+    std::fs::write(source.join("a.rs"), secret).unwrap();
+    git(&source, &["commit", "--all", "-m", "secret"]);
+    let dangling = sha("gone");
+    git(&source, &["checkout", "main"]);
+    git(&source, &["branch", "--delete", "--force", "gone"]);
+    std::fs::write(source.join("a.rs"), secret).unwrap();
+    std::fs::write(source.join("b.rs"), secret).unwrap();
+    git(&source, &["stash", "push", "--include-untracked"]);
+
+    let served = Served::start(&fx, &[]);
+    let page = |base: &str, head: &str, media: &str| {
+        let path = "/x/citations/projects/p/tour";
+        let query = format!("?base={base}&head={head}").replace('^', "%5E");
+        served.get(&format!("{path}{query}"), media)
+    };
+    // One operation reading `rev` by each input that names a revision.
+    let calls = |rev: &str| {
+        [
+            ("tour.show", json!({ "project": "p", "head": rev })),
+            (
+                "tour.show",
+                json!({ "project": "p", "base": rev, "head": "main" }),
+            ),
+            ("citation.list", json!({ "project": "p", "at": rev })),
+            (
+                "citation.from",
+                json!({ "project": "p", "at": rev, "path": "a.rs" }),
+            ),
+            (
+                "citation.to",
+                json!({ "project": "p", "at": rev, "target": "docs/guidance/rules.md" }),
+            ),
+        ]
+    };
+    let (stash, untracked) = (sha("stash"), sha("stash^3"));
+    let short = &dangling[..12];
+    for rev in ["stash", "stash^3", &stash, &untracked, &dangling, short] {
+        for media in ["text/html", "application/json"] {
+            for (base, head) in [("main", rev), (rev, "main")] {
+                let resp = page(base, head, media);
+                assert_eq!(resp.status, 409, "{base} {head}: {}", resp.body);
+                assert!(!resp.body.contains("secret"), "{}", resp.body);
+                assert!(resp.body.contains("create a branch"), "{}", resp.body);
+            }
+        }
+        for (op, input) in calls(rev) {
+            let resp = served.post(&format!("/ops/{op}"), &input);
+            assert_eq!(resp.status, 409, "{op} {input}: {}", resp.body);
+            assert!(!resp.body.contains("secret"), "{}", resp.body);
+        }
+    }
+    let first = sha("main~1");
+    for rev in ["main", "HEAD", "v1", "v1^0", &first] {
+        for media in ["text/html", "application/json"] {
+            let resp = page("main~1", rev, media);
+            assert_eq!(resp.status, 200, "{rev}: {}", resp.body);
+        }
+        // The first commit has no `a.rs`.
+        for (op, input) in calls(rev) {
+            let resp = served.post(&format!("/ops/{op}"), &input);
+            let status = if rev == first && op == "citation.from" {
+                404
+            } else {
+                200
+            };
+            assert_eq!(resp.status, status, "{op} {input}: {}", resp.body);
+        }
+    }
+}
+
 #[test]
 fn the_tour_page_shows_the_commands_tour() {
     let fx = Fixture::new();

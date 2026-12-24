@@ -137,7 +137,7 @@
 //! links, which it asks the host for ([`Host::edges`]), each as `<li>SOURCE
 //! REL TARGET</li>`.
 //!
-//! It requires host API `^0.1.12`, the first that knows every host method it
+//! It requires host API `^0.1.15`, the first that knows every host method it
 //! calls.
 //!
 //! Its event handler records the event, refuses a document of any kind whose
@@ -805,6 +805,12 @@ fn probe(host: &mut dyn Host, input: &ProbeInput) -> Value {
             "current_branch",
             reported(host.repo_current_branch(role), |branch| json!(branch)),
         );
+        for (fact, commit) in [("reachable", rev), ("reachable_missing", "missing")] {
+            facts.insert(
+                fact,
+                reported(host.repo_reachable(role, commit), |yes| json!(yes)),
+            );
+        }
         facts.insert(
             "worktree_list",
             reported(host.worktree_list(role), |listed| {
@@ -1039,7 +1045,7 @@ impl Extension for ScenarioExtension {
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
-            api: VersionReq::parse("^0.1.12").expect("a valid range"),
+            api: VersionReq::parse("^0.1.15").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
                 self.op("echo", false, echo_input.clone(), object(&["text"])),

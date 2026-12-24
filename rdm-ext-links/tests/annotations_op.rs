@@ -169,4 +169,8 @@ impl rdm_kernel::source::ChangeSource for ChangeSourceOver {
     fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
         Ok(None)
     }
+
+    fn is_reachable(&self, _commit: &str) -> rdm_kernel::Result<bool> {
+        Ok(true)
+    }
 }

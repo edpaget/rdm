@@ -1778,6 +1778,10 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
         Ok(self.changes(role)?.current_branch()?)
     }
 
+    fn repo_reachable(&self, role: RepoRole, commit: &str) -> Result<bool> {
+        Ok(self.changes(role)?.is_reachable(commit)?)
+    }
+
     fn worktree_list(&self, role: RepoRole) -> Result<Vec<LinkedWorktree>> {
         Ok(self.worktrees(role)?.linked_worktrees()?)
     }

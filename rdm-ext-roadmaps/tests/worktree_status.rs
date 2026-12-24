@@ -368,6 +368,10 @@ impl ChangeSource for MergedCheckout {
     fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
         Ok(Some("roadmap/gates".to_string()))
     }
+
+    fn is_reachable(&self, _: &str) -> rdm_kernel::Result<bool> {
+        Ok(true)
+    }
 }
 
 impl WorktreeRepo for MergedCheckout {

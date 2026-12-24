@@ -92,6 +92,14 @@ impl ChangeSource for RecordingSource {
             .push("current_branch".to_string());
         Ok(Some("feature".to_string()))
     }
+
+    fn is_reachable(&self, commit: &str) -> rdm_kernel::Result<bool> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("is_reachable {commit}"));
+        Ok(commit.ends_with("top"))
+    }
 }
 
 /// The role `input.role` names (`source` unless it says `checkout`).
@@ -121,7 +129,10 @@ fn use_source(input: Value, host: &mut dyn Host) -> Result<Value, ExtensionError
         other => panic!("expected files, got {other:?}"),
     };
     let diff = host.repo_diff(role, &format!("{rev}~1"), &rev, "src/lib.rs")?;
-    Ok(json!({ "rev_parse": parsed, "read": read, "list": list, "diff": diff }))
+    let reachable = host.repo_reachable(role, &rev)?;
+    Ok(json!({
+        "rev_parse": parsed, "read": read, "list": list, "diff": diff, "reachable": reachable,
+    }))
 }
 
 /// A workspace with `source` attached as role `role`'s `changes` facet.
@@ -161,6 +172,7 @@ fn answers(rev: &str) -> Value {
         "read": format!("blob {rev}:src/lib.rs"),
         "list": [format!("src/{rev}.rs id-of-{rev}")],
         "diff": format!("diff {rev}~1..{rev} src/lib.rs"),
+        "reachable": rev == "top",
     })
 }
 
@@ -170,6 +182,7 @@ fn calls_for(rev: &str) -> Vec<String> {
         format!("read_at {rev} src/lib.rs"),
         format!("list_at {rev} src"),
         format!("unified_diff {rev}~1 {rev} src/lib.rs"),
+        format!("is_reachable {rev}"),
     ]
 }
 
@@ -255,6 +268,11 @@ fn record_refusals(refusals: &Refusals, host: &mut dyn Host) {
                 host.repo_current_branch(role).map(|_| ()),
             ),
             (
+                "repo_reachable",
+                RepoFacet::Changes,
+                host.repo_reachable(role, "a").map(|_| ()),
+            ),
+            (
                 "worktree_list",
                 RepoFacet::Worktrees,
                 host.worktree_list(role).map(|_| ()),
@@ -321,6 +339,7 @@ fn without_a_source_every_method_is_refused_top_level_and_nested() {
         "repo_diff",
         "repo_merge_base",
         "repo_current_branch",
+        "repo_reachable",
         "worktree_list",
         "worktree_status",
         "worktree_head",

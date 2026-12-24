@@ -4,12 +4,13 @@
 use rdm_extkit::source::attached;
 use rdm_extkit::status::{default_branch, source_default_branch};
 use rdm_host::{ExtensionError, Host, HostStore, RepoFacet, RepoRole};
-use rdm_kernel::source::{ChangeSource, SourceRepo};
+use rdm_kernel::source::ChangeSource;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::KIT;
 use crate::error::{Error, Result};
+use crate::revision;
 
 /// What names a range. An item goes with neither revision.
 #[derive(Debug, Default)]
@@ -48,32 +49,24 @@ pub(crate) fn resolve(
         source_default_branch(&store, project, Some(&configured))
     };
     let source = attached(host).map_err(no_source)?;
-    let head = asked.head.as_deref().unwrap_or("HEAD");
-    Ok(between(&source, asked.base.as_deref(), head, &branch)?)
+    let (base, head) = (asked.base.as_deref(), asked.head.as_deref());
+    Ok(between(&source, base, head, &branch)?)
 }
 
-/// The range from `base`, else from where `head` left `branch`, to `head`.
+/// The range from `base`, else from where `head` left `branch`, to `head`, else
+/// to `HEAD`.
 fn between(
     source: &impl ChangeSource,
     base: Option<&str>,
-    head: &str,
+    head: Option<&str>,
     branch: &str,
 ) -> Result<Range> {
-    let named = |rev: &str, input| {
-        source
-            .rev_parse(rev)?
-            .ok_or_else(|| Error::RevisionMissing {
-                rev: rev.to_string(),
-                location: location(source),
-                input,
-            })
-    };
-    let sha = named(head, "head")?;
+    let sha = revision::resolve(source, head, "head")?;
     let Some(base) = base else {
         let base = source
             .merge_base(branch, &sha)?
             .ok_or_else(|| Error::NoCommonBase {
-                head: head.to_string(),
+                head: head.unwrap_or("HEAD").to_string(),
                 branch: branch.to_string(),
             })?;
         return Ok(Range {
@@ -82,7 +75,7 @@ fn between(
             note: None,
         });
     };
-    let base = named(base, "base")?;
+    let base = revision::resolve(source, Some(base), "base")?;
     let note = if base == sha {
         None
     } else {
@@ -104,13 +97,6 @@ fn between(
         head: sha,
         note,
     })
-}
-
-/// Where `source` is, for a reader.
-pub(crate) fn location(source: &impl SourceRepo) -> String {
-    source
-        .location()
-        .unwrap_or_else(|| "the source repository".to_string())
 }
 
 /// The range `item` is reviewed at, as the extension that knows it says.

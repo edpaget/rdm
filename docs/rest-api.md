@@ -283,9 +283,16 @@ that repository, and operations answer with content from it: a
 `review.comment` with `path` and `quote`, for one, reports the text around
 each match of an ambiguous quote, at any revision a `change/` review names.
 [The tour of a change](#the-tour-of-a-change) and its page show the changed
-lines of any range. Whoever may read from the server can read that repository's
-committed files, so configure a local `source.repo` on a server only when its
-clients may.
+lines of any range, and the `citation.*` operations the comments of any commit.
+Whoever may read from the server can read that repository's committed files, so
+configure a local `source.repo` on a server only when its clients may.
+
+A repository holds commits that no branch or tag leads to: a stash, which is
+uncommitted work, untracked files included, and what a rebase or a deleted
+branch left behind. `tour.show`, its page and `citation.*` refuse a revision
+that names one, `409`. Other operations that take a revision do not:
+`guidance.list` and `guidance.show` return guidance documents, and
+`review.comment` text around a quote, from any commit in the repository.
 
 A refusal is `403`, and its detail names the command to run at the server's
 shell instead. The plan-repo allowlist:
@@ -964,14 +971,19 @@ range the client names. That includes the whole text of every file the range
 adds or deletes, and an early enough `base` adds nearly all of them. The page and
 `tour.show` need the [level](#access-levels) `read`, as everything does that
 changes nothing. So treat it as [`/ops`](#policy): whoever may read from the
-server can read the committed files of the configured `source.repo`. What is not
-committed is never served.
+server can read the committed files of the configured `source.repo`.
+
+**It serves only what a branch or tag leads to.** A revision has to be in the
+history of a branch, a remote-tracking branch, a tag or the source's `HEAD`.
+Any other commit is refused, though the repository holds it: one behind a
+stash, whose uncommitted work would be served, and one that a rebase or a
+deleted branch left behind.
 
 | Status | When |
 |--------|------|
 | `200` | the tour, or the form |
 | `404` | the project does not exist, or a revision does not resolve |
-| `409` | the project has no source repository the server can read, or no `base` was given and there is no common one |
+| `409` | the project has no source repository the server can read; a revision names a commit on no branch or tag; or no `base` was given and there is no common one |
 
 A refused page is the form with the reason.
 

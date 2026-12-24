@@ -81,6 +81,11 @@ impl ChangeSource for CountingSource {
         self.read();
         Ok(None)
     }
+
+    fn is_reachable(&self, _commit: &str) -> rdm_kernel::Result<bool> {
+        self.read();
+        Ok(true)
+    }
 }
 
 /// A plan repo with one submitted change review requesting changes, whose

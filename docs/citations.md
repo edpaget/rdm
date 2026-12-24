@@ -55,7 +55,7 @@ An item is what the language definition calls one. For Rust that is a function, 
 
 ## Which files are read
 
-rdm reads one commit, never the working tree: `HEAD` of the project's source repository, or the revision `--at` names. Inside a worktree of the project that is the worktree's own `HEAD`. The source repository is the one rdm resolves for the project everywhere else: the checkout the command runs in when it is the project's source, else the project's configured local `source.repo`.
+rdm reads one commit, never the working tree: `HEAD` of the project's source repository, or the revision `--at` names, which has to be in the history of a branch, a remote-tracking branch, a tag or `HEAD`. Inside a worktree of the project that is the worktree's own `HEAD`. The source repository is the one rdm resolves for the project everywhere else: the checkout the command runs in when it is the project's source, else the project's configured local `source.repo`.
 
 Every file of that commit is searched but markdown files, symlinks and submodules. A file rdm cannot search is counted by reason and extension, never reported as citing nothing:
 
@@ -152,6 +152,7 @@ Every refusal exits 1:
 | `citations.project-not-found` | The plan repo has no such project |
 | `citations.no-source-repo` | The project has no source repository on this machine, or this rdm is built without `git` |
 | `citations.revision-missing` | The source repository does not hold the revision |
+| `citations.revision-unreachable` | `--at` names a commit on no branch or tag that is not part of `HEAD`, such as a stash. Create a branch at it to read it |
 | `citations.invalid-location` | `citations.documents` is not a valid glob |
 | `citations.not-a-document` | `to` was given a path that is no markdown file `citations.documents` matches |
 | `citations.file-missing` | `from` was given a path the revision does not hold |

@@ -13,8 +13,8 @@
 //! is kept for the life of the instance (`ReadCache`).
 //!
 //! Everything else spawns `git`, and every spawn uses a **read-only**
-//! subcommand — `rev-parse`, `merge-base`, `ls-tree`, `cat-file`, or `diff` —
-//! but that list is only the starting point. Revision operands are rejected if
+//! subcommand — `rev-parse`, `rev-list`, `merge-base`, `ls-tree`, `cat-file`, or
+//! `diff` — but that list is only the starting point. Revision operands are rejected if
 //! option-shaped, command-specific option boundaries prevent reinterpretation,
 //! and file/diff reads resolve operands to commits before constructing
 //! object/range expressions.
@@ -493,6 +493,23 @@ pub fn merge_base_argv(a: &str, b: &str) -> Vec<String> {
     ]
 }
 
+/// The argv [`GitSourceRepo`]'s [`ChangeSource::is_reachable`] builds: it
+/// prints `commit`, a full hash, or an ancestor of it, unless all of them are in
+/// the history of a branch, a remote-tracking branch, a tag or `head`.
+///
+/// `git` walks from the refs back to the date of `commit`, so a recent commit
+/// takes a few milliseconds and the first one of a long history a full walk.
+#[must_use]
+pub fn unreachable_argv(commit: &str, head: Option<&str>) -> Vec<String> {
+    let refs = ["--not", "--branches", "--remotes", "--tags"];
+    ["rev-list", "--max-count=1", commit]
+        .into_iter()
+        .chain(refs)
+        .chain(head)
+        .map(str::to_string)
+        .collect()
+}
+
 /// The argv [`GitSourceRepo::read_at`] builds to read the object `id`, a full
 /// hash, where `gix` does not find it.
 ///
@@ -847,6 +864,16 @@ impl ChangeSource for GitSourceRepo {
     fn current_branch(&self) -> Result<Option<String>> {
         crate::current_branch_at(&self.root)
     }
+
+    fn is_reachable(&self, commit: &str) -> Result<bool> {
+        let Some(commit) = self.rev_parse(commit)? else {
+            return Ok(false);
+        };
+        // There is none on a branch without a commit.
+        let head = self.rev_parse("HEAD")?;
+        let found = run_or_fail(&self.root, &unreachable_argv(&commit, head.as_deref()))?;
+        Ok(found.is_empty())
+    }
 }
 
 #[cfg(test)]
@@ -859,20 +886,28 @@ mod tests {
     /// The complete set of git subcommands this module is permitted to run.
     /// Adding to it is a deliberate act: the port is read-only by
     /// construction, and this is where that construction is enforced.
-    const READ_ONLY_COMMANDS: &[&str] = &["rev-parse", "merge-base", "cat-file", "diff", "ls-tree"];
+    const READ_ONLY_COMMANDS: &[&str] = &[
+        "rev-parse",
+        "rev-list",
+        "merge-base",
+        "cat-file",
+        "diff",
+        "ls-tree",
+    ];
 
     #[test]
     fn every_built_argv_starts_with_a_read_only_subcommand() {
         let argvs = vec![
             rev_parse_argv("HEAD"),
             merge_base_argv("main", "topic"),
+            unreachable_argv("abc123", Some("def456")),
             cat_file_argv(Kind::Blob, "abc123"),
             position_argv(),
             unified_diff_argv("base", "head", "src/lib.rs"),
             ls_tree_kind_argv("abc123", "src/lib.rs"),
             ls_tree_files_argv("abc123", "src/dir"),
         ];
-        assert_eq!(argvs.len(), 7);
+        assert_eq!(argvs.len(), 8);
         let mut diff_argvs = 0;
         for argv in &argvs {
             let subcommand = argv.first().map(String::as_str).unwrap_or_default();
@@ -908,6 +943,7 @@ mod tests {
         let joined = [
             rev_parse_argv("HEAD"),
             merge_base_argv("a", "b"),
+            unreachable_argv("a", Some("b")),
             cat_file_argv(Kind::Blob, "a"),
             position_argv(),
             unified_diff_argv("a", "b", "p"),
@@ -953,6 +989,92 @@ mod tests {
         assert_eq!(repo.rev_parse(&head[..7]).unwrap().unwrap(), head);
         assert_eq!(repo.rev_parse("topic").unwrap().unwrap(), head);
         assert_eq!(repo.current_branch().unwrap().unwrap(), "topic");
+    }
+
+    /// Whether the commit `rev` names in the repository at `dir` is
+    /// reachable.
+    fn reachable(dir: &Path, rev: &str) -> bool {
+        let repo = GitSourceRepo::new(dir);
+        let commit = repo.rev_parse(rev).unwrap();
+        repo.is_reachable(&commit.unwrap_or_else(|| panic!("{rev} names no commit")))
+            .unwrap()
+    }
+
+    /// A commit of `HEAD`'s files that nothing names, on top of `HEAD`.
+    fn dangling(dir: &Path) -> String {
+        let args = ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "dangling"];
+        let made = git_test_support::git(dir, &args).stdout;
+        String::from_utf8(made).unwrap().trim().to_string()
+    }
+
+    #[test]
+    fn a_commit_is_reachable_from_a_branch_a_tag_or_head_only() {
+        let dir = seed();
+        let p = dir.path();
+        std::fs::write(p.join("a.txt"), "not committed\n").unwrap();
+        std::fs::write(p.join("secret.txt"), "not tracked\n").unwrap();
+        git(p, &["stash", "push", "--include-untracked"]);
+        // Neither the first commit after the stash nor its parent is it.
+        git(p, &["commit", "--allow-empty", "-m", "later"]);
+        for rev in ["HEAD", "main", "topic", "topic~1", "stash^1"] {
+            assert!(reachable(p, rev), "{rev}");
+        }
+        for rev in ["stash", "stash@{0}", "stash^2", "stash^3", &dangling(p)] {
+            assert!(!reachable(p, rev), "{rev}");
+        }
+
+        // Each kind of ref, and a HEAD on none, alone holds a commit.
+        for update in [
+            &["update-ref", "refs/remotes/origin/there"][..],
+            &["tag"],
+            &["tag", "--annotate", "--message", "m"],
+            &["branch"],
+        ] {
+            let commit = dangling(p);
+            let (name, args) = match update {
+                ["tag", ..] => ("v1", [update, &["v1", &commit]].concat()),
+                ["branch"] => ("kept", vec!["branch", "kept", &commit]),
+                _ => ("origin/there", [update, &[&commit]].concat()),
+            };
+            assert!(!reachable(p, &commit), "{update:?}");
+            git(p, &args);
+            assert!(reachable(p, name), "{update:?}");
+            assert!(reachable(p, &commit), "{update:?}");
+            match update[0] {
+                "tag" => git(p, &["tag", "--delete", name]),
+                "branch" => git(p, &["branch", "--delete", "--force", name]),
+                _ => git(p, &["update-ref", "-d", update[1]]),
+            }
+        }
+        let commit = dangling(p);
+        git(p, &["checkout", "--detach", &commit]);
+        assert!(reachable(p, &commit));
+        // Something else that names it does not count.
+        git(p, &["checkout", "topic"]);
+        git(p, &["update-ref", "refs/notes/x", &commit]);
+        assert!(!reachable(p, &commit));
+    }
+
+    #[test]
+    fn reachability_is_answered_in_unusual_repositories() {
+        let dir = seed();
+        let p = dir.path();
+        let topic = GitSourceRepo::new(p).rev_parse("topic").unwrap().unwrap();
+        // A branch with no commit yet, and a remote whose branch is gone.
+        git(p, &["checkout", "--orphan", "empty"]);
+        let gone = ["refs/remotes/origin/HEAD", "refs/remotes/origin/gone"];
+        git(p, &["symbolic-ref", gone[0], gone[1]]);
+        assert_eq!(GitSourceRepo::new(p).rev_parse("HEAD").unwrap(), None);
+        assert!(reachable(p, "topic"));
+        git(p, &["branch", "--delete", "--force", "topic"]);
+        assert!(!reachable(p, &topic));
+
+        let repo = GitSourceRepo::new(p);
+        assert!(!repo.is_reachable(&"1".repeat(40)).unwrap());
+        assert!(!repo.is_reachable("no-such-rev").unwrap());
+        for option in ["--all", "-1"] {
+            assert!(repo.is_reachable(option).is_err(), "{option:?}");
+        }
     }
 
     #[test]
@@ -1526,6 +1648,7 @@ mod tests {
         let _ = repo.list_at("main", "").unwrap();
         let _ = repo.unified_diff(&base, &before_head, "a.txt").unwrap();
         let _ = repo.current_branch().unwrap();
+        let _ = repo.is_reachable(&base).unwrap();
         let _ = repo.location();
 
         assert_eq!(repo.rev_parse("HEAD").unwrap().unwrap(), before_head);

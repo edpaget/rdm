@@ -11,7 +11,7 @@ mod sandbox;
 #[path = "support/source_repos.rs"]
 mod source_repos;
 use sandbox::git_test_support::git;
-use source_repos::{Repos, commit, head, json_of};
+use source_repos::{Repos, commit, head, json_of, write};
 
 const LANDING: &str = "\
 # Landing
@@ -414,6 +414,36 @@ fn a_file_that_moved_or_is_a_submodule_or_changed_its_mode_has_no_line() {
 }
 
 #[test]
+fn what_no_branch_or_tag_holds_is_not_shown() {
+    let repos = landing();
+    let first = head(&repos.source);
+    let second = repos.commit(&[("src/a.rs", &NOTE.replace("one", "two"))]);
+    write(&repos.source, &[("src/draft.rs", "fn secret() {}\n")]);
+    git(&repos.source, &["stash", "push", "--include-untracked"]);
+    for args in [["--head", "stash^3"], ["--base", "stash"]] {
+        let stderr = repos.refused(&args);
+        assert!(stderr.contains(&format!("`{}`", args[1])), "{stderr}");
+        assert!(stderr.contains("create a branch"), "{stderr}");
+    }
+    // What it says to do.
+    git(&repos.source, &["branch", "draft", "stash^3"]);
+    let tour = repos.json(&["--base", &first, "--head", "draft"]);
+    let file = &tour["not_explained"]["code"][0];
+    assert_eq!(file["path"], "src/draft.rs", "{tour:#}");
+
+    // A checkout on no branch shows its own commit, and a full hash works.
+    git(&repos.source, &["checkout", "--detach"]);
+    let detached = repos.commit(&[("src/more.rs", "fn more() {}\n")]);
+    let tour = repos.json(&[]);
+    assert_eq!(
+        (&tour["base"], &tour["head"]),
+        (&json!(second), &json!(detached))
+    );
+    assert_eq!(repos.json(&["--head", &detached]), tour);
+    assert_eq!(repos.json(&["--base", &second]), tour);
+}
+
+#[test]
 fn a_question_that_cannot_be_answered_is_refused() {
     let repos = landing();
     let stderr = repos.refused(&["--base", "nowhere"]);
@@ -421,7 +451,8 @@ fn a_question_that_cannot_be_answered_is_refused() {
     let stderr = repos.refused(&["--head", "nowhere"]);
     assert!(stderr.contains("`nowhere`"), "{stderr}");
     git(&repos.source, &["checkout", "--orphan", "alone"]);
-    repos.commit(&[("src/a.rs", NOTE)]);
+    // Of other files than the first commit, or it could be the same one.
+    repos.commit(&[("src/a.rs", &NOTE.replace("one", "two"))]);
     git(&repos.source, &["checkout", "main"]);
     let stderr = repos.refused(&["--head", "alone"]);
     assert!(stderr.contains("--base"), "{stderr}");

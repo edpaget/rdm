@@ -20,6 +20,8 @@ A tour compares two commits of the project's source repository, never the workin
 - `--base` is the revision to compare it with, directly. When it is absent, it is the commit where the head left the source's default branch.
 - `--on <phase|task>` takes both from the item's review source, as `rdm review source --on` prints them. It needs the item's worktree, and cannot be combined with the other two.
 
+A revision you name has to be in the history of a branch, a remote-tracking branch, a tag or `HEAD`. Others are refused, such as a stash: over HTTP the same operation answers whoever may read from the server, and a stash is uncommitted work. To see the tour of one, create a branch at it.
+
 A base that is not an ancestor of the head has changes of its own, and the tour shows those reversed. It says so in a note, and names the commit the two share: with that as `--base` they are gone.
 
 ## Which changes it shows
@@ -198,6 +200,7 @@ Every refusal exits 1. The refusals of [`rdm citation`](citations.md#errors) abo
 | Code | Cause |
 |---|---|
 | `citations.revision-missing` | The source repository does not hold the base or the head |
+| `citations.revision-unreachable` | The base or the head is a commit on no branch or tag, and not part of `HEAD` |
 | `citations.no-common-base` | No base was given, and the head has no commit in common with the default branch |
 | `citations.no-review-source` | `--on` in a build without worktrees, or where there are none, such as over HTTP |
 

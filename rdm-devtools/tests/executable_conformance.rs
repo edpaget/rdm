@@ -161,6 +161,8 @@ fn every_read_host_method_with_a_workspace() {
         ]}})
     );
     assert_eq!(source["rev_parse_failing"]["err"]["code"], "host.kernel");
+    assert_eq!(source["reachable"], json!({ "ok": true }));
+    assert_eq!(source["reachable_missing"], json!({ "ok": false }));
     assert_eq!(
         source["worktree_resolve_commit"]["err"]["code"],
         "host.kernel"

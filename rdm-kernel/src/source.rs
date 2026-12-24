@@ -377,7 +377,7 @@ impl<T: SourceRepo + ?Sized> SourceRepo for &T {
     }
 }
 
-/// The history extension of the source port: two read-only queries that
+/// The history extension of the source port: the read-only queries that
 /// resolving a revision, reading a path and diffing a path cannot answer.
 ///
 /// - [`Self::merge_base`] is the best common ancestor of two revisions —
@@ -388,11 +388,13 @@ impl<T: SourceRepo + ?Sized> SourceRepo for &T {
 ///   revision was given. A revision resolves to a SHA, not to a branch name,
 ///   and on an unborn orphan branch the name exists while `HEAD` does not
 ///   resolve.
+/// - [`Self::is_reachable`] is whether a commit belongs to what the
+///   repository shows of itself. It holds others too, such as a stash.
 ///
 /// They live on their own trait rather than on [`SourceRepo`] so the base
 /// port stays the operations every source reader needs; only a
-/// consumer that needs history bounds on this one. Like the port, both
-/// queries take `&self` and return data: neither writes.
+/// consumer that needs history bounds on this one. Like the port, every
+/// query takes `&self` and returns data: none writes.
 pub trait ChangeSource: SourceRepo {
     /// The best common ancestor of `a` and `b`, as a full commit SHA, or
     /// `None` when the two histories share none.
@@ -410,6 +412,23 @@ pub trait ChangeSource: SourceRepo {
     ///
     /// Returns an error when the repository cannot be queried at all.
     fn current_branch(&self) -> Result<Option<String>>;
+
+    /// Whether `commit`, a full SHA as [`SourceRepo::rev_parse`] answers, is
+    /// a branch, a remote-tracking branch, a tag or `HEAD`, or an ancestor
+    /// of one.
+    ///
+    /// A repository also holds commits that are not, and `rev_parse` resolves
+    /// them: what `git stash` set aside, uncommitted work included, and what
+    /// a rebase or a deleted branch left behind. A consumer that shows a
+    /// repository to others asks this of a revision they name before it reads
+    /// anything there. `false` for a commit the repository does not have.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the repository cannot be queried at all.
+    /// Also returns [`crate::error::Error::InvalidRevisionInput`] for
+    /// option-shaped input, before any subprocess.
+    fn is_reachable(&self, commit: &str) -> Result<bool>;
 }
 
 /// One linked worktree a source repository has registered.

@@ -290,6 +290,9 @@ impl ChangeSource for FakeRepo {
     fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
         Ok(Some("main".to_string()))
     }
+    fn is_reachable(&self, commit: &str) -> rdm_kernel::Result<bool> {
+        Ok(commit == "HEAD")
+    }
 }
 
 impl WorktreeRepo for FakeRepo {

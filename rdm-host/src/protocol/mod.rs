@@ -120,6 +120,9 @@ pub mod method {
     pub const REPO_MERGE_BASE: &str = "host/repo-merge-base";
     /// [`Host::repo_current_branch`](crate::host_api::Host::repo_current_branch).
     pub const REPO_CURRENT_BRANCH: &str = "host/repo-current-branch";
+    /// [`Host::repo_reachable`](crate::host_api::Host::repo_reachable)
+    /// (protocol 0.1.15).
+    pub const REPO_REACHABLE: &str = "host/repo-reachable";
     /// [`Host::worktree_list`](crate::host_api::Host::worktree_list).
     pub const WORKTREE_LIST: &str = "host/worktree-list";
     /// [`Host::worktree_status`](crate::host_api::Host::worktree_status).

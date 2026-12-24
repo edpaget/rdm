@@ -90,6 +90,12 @@ impl ChangeSource for HostChangeSource<'_> {
             .repo_current_branch(self.role)
             .map_err(kernel_error)
     }
+
+    fn is_reachable(&self, commit: &str) -> rdm_kernel::Result<bool> {
+        self.host
+            .repo_reachable(self.role, commit)
+            .map_err(kernel_error)
+    }
 }
 
 /// A [`WorktreeRepo`] over role `role`'s `worktrees` facet.

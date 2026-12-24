@@ -63,7 +63,8 @@ An extension describes itself with a `Manifest`, read once, at registration:
   `contributed`, `0.1.11` a manifest's `slots` and a route's `title`,
   `0.1.12` `last_changes`, the last commit of each of several documents,
   `0.1.13` the error class `upstream`, `0.1.14` the `heading` of an edge's
-  `code` target, `0.1.15` the `id` of each entry `repo_list` lists;
+  `code` target, `0.1.15` the `id` of each entry `repo_list` lists and
+  `repo_reachable`;
   `^0.1` still matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, one that decodes edges against the
   `0.1.4` schema on a `part` target, and one that decodes them against the
@@ -520,7 +521,9 @@ An extension's `call(op, input, host)` reaches everything through
   [Workspace ports](#workspace-ports): `repo_rev_parse`, `repo_read`,
   `repo_list` (every file beneath a directory at a revision, read from the
   object database; since host API `0.1.9`), `repo_diff`, `repo_merge_base`,
-  `repo_current_branch` (the `changes` facet); `worktree_list`,
+  `repo_current_branch`, `repo_reachable` (whether a branch, a
+  remote-tracking branch, a tag or `HEAD` leads to a commit; since host API
+  `0.1.15`) (the `changes` facet); `worktree_list`,
   `worktree_status`, `worktree_branch`,
   `worktree_head`, `worktree_resolve_commit`, `worktree_is_ancestor`,
   `worktree_merge_base`, `worktree_changed_paths`, `worktree_diff`,
@@ -735,6 +738,12 @@ project's configured local `source.repo`, never the server's cwd, else the
 note why there is none as its location — and where the plan repo is; it has
 no checkout, so a `checkout` read fails with
 `NoRepository { role, facet }`. Event deliveries may read the workspace.
+
+An operation that reads the source repository at a revision its caller names
+answers whoever may read from the server, unless it is local or changes
+something. `repo_rev_parse` resolves a stash like any other commit, so such an
+operation should ask `repo_reachable` first, and refuse what no branch or tag
+leads to.
 
 **Local operations.** An operation whose hints set `local` acts on the
 machine the adapter runs on: it writes files outside the plan repo,

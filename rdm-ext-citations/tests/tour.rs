@@ -608,6 +608,44 @@ fn a_range_starts_where_the_head_left_the_default_branch_unless_told() {
 }
 
 #[test]
+fn a_commit_on_no_branch_or_tag_is_not_shown() {
+    let mut tour = Tour::new(&[("a.rs", "one();\n")], &[("a.rs", "two();\n")]);
+    tour.unreachable = vec![HEAD];
+    // What is checked out is, whatever names it.
+    assert_eq!(tour.show()["head"], HEAD);
+    for (op, input, with) in [
+        ("tour.show", json!({ "head": HEAD }), "head"),
+        ("tour.show", json!({ "base": HEAD, "head": BASE }), "base"),
+        ("citation.list", json!({ "at": HEAD }), "at"),
+        ("citation.from", json!({ "at": HEAD, "path": "a.rs" }), "at"),
+        (
+            "citation.to",
+            json!({ "at": HEAD, "target": "docs/a.md" }),
+            "at",
+        ),
+    ] {
+        let refused = tour.call(op, input.clone()).unwrap_err();
+        assert_eq!(
+            (refused.code.as_str(), refused.class),
+            ("citations.revision-unreachable", ErrorClass::Refused),
+            "{op} {input}"
+        );
+        let named = format!("`{with}`");
+        assert!(refused.message.contains(&named), "{}", refused.message);
+    }
+    for (op, input) in [
+        ("tour.show", json!({ "base": BASE, "head": BASE })),
+        ("citation.list", json!({ "at": BASE })),
+    ] {
+        tour.call(op, input).unwrap();
+    }
+    // The range of an item is one that its worktree holds, not the caller's.
+    tour.review_source = Some(Ok(json!({ "base": BASE, "head": HEAD })));
+    let shown = tour.answer(json!({ "on": "task/a" }));
+    assert_eq!(shown.output["head"], HEAD);
+}
+
+#[test]
 fn a_base_the_head_does_not_contain_is_noted() {
     let mut tour = Tour::new(&[("a.txt", "a\n")], &[]);
     let input = json!({ "base": BASE, "head": HEAD });

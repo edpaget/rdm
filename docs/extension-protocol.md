@@ -146,7 +146,8 @@ with it on the whole [`host/edges`](#calls) answer. The version stays within
 git object, a submodule's commit. An older child ignores it, and an older host
 sends none, so the change is additive. An extension that compares two
 revisions by it should require `"^0.1.15"`, and must still take an absent `id`
-as unknown.
+as unknown. It also adds the method `host/repo-reachable`; an extension that
+calls it should require the same.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -1490,6 +1491,7 @@ attach fails with `no-repository`.
 | `host/repo-diff` | `{role, base, head, path}` | string or `null` |
 | `host/repo-merge-base` | `{role, a, b}` | string or `null` |
 | `host/repo-current-branch` | `{role}` | string or `null` |
+| `host/repo-reachable` | `{role, commit}` | boolean: whether `commit`, a full hash, is in the history of a branch, a remote-tracking branch, a tag or `HEAD` (0.1.15) |
 | `host/worktree-list` | `{role}` | array of **LinkedWorktree** |
 | `host/worktree-status` | `{role, checkout}` | string |
 | `host/worktree-branch` | `{role, checkout}` | string or `null` |

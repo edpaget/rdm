@@ -32,6 +32,15 @@ pub enum Error {
         /// The input that names it.
         input: &'static str,
     },
+    /// A revision in the history of no branch and no tag, nor of `HEAD`.
+    RevisionUnreachable {
+        /// The revision as given.
+        rev: String,
+        /// The repository it is in.
+        location: String,
+        /// The input that names it.
+        input: &'static str,
+    },
     /// A range whose base is to be found, between revisions with no common
     /// ancestor.
     NoCommonBase {
@@ -106,6 +115,16 @@ impl fmt::Display for Error {
                 f,
                 "the revision `{rev}` is not in {location} — fetch it, or name another with \
                  `{input}`"
+            ),
+            Error::RevisionUnreachable {
+                rev,
+                location,
+                input,
+            } => write!(
+                f,
+                "the revision `{rev}` is in {location} but on no branch, remote-tracking branch \
+                 or tag, so what it holds is not shown — create a branch at it, or name another \
+                 with `{input}`"
             ),
             Error::NoCommonBase { head, branch } => write!(
                 f,
@@ -185,6 +204,7 @@ impl From<Error> for ExtensionError {
             Error::Core(err) => return KIT.core(err),
             Error::NoSourceRepo { .. } => ("no-source-repo", ErrorClass::Refused),
             Error::RevisionMissing { .. } => ("revision-missing", ErrorClass::NotFound),
+            Error::RevisionUnreachable { .. } => ("revision-unreachable", ErrorClass::Refused),
             Error::NoCommonBase { .. } => ("no-common-base", ErrorClass::Refused),
             Error::NoReviewSource { .. } => ("no-review-source", ErrorClass::Refused),
             Error::InvalidLocation { .. } => ("invalid-location", ErrorClass::InvalidInput),
@@ -223,6 +243,16 @@ mod tests {
                 "citations.revision-missing",
                 ErrorClass::NotFound,
                 &["`v9`", "/src/demo", "`at`"],
+            ),
+            (
+                Error::RevisionUnreachable {
+                    rev: text("stash"),
+                    location: text("/src/demo"),
+                    input: "head",
+                },
+                "citations.revision-unreachable",
+                ErrorClass::Refused,
+                &["`stash`", "/src/demo", "create a branch", "`head`"],
             ),
             (
                 Error::NoCommonBase {

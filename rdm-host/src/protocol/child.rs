@@ -26,11 +26,11 @@ use super::methods::{
     PathExistsParams, PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams,
     RelocateParams, RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams,
     RepoDistinctErrorParams, RepoItemParams, RepoListParams, RepoLocationParams,
-    RepoMergeBaseParams, RepoReadParams, RepoRevParseParams, ResolveRevisionParams,
-    TagCountsParams, WireResult, WorktreeBranchParams, WorktreeCanonicalPathParams,
-    WorktreeChangedPathsParams, WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams,
-    WorktreeIsAncestorParams, WorktreeListParams, WorktreeMergeBaseParams,
-    WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
+    RepoMergeBaseParams, RepoReachableParams, RepoReadParams, RepoRevParseParams,
+    ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
+    WorktreeCanonicalPathParams, WorktreeChangedPathsParams, WorktreeCommonDirParams,
+    WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams, WorktreeListParams,
+    WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
 };
 use super::wire::{
     WireDirEntry, WireEdge, WireError, WireLastChanges, WireLinkedWorktree, WireListedDoc,
@@ -733,6 +733,16 @@ impl<R: BufRead, W: Write> Host for RemoteHost<'_, R, W> {
         self.host(
             method::REPO_CURRENT_BRANCH,
             &RepoCurrentBranchParams { role },
+        )
+    }
+
+    fn repo_reachable(&self, role: RepoRole, commit: &str) -> Result<bool> {
+        self.host(
+            method::REPO_REACHABLE,
+            &RepoReachableParams {
+                role,
+                commit: commit.to_string(),
+            },
         )
     }
 

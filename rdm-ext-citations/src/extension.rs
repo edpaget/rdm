@@ -20,6 +20,7 @@ use rdm_host::{
 use rdm_kernel::edge::EdgeFilter;
 use rdm_kernel::kind::SRC;
 use rdm_kernel::link::{CodeFragment, Link};
+use rdm_kernel::source::ChangeSource;
 use rdm_kernel::store::Store;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,7 +32,7 @@ use crate::lookup::{self, Target};
 use crate::range::{self, Asked, Range};
 use crate::scan::Scan;
 use crate::tour_json::{LinkedFromJson, OmittedJson, TourJson};
-use crate::{KIT, display, page, tour, tour_display};
+use crate::{KIT, display, page, revision, tour, tour_display};
 
 /// The built-in `citations` extension, over the languages it reads.
 #[derive(Debug)]
@@ -374,6 +375,17 @@ fn missing(target: &TargetJson, revision: &str) -> Option<(&'static str, String)
 }
 
 impl CitationsExtension {
+    /// The revision `at` of `source`, or its `HEAD`, for a lookup.
+    fn scan<'a, S: ChangeSource>(
+        &'a self,
+        source: &'a S,
+        documents: &'a Pattern,
+        at: Option<&str>,
+    ) -> Result<Scan<'a, S>> {
+        let revision = revision::resolve(source, at, "at")?;
+        Scan::open(source, &self.languages, documents, revision, "at")
+    }
+
     fn to(
         &self,
         input: &ToInput,
@@ -382,13 +394,7 @@ impl CitationsExtension {
         let documents = documents(&HostStore::new(host), &input.project)?;
         let target = Target::parse(&input.target, &documents)?;
         let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
-        let scan = Scan::open(
-            &source,
-            &self.languages,
-            &documents,
-            input.at.as_deref(),
-            "at",
-        )?;
+        let scan = self.scan(&source, &documents, input.at.as_deref())?;
         let found = lookup::to(&scan, &documents, target)?;
         if let Some((code, message)) = missing(&found.target, &found.revision) {
             host.warn(KIT.warning(code, message));
@@ -403,13 +409,7 @@ impl CitationsExtension {
     ) -> std::result::Result<Value, ExtensionError> {
         let documents = documents(&HostStore::new(host), &input.project)?;
         let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
-        let scan = Scan::open(
-            &source,
-            &self.languages,
-            &documents,
-            input.at.as_deref(),
-            "at",
-        )?;
+        let scan = self.scan(&source, &documents, input.at.as_deref())?;
         KIT.output(lookup::from(&scan, &documents, &input.path)?)
     }
 
@@ -420,13 +420,7 @@ impl CitationsExtension {
     ) -> std::result::Result<Value, ExtensionError> {
         let documents = documents(&HostStore::new(host), &input.project)?;
         let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
-        let scan = Scan::open(
-            &source,
-            &self.languages,
-            &documents,
-            input.at.as_deref(),
-            "at",
-        )?;
+        let scan = self.scan(&source, &documents, input.at.as_deref())?;
         KIT.output(lookup::list(&scan, &documents)?)
     }
 
@@ -442,10 +436,9 @@ impl CitationsExtension {
         let Range { base, head, note } = range::resolve(host, project, asked)?;
         let mut tour = {
             let source = attached(host).map_err(|reason| Error::NoSourceRepo { reason })?;
-            let open = |rev: &str, input| {
-                Scan::open(&source, &self.languages, &documents, Some(rev), input)
-            };
-            let (base, head) = (open(&base, "base")?, open(&head, "head")?);
+            let open =
+                |commit, input| Scan::open(&source, &self.languages, &documents, commit, input);
+            let (base, head) = (open(base, "base")?, open(head, "head")?);
             tour::tour(&base, &head, documents.as_str(), note)?
         };
         match links(host, project) {

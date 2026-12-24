@@ -17,6 +17,7 @@ use crate::error::{Error, Result};
 use crate::json::{CoversJson, PartlyParsedJson, Reason, SkippedJson};
 use crate::language::{Language, Languages, ParseError};
 use crate::outline::{Covered, LineRange, Outline};
+use crate::revision::location;
 
 /// The largest file a parser is given, in bytes. Source text is not trusted,
 /// and a syntax tree takes several hundred times the memory its file does.
@@ -82,27 +83,23 @@ pub(crate) struct Findings {
 }
 
 impl<'a, S: SourceRepo> Scan<'a, S> {
-    /// The files of `source` at `rev`, or at its `HEAD`; `input` is what names
-    /// `rev`.
+    /// The files of `source` at the commit `revision`, which `input` names.
     pub(crate) fn open(
         source: &'a S,
         languages: &'a Languages,
         documents: &'a Pattern,
-        rev: Option<&str>,
+        revision: String,
         input: &'static str,
     ) -> Result<Scan<'a, S>> {
-        let rev = rev.unwrap_or("HEAD");
-        let missing = || Error::RevisionMissing {
-            rev: rev.to_string(),
-            location: source
-                .location()
-                .unwrap_or_else(|| "the source repository".to_string()),
-            input,
-        };
-        let revision = source.rev_parse(rev)?.ok_or_else(missing)?;
         let files = match source.list_at(&revision, "")? {
             SourceListing::Files(files) => files,
-            SourceListing::RevMissing => return Err(missing()),
+            SourceListing::RevMissing => {
+                return Err(Error::RevisionMissing {
+                    rev: revision,
+                    location: location(source),
+                    input,
+                });
+            }
             // The root is always a directory; an empty commit may be
             // reported as having none.
             SourceListing::PathMissing | SourceListing::NotADirectory => Vec::new(),

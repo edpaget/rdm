@@ -113,6 +113,7 @@ pub fn call_with(
     let source = Source {
         repo: repo.clone(),
         merge_bases: Vec::new(),
+        unreachable: Vec::new(),
     };
     let location = Ok(RepoLocation {
         path: "/src/demo".to_string(),
@@ -186,6 +187,8 @@ struct Source {
     /// The two revisions asked about, and their merge base; other pairs have
     /// none.
     merge_bases: Vec<[&'static str; 3]>,
+    /// The commits on no branch or tag.
+    unreachable: Vec<&'static str>,
 }
 
 impl SourceRepo for Source {
@@ -227,6 +230,10 @@ impl ChangeSource for Source {
     fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
         Ok(None)
     }
+
+    fn is_reachable(&self, commit: &str) -> rdm_kernel::Result<bool> {
+        Ok(!self.unreachable.contains(&commit))
+    }
 }
 
 /// The commit a tour starts from.
@@ -240,6 +247,8 @@ pub struct Tour {
     pub languages: fn() -> Languages,
     pub repo: MemorySourceRepo,
     pub merge_bases: Vec<[&'static str; 3]>,
+    /// The commits on no branch or tag.
+    pub unreachable: Vec<&'static str>,
     /// What `review.source` answers, over a source with worktrees; no
     /// extension offers it when absent.
     pub review_source: Option<Result<Value, ExtensionError>>,
@@ -266,6 +275,7 @@ impl Tour {
             languages: Languages::shipped,
             repo,
             merge_bases: vec![["main", HEAD, BASE], [BASE, HEAD, BASE]],
+            unreachable: Vec::new(),
             review_source: None,
             worktrees: true,
             notes: Vec::new(),
@@ -277,6 +287,7 @@ impl Tour {
         let source = Source {
             repo: self.repo.clone(),
             merge_bases: self.merge_bases.clone(),
+            unreachable: self.unreachable.clone(),
         };
         let location = Ok(RepoLocation {
             path: "/src/demo".to_string(),

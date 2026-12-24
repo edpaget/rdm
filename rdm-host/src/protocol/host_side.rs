@@ -10,11 +10,12 @@ use super::methods::{
     GetParams, LastChangesParams, ListDirParams, ListParams, NoParams, PathExistsParams,
     PathRevisionsParams, PutParams, ReadPathAtParams, ReadPathParams, RelocateParams,
     RepoAttachedParams, RepoCurrentBranchParams, RepoDiffParams, RepoDistinctErrorParams,
-    RepoItemParams, RepoListParams, RepoLocationParams, RepoMergeBaseParams, RepoReadParams,
-    RepoRevParseParams, ResolveRevisionParams, TagCountsParams, WireResult, WorktreeBranchParams,
-    WorktreeCanonicalPathParams, WorktreeChangedPathsParams, WorktreeCommonDirParams,
-    WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams, WorktreeListParams,
-    WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams, WritePathParams,
+    RepoItemParams, RepoListParams, RepoLocationParams, RepoMergeBaseParams, RepoReachableParams,
+    RepoReadParams, RepoRevParseParams, ResolveRevisionParams, TagCountsParams, WireResult,
+    WorktreeBranchParams, WorktreeCanonicalPathParams, WorktreeChangedPathsParams,
+    WorktreeCommonDirParams, WorktreeDiffParams, WorktreeHeadParams, WorktreeIsAncestorParams,
+    WorktreeListParams, WorktreeMergeBaseParams, WorktreeResolveCommitParams, WorktreeStatusParams,
+    WritePathParams,
 };
 use super::wire::{
     WireDirEntry, WireEdge, WireError, WireLastChanges, WireLinkedWorktree, WireListedDoc,
@@ -239,6 +240,10 @@ pub(crate) fn answer(
         method::REPO_CURRENT_BRANCH => {
             let RepoCurrentBranchParams { role } = params(raw)?;
             answered(host.repo_current_branch(role))
+        }
+        method::REPO_REACHABLE => {
+            let RepoReachableParams { role, commit } = params(raw)?;
+            answered(host.repo_reachable(role, &commit))
         }
         method::WORKTREE_LIST => {
             let WorktreeListParams { role } = params(raw)?;

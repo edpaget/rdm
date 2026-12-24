@@ -328,6 +328,19 @@ pub trait Host {
     /// As [`repo_rev_parse`](Self::repo_rev_parse).
     fn repo_current_branch(&self, role: RepoRole) -> Result<Option<String>>;
 
+    /// Whether `commit`, a full SHA as [`repo_rev_parse`](Self::repo_rev_parse)
+    /// answers, is in the history of a branch, a remote-tracking branch, a tag
+    /// or `HEAD` of role `role`'s repository; as
+    /// [`rdm_kernel::source::ChangeSource::is_reachable`]. Since API `0.1.15`.
+    ///
+    /// An operation that reads a revision its caller names, and can be called
+    /// over HTTP, asks this first: a stash resolves like any other commit.
+    ///
+    /// # Errors
+    ///
+    /// As [`repo_rev_parse`](Self::repo_rev_parse).
+    fn repo_reachable(&self, role: RepoRole, commit: &str) -> Result<bool>;
+
     /// The worktrees registered in role `role`'s repository.
     ///
     /// # Errors
