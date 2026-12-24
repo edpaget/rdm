@@ -1,5 +1,7 @@
-//! What the extensions add to a page: their pages in its navigation, and the
-//! fragments they fill its slots with ([`rdm_host::ui`]).
+//! What every page has above its own content: the banner of uncommitted
+//! changes ([`crate::uncommitted`]), and what the extensions add — their pages
+//! in its navigation, and the fragments they fill its slots with
+//! ([`rdm_host::ui`]).
 //!
 //! Every extension's fragment is wrapped in an element that names it. One
 //! that failed leaves a notice in its place, which says what went wrong but
@@ -14,13 +16,16 @@ use rdm_host::{
 };
 
 use crate::reads::Reads;
+use crate::uncommitted::Banner;
 
-/// The extensions' navigation of a page: links to the pages that list
-/// themselves, then the fragments of slot `nav`. It renders to nothing when
-/// there is neither.
+/// The banner of uncommitted changes, when there are any, then the
+/// extensions' navigation of a page: links to the pages that list themselves
+/// and the fragments of slot `nav`. It renders to nothing when there is none
+/// of these.
 #[derive(Default, Template)]
 #[template(path = "_extension_nav.html")]
 pub(crate) struct Chrome {
+    banner: Option<Banner>,
     links: Vec<NavLink>,
     /// The path of the page itself, when it is an extension's.
     here: String,
@@ -87,8 +92,8 @@ impl Fragments {
 }
 
 impl Reads<'_> {
-    /// The extensions' navigation of a page of `project`, or of none. Asked
-    /// for last, so that the page's own slots have the time first.
+    /// The banner and the extensions' navigation of a page of `project`, or
+    /// of none. Asked for last, so that the page's own slots have the time first.
     ///
     /// # Errors
     ///
@@ -99,6 +104,7 @@ impl Reads<'_> {
             ..SlotQuery::new("nav")
         };
         Ok(Chrome {
+            banner: self.uncommitted(),
             links: self.pages().navigation(project),
             here: String::new(),
             fragments: self.slot(&query)?,

@@ -861,3 +861,49 @@ td .ext-fragment { margin: 0.25rem 0 0; }
   margin: 0;
   color: var(--color-muted);
 }
+.uncommitted {
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--badge-uncommitted-border);
+  border-radius: 0.25rem;
+  background: var(--badge-uncommitted-bg);
+  color: var(--badge-uncommitted-text);
+  font-size: 0.875rem;
+}
+.uncommitted summary { cursor: pointer; font-weight: 600; }
+.uncommitted ul { list-style: none; padding: 0; margin: 0.5rem 0; }
+.uncommitted code { overflow-wrap: anywhere; }
+.uncommitted p { margin: 0; }
+.uncommitted-change { display: inline-block; min-width: 4.5rem; }
+.uncommitted-controls,
+.uncommitted-controls form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.uncommitted-controls { margin-top: 0.5rem; }
+.uncommitted-controls form { flex: 1 1 24rem; }
+.uncommitted-controls input {
+  flex: 1 1 12rem;
+  border: 1px solid var(--color-input-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  padding: 0.125rem 0.25rem;
+  border-radius: 0.25rem;
+  font-size: 0.875rem;
+}
+.uncommitted-controls button {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--badge-uncommitted-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  border-radius: 0.25rem;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.uncommitted-controls button:disabled { cursor: default; opacity: 0.6; }
+.uncommitted output { display: block; }
+.uncommitted output:not(:empty) { margin-top: 0.5rem; }
+/* Over the `display` of the rules above. */
+.uncommitted [hidden] { display: none; }

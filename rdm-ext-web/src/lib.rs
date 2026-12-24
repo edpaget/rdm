@@ -27,6 +27,11 @@
 //! [`WebExtension::LAYOUT`] puts such a page in the same layout, for the
 //! server that serves it.
 //!
+//! **Uncommitted changes.** Over a git plan repo every HTML page starts with
+//! what the server has staged and not committed, when there is any
+//! ([`rdm_host::adapter::uncommitted`]), and controls that commit or discard
+//! it through the server's `/ops`.
+//!
 //! The crate depends on `rdm-host`, `rdm-kernel`, `rdm-core`, the shared
 //! `rdm-extkit` and `rdm-html`, and on no other extension crate. The `rdm`
 //! binary compiles it in behind its default `ext-web` cargo feature.
@@ -59,6 +64,7 @@ mod respond;
 mod review_views;
 mod routes;
 mod templates;
+mod uncommitted;
 
 use rdm_core::config::QuickFilter;
 use rdm_extkit::Kit;

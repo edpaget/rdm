@@ -1,0 +1,25 @@
+{% match banner.files %}{% when Some with (files) %}<section class="uncommitted" data-rdm-uncommitted aria-label="Uncommitted changes">
+<details data-rdm-files>
+<summary data-rdm-count>{{ files.len() }} uncommitted file(s)</summary>
+<ul data-rdm-list>
+{% for file in files %}<li><span class="uncommitted-change">{{ file.change.as_str() }}</span> <code>{{ file.path }}</code></li>
+{% endfor %}</ul>
+</details>
+<div class="uncommitted-controls" data-rdm-controls hidden>
+<form data-rdm-commit>
+<label for="uncommitted-message" class="visually-hidden">Commit message</label>
+<input type="text" id="uncommitted-message" name="message" placeholder="Leave blank for a summary of the files" autocomplete="off" data-rdm-message>
+<button type="submit" data-rdm-commit-button>Commit changes</button>
+</form>
+<button type="button" data-rdm-discard>Discard changes</button>
+</div>
+<div class="uncommitted-controls" data-rdm-confirm hidden>
+<p>This puts every file the server has staged, whoever staged it, back to the last commit, and reloads the page. It cannot be undone.</p>
+<button type="button" data-rdm-discard-confirm>Discard {{ files.len() }} file(s)</button>
+<button type="button" data-rdm-keep>Keep them</button>
+</div>
+<output role="status" data-rdm-outcome></output>
+<noscript><p>Committing or discarding them from this page needs JavaScript.</p></noscript>
+</section>{% when None %}<section class="uncommitted" aria-label="Uncommitted changes">
+<p>The uncommitted changes could not be read. The server's log says why.</p>
+</section>{% endmatch %}

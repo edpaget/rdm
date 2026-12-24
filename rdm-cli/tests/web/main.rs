@@ -21,6 +21,8 @@ mod last_changed;
 mod link_render;
 #[cfg(feature = "git")]
 mod mutation_policy;
+#[cfg(feature = "git")]
+mod page;
 mod phases;
 mod problem;
 mod projects;
@@ -44,6 +46,7 @@ mod static_assets;
 mod support;
 mod tasks;
 mod templates;
+mod uncommitted;
 
 pub(crate) use support::{
     call as test_call, host as test_host, hosted as test_hosted, kinds as test_kinds,

@@ -172,6 +172,18 @@ pub enum ChangeKind {
     Deleted,
 }
 
+impl ChangeKind {
+    /// Its spelling: `added`, `modified` or `deleted`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ChangeKind::Added => "added",
+            ChangeKind::Modified => "modified",
+            ChangeKind::Deleted => "deleted",
+        }
+    }
+}
+
 impl From<&FileChange> for ChangeKind {
     fn from(change: &FileChange) -> ChangeKind {
         match change {

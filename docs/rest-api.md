@@ -599,6 +599,45 @@ An HTTP client can land them itself: `POST /ops/repo.commit` with
 `{"message": "…"}` commits the server's own changeset, scoped (see
 [Operations](#operations-ops)).
 
+### Committing and discarding from the web pages
+
+While the server's changeset has uncommitted files, every HTML page of the
+project pages, and every titled page of another extension laid out with them,
+starts with a banner: how many files are uncommitted and, once it is opened,
+each file with how it changed (`added`, `modified` or `deleted`). It lists the
+server's own changeset only, whichever client staged a file, and not what a
+terminal session or an editor left. With nothing uncommitted there is no
+banner. The pages the server renders itself have none: the generic document
+page, a document's history, `/ops` and the error pages.
+
+The banner has two controls, which post to [`/ops`](#operations-ops):
+
+- **Commit changes** posts `repo.commit` with the message typed beside it. A
+  blank message is left out, so the commit gets the generated summary. The
+  banner then names the new commit. The page does not reload, which could lose
+  an edit being typed, so what it says of the documents is from before.
+- **Discard changes** lists the files again and asks for confirmation. Only the
+  confirming button posts `repo.discard` with `force: true`. **It drops
+  everything the server has staged, whoever staged it**, also what was staged
+  after the confirmation was shown. The page then reloads.
+
+Files that could not be included are named: a commit leaves out one that is no
+longer on disk, and a discard leaves one that another session has changed
+since, in which case the page does not reload.
+
+A refusal is shown in the banner with its problem's `detail`, and changes
+nothing: `403` while a merge is in progress, `409` when another session has
+overwritten a staged file. When the uncommitted files cannot be read, the
+banner says that instead, without controls, and the server prints a `WARN:`
+line with the reason.
+
+The controls need JavaScript. Without it the banner still lists the files.
+
+A server whose plan root is not a git repository, or an rdm built without the
+`git` feature, has nothing to commit with, so its pages show no banner and no
+control. Under `--autocommit` nothing stays staged, so the banner appears only
+when a commit has failed.
+
 ### Committing on every mutation
 
 Pass `rdm serve --autocommit`, or set `RDM_SERVER_AUTOCOMMIT=1` (`true` is

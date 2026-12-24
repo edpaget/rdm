@@ -211,6 +211,11 @@ pub(crate) fn assets() -> Vec<AssetSpec> {
             include_str!("../assets/review-anchor.js"),
         ),
         AssetSpec::text(
+            "/static/uncommitted.js",
+            SCRIPT,
+            include_str!("../assets/uncommitted.js"),
+        ),
+        AssetSpec::text(
             "/static/styles.css",
             "text/css; charset=utf-8",
             rdm_html::STYLES_CSS,

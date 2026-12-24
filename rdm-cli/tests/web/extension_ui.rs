@@ -34,7 +34,7 @@ fn verb(slot: &str) -> String {
 /// An extension that fills `slots`, each with what its function answers, and
 /// declares pages, `(path, title)`. It records what it is asked.
 #[derive(Clone)]
-struct Contributor {
+pub(crate) struct Contributor {
     name: &'static str,
     slots: Vec<(&'static str, Fill)>,
     pages: Vec<(&'static str, &'static str)>,
@@ -42,7 +42,7 @@ struct Contributor {
 }
 
 impl Contributor {
-    fn new(name: &'static str) -> Contributor {
+    pub(crate) fn new(name: &'static str) -> Contributor {
         Contributor {
             name,
             slots: Vec::new(),
@@ -56,7 +56,7 @@ impl Contributor {
         self
     }
 
-    fn page(mut self, path: &'static str, title: &'static str) -> Contributor {
+    pub(crate) fn page(mut self, path: &'static str, title: &'static str) -> Contributor {
         self.pages.push((path, title));
         self
     }
@@ -143,7 +143,7 @@ fn fails(_: &Value) -> Result<Value, ExtensionError> {
 }
 
 /// The server's host with `contributors` beside the built-ins.
-fn host_of(contributors: &[&Contributor]) -> ServerHost {
+pub(crate) fn host_of(contributors: &[&Contributor]) -> ServerHost {
     let contributors: Vec<Contributor> = contributors.iter().map(|it| (*it).clone()).collect();
     crate::support::host_with(move || {
         contributors

@@ -92,6 +92,23 @@ fn serve(
     media_type: &str,
     body: Option<Value>,
 ) -> Result<RouteResponse, Error> {
+    serve_in(
+        host,
+        (method, path),
+        media_type,
+        body,
+        CallContext::new(None),
+    )
+}
+
+/// [`serve`]'s answer to a call in `context`.
+fn serve_in(
+    host: &mut ExtensionHost<'static>,
+    (method, path): (&str, &str),
+    media_type: &str,
+    body: Option<Value>,
+    context: CallContext,
+) -> Result<RouteResponse, Error> {
     let (route, params) = match host.resolve(method, path) {
         Resolved::Route { route, params, .. } => (route.clone(), params),
         other => panic!("{method} {path} is no route: {other:?}"),
@@ -110,7 +127,6 @@ fn serve(
         pages: host.pages().clone(),
     };
     let mut store = plan_repo();
-    let context = CallContext::new(None);
     host.serve_route(Ports::new(&mut store, &context), &route, &request)
         .map(|outcome| outcome.response)
 }
@@ -125,7 +141,7 @@ fn text(response: &RouteResponse) -> String {
 #[test]
 fn the_manifest_registers_and_every_route_has_its_operation() {
     let manifest = WebExtension::new().manifest().unwrap();
-    assert_eq!((manifest.routes.len(), manifest.assets.len()), (34, 5));
+    assert_eq!((manifest.routes.len(), manifest.assets.len()), (34, 6));
     // One for each route, and the layout.
     assert_eq!(manifest.operations.len(), 35);
     let host = host(WebExtension::new(), false);
@@ -247,5 +263,48 @@ fn quick_filters_are_the_plan_repo_s_unless_they_are_given() {
         let html = text(&serve(&mut host, list, "text/html", None).unwrap());
         assert!(html.contains(shown), "{shown}: {html}");
         assert!(!html.contains(hidden), "{hidden}: {html}");
+    }
+}
+
+/// The task page of a call that was told `uncommitted` is not committed, or
+/// nothing.
+fn told(uncommitted: Option<Value>) -> String {
+    let mut context = CallContext::new(None);
+    if let Some(uncommitted) = uncommitted {
+        context = context
+            .with_entry("adapter.uncommitted", uncommitted)
+            .unwrap();
+    }
+    let mut host = host(WebExtension::new(), true);
+    let task = ("GET", "/projects/demo/tasks/fix");
+    text(&serve_in(&mut host, task, "text/html", None, context).unwrap())
+}
+
+/// What the page says of the uncommitted files it is told about, and that it
+/// has the controls only with them.
+#[test]
+fn a_page_shows_the_uncommitted_files_it_is_told_of() {
+    let html = told(Some(json!({ "files": [
+        { "path": "a.md", "change": "added" },
+        { "path": "b/<i>\"it's\"</i>.md", "change": "deleted" },
+    ] })));
+    assert!(html.contains("2 uncommitted file(s)"), "{html}");
+    assert!(html.contains("<code>a.md</code>"), "{html}");
+    let escaped = "<code>b/&#60;i&#62;&#34;it&#39;s&#34;&#60;/i&#62;.md</code>";
+    assert!(html.contains(escaped), "{html}");
+    assert!(!html.contains("<i>"), "{html}");
+    assert!(html.contains("Commit changes"), "{html}");
+    assert!(html.contains("Discard changes"), "{html}");
+
+    let html = told(Some(json!("unreadable")));
+    assert!(html.contains("could not be read"), "{html}");
+    for control in ["Commit changes", "Discard changes"] {
+        assert!(!html.contains(control), "{control}: {html}");
+    }
+
+    let without = told(None);
+    assert!(!without.contains("Uncommitted changes"), "{without}");
+    for nothing in [json!({ "files": [] }), json!({ "files": "a.md" }), json!(3)] {
+        assert_eq!(told(Some(nothing.clone())), without, "{nothing}");
     }
 }
