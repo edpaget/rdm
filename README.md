@@ -267,6 +267,24 @@ rdm worktree throwaway-remove repro-1
 **Throwaway worktrees:** `throwaway <id>` checks out the commit `--head` names (its full id) in a worktree on no branch, for trying something out. Running it again with the same id resets the worktree: edits, untracked files and the contents of submodules go, while ignored files such as build output stay. `throwaway-remove <id>` deletes it, and succeeds when there is none. Both take `--source <checkout>` when run from elsewhere. The worktree is locked, `list`, `current`, `remove` and `prune` ignore it, and one left behind for more than 24 hours is removed when another is created. It shares branches and the stash with the repository, so a commit or stash made in it is not undone. Needs git 2.33 or later.
 
 
+## Agent sessions
+
+`rdm agent` opens an interactive coding agent on a prompt, in a directory you name, and finds it again later. For now that is Claude Code in a new window of the tmux session you are in:
+
+```bash
+# Open an agent; a second launch with the same label answers with the running session
+rdm agent launch --dir ../fbm-parser --prompt "Fix the failing test in parser.rs" --label task/fix-parser
+
+# Sessions, and whether each is alive
+rdm agent list
+
+# Go to its window, or end it (its directory stays as it is)
+rdm agent focus task/fix-parser
+rdm agent stop task/fix-parser
+```
+
+See [Agent sessions](docs/agent-sessions.md) for the options, the states and where rdm keeps them.
+
 ## REST API
 
 For programmatic integrations beyond the CLI, `rdm serve` starts a REST API that mirrors the CLI commands, and a web UI in which to read and edit the plan repo. See [Running the server](docs/running-the-server.md) for how to run it on your own machine or share it over Tailscale, and [docs/rest-api.md](docs/rest-api.md) for endpoints, content negotiation, and error format.
@@ -283,6 +301,7 @@ rdm serve --port 8400
 - [Running the server](docs/running-the-server.md) — the web UI on your own machine, or shared over Tailscale
 - [Citing documents from code](docs/citations.md) — how a code comment names the document section it implements, and how to look the citations up
 - [Tours of a change](docs/tours.md) — `rdm tour`: a change in the order of the document sections that explain it, and what no section explains
+- [Agent sessions](docs/agent-sessions.md) — opening an interactive coding agent in tmux, and finding it again
 - [REST API](docs/rest-api.md) — endpoint reference, content negotiation, and error format
 - [Bootstrap & Init](docs/bootstrap-init.md) — detailed guide to initializing and configuring a plan repo
 - [Emacs package](docs/emacs.md) — installing and using the in-repo Emacs integration

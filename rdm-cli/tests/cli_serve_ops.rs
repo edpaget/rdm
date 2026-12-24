@@ -178,6 +178,24 @@ fn every_local_operation_is_forbidden_naming_a_command() {
     }
 }
 
+#[test]
+fn agent_operations_are_refused() {
+    let fx = Fixture::new();
+    let served = Served::start(&fx, &[]);
+    for (name, input) in [
+        ("agent.launch", json!({ "dir": ".", "prompt": "fix it" })),
+        ("agent.list", json!({})),
+        ("agent.focus", json!({ "session": "fix" })),
+        ("agent.stop", json!({ "session": "fix" })),
+    ] {
+        let resp = served.post(&format!("/ops/{name}"), &input);
+        assert_eq!(resp.status, 403, "{name}: {}", resp.body);
+        let command = format!("`rdm {}", name.replace('.', " "));
+        assert!(resp.body.contains(&command), "{name}: {}", resp.body);
+    }
+    assert!(!fx.sandbox.xdg_state.join("rdm/agents").exists());
+}
+
 /// Installs the fixture `fx` and trusts it in the global config.
 fn trusted_fixture(fx: &Fixture) -> PathBuf {
     let exe = fx.install("rdm-ext-fx", Scenario::new("fx"));

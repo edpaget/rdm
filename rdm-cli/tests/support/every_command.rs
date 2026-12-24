@@ -127,6 +127,7 @@ pub fn refusal_table(other_dir: &Path) -> Vec<(&'static str, Vec<String>)> {
             "promote",
             p(&["promote", "t", "--roadmap-slug", "rt", "--project", "p"]),
         ),
+        ("agent", p(&["agent", "list"])),
         ("agent-config", p(&["agent-config", "claude"])),
         ("describe", p(&["describe"])),
         ("tree", p(&["tree", "--project", "p"])),

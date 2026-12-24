@@ -251,8 +251,9 @@ In order:
    reach a remote unless the server runs with
    [`--allow-sync`](#syncing-with-a-remote).
 3. An operation whose hints set `local` acts on the machine it runs on
-   (`agent-config.emit`, `config.set`, `worktree.*`, `verify.run`), so it is
-   `403`, its detail naming the `rdm` command to run at the server's shell.
+   (`agent-config.emit`, `agent.*`, `config.set`, `worktree.*`, `verify.run`),
+   so it is `403`, its detail naming the `rdm` command to run at the
+   server's shell.
 4. An operation above the request's [access level](#access-levels) is `403`,
    naming the level it needs, before its input is looked at: the one below for
    a plan-repo operation, else `write` for one that mutates (`commit` under

@@ -103,9 +103,16 @@ jobs:
         with:
           install: false
 
+      - name: Install tmux
+        run: sudo apt-get update && sudo apt-get install -y tmux
+
       - name: Test
         # Rust owns Codex fixtures/assertions; Node only executes production JS.
         # pi is for the tests that load rdm's extension into it.
+        # The `rdm agent` tests drive a private tmux server. They skip where
+        # tmux is missing, so say here that it must not be.
+        env:
+          RDM_TMUX_REQUIRED: "1"
         run: mise exec node "npm:@earendil-works/pi-coding-agent" -- cargo nextest run
 
       - name: Doctests
