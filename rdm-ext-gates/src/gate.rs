@@ -1,11 +1,11 @@
 //! The write-time **`reviewed` transition gate**.
 //!
-//! `docs/decisions/reviewed-is-gated-by-rdm.md` records why this lives in core
-//! rather than in prose: a weaker model collapses the planner, reviewer and
-//! implementer roles inline, and prose cannot prevent it. If rdm refuses the
-//! terminal write unless the review records exist, a model that skipped a gate
-//! cannot complete the phase without forging a review — and the trail shows
-//! exactly what happened.
+//! `docs/decisions/reviewed-is-gated-by-rdm.md` records why rdm enforces this
+//! itself rather than leaving it to prose: a weaker model collapses the
+//! planner, reviewer and implementer roles inline, and prose cannot prevent
+//! it. If rdm refuses the terminal write unless the review records exist, a
+//! model that skipped a gate cannot complete the phase without forging a
+//! review — and the trail shows exactly what happened.
 //!
 //! [`check_reviewed_gate`] evaluates three preconditions in a **fixed order**,
 //! so the first failure reported is always the most specific one an operator
