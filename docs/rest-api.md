@@ -164,6 +164,15 @@ subscriber sees `web`'s as the event's `operation`.
   status `s` (`all` for every one), as `rdm task list --status` does. With
   no `status`, `show_completed=true` lists every task, and otherwise the
   tasks in a non-terminal status (neither `done` nor `wont-fix`) are listed.
+- **Tags.** `?tag=<tag>` limits `GET …/roadmaps`, `GET …/roadmaps/:roadmap/phases`
+  and `GET …/tasks` to what has the [tag](specs/plan-data/tags.md), and the
+  phases embedded in `GET …/roadmaps/:roadmap`. It takes one tag: given twice
+  it is `400`. `GET …/roadmaps/:roadmap/phases` is a list for programs; a
+  request for HTML is redirected to the roadmap's page, with its `?tag=`. A
+  `POST` or `PATCH` of a roadmap, phase or task takes `tags: ["…"]`, which
+  replaces the ones there, and `tags: []` removes them all. For a roadmap or a
+  phase, `clear_tags: true` does so too, and with `tags` beside it the request
+  is `400`.
 - **Submitting a review.** `POST …/reviews/:review_id/submit` passes its
   `summary` to `review.submit` as the summary. A blank summary that would
   replace a non-empty one is refused (`400`); the submit form sends none
