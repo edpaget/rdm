@@ -42,7 +42,10 @@
 //!    comment carrying `finding-id: <id>` in
 //!    `rdm review show <id> --format json --project <p>` (`addressed` with its
 //!    applied commit, `wont-fix`, `open`, or `unpersisted` when no comment
-//!    carries it); a failing command skips as `review-unavailable`.
+//!    a reviewer could act on carries it: a comment whose header records the
+//!    finding as refuted, below the floor or already closed `wont-fix` was
+//!    closed when the review was written, so it is not one); a failing command
+//!    skips as `review-unavailable`.
 //!
 //! The skip reasons are [`SKIP_REASONS`]. The header counts records, items,
 //! verdicts, `inScope`, dispositions and skips per `(project, mode)` group
@@ -385,6 +388,16 @@ fn pick_review<'a>(
     }
 }
 
+/// Whether a comment only records a finding the review dropped: its header (the
+/// lines before the first blank one) says so, and the review's own persist
+/// script closed it, so its status is nobody's judgement of the finding.
+fn records_a_dropped_finding(body: &str) -> bool {
+    body.lines()
+        .take_while(|line| !line.trim().is_empty())
+        .filter_map(|line| line.strip_prefix("disposition: "))
+        .any(|value| matches!(value.trim(), "refuted" | "below-floor" | "wont-fixed"))
+}
+
 /// The disposition of finding `finding_id` in a `review show` payload.
 fn disposition(review: &Value, finding_id: &str) -> JsValue {
     let comment = review
@@ -394,8 +407,9 @@ fn disposition(review: &Value, finding_id: &str) -> JsValue {
         .flatten()
         .find(|c| {
             c.get("body").and_then(Value::as_str).is_some_and(|b| {
-                b.lines()
-                    .any(|l| l.strip_prefix("finding-id: ").map(str::trim) == Some(finding_id))
+                !records_a_dropped_finding(b)
+                    && b.lines()
+                        .any(|l| l.strip_prefix("finding-id: ").map(str::trim) == Some(finding_id))
             })
         });
     let Some(comment) = comment else {

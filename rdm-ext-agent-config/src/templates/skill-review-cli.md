@@ -408,6 +408,12 @@ unless the code proves otherwise"*, reads the actual cited location and its
 surrounding context, and returns `refuted` (boolean), a corrected `confidence`
 (0-100), and a rationale.
 
+**A correction is kept.** A refuter that rejects a finding's central claim but
+verified a narrower one returns that claim as `correction`, with the evidence
+it checked. The correction never gates. It is recorded as a comment of its own
+that names the finding it came from, so the true part is not lost with the
+rejected claim.
+
 **Laundering guard.** A finding may not be refuted on the grounds that it is
 documented, known, or already accepted as scope, when it contradicts the
 target's stated goal or recorded intent — a recorded deferral is evidence the
@@ -476,8 +482,9 @@ the bound is hit, the run reports how many findings were produced, how many
 were graded, and how many were passed through for budget, so a bounded run is
 never read as complete coverage.
 
-**Four states, four markers.** Every finding that reaches you is in exactly
-one of these, and they are told apart by markers alone:
+**Four states, four markers.** Every surviving finding is in exactly one of
+these, and they are told apart by markers alone. A finding that did not survive
+is in none of them: it is on the record only (§ Filter & consolidate).
 
 | State | Markers |
 |---|---|
@@ -496,7 +503,12 @@ The workflow already applies this before returning; it is recapped here so
 you can explain a result.
 
 - **Drop** any finding a refuter refuted, and any whose post-refutation
-  confidence is below the confidence floor (70).
+  confidence is below the confidence floor (70). A dropped finding leaves the
+  survivor list, not the record: the persisted review holds it as a comment
+  that is already closed, with its `disposition` and the reason, and there is
+  nothing to do about it.
+- The persisted summary counts what became of every finding the reviewers
+  produced, and says so when they produced none.
 - A refuter that *crashes* is not proof of refutation — keep such a finding as
   un-refuted rather than silently dropping it. It is **not** marked
   `unrefuted: true`: that marker means "deliberately never graded", not

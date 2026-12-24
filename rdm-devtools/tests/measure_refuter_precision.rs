@@ -139,6 +139,16 @@ fn comment(id: u64, status: &str, applied: Option<&str>, finding_id: &str) -> Va
     })
 }
 
+/// The comment a review's persist script writes, and closes, for a finding
+/// that did not survive.
+fn dropped_comment(id: u64, disposition: &str, finding_id: &str) -> Value {
+    let mut c = comment(id, "wont-fix", None, finding_id);
+    c["body"] = json!(format!(
+        "severity: concern\nconfidence: 60\nrefuted: false\nfinding-id: {finding_id}\ninScope: n/a\ndisposition: {disposition}\n\nThe finding text."
+    ));
+    c
+}
+
 fn code_review(id: &str, base: &str, head: &str, comments: Vec<Value>) -> Value {
     json!({
         "id": id,
@@ -227,6 +237,7 @@ fn setup() -> Env {
             comment(1, "addressed", Some(APPLIED), "f-addressed"),
             comment(2, "wont-fix", None, "f-wontfix"),
             comment(3, "addressed", Some(APPLIED), "f-other"),
+            dropped_comment(4, "below-floor", "f-unpersisted"),
         ],
     );
     let decoy = code_review(DECOY_REVIEW_ID, &"0".repeat(40), &alpha.head, vec![]);
@@ -696,10 +707,15 @@ fn survived_items_carry_disposition_from_rdm_review_show() {
         item(&items, "f-wontfix")["disposition"],
         json!({"status": "wont-fix"})
     );
-    assert_eq!(
-        item(&items, "f-unpersisted")["disposition"],
-        json!({"status": "unpersisted"})
-    );
+    // One has no comment; the other's was closed by the persist script, so no
+    // reviewer said anything about either.
+    for id in ["f-localpath", "f-unpersisted"] {
+        assert_eq!(
+            item(&items, id)["disposition"],
+            json!({"status": "unpersisted"}),
+            "{id}"
+        );
+    }
     assert_eq!(item(&items, "f-refuted")["disposition"], Value::Null);
     assert_eq!(item(&items, "p-0")["disposition"], addressed);
     assert_eq!(

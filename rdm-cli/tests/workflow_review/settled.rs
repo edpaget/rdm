@@ -35,7 +35,7 @@ fn markers(text: &str) -> BTreeSet<&'static str> {
 }
 
 /// What a caller passes the engine as `settled` for `item`.
-fn settled(fx: &Fx, item: &str) -> Result<Vec<String>, Failure> {
+pub(crate) fn settled(fx: &Fx, item: &str) -> Result<Vec<String>, Failure> {
     let listed = fx.repo.json(&[
         "review",
         "settled",

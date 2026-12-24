@@ -203,7 +203,8 @@ closes a draft or submitted review without acting on it; `addressed` requires a 
 review whose comments are all resolved.";
 
 const SETTLED_ABOUT: &str = "Each comment is headed by its link \
-(`rdm:review/<id>#c<n>`), oldest review first, with the reply that settled it. A change review \
+(`rdm:review/<id>#c<n>`), oldest review first, with the reply that settled it. \
+A comment closed without a reply is not listed: nothing says why it was closed. A change review \
 belongs to the item whose implementation plan it records, and every plan of the item counts, \
 superseded ones included. An item with nothing settled, or one that does not exist, prints none.";
 
@@ -284,7 +285,7 @@ fn operations() -> Vec<OperationSpec> {
         Op {
             name: "review.settled",
             summary: "The findings settled on a phase or task: the comments resolved \
-                      `wont-fix` on its change reviews",
+                      `wont-fix` with a reply on its change reviews",
             required: &["project", "on"],
             properties: json!({
                 "project": project_of("Project the item belongs to"),

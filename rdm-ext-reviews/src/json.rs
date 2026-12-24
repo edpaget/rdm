@@ -712,8 +712,7 @@ pub struct SettledCommentJson {
     /// The comment's text; absent when bodies were not asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
-    /// The reply that settled it; absent when it has none, or when bodies
-    /// were not asked for.
+    /// The reply that settled it; absent when bodies were not asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply: Option<String>,
 }

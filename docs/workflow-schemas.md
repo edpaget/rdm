@@ -1291,6 +1291,7 @@ required field.
 | `concerns`      | string[] (post-pipeline only)            | present only on a MERGED unit (see § Consolidation): the ordered union of every member's dimension |
 | `mergedFrom`    | string[] (post-pipeline only)            | present only on a merged unit: the member pipeline ids (`c<order>`), in flattened order |
 | `clusterWhy`    | string (post-pipeline only)              | present only on a merged unit: the consolidator's one-line reason for the cluster |
+| `mergedMembers` | `FINDING`[] (post-pipeline only)         | present only on a merged unit: the untouched findings of every member but the representative, whose text the unit does not carry otherwise |
 
 **A premise downgrades; it never refutes.** Every project-stated fact that
 makes a finding moot ("other processes of the same user are trusted") reaches
@@ -1410,7 +1411,7 @@ but bounded — needs an authenticated account, a non-default configuration, or
 victim interaction), LOW → `suggestion` (defense in depth and hygiene).
 Uncertainty stays in `confidence`, never in `severity`.
 
-**Four states, four markers.** Every finding a consumer receives is in exactly
+**Four states, four markers.** Every survivor a consumer receives is in exactly
 one of these, and they are distinguishable by markers alone — this is the single
 documented contract:
 
@@ -1481,7 +1482,7 @@ the summary, and it does NOT count as an AC gap.
 
 ### Persisted review comment body
 
-Every comment `persistReviewCommands` writes starts with a fixed eight-line
+Every comment `persistReviewCommands` writes starts with a fixed nine-line
 header carrying the finding metadata rdm's comment frontmatter has no field for,
 followed by a blank line, then the finding's own prose. The key ORDER is fixed
 and the header is TOTAL — every key is always emitted, never sparse:
@@ -1495,6 +1496,7 @@ dimension: specification
 finding-id: f1
 inScope: n/a
 anchor: path
+disposition: survived
 
 specification
 What fails: the retry backoff strategy is unspecified
@@ -1504,8 +1506,9 @@ Recommendation: state the backoff policy
 
 Rules:
 
-- The eight keys, in this order: `severity`, `confidence`, `refuted`,
-  `unrefutedReason`, `dimension`, `finding-id`, `inScope`, `anchor`.
+- The nine keys, in this order: `severity`, `confidence`, `refuted`,
+  `unrefutedReason`, `dimension`, `finding-id`, `inScope`, `anchor`,
+  `disposition`.
 - `unrefutedReason: none` is the SENTINEL for a finding that carries none — the
   key is never omitted.
 - `inScope: n/a` is the SENTINEL for a finding never graded for scope (plan
@@ -1513,8 +1516,16 @@ Rules:
   omitted. `inScope: true` / `inScope: false` record an explicit refuter scope
   verdict (see § VERDICT and § `hasBlocking`); `parseCommentHeader` recovers
   `true` / `false` / `null` (never a bare string) from these three values.
-- `refuted` is always `false`: a refuted finding never reaches the writer,
-  because `survives()` already dropped it.
+- `refuted` is `true` for a finding a refuter refuted and `false` for every
+  other.
+- `disposition` is what became of the finding, exactly one value:
+  - `survived`, `non-gating`, `budget` or `refuter-crashed` for a survivor, read
+    off its markers (`survivorDisposition`);
+  - `refuted` or `below-floor` for a finding that did not survive, and
+    `wont-fixed` for one the plan driver dropped because it matches a task closed
+    `wont-fix`. Its comment is written already closed;
+  - `correction` for a refuter's correction (see § `VERDICT`);
+  - `gate` for the gate comment.
 - `anchor` is the CLOSED `PERSIST_ANCHOR_STATES` vocabulary and records the
   anchor the writer REQUESTED:
   - `path` — change target, `--path` + `--quote` both emitted (the normal
@@ -1553,8 +1564,14 @@ Rules:
   `mergedFrom` has 2+ ids) gets two more prose lines after the narrative:
   `Consolidated: N findings from dimensions a, b, c (members: c0, c2, c3)` and
   `Grouped because: <clusterWhy>`. No header key is added, so every header
-  shape still parses and `dimension` stays the representative's concern. A
+  shape still parses and `dimension` stays the representative's concern. After
+  them comes one `Member <id>: ...` line per folded member (`mergedMembers`) with
+  its severity, confidence, dimension, location and text. A
   singleton's body is byte-identical to a no-consolidator run's.
+- A finding that did not survive gets the prose lines `Location: <where>`, `Not
+  acted on: <reason>` and, when a refuter graded it, `Refuter: <rationale>`. A
+  correction gets `Location: <where>` and `Correction of: <id> (<its
+  disposition>): <what it claimed>`; its own `finding-id` is `<id>.correction`.
 - A finding with an `assumed_attacker` gets the prose line `Assumed attacker:
   <who>`, and one that cites a premise the line `Premise: <document>#<anchor>
   (non-gating)`. One that repeats a settled comment gets `Repeats:
@@ -1569,11 +1586,17 @@ Rules:
   wholeDocumentIntended`. Its `What fails:` line names the unmet criterion or
   the evidence gap.
 
+**Backward compatibility: a legacy EIGHT-key header still parses.** `disposition`
+was added as a TRAILING ninth key; a comment persisted before that change
+carries only the first eight (`LEGACY_8KEY_PERSIST_HEADER_KEYS`).
+`parseCommentHeader` tries the full nine-key match first, then the legacy shapes
+from the longest to the shortest, and reports `disposition` as `undefined`
+(unknown, never guessed) for every one of them.
+
 **Backward compatibility: a legacy SEVEN-key header still parses.** `anchor`
 was added as a TRAILING eighth key; every comment persisted before that change
 carries only the first seven (`LEGACY_PERSIST_HEADER_KEYS`). `parseCommentHeader`
-tries the full eight-key match first and falls back to the seven-key match
-only when that fails, so a pre-existing comment is still recognized as
+falls back to the seven-key match only when the longer ones fail, so a pre-existing comment is still recognized as
 machine-written — `anchor` comes back `undefined` (unknown, never guessed) —
 rather than silently misclassified as an unheadered human comment, which would
 defeat `priorFindingsFromReviews`'s repeat-finding detection (`lib/plan-review.mjs`)
@@ -1582,9 +1605,8 @@ on every review persisted before this change.
 **Backward compatibility: a legacy SIX-key header still parses.** `inScope` was
 added as a TRAILING seventh key (and `anchor` as an eighth); every comment
 persisted before `inScope` was added carries only the first six
-(`LEGACY_6KEY_PERSIST_HEADER_KEYS`). `parseCommentHeader` progressively tries
-the full eight-key match, then the seven-key match, and finally the six-key
-match only when both earlier matches fail, so a pre-existing comment is still
+(`LEGACY_6KEY_PERSIST_HEADER_KEYS`). `parseCommentHeader` tries the six-key
+match last, only when every longer one fails, so a pre-existing comment is still
 recognized as machine-written — `inScope` comes back `null` (unknown, never guessed)
 and `anchor` comes back `undefined` (unknown, never guessed) — rather than
 silently misclassified as an unheadered human comment, which would defeat
@@ -1597,8 +1619,8 @@ here.
 
 ### Persisting a review (`persist: { on }`)
 
-Both review workflows can record their surviving findings as a REAL rdm review
-instead of leaving them in an ephemeral OUTCOME. The default differs per engine:
+Both review workflows can record what they found as a REAL rdm review
+instead of leaving it in an ephemeral OUTCOME. The default differs per engine:
 
 - **Code review (`rdm-wf-review-refute-fix`)** — OPT-IN and defaults OFF, so a
   caller that omits `persist` gets a byte-identical OUTCOME to before.
@@ -1733,8 +1755,10 @@ merely unimplemented.
 **Emitted commands**, in order (after `rdm guidance list` when `opts.guidance` is
 set): `rdm review start --on <target> --body <summary>
 --no-edit --format json` → one `rdm review comment` per survivor (plus the one
-gate comment of a `rework` with no finding that gates, see below) → `rdm review
-submit --verdict <v>` → a session-scoped `rdm commit`. Quotes and bodies are
+gate comment of a `rework` with no finding that gates, see below), then one per
+correction and one per finding that did not survive → `rdm review
+submit --verdict <v>` → one `rdm review update --comment <n> --status wont-fix`
+per finding that did not survive → a session-scoped `rdm commit`. Quotes and bodies are
 captured through `persistCapture`, which assigns them to a shell variable via
 a plain single-quoted `shellQuote` string (never interpolated into a command
 line directly), so backticks, `$`, double quotes, em-dashes and newlines ride
@@ -1749,6 +1773,30 @@ span (`findingLineSpan`) gets `--line <start>-<end>`, even if it also carries a
 neither becomes a whole-document comment. A change target ignores spans. `review start` always carries a NON-EMPTY
 `--body`, or `submit_review` would raise `ReviewEmpty` on a clean review with
 no comments.
+
+**What did not survive is written too, and closed.** The corrections and the
+dropped findings come from the pipeline's `record` (see § "`OUTCOME` (review
+pipeline)"), as whole-document comments (`--anchor-state whole-document`), so
+they request no anchor and `anchorsDegraded=` still describes the survivors only.
+A correction stays open for triage. A dropped finding is closed right after the
+submit, because core refuses a resolution on a draft; its comment number is known
+when the ladder is built. So nothing that acts on open comments (triage, the
+implementer's brief, `review list --open-comments`) sees one. The closure has no
+reply, and `rdm review settled` lists only comments closed with one: a refuted
+finding is not settled, and the next review grades it afresh. A review that threw
+has no `record`, and its ladder writes only what the failure path describes.
+
+**The summary counts every finding.** After its first line `persistReviewSummary`
+adds the line `recordSummary` builds from the `record`:
+
+```
+Finder outputs: 4 (7 of 7 reviewers ran) - survived 1, refuted 1, below the confidence floor 1, non-gating 1, passed through for budget 0, refuter crashed 0.
+Finder outputs: 0 (7 of 7 reviewers ran) - the finders returned nothing.
+```
+
+`already closed wont-fix n`, `n findings merged into m units` and `corrections
+kept n` are added only when they are not zero. A merged unit counts once per
+member, so the counts always sum to the findings produced.
 
 `persistCapture` used to emit a QUOTED HEREDOC nested inside a `$(...)`
 command substitution (`VAR=$(cat <<'TAG' ... TAG)`). macOS's system
@@ -2150,6 +2198,7 @@ finding — the finder never grades its own work.
 | `quote_ok`   | boolean                  | **optional**; did the finding's `quote` appear VERBATIM in the reviewed text? Requested only when the finding carries one, and INDEPENDENT of `refuted` — an explicit `false` strips the quote, never the finding |
 | `lines_ok`   | boolean                  | **optional**; are the finding's `start_line`/`end_line` the lines it is about, in the numbered document under review? Requested only for a plan-mode finding that carries a span, and INDEPENDENT of `refuted` — an explicit `false` strips the span (`stripSpan`), never the finding |
 | `inScope`    | boolean                  | **optional**; is the finding within the scope of the approved plan the change implements? Requested only for a code-mode review with an associated plan (`context.planCommand` set), and INDEPENDENT of `refuted` — a finding can be real (not refuted) and still out of scope. Absent/`true` means in scope; only an explicit `false` excludes the finding from `hasBlocking` (see `rdm:plan/refuters-grade-finding-scope`, and "Scope follows the defect, not the evidence" below) |
+| `correction` | string                   | **optional**; a narrower claim the refuter verified while rejecting the finding's central one, with the evidence it checked. The instruction is in the schema's `description`, not in the prompt. INDEPENDENT of `refuted`: a correction never changes the finding's grade and never gates. It is kept in the pipeline's `record.corrections` and persisted as an open comment of its own |
 
 **Scope follows the defect, not the evidence.** The refuter grades `inScope`
 by where the DEFECT is, not where its evidence or quote sits. A defect in
@@ -2189,9 +2238,10 @@ carries no batched symbols while the recorded decision is anything other than
 ### `OUTCOME` (review pipeline)
 
 The value `buildReviewPipeline(mode)(context)` resolves to
-`{ survivors, acTable, budget, coverage }`: `survivors` is a **ranked** array of
-the surviving `FINDING`s, `budget` is the refutation-budget accounting (below),
-`coverage` is the dimension-participation accounting (below), and
+`{ survivors, acTable, budget, coverage, record }`: `survivors` is a **ranked**
+array of the surviving `FINDING`s, `budget` is the refutation-budget accounting
+(below), `coverage` is the dimension-participation accounting (below), `record`
+is the account of every finding produced (below), and
 `acTable` is the captured `AC_ENTRY[]` from the `ac`
 dimension's finder in `code` mode (`null` in `plan` mode, and `null` whenever
 the `ac` dimension didn't run or its finder failed to resolve a table — the two
@@ -2214,8 +2264,8 @@ unit count after consolidation and `collapsed` the candidates removed by merging
 `null` / `threw` (after one retry) or `invalid-shape` / `unknown-id` /
 `duplicate-id` / `missing-id` (no retry) when the pipeline fell back to
 singletons; `reason: null` on a valid partition. It describes the **pipeline**, not any consumer-side
-post-filtering — plan-review's `suppressWontFixed`
-run afterwards and may drop a survivor that consumed budget. Consumers project
+post-filtering — plan-review's `recordWontFixed`
+runs afterwards and may drop a survivor that consumed budget. Consumers project
 it onto their own shape with the two shared helpers in the same stamped block:
 `buildReviewBudget(budgetRounds, planBudget)` yields the `reviewBudget` field
 (last round's counts, `rounds`, `planRounds`, `everHit`, the last `hit` object,
@@ -2308,6 +2358,27 @@ failure, else the last round that has one — and `coverageSummaryClause` append
 ` [cross finder failed: a,b]` whenever `cross.failed` is non-empty, even when
 same-provider coverage is complete (the cross pass never gates, so this clause is
 the only place its loss shows). With no failure it adds nothing.
+
+The fifth field, **`record`**, accounts for every finding the finders produced,
+so that nothing a review looked at is lost with the list of survivors:
+
+- `produced` and `units`: the raw findings, and the units left after
+  consolidation. `reviewers`: `{ ran, total }`, from `coverage`.
+- `dispositions`: how many raw findings ended in each of `survived`, `refuted`,
+  `below-floor`, `non-gating`, `budget` and `refuter-crashed` (see
+  `findingDisposition`). They sum to `produced`.
+- `dropped`: the units that did not survive, ranked like the survivors, each with
+  its `disposition` and the refuter's `refuterRationale` when there is one.
+- `corrections`: the refuters' corrections, each shaped like a `suggestion`
+  finding with `disposition: 'correction'` and `correctionOf: { id, disposition,
+  what_fails }`.
+
+No outcome or gate reads it. The code engine writes it into the persisted review.
+The plan driver first moves each survivor `suppressWontFixed` drops into it
+(`recordWontFixed`, disposition `wont-fixed`), then persists it and also returns
+it as `record`, on each unit and on a single-target result. An implementation
+plan given as a file is never persisted, so there the returned `record` is the
+only copy.
 
 The standalone `rdm-wf-review-refute-fix.js` consumer has three invocation shapes: (a)
 `mode: 'plan'`, and (b) `mode: 'code'` with no `roadmap`+`phase` or `task`
@@ -2644,8 +2715,8 @@ every finder and refuter, of a full review and of a follow-up alike, is told to
 run one more command before judging:
 `<rdm> review settled --on <item>` (see
 [`change-reviews.md`](change-reviews.md#settled-findings-rdm-review-settled)).
-It prints the comments resolved `wont-fix` on the item's change reviews, each
-headed by its link, with the reply that settled it.
+It prints the comments resolved `wont-fix` with a reply on the item's change
+reviews, each headed by its link, with the reply that settled it.
 
 | key | value |
 | --- | --- |

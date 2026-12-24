@@ -94,7 +94,9 @@ The corpus's first line is the header (`schemaVersion` 2):
   - `items`, the records emitted;
   - `byVerdict`, `byInScope` (`true`/`false`/`unknown`) and `byDisposition`
     (`addressed`, `wont-fix`, `open`, `unpersisted`, and `none` for refuted
-    findings), tallied over the items;
+    findings), tallied over the items. `unpersisted` means the review holds no
+    comment a reviewer could act on for the finding: none at all, or one that
+    only records it as dropped, which was closed when the review was written;
   - `skips`, one count per named reason.
 
 In every group and in the totals, `items + Σ skips == refuteRecords`. A group

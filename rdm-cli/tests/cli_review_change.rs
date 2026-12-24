@@ -415,7 +415,8 @@ fn raw_review(
 }
 
 /// The settled findings of an item: every `wont-fix` comment of the change
-/// reviews of any of its plans, oldest review first, and nothing else.
+/// reviews of any of its plans that a reply explains, oldest review first, and
+/// nothing else.
 #[test]
 fn review_settled_lists_an_items_wont_fix_comments_oldest_first() {
     let src = init_source_repo();
@@ -466,6 +467,9 @@ fn review_settled_lists_an_items_wont_fix_comments_oldest_first() {
             ("addressed", "Fixed finding.", "Fixed."),
             ("open", "Open finding.", "Not yet."),
             ("wont-fix", "Second finding.", "Settled second."),
+            // Closed with no reason: nothing says it was decided.
+            ("wont-fix", "Unexplained finding.", ""),
+            ("wont-fix", "Blankly explained finding.", "'  '"),
         ],
     );
     // Not of this item: another item's change, a change recording no plan, and

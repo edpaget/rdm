@@ -26,6 +26,7 @@ mod budget;
 mod consolidate;
 mod coverage;
 mod cross_find;
+mod disposition;
 mod driver;
 mod effort;
 mod engine;

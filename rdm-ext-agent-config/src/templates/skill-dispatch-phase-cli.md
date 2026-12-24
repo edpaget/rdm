@@ -770,6 +770,11 @@ surviving finding carries **one** comment naming what gated — the unmet accept
 evidence gap — so a `request-changes` review always has something to resolve. An escalation's
 review likewise carries one comment naming the failure and how many findings went ungraded.
 
+The review also records what did not survive: a finding a refuter refuted, or one below the confidence
+floor, is a comment the ladder has **already closed** `wont-fix`, without a reply, and its header's
+`disposition` says which. Nothing is left to do about one. The review's summary counts what became of
+every finding.
+
 **A lost anchor never parks**, whatever its `anchor_state` or the finding's severity.
 `anchorsDegraded=` is informational — the number of lost anchors is a fact about the review, which
 `review show` also reports as `anchors_degraded`. Each such comment goes to step-13 triage: a SOURCE
@@ -856,7 +861,8 @@ gate comment) is one code-rework round. Before that pass's **first** implementer
 4. Every implementer in that pass is a rework implementer, dispatched on this profile by the
    dispatch rule (step 4) and briefed with step 10's guidance command for the files it will touch.
 
-Per comment, run this numbered checklist:
+Per **open** comment, run this numbered checklist (a `wont-fix` comment whose header's `disposition`
+is `refuted`, `below-floor` or `wont-fixed` was closed by the persist ladder, step 12: skip it):
 
 1. **Declare** the decision, the route, and the reply text you intend to record.
 2. **Classify and act:**
@@ -902,6 +908,12 @@ Per comment, run this numbered checklist:
      the same defect and its reply still holds, resolve this one `wont-fix` with a reply that links to
      it and says it was settled there; do not argue it again. If it is another defect, or the reason no
      longer holds, treat the comment as an ungraded finding instead.
+   - **Correction** — the comment's header carries `disposition: correction`: a refuter rejected a
+     finding but verified a narrower claim, and this comment is that claim; its `Correction of:` line
+     names the finding. Whatever the finding's `severity` was, it does not gate and is not a reason to
+     dispatch a rework of its own. If it holds and the fix is small, fix it as a SOURCE or
+     PLAN-DOCUMENT comment; otherwise file a task for it, or resolve it `wont-fix`, with a `--reply`
+     that says which and why.
    - **Degraded anchor** — a comment that *carries* an anchor which no longer resolves is read as
      whole-document feedback and its reply MUST state that the anchor did not resolve; read the
      reviewed-side body with `--at <created_commit>` before deciding. A comment authored
@@ -936,7 +948,8 @@ Close each review and land the batch:
 <rdmBin> commit -m "chore(plan): triage review <id>"
 ```
 
-Then confirm, from the records and not from memory: every comment terminal with a non-empty reply,
+Then confirm, from the records and not from memory: every comment terminal with a non-empty reply
+(the ones the persist ladder closed have none and need none),
 each `addressed` one carrying an `applied_commit`, the review `addressed`, `link check` exit 0, and
 **the item's review set** (step 2's recipe, re-read) holding **no** submitted request-changes review
 — i.e. every `review list --on <target> --state submitted --verdict request-changes` over the item's

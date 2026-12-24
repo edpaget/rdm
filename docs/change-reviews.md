@@ -749,6 +749,11 @@ Prints the findings already decided on a phase or task: every comment resolved
 comment that is open or `addressed` is not listed, and the review's own state
 does not matter: the comment's status is the decision.
 
+A `wont-fix` comment without a reply, or with a blank one, is not listed either:
+nothing says why it was closed, so there is no decision to repeat. The review
+pipeline closes that way the findings it recorded but did not act on, because a
+refuter refuted them or they scored below the confidence floor.
+
 **Which reviews are the item's.** A change review belongs to the item whose
 implementation plan it records in `implements`. Every plan of the item counts,
 whatever its status, so what was settled under a plan is still listed after
@@ -762,8 +767,8 @@ to no item; neither is listed.
 in comment order within one. As text, each entry is headed by the comment's link
 (`rdm:review/<id>#c<n>`, which `rdm link resolve` accepts), followed by the
 change it was made on, its body and its reply. With `--format json` it is an
-array of `{ comment, change, body, reply }`, where `change` is `change/<sha>`
-and `reply` is absent when the comment has none. `--no-body` leaves out the body
+array of `{ comment, change, body, reply }`, where `change` is `change/<sha>`.
+`--no-body` leaves out the body
 and the reply. No anchor is resolved, so no source checkout is needed.
 
 An item with nothing settled prints `No settled findings.` (an empty array in

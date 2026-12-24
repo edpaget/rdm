@@ -186,6 +186,10 @@ it resolved in. A finding marked `unrefutedReason: budget` was never
 graded, so its reply says so explicitly on either branch. A finding that repeats a comment already
 settled on the item is persisted with a `Repeats:` line naming that comment; it does not gate, and
 triage closes it `wont-fix` by reference to that comment once it has confirmed the match.
+A comment marked `disposition: correction` is a narrower claim a refuter verified while rejecting a
+finding: it never gates, and triage fixes it when the fix is small, files it, or closes it `wont-fix`
+with a reason. A finding that did not survive is on the review too, as a comment already closed when
+the review was written, and triage skips it.
 
 **Re-review by rule.** After triage the orchestrator does not choose what to review again. It
 calls the code-review engine once more with the item's latest change review as `prior` (its id,

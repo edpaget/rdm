@@ -599,7 +599,7 @@ const FOLLOW_UP_REVIEWERS = [
     key: 'follow-up',
     title: 'Follow-up',
     focus:
-      'This is a follow-up review: an earlier review of this change already ran, and you review ONLY the commits made since it. Read the followed review with the command named above. Ask exactly two questions. (1) FIXES: for each of its comments whose status is `addressed` and whose `applied_commit` is one of the commits in your range, does that commit actually do what the comment\'s reply says it does, and does it resolve what the comment raised? A fix that is missing, partial, or different from its reply is a finding. (2) REGRESSIONS: do the commits in your range introduce a defect of their own — a logic error, a broken caller, a test that no longer covers what it claims? Do NOT raise a finding about code these commits did not touch unless an addressed comment\'s fix was meant to change it: the rest of the change was reviewed by the followed review and is not under review here. Do NOT reopen a comment resolved `wont-fix`, whose decision was already made and recorded, unless the commits in your range make its recorded reason wrong; then say why.',
+      'This is a follow-up review: an earlier review of this change already ran, and you review ONLY the commits made since it. Read the followed review with the command named above. Ask exactly two questions. (1) FIXES: for each of its comments whose status is `addressed` and whose `applied_commit` is one of the commits in your range, does that commit actually do what the comment\'s reply says it does, and does it resolve what the comment raised? A fix that is missing, partial, or different from its reply is a finding. (2) REGRESSIONS: do the commits in your range introduce a defect of their own — a logic error, a broken caller, a test that no longer covers what it claims? Do NOT raise a finding about code these commits did not touch unless an addressed comment\'s fix was meant to change it: the rest of the change was reviewed by the followed review and is not under review here. Do NOT reopen a comment resolved `wont-fix` with a reply, whose decision was already made and recorded, unless the commits in your range make its recorded reason wrong; then say why. A `wont-fix` comment without a reply decided nothing: it only records a finding the followed review dropped (its `disposition:` line is `refuted` or `below-floor`), so if the commits in your range have that defect, raise it like any other.',
   },
 ];
 
@@ -1145,6 +1145,12 @@ function findPrompt(mode, dim, context) {
 //| surrounding context, and returns `refuted` (boolean), a corrected `confidence`
 //| (0-100), and a rationale.
 //|
+//| **A correction is kept.** A refuter that rejects a finding's central claim but
+//| verified a narrower one returns that claim as `correction`, with the evidence
+//| it checked. The correction never gates. It is recorded as a comment of its own
+//| that names the finding it came from, so the true part is not lost with the
+//| rejected claim.
+//|
 //| **Laundering guard.** A finding may not be refuted on the grounds that it is
 //| documented, known, or already accepted as scope, when it contradicts the
 //| target's stated goal or recorded intent — a recorded deferral is evidence the
@@ -1213,8 +1219,9 @@ function findPrompt(mode, dim, context) {
 //| were graded, and how many were passed through for budget, so a bounded run is
 //| never read as complete coverage.
 //|
-//| **Four states, four markers.** Every finding that reaches you is in exactly
-//| one of these, and they are told apart by markers alone:
+//| **Four states, four markers.** Every surviving finding is in exactly one of
+//| these, and they are told apart by markers alone. A finding that did not survive
+//| is in none of them: it is on the record only (§ Filter & consolidate).
 //|
 //| | State | Markers |
 //| |---|---|
@@ -1233,7 +1240,12 @@ function findPrompt(mode, dim, context) {
 //|code| you can explain a result.
 //|code|
 //| - **Drop** any finding a refuter refuted, and any whose post-refutation
-//|   confidence is below the confidence floor (70).
+//|   confidence is below the confidence floor (70). A dropped finding leaves the
+//|   survivor list, not the record: the persisted review holds it as a comment
+//|   that is already closed, with its `disposition` and the reason, and there is
+//|   nothing to do about it.
+//| - The persisted summary counts what became of every finding the reviewers
+//|   produced, and says so when they produced none.
 //| - A refuter that *crashes* is not proof of refutation — keep such a finding as
 //|   un-refuted rather than silently dropping it. It is **not** marked
 //|   `unrefuted: true`: that marker means "deliberately never graded", not
@@ -1710,6 +1722,16 @@ const VERDICT_SCHEMA = {
     // downgrades the finding and never refutes it. Only a comment the caller
     // listed counts (see `settledRepeat`).
     repeats: { type: 'string', minLength: 1 },
+    // A narrower claim the refuter verified while rejecting the finding's
+    // central one. OPTIONAL. It never gates (see `correctionFinding`). The
+    // instruction is HERE and not in `refutePrompt`, for the reason that
+    // function states: the recorded corpus prompts must regenerate unchanged.
+    correction: {
+      type: 'string',
+      minLength: 1,
+      description:
+        'Set this only when you reject the central claim of the finding but verified a narrower claim that is true: state that narrower claim and the evidence you checked for it. Omit it otherwise. It is recorded on the review and never holds the work back.',
+    },
   },
 };
 
@@ -1757,6 +1779,89 @@ function survives(finding, verdict) {
   const confidence = finding && finding.confidence != null ? finding.confidence : 0;
   if (confidence < CONFIDENCE_FLOOR) return false;
   return true;
+}
+
+// DROPPED_DISPOSITIONS — the dispositions of a finding that left the survivor
+// list. It neither gates nor asks for anything, and it is persisted closed. The
+// first two are `findingDisposition`'s; `wont-fixed` is the plan driver's, for a
+// survivor that matches a task already closed `wont-fix`.
+const DROPPED_DISPOSITIONS = ['refuted', 'below-floor', 'wont-fixed'];
+
+// survivorDisposition(finding) — what became of a finding that IS a survivor,
+// read off its markers alone: `refuter-crashed`, `budget`, `non-gating` or
+// `survived`. Pure and total.
+function survivorDisposition(finding) {
+  const f = finding || {};
+  if (f.refuterError) return 'refuter-crashed';
+  if (f.unrefutedReason === 'budget' || f.unrefutedReason === 'non-gating') return f.unrefutedReason;
+  return 'survived';
+}
+
+// findingDisposition(finding, verdict) — the ONE disposition of a finding after
+// refutation. It asks `survives` first, so there is still one survival rule: a
+// finding below the floor is `below-floor` however it got its confidence, graded
+// or not. Pure and total.
+function findingDisposition(finding, verdict) {
+  if (!survives(finding, verdict)) return verdict && verdict.refuted ? 'refuted' : 'below-floor';
+  return survivorDisposition(finding);
+}
+
+// rawFindingCount(finding) — how many raw findings a unit stands for: every
+// member of a merged one, otherwise 1.
+function rawFindingCount(finding) {
+  return finding && Array.isArray(finding.mergedFrom) ? finding.mergedFrom.length : 1;
+}
+
+// correctionFinding(finding, verdict) — the narrower claim a refuter verified, as
+// a finding of its own, or null when the verdict carries none. The severity never
+// gates and the caller keeps it out of the survivor list, so no gating rule ever
+// sees one. Its id is not the origin's, so a reader that looks a comment up by
+// `finding-id` cannot take one for the other. Pure and total.
+function correctionFinding(finding, verdict) {
+  const text = verdict && typeof verdict.correction === 'string' ? verdict.correction.trim() : '';
+  if (text === '') return null;
+  const f = finding || {};
+  return {
+    id: String(f.id) + '.correction',
+    concern: f.concern,
+    ...(f.location ? { location: f.location } : {}),
+    severity: 'suggestion',
+    confidence: verdict.confidence,
+    what_fails: text,
+    disposition: 'correction',
+    correctionOf: { id: f.id, disposition: findingDisposition(f, verdict), what_fails: f.what_fails },
+  };
+}
+
+// reviewRecord(graded, produced, coverage) — the account of EVERY finding the
+// finders produced, returned beside the survivors and persisted with them.
+// `graded` is every unit as `{ finding, verdict }`, `produced` the number of raw
+// findings. The dispositions are counted per raw finding, so they always sum to
+// `produced`. `dropped` holds the units that did not survive, each with its
+// disposition and, when a refuter graded it, that refuter's rationale. Pure.
+function reviewRecord(graded, produced, coverage) {
+  const dispositions = { survived: 0, refuted: 0, 'below-floor': 0, 'non-gating': 0, budget: 0, 'refuter-crashed': 0 };
+  const dropped = [];
+  const corrections = [];
+  for (let i = 0; i < graded.length; i++) {
+    const { finding, verdict } = graded[i];
+    const disposition = findingDisposition(finding, verdict);
+    dispositions[disposition] += rawFindingCount(finding);
+    if (DROPPED_DISPOSITIONS.indexOf(disposition) !== -1) {
+      const rationale = verdict && typeof verdict.rationale === 'string' ? verdict.rationale.trim() : '';
+      dropped.push({ ...finding, disposition: disposition, ...(rationale !== '' ? { refuterRationale: rationale } : {}) });
+    }
+    const correction = correctionFinding(finding, verdict);
+    if (correction !== null) corrections.push(correction);
+  }
+  return {
+    produced: produced,
+    units: graded.length,
+    reviewers: { ran: coverage.ran.length, total: coverage.total },
+    dispositions: dispositions,
+    dropped: rankFindings(dropped),
+    corrections: rankFindings(corrections),
+  };
 }
 
 // Pure, deterministic ranking (no Date.now / Math.random): most severe first,
@@ -2060,7 +2165,9 @@ function checkPartition(reply, ids) {
 // the cited finding with it. Every member then decides, and a cited finding at
 // or above the floor is recorded with its citation, as it would be alone.
 //
-// `concerns` and `mergedFrom` always name every member. `assumed_attacker` is
+// `concerns` and `mergedFrom` always name every member, and `mergedMembers` holds
+// the untouched findings of all but the representative, whose text the unit does
+// not carry otherwise. `assumed_attacker` is
 // taken from another member when the representative names none.
 //
 // The unit takes the `order` of its FIRST member, so ordering stays total and
@@ -2093,6 +2200,7 @@ function mergeCluster(members, why) {
     ...rep.finding,
     concerns: concerns,
     mergedFrom: sorted.map(candidateId),
+    mergedMembers: sorted.filter((m) => m !== rep).map((m) => m.finding),
     clusterWhy: why,
   };
   if (worst !== rep) finding.severity = worst.finding.severity;
@@ -2629,34 +2737,34 @@ const PERSIST_DEGRADED_REASONS = ['path-missing', 'outside-hunk', 'start-fallbac
 // skills carry (retry without the anchor, or park); it is not a gate.
 
 // The comment-body header convention: the finding metadata rdm's comment
-// frontmatter has no field for, carried on the first eight lines of the body in
+// frontmatter has no field for, carried on the first nine lines of the body in
 // a fixed `key: value` order. TOTAL, never sparse — every key is always
 // emitted, with the literal `none` sentinel for an absent `unrefutedReason`,
 // the literal `n/a` sentinel for a finding never graded for scope, and the
 // closed `PERSIST_ANCHOR_STATES` vocabulary for `anchor` — and every value is
-// single-line, so the inverse parser can be line-based. Extending core comment
+// single-line, so the inverse parser can be line-based. `disposition` is what
+// became of the finding: a survivor's `survivorDisposition`, one of
+// DROPPED_DISPOSITIONS, `correction` for a refuter's correction, or `gate` for
+// the gate comment. Extending core comment
 // frontmatter instead is recorded as a follow-up task, not done here.
 // Documented in docs/workflow-schemas.md § "Persisted review comment body".
-const PERSIST_HEADER_KEYS = ['severity', 'confidence', 'refuted', 'unrefutedReason', 'dimension', 'finding-id', 'inScope', 'anchor'];
+const PERSIST_HEADER_KEYS = ['severity', 'confidence', 'refuted', 'unrefutedReason', 'dimension', 'finding-id', 'inScope', 'anchor', 'disposition'];
 
-// LEGACY_PERSIST_HEADER_KEYS — the SEVEN-key header every comment this pipeline
-// wrote before `anchor` was added as a trailing eighth key. `parseCommentHeader`
-// falls back to this shape when the eight-key match fails, so a comment
-// persisted before that change is still recognized as machine-written (with
-// `anchor` reported as unknown, never guessed) rather than silently
+// THE LEGACY HEADERS — the shapes this pipeline wrote before a trailing key was
+// added. `parseCommentHeader` falls back to them, longest first, so a comment
+// persisted before such a change is still recognized as machine-written (with
+// the missing keys reported as unknown, never guessed) rather than silently
 // misclassified as a human comment — which would defeat
 // `priorFindingsFromReviews`'s repeat-finding detection on every pre-existing
 // review.
+//
+// LEGACY_8KEY_PERSIST_HEADER_KEYS — before `disposition`.
+const LEGACY_8KEY_PERSIST_HEADER_KEYS = PERSIST_HEADER_KEYS.slice(0, 8);
+
+// LEGACY_PERSIST_HEADER_KEYS — the SEVEN keys before `anchor`.
 const LEGACY_PERSIST_HEADER_KEYS = PERSIST_HEADER_KEYS.slice(0, 7);
 
-// LEGACY_6KEY_PERSIST_HEADER_KEYS — the SIX-key header every comment this
-// pipeline wrote before `inScope` was added (phase 35). `parseCommentHeader`
-// falls back to this shape when both the eight-key and seven-key matches fail,
-// so a comment persisted before that change is still recognized as machine-written
-// (with `inScope` reported as null for unknown, and `anchor` as undefined, never
-// guessed) rather than silently misclassified as a human comment — which would
-// defeat `priorFindingsFromReviews`'s repeat-finding detection on every
-// pre-existing review.
+// LEGACY_6KEY_PERSIST_HEADER_KEYS — the SIX keys before `inScope`.
 const LEGACY_6KEY_PERSIST_HEADER_KEYS = PERSIST_HEADER_KEYS.slice(0, 6);
 
 // persistHeaderValue(v) — collapse to a single line. A header value that spanned
@@ -2676,9 +2784,55 @@ function persistScopeValue(f) {
   return 'n/a';
 }
 
-// formatCommentBody(finding, anchorState) — the eight header lines, a blank
-// line, then the finding's own prose. `refuted` is always `false`: a refuted
-// finding never reaches the writer, because `survives()` dropped it.
+// persistFindingLocation(finding) — where a finding says it is, for a comment
+// that requests no anchor and so has to say it in prose: its `location`, else its
+// `path`, else its line span, else ''. Pure.
+function persistFindingLocation(finding) {
+  const f = finding || {};
+  const stated = persistHeaderValue(f.location) || persistHeaderValue(f.path);
+  if (stated !== '') return stated;
+  const span = findingLineSpan(f);
+  return span === null ? '' : 'lines ' + span.start + '-' + span.end;
+}
+
+// persistDroppedReason(finding) — why a dropped finding (DROPPED_DISPOSITIONS)
+// was not acted on, in words.
+function persistDroppedReason(finding) {
+  if (finding.disposition === 'refuted') return 'refuted by its refuter';
+  if (finding.disposition === 'wont-fixed') return 'matches a plan-review task closed wont-fix';
+  const confidence = finding.confidence != null ? finding.confidence : 0;
+  return 'confidence ' + persistHeaderValue(confidence) + ' is below the floor of ' + CONFIDENCE_FLOOR;
+}
+
+// persistMemberLine(member) — a folded member of a merged unit on ONE line,
+// whatever its text holds: a line of its own that began with `What fails: ` would
+// be read back as the unit's claim (see parseCommentHeader).
+function persistMemberLine(member) {
+  const m = member || {};
+  const facts = [
+    persistHeaderValue(m.severity || 'concern'),
+    'confidence ' + persistHeaderValue(m.confidence != null ? m.confidence : 0),
+    persistHeaderValue(m.concern),
+    persistFindingLocation(m),
+  ].filter((v) => v !== '');
+  return (
+    'Member ' +
+    persistHeaderValue(m.id) +
+    ': [' +
+    facts.join(', ') +
+    '] ' +
+    persistHeaderValue(m.what_fails) +
+    (m.why ? ' Why: ' + persistHeaderValue(m.why) : '') +
+    (m.recommendation ? ' Recommendation: ' + persistHeaderValue(m.recommendation) : '')
+  );
+}
+
+// formatCommentBody(finding, anchorState) — the nine header lines, a blank
+// line, then the finding's own prose. `disposition` is the finding's own when it
+// carries one (a dropped finding, a correction, the gate comment) and otherwise
+// `survivorDisposition`'s: this function never applies the confidence floor, so
+// whatever it is given without a disposition is a survivor. `refuted` is `true`
+// for a refuted finding and `false` for every other.
 //
 // `anchorState` is one of `PERSIST_ANCHOR_STATES`, normally computed by the
 // caller via `persistAnchorState(finding, target, opts)` — the writer in
@@ -2694,21 +2848,40 @@ function persistScopeValue(f) {
 function formatCommentBody(finding, anchorState) {
   const f = finding || {};
   const anchor = typeof anchorState === 'string' ? anchorState : persistHasQuote(f) ? 'quote' : 'wholeDocumentIntended';
+  const disposition = typeof f.disposition === 'string' ? f.disposition : survivorDisposition(f);
+  const dropped = DROPPED_DISPOSITIONS.indexOf(disposition) !== -1;
   const lines = [
     'severity: ' + persistHeaderValue(f.severity || 'concern'),
     'confidence: ' + persistHeaderValue(f.confidence === undefined || f.confidence === null ? 0 : f.confidence),
-    'refuted: false',
+    'refuted: ' + (disposition === 'refuted' ? 'true' : 'false'),
     'unrefutedReason: ' + persistHeaderValue(f.unrefutedReason || 'none'),
     'dimension: ' + persistHeaderValue(f.concern || ''),
     'finding-id: ' + persistHeaderValue(f.id || ''),
     'inScope: ' + persistHeaderValue(persistScopeValue(f)),
     'anchor: ' + persistHeaderValue(anchor),
+    'disposition: ' + persistHeaderValue(disposition),
     '',
     persistHeaderValue(f.concern || ''),
     'What fails: ' + String(f.what_fails === undefined || f.what_fails === null ? '' : f.what_fails),
   ];
   if (f.why) lines.push('Why: ' + String(f.why));
   if (f.recommendation) lines.push('Recommendation: ' + String(f.recommendation));
+  // A dropped finding and a correction are written whole-document, so where they
+  // are, and why they are not findings to act on, is said here.
+  if (dropped || f.correctionOf) {
+    const location = persistFindingLocation(f);
+    if (location !== '') lines.push('Location: ' + location);
+  }
+  if (dropped) {
+    lines.push('Not acted on: ' + persistDroppedReason(f));
+    if (f.refuterRationale) lines.push('Refuter: ' + String(f.refuterRationale));
+  }
+  if (f.correctionOf) {
+    const origin = f.correctionOf;
+    lines.push(
+      'Correction of: ' + persistHeaderValue(origin.id) + ' (' + persistHeaderValue(origin.disposition) + '): ' + persistHeaderValue(origin.what_fails)
+    );
+  }
   if (f.assumed_attacker) lines.push('Assumed attacker: ' + persistHeaderValue(f.assumed_attacker));
   // Triage reads this line: the finding was downgraded, whatever its severity.
   if (citesPremise(f)) {
@@ -2720,9 +2893,9 @@ function formatCommentBody(finding, anchorState) {
     lines.push('Repeats: [' + ref.replace(/^rdm:/, '') + '](' + ref + ') (non-gating)');
   }
   // CONSOLIDATION BLOCK. A unit the consolidator merged from 2+ findings names
-  // the dimensions that independently reached it, the folded member ids and the
-  // consolidator's own reason — the only audit trail for an agent's grouping
-  // decision. Prose only, after the narrative: no header key is added, so every
+  // the dimensions that independently reached it, the folded member ids, the
+  // consolidator's own reason and what each folded member said — the only audit
+  // trail for an agent's grouping decision. Prose only, after the narrative: no header key is added, so every
   // header reader (including the legacy shapes) parses a merged comment exactly
   // as before, with the representative's `dimension`. A singleton takes none of
   // this and its body is byte-identical to a no-consolidator run's.
@@ -2738,6 +2911,8 @@ function formatCommentBody(finding, anchorState) {
         ')'
     );
     lines.push('Grouped because: ' + String(f.clusterWhy === undefined || f.clusterWhy === null ? '' : f.clusterWhy));
+    const members = Array.isArray(f.mergedMembers) ? f.mergedMembers : [];
+    for (let i = 0; i < members.length; i++) lines.push(persistMemberLine(members[i]));
   }
   return lines.join('\n');
 }
@@ -2746,8 +2921,7 @@ function formatCommentBody(finding, anchorState) {
 // `keys` in order, each as a `key:` prefix, and return the collected
 // `{ key: value }` map, or `null` on the first mismatch (including too few
 // lines). Pure and total. Factored out of `parseCommentHeader` so the
-// eight-key and seven-key (legacy) shapes share one matching rule rather than
-// two hand-written loops that could drift apart.
+// current and the legacy shapes share one matching rule.
 function tryParseHeaderKeys(lines, keys) {
   if (lines.length < keys.length) return null;
   const values = {};
@@ -2771,23 +2945,19 @@ function tryParseHeaderKeys(lines, keys) {
 // back into the `{ severity, concern, what_fails }` shape repeat detection
 // consumes.
 //
-// Tries the current EIGHT-key header first; a body that only carries the
-// LEGACY seven (no trailing `anchor` line — see `LEGACY_PERSIST_HEADER_KEYS`)
-// still parses, with `anchor` reported as `undefined` (unknown), rather than
-// falling through. Similarly, a LEGACY six-key body (pre-`inScope`) parses with
-// both `inScope` and `anchor` unknown.
+// Tries the current NINE-key header first, then each legacy shape, longest
+// first (see "THE LEGACY HEADERS" above). A legacy body parses with the keys it
+// lacks unknown: `disposition` is `undefined` on all three, `anchor` too on the
+// seven- and six-key ones, and `inScope` is null on the six-key one.
 function parseCommentHeader(body) {
   const text = typeof body === 'string' ? body : '';
   const lines = text.split('\n');
-  let values = tryParseHeaderKeys(lines, PERSIST_HEADER_KEYS);
-  let headerLen = PERSIST_HEADER_KEYS.length;
-  if (!values) {
-    values = tryParseHeaderKeys(lines, LEGACY_PERSIST_HEADER_KEYS);
-    headerLen = LEGACY_PERSIST_HEADER_KEYS.length;
-  }
-  if (!values) {
-    values = tryParseHeaderKeys(lines, LEGACY_6KEY_PERSIST_HEADER_KEYS);
-    headerLen = LEGACY_6KEY_PERSIST_HEADER_KEYS.length;
+  const shapes = [PERSIST_HEADER_KEYS, LEGACY_8KEY_PERSIST_HEADER_KEYS, LEGACY_PERSIST_HEADER_KEYS, LEGACY_6KEY_PERSIST_HEADER_KEYS];
+  let values = null;
+  let headerLen = 0;
+  for (let i = 0; i < shapes.length && !values; i++) {
+    values = tryParseHeaderKeys(lines, shapes[i]);
+    headerLen = shapes[i].length;
   }
   if (!values) return null;
   const rest = lines.slice(headerLen).join('\n');
@@ -2814,6 +2984,9 @@ function parseCommentHeader(body) {
     // legacy seven-key match `values.anchor` is `undefined` (unknown) — never
     // guessed at, and distinct from every real `PERSIST_ANCHOR_STATES` value.
     anchor: values.anchor,
+    // What became of the finding (see PERSIST_HEADER_KEYS); `undefined` on a
+    // legacy body, in which only survivors and the gate comment were written.
+    disposition: values.disposition,
     whatFails: whatFails,
     rest: rest.replace(/^\n+/, ''),
   };
@@ -2854,12 +3027,39 @@ function persistReviewMode(result) {
   return mode;
 }
 
+// recordSummary(record) — one line stating how many findings the finders
+// produced, how many reviewers ran, and what became of every one of them, so a
+// review whose finders returned nothing never reads like one whose findings were
+// all dropped. `record` is `reviewRecord`'s. Pure.
+function recordSummary(record) {
+  const intro = 'Finder outputs: ' + record.produced + ' (' + record.reviewers.ran + ' of ' + record.reviewers.total + ' reviewers ran) - ';
+  if (record.produced === 0) return intro + 'the finders returned nothing.';
+  const counts = record.dispositions;
+  const parts = [
+    'survived ' + counts.survived,
+    'refuted ' + counts.refuted,
+    'below the confidence floor ' + counts['below-floor'],
+    'non-gating ' + counts['non-gating'],
+    'passed through for budget ' + counts.budget,
+    'refuter crashed ' + counts['refuter-crashed'],
+  ];
+  if (counts['wont-fixed'] > 0) parts.push('already closed wont-fix ' + counts['wont-fixed']);
+  const clauses = [parts.join(', ')];
+  if (record.units < record.produced) {
+    clauses.push(record.produced + ' findings merged into ' + record.units + ' unit' + (record.units === 1 ? '' : 's'));
+  }
+  if (record.corrections.length > 0) clauses.push('corrections kept ' + record.corrections.length);
+  return intro + clauses.join('; ') + '.';
+}
+
 // persistReviewSummary(result) — the `rdm review start --body` text. ALWAYS
 // NON-EMPTY: rdm-core's submit_review raises ReviewEmpty for a review with
 // neither comments nor a summary, which is exactly the clean `reviewed` case.
+// A result with no `record` (a review that threw) makes no claim about findings
+// beyond the survivors it was handed.
 function persistReviewSummary(result) {
   const r = result || {};
-  const base = summarizeFindings(persistReviewSurvivors(r)) + (r.evidence ? '\n\nReview evidence:\n' + JSON.stringify(r.evidence, null, 2) : '');
+  const base = summarizeFindings(persistReviewSurvivors(r)) + (r.record ? '\n\n' + recordSummary(r.record) : '') + (r.evidence ? '\n\nReview evidence:\n' + JSON.stringify(r.evidence, null, 2) : '');
   if (r.outcome === 'escalated') {
     const failure = typeof r.failure === 'string' && r.failure !== '' ? r.failure + '\n\n' : '';
     return gateFor(persistReviewMode(r), 'escalated').reasonPrefix + ' escalated: ' + failure + base;
@@ -3350,6 +3550,14 @@ function persistFallbackComment(bin, anchorFlags, proj) {
   );
 }
 
+// WHAT IS WRITTEN, IN ORDER: the survivors, the gate comment if there is one,
+// and then, when the result carries a `record` (see reviewRecord), the refuters'
+// corrections and the findings that did not survive; the submit; and one `review
+// update … --status wont-fix` per dropped finding. Closing them here is what
+// keeps them out of everything that acts on open comments: triage, the
+// implementer's brief, the closing check. The closure carries NO reply, because
+// nobody decided anything about the finding, and `rdm review settled` lists only
+// what was closed with a reason: the next review grades it afresh.
 function persistReviewCommands(result, target, cfg, opts) {
   if (typeof target !== 'string' || target.trim() === '' || target.indexOf('/') === -1) {
     throw new Error(
@@ -3648,10 +3856,17 @@ function persistReviewCommands(result, target, cfg, opts) {
   // naming the failure verbatim. It is written like every other persisted comment — headered
   // through formatCommentBody, whole-document on purpose — so it requests no
   // anchor and is not counted below.
+  //
+  // The corrections and the dropped findings follow it, written the same way: a
+  // record of what the review looked at, not an anchor into the document, so none
+  // of them can be a lost one either.
   const gateFinding = persistGateFinding(result);
-  if (gateFinding !== null) {
+  const record = (result || {}).record || {};
+  const dropped = Array.isArray(record.dropped) ? record.dropped : [];
+  const unanchored = (gateFinding !== null ? [gateFinding] : []).concat(Array.isArray(record.corrections) ? record.corrections : [], dropped);
+  for (let i = 0; i < unanchored.length; i++) {
     cmds.push(
-      persistCapture('RDM_PERSIST_BODY', formatCommentBody(gateFinding, 'wholeDocumentIntended')) +
+      persistCapture('RDM_PERSIST_BODY', formatCommentBody(unanchored[i], 'wholeDocumentIntended')) +
         '\n' +
         IND +
         bin +
@@ -3695,6 +3910,14 @@ function persistReviewCommands(result, target, cfg, opts) {
       'fi'
   );
   cmds.push(IND + bin + ' review submit "$RDM_REVIEW_ID" --verdict ' + verdict + ' --no-edit' + proj + ' < /dev/null || exit 1');
+  // CLOSE WHAT WAS DROPPED, after the submit because core refuses a resolution on
+  // a draft. The comment numbers are known here: the review is new, core numbers
+  // its comments from 1, and every entry above creates exactly one, the dropped
+  // findings last.
+  const beforeDropped = survivors.length + unanchored.length - dropped.length;
+  for (let i = 0; i < dropped.length; i++) {
+    cmds.push(IND + bin + ' review update "$RDM_REVIEW_ID" --comment ' + (beforeDropped + i + 1) + ' --status wont-fix' + proj + ' < /dev/null || exit 1');
+  }
   // Session-scoped by the changeset model, so a concurrent dispatch's staged
   // work is never swept in. NEVER `--all`, and never `rdm discard`.
   cmds.push(IND + bin + ' commit -m ' + shellQuote('chore(plan): record ' + mode + ' review of ' + target) + ' < /dev/null || exit 1');
@@ -3810,6 +4033,7 @@ function persistGateFinding(result) {
     severity: 'blocking',
     confidence: 100,
     what_fails: persistHeaderValue(what),
+    disposition: 'gate',
   };
 }
 
@@ -3844,6 +4068,7 @@ function persistEscalationFinding(r) {
     confidence: 100,
     what_fails: persistHeaderValue(what),
     why: 'Failure (verbatim): ' + r.failure,
+    disposition: 'gate',
   };
 }
 
@@ -4035,15 +4260,17 @@ function classifyOutcome(input) {
 //   6. runs a FRESH refuter agent per unit in the top-N, in parallel (stage
 //      2); the overflow and the non-gating units pass through un-refuted,
 //   7. drops any finding that was refuted or scored below CONFIDENCE_FLOOR,
-//   8. returns `{ survivors, acTable, budget, coverage }` — survivors ranked
-//      most-severe-first, the captured AC table (`null` in `plan` mode, or if
-//      the `ac` dimension didn't run or its finder failed to resolve a table),
-//      the budget accounting (see the `budget` object below), and the
+//   8. returns `{ survivors, acTable, budget, coverage, record }` — survivors
+//      ranked most-severe-first, the captured AC table (`null` in `plan` mode, or
+//      if the `ac` dimension didn't run or its finder failed to resolve a table),
+//      the budget accounting (see the `budget` object below), the
 //      per-dimension PARTICIPATION accounting (see the `coverage` object below,
-//      and buildReviewCoverage / coverageSummaryClause for its projections).
+//      and buildReviewCoverage / coverageSummaryClause for its projections), and
+//      the account of every finding produced, the dropped ones and the refuters'
+//      corrections included (see reviewRecord).
 //
-// The first three keys' meanings are unchanged; `coverage` is purely additive,
-// so every pre-existing consumer keeps working untouched. `coverage.cross`
+// The first three keys' meanings are unchanged; `coverage` and `record` are purely
+// additive, so every pre-existing consumer keeps working untouched. `coverage.cross`
 // (`{ model, selected, ran, failed }`) is present only when the cross pass ran;
 // the same-provider coverage fields never count it.
 //
@@ -4589,7 +4816,11 @@ function buildReviewPipeline(mode, deps) {
       skipped: true,
     }));
 
-    const graded = gradedGating.filter(Boolean).concat(skippedNonGating, skippedBudget);
+    // A grading slot that came back empty is a crash like any other: the finding
+    // is kept, marked, and counted, never dropped with its slot.
+    const graded = gradedGating
+      .map((g, i) => g || { finding: { ...toGrade[i].finding, refuterError: true }, verdict: null })
+      .concat(skippedNonGating, skippedBudget);
     // A pass-through ALSO carries verdict === null, so it must be excluded here
     // or a deliberate skip would be mis-reported as a refuter crash.
     const refuterErrors = graded.filter((g) => g.verdict === null && !g.skipped).length;
@@ -4598,8 +4829,8 @@ function buildReviewPipeline(mode, deps) {
     // by every consumer, so a run transcript or a run summary can never read as
     // complete coverage when it was bounded. NOTE: this describes the PIPELINE.
     // A consumer that post-filters survivors (plan-review's
-    // suppressWontFixed) may drop a survivor that
-    // consumed budget — these counts do not track that.
+    // recordWontFixed) may drop a survivor that
+    // consumed budget — these counts do not track that; its `record` does.
     const budget = {
       max: maxRefutations,
       produced: candidates.length,
@@ -4639,7 +4870,13 @@ function buildReviewPipeline(mode, deps) {
           : '') +
         coverageSummaryClause(coverage)
     );
-    return { survivors: rankFindings(survivors), acTable: acTable, budget: budget, coverage: coverage };
+    return {
+      survivors: rankFindings(survivors),
+      acTable: acTable,
+      budget: budget,
+      coverage: coverage,
+      record: reviewRecord(graded, candidates.length, coverage),
+    };
   };
 }
 // >>> review-refute-fix:end <<<
@@ -4813,12 +5050,17 @@ export {
   AC_REVIEW_SCHEMA,
   finderSchema,
   survives,
+  DROPPED_DISPOSITIONS,
+  survivorDisposition,
+  findingDisposition,
+  rawFindingCount,
   stripQuote,
   stripSpan,
   findingLineSpan,
   PERSIST_VERDICT,
   persistVerdictFor,
   PERSIST_HEADER_KEYS,
+  LEGACY_8KEY_PERSIST_HEADER_KEYS,
   LEGACY_PERSIST_HEADER_KEYS,
   LEGACY_6KEY_PERSIST_HEADER_KEYS,
   formatCommentBody,

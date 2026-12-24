@@ -3114,7 +3114,7 @@ fn comment_header_in_scope_round_trip() {
     });
 }
 
-fn legacy_body(with_in_scope: bool) -> String {
+fn legacy_body(newer_keys: &[&'static str]) -> String {
     let mut lines = vec![
         "severity: blocking",
         "confidence: 90",
@@ -3123,14 +3123,12 @@ fn legacy_body(with_in_scope: bool) -> String {
         "dimension: correctness",
         "finding-id: f1",
     ];
-    if with_in_scope {
-        lines.push("inScope: n/a");
-    }
+    lines.extend(newer_keys);
     lines.extend(["", "correctness", "What fails: it drops a write"]);
     lines.join("\n")
 }
 
-fn assert_legacy(js: &mut Js, body: String) -> Outcome {
+fn assert_legacy(js: &mut Js, body: String, anchor: Option<&str>) -> Outcome {
     let h = js.call("parseCommentHeader", vec![json!(body)])?;
     check!(!h.is_null(), "a legacy body is still machine-written: {h}");
     check_eq!(h["severity"], json!("blocking"), "severity");
@@ -3140,20 +3138,38 @@ fn assert_legacy(js: &mut Js, body: String) -> Outcome {
     check_eq!(h["dimension"], json!("correctness"), "dimension");
     check_eq!(h["findingId"], json!("f1"), "finding id");
     check_eq!(h["inScope"], Value::Null, "inScope unknown, not guessed");
+    let member = |key: &str| rdm_devtools::workflow::member(&h, key).cloned();
+    check_eq!(
+        member("anchor"),
+        anchor.map(|a| json!(a)),
+        "anchor unknown where the body has none, not guessed: {h}"
+    );
     check!(
-        rdm_devtools::workflow::member(&h, "anchor").is_none(),
-        "anchor unknown, not guessed: {h}"
+        member("disposition").is_none(),
+        "disposition unknown, not guessed: {h}"
     );
     check_eq!(h["whatFails"], json!("it drops a write"), "whatFails");
     Ok(())
 }
 
 #[test]
+fn parse_comment_header_legacy_eight_key() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        assert_legacy(
+            &mut js,
+            legacy_body(&["inScope: n/a", "anchor: quote"]),
+            Some("quote"),
+        )
+    });
+}
+
+#[test]
 fn parse_comment_header_legacy_seven_key() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        assert_legacy(&mut js, legacy_body(true))?;
-        // The current eight-key shape is still preferred.
+        assert_legacy(&mut js, legacy_body(&["inScope: n/a"]), None)?;
+        // The current shape is still preferred.
         let current = js.call(
             "formatCommentBody",
             vec![
@@ -3175,7 +3191,7 @@ fn parse_comment_header_legacy_seven_key() {
 fn parse_comment_header_legacy_six_key() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        assert_legacy(&mut js, legacy_body(false))
+        assert_legacy(&mut js, legacy_body(&[]), None)
     });
 }
 

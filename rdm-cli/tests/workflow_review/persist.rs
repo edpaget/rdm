@@ -202,6 +202,18 @@ fn comment_header_round_trip() {
             );
             check_eq!(h["dimension"], f["concern"], "dimension round-trips");
             check_eq!(h["findingId"], f["id"], "finding-id round-trips");
+            let disposition = match f["id"].as_str() {
+                Some("n1") => "non-gating",
+                Some("b1") => "budget",
+                Some("e1") => "refuter-crashed",
+                _ => "survived",
+            };
+            check_eq!(
+                h["disposition"],
+                json!(disposition),
+                "{}: a survivor's disposition is read off its markers",
+                f["id"]
+            );
             let first = f["what_fails"]
                 .as_str()
                 .unwrap_or_default()
@@ -547,6 +559,26 @@ fn prior_round_and_findings_from_reviews() {
             js.plan_call("priorFindingsFromReviews", vec![reversed])?,
             prior,
             "latest is chosen by created, not order"
+        );
+        // What that round dropped, and what a refuter corrected, was not
+        // reported as a finding then, so it is no prior finding now.
+        let mut with_record = reviews.clone();
+        for recorded in [
+            json!({ "id": "p2", "concern": "scope", "severity": "blocking", "confidence": 90, "what_fails": "a refuted claim", "disposition": "refuted" }),
+            json!({ "id": "p3", "concern": "scope", "severity": "concern", "confidence": 40, "what_fails": "an unsure claim", "disposition": "below-floor" }),
+            json!({ "id": "p4", "concern": "scope", "severity": "concern", "confidence": 90, "what_fails": "a closed claim", "disposition": "wont-fixed" }),
+            json!({ "id": "p2.correction", "concern": "scope", "severity": "suggestion", "confidence": 90, "what_fails": "a narrower claim",
+                    "disposition": "correction", "correctionOf": { "id": "p2", "disposition": "refuted", "what_fails": "a refuted claim" } }),
+        ] {
+            let body = js.call("formatCommentBody", vec![recorded])?;
+            if let Some(comments) = with_record[1]["comments"].as_array_mut() {
+                comments.push(json!({ "body": body }));
+            }
+        }
+        check_eq!(
+            js.plan_call("priorFindingsFromReviews", vec![with_record])?,
+            prior,
+            "only what the prior round reported counts"
         );
         Ok(())
     });

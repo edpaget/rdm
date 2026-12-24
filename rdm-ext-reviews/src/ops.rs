@@ -1455,7 +1455,7 @@ pub fn query_reviews(
 }
 
 /// A finding settled on a phase or task: a comment of one of its change
-/// reviews that was resolved `wont-fix`.
+/// reviews that was resolved `wont-fix` with a reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettledComment {
     /// The id of the review the comment is on.
@@ -1466,13 +1466,18 @@ pub struct SettledComment {
     pub head: String,
     /// The comment's text.
     pub body: String,
-    /// The reply that settled it.
+    /// The reply that settled it. [`settled_comments`] lists no comment
+    /// without one.
     pub reply: Option<String>,
 }
 
 /// Lists the findings settled on `item`: every comment resolved `wont-fix`
-/// on a change review of `item`, from the oldest review to the newest (by
-/// `created`, ties broken by id) and in comment order within one.
+/// with a reply on a change review of `item`, from the oldest review to the
+/// newest (by `created`, ties broken by id) and in comment order within one.
+///
+/// A comment closed without a reply, or with a blank one, is not listed:
+/// nothing says why it was closed, so there is no decision to repeat. A
+/// review workflow closes that way the findings it recorded but dropped.
 ///
 /// A change review belongs to the item whose plan it records in
 /// `implements`. Every plan of the item counts, whatever its status, so a
@@ -1522,7 +1527,13 @@ pub fn settled_comments<S: Store + Calls>(
             doc.frontmatter
                 .comments
                 .into_iter()
-                .filter(|comment| comment.status == ReviewCommentStatus::WontFix)
+                .filter(|comment| {
+                    comment.status == ReviewCommentStatus::WontFix
+                        && comment
+                            .reply
+                            .as_deref()
+                            .is_some_and(|reply| !reply.trim().is_empty())
+                })
                 .map(|comment| SettledComment {
                     review: review.clone(),
                     comment: comment.id,
