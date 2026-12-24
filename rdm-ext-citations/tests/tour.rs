@@ -1064,6 +1064,8 @@ fn a_range_with_nothing_in_it_is_an_empty_tour() {
     assert_eq!(answer.output["note"], Value::Null);
     assert_eq!(answer.output["stops"], json!([]));
     assert_eq!(answer.warnings, [""; 0]);
+    // The mode may have changed.
+    assert!(text(&answer.output).contains("No content changed.\n"));
 }
 
 #[test]
@@ -1288,6 +1290,39 @@ fn the_text_of_an_added_section_is_there_once() {
     let shown = text(&Tour::new(&[], &head).show());
     assert_eq!(shown.matches("the only line").count(), 1, "{shown}");
     assert!(shown.contains("Lines 1-3, all added."), "{shown}");
+}
+
+/// Nothing was there before, though no line of it is new.
+#[test]
+fn a_section_of_a_document_that_moved_is_added_at_its_new_path() {
+    let citing = |path: &str| format!("// {path}#a\nfn a() {{}}\n");
+    let base = [("docs/a.md", "# A\n"), ("a.rs", &citing("docs/a.md"))];
+    let head = [("docs/b.md", "# A\n"), ("a.rs", &citing("docs/b.md"))];
+    let output = Tour::new(&base, &head).show();
+    assert_eq!(
+        stops(&output),
+        ["docs/b.md#a added", "  function a: -1-1, +1-1"]
+    );
+    let whole = &output["not_explained"]["whole_files"];
+    assert_eq!(
+        (&whole[0]["path"], &whole[0]["from"]),
+        (&json!("docs/b.md"), &json!("docs/a.md"))
+    );
+}
+
+/// A section in a block quote can stay while the one around it comes.
+#[test]
+fn lines_of_another_section_are_not_said_to_be_added_with_the_ones_around_them() {
+    let base = [("docs/a.md", "> ## Quoted\n> old\n")];
+    let head = [("docs/a.md", "# New\nfirst\n> ## Quoted\n> old\n\nlast\n")];
+    let output = Tour::new(&base, &head).show();
+    assert_eq!(
+        stops(&output),
+        ["docs/a.md#new added", "  text: +1-2, +5-6"]
+    );
+    let shown = text(&output);
+    assert!(!shown.contains("all added"), "{shown}");
+    assert!(shown.contains("+6  last\n"), "{shown}");
 }
 
 #[test]

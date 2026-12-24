@@ -449,7 +449,7 @@ pub(crate) fn summary(tour: &TourJson) -> String {
     let unexplained = count(items.flat_map(|item| &item.changes));
     let not_analysed: u32 = left.not_analysed.iter().map(|file| file.lines).sum();
     if text + explained + unexplained + not_analysed == 0 && left.whole_files.is_empty() {
-        return "Nothing changed.".to_string();
+        return "No content changed.".to_string();
     }
     format!(
         "Sections with a change: {}. Changed lines: {text} of the documents, {explained} of code \
@@ -528,9 +528,13 @@ pub(crate) fn whole_text(stop: &StopJson) -> Option<String> {
         Status::Removed => "removed",
         Status::Unchanged | Status::Unknown | Status::Changed => return None,
     };
-    let lines = stop.text.as_deref()?.split_inclusive('\n').count();
-    let whole = usize::try_from(count(text_changes(stop))) == Ok(lines);
+    // More than one run when a subsection is between its lines, or some of
+    // them did not change.
+    let [run] = text_changes(stop) else {
+        return None;
+    };
     let LineRange { start, end } = stop.lines;
+    let whole = stop.text.is_some() && (run.start, run.end) == (start, end);
     whole.then(|| format!("Lines {start}-{end}, all {done}."))
 }
 
