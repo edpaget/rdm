@@ -14,11 +14,11 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::driver::{
-    Fx, PROJECT, args, drive, finding, fixture, land, merge, persist_args, strict, triaged_on,
+    Fx, PROJECT, args, drive, finding, fixture, land, persist_args, strict, triaged_on,
 };
 use crate::guidance::{assert_read_whole, drive_as, planted, upheld};
 use crate::plan_fixture::{Pin, commit_file};
-use crate::support::{Agent, Failure, Outcome, run_real, strings};
+use crate::support::{Agent, Failure, Outcome, merge, run_real, strings};
 
 /// The phase [`persist_args`] reviews.
 const PHASE: &str = "phase/rm-rev/phase-2-dirty";
@@ -86,7 +86,7 @@ fn judges(agent: &Agent) -> Vec<(String, String)> {
 /// status, and the reply's marker.
 type Resolved = (&'static str, &'static str, &'static str);
 
-/// Persists a review of `args` with one blocking finding per entry of
+/// Persists a review of `args` with one defect per entry of
 /// `comments` and resolves each comment; the link of each, in that order.
 fn reviewed(
     lib: &crate::support::Lib,
@@ -96,7 +96,7 @@ fn reviewed(
 ) -> Result<Vec<String>, Failure> {
     let findings = comments
         .iter()
-        .map(|(marker, ..)| finding(marker, "blocking", json!({})))
+        .map(|(marker, ..)| finding(marker, "defect", json!({})))
         .collect();
     let (r, _) = drive(lib, args, findings)?;
     let (review, _) = land(fx, &r)?;
@@ -197,7 +197,7 @@ fn the_next_review_is_handed_the_settled_comments() {
             persist_args(&fx.roadmap_pin),
             json!({ "implements": "plan/second-plan", "settled": known }),
         ]);
-        let (_, agent) = drive(lib, next, vec![finding("new", "blocking", json!({}))])?;
+        let (_, agent) = drive(lib, next, vec![finding("new", "defect", json!({}))])?;
         assert_handed(&fx, &agent, 8, &links[0], ["ALDER", "BIRCH"])
     });
 }
@@ -227,7 +227,7 @@ fn a_task_review_is_handed_the_tasks_settled_comments() {
             ],
         )?;
         let next = on_task(json!({ "settled": settled(&fx, TASK)? }));
-        let (_, agent) = drive(lib, next, vec![finding("new", "blocking", json!({}))])?;
+        let (_, agent) = drive(lib, next, vec![finding("new", "defect", json!({}))])?;
         assert_handed(&fx, &agent, 8, &links[0], ["ALDER", "BIRCH"])
     });
 }
@@ -246,11 +246,7 @@ fn a_follow_up_is_handed_the_settled_comments() {
         )?;
         let t = triaged_on(lib, fx, false)?;
         let next = merge(&[t.args(), json!({ "settled": settled(&t.fx, PHASE)? })]);
-        let agent = planted(
-            "follow-up",
-            finding("late", "blocking", json!({})),
-            upheld(),
-        );
+        let agent = planted("follow-up", finding("late", "defect", json!({})), upheld());
         let r = drive_as(lib, next, &agent)?;
         check_eq!(r["reReview"], json!("follow-up"), "the engine's mode");
         assert_handed(&t.fx, &agent, 2, &links[0], ["ALDER", "BIRCH"])
@@ -267,7 +263,7 @@ fn an_item_never_reviewed_is_handed_no_settled_findings_command() {
             let (_, agent) = drive(
                 lib,
                 merge(&[persist_args(&fx.roadmap_pin), extra.clone()]),
-                vec![finding("new", "blocking", json!({}))],
+                vec![finding("new", "defect", json!({}))],
             )?;
             let calls = judges(&agent);
             check_eq!(calls.len(), 8, "{extra}: the fleet and a refuter");
@@ -309,20 +305,24 @@ fn a_repeat_of_a_settled_comment_leaves_a_clean_review_reviewed() {
             (
                 "a refuter that refutes",
                 &json!({}),
-                json!({ "refuted": true, "confidence": 95, "repeats": link }),
+                json!({ "verdict": "not-reproduced", "repeats": link }),
                 1,
             ),
         ] {
-            let again = finding("again", "blocking", extra.clone());
+            let again = finding("again", "defect", extra.clone());
             let agent = planted("correctness", again, verdict);
             let r = drive_as(lib, next.clone(), &agent)?;
             check_eq!(r["outcome"], json!("reviewed"), "{who}: {r}");
             let findings = r["findings"].as_array().cloned().unwrap_or_default();
             check_eq!(findings.len(), 1, "{who}: it is in the result");
             check_eq!(
-                (&findings[0]["severity"], &findings[0]["repeats"]),
-                (&json!("blocking"), &json!(link)),
-                "{who}: as reported, naming the comment"
+                (
+                    &findings[0]["kind"],
+                    &findings[0]["claimedKind"],
+                    &findings[0]["repeats"]
+                ),
+                (&json!("observation"), &json!("defect"), &json!(link)),
+                "{who}: an observation that says what it claimed, naming the comment"
             );
             check_eq!(
                 agent.calls_with("refute:").len(),
@@ -399,7 +399,7 @@ fn only_a_settled_comment_can_be_repeated() {
                 ("finder", cited.clone(), upheld()),
                 ("refuter", json!({}), merge(&[upheld(), cited.clone()])),
             ] {
-                let again = finding("again", "blocking", extra);
+                let again = finding("again", "defect", extra);
                 let agent = planted("correctness", again, verdict);
                 let r = drive_as(lib, next.clone(), &agent)?;
                 check_eq!(r["outcome"], json!("rework"), "{what}, {who}: {r}");
@@ -448,7 +448,7 @@ fn a_comment_settled_at_an_earlier_head_can_be_repeated() {
         };
         let agent = planted(
             "tests",
-            finding("again", "blocking", json!({ "repeats": links[0] })),
+            finding("again", "defect", json!({ "repeats": links[0] })),
             upheld(),
         );
         let next = merge(&[

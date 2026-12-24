@@ -24,6 +24,7 @@ mod plan_fixture;
 
 mod budget;
 mod consolidate;
+mod contract;
 mod coverage;
 mod cross_find;
 mod disposition;

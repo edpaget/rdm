@@ -1,4 +1,5 @@
-//! The non-gating refutation skip and the refutation budget.
+//! The non-gating refutation skip and the refutation budget, which only a plan
+//! review has.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -30,8 +31,9 @@ fn gating(n: usize, base: i64) -> Vec<Value> {
         .collect()
 }
 
-fn correctness(findings: Vec<Value>) -> Agent {
-    Agent::planted(plant(&[("correctness", json!(findings))]), json!({}))
+/// A plan review whose `specification` reviewer reports `findings`.
+fn specification(findings: Vec<Value>) -> Agent {
+    Agent::planted(plant(&[("specification", json!(findings))]), json!({}))
 }
 
 fn get<'a>(v: &'a Value, id: &str) -> Result<&'a Value, Failure> {
@@ -94,87 +96,82 @@ fn mixed_severities() -> Value {
     ])
 }
 
-fn non_gating_pass_through(lib: &Lib, mode: &str, dim: &str) -> Outcome {
+fn non_gating_pass_through(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
-    let agent = Agent::planted(plant(&[(dim, mixed_severities())]), json!({}));
-    let out = js.review_ok(mode, &agent, ctx())?;
+    let agent = Agent::planted(plant(&[("specification", mixed_severities())]), json!({}));
+    let out = js.review_ok("plan", &agent, ctx())?;
     let refuters: BTreeSet<String> = agent
         .calls_with("refute:")
         .into_iter()
         .map(|c| c.label)
         .collect();
-    let want: BTreeSet<String> = [format!("refute:{mode}:b1"), format!("refute:{mode}:c1")].into();
+    let want: BTreeSet<String> = ["refute:plan:b1".to_owned(), "refute:plan:c1".to_owned()].into();
     check_eq!(
         refuters,
         want,
-        "{mode}: exactly one refuter per gating finding, none for a suggestion"
+        "exactly one refuter per gating finding, none for a suggestion"
     );
     let s1 = get(&out, "s1")?;
     check_eq!(
         s1["unrefuted"],
         json!(true),
-        "{mode}: the pass-through is marked unrefuted"
+        "the pass-through is marked unrefuted"
     );
     check_eq!(
         s1["unrefutedReason"],
         json!("non-gating"),
-        "{mode}: the reason is non-gating"
+        "the reason is non-gating"
     );
     check!(
         find(&out, "survivors", "s2").is_none(),
-        "{mode}: the floor still drops a below-floor suggestion"
+        "the floor still drops a below-floor suggestion"
     );
     check!(
         get(&out, "b1")?.get("unrefuted").is_none(),
-        "{mode}: a graded blocking finding is not marked"
+        "a graded blocking finding is not marked"
     );
     check!(
         get(&out, "c1")?.get("unrefuted").is_none(),
-        "{mode}: a graded concern is not marked"
+        "a graded concern is not marked"
     );
     let b = &out["budget"];
     check_eq!(
         b["gating"],
         json!(2),
-        "{mode}: only the gating findings are budget candidates"
+        "only the gating findings are budget candidates"
     );
-    check_eq!(b["graded"], json!(2), "{mode}: both were graded");
+    check_eq!(b["graded"], json!(2), "both were graded");
     check_eq!(
         b["passedThroughNonGating"],
         json!(2),
-        "{mode}: both suggestions are non-gating pass-throughs"
+        "both suggestions are non-gating pass-throughs"
     );
     check_eq!(
         b["passedThroughBudget"],
         json!(0),
-        "{mode}: a non-gating pass-through consumes no budget"
+        "a non-gating pass-through consumes no budget"
     );
-    check_eq!(b["hit"], json!(false), "{mode}: no budget hit");
+    check_eq!(b["hit"], json!(false), "no budget hit");
     Ok(())
 }
 
 #[test]
-fn non_gating_suggestion_passes_through_code() {
-    run_real(|lib| non_gating_pass_through(lib, "code", "correctness"));
-}
-
-#[test]
 fn non_gating_suggestion_passes_through_plan() {
-    run_real(|lib| non_gating_pass_through(lib, "plan", "specification"));
+    run_real(non_gating_pass_through);
 }
 
 #[test]
 fn crashed_refuter_keeps_gating_finding() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let base = correctness(vec![mixed_severities()[0].clone()]);
+        let base = specification(vec![mixed_severities()[0].clone()]);
         let agent = Agent::scripted(move |call| {
             if call.label.starts_with("refute:") {
                 return Reply::Throw("boom refuter".to_owned());
             }
             base.reply_for(call)
         });
-        let out = js.review_ok("code", &agent, ctx())?;
+        let out = js.review_ok("plan", &agent, ctx())?;
         check_eq!(
             ids(&out, "survivors"),
             vec!["b1"],
@@ -296,8 +293,8 @@ fn rank_budget_candidates_order() {
 fn under_at_over(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
     // Under budget: 3 gating candidates.
-    let agent = correctness(gating(3, 99));
-    let out = js.review_ok("code", &agent, ctx())?;
+    let agent = specification(gating(3, 99));
+    let out = js.review_ok("plan", &agent, ctx())?;
     check_eq!(
         agent.refuted_ids().len(),
         3,
@@ -311,9 +308,9 @@ fn under_at_over(lib: &Lib) -> Outcome {
     check_eq!(
         out["survivors"],
         json!([
-            { "id": "b01", "severity": "blocking", "confidence": 99, "what_fails": "defect b01", "concern": "correctness" },
-            { "id": "b02", "severity": "blocking", "confidence": 98, "what_fails": "defect b02", "concern": "correctness" },
-            { "id": "b03", "severity": "blocking", "confidence": 97, "what_fails": "defect b03", "concern": "correctness" }
+            { "id": "b01", "severity": "blocking", "confidence": 99, "what_fails": "defect b01", "concern": "specification" },
+            { "id": "b02", "severity": "blocking", "confidence": 98, "what_fails": "defect b02", "concern": "specification" },
+            { "id": "b03", "severity": "blocking", "confidence": 97, "what_fails": "defect b03", "concern": "specification" }
         ]),
         "under budget: survivors carry no marker and no extra field"
     );
@@ -323,8 +320,8 @@ fn under_at_over(lib: &Lib) -> Outcome {
     );
 
     // Exactly at budget: 5 candidates is not a hit.
-    let agent = correctness(gating(5, 99));
-    let out = js.review_ok("code", &agent, ctx())?;
+    let agent = specification(gating(5, 99));
+    let out = js.review_ok("plan", &agent, ctx())?;
     check_eq!(
         agent.refuted_ids().len(),
         5,
@@ -343,8 +340,8 @@ fn under_at_over(lib: &Lib) -> Outcome {
 
     // Over budget: 13 candidates.
     let planted = gating(13, 99);
-    let agent = correctness(planted.clone());
-    let out = js.review_ok("code", &agent, ctx())?;
+    let agent = specification(planted.clone());
+    let out = js.review_ok("plan", &agent, ctx())?;
     let graded: BTreeSet<String> = agent.refuted_ids().into_iter().collect();
     check_eq!(graded.len(), 5, "over budget: exactly 5 refuters");
     let records: Vec<Value> = planted
@@ -352,7 +349,7 @@ fn under_at_over(lib: &Lib) -> Outcome {
         .enumerate()
         .map(|(i, f)| {
             let mut f = f.clone();
-            f["concern"] = json!("correctness");
+            f["concern"] = json!("specification");
             json!({ "order": i, "finding": f })
         })
         .collect();
@@ -413,14 +410,14 @@ fn four_states(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
     let mut planted = gating(8, 99);
     planted.push(json!({ "id": "s1", "severity": "suggestion", "confidence": 90, "what_fails": "readability nit" }));
-    let base = correctness(planted);
+    let base = specification(planted);
     let agent = Agent::scripted(move |call| {
-        if call.label == "refute:code:b01" {
+        if call.label == "refute:plan:b01" {
             return Reply::Throw("boom refuter b01".to_owned());
         }
         base.reply_for(call)
     });
-    let out = js.review_ok("code", &agent, ctx())?;
+    let out = js.review_ok("plan", &agent, ctx())?;
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     for f in out["survivors"].as_array().into_iter().flatten() {
         let unrefuted = f["unrefuted"] == json!(true);
@@ -505,17 +502,17 @@ fn budget_ranking_deterministic_and_monotone() {
         // fixed permuted order; a duplicate id across two dimensions.
         let mut planted = gating(13, 99);
         planted.push(json!({ "id": "dup", "severity": "blocking", "confidence": 70, "what_fails": "shared id A" }));
-        let tests = json!([{ "id": "dup", "severity": "blocking", "confidence": 70, "what_fails": "shared id B" }]);
+        let scope = json!([{ "id": "dup", "severity": "blocking", "confidence": 70, "what_fails": "shared id B" }]);
         let mut snapshots = Vec::new();
         for run in 0..5 {
             let mut agent = Agent::planted(
-                plant(&[("correctness", json!(planted)), ("tests", tests.clone())]),
+                plant(&[("specification", json!(planted)), ("scope", scope.clone())]),
                 json!({}),
             );
             if run == 4 {
                 agent = agent.hold_then_release("refute:", 5, vec![3, 1, 4, 0, 2]);
             }
-            let out = js.review_ok("code", &agent, ctx())?;
+            let out = js.review_ok("plan", &agent, ctx())?;
             let refuters: BTreeSet<String> = agent.refuted_ids().into_iter().collect();
             snapshots.push((
                 json!({ "survivors": out["survivors"], "budget": out["budget"] }).to_string(),
@@ -533,7 +530,8 @@ fn budget_ranking_deterministic_and_monotone() {
         }
 
         // Monotonicity over every refutation subset, N and tier: budgeted
-        // survivors are a superset, and rework never becomes reviewed.
+        // survivors are a superset, and a blocked plan never becomes
+        // reviewed.
         let proof = json!([
             { "id": "p1", "severity": "blocking", "confidence": 95 },
             { "id": "p2", "severity": "blocking", "confidence": 90 },
@@ -585,7 +583,7 @@ fn budget_ranking_deterministic_and_monotone() {
             );
         }
         let mut outcome_cache: HashMap<String, Value> = HashMap::new();
-        let (mut checked, mut saw_rework) = (0, 0);
+        let (mut checked, mut saw_blocked) = (0, 0);
         for mask in 0u32..(1 << 8) {
             let survives_graded = |order: usize| {
                 let (r, k, _) = verdict_survives[&order];
@@ -615,8 +613,7 @@ fn budget_ranking_deterministic_and_monotone() {
                 for tier in [json!({ "$undefined": true }), json!("large")] {
                     let mut classify = |set: &[&(usize, Value)]| -> Result<Value, Failure> {
                         let list: Vec<Value> = set.iter().map(|(_, f)| f.clone()).collect();
-                        let input =
-                            json!({ "planFindings": [], "codeReviews": [list], "tier": tier });
+                        let input = json!({ "planFindings": list, "tier": tier });
                         let key = input.to_string();
                         if let Some(v) = outcome_cache.get(&key) {
                             return Ok(v.clone());
@@ -627,12 +624,12 @@ fn budget_ranking_deterministic_and_monotone() {
                     };
                     let u = classify(&unbudgeted)?;
                     let b = classify(&budgeted)?;
-                    if u == json!("rework") {
-                        saw_rework += 1;
+                    if u == json!("escalated") {
+                        saw_blocked += 1;
                         check_eq!(
                             b,
-                            json!("rework"),
-                            "a budget can never turn rework into reviewed (mask {mask}, N {n})"
+                            json!("escalated"),
+                            "a budget can never turn a blocked plan into a reviewed one (mask {mask}, N {n})"
                         );
                     }
                     checked += 1;
@@ -640,7 +637,7 @@ fn budget_ranking_deterministic_and_monotone() {
             }
         }
         check_eq!(checked, 256 * 5 * 2, "every subset x N x tier was covered");
-        check!(saw_rework > 0, "rework outcomes actually occurred");
+        check!(saw_blocked > 0, "blocked outcomes actually occurred");
         Ok(())
     });
 }
@@ -649,8 +646,8 @@ fn budget_ranking_deterministic_and_monotone() {
 fn budget_zero_grades_nothing() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let agent = correctness(gating(4, 99));
-        let out = js.review_ok("code", &agent, ctx_with("maxRefutations", json!(0)))?;
+        let agent = specification(gating(4, 99));
+        let out = js.review_ok("plan", &agent, ctx_with("maxRefutations", json!(0)))?;
         check_eq!(agent.refuted_ids().len(), 0, "N=0 dispatches no refuter");
         check_eq!(
             out["budget"]["max"],
@@ -683,8 +680,8 @@ fn suggestions_never_consume_budget() {
         for (id, c) in [("s1", 95), ("s2", 94), ("s3", 93)] {
             planted.push(json!({ "id": id, "severity": "suggestion", "confidence": c }));
         }
-        let agent = correctness(planted);
-        let out = js.review_ok("code", &agent, ctx())?;
+        let agent = specification(planted);
+        let out = js.review_ok("plan", &agent, ctx())?;
         check_eq!(
             agent.refuted_ids().len(),
             5,
@@ -727,14 +724,14 @@ fn suggestions_never_consume_budget() {
 fn crashed_finder_contributes_no_candidates() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let base = correctness(gating(2, 99));
+        let base = specification(gating(2, 99));
         let agent = Agent::scripted(move |call: &AgentCall| {
-            if call.label == "find:code:tests" {
+            if call.label == "find:plan:scope" {
                 return Reply::Throw("boom finder".to_owned());
             }
             base.reply_for(call)
         });
-        let out = js.review_ok("code", &agent, ctx())?;
+        let out = js.review_ok("plan", &agent, ctx())?;
         check_eq!(
             out["budget"]["produced"],
             json!(2),
@@ -753,8 +750,8 @@ fn crashed_finder_contributes_no_candidates() {
 fn per_run_override_reaches_pipeline() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let agent = correctness(gating(6, 99));
-        let out = js.review_ok("code", &agent, ctx_with("maxRefutations", json!(2)))?;
+        let agent = specification(gating(6, 99));
+        let out = js.review_ok("plan", &agent, ctx_with("maxRefutations", json!(2)))?;
         check_eq!(
             agent.refuted_ids().len(),
             2,
@@ -774,8 +771,8 @@ fn per_run_override_reaches_pipeline() {
 fn invalid_override_throws_before_any_agent() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let agent = correctness(gating(2, 99));
-        let r = js.review("code", &agent, ctx_with("maxRefutations", json!("5abc")))?;
+        let agent = specification(gating(2, 99));
+        let r = js.review("plan", &agent, ctx_with("maxRefutations", json!("5abc")))?;
         check!(
             r.as_ref().is_err_and(|e| e
                 .message
@@ -795,7 +792,7 @@ fn floor_not_bypassed(lib: &Lib) -> Outcome {
     let mut planted = gating(5, 99);
     planted.push(json!({ "id": "z-high", "severity": "blocking", "confidence": 90, "what_fails": "over budget, above floor" }));
     planted.push(json!({ "id": "z-low", "severity": "blocking", "confidence": 69, "what_fails": "over budget, below floor" }));
-    let out = js.review_ok("code", &correctness(planted), ctx())?;
+    let out = js.review_ok("plan", &specification(planted), ctx())?;
     check_eq!(
         out["budget"]["passedThroughBudget"],
         json!(2),
@@ -828,8 +825,8 @@ fn over_budget_blockers_still_gate() {
             .collect();
         planted.push(json!({ "id": "zz-blocker", "severity": "blocking", "confidence": 90, "what_fails": "the real defect" }));
         planted.push(json!({ "id": "c7", "severity": "concern", "confidence": 93 }));
-        let agent = correctness(planted);
-        let out = js.review_ok("code", &agent, ctx_with("maxRefutations", json!(5)))?;
+        let agent = specification(planted);
+        let out = js.review_ok("plan", &agent, ctx_with("maxRefutations", json!(5)))?;
         check!(
             agent.refuted_ids().contains(&"zz-blocker".to_owned()),
             "the sole blocker is graded"
@@ -838,18 +835,15 @@ fn over_budget_blockers_still_gate() {
             get(&out, "zz-blocker")?.get("unrefutedReason").is_none(),
             "it was graded, not cut"
         );
-        let o = js.call(
-            "classifyOutcome",
-            vec![json!({ "planFindings": [], "codeReviews": [out["survivors"]] })],
-        )?;
+        let o = js.call("classifyPlanOutcome", vec![out["survivors"].clone()])?;
         check_eq!(o, json!("rework"), "the unit classifies rework");
 
         // A rank-7 blocker really over budget still forces rework.
         let mut planted = gating(6, 99);
         planted.push(json!({ "id": "zz-late", "severity": "blocking", "confidence": 90, "what_fails": "the rank-7 defect" }));
         let out = js.review_ok(
-            "code",
-            &correctness(planted),
+            "plan",
+            &specification(planted),
             ctx_with("maxRefutations", json!(5)),
         )?;
         check_eq!(out["budget"]["hit"], json!(true), "the bound was hit");
@@ -860,10 +854,7 @@ fn over_budget_blockers_still_gate() {
             json!("budget"),
             "it was cut for budget"
         );
-        let o = js.call(
-            "classifyOutcome",
-            vec![json!({ "planFindings": [], "codeReviews": [out["survivors"]] })],
-        )?;
+        let o = js.call("classifyPlanOutcome", vec![out["survivors"].clone()])?;
         check_eq!(
             o,
             json!("rework"),
@@ -874,10 +865,10 @@ fn over_budget_blockers_still_gate() {
         let mut planted = gating(6, 99);
         planted.push(json!({ "id": "zz-late", "severity": "blocking", "confidence": 69, "what_fails": "below the floor" }));
         let agent = Agent::planted(
-            plant(&[("correctness", json!(planted))]),
+            plant(&[("specification", json!(planted))]),
             plant(&[("b01", json!({ "refuted": true, "confidence": 10 }))]),
         );
-        let out = js.review_ok("code", &agent, ctx_with("maxRefutations", json!(5)))?;
+        let out = js.review_ok("plan", &agent, ctx_with("maxRefutations", json!(5)))?;
         check!(
             find(&out, "survivors", "zz-late").is_none(),
             "a below-floor overflow finding is dropped"
@@ -887,35 +878,30 @@ fn over_budget_blockers_still_gate() {
 }
 
 #[test]
-fn ac_table_never_budgeted() {
+fn the_ac_table_decides_a_code_review_alone() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let gap = json!([{ "criterion": "AC1", "status": "FAIL", "evidence": "none" }]);
-        let o = js.call(
-            "classifyOutcome",
-            vec![json!({ "planFindings": [], "codeReviews": [[]], "acTable": gap })],
-        )?;
-        check_eq!(
-            o,
-            json!("rework"),
-            "the AC-table gate does not read the budget"
-        );
-        let agent = Agent::scripted(move |call| {
-            if call.label == "find:code:ac" {
-                Reply::Value(
-                    json!({ "ac": [{ "criterion": "AC1", "status": "FAIL", "evidence": "none" }], "findings": [] }),
-                )
-            } else {
-                Reply::Value(json!({ "findings": [] }))
-            }
-        });
-        let out = js.review_ok("code", &agent, ctx_with("maxRefutations", json!(0)))?;
-        let o = js.call("classifyOutcome", vec![json!({ "planFindings": [], "codeReviews": [out["survivors"]], "acTable": out["acTable"] })])?;
-        check_eq!(
-            o,
-            json!("rework"),
-            "an AC-table gap still forces rework at N=0"
-        );
+        for (status, want) in [
+            ("FAIL", "rework"),
+            ("PARTIAL", "rework"),
+            ("PASS", "reviewed"),
+        ] {
+            let agent = Agent::scripted(move |call| {
+                if call.label == "find:code:ac" {
+                    let row = json!({ "criterion": "AC1", "status": status, "evidence": "none" });
+                    Reply::Value(json!({ "ac": [row], "findings": [] }))
+                } else {
+                    Reply::Value(json!({ "findings": [] }))
+                }
+            });
+            let out = js.review_ok("code", &agent, ctx())?;
+            let input = json!({ "codeReviews": [out["survivors"]], "acTable": out["acTable"] });
+            check_eq!(
+                js.call("classifyOutcome", vec![input])?,
+                json!(want),
+                "{status}, with no finding"
+            );
+        }
         Ok(())
     });
 }

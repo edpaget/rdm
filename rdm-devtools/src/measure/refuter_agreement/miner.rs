@@ -54,7 +54,7 @@ pub enum RefuterRecord {
         /// The last verdict's `inScope`, when it recorded a boolean one.
         in_scope: Option<bool>,
     },
-    /// `no-transcript` or `no-prompt`.
+    /// `no-transcript`, `no-prompt` or `bundled-verdicts`.
     Skipped(&'static str),
 }
 
@@ -67,6 +67,7 @@ pub fn read_refuter_record(path: &Path) -> RefuterRecord {
     let mut prompt: Option<String> = None;
     let mut verdict = None;
     let mut in_scope = None;
+    let mut bundled = false;
     for entry in transcript_entries(&raw) {
         if prompt.is_none() && entry.get("type").and_then(Value::as_str) == Some("user") {
             if let Some(p) = entry
@@ -80,6 +81,7 @@ pub fn read_refuter_record(path: &Path) -> RefuterRecord {
             continue;
         }
         for input in structured_outputs(&entry) {
+            bundled |= input.get("verdicts").is_some_and(Value::is_array);
             if let Some(refuted) = input.get("refuted").and_then(Value::as_bool) {
                 in_scope = input.get("inScope").and_then(Value::as_bool);
                 verdict = Some(obj([
@@ -101,6 +103,9 @@ pub fn read_refuter_record(path: &Path) -> RefuterRecord {
         }
     }
     match prompt {
+        // One reply for several findings: neither its prompt nor its verdicts
+        // are the one-finding record this reads.
+        Some(_) if bundled => RefuterRecord::Skipped("bundled-verdicts"),
         Some(prompt) => RefuterRecord::Found {
             prompt,
             verdict,

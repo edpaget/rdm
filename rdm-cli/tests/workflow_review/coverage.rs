@@ -5,7 +5,9 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::support::{Agent, Js, Label, Lib, Outcome, Reply, ids, parse_label, run_real};
+use crate::support::{
+    Agent, Js, Label, Lib, Outcome, Reply, bundle_reply, defect, ids, parse_label, run_real,
+};
 
 const TARGET: &str = "phase widget/phase-1-foo";
 
@@ -32,7 +34,7 @@ fn scripted(attempts: Vec<(&str, Vec<Option<Value>>)>) -> Agent {
                 reply.map_or(Reply::Null, Reply::Value)
             }
         },
-        Label::Refute { .. } => Reply::Value(json!({ "refuted": false, "confidence": 95 })),
+        Label::Refute { .. } => bundle_reply(&json!({}), call),
         Label::Consolidate { .. } => Reply::Null,
         Label::CrossFind { .. } | Label::Other => {
             Reply::Throw(format!("unexpected label: {}", call.label))
@@ -55,16 +57,15 @@ fn count(agent: &Agent, label: &str) -> usize {
     agent.calls().iter().filter(|c| c.label == label).count()
 }
 
-fn blocking(id: &str) -> Value {
-    json!({ "id": id, "concern": "correctness", "severity": "blocking", "confidence": 90, "what_fails": "x" })
-}
-
 fn finder_retried_once(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
     let all = dims(&mut js, "code")?;
     let agent = scripted(vec![(
         "correctness",
-        vec![None, Some(json!({ "findings": [blocking("flaky-1")] }))],
+        vec![
+            None,
+            Some(json!({ "findings": [defect("flaky-1", json!({}))] })),
+        ],
     )]);
     let out = js.review_ok("code", &agent, ctx())?;
     check!(
@@ -153,7 +154,7 @@ fn dead_dimensions_recorded(lib: &Lib) -> Outcome {
     let dead = vec![all[0].clone(), all[3].clone()];
     let mut script: Vec<(&str, Vec<Option<Value>>)> = vec![(
         "correctness",
-        vec![Some(json!({ "findings": [blocking("live-1")] }))],
+        vec![Some(json!({ "findings": [defect("live-1", json!({}))] }))],
     )];
     for k in &dead {
         script.push((k.as_str(), vec![None, None]));
@@ -357,7 +358,10 @@ fn dead_dimension_does_not_gate() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let all = dims(&mut js, "code")?;
-        for seed in [None, Some(json!({ "findings": [blocking("blk")] }))] {
+        for seed in [
+            None,
+            Some(json!({ "findings": [defect("blk", json!({}))] })),
+        ] {
             let base = |extra: Option<(&str, Vec<Option<Value>>)>| {
                 let mut s: Vec<(&str, Vec<Option<Value>>)> = Vec::new();
                 if let Some(v) = &seed {
@@ -368,12 +372,9 @@ fn dead_dimension_does_not_gate() {
                 }
                 scripted(s)
             };
-            let healthy = js.review_ok("code", &base(None), ctx())?;
-            let with_dead = js.review_ok(
-                "code",
-                &base(Some((all[2].as_str(), vec![None, None]))),
-                ctx(),
-            )?;
+            let healthy = js.code_review(&base(None), ctx())?;
+            let with_dead =
+                js.code_review(&base(Some((all[2].as_str(), vec![None, None]))), ctx())?;
             let classify = |js: &mut Js, survivors: &Value| {
                 js.call(
                     "classifyOutcome",
@@ -626,27 +627,32 @@ fn follow_up_runs_one_dedicated_reviewer() {
 fn follow_up_blocker_gates_only_inside_the_delta() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        for (in_scope, want) in [(false, "reviewed"), (true, "rework")] {
+        for (in_scope, disposition, want) in [
+            (false, "out-of-scope", "reviewed"),
+            (true, "confirmed", "rework"),
+        ] {
             let agent = Agent::scripted(move |call| match parse_label(&call.label) {
-                Label::Find { .. } => Reply::Value(json!({ "findings": [blocking("delta-bug")] })),
+                Label::Find { .. } => {
+                    Reply::Value(json!({ "findings": [defect("delta-bug", json!({}))] }))
+                }
                 Label::Refute { .. } => {
-                    Reply::Value(json!({ "refuted": false, "confidence": 90, "inScope": in_scope }))
+                    bundle_reply(&json!({ "delta-bug": { "inScope": in_scope } }), call)
                 }
                 Label::Consolidate { .. } => Reply::Null,
                 Label::CrossFind { .. } | Label::Other => {
                     Reply::Throw(format!("unexpected label: {}", call.label))
                 }
             });
-            let out = js.review_ok("code", &agent, follow_up_ctx(json!({})))?;
+            let out = js.code_review(&agent, follow_up_ctx(json!({})))?;
             check_eq!(
                 ids(&out, "survivors"),
                 vec!["delta-bug".to_owned()],
-                "inScope {in_scope}: the blocker survives refutation"
+                "inScope {in_scope}: the defect is kept"
             );
             check_eq!(
-                out["survivors"][0]["inScope"],
-                json!(in_scope),
-                "the refuter's scope verdict rides on the survivor"
+                out["survivors"][0]["disposition"],
+                json!(disposition),
+                "the refuter's scope verdict decides what becomes of it"
             );
             let evidence = json!({ "coverage": out["coverage"], "budget": out["budget"],
                                    "acTable": out["acTable"], "survivors": out["survivors"] });

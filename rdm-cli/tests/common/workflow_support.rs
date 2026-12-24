@@ -266,6 +266,7 @@ impl AgentCall {
 }
 
 /// A scripted reply.
+#[derive(Clone)]
 pub enum Reply {
     /// Resolve with this value.
     Value(Value),

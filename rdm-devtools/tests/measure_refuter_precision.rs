@@ -149,6 +149,16 @@ fn dropped_comment(id: u64, disposition: &str, finding_id: &str) -> Value {
     c
 }
 
+/// The comment a code review's persist script writes, and closes, for a claim
+/// its refuter found untrue.
+fn not_reproduced_comment(id: u64, finding_id: &str) -> Value {
+    let mut c = comment(id, "wont-fix", None, finding_id);
+    c["body"] = json!(format!(
+        "kind: defect\nverdict: not-reproduced\ndimension: correctness\nfinding-id: {finding_id}\nanchor: wholeDocumentIntended\ndisposition: not-reproduced\n\nThe finding text."
+    ));
+    c
+}
+
 fn code_review(id: &str, base: &str, head: &str, comments: Vec<Value>) -> Value {
     json!({
         "id": id,
@@ -1216,7 +1226,8 @@ impl Env {
 }
 
 /// The skip-reason names, as the module documents them.
-const ALL_SKIP_REASONS: [&str; 17] = [
+const ALL_SKIP_REASONS: [&str; 18] = [
+    "bundled-verdicts",
     "document-unavailable",
     "excerpt-unavailable",
     "head-unavailable",
@@ -1328,6 +1339,19 @@ fn precision_counts_every_skip_reason_and_emits_an_open_disposition() {
             id: "a-noprompt",
             label: "refute:code:f-valid".to_owned(),
             transcript: Some(transcript("a-noprompt", None, Some(verdict(false)))),
+        },
+        // A code review's refuter that graded two findings in one reply.
+        Agent {
+            id: "a-bundled",
+            label: "refute:code:c0+c1".to_owned(),
+            transcript: Some(transcript(
+                "a-bundled",
+                Some("You are the refuter of a code review who runs things."),
+                Some(json!({"verdicts": [
+                    {"finding": "c0", "verdict": "confirmed", "found": "it fails"},
+                    {"finding": "c1", "verdict": "not-reproduced", "found": "it passes"},
+                ]})),
+            )),
         },
     ];
     let pinned = env.pinned_result(&env.alpha.base);
@@ -1476,6 +1500,7 @@ fn precision_counts_every_skip_reason_and_emits_an_open_disposition() {
     assert_eq!(
         code["skips"],
         one(&[
+            "bundled-verdicts",
             "excerpt-unavailable",
             "head-unavailable",
             "no-excerpt-anchor",
@@ -1489,14 +1514,33 @@ fn precision_counts_every_skip_reason_and_emits_an_open_disposition() {
             "unparseable-finding",
         ])
     );
-    assert_eq!(code["refuteRecords"], 12);
+    assert_eq!(code["refuteRecords"], 13);
     assert_eq!(code["items"], 1);
-    assert_eq!(header["counts"]["totals"]["refuteRecords"], 18);
+    assert_eq!(header["counts"]["totals"]["refuteRecords"], 19);
     assert_eq!(header["counts"]["totals"]["skips"], one(&ALL_SKIP_REASONS));
     assert_accounting(&header);
     assert_eq!(finding_ids(&items), ["f-open"]);
     assert_eq!(items[0]["disposition"], json!({"status": "open"}));
     assert_eq!(header["counts"]["totals"]["byDisposition"]["open"], 1);
+}
+
+#[test]
+fn a_comment_closed_as_not_reproduced_is_nobodys_judgement() {
+    let env = gen_env(vec![not_reproduced_comment(1, "f-untrue")]);
+    let f = finding("f-untrue", json!({"path": "src/lib.rs", "start_line": 4}));
+    write_run(
+        &env.archive,
+        "wf_untrue001",
+        &env.code_args(),
+        &env.pinned_result(&env.alpha.base),
+        T1,
+        &[code_agent("a-untrue", &f, false)],
+    );
+    let (_, items) = env.mine(&[]);
+    assert_eq!(
+        item(&items, "f-untrue")["disposition"],
+        json!({"status": "unpersisted"})
+    );
 }
 
 #[test]

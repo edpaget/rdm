@@ -66,13 +66,21 @@ impl Fixture {
     fn review(
         &self,
         spec: Value,
-        callback: impl FnMut(&str, Value) -> Result<Value, String>,
+        mut callback: impl FnMut(&str, Value) -> Result<Value, String>,
     ) -> Result<Value, String> {
+        // A worktree is at hand in every case; the spec decides whether it is used.
+        let mut deps = deps();
+        deps["worktree"] = json!({"create":{"$builtin":"noop"},"reset":{"$builtin":"noop"},"remove":{"$builtin":"noop"}});
         bridge::invoke(
             RUNTIME,
             "reviewCode",
-            json!([self.ctx(), spec, deps(), {}, "medium"]),
-            callback,
+            json!([self.ctx(), spec, deps, {}, "medium"]),
+            |name, args| {
+                if name == "rdm" && args[0][0] == "guidance" {
+                    return Ok(json!({"documents":[]}));
+                }
+                callback(name, args)
+            },
         )
     }
 }
@@ -87,8 +95,13 @@ fn reply(name: &str, args: Value) -> Result<Value, String> {
         Ok(json!({"findings":[]}))
     }
 }
-fn finding(index: usize) -> Value {
-    json!({"id":format!("fixture-{index}"),"concern":"correctness","severity":"blocking","confidence":90,"what_fails":"Fixture failure","location":"a.js:1"})
+fn defect() -> Value {
+    json!({"id":"fixture-0","kind":"defect","concern":"correctness","what_fails":"Fixture failure","location":"a.js:1",
+        "reproduction":{"command":"node a.js","expected":"2","observed":"1"}})
+}
+/// A code refuter's reply that says `verdict` of the first finding.
+fn verdict(verdict: &str) -> Value {
+    json!({"verdicts":[{"finding":"c0","verdict":verdict,"found":"ran it"}]})
 }
 
 #[test]
@@ -185,25 +198,99 @@ fn code_review_missing_finder_is_incomplete() {
         .unwrap_err();
     assert!(error.contains("incomplete"), "{error}");
 }
-fn refutation_case(overflow: bool) {
-    let fixture = Fixture::new();
-    let mut refutations = 0;
-    let error=fixture.review(fixture.spec(),|name,args| {
-        let label=args[1]["label"].as_str().unwrap();
-        if label.starts_with("refute:") {refutations+=1;return if overflow {Ok(json!({"refuted":true,"confidence":100}))}else{Err("refuter crashed".into())};}
-        if label=="find:code:correctness" {return Ok(json!({"findings":(0..if overflow {6}else{1}).map(finding).collect::<Vec<_>>()}));}
-        reply(name,args)
-    }).unwrap_err();
-    assert!(error.contains("incomplete"), "{error}");
-    assert_eq!(refutations, if overflow { 5 } else { 1 });
-}
 #[test]
 fn code_review_refuter_failure_is_incomplete() {
-    refutation_case(false);
+    let fixture = Fixture::new();
+    let mut spec = fixture.spec();
+    spec["executeReproductions"] = json!(true);
+    let mut refutations = 0;
+    let result = fixture
+        .review(spec, |name, args| {
+            let label = args[1]["label"].as_str().unwrap();
+            if label.starts_with("refute:") {
+                refutations += 1;
+                return Err("refuter crashed".into());
+            }
+            if label == "find:code:correctness" {
+                return Ok(json!({"findings":[defect()]}));
+            }
+            reply(name, args)
+        })
+        .unwrap();
+    assert_eq!(result["outcome"], "escalated");
+    let reason = result["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("fixture-0") && reason.contains("refuter crashed"),
+        "{reason}"
+    );
+    assert_eq!(refutations, 2);
 }
+
+/// Being handed a worktree is no permission to run the range's code in it.
 #[test]
-fn code_review_refuter_budget_overflow_is_incomplete() {
-    refutation_case(true);
+fn code_review_runs_nothing_unless_the_spec_opts_in() {
+    let fixture = Fixture::new();
+    for setting in [None, Some(false)] {
+        let mut spec = fixture.spec();
+        if let Some(value) = setting {
+            spec["executeReproductions"] = json!(value);
+        }
+        let result = fixture
+            .review(spec, |name, args| {
+                let label = args[1]["label"].as_str().unwrap();
+                assert!(!label.starts_with("refute:"), "{label}");
+                if label == "find:code:correctness" {
+                    return Ok(json!({"findings":[defect()]}));
+                }
+                reply(name, args)
+            })
+            .unwrap();
+        assert_eq!(result["outcome"], "escalated", "{setting:?}");
+        let reason = result["reason"].as_str().unwrap();
+        assert!(reason.contains("executeReproductions"), "{reason}");
+    }
+}
+
+/// The rules of the project decide what a broken one does, and a list that
+/// cannot be read decides nothing.
+#[test]
+fn code_review_takes_the_kind_of_a_rule_from_the_guidance_at_the_base() {
+    let fixture = Fixture::new();
+    let violation = json!({"id":"broken","kind":"violation","concern":"tests","what_fails":"it does what the rule forbids","location":"a.js:1",
+        "path":"a.js","quote":"a","rule":{"source":"docs/layers.md","anchor":"L-1","text":"Never."}});
+    for (listed, outcome) in [
+        (
+            Ok(json!({"documents":[{"path":"docs/layers.md","kind":"architecture","title":"T"}]})),
+            "rework",
+        ),
+        (Ok(json!({"documents":[]})), "reviewed"),
+        (Err("no guidance".to_owned()), "reviewed"),
+    ] {
+        let result = bridge::invoke(
+            RUNTIME,
+            "reviewCode",
+            json!([fixture.ctx(), fixture.spec(), deps(), {}, "medium"]),
+            |name, args| {
+                if name == "rdm" {
+                    let asked: Vec<&str> = args[0]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    assert!(asked.contains(&fixture.base.as_str()), "{asked:?}");
+                    return listed.clone();
+                }
+                match args[1]["label"].as_str().unwrap() {
+                    "find:code:tests" => Ok(json!({"findings":[violation]})),
+                    "refute:code:reading" => Ok(verdict("confirmed")),
+                    _ => reply(name, args),
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(result["outcome"], outcome, "{listed:?}");
+    }
 }
 
 #[test]
@@ -229,10 +316,14 @@ fn spike(blocking: bool) {
     let plan = fixture.root.join("plan.md");
     fs::write(&plan, "Implement addition and test add(2,3) == 5.").unwrap();
     let mut labels = Vec::new();
+    // Read and not run, so that a refuter is called without a worktree.
+    let place = json!({"path":"a.js","quote":"a"});
+    let structural = json!({"id":"twice","kind":"structural","concern":"architecture","what_fails":"Fixture failure","location":"a.js:1",
+        "problem":"duplicated-logic","places":[place,place]});
     let result=bridge::invoke(SPIKE,"runReviewExperiment",json!([{"agent":{"$callback":"agent"},"target":"a must be 2","model":"fixture-model","planFile":plan}]),|name,args| {
         let label=args[1]["label"].as_str().unwrap().to_owned();labels.push(label.clone());
-        if label.starts_with("refute:"){return Ok(json!({"refuted":false,"confidence":95}));}
-        if blocking && label=="find:code:correctness" {return Ok(json!({"findings":[finding(0)]}));}
+        if label.starts_with("refute:"){return Ok(verdict("confirmed"));}
+        if blocking && label=="find:code:architecture" {return Ok(json!({"findings":[structural]}));}
         reply(name,args)
     }).unwrap();
     assert_eq!(
@@ -576,13 +667,14 @@ fn code_review_supplies_approved_plan_scope_to_independent_refuter() {
     let fixture = Fixture::new();
     let mut spec = fixture.spec();
     spec["planSlug"] = json!("approved-slice");
+    spec["executeReproductions"] = json!(true);
     let mut read = false;
     let mut refuted = false;
     let result=fixture.review(spec,|name,args|{
         if name=="rdm" {assert_eq!(args[0][0],"plan");assert_eq!(args[0][1],"show");assert_eq!(args[0][2],"approved-slice");read=true;return Ok(json!({"project":"fixture","slug":"approved-slice","status":"approved","body":"Implement a = 2.","implements":"rdm:phase/example/phase-3-runtime"}));}
         let label=args[1]["label"].as_str().unwrap();
-        if label.starts_with("refute:") {refuted=true;let prompt=args[0].as_str().unwrap();assert!(prompt.contains("plan show 'approved-slice'"),"{prompt}");assert!(prompt.contains("Grade whether this finding is IN SCOPE"),"{prompt}");assert!(prompt.contains(env!("CARGO_BIN_EXE_rdm")),"{prompt}");assert!(prompt.contains("fixture"),"{prompt}");return Ok(json!({"refuted":true,"confidence":95}));}
-        if label=="find:code:correctness" {return Ok(json!({"findings":[finding(0)]}));}
+        if label.starts_with("refute:") {refuted=true;let prompt=args[0].as_str().unwrap();assert!(prompt.contains("plan show 'approved-slice'"),"{prompt}");assert!(prompt.contains("`inScope: false`"),"{prompt}");assert!(prompt.contains(env!("CARGO_BIN_EXE_rdm")),"{prompt}");assert!(prompt.contains("fixture"),"{prompt}");return Ok(verdict("not-reproduced"));}
+        if label=="find:code:correctness" {return Ok(json!({"findings":[defect()]}));}
         reply(name,args)
     }).unwrap();
     assert!(read);
@@ -591,7 +683,8 @@ fn code_review_supplies_approved_plan_scope_to_independent_refuter() {
 }
 
 /// The command a finder is handed prints the project's guidance as it was at
-/// the reviewed base, and its refuter is handed the same one.
+/// the reviewed base, and the refuter of its finding is handed one that prints
+/// the same.
 #[test]
 #[cfg(unix)]
 fn code_review_hands_finder_and_refuter_the_guidance_at_the_base() {
@@ -635,6 +728,8 @@ fn code_review_hands_finder_and_refuter_the_guidance_at_the_base() {
     run(&[rdm, "project", "create", "fixture"]);
     let mut spec = fixture.spec();
     spec["reviewers"] = json!(["correctness"]);
+    let broken = json!({"id":"broken","kind":"violation","concern":"correctness","what_fails":"Fixture failure","location":"a.js:1",
+        "path":"a.js","quote":"a","rule":{"source":"docs/guidance/trust.md","anchor":"T","text":"Never."}});
     let mut commands = Vec::new();
     fixture
         .review(spec, |name, args| {
@@ -646,21 +741,20 @@ fn code_review_hands_finder_and_refuter_the_guidance_at_the_base() {
                     .map(|line| line.trim().to_owned()),
             );
             match args[1]["label"].as_str().unwrap() {
-                "find:code:correctness" => Ok(json!({"findings":[finding(0)]})),
-                label if label.starts_with("refute:") => {
-                    Ok(json!({"refuted":false,"confidence":95}))
-                }
+                "find:code:correctness" => Ok(json!({"findings":[broken]})),
+                label if label.starts_with("refute:") => Ok(verdict("confirmed")),
                 _ => reply(name, args),
             }
         })
         .unwrap();
     assert_eq!(commands.len(), 2, "{commands:?}");
-    assert_eq!(commands[0], commands[1]);
-    let printed = run(&["sh", "-c", &commands[0]]);
-    assert!(
-        printed.contains("Trusted at the base.") && !printed.contains("Trusted at the head."),
-        "{printed}"
-    );
+    for command in &commands {
+        let printed = run(&["sh", "-c", command]);
+        assert!(
+            printed.contains("Trusted at the base.") && !printed.contains("Trusted at the head."),
+            "{command}: {printed}"
+        );
+    }
 }
 
 #[test]
@@ -760,6 +854,7 @@ fn runtime_invalid_specs_fail_before_creating_evidence() {
     for spec in [
         json!({"operation":"unknown","runDir":run}),
         json!({"operation":"estimate","concurrency":0,"runDir":run}),
+        json!({"operation":"code-review","executeReproductions":"true","runDir":run}),
     ] {
         assert!(bridge::invoke(RUNTIME, "runRuntime", json!([spec]), |_, _| panic!()).is_err());
         assert!(!run.exists());

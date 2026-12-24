@@ -15,7 +15,9 @@
 
 use serde_json::{Value, json};
 
-use crate::support::{Agent, AgentCall, Failure, Js, Lib, Outcome, Reply, run_real};
+use crate::support::{
+    Agent, AgentCall, Failure, Js, Lib, Outcome, Reply, bundle_reply, defect, run_real, violation,
+};
 
 /// Each mode's dimensions, in declaration order.
 const CODE_DIMS: &[&str] = &[
@@ -41,15 +43,18 @@ fn dims(mode: &str) -> &'static [&'static str] {
     if mode == "code" { CODE_DIMS } else { PLAN_DIMS }
 }
 
-/// Every finder returns one gating finding (so a refuter is dispatched for
-/// it), every refuter a non-refuting verdict, the consolidator `null` (so it
-/// is retried once and then fails open to singletons, leaving one refuter per
-/// finding), and the first dimension's first finder call returns `null` so
+/// Every finder returns one finding that a refuter checks (in code mode a
+/// defect in a file of its own, from `tests` a violation), every refuter
+/// upholds it, the consolidator returns `null` (so it is retried once and then
+/// fails open to singletons, leaving one refuter per finding), and the first dimension's first finder call returns `null` so
 /// the pipeline's single finder retry runs too.
 fn recording(mode: &'static str) -> Agent {
     let first = format!("find:{mode}:{}", dims(mode)[0]);
     let mut nulled = false;
     Agent::scripted(move |call: &AgentCall| {
+        if call.label.starts_with("refute:code:") {
+            return bundle_reply(&json!({}), call);
+        }
         if call.label.starts_with("refute:") {
             return Reply::Value(json!({ "refuted": false, "confidence": 95 }));
         }
@@ -61,10 +66,15 @@ fn recording(mode: &'static str) -> Agent {
             return Reply::Null;
         }
         let dim = call.label.split(':').nth(2).unwrap_or_default().to_owned();
-        let finding = json!({
-            "id": format!("{dim}-1"), "concern": dim, "severity": "blocking",
-            "confidence": 90, "what_fails": format!("something in {dim}"),
-        });
+        let id = format!("{dim}-1");
+        let finding = match (mode, dim.as_str()) {
+            ("plan", _) => json!({
+                "id": id, "concern": dim, "severity": "blocking",
+                "confidence": 90, "what_fails": format!("something in {dim}"),
+            }),
+            (_, "tests") => violation(&id, "docs/rules.md", json!({})),
+            _ => defect(&id, json!({})),
+        };
         if mode == "code" && dim == "ac" {
             Reply::Value(json!({
                 "ac": [{ "criterion": "AC1: it works", "status": "PASS", "evidence": "covered" }],
@@ -80,10 +90,20 @@ fn has_effort(c: &AgentCall) -> bool {
     c.opts.get("effort").is_some()
 }
 
+/// A review in `mode`; a code review gets a worktree, so its defects are run.
+fn review(js: &mut Js, mode: &str, agent: &Agent, ctx: Value) -> Result<Value, Failure> {
+    if mode == "code" {
+        js.code_review(agent, ctx)
+    } else {
+        js.review_ok(mode, agent, ctx)
+    }
+}
+
 fn supplied_effort_reaches_every_call(lib: &Lib, mode: &'static str) -> Outcome {
     let mut js = Js::open(lib)?;
     let agent = recording(mode);
-    js.review_ok(
+    review(
+        &mut js,
         mode,
         &agent,
         json!({
@@ -111,7 +131,12 @@ fn supplied_effort_reaches_every_call(lib: &Lib, mode: &'static str) -> Outcome 
     check_eq!(
         refuters.len(),
         dims(mode).len(),
-        "one refuter per gating finding"
+        "one refuter per plan finding, or per file with a defect and one that reads"
+    );
+    check_eq!(
+        agent.calls_with("refute:code:reading").len(),
+        usize::from(mode == "code"),
+        "the violation is read, not run"
     );
     for c in &finders {
         check_eq!(
@@ -149,7 +174,7 @@ fn absent_effort_adds_no_key(lib: &Lib, mode: &'static str) -> Outcome {
         json!({ "target": "x", "findEffort": "", "verifyEffort": null, "consolidateEffort": "", "maxRefutations": 50 }),
     ] {
         let agent = recording(mode);
-        js.review_ok(mode, &agent, ctx.clone())?;
+        review(&mut js, mode, &agent, ctx.clone())?;
         check!(
             !agent.calls_with("find:").is_empty() && !agent.calls_with("refute:").is_empty(),
             "the run dispatched finders and refuters ({ctx})"

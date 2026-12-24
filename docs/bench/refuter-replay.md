@@ -14,6 +14,11 @@ file. It carries the refuters' rationales, which quote other projects' code and
 plans, so it is never committed, and neither is its `.work/` directory. This
 page carries aggregates only.
 
+Code items replay under the contract they were recorded with: one severity-graded
+finding, one `refuted` verdict. Code reviews no longer work that way (see
+[refuter-precision-corpus.md](refuter-precision-corpus.md)), so for code this measures
+the refuter as it was.
+
 ## Method
 
 **Classes, per mode (`code`, `plan`).**

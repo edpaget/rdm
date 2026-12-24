@@ -198,7 +198,7 @@ verify = "npm test"            # per-project override of dispatch.verify
 | `remote.default` | string | *(none)* | Default git remote name |
 | `gates.reviewed` | bool | `false` | When `true`, `phase update --status reviewed` / `task update --status reviewed` refuse unless an approved plan, an approving `change/` review naming it, and a clean worktree all exist. Repo-only. See [`core-enforced-gates.md`](core-enforced-gates.md) |
 | `guidance.documents` | string (glob) | `docs/guidance/*.md` | Where the project's guidance documents are, from the root of its source repository. Trimmed; blank counts as unset. A value that could match nothing (a leading `/` or `!`, or an empty, `.` or `..` segment other than one trailing `/`) is refused. Repo-only. See [`guidance.md`](guidance.md) |
-| `max_refutations` | non-negative integer | *(none — the engine's `DEFAULT_MAX_REFUTATIONS`, 5)* | Per-run refutation budget for the review engines: at most this many consolidated units (distinct defects) per review unit are graded by a refuter; the rest pass through un-refuted. Settable in repo, global and per-project config. See [`max_refutations` precedence](#max_refutations-precedence) |
+| `max_refutations` | non-negative integer | *(none — the engine's `DEFAULT_MAX_REFUTATIONS`, 5)* | Per-run refutation budget of a plan review: at most this many consolidated units (distinct defects) per review unit are graded by a refuter; the rest pass through un-refuted. A code review checks every claim and does not read it. Settable in repo, global and per-project config. See [`max_refutations` precedence](#max_refutations-precedence) |
 | `min_rdm_version` | string (semantic version) | *(none)* | The oldest rdm allowed to operate on this repo. A strict semantic version (`0.25.0`; not `0.25`, `v0.25.0` or padded with spaces); a malformed or non-string value is refused rather than ignored. A pre-release sorts below its release, so `0.25.0-dev` is refused by `0.25.0`; build metadata is ignored. Repo-only. See [Minimum rdm version](#minimum-rdm-version) |
 | `extensions.required.<name>` | string (semantic version range) | *(none)* | An extension working on this repo needs, and the range of its version (`"^1.2"`). While one is not provided — neither compiled in nor trusted on this machine, or at a version outside the range — every command on the repo but `rdm ext` refuses. `required` is the only key allowed under `[extensions]`: a repo can never name the path or command that runs an extension. Repo-only. See [Required extensions](#required-extensions) |
 | `projects.<name>` | table | *(none)* | Per-project overrides of the project-scopable keys (`dispatch.verify`, `gates.reviewed`, `default_branch`, `max_refutations`, `guidance.documents`), in the same shape as the top-level fields (e.g. `[projects.web.dispatch] verify = "..."`). Repo-only. Set with `rdm config set <key> <value> --project <name>` |
@@ -234,12 +234,12 @@ A project-scopable key resolves for a project in this order: its environment ove
 
 ### `max_refutations` precedence
 
-The refutation budget a review run uses resolves as follows, highest first:
+The refutation budget a plan review uses resolves as follows, highest first. A code review has none.
 
 1. an explicit `maxRefutations` in the review engine's payload (the Workflow-tool args, or the Codex
    runtime's `spec.maxRefutations`);
-2. a `--max-refutations N` flag on `rdm-do --auto`, `rdm-dispatch-phase`, `rdm-autopilot`,
-   `rdm-review` or `rdm-plan-review` (autopilot and `rdm-do` only forward it to dispatch-phase);
+2. a `--max-refutations N` flag on `rdm-do --auto`, `rdm-dispatch-phase`, `rdm-autopilot`
+   or `rdm-plan-review` (autopilot and `rdm-do` only forward it to dispatch-phase);
 3. `RDM_MAX_REFUTATIONS` in the environment;
 4. `[projects.<P>] max_refutations` in `rdm.toml`, for the project `P` under review;
 5. the plan-repo-wide `max_refutations` in `rdm.toml`;

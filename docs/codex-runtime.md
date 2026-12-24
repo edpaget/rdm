@@ -17,12 +17,12 @@ packages its dependencies; automated skill integration is later work.
 The caller owns sequencing, authorization and deciding what to do with findings.
 A completed review run means execution and coverage completed, not that findings
 are absent or the item is approved. Code results include the canonical classified
-outcome. Inspect findings and acceptance-criteria evidence before any independent
+outcome, and an `escalated` one has a `reason`. Inspect findings and acceptance-criteria evidence before any independent
 status decision. The runtime neither lands source nor marks items done.
 
 Judgment roles are finder, consolidator, refuter and estimator. Every call starts
 a fresh, ephemeral Codex CLI process, read-only in the source checkout unless it
-is a refuter handed a worktree (see "A worktree for refuters"); finders, the
+is a refuter that runs reproductions (see "Running reproductions"); finders, the
 consolidator and refuters have separate contexts. Mechanical reads and writes use direct RDM argv, never an LLM.
 This role is shell/file review, without claims of equivalent Claude permissions,
 external connectors, or an autonomous implementation agent.
@@ -96,15 +96,17 @@ Direct commands receive the selected RDM identity, with inherited `RDM_*` and
 Git override variables removed. No `--all`, root, changeset or session override
 is accepted by the direct-command API.
 
-Concurrency is 1–8 (default 3). Agent timeout is bounded to one hour; direct
+Concurrency is 1–8 (default 3). `agentTimeoutMs` is bounded to one hour and defaults
+to three minutes, or to 30 minutes for a call that runs reproductions, which may have
+to build the project first; direct
 RDM timeout is 1–600000 milliseconds (default 120000). Long rebuilds may require
 raising the latter explicitly. The JavaScript API also accepts an AbortSignal
 as `signal`; it cannot be represented in a JSON file.
 
 ### Refutation budget
 
-For `plan-review` and `code-review`, the runtime resolves `maxRefutations` from
-the spec's `maxRefutations` when present, else from one `rdm config get
+Plan review only; a code review checks every claim. For `plan-review`, the runtime
+resolves `maxRefutations` from the spec's `maxRefutations` when present, else from one `rdm config get
 max_refutations --raw --project <project>` for the run's identity project (env,
 then `[projects.<project>]`, then repo, then global config — see
 [`file-formats.md`](file-formats.md) § "`max_refutations` precedence"). Every rdm
@@ -180,22 +182,52 @@ the selection runs every canonical reviewer. The runtime executes canonical
 finder/refuter orchestration and rechecks checkout and item snapshots.
 An empty selection is rejected. Intentionally omitting the AC reviewer is
 distinct from selecting it and failing to obtain its evidence. Failed selected
-coverage, missing selected AC evidence, refuter errors,
-and refutation overflow are incomplete runs, never clean approvals. A normal
+coverage and missing selected AC evidence are incomplete runs, never clean
+approvals; so are refuter errors and refutation overflow in a plan review. In a code
+review, a claim that could hold the work back and that nobody could check ends the run
+normally with the outcome `escalated`, unless something else makes it `rework`, and
+`reason` names the claim and what stood in the way. A normal
 nonzero shell lookup is retained in raw evidence but may be followed by a valid
 completed judgment; interrupted commands, failed tools, and failed Codex turns
 still stop execution.
 
-### A worktree for refuters
+The runtime also reads the project's review rules at `base`, with `rdm guidance list`,
+because a broken rule holds the work back only when its document is of kind
+`architecture`. When the list cannot be read, no rule has a kind; the journal records
+that as `review-rules-unavailable`.
 
-`createReviewWorktree(ctx, {head})` in `scripts/lib/codex-runtime.mjs` gives a
-code review one throwaway worktree of the reviewed commit: pass it to
-`reviewCode` as `deps.worktree`. `runRuntime` does not pass it yet, so every call
-of the runner is read-only. The runtime itself creates the worktree, resets it
-before each refuter and removes it, with `rdm worktree throwaway` and
-`throwaway-remove`; the sequence and what each failure leads to are in
-[`workflow-schemas.md`](workflow-schemas.md) § "`deps.worktree`: one throwaway
-worktree per review".
+### Running reproductions
+
+A code review confirms a defect only by running its reproduction, and with it the
+change's own code, on this machine. The runtime cannot tell who wrote a change, so it
+runs nothing unless the run specification says so:
+
+```json
+{"operation": "code-review", "executeReproductions": true}
+```
+
+Set `executeReproductions: true` **only when every commit of the range was written by
+the project's own writers**: people who can push to its source repository, or agents
+working for them. Never set it for an outside contributor's change, such as a pull
+request under review. Any value that is not a boolean is refused before the run is
+created.
+
+| Setting | What happens |
+|---|---|
+| `true` | the refuters of the claimed defects run in one throwaway worktree of `head`, which the runtime removes afterwards |
+| `false`, or absent | every call is read-only and no worktree is made. Each claimed defect is `could-not-run`, so a review with one ends `escalated` where nothing else makes it `rework`, and `reason` names this setting |
+
+Without the setting a person judges the reproductions the result lists. Broken rules
+and structural problems are checked in both cases, by reading. Who opts in on each
+host is listed in [`workflow-schemas.md`](workflow-schemas.md) § "Who may let a review
+run the change's code".
+
+`reviewCode` applies the same rule to its spec, also when it is handed
+`deps.worktree`. With the setting it uses that lifecycle, else
+`createReviewWorktree(ctx, {head})`: the runtime itself creates the worktree, resets it
+before each refuter and removes it, also when the run is cancelled, with `rdm worktree
+throwaway` and `throwaway-remove`. The sequence and what each failure leads to are in
+`workflow-schemas.md` § "`deps.worktree`: one throwaway worktree per review".
 
 A refuter called with the option `worktree` runs with that directory as its
 working directory and `--sandbox workspace-write`, without network access. Every
@@ -207,7 +239,14 @@ journal record holds the working directory and the sandbox.
 
 The sandbox denies a refuter writes to the source checkout and to the repository's
 git directory, so it can make no commit, branch or stash. It leaves `/tmp` and
-`TMPDIR` writable: a checkout or plan repo kept there is not protected.
+`TMPDIR` writable: a checkout or plan repo kept there is not protected. A project
+whose build writes elsewhere, such as to a package cache in the home directory, cannot
+be built there; its reproductions are `could-not-run`.
+
+What the sandbox does not cover: the change's code runs with the user's rights to read
+files. A finder that read hostile text elsewhere, such as in a dependency, could be led
+to write a harmful command; the refuter reads each command before it runs it and
+refuses what reaches outside the worktree.
 
 ### Estimates
 

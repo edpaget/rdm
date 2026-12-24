@@ -14,15 +14,15 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::driver::{
-    Fx, PROJECT, args, drive, finding, fixture, fleet, land, merge, persist_args, strict,
-    triaged_on,
+    Fx, PROJECT, args, drive, finding, fixture, fleet, land, persist_args, strict, triaged_on,
 };
 use crate::plan_driver::{drive_real, plan_repo};
 use crate::plan_fixture::{Pin, PlanRepo, Run, SourceRepo, branch, rev, review_id};
 use crate::sandbox::git_test_support::git;
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, Failure, Lib, Outcome, REVIEW_ENGINE, Reply, infra, run_driver, run_real, strings,
+    Agent, Failure, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, infra, merge, run_driver,
+    run_real, strings, violation,
 };
 
 /// Every marker a test plants, so an unexpected document is seen too.
@@ -116,11 +116,14 @@ fn markers(text: &str) -> BTreeSet<&'static str> {
 }
 
 /// A review whose `dim` finder reports `found` and whose other finders report
-/// nothing; the refuter answers `verdict`.
+/// nothing; the refuter upholds it, with the fields of `verdict` in its reply.
 pub(crate) fn planted(dim: &'static str, found: Value, verdict: Value) -> Agent {
+    let id = found["id"].as_str().unwrap_or_default().to_owned();
     Agent::scripted(move |call| {
         let label = call.label.as_str();
-        if label.starts_with("find:") && label.ends_with(&format!(":{dim}")) {
+        if label.starts_with("refute:code:") {
+            bundle_reply(&json!({ id.as_str(): verdict }), call)
+        } else if label.starts_with("find:") && label.ends_with(&format!(":{dim}")) {
             Reply::Value(json!({ "findings": [found] }))
         } else if label == "find:code:ac" {
             Reply::Value(json!({ "findings": [],
@@ -128,13 +131,25 @@ pub(crate) fn planted(dim: &'static str, found: Value, verdict: Value) -> Agent 
         } else if label.starts_with("find:") {
             Reply::Value(json!({ "findings": [] }))
         } else {
-            Reply::Value(verdict.clone())
+            Reply::Value(merge(&[
+                json!({ "refuted": false, "confidence": 95 }),
+                verdict.clone(),
+            ]))
         }
     })
 }
 
+/// A verdict that says nothing beyond upholding the finding.
 pub(crate) fn upheld() -> Value {
-    json!({ "refuted": false, "confidence": 95 })
+    json!({})
+}
+
+/// A blocking finding of a plan reviewer, plus `extra`.
+fn plan_finding(id: &str, extra: Value) -> Value {
+    merge(&[
+        json!({ "id": id, "severity": "blocking", "confidence": 90, "what_fails": format!("{id} fails") }),
+        extra,
+    ])
 }
 
 /// Runs the persist script of a review in project `prv` as `run` says; the
@@ -229,8 +244,8 @@ fn a_range_that_edits_guidance_is_judged_by_the_text_at_its_base() {
             )],
         )?;
         let findings = vec![
-            finding("one", "blocking", json!({})),
-            finding("two", "concern", json!({})),
+            finding("one", "defect", json!({})),
+            violation("two", "docs/guidance/trust.md", json!({})),
         ];
         let (_, agent) = drive(lib, persist_args(&fx.roadmap_pin), findings)?;
         let calls: Vec<_> = agent
@@ -279,15 +294,15 @@ fn a_repository_without_guidance_hands_out_its_principles_file() {
 fn a_review_of_an_unpinned_target_names_no_guidance_command() {
     run_real(|lib| {
         for mode in ["code", "plan"] {
-            let agent = planted(
-                if mode == "code" {
-                    "correctness"
-                } else {
-                    "scope"
-                },
-                finding("one", "blocking", json!({})),
-                upheld(),
-            );
+            let (dim, found) = if mode == "code" {
+                (
+                    "correctness",
+                    violation("one", "docs/principles.md", json!({})),
+                )
+            } else {
+                ("scope", plan_finding("one", json!({})))
+            };
+            let agent = planted(dim, found, upheld());
             let r = drive_as(
                 lib,
                 json!({ "mode": mode, "context": { "target": "a loose diff" } }),
@@ -361,7 +376,7 @@ fn follow_up(lib: &Lib, reviewers: &str) -> Result<FollowUp, Failure> {
     )?;
     let agent = planted(
         "follow-up",
-        finding("late", "blocking", json!({})),
+        violation("late", "docs/guidance/trust.md", json!({})),
         upheld(),
     );
     let result = drive_as(lib, t.args(), &agent)?;
@@ -372,8 +387,8 @@ fn follow_up(lib: &Lib, reviewers: &str) -> Result<FollowUp, Failure> {
             .iter()
             .map(|c| c.label.clone())
             .collect::<Vec<_>>(),
-        vec!["find:code:follow-up", "refute:code:late"],
-        "its one finder and the refuter of its finding"
+        vec!["find:code:follow-up", "refute:code:reading"],
+        "its one finder and the refuter that reads the rule it cites"
     );
     Ok(FollowUp {
         fx: t.fx,
@@ -563,35 +578,49 @@ fn command_of(agent: &Agent, label: &str) -> Result<String, Failure> {
 }
 
 #[test]
-fn a_refuter_is_handed_its_finders_command() {
+fn a_refuter_is_handed_what_its_finders_read() {
     run_real(|lib| {
-        let fx = fixture()?;
-        // `concern` is what a finding says about itself; it routes nothing.
+        // One document for each of two reviewers, both edited by the range.
+        let routed = |reviewer: &str, marker: &str| {
+            let to = format!("reviewers: [{reviewer}]\n");
+            doc("practice", "review", &to, marker)
+        };
+        let fx = reviewed(
+            &[
+                ("docs/guidance/logic.md", &routed("correctness", "ALDER")),
+                ("docs/guidance/tests.md", &routed("tests", "BIRCH")),
+            ],
+            &[
+                ("docs/guidance/logic.md", &routed("correctness", "CEDAR")),
+                ("docs/guidance/tests.md", &routed("tests", "DOGWOOD")),
+            ],
+        )?;
         let findings = vec![
-            finding(
-                "from-correctness",
-                "blocking",
-                json!({ "concern": "security" }),
-            ),
-            finding("from-tests", "blocking", json!({})),
+            finding("run", "defect", json!({})),
+            violation("read", "docs/guidance/tests.md", json!({})),
         ];
         let (_, agent) = drive(lib, persist_args(&fx.roadmap_pin), findings)?;
-        let mut commands = BTreeSet::new();
+        let mut read = BTreeSet::new();
         for dim in ["correctness", "tests"] {
-            let finder = command_of(&agent, &format!("find:code:{dim}"))?;
-            check_eq!(
-                command_of(&agent, &format!("refute:code:from-{dim}"))?,
-                finder,
-                "code, {dim}"
-            );
-            commands.insert(finder);
+            let finder = &agent.calls_with(&format!("find:code:{dim}"))[0];
+            read.extend(markers(&handed(&fx.repo, &finder.prompt)?));
         }
-        check_eq!(commands.len(), 2, "each reviewer has its own: {commands:?}");
+        check_eq!(read, ["ALDER", "BIRCH"].into(), "each finder read its own");
+        let refuters = agent.calls_with("refute:");
+        check_eq!(refuters.len(), 2, "one runs, one reads");
+        for call in refuters {
+            check_eq!(
+                markers(&handed(&fx.repo, &call.prompt)?),
+                read,
+                "{}: every document its finders read, at the same revision",
+                call.label
+            );
+        }
 
         let mut js = crate::support::Js::open(lib)?;
         let agent = planted(
             "code-change",
-            finding("vague", "blocking", json!({ "concern": "code-change" })),
+            plan_finding("vague", json!({ "concern": "code-change" })),
             upheld(),
         );
         let (_, agent) = drive_real(&mut js, plan_args("p", json!({})), agent)?;
@@ -615,14 +644,10 @@ fn a_premise_citation_leaves_a_clean_review_reviewed() {
     run_real(|lib| {
         let premise = json!({ "document": "docs/guidance/trust.md", "anchor": "TRUST-1" });
         let claimed = |concern: &str, extra: &Value| {
-            finding(
-                "exposed",
-                "blocking",
-                merge(&[
-                    json!({ "concern": concern, "assumed_attacker": "another local user" }),
-                    extra.clone(),
-                ]),
-            )
+            merge(&[
+                json!({ "concern": concern, "assumed_attacker": "another local user" }),
+                extra.clone(),
+            ])
         };
         let cited = json!({ "premise": premise });
         let by_refuter = merge(&[upheld(), cited.clone()]);
@@ -632,27 +657,33 @@ fn a_premise_citation_leaves_a_clean_review_reviewed() {
             ("the refuter", &json!({}), by_refuter, 1),
         ] {
             let fx = fixture()?;
-            let agent = planted("security", claimed("security", extra), verdict.clone());
+            let agent = planted(
+                "security",
+                finding("exposed", "defect", claimed("security", extra)),
+                verdict.clone(),
+            );
             let r = drive_as(lib, persist_args(&fx.roadmap_pin), &agent)?;
             check_eq!(r["outcome"], json!("reviewed"), "code, cited by {who}: {r}");
             let mut js = crate::support::Js::open(lib)?;
             let plan_agent = planted(
                 "architectural-fit",
-                claimed("architectural-fit", extra),
+                plan_finding("exposed", claimed("architectural-fit", extra)),
                 verdict,
             );
             let (p, plan_agent) = drive_real(&mut js, plan_args("p", json!({})), plan_agent)?;
             check_eq!(p["outcome"], json!("reviewed"), "plan, cited by {who}: {p}");
-            for (mode, result, agent) in [("code", &r, &agent), ("plan", &p, &plan_agent)] {
+            let as_recorded = json!({ "kind": "observation", "claimedKind": "defect" });
+            let as_reported = json!({ "severity": "blocking" });
+            for (mode, result, agent, want) in [
+                ("code", &r, &agent, as_recorded),
+                ("plan", &p, &plan_agent, as_reported),
+            ] {
                 let findings = result["findings"].as_array().cloned().unwrap_or_default();
                 check_eq!(findings.len(), 1, "{mode}, {who}: it is in the result");
                 check_eq!(
-                    (
-                        findings[0]["severity"].clone(),
-                        findings[0]["premise"].clone()
-                    ),
-                    (json!("blocking"), premise.clone()),
-                    "{mode}, {who}: as reported, with its citation"
+                    findings[0],
+                    merge(&[findings[0].clone(), want, cited.clone()]),
+                    "{mode}, {who}: with its citation, and still saying what it claimed"
                 );
                 check_eq!(
                     agent.calls_with("refute:").len(),

@@ -75,8 +75,9 @@ const report = {
 try {
   report.review = await runReviewExperiment({agent, model, planFile, parallel: thunks => boundedParallel(thunks, 2),
     target: `Review only ${base}..${head} in ${fixture}. Acceptance criterion: add(2,3) returns 5. Diff:\n${diff}`});
-  assert.equal(report.review.codeOutcome, 'rework', 'planted regression must prevent approval');
-  assert(report.review.code.budget.graded > 0, 'live run must exercise a refuter');
+  // Nothing is run here, so the regression is a claim nobody checked (`escalated`),
+  // unless the acceptance table already calls the criterion unmet (`rework`).
+  assert.notEqual(report.review.codeOutcome, 'reviewed', 'planted regression must prevent approval');
   assert.equal(report.review.plan.outcome, 'reviewed', 'simple implementation plan should pass');
   const reviewCalls = calls.slice();
   const finders = reviewCalls.filter(c => c.label.startsWith('find:code:'));

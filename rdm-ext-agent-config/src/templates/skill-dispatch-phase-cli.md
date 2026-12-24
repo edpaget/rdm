@@ -64,10 +64,10 @@ subagent forward on each notification until it converges — never assume the ca
   status, records no change review.
 - `--max-plan-revise N` (default 2) / `--max-code-rework N` (default 2). `0` is legal and distinct
   from unset: terminate on the first blocking review, no revise/rework round at all.
-- `--max-refutations N` — optional. The per-run refutation budget both review engines receive: at
+- `--max-refutations N` — optional. The per-run refutation budget of the **plan review** (step 6): at
   most N consolidated units (distinct defects) per review unit are graded by a refuter; the rest pass
-  through un-refuted. Parsed exactly like `--max-plan-revise` — a non-negative integer, `0` legal and
-  distinct from unset. When absent, step 4 resolves it from config. The precedence chain is stated
+  through un-refuted. A code review has no budget: it checks every claim. Parsed exactly like
+  `--max-plan-revise` — a non-negative integer, `0` legal and distinct from unset. When absent, step 4 resolves it from config. The precedence chain is stated
   once, in `docs/file-formats.md` § `rdm.toml`.
 - `--models <preset>` — optional. The name of a model preset for this run. When given, every
   `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and
@@ -337,8 +337,8 @@ unset `review-find-cross` reports `"model": null`, which means the cross-provide
   `[projects.<project>] max_refutations`, then the repo-wide and then global `max_refutations` key,
   so this one call covers every config layer — do not read the env var separately, and do not drop
   `<proj-flag>` (`config --project` is never taken from `RDM_PROJECT`, so without it the project
-  layer is skipped). Empty output means unset: OMIT the `maxRefutations` key from both engine calls (steps 6
-  and 12) entirely, never forward a default the engine applies itself. Pass a value through as-is;
+  layer is skipped). Empty output means unset: OMIT the `maxRefutations` key from the plan-review call
+  (step 6) entirely, never forward a default the engine applies itself. Pass a value through as-is;
   the engine validates it and throws before any agent runs on a malformed one.
 
 - The four review `model resolve` calls take **no `--tier`** — review-lane roles, not dispatch
@@ -707,6 +707,28 @@ It prints one entry per comment resolved `wont-fix` on the item's earlier change
 links as printed, all of them, and never a link you composed yourself. When the command prints `[]`,
 as it does before an item's first review, omit the key.
 
+Read which rules the project's review guidance holds, as they were at the base of the change, so that
+the change cannot rewrite the rules it is judged by:
+
+```bash
+cd <identity.path> && <rdmBin> guidance list --stage review --at <identity.base><proj-flag> --format json
+```
+
+Pass each entry of `documents` as `{ path, kind }` in `rules`. A broken rule holds the work back only
+when its document is in this list with kind `architecture`. If the command fails, say so and omit the
+key: broken rules are then recorded as advice.
+
+Pick a fresh `<worktreeId>` for **each** engine call and keep it until the call has returned:
+
+```bash
+echo "review-$(date +%s)-$$"
+```
+
+Always pass it. It states that the change was written by the project's own writers, which holds here
+because the range is what this unit's own implementers committed, and it makes the refuters run each
+reported reproduction in a throwaway worktree under that id. Without it nothing is run, and every claimed
+defect ends the review `escalated`.
+
 Invoke the **`rdm-wf-review-refute-fix` Workflow** (`.claude/workflows/rdm-wf-review-refute-fix.js`, provisioned automatically by `rdm agent-config claude --skills`)
 via the Workflow tool, passing `args` as a JSON object (never a stringified value):
 
@@ -725,7 +747,8 @@ via the Workflow tool, passing `args` as a JSON object (never a stringified valu
   consolidateEffort: '<profiles.reviewConsolidate.effort>',
   crossFindModel: '<profiles.reviewFindCross.model>',   // OMIT both cross keys when review-find-cross resolved model null
   crossFindEffort: '<profiles.reviewFindCross.effort>',
-  maxRefutations: <maxRefutations>,               // OMIT the key when step 4 resolved nothing
+  rules: [{ path: '<path>', kind: '<kind>' }, …], // the rule list read above
+  worktreeId: '<worktreeId>',                     // fresh for this call
   settled: ['rdm:review/<id>#c<n>', …],           // every settled comment's link; OMIT the key when there are none
   rdmBin: '<rdmBin>', project: '<project>',
 }
@@ -745,6 +768,16 @@ consolidator (`consolidate:<mode>`, plus one `:retry`) only on a unit with two o
   finder pass. It is enabled only by a non-null resolved model, is additive, and never gates.
 - `settled` — each reviewer and refuter then reads those comments and their replies itself. A finding
   that repeats one is returned and recorded, naming the comment, and does not gate.
+
+**Remove the worktree first.** As soon as the engine returns, whatever the outcome and before the
+persist script, run `result.worktreeCleanupScript`. It also succeeds when no refuter made a worktree. If
+the engine call died without a result, run what the script would have run:
+
+```bash
+<rdmBin> worktree throwaway-remove <worktreeId> --source <identity.path>
+```
+
+Report a failed removal and go on: it changes nothing else.
 
 `persist: true` therefore does **not** write a review. It returns the ladder as `persistCommands` /
 `persistScript`: ready-to-run Bash that records the review on `change/<head>`. **You run it**, in
@@ -766,20 +799,20 @@ A finding whose path is a plan-repo document's ref (the item, its plan, the road
 another task) is recorded as a **document comment** (`review comment --document <ref>`): it is about that
 plan-repo document, not about a source file. A ref naming no document is stored whole-document instead.
 It is not counted in `anchorsDegraded=`. A `rework` with no
-surviving finding carries **one** comment naming what gated — the unmet acceptance criterion, or the
+finding that gates carries **one** comment naming what gated — the unmet acceptance criterion, or the
 evidence gap — so a `request-changes` review always has something to resolve. An escalation's
-review likewise carries one comment naming the failure and how many findings went ungraded.
+review likewise carries one comment naming the failure: the evidence that is missing, and each claim
+nobody could check with the reason.
 
-The review also records what did not survive: a finding a refuter refuted, or one below the confidence
-floor, is a comment the ladder has **already closed** `wont-fix`, without a reply, and its header's
+The review also records what did not survive: a claim a refuter found untrue (`not-reproduced`) is a comment the ladder has **already closed** `wont-fix`, without a reply, and its header's
 `disposition` says which. Nothing is left to do about one. The review's summary counts what became of
 every finding.
 
-**A lost anchor never parks**, whatever its `anchor_state` or the finding's severity.
+**A lost anchor never parks**, whatever its `anchor_state` or the finding's disposition.
 `anchorsDegraded=` is informational — the number of lost anchors is a fact about the review, which
 `review show` also reports as `anchors_degraded`. Each such comment goes to step-13 triage: a SOURCE
 comment when it has an `intended_path`, otherwise under the degraded-anchor rule. `hasBlocking` alone
-decides whether it gates, so a `blocking` finding with a lost anchor still yields `rework`. The one
+decides whether it gates, so a `confirmed` finding with a lost anchor still yields `rework`. The one
 exception is `head-not-in-source` — the source repository does not hold the reviewed head — which makes
 the ladder exit non-zero before `review submit`; handle it as any other non-zero persist exit.
 
@@ -810,7 +843,10 @@ Read the returned object and obey it:
 - `outcome: 'escalated'`, or a non-empty `failure` — including `'required review evidence is
   incomplete'` — is a **park**. Run `persistScript` first when it is present (an escalation returns
   one whenever `persist` is on and the source resolved), append its `reviewId` to `reviewIds`, then
-  park, naming that review id in the reason. **You MUST NOT** write `reviewed` on it.
+  park, naming that review id in the reason. **You MUST NOT** write `reviewed` on it. A review also
+  escalates when nothing is confirmed but a claim could not be checked (`could-not-run`): a person decides
+  on it, so do not run the reproduction yourself. `reason` quotes the reviewers' own text, so give it to
+  `--reason` from a variable filled by a quoted heredoc, never inside double quotes.
 - The outcome is classified **before** the persist ladder is even built, and nothing recomposes it
   afterwards. An anchor that would not land is not a verdict: the ladder stores it whole-document,
   and it is triaged in step 13, never parked (see the persist block above).
@@ -845,13 +881,15 @@ An approving plan review's open comments are **not** on this work list and are n
 gate comment) is one code-rework round. Before that pass's **first** implementer dispatch:
 
 1. If `codeReworkCount < --max-code-rework`, increment it; otherwise the pass may not dispatch —
-   park on the exhaustion reason at the end of this step.
+   park on the exhaustion reason at the end of this step. A pass that would dispatch only for comments
+   whose `disposition` is `advisory`, `observation` or `correction` is no round: do not increment, and
+   never park for them. It may run while a round is left, and once per run; otherwise file or resolve them.
 2. Resolve the round's profile:
    ```bash
    <rdmBin> model resolve implement-rework --tier <T> --prior-escalations <codeReworkEscalations> [--blocking-finding] [--verify-failed]<preset-flag> --format json   # T empty/missing, or task mode: no --tier
    ```
    Pass `--blocking-finding` when the review being triaged has verdict `request-changes` (the
-   engine's `rework` with a surviving blocking finding, or a human's request-changes), and
+   engine's `rework` with a finding that gates, or a human's request-changes), and
    `--verify-failed` when step 11's recorded `verification.exitCode` for the head that review graded
    is nonzero. A pass with neither signal still resolves; with no signal it stays on the previous
    rung, so there is no special case.
@@ -862,7 +900,10 @@ gate comment) is one code-rework round. Before that pass's **first** implementer
    dispatch rule (step 4) and briefed with step 10's guidance command for the files it will touch.
 
 Per **open** comment, run this numbered checklist (a `wont-fix` comment whose header's `disposition`
-is `refuted`, `below-floor` or `wont-fixed` was closed by the persist ladder, step 12: skip it):
+is `not-reproduced`, `refuted`, `below-floor` or `wont-fixed` was closed by the persist ladder, step 12:
+skip it). What a comment asks for follows from its header's `disposition`. A header that starts with
+`kind:` is of a code review; one that starts with `severity:` is of a plan review, or of a code review
+written before kinds existed. A human's comment has no header:
 
 1. **Declare** the decision, the route, and the reply text you intend to record.
 2. **Classify and act:**
@@ -887,10 +928,19 @@ is `refuted`, `below-floor` or `wont-fixed` was closed by the persist ladder, st
      `finding-id` is `review-gate`). Handle it like a whole-change source comment: give the rework
      implementer the criterion it names and require a commit, or resolve it `wont-fix` with a reason.
    - **`wont-fix`**: a reasoned `--reply` is mandatory, not optional.
-   - **Ungraded finding** — the comment's header carries `unrefutedReason: budget`, meaning it was
+   - **`confirmed`** — a reproduced defect, a broken architecture rule or a structural problem. It gates:
+     fix it as a SOURCE or PLAN-DOCUMENT comment, above.
+   - **`advisory` and `observation`** — a broken rule that does not gate, and a remark nobody checked. Fix
+     it when the fix is small and improves the change; otherwise, or when the pass may not dispatch, file a
+     task for it, or resolve it `wont-fix`, with a `--reply` that says which and why.
+   - **`could-not-run`** in a `rework` — nobody could check the claim. Hand it to the implementer as an
+     unverified claim to look into, or resolve it `wont-fix` saying that it was not checked and that the
+     full re-review checks it again. Do not run the reproduction yourself.
+   - **Ungraded finding** — an older comment whose header carries `unrefutedReason: budget`, meaning it was
      never refuted because the per-unit refutation budget ran out: its reply MUST say so explicitly
      and give your own reasoning for the decision taken, on either branch.
-   - **Out-of-scope finding** — the comment's header carries `inScope: false`, meaning a refuter
+   - **Out-of-scope finding** — the comment's header carries `disposition: out-of-scope`, or
+     `inScope: false` in an older one, meaning a refuter
      confirmed the finding but graded it outside the approved plan's scope (behaviour the plan did
      not change, or whose only adequate fix reaches outside what the plan changed). This does not
      gate and MUST NOT be routed as though it were an ordinary defect requiring a fix in this
@@ -898,22 +948,20 @@ is `refuted`, `below-floor` or `wont-fixed` was closed by the persist ladder, st
      optionally filing a task for it — never a silent drop. This is a confirmed defect, not an
      unverified observation, so the reply must not read as a dismissal of the finding itself.
    - **Premise-downgraded finding** — the comment's body has a `Premise: <document>#<anchor>` line:
-     one of the project's own premises removes the finding's basis. Whatever its `severity`, it does
+     one of the project's own premises removes the finding's basis. It does
      not gate and is not routed to a rework. Read the premise with `guidance show --at-review
      <review-id>`, the text the review was judged by, and resolve the comment `wont-fix` with a
      `--reply` naming the document and the anchor. If the premise does not say what the comment
-     claims, treat the comment as an ungraded finding instead.
-   - **Repeat of a settled finding** — the comment's body has a `Repeats:` line. Whatever its
-     `severity`, it does not gate and is not routed to a rework. Open the comment it names. If it is
+     claims, treat the comment as an unchecked observation instead.
+   - **Repeat of a settled finding** — the comment's body has a `Repeats:` line. It
+     does not gate and is not routed to a rework. Open the comment it names. If it is
      the same defect and its reply still holds, resolve this one `wont-fix` with a reply that links to
      it and says it was settled there; do not argue it again. If it is another defect, or the reason no
-     longer holds, treat the comment as an ungraded finding instead.
+     longer holds, treat the comment as an unchecked observation instead.
    - **Correction** — the comment's header carries `disposition: correction`: a refuter rejected a
      finding but verified a narrower claim, and this comment is that claim; its `Correction of:` line
-     names the finding. Whatever the finding's `severity` was, it does not gate and is not a reason to
-     dispatch a rework of its own. If it holds and the fix is small, fix it as a SOURCE or
-     PLAN-DOCUMENT comment; otherwise file a task for it, or resolve it `wont-fix`, with a `--reply`
-     that says which and why.
+     names the finding. It does not gate; handle it as an `observation`, above, except that what it says
+     was verified.
    - **Degraded anchor** — a comment that *carries* an anchor which no longer resolves is read as
      whole-document feedback and its reply MUST state that the anchor did not resolve; read the
      reviewed-side body with `--at <created_commit>` before deciding. A comment authored
@@ -974,26 +1022,30 @@ with three outcomes, and the engine applies it. **You MUST NOT** decide it yours
    ```bash
    <rdmBin> review show <prior-id><proj-flag> --format json
    ```
-3. Read the settled findings again with step 12's command, because triage may have settled more.
-   Then invoke the engine exactly as in step 12, with `settled` from that read and `expectedHead`
-   set to the new `identity.head`, plus one more argument:
+3. Read the settled findings again with step 12's command, because triage may have settled more, and the
+   rule list again: with `--at-review <prior-id>` in place of `--at <identity.base>` when the prior
+   review's verdict is `approve`, since a follow-up is judged by the text that review was judged by, and
+   with step 12's `--at <identity.base>` otherwise.
+   Then invoke the engine exactly as in step 12, with `settled` and `rules` from those reads, a **new**
+   `worktreeId`, and `expectedHead` set to the new `identity.head`, plus one more argument:
    ```js
    prior: { review: '<prior-id>', verdict: '<its verdict>', head: '<its target.head>' },
    ```
 4. Act on the `reReview` the result carries:
    - `'none'`: the prior review approved this exact head. Triage made no source commit (replies,
      `wont-fix` resolutions, or plan-repo fixes only), so the approval stands. No agent ran and the
-     result carries no `outcome` and no persist script. Go to step 15.
+     result carries no `outcome`, no persist script and no cleanup script. Go to step 15.
    - `'follow-up'`: the prior review approved and commits were made after it. The engine reviewed
-     only those commits, with its one `follow-up` reviewer; `reviewers` is not consulted. Run
-     `result.persistScript` as in step 12 (it records a review that follows the prior one), append
+     only those commits, with its one `follow-up` reviewer; `reviewers` is not consulted. Remove the
+     worktree and run `result.persistScript` as in step 12 (it records a review that follows the prior one), append
      the printed id to `reviewIds`, and obey `outcome` as in step 12. If the follow-up left
      comments, triage them (step 13) and return here with **this** review as the prior.
    - `'full'`: the prior review did not approve, so the whole change is reviewed again. Handle the
      result exactly as in step 12.
 5. A follow-up ladder whose `review start` is refused because the prior review's head is no longer
    an ancestor of HEAD (the branch was amended or rebased) is the one refusal you do not park on:
-   re-run the review as a full one, with the same engine call and **no** `prior`.
+   re-run the review as a full one, with the same engine call, the rule list at `<identity.base>`, a new
+   `worktreeId` and **no** `prior`.
 
 Writing `reviewed` off an `addressed` `request-changes` review is refused as
 `GateNoApprovedChangeReview`. Writing it off an approve recorded at an older head, with no follow-up

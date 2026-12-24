@@ -11,13 +11,14 @@ use std::rc::Rc;
 use rdm_devtools::workflow::Host;
 use serde_json::{Value, json};
 
-use crate::driver::{Fx, args, finding, fixture, merge, strict};
+use crate::driver::{Fx, args, finding, fixture, strict};
 use crate::plan_fixture::{PlanRepo, SourceRepo, commit_file, rev};
 use crate::sandbox::git_test_support::git;
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, AgentCall, Failure, Js, Label, Lib, REVIEW_ENGINE, Reply, find, ids, infra, parse_label,
-    plant, planted_reply, run_driver, run_real, split,
+    Agent, AgentCall, Failure, Js, Label, Lib, REVIEW_ENGINE, Reply, bundle_reply, defect, find,
+    ids, infra, listed, merge, observation, parse_label, plant, planted_reply, run_driver,
+    run_real, split, structural, violation,
 };
 
 const CHECKOUT: &str = "/checkout/under/review";
@@ -67,16 +68,27 @@ fn recording(events: &Events, mut script: impl FnMut(&AgentCall) -> Reply + 'sta
     })
 }
 
-fn gating(id: &str, confidence: u8) -> Value {
-    json!({ "id": id, "severity": "blocking", "confidence": confidence, "what_fails": id })
+/// A blocking plan finding.
+fn blocker(id: &str) -> Value {
+    json!({ "id": id, "severity": "blocking", "confidence": 95, "what_fails": id })
 }
 
-/// Two gating findings of two reviewers, `a` ranked before `b`.
+/// Two defects of two reviewers in two files, so two calls: `c0` for `a`, then
+/// `c1` for `b`.
 fn two_findings() -> Value {
     plant(&[
-        ("correctness", json!([gating("a", 95)])),
-        ("tests", json!([gating("b", 85)])),
+        ("correctness", json!([defect("a", json!({}))])),
+        ("tests", json!([defect("b", json!({}))])),
     ])
+}
+
+/// What became of finding `id`, and what its refuter call said about it.
+fn graded(out: &Value, id: &str) -> (Value, String) {
+    let f = find(out, "survivors", id).cloned().unwrap_or_default();
+    (
+        f["disposition"].clone(),
+        f["found"].as_str().unwrap_or_default().to_owned(),
+    )
 }
 
 /// Runs a review in `mode` with a [`lifecycle`] and returns its result with
@@ -107,34 +119,52 @@ fn never(_: &str, _: usize) -> bool {
 #[test]
 fn executing_calls_share_one_worktree_one_at_a_time_reset_before_each() {
     run_real(|lib| {
-        let (out, events, agent) = review(lib, "code", json!({}), never, |call| {
-            planted_reply(&two_findings(), &json!({}), call)
+        let findings = merge(&[
+            two_findings(),
+            plant(&[(
+                "architecture",
+                json!([
+                    structural("s", json!({})),
+                    violation("v", "docs/rules.md", json!({})),
+                    observation("o", json!({}))
+                ]),
+            )]),
+        ]);
+        let (out, events, agent) = review(lib, "code", json!({}), never, move |call| {
+            planted_reply(&findings, &json!({}), call)
         })?;
+        let (reading, executing): (Vec<_>, Vec<_>) =
+            events.into_iter().partition(|e| e == "refute:code:reading");
+        check_eq!(reading.len(), 1, "one call reads");
         check_eq!(
-            events,
+            executing,
             [
                 "create",
                 "reset",
-                "refute:code:a",
+                "refute:code:c0",
                 "reset",
-                "refute:code:b",
+                "refute:code:c1",
                 "remove"
             ],
             "one worktree, reset before each call, the next call after the last"
         );
-        check_eq!(ids(&out, "survivors"), ["a", "b"], "both are upheld");
+        check_eq!(
+            ids(&out, "survivors"),
+            ["a", "b", "s", "v", "o"],
+            "all are kept"
+        );
         for call in agent.calls() {
-            let executes = call.label.starts_with("refute:");
+            let executes = call.label.starts_with("refute:code:c");
             check_eq!(
                 call.opts.get("worktree").cloned(),
                 executes.then(|| json!(WORKTREE)),
-                "{}: only a refuter is handed the worktree",
+                "{}: only a call that runs things is handed the worktree",
                 call.label
             );
             check_eq!(
                 call.prompt.starts_with(PREAMBLE),
                 executes,
-                "{}: only a refuter is told about it",
+                "{}: and told about it",
                 call.label
             );
         }
@@ -148,10 +178,10 @@ fn a_crashed_call_is_retried_once_in_a_reset_worktree() {
         for crash in [
             || Reply::Throw("boom".to_owned()),
             || Reply::Null,
-            || Reply::Value(json!({ "refuted": "no" })),
+            || Reply::Value(json!({ "verdicts": [] })),
         ] {
             let (out, events, _) = review(lib, "code", json!({}), never, move |call| {
-                if call.label.starts_with("refute:code:a") {
+                if call.label.starts_with("refute:code:c0") {
                     crash()
                 } else {
                     planted_reply(&two_findings(), &json!({}), call)
@@ -162,20 +192,19 @@ fn a_crashed_call_is_retried_once_in_a_reset_worktree() {
                 [
                     "create",
                     "reset",
-                    "refute:code:a",
+                    "refute:code:c0",
                     "reset",
-                    "refute:code:a:retry",
+                    "refute:code:c0:retry",
                     "reset",
-                    "refute:code:b",
+                    "refute:code:c1",
                     "remove"
                 ],
                 "the retry starts from a reset worktree, and the next call still runs"
             );
-            let a = find(&out, "survivors", "a").cloned().unwrap_or_default();
-            check_eq!(a["refuterError"], json!(true), "a is kept as not graded");
-            check_eq!(out["budget"]["refuterErrors"], json!(1), "one crash");
-            let b = find(&out, "survivors", "b").cloned().unwrap_or_default();
-            check!(b.get("refuterError").is_none(), "b was graded: {b}");
+            let (a, why) = graded(&out, "a");
+            check_eq!(a, json!("could-not-run"), "a is kept, nobody ran it");
+            check!(!why.is_empty(), "and the failure is on it");
+            check_eq!(graded(&out, "b").0, json!("confirmed"), "b was graded");
         }
         Ok(())
     });
@@ -186,13 +215,19 @@ fn a_retry_that_answers_grades_its_finding() {
     run_real(|lib| {
         let (out, _, _) = review(lib, "code", json!({}), never, |call| {
             match call.label.as_str() {
-                "refute:code:a" => Reply::Null,
-                "refute:code:a:retry" => Reply::Value(json!({ "refuted": true, "confidence": 90 })),
-                _ => planted_reply(&two_findings(), &json!({}), call),
+                "refute:code:c0" => Reply::Null,
+                _ => planted_reply(
+                    &two_findings(),
+                    &json!({ "a": { "verdict": "not-reproduced" } }),
+                    call,
+                ),
             }
         })?;
-        check_eq!(ids(&out, "survivors"), ["b"], "the retry refuted a");
-        check_eq!(out["budget"]["refuterErrors"], json!(0), "nothing crashed");
+        check_eq!(
+            ids(&out, "survivors"),
+            ["b"],
+            "the retry did not reproduce a"
+        );
         Ok(())
     });
 }
@@ -212,8 +247,11 @@ fn a_failed_create_dispatches_nothing_and_still_removes() {
             ["create", "remove"],
             "no refuter without a worktree"
         );
-        check_eq!(ids(&out, "survivors"), ["a", "b"], "the findings are kept");
-        check_eq!(out["budget"]["refuterErrors"], json!(2), "as not graded");
+        for id in ["a", "b"] {
+            let (disposition, why) = graded(&out, id);
+            check_eq!(disposition, json!("could-not-run"), "{id} is kept");
+            check!(why.contains("create failed"), "with the reason: {why}");
+        }
         check!(
             agent.logs().iter().any(|l| l.contains("create failed")),
             "the reason is logged: {:?}",
@@ -239,17 +277,17 @@ fn no_call_follows_a_failed_reset() {
             [
                 "create",
                 "reset",
-                "refute:code:a",
+                "refute:code:c0",
                 "reset",
                 "reset",
-                "refute:code:b:retry",
+                "refute:code:c1:retry",
                 "remove"
             ],
             "a failed reset uses up the attempt"
         );
         check_eq!(
-            out["budget"]["refuterErrors"],
-            json!(0),
+            graded(&out, "b").0,
+            json!("confirmed"),
             "the retry graded b"
         );
 
@@ -265,11 +303,11 @@ fn no_call_follows_a_failed_reset() {
             ["create", "reset", "reset", "reset", "reset", "remove"],
             "with no reset, no refuter"
         );
-        check_eq!(
-            out["budget"]["refuterErrors"],
-            json!(2),
-            "neither is graded"
-        );
+        for id in ["a", "b"] {
+            let (disposition, why) = graded(&out, id);
+            check_eq!(disposition, json!("could-not-run"), "{id} is not graded");
+            check!(why.contains("reset failed"), "with the reason: {why}");
+        }
         Ok(())
     });
 }
@@ -284,8 +322,13 @@ fn a_failed_removal_changes_no_verdict() {
             |name, _| name == "remove",
             |call| planted_reply(&two_findings(), &json!({}), call),
         )?;
-        check_eq!(ids(&out, "survivors"), ["a", "b"], "the verdicts stand");
-        check_eq!(out["budget"]["refuterErrors"], json!(0), "nothing crashed");
+        for id in ["a", "b"] {
+            check_eq!(
+                graded(&out, id).0,
+                json!("confirmed"),
+                "{id}'s verdict stands"
+            );
+        }
         check!(
             agent.logs().iter().any(|l| l.contains("remove failed")),
             "the reason is logged: {:?}",
@@ -298,23 +341,17 @@ fn a_failed_removal_changes_no_verdict() {
 #[test]
 fn a_review_with_nothing_to_execute_makes_no_worktree() {
     run_real(|lib| {
-        let suggestion = plant(&[(
-            "correctness",
-            json!([{ "id": "s", "severity": "suggestion", "confidence": 90, "what_fails": "s" }]),
+        let reading = plant(&[(
+            "architecture",
+            json!([structural("s", json!({})), observation("o", json!({}))]),
         )]);
-        let plan = plant(&[("scope", json!([gating("p", 95)]))]);
-        for (what, mode, ctx, findings) in [
-            ("only a suggestion", "code", json!({}), suggestion),
-            ("no findings", "code", json!({}), json!({})),
-            (
-                "a budget of 0",
-                "code",
-                json!({ "maxRefutations": 0 }),
-                two_findings(),
-            ),
-            ("plan mode", "plan", json!({}), plan),
+        let plan = plant(&[("scope", json!([blocker("p")]))]);
+        for (what, mode, findings) in [
+            ("nothing but reading", "code", reading),
+            ("no findings", "code", json!({})),
+            ("plan mode", "plan", plan),
         ] {
-            let (_, events, _) = review(lib, mode, ctx, never, move |call| {
+            let (_, events, _) = review(lib, mode, json!({}), never, move |call| {
                 planted_reply(&findings, &json!({}), call)
             })?;
             let made: Vec<_> = events.iter().filter(|e| !e.contains(':')).collect();
@@ -324,54 +361,21 @@ fn a_review_with_nothing_to_execute_makes_no_worktree() {
     });
 }
 
-/// The same verdicts lead to the same review, whether the refuters ran in
-/// parallel without a worktree or in turn in one.
 #[test]
-fn a_worktree_changes_no_outcome() {
+fn without_a_worktree_no_defect_call_is_started() {
     run_real(|lib| {
-        let quoted = merge(&[gating("quoted", 90), json!({ "quote": "x", "path": "f" })]);
-        let findings = plant(&[
-            ("correctness", json!([gating("kept", 95), quoted])),
-            (
-                "tests",
-                json!([gating("refuted", 88), gating("crashed", 86)]),
-            ),
-            (
-                "security",
-                json!([gating("scoped", 84), gating("over-budget", 80)]),
-            ),
-        ]);
-        let verdicts = plant(&[
-            (
-                "quoted",
-                json!({ "refuted": false, "confidence": 90, "quote_ok": false }),
-            ),
-            (
-                "refuted",
-                json!({ "refuted": true, "confidence": 90, "rationale": "no" }),
-            ),
-            ("crashed", json!({ "refuted": "?" })),
-            ("crashed:retry", json!({ "refuted": "?" })),
-            (
-                "scoped",
-                json!({ "refuted": false, "confidence": 90, "inScope": false }),
-            ),
-        ]);
-        let script = move |call: &AgentCall| planted_reply(&findings, &verdicts, call);
-        let (with, _, _) = review(lib, "code", json!({}), never, script.clone())?;
-        let without = Js::open(lib)?.review_ok(
-            "code",
-            &Agent::scripted(script),
-            json!({ "target": CHECKOUT }),
-        )?;
-        for key in ["survivors", "record", "budget", "coverage", "acTable"] {
-            check_eq!(with[key], without[key], "{key}");
-        }
-        check_eq!(
-            ids(&with, "survivors"),
-            ["kept", "quoted", "crashed", "scoped", "over-budget"],
-            "every kind of verdict was in the fleet"
+        let agent = Agent::planted(two_findings(), json!({}));
+        let out = Js::open(lib)?.review_ok("code", &agent, json!({ "target": CHECKOUT }))?;
+        check!(
+            agent.calls_with("refute:").is_empty(),
+            "nothing was run: {:?}",
+            agent.labels()
         );
+        for id in ["a", "b"] {
+            let (disposition, why) = graded(&out, id);
+            check_eq!(disposition, json!("could-not-run"), "{id}");
+            check!(!why.is_empty(), "{id} says why");
+        }
         Ok(())
     });
 }
@@ -480,8 +484,34 @@ fn engine_args(fx: &Fx, extra: Value) -> Value {
     )
 }
 
-/// A refuter that does what its prompt says: runs the command it names and
-/// works in the worktree that prints.
+/// What a refuter that runs the reproduction of every finding it is handed in
+/// `worktree` finds: `confirmed` when it prints what the finding says.
+fn run_reproductions(call: &AgentCall, worktree: &Path) -> Reply {
+    let mut verdicts = json!({});
+    for f in listed(call) {
+        let steps = &f["reproduction"];
+        let out = match std::process::Command::new("/bin/sh")
+            .args(["-c", steps["command"].as_str().unwrap_or("exit 1")])
+            .current_dir(worktree)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+        {
+            Ok(out) => String::from_utf8_lossy(&out.stdout).trim().to_owned(),
+            Err(e) => return Reply::Throw(e.to_string()),
+        };
+        let holds = steps["observed"] == json!(out);
+        verdicts[f["id"].as_str().unwrap_or_default()] = json!({
+            "verdict": if holds { "confirmed" } else { "not-reproduced" },
+            "found": format!("printed `{out}`"),
+        });
+    }
+    bundle_reply(&verdicts, call)
+}
+
+/// A refuter that does what its prompt says: runs the command it names, and
+/// in the worktree that prints runs the reproductions it is handed. The second
+/// one shows what the first left behind, which is nothing.
 #[test]
 fn the_engine_hands_refuters_a_worktree_and_the_caller_its_removal() {
     run_real(|lib| {
@@ -491,9 +521,19 @@ fn the_engine_hands_refuters_a_worktree_and_the_caller_its_removal() {
         ignore_build(&root)?;
         let before = registered(&root);
         let seen: Rc<RefCell<Vec<(PathBuf, String, String)>>> = Rc::default();
+        let content = std::fs::read_to_string(source.join("roadmap-work.txt"))?;
+        let steps = |command: &str, observed: &str| json!({ "reproduction": { "command": command, "expected": "nothing", "observed": observed } });
         let fleet = crate::driver::fleet(vec![
-            finding("one", "blocking", json!({})),
-            finding("two", "blocking", json!({})),
+            finding(
+                "one",
+                "defect",
+                steps("cat roadmap-work.txt", content.trim()),
+            ),
+            finding(
+                "two",
+                "defect",
+                steps("test -e notes.txt && echo leftovers", "leftovers"),
+            ),
         ]);
         let agent = {
             let (fx, seen, fleet) = (Rc::clone(&fx), Rc::clone(&seen), fleet.clone());
@@ -509,9 +549,11 @@ fn the_engine_hands_refuters_a_worktree_and_the_caller_its_removal() {
                     let path = PathBuf::from(out.trim_end());
                     seen.borrow_mut()
                         .push((path.clone(), rev(&path, "HEAD"), status(&path)));
+                    let reply = run_reproductions(call, &path);
                     if let Err(f) = dirty(&path, "roadmap-work.txt") {
                         return Reply::Throw(f.to_string());
                     }
+                    return reply;
                 }
                 fleet.reply_for(call)
             })
@@ -526,7 +568,17 @@ fn the_engine_hands_refuters_a_worktree_and_the_caller_its_removal() {
         check_eq!(
             result["outcome"],
             json!("rework"),
-            "both are upheld: {result}"
+            "one was confirmed: {result}"
+        );
+        check_eq!(
+            ids(&result, "findings"),
+            ["one"],
+            "the other did not reproduce"
+        );
+        check_eq!(
+            result["findings"][0]["found"],
+            json!(format!("printed `{}`", content.trim())),
+            "with what its reproduction printed"
         );
 
         let seen = seen.borrow().clone();
@@ -552,32 +604,28 @@ fn the_engine_hands_refuters_a_worktree_and_the_caller_its_removal() {
         // Cleanup can run again, and after a review that never made one.
         fx.repo.run_ok(&strict(), cleanup)?;
 
-        // Without an id: today's prompts, options and result, no cleanup.
+        // Without an id nothing is run, and there is nothing to clean up.
         let plain = crate::driver::fleet(vec![
-            finding("one", "blocking", json!({})),
-            finding("two", "blocking", json!({})),
+            finding("one", "defect", json!({})),
+            finding("two", "defect", json!({})),
         ]);
-        let mut without = run_driver(lib, REVIEW_ENGINE, engine_args(&fx, json!({})), &plain)?
-            .map_err(Failure::Js)?;
+        let without = run_driver(
+            lib,
+            REVIEW_ENGINE,
+            engine_args(&fx, json!({ "worktreeId": Value::Null })),
+            &plain,
+        )?
+        .map_err(Failure::Js)?;
         check!(
             without.get("worktreeCleanupScript").is_none(),
             "nothing to clean up: {without}"
         );
-        without["worktreeCleanupScript"] = result["worktreeCleanupScript"].clone();
-        check_eq!(without, result, "the rest of the result is the same");
-        for (with, without) in agent.calls().iter().zip(plain.calls()) {
-            check_eq!(with.label, without.label, "the same calls");
-            check_eq!(with.opts, without.opts, "with the same options");
-            if with.label.starts_with("refute:") {
-                check!(
-                    with.prompt.ends_with(&without.prompt) && with.prompt != without.prompt,
-                    "{}: the usual prompt follows the preamble",
-                    with.label
-                );
-            } else {
-                check_eq!(with.prompt, without.prompt, "{}", with.label);
-            }
-        }
+        check!(
+            plain.calls_with("refute:").is_empty(),
+            "no refuter: {:?}",
+            plain.labels()
+        );
+        check_eq!(registered(&root), before, "and no worktree");
         Ok(())
     });
 }

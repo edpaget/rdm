@@ -11,7 +11,8 @@
 use serde_json::{Value, json};
 
 use crate::support::{
-    Agent, AgentCall, Failure, Js, Label, Lib, Outcome, Reply, parse_label, run_real,
+    Agent, AgentCall, Failure, Js, Label, Lib, Outcome, Reply, bundle_reply, defect, listed,
+    parse_label, run_real, structural,
 };
 
 /// One well-formed PASS row, so the same-provider `ac` reviewer participates
@@ -20,9 +21,9 @@ fn ac_rows() -> Value {
     json!([{ "criterion": "AC1: it works", "status": "PASS", "evidence": "covered by a test" }])
 }
 
-/// A blocking finding with `id`.
-fn blocking(id: &str, what: &str) -> Value {
-    json!({ "id": id, "severity": "blocking", "confidence": 90, "what_fails": what })
+/// A defect with `id`, which gates when it is confirmed.
+fn gating(id: &str, what: &str) -> Value {
+    defect(id, json!({ "what_fails": what }))
 }
 
 /// How a scripted cross finder answers.
@@ -35,9 +36,9 @@ enum Cross {
     AllNull,
     /// `null` for the named dimension, [`Cross::Empty`]'s reply for the rest.
     NullFor(&'static str),
-    /// One blocking finding `<dim>-1` for every dimension (the `ac` cross
+    /// One finding that would gate, `<dim>-1`, for every dimension (the `ac` cross
     /// finder also returns a FAIL row, which must never reach the AC table).
-    Blocking,
+    Gating,
     /// `{ findings: [] }` for every dimension, except the code-mode `ac`
     /// cross finder, which returns `{ ac: [...] }` with no `findings` — the
     /// minimal shape `AC_REVIEW_SCHEMA` requires.
@@ -45,11 +46,10 @@ enum Cross {
 }
 
 /// The test fleet. Same-provider finders return `{ findings: same(dim) }`
-/// (the `ac` one adds [`ac_rows`]) — or `null` for every attempt when
-/// `same_null`; cross finders answer per `cross`; refuters refute exactly
-/// the ids in `refute` (as `parse_label` reports them, so a cross finding's
-/// id is `cross:<id>`); the consolidator resolves `null` (fail open to
-/// singletons).
+/// (the `ac` one adds [`ac_rows`]), or `null` for every attempt when
+/// `same_null`; cross finders answer per `cross`; refuters confirm every
+/// finding except the cross ones whose ids are in `refute`, which do not
+/// reproduce; the consolidator resolves `null` (fail open to singletons).
 fn fleet(
     mode: &'static str,
     same: impl Fn(&str) -> Value + 'static,
@@ -78,8 +78,8 @@ fn fleet(
                 Reply::Value(json!({ "ac": ac_rows() }))
             }
             Cross::AcOnly => Reply::Value(json!({ "findings": [] })),
-            Cross::Blocking => {
-                let f = blocking(&format!("{dim}-1"), &format!("cross view of {dim}"));
+            Cross::Gating => {
+                let f = gating(&format!("{dim}-1"), &format!("cross view of {dim}"));
                 if mode == "code" && dim == "ac" {
                     Reply::Value(json!({
                         "ac": [{ "criterion": "AC9: bogus", "status": "FAIL", "evidence": "cross row" }],
@@ -90,8 +90,18 @@ fn fleet(
                 }
             }
         },
-        Label::Refute { id } => {
-            Reply::Value(json!({ "refuted": refute.contains(&id), "confidence": 95 }))
+        Label::Refute { .. } => {
+            let mut verdicts = json!({});
+            for f in listed(call) {
+                let id = f["id"].as_str().unwrap_or_default();
+                let cross = f["what_fails"]
+                    .as_str()
+                    .is_some_and(|w| w.starts_with("cross"));
+                if cross && refute.iter().any(|r| r == id) {
+                    verdicts[id] = json!({ "verdict": "not-reproduced" });
+                }
+            }
+            bundle_reply(&verdicts, call)
         }
         Label::Consolidate { .. } => Reply::Null,
         Label::Other => Reply::Throw(format!("unexpected label: {}", call.label)),
@@ -102,12 +112,9 @@ fn none(_: &str) -> Value {
     json!([])
 }
 
-/// Every same-provider finder reports one blocking finding `<dim>-1`.
+/// Every same-provider finder reports one finding `<dim>-1`.
 fn one_each(dim: &str) -> Value {
-    json!([blocking(
-        &format!("{dim}-1"),
-        &format!("same view of {dim}")
-    )])
+    json!([gating(&format!("{dim}-1"), &format!("same view of {dim}"))])
 }
 
 /// The selected dimension keys for `mode` with no reviewer list.
@@ -216,35 +223,33 @@ fn invalid_cross_effort_refused_before_dispatch() {
 }
 
 #[test]
-fn every_cross_finding_is_refuted() {
+fn every_cross_finding_is_checked() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let agent = fleet(
-            "code",
-            one_each,
-            false,
-            Cross::Blocking,
-            &["cross:correctness-1"],
-        );
-        let out = js.review_ok(
-            "code",
+        // The same-provider finding `correctness-1` is in another file, so the
+        // two of that id are two calls.
+        let same = |dim: &str| {
+            if dim == "correctness" {
+                json!([defect(
+                    "correctness-1",
+                    json!({ "location": "src/same.rs:1" })
+                )])
+            } else {
+                json!([])
+            }
+        };
+        let agent = fleet("code", same, false, Cross::Gating, &["correctness-1"]);
+        let out = js.code_review(
             &agent,
-            json!({ "target": "x", "crossFindModel": "gw/other-1", "maxRefutations": 100 }),
+            json!({ "target": "x", "crossFindModel": "gw/other-1" }),
         )?;
         let keys = dims(&mut js, "code")?;
-        let cross_refuters: Vec<String> = agent
-            .calls_with("refute:code:cross:")
-            .into_iter()
-            .map(|c| c.label)
-            .collect();
+        let mut want: Vec<String> = keys.iter().map(|d| format!("{d}-1")).collect();
+        want.push("correctness-1".to_owned());
         check_eq!(
-            sorted(cross_refuters),
-            sorted(
-                keys.iter()
-                    .map(|d| format!("refute:code:cross:{d}-1"))
-                    .collect()
-            ),
-            "one refuter per cross finding, never colliding with the same-provider label"
+            sorted(agent.refuted_ids()),
+            sorted(want),
+            "each cross finding is checked once, beside the same-provider one of its id"
         );
         let survivors = out["survivors"].as_array().cloned().unwrap_or_default();
         let cross: Vec<&Value> = survivors
@@ -264,12 +269,13 @@ fn every_cross_finding_is_refuted() {
                     .map(|d| format!("{d}-1"))
                     .collect()
             ),
-            "the refuted cross finding is dropped, the rest survive"
+            "the cross finding that did not reproduce is dropped, the rest survive"
         );
         for f in &cross {
-            check!(
-                f.get("unrefuted").is_none() && f.get("refuterError").is_none(),
-                "a surviving cross finding carries a refuter verdict: {f}"
+            check_eq!(
+                f["disposition"],
+                json!("confirmed"),
+                "a surviving cross finding carries its refuter's verdict: {f}"
             );
         }
         check!(
@@ -296,13 +302,10 @@ fn a_cross_findings_citation_is_checked() {
         let link = "rdm:review/2026-01-01-1200-ab12#c3";
         for (cited, kept) in [(link, true), ("rdm:review/ghost#c1", false)] {
             let agent = Agent::scripted(move |call| {
-                let mut f = blocking("again", "it fails");
-                f["repeats"] = json!(cited);
+                let f = structural("again", json!({ "repeats": cited }));
                 match call.label.as_str() {
-                    "find-cross:code:correctness" => Reply::Value(json!({ "findings": [f] })),
-                    "refute:code:cross:again" => {
-                        Reply::Value(json!({ "refuted": false, "confidence": 95 }))
-                    }
+                    "find-cross:code:architecture" => Reply::Value(json!({ "findings": [f] })),
+                    "refute:code:reading" => bundle_reply(&json!({}), call),
                     _ => Reply::Value(json!({ "findings": [], "ac": ac_rows() })),
                 }
             });
@@ -331,11 +334,11 @@ fn cross_unset_dispatches_todays_fleet() {
         let mut js = Js::open(lib)?;
         let base = json!({
             "target": "x", "findModel": "m-find", "findEffort": "low",
-            "verifyModel": "m-verify", "maxRefutations": 50,
+            "verifyModel": "m-verify",
         });
         let record = |js: &mut Js, ctx: Value| -> Result<(Vec<String>, Value, Agent), Failure> {
-            let agent = fleet("code", one_each, false, Cross::Blocking, &[]);
-            let out = js.review_ok("code", &agent, ctx)?;
+            let agent = fleet("code", one_each, false, Cross::Gating, &[]);
+            let out = js.code_review(&agent, ctx)?;
             let calls = sorted(
                 agent
                     .calls()
@@ -361,10 +364,7 @@ fn cross_unset_dispatches_todays_fleet() {
             );
         }
         check!(
-            !agent
-                .labels()
-                .iter()
-                .any(|l| l.starts_with("find-cross:") || l.starts_with("refute:code:cross:")),
+            !agent.labels().iter().any(|l| l.starts_with("find-cross:")),
             "no cross agent was dispatched: {:?}",
             agent.labels()
         );
@@ -522,7 +522,7 @@ fn failed_cross_pass_matches_unset_outcome() {
         let mut js = Js::open(lib)?;
         let blocker = |dim: &str| {
             if dim == "correctness" {
-                json!([blocking("correctness-1", "a real defect")])
+                json!([gating("correctness-1", "a real defect")])
             } else {
                 json!([])
             }
@@ -533,18 +533,15 @@ fn failed_cross_pass_matches_unset_outcome() {
                 "reviewed",
                 Box::new(none) as Box<dyn Fn(&str) -> Value>,
             ),
-            ("blocking", "rework", Box::new(blocker)),
+            ("gating", "rework", Box::new(blocker)),
         ] {
             let same: std::rc::Rc<dyn Fn(&str) -> Value> = std::rc::Rc::from(same);
             let (s1, s2) = (same.clone(), same.clone());
             let a = fleet("code", move |d| s1(d), false, Cross::Empty, &[]);
-            let unset = js.review_ok("code", &a, json!({ "target": "x" }))?;
+            let unset = js.code_review(&a, json!({ "target": "x" }))?;
             let b = fleet("code", move |d| s2(d), false, Cross::AllNull, &[]);
-            let failed = js.review_ok(
-                "code",
-                &b,
-                json!({ "target": "x", "crossFindModel": "gw/other-1" }),
-            )?;
+            let failed =
+                js.code_review(&b, json!({ "target": "x", "crossFindModel": "gw/other-1" }))?;
             let (da, db) = (decided(&mut js, &unset)?, decided(&mut js, &failed)?);
             check_eq!(db, da, "{name}: a failed cross pass decides like unset");
             check_eq!(da["outcome"].clone(), json!(want), "{name}: the outcome");
@@ -566,7 +563,7 @@ fn failed_cross_pass_matches_unset_outcome() {
 fn every_same_provider_failed_still_throws() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let agent = fleet("code", none, true, Cross::Blocking, &[]);
+        let agent = fleet("code", none, true, Cross::Gating, &[]);
         let result = js.review(
             "code",
             &agent,

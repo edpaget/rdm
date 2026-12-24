@@ -403,8 +403,8 @@ cat "$CODEX_FIXTURE_DIR/reply"
 /// records the call and `start`/`end` event lines, then replays
 /// `$CODEX_FIXTURE_DIR/responses/<key>` and `$CODEX_FIXTURE_DIR/stream`.
 /// The key follows from what the runtime sent: an estimator prompt's
-/// `Phase stem:` line, the consolidator schema (`clusters`), the refuter
-/// schema (`refuted`), the AC schema (`ac`),
+/// `Phase stem:` line, the consolidator schema (`clusters`), a refuter
+/// schema (`refuted` of a plan, `verdicts` of code), the AC schema (`ac`),
 /// or the finder prompt's dimension (falling back to `finder`). Optional
 /// Rust-written files: `delay-<role>` (seconds before answering),
 /// `spawn-descendant`, and `dirty-refuter`: a refuter appends the file to the
@@ -433,7 +433,7 @@ stem=$(sed -n 's/^Phase stem: \([^ ]*\).*$/\1/p' "$call/prompt" | head -n 1)
 dimension=$(sed -n 's/^Your single dimension is [^(]*(\([^)]*\))\..*$/\1/p' "$call/prompt" | head -n 1)
 if [ -n "$stem" ]; then role=estimator; key="estimate-$stem"
 elif grep -q '"clusters"' "$call/schema.json"; then role=consolidator; key=consolidator
-elif grep -q '"refuted"' "$call/schema.json"; then role=refuter; key=refuter
+elif grep -q -e '"refuted"' -e '"verdicts"' "$call/schema.json"; then role=refuter; key=refuter
 elif grep -q '"ac"' "$call/schema.json"; then role=finder; key=ac
 else role=finder; key="finder-$dimension"; [ -f "$F/responses/$key" ] || key=finder
 fi

@@ -7,6 +7,12 @@ instrument (`rdm-measure refuter-agreement`, crate `rdm-devtools`; originally
 the same adjudicated finding corpus, and both are gated by
 `cargo nextest run -p rdm-devtools --test measure_refuter_agreement`.
 
+**Code review now bundles, on another axis.** By operator decision, a code review
+hands one refuter all claimed defects of a **file**, and one refuter all broken rules and
+structural problems, with one verdict for each finding. The unit measured here is the
+**dimension**, so this document's decision neither supports nor contradicts that. Plan
+review keeps one refuter for each finding, as described below.
+
 ## The question
 
 Stage 2 of `buildReviewPipeline` (`.claude/workflows/lib/review.mjs`) dispatches

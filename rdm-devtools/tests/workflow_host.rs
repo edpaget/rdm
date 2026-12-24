@@ -103,6 +103,24 @@ fn async_calls_return_functions_and_drive_rust_callbacks() {
     host.shutdown().expect("clean shutdown");
 }
 
+/// A structural problem, which a refuter checks by reading.
+fn structural(id: &str) -> Value {
+    json!({
+        "id": id, "kind": "structural", "concern": "architecture",
+        "location": "src/a.rs:1", "what_fails": "x", "problem": "duplicated-logic",
+        "places": [{ "path": "src/a.rs", "quote": "a" }, { "path": "src/b.rs", "quote": "b" }],
+    })
+}
+
+/// A code refuter's reply that confirms each finding in `refs`.
+fn confirmed(refs: &[&str]) -> Value {
+    let verdicts: Vec<Value> = refs
+        .iter()
+        .map(|r| json!({ "finding": r, "verdict": "confirmed", "found": "seen" }))
+        .collect();
+    json!({ "verdicts": verdicts })
+}
+
 #[test]
 fn parallel_finders_all_arrive_before_any_refuter() {
     let mut host = Host::start_default().expect("start host");
@@ -110,13 +128,10 @@ fn parallel_finders_all_arrive_before_any_refuter() {
     let (agent, calls) = fake_agent(
         &mut host,
         Box::new(|label| {
-            if label == "find:code:correctness" {
-                Ok(json!({ "findings": [
-                    { "id": "f1", "severity": "blocking", "confidence": 90, "what_fails": "x" },
-                    { "id": "f2", "severity": "concern", "confidence": 90, "what_fails": "y" }
-                ]}))
+            if label == "find:code:architecture" {
+                Ok(json!({ "findings": [structural("f1"), structural("f2")]}))
             } else if label.starts_with("refute:") {
-                Ok(json!({ "refuted": false, "confidence": 90 }))
+                Ok(confirmed(&["c0", "c1"]))
             } else {
                 Ok(clean_finder(label))
             }
@@ -139,7 +154,7 @@ fn parallel_finders_all_arrive_before_any_refuter() {
         .filter(|c| c.label.starts_with("refute:"))
         .map(|c| c.seq)
         .collect();
-    assert_eq!(refutes.len(), 2, "{calls:?}");
+    assert_eq!(refutes.len(), 1, "both are read in one call: {calls:?}");
     assert!(
         refutes.iter().all(|&s| s > last_find),
         "every finder must arrive before any refuter: {calls:?}"
@@ -366,13 +381,10 @@ fn concurrent_hosts_are_isolated() {
                 let (agent, calls) = fake_agent(
                     &mut host,
                     Box::new(move |label| {
-                        if label == "find:code:correctness" {
-                            Ok(json!({ "findings": [{
-                                "id": planted, "severity": "blocking",
-                                "confidence": 90, "what_fails": "x"
-                            }]}))
+                        if label == "find:code:architecture" {
+                            Ok(json!({ "findings": [structural(&planted)]}))
                         } else if label.starts_with("refute:") {
-                            Ok(json!({ "refuted": false, "confidence": 90 }))
+                            Ok(confirmed(&["c0"]))
                         } else {
                             Ok(clean_finder(label))
                         }
@@ -396,7 +408,7 @@ fn concurrent_hosts_are_isolated() {
                     .filter(|c| c.label.starts_with("refute:"))
                     .map(|c| c.label.clone())
                     .collect();
-                assert_eq!(refutes, vec![format!("refute:code:{own}")]);
+                assert_eq!(refutes, vec!["refute:code:reading".to_owned()]);
                 assert!(member(&out, "survivors").is_some());
                 host.shutdown().unwrap();
             })

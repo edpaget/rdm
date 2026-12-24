@@ -1,6 +1,7 @@
 //! Review-specific scaffolding for the review workflow tests: where the
 //! review sources live, the review-core host wrapper [`Js`], the planted
-//! finder/refuter agent, label parsing and survivor lookups. The generic
+//! finder/refuter agent, the four kinds of code finding, label parsing and
+//! survivor lookups. The generic
 //! half (failure model, the recording scripted agent) is
 //! `rdm-cli/tests/common/workflow_support.rs`, re-exported here.
 
@@ -107,6 +108,18 @@ impl Js {
         split(self.host.call(&run, vec![ctx]))
     }
 
+    /// A code review whose refuters may run things: [`Js::review_ok`] with a
+    /// worktree that nothing happens in.
+    pub fn code_review(&mut self, agent: &Agent, ctx: Value) -> Result<Value, Failure> {
+        let mut deps = agent.install(&mut self.host);
+        let mut nothing = |value: Value| self.host.register_fn(move |_| Ok(value.clone()));
+        deps["worktree"] = json!({
+            "create": nothing(json!({})), "reset": nothing(json!({})), "remove": nothing(json!({})),
+        });
+        let run = self.call("buildReviewPipeline", vec![json!("code"), deps])?;
+        Ok(self.host.call(&run, vec![ctx])?)
+    }
+
     /// [`Js::review`], treating a rejection as a failure.
     pub fn review_ok(&mut self, mode: &str, agent: &Agent, ctx: Value) -> Result<Value, Failure> {
         self.review(mode, agent, ctx)?.map_err(Failure::Js)
@@ -115,19 +128,24 @@ impl Js {
 
 impl Agent {
     /// The common fixture: finder `find:<mode>:<dim>` returns
-    /// `{ findings: findings[dim] or [] }`; refuter `refute:<mode>:<id>`
-    /// returns `verdicts[id]` or `{ refuted: false, confidence: 90 }`.
+    /// `{ findings: findings[dim] or [] }`; plan refuter `refute:plan:<id>`
+    /// returns `verdicts[id]` or `{ refuted: false, confidence: 90 }`, and a
+    /// code refuter answers its bundle with [`bundle_reply`].
     pub fn planted(findings: Value, verdicts: Value) -> Self {
         Self::scripted(move |call| planted_reply(&findings, &verdicts, call))
     }
 
-    /// Finding ids of every refuter dispatched, in arrival order.
+    /// Finding ids handed to every refuter dispatched, in arrival order.
     pub fn refuted_ids(&self) -> Vec<String> {
         self.calls()
             .into_iter()
-            .filter_map(|c| match parse_label(&c.label) {
-                Label::Refute { id, .. } => Some(id),
-                _ => None,
+            .flat_map(|c| match parse_label(&c.label) {
+                Label::Refute { id } if c.label.starts_with("refute:plan:") => vec![id],
+                Label::Refute { .. } => listed(&c)
+                    .iter()
+                    .map(|f| f["id"].as_str().unwrap_or_default().to_owned())
+                    .collect(),
+                _ => Vec::new(),
             })
             .collect()
     }
@@ -139,7 +157,10 @@ pub fn planted_reply(findings: &Value, verdicts: &Value, call: &AgentCall) -> Re
         Label::Find { dim, .. } => Reply::Value(json!({
             "findings": findings.get(&dim).cloned().unwrap_or_else(|| json!([]))
         })),
-        Label::Refute { id, .. } => Reply::Value(
+        Label::Refute { .. } if call.label.starts_with("refute:code:") => {
+            bundle_reply(verdicts, call)
+        }
+        Label::Refute { id } => Reply::Value(
             verdicts
                 .get(&id)
                 .cloned()
@@ -156,6 +177,100 @@ pub fn planted_reply(findings: &Value, verdicts: &Value, call: &AgentCall) -> Re
     }
 }
 
+/// The findings a code refuter is handed: the JSON list in its prompt.
+pub fn listed(call: &AgentCall) -> Vec<Value> {
+    let list = call.prompt.find("\n[\n").map(|at| &call.prompt[at..]);
+    list.and_then(|text| {
+        serde_json::Deserializer::from_str(text)
+            .into_iter::<Vec<Value>>()
+            .next()?
+            .ok()
+    })
+    .unwrap_or_default()
+}
+
+/// A code refuter's reply to its bundle: one verdict for every finding in it,
+/// `confirmed` unless `verdicts` holds fields for the finding's id.
+pub fn bundle_reply(verdicts: &Value, call: &AgentCall) -> Reply {
+    let rows: Vec<Value> = listed(call)
+        .iter()
+        .map(|f| {
+            let id = f["id"].as_str().unwrap_or_default();
+            merge(&[
+                json!({ "finding": f["finding"], "verdict": "confirmed", "found": format!("checked {id}") }),
+                verdicts.get(id).cloned().unwrap_or_default(),
+            ])
+        })
+        .collect();
+    Reply::Value(json!({ "verdicts": rows }))
+}
+
+/// Shallow-merges objects left to right.
+pub fn merge(parts: &[Value]) -> Value {
+    let mut out = serde_json::Map::new();
+    for p in parts {
+        if let Some(o) = p.as_object() {
+            for (k, v) in o {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+/// A `defect` with its reproduction, in a file of its own, plus `extra`.
+pub fn defect(id: &str, extra: Value) -> Value {
+    merge(&[
+        json!({
+            "id": id, "kind": "defect", "concern": "correctness",
+            "location": format!("src/{id}.rs:1"), "what_fails": format!("{id} fails"),
+            "reproduction": { "command": format!("run {id}"), "expected": "0", "observed": "1" },
+        }),
+        extra,
+    ])
+}
+
+/// A `violation` of the rule document `source`, plus `extra`.
+pub fn violation(id: &str, source: &str, extra: Value) -> Value {
+    merge(&[
+        json!({
+            "id": id, "kind": "violation", "concern": "correctness",
+            "location": format!("src/{id}.rs:1"), "what_fails": format!("{id} breaks a rule"),
+            "path": format!("src/{id}.rs"), "quote": "the hunk",
+            "rule": { "source": source, "anchor": "RULE-1", "text": "Never do that." },
+        }),
+        extra,
+    ])
+}
+
+/// A `structural` problem, which only `architecture` and `follow-up` may
+/// raise, plus `extra`.
+pub fn structural(id: &str, extra: Value) -> Value {
+    merge(&[
+        json!({
+            "id": id, "kind": "structural", "concern": "architecture",
+            "location": format!("src/{id}.rs:1"), "what_fails": format!("{id} exists twice"),
+            "problem": "duplicated-logic",
+            "places": [
+                { "path": format!("src/{id}.rs"), "quote": "the new copy" },
+                { "path": "src/old.rs", "quote": "the old one" },
+            ],
+        }),
+        extra,
+    ])
+}
+
+/// An `observation`, plus `extra`.
+pub fn observation(id: &str, extra: Value) -> Value {
+    merge(&[
+        json!({
+            "id": id, "kind": "observation", "concern": "correctness",
+            "location": format!("src/{id}.rs:1"), "what_fails": format!("{id} reads oddly"),
+        }),
+        extra,
+    ])
+}
+
 /// A parsed agent label.
 pub enum Label {
     /// `find:<mode>:<dim>[:retry]`.
@@ -170,9 +285,10 @@ pub enum Label {
         /// The dimension key.
         dim: String,
     },
-    /// `refute:<mode>:<id…>` (a cross finding's id is prefixed `cross:`).
+    /// `refute:plan:<id…>` (a cross finding's id is prefixed `cross:`),
+    /// `refute:code:<reference>[+<reference>…]` or `refute:code:reading`.
     Refute {
-        /// The finding id (may contain `:`).
+        /// What follows the mode (may contain `:`).
         id: String,
     },
     /// `consolidate:<mode>[:retry]`.

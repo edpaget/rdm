@@ -5,13 +5,17 @@ import {createHash,randomUUID} from 'node:crypto';
 import {createRun, safeGit, rdmEnvironment} from './codex-runtime-state.mjs';
 import {runCodex, boundedParallel} from './codex-process.mjs';
 import {runEstimate} from './codex-runtime-estimate.mjs';
-import {buildReviewPipeline, classifyOutcome, shellQuote, resolveReviewers, worktreePreamble} from '../shared/review.mjs';
+import {buildReviewPipeline, classifyOutcome, shellQuote, resolveReviewers, uncheckedClaims, worktreePreamble} from '../shared/review.mjs';
 import {runPlanReviewDriver} from '../shared/plan-review.mjs';
 const hash = text => createHash('sha256').update(text).digest('hex');
 const tiers = ['small','medium','large','frontier'];
 // The efforts the Codex process guard (codex-process.mjs) will run. Core never
 // resolves `max` for the codex host; this list re-checks the boundary anyway.
 const codexEfforts = ['low','medium','high','xhigh'];
+// A call that runs reproductions may have to build the project from nothing.
+const JUDGMENT_TIMEOUT_MS = 180_000;
+const EXECUTING_TIMEOUT_MS = 1_800_000;
+const NOT_OPTED_IN = "reproductions were not run because the run spec does not set `executeReproductions: true`; set it only for a change written by the project's own writers, as its code then runs on this machine";
 
 /**
  * Resolve each step's model AND reasoning effort from core — `rdm model resolve
@@ -80,7 +84,7 @@ export function createJudgmentAgent(ctx, models, spec) {
     try {
       const result = await runCodex({cwd,sandbox,prompt,schema:opts.schema,
         env:rdmEnvironment({...ctx.identity, session:ctx.session ?? ctx.identity.session}),
-        model:binding.model,effort:binding.effort,timeoutMs:spec.agentTimeoutMs ?? 180000,
+        model:binding.model,effort:binding.effort,timeoutMs:spec.agentTimeoutMs ?? (executes ? EXECUTING_TIMEOUT_MS : JUDGMENT_TIMEOUT_MS),
         evidenceDir,label:`call-${id}`,signal:spec.signal});
       ctx.record('agent-completed',{id,label,threadId:result.threadId,usage:result.usage,elapsedMs:result.elapsedMs});
       return result.value;
@@ -100,20 +104,25 @@ export function createReviewWorktree(ctx, {head}) {
   return {
     async create() {
       const {path: worktree} = await prepare();
-      return {path:worktree,options:{worktree},preamble:worktreePreamble('It is your current directory.')};
+      return {path:worktree,options:{worktree},preamble:worktreePreamble('It is your current directory.',
+        'rewrite each file you changed from `git show HEAD:<path>` and delete what you added. You cannot write to its git directory.')};
     },
     async reset() { await prepare(); },
     async remove() { await ctx.cleanup(['worktree','throwaway-remove',id,...from]); },
   };
 }
 
+/**
+ * Is the review whole? In a code review a claim nobody could check is an
+ * `escalated` result, not an incomplete one, and there is no budget.
+ */
 function requireComplete(result, code = false) {
   const acSelected = code && result.coverage?.selected?.includes('ac');
-  if (result.coverage?.complete !== true || result.budget?.passedThroughBudget > 0 || result.budget?.refuterErrors > 0 || (acSelected && !result.acTable?.length)) throw new Error('Review incomplete: missing coverage, AC evidence, or independent refutation');
+  if (result.coverage?.complete !== true || (!code && (result.budget?.passedThroughBudget > 0 || result.budget?.refuterErrors > 0)) || (acSelected && !result.acTable?.length)) throw new Error('Review incomplete: missing coverage, AC evidence, or independent refutation');
 }
 
 /**
- * Resolve the per-run refutation budget for a review operation. The spec's
+ * Resolve the per-run refutation budget of a plan review. The spec's
  * `maxRefutations` is this runtime's payload layer and wins outright. Otherwise
  * ONE `rdm config get max_refutations --raw --project <identity project>`
  * applies env > [projects.<project>] > repo > global (`config --project` is
@@ -210,8 +219,30 @@ async function readApprovedPlan(ctx, planSlug, item, itemData) {
   return plan;
 }
 
-/** Review a clean, pinned ancestor range and recheck all snapshots before reporting. */
-export async function reviewCode(ctx, spec, deps, models, tier, initialItem, maxRefutations) {
+/**
+ * The project's review rules as they were at `base`, for the kind of the rule a
+ * violation cites. A list that cannot be read leaves every kind undeclared, so no
+ * broken rule holds the work back; the failure is in the journal.
+ */
+async function reviewRules(ctx, base) {
+  try {
+    const {documents} = await ctx.rdm(['guidance','list','--stage','review','--at',base,'--project',ctx.identity.project,'--format','json'],{json:true});
+    return documents.map(({path,kind}) => ({path,kind}));
+  } catch (error) {
+    ctx.record('review-rules-unavailable',{message:error.message});
+    return [];
+  }
+}
+
+/**
+ * Review a clean, pinned ancestor range and recheck all snapshots before reporting.
+ *
+ * `spec.executeReproductions: true` is the caller's statement that the range was
+ * written by the project's own writers. Only then do refuters run its code, in
+ * `deps.worktree` or else a worktree made here. Otherwise neither is used, every
+ * defect claim is `could-not-run`, and the result says why in `reason`.
+ */
+export async function reviewCode(ctx, spec, {worktree, ...deps}, models, tier, initialItem) {
   const reviewers = reviewerSelection('code', spec.reviewers);
   const root=ctx.identity.sourceDir;
   clean(root);
@@ -232,12 +263,15 @@ export async function reviewCode(ctx, spec, deps, models, tier, initialItem, max
   const planCommand = plan ? `${shellQuote(ctx.identity.rdmBin ?? 'rdm')} plan show ${shellQuote(spec.planSlug)} --project ${shellQuote(ctx.identity.project)} --format json` : null;
   // The review-stage guidance that applies to the reviewed range, as it was at its base.
   const guidance = {rdm:shellQuote(ctx.identity.rdmBin ?? 'rdm'),project:` --project ${shellQuote(ctx.identity.project)}`,stage:'review',path:root,base,head};
-  const result=await buildReviewPipeline('code',deps)({target,reviewers,planCommand,guidance,findModel:models['review-find']?.model,verifyModel:models['review-verify']?.model,consolidateModel:models['review-consolidate']?.model,...(maxRefutations === undefined ? {} : {maxRefutations})});
+  const execution = spec.executeReproductions === true ? {worktree:worktree ?? createReviewWorktree(ctx,{head})} : {noWorktreeReason:NOT_OPTED_IN};
+  const rules = await reviewRules(ctx,base);
+  const result=await buildReviewPipeline('code',{...deps,...execution})({target,reviewers,planCommand,guidance,rules,findModel:models['review-find']?.model,verifyModel:models['review-verify']?.model,consolidateModel:models['review-consolidate']?.model});
   clean(root);
   if (safeGit(root,['rev-parse','HEAD']) !== head || (item && JSON.stringify(await readItem(ctx,spec.item)) !== JSON.stringify(item))) throw new Error('Review target changed during review');
   if (plan && JSON.stringify(await readApprovedPlan(ctx,spec.planSlug,spec.item,item)) !== JSON.stringify(plan)) throw new Error('Approved plan changed during review');
   requireComplete(result,true);
-  return {...result,base,head,outcome:classifyOutcome({codeReviews:[result.survivors],acTable:result.acTable,tier})};
+  const outcome=classifyOutcome({codeReviews:[result.survivors],acTable:result.acTable,tier});
+  return {...result,base,head,outcome,...(outcome === 'escalated' ? {reason:`nobody could check ${uncheckedClaims(result.survivors)}`} : {})};
 }
 
 /** Run an explicitly authorized operation, writing durable evidence but no review gates. */
@@ -246,6 +280,7 @@ export async function runRuntime(spec) {
   const concurrency=spec.concurrency ?? 3;
   if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 8) throw new Error('concurrency must be 1..8');
   if (spec.agentTimeoutMs !== undefined && (!Number.isSafeInteger(spec.agentTimeoutMs) || spec.agentTimeoutMs < 1 || spec.agentTimeoutMs > 3600000)) throw new Error('Invalid agentTimeoutMs');
+  if (spec.executeReproductions !== undefined && typeof spec.executeReproductions !== 'boolean') throw new Error('executeReproductions must be true or false');
   if (spec.signal !== undefined && !(spec.signal instanceof AbortSignal)) throw new Error('signal must be an AbortSignal');
   const controller = new AbortController();
   const interrupt = () => controller.abort();
@@ -265,10 +300,9 @@ export async function runRuntime(spec) {
       try{return await rawAgent(...args);}finally{const next=queue.shift();if(next)next();else active--;}};
     const parallel=ts=>boundedParallel(ts,concurrency);
     const deps={agent,parallel,log:message=>ctx.record('canonical-log',{message}),pipeline:async(xs,...stages)=>parallel(xs.map(x=>async()=>{for(const s of stages)x=await s(x);return x;}))};
-    const maxRefutations=spec.operation==='estimate' ? undefined : await resolveRefutationBudgetLayer(ctx,spec);
     let result;
-    if(spec.operation==='plan-review')result=await reviewPlan(ctx,spec,deps,models,maxRefutations);
-    if(spec.operation==='code-review')result=await reviewCode(ctx,spec,deps,models,tier ?? models['review-find'].tier,item,maxRefutations);
+    if(spec.operation==='plan-review')result=await reviewPlan(ctx,spec,deps,models,await resolveRefutationBudgetLayer(ctx,spec));
+    if(spec.operation==='code-review')result=await reviewCode(ctx,spec,deps,models,tier ?? models['review-find'].tier,item);
     if(spec.operation==='estimate')result=await runEstimate({ctx,roadmap:spec.roadmap,apply:spec.apply===true,agent});
     if (signal.aborted) throw new Error('Codex runtime cancelled');
     return ctx.finish({operation:spec.operation,reportOnly:spec.operation!=='estimate'||spec.apply!==true,result});

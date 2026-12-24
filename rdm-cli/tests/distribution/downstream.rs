@@ -289,8 +289,8 @@ fn rework_result() -> Value {
         "mode": "code",
         "outcome": "rework",
         "survivors": [{
-            "id": "f1", "severity": "blocking", "confidence": 90,
-            "what_fails": "x", "quote": PHASE_QUOTE
+            "id": "f1", "kind": "structural", "problem": "duplicated-logic",
+            "disposition": "confirmed", "what_fails": "x", "quote": PHASE_QUOTE
         }]
     })
 }

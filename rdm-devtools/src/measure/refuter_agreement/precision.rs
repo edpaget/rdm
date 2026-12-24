@@ -19,7 +19,9 @@
 //!    else `plan` for `rdm-wf-plan-review`, else the stance the prompt
 //!    reconstructs to; without one, `unrecoverable-mode`.
 //! 1. **Transcript**: `no-transcript`, `no-prompt` (a user-request relay turn
-//!    is never the prompt), `unparseable-finding`, `no-verdict`.
+//!    is never the prompt), `bundled-verdicts` (a code review's refuter, whose
+//!    one reply grades several findings: this corpus holds calls that grade
+//!    one), `unparseable-finding`, `no-verdict`.
 //! 2. **Code mode**: the review's base/head pin (`result.source`, else
 //!    `args.base`/`args.expectedHead`; `no-source-pin`); the review, from
 //!    `rdm review list --on change/<head> --format json --project <p>` with
@@ -43,8 +45,8 @@
 //!    `rdm review show <id> --format json --project <p>` (`addressed` with its
 //!    applied commit, `wont-fix`, `open`, or `unpersisted` when no comment
 //!    a reviewer could act on carries it: a comment whose header records the
-//!    finding as refuted, below the floor or already closed `wont-fix` was
-//!    closed when the review was written, so it is not one); a failing command
+//!    finding as refuted, not reproduced, below the floor or already closed
+//!    `wont-fix` was closed when the review was written, so it is not one); a failing command
 //!    skips as `review-unavailable`.
 //!
 //! The skip reasons are [`SKIP_REASONS`]. The header counts records, items,
@@ -90,11 +92,12 @@ pub const SCHEMA_VERSION: f64 = 2.0;
 pub const DISPOSITIONS: [&str; 5] = ["addressed", "wont-fix", "open", "unpersisted", "none"];
 
 /// Every reason a refute record can be skipped for, in pipeline order.
-pub const SKIP_REASONS: [&str; 17] = [
+pub const SKIP_REASONS: [&str; 18] = [
     "no-project",
     "unrecoverable-mode",
     "no-transcript",
     "no-prompt",
+    "bundled-verdicts",
     "unparseable-finding",
     "no-verdict",
     "no-source-pin",
@@ -395,7 +398,12 @@ fn records_a_dropped_finding(body: &str) -> bool {
     body.lines()
         .take_while(|line| !line.trim().is_empty())
         .filter_map(|line| line.strip_prefix("disposition: "))
-        .any(|value| matches!(value.trim(), "refuted" | "below-floor" | "wont-fixed"))
+        .any(|value| {
+            matches!(
+                value.trim(),
+                "refuted" | "below-floor" | "wont-fixed" | "not-reproduced"
+            )
+        })
 }
 
 /// The disposition of finding `finding_id` in a `review show` payload.

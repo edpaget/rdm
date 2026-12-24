@@ -1070,6 +1070,9 @@ so no agent was added to run the commands. Whoever has a shell already runs them
 | Create, and reset before each attempt | the refuter: the first command its prompt names, which creates the worktree when there is none and resets it otherwise | the runtime, by the same command |
 | Remove | the orchestrator, by the `worktreeCleanupScript` the engine returns | the runtime, when the refuters are done |
 
+Both hosts do this only when their caller opts in; see "Who may let a review run
+the change's code" below.
+
 When a Claude Code run dies before the engine returns, the orchestrator still has
 the id and can run `rdm worktree throwaway-remove <id> --source <checkout>`. When
 the session died as well, or a Codex runtime was killed outright, the worktree
@@ -1287,9 +1290,85 @@ Workflow stages exchange schema-typed values. When an `agent()` call passes a
 shapes below are defined as JSON Schema in `lib/review.mjs`
 (`FINDINGS_SCHEMA`, `VERDICT_SCHEMA`); `OUTCOME` is the pipeline's return value.
 
+The two review modes have different finding contracts. A **code** finding has a
+`kind` and the evidence a second agent needs to check it, and no severity or
+confidence. A **plan** finding has a severity and a confidence. The next section is
+about code; `FINDING` and `VERDICT` after it are about plans, and about the code
+findings recorded before kinds existed. `hasKind(finding)` tells the two apart
+wherever one function serves both.
+
+### Code findings
+
+A code finding gates when it is one of three things, and when a refuter confirmed
+it. Everything else is an observation, which is recorded and never gates.
+
+| `kind` | Evidence the finder must give | Checked by | Gates when |
+|---|---|---|---|
+| `defect` | `reproduction: { command, expected, observed }`, all three non-blank | a refuter that runs it | `confirmed`, and in scope |
+| `violation` | `rule: { source, anchor, text }`, with `path` and `quote`: the hunk of the diff that breaks it | a refuter that reads it | `confirmed`, and the rule's document is of kind `architecture` |
+| `structural` | `problem`, one of `duplicated-logic`, `wrong-direction-dependency`, `second-mechanism`, `bypassed-boundary`, and `places`: two or more `{ path, quote }`. Only the `architecture` reviewer and the follow-up reviewer may raise one | a refuter that reads it | `confirmed` |
+| `observation` | nothing more | nobody | never |
+
+Every finding also has `id`, `concern`, `location` and `what_fails`, and may have
+`category`, `path`, `quote`, `why`, `recommendation`, `premise`, `repeats` and
+`assumed_attacker` (required of the `security` reviewer), as in the table under
+`FINDING`.
+
+The schema (`CODE_FINDING_SCHEMA`) is one flat object, because the Codex transport
+sends only the first branch of an `anyOf`. It cannot say what each kind needs, so
+`codeFinding` checks that on receipt. It drops no finding: one whose kind is unknown,
+is not that reviewer's to raise, or lacks its evidence becomes an observation with
+`claimedKind`. So does a finding that cites a premise, or a settled comment the
+caller listed. Fields outside the contract are removed, so a finder cannot set a
+marker that is the pipeline's.
+
+**A rule's kind is looked up, not claimed.** `context.rules` is `[{ path, kind }]`,
+the documents `rdm guidance list --stage review --format json` prints at the revision
+the finders read them at. `ruleKind` finds the rule's `source` in it. A document that
+is not in the list, a list nobody passed, and a `premise` document all give no kind,
+and a broken rule without one is advisory.
+
+**The verdicts.** A refuter's reply is `{ verdicts: [...] }` with exactly one entry for
+each finding of its call; any other reply is a failed call. An entry is `{ finding,
+verdict, found }`: the pipeline's id, the verdict, and what the refuter saw. It may
+carry `quote_ok`, `premise`, `repeats` and `correction`, with the meaning they have
+under `VERDICT`, and for a defect `inScope`, which is asked for only when there is an
+approved plan or a follow-up range to judge by.
+
+| `verdict` | For | `disposition` |
+|---|---|---|
+| `confirmed` | every claim | `confirmed`; `out-of-scope` for a defect with `inScope: false`; `advisory` for a broken rule that is not of kind `architecture` |
+| `not-reproduced` | every claim | `not-reproduced`: the finding leaves the survivors, and stays on the record |
+| `not-behavioral` | `defect` | `observation`: the reproduction only reads text |
+| `pre-existing` | `violation`, `structural` | `observation`: true, and there before the change |
+| `could-not-run` | `defect` | `could-not-run` |
+
+A verdict that cites a premise or a settled comment makes the finding an
+observation, whatever else it says. A finding whose call failed twice is
+`could-not-run`, with the text of the failure as `found`. A graded finding also has
+`verdict`, `found` and, when it shared its call, `checkedWith`: the ids of the others.
+
+**Who checks what** (`checkClaims`). There is no budget: every claim is checked.
+The defects of one file go to one refuter (`refute:code:c0+c3`), the calls one after
+another in the review's worktree. All violations and structural problems go to one
+read-only refuter beside them (`refute:code:reading`). A failed call is made once more
+(`:retry`) and costs only its own findings.
+
+**The outcome** (`classifyOutcome`), in this order: missing coverage or
+acceptance table gives `escalated`; an unmet criterion or a `confirmed` finding gives
+`rework`; a claim that could have gated and is `could-not-run` gives `escalated`
+(`couldHaveGated`: not a broken rule that is only advice); else `reviewed`. `rework`
+comes before the unchecked claim because the review after it is a full one and raises
+the claim again. The tier plays no part.
+
 ### `FINDING`
 
-One issue raised by a finder agent. Finders return `{ findings: FINDING[] }`.
+One issue raised by a finder agent of a plan review. A code finding is described
+above and shares the fields its section names; what this section says of severity,
+confidence and the markers `unrefuted`, `unrefutedReason`, `refuterError` and
+`inScope` does not hold for it.
+
+Finders return `{ findings: FINDING[] }`.
 
 The schema also accepts the list nested one level too deep,
 `{ findings: { findings: FINDING[] } }`, because some models return it and a
@@ -1436,7 +1515,9 @@ document, the implementation plan, the parent roadmap, a sibling phase, another
 task — sets `path` to that document's ref and omits `quote`. The `ac` reviewer is where most such findings come from. See
 § "Persisted review comment body" and § "Persisting a review" below.
 
-**Security severity maps onto the existing three-value ladder.** The `security`
+**Security severity mapped onto the three-value ladder.** This held for code
+reviews until findings had kinds; now a demonstrated path from an attacker to the
+effect is a `defect` and anything less an `observation`. The `security`
 dimension's impact scale is expressed directly in `blocking` / `concern` /
 `suggestion` rather than as a parallel HIGH/MEDIUM/LOW enum: HIGH → `blocking`
 (control of the system, or access to many users' data), MEDIUM → `concern` (real
@@ -1483,7 +1564,7 @@ per-severity refutation rates and the token cost of the skipped refuters — is 
 The `ac` dimension in `code` mode is the **one** dimension that does not return
 the bare `FINDINGS_SCHEMA` shape. Its finder is forced to satisfy
 `AC_REVIEW_SCHEMA` instead: a required per-criterion `ac` table (`AC_ENTRY`
-rows) plus an OPTIONAL `findings` array (same shape as `FINDINGS_SCHEMA`'s) for
+rows) plus an OPTIONAL `findings` array of code findings for
 narrative notes that don't reduce to a single criterion's status. A reply whose
 `findings` is present but malformed fails the `ac` finder, however good its
 table: it is never read as no findings.
@@ -1515,7 +1596,39 @@ the summary, and it does NOT count as an AC gap.
 
 ### Persisted review comment body
 
-Every comment `persistReviewCommands` writes starts with a fixed nine-line
+A comment of a **code** review starts with six lines, and then the finding's prose:
+
+```
+kind: defect
+verdict: confirmed
+dimension: correctness
+finding-id: f1
+anchor: path
+disposition: confirmed
+
+correctness
+What fails: add(2, 3) returns -1
+Location: src/sum.mjs:1
+Reproduction: node -e "import('./src/sum.mjs').then(m => console.log(m.add(2, 3)))"
+Expected: 5
+Observed: -1
+Refuter: ran it; it printed -1
+```
+
+- `kind` is the finding's, or `gate` for the gate comment. `verdict` is the refuter's,
+  or `none`. `dimension`, `finding-id` and `anchor` are as below.
+- `disposition` is `confirmed`, `could-not-run`, `out-of-scope`, `advisory`,
+  `observation` or `not-reproduced`, or `correction` or `gate` as below. A
+  `not-reproduced` comment is written already closed.
+- The prose holds the evidence: the reproduction, the rule and its kind, or the
+  problem and its places, for each merged member too, and what the refuter `found`.
+
+`parseCommentHeader` tries this shape first. The first key, `kind:` or `severity:`,
+tells it from the older ones, all of which still parse; fields a shape lacks are
+`undefined`, and `inScope` is `false` for `out-of-scope` and `null` otherwise.
+
+Every comment of a **plan** review, and of a code review written before kinds
+existed, starts with a fixed nine-line
 header carrying the finding metadata rdm's comment frontmatter has no field for,
 followed by a blank line, then the finding's own prose. The key ORDER is fixed
 and the header is TOTAL — every key is always emitted, never sparse:
@@ -1825,7 +1938,10 @@ adds the line `recordSummary` builds from the `record`:
 ```
 Finder outputs: 4 (7 of 7 reviewers ran) - survived 1, refuted 1, below the confidence floor 1, non-gating 1, passed through for budget 0, refuter crashed 0.
 Finder outputs: 0 (7 of 7 reviewers ran) - the finders returned nothing.
+Finder outputs: 6 (7 of 7 reviewers ran) - confirmed 1, could not be run 0, out of scope 0, advisory 1, observations 3, not reproduced 1.
 ```
+
+The last one is a code review's.
 
 `already closed wont-fix n`, `n findings merged into m units` and `corrections
 kept n` are added only when they are not zero. A merged unit counts once per
@@ -2019,7 +2135,7 @@ the review is submitted. The record is the comment's stored `anchor_state` (and
 SOURCE comment when it has an `intended_path`, otherwise under the
 degraded-anchor rule, whose reply names the `anchor_state`. Whether a finding
 gates is decided by the outcome (`hasBlocking` and the AC table, which never
-look at anchors), so a `blocking` finding with a lost anchor still yields
+look at anchors), so a `confirmed` finding with a lost anchor still yields
 `rework` and verdict `request-changes`. The ladder prints exactly two result
 lines: `reviewId=<id>`, then `anchorsDegraded=<all|partial|none>`.
 
@@ -2072,21 +2188,23 @@ unrecognized outcome rather than defaulting to `comment`):
 | `escalated` | `request-changes`, with the mode's `[code]`/`[plan]` escalation prefix on the review body |
 
 **A `rework` with nothing to act on carries one gate comment.** A code review
-can return `rework` with no finding that gates (none survived, or every
-survivor cites a premise or repeats a settled comment): `classifyOutcome` yields that only through `acTableHasGap`, where a FAIL / PARTIAL row of the acceptance
+can return `rework` with no finding that gates (none survived, or all that did are
+observations, advice, out of scope or unchecked): `classifyOutcome` yields that only through `acTableHasGap`, where a FAIL / PARTIAL row of the acceptance
 table forces rework without ever becoming a finding. Persisted as it stood,
 that was a `request-changes` review with no comment saying why, so triage had
 nothing to rework and could not add an explanation once the review was submitted.
 
 `persistGateFinding(result)` returns a finding-shaped object for that case, and
-`null` unless `result.outcome === 'rework'` and every survivor, if there is one,
-is downgraded (`isDowngraded`). Its
+`null` unless `result.outcome === 'rework'` and no survivor gates: for a code finding
+that it is not `confirmed`, for one without a kind that it is downgraded
+(`isDowngraded`). Its
 `what_fails` names every FAIL / PARTIAL row of `result.evidence.acTable` —
 criterion, status and the row's evidence — on one line. With no such row it
 says the review evidence is incomplete when
-`reviewEvidenceComplete(result.evidence)` is false, and otherwise that the
+`reviewersReported(result.evidence)` is false, and otherwise that the
 outcome was `rework` with no finding or unmet criterion supplied. It is
-`severity: 'blocking'`, `concern: 'ac'`, with the fixed id `review-gate`.
+`kind: 'gate'` in a code review and `severity: 'blocking'` in a plan review,
+`concern: 'ac'`, with the fixed id `review-gate`.
 
 `persistReviewCommands` writes it after the survivors and before `review
 submit`, through `formatCommentBody`, as an ordinary whole-document comment
@@ -2101,7 +2219,8 @@ only no-ladder cases are `persist` off and no resolved source (no
 `failure` gets the same `review-gate` comment, after any survivors: `What
 fails:` reads `The review escalated: <failure>` followed by the causes the
 evidence names (an absent or empty acceptance-criteria table, the budget and
-coverage clauses, and how many findings went ungraded), and `Why:` carries the
+coverage clauses, and how many findings went ungraded; the failure of a code review
+itself names each claim nobody could check), and `Why:` carries the
 failure verbatim. `persistReviewSummary` puts the failure after the escalation
 prefix. The review is submitted `request-changes`; `outcome`, `status`,
 `summary` and `reason` are classified before the ladder is built and are not
@@ -2220,7 +2339,8 @@ findings only.
 
 ### `VERDICT`
 
-A refuter agent's grade of a single `FINDING`. A **fresh** refuter grades each
+A refuter agent's grade of a single `FINDING` of a plan review. A code review's
+verdicts are under "Code findings" above. A **fresh** refuter grades each
 finding — the finder never grades its own work.
 
 | field        | type                     | notes                                                  |
@@ -2253,8 +2373,9 @@ carries a usable citation counts as `refuted: false`. The same holds for
 `repeats` (the shape of `FINDING.repeats`), the settled comment the finding
 repeats, when the caller listed that comment. A verdict may carry both.
 
-`VERDICT` is the **single-finding** contract, and it is the contract the shipped
-pipeline uses. A batched sibling — one refuter per dimension over that review
+`VERDICT` is the **single-finding** contract, and it is the contract plan review
+uses. Code review hands a refuter all defects of one file, by operator decision.
+A batched sibling — one refuter per dimension over that review
 unit's gating findings, with verdicts attributed by an explicit per-finding id —
 was measured and **not shipped**: grouped by the key a real dispatch actually
 forms (`runId | unitIdent | mode | dim.key`, because `buildReviewPipeline` runs
@@ -2264,9 +2385,7 @@ returned `no-measurement` rather than a decision. Method, figures, decision rule
 and limitations: [`docs/refuter-batching.md`](refuter-batching.md). The
 experiment's batched prompt, verdict parsing and anchoring scorer live in
 `rdm_devtools::measure::refuter_agreement` (the `rdm-measure refuter-agreement`
-instrument), deliberately **not** in `.claude/workflows/lib/review.mjs`, which
-carries no batched symbols while the recorded decision is anything other than
-`ship-batched`.
+instrument), not in `.claude/workflows/lib/review.mjs`.
 
 ### `OUTCOME` (review pipeline)
 
@@ -2286,7 +2405,9 @@ mapping" below) checks `acTable` directly via `acTableHasGap`, independent of
 `survivors`' severity/refutation, and can only ever push the outcome to
 `rework` — never `escalated`.
 
-The third field, **`budget`**, records what the per-unit refutation budget did:
+The third field, **`budget`**, records what the per-unit refutation budget did. A
+code review has none: it returns the same shape with `max: null`, nothing passed
+through for budget and no refuter errors, and `gating` counts its claims. The keys:
 `{ max, produced, consolidated, collapsed, gating, graded,
 passedThroughNonGating, passedThroughBudget, refuterErrors, hit, clustering }`.
 `produced` is the RAW candidate count the finders emitted; `consolidated` is the
@@ -2399,7 +2520,9 @@ so that nothing a review looked at is lost with the list of survivors:
   consolidation. `reviewers`: `{ ran, total }`, from `coverage`.
 - `dispositions`: how many raw findings ended in each of `survived`, `refuted`,
   `below-floor`, `non-gating`, `budget` and `refuter-crashed` (see
-  `findingDisposition`). They sum to `produced`.
+  `findingDisposition`), or, in a code review, in each of `CODE_DISPOSITIONS`. They
+  sum to `produced`.
+- `calls`: code review only; each refuter call that was made, as `{ label, findings }`.
 - `dropped`: the units that did not survive, ranked like the survivors, each with
   its `disposition` and the refuter's `refuterRationale` when there is one.
 - `corrections`: the refuters' corrections, each shaped like a `suggestion`
@@ -2432,7 +2555,8 @@ skill invokes shape (c) with `gate: false` and performs its own gate step
 (writing the mapped status), so the two review surfaces never double-write rdm
 state.
 
-**Survival rule (`survives`).** A finding survives iff it was **not** refuted
+**Survival rule (`survives`), plan findings.** A code finding survives unless it is
+`not-reproduced`. A plan finding survives iff it was **not** refuted
 (`verdict.refuted !== true`) **and** its own `confidence >= CONFIDENCE_FLOOR`
 (70). The two gates are independent: the refuter's boolean handles "is this
 real?", while the confidence floor drops weak findings the finder itself was
@@ -2440,13 +2564,13 @@ unsure of. The floor reads the **finding's** confidence, not the verdict's —
 matching the `rdm-review` skill, where the confidence filter applies to the
 finding. `verdict.confidence` is recorded but does not gate.
 
-**Failure handling.** A refuter crash is not proof of refutation: if a refuter
+**Failure handling.** A refuter crash is not proof of refutation. In a code review
+the call is made once more, and after that its findings are `could-not-run`. In a plan
+review, if a refuter
 `agent()` errors, its finding is kept as **un-refuted** (`verdict = null`,
 marked `refuterError: true`) and survives on the confidence floor alone, rather
 than being silently dropped as if refuted — the pipeline logs how many findings
-were kept this way. That refuter is not retried. The exception is a review with a
-throwaway worktree, whose refuter gets one retry, in a worktree reset again; see
-"`deps.worktree`: one throwaway worktree per review".
+were kept this way. That refuter is not retried.
 
 A **finder** that resolves `null`/`undefined` is **retried exactly once** (same
 prompt, same options, label suffixed `:retry`). `agent()` resolves null only
@@ -2488,12 +2612,15 @@ them apart, and it is recorded and named in the summary but never gates.
 runs (the convention bans `Date.now()`/`Math.random()`, see § "The
 `.claude/workflows/` convention" above): by `severity`
 (`blocking` < `concern` < `suggestion`), then `confidence` descending, then `id`
-ascending as a stable tiebreaker.
+ascending as a stable tiebreaker. Code survivors are ordered by disposition, in the
+order of `CODE_DISPOSITIONS`, and within one in the order the finders reported them.
 
 ## `buildReviewPipeline(mode, deps?)`
 
 Returns an async `runReview(context)` that composes
-`parallel(finders)` → **barrier** → consolidate → budget cut → `parallel(refuters)`:
+`parallel(finders)` → **barrier** → consolidate → budget cut → `parallel(refuters)`.
+Steps 3 to 5 below, with the budget cut of step 2, are plan mode's; code mode checks
+the consolidated units as "Code findings" describes (`checkClaims`).
 
 0. **Select** — the deterministic pre-step `resolveReviewers(mode, reviewers,
    target)` decides which dimensions actually run (see below).
@@ -2509,8 +2636,7 @@ Returns an async `runReview(context)` that composes
    cut at the refutation budget (see below). The cut is taken BEFORE any refuter
    is dispatched, so it can never depend on agent-completion order.
 3. **Refute** — a **fresh** refuter `agent()` per finding in the top N, in
-   parallel, or one after another when the review has a throwaway worktree
-   (`deps.worktree`, below). Non-gating findings and the over-budget overflow take the
+   parallel. Non-gating findings and the over-budget overflow take the
    un-refuted pass-through instead.
 4. **Filter** — drop findings that were refuted or fell below `CONFIDENCE_FLOOR`.
 5. **Rank** — resolve `{ survivors: rankFindings(survivors), acTable, budget }`.
@@ -2581,7 +2707,16 @@ reply is retried once; any failure falls back to all singletons (today's
 behaviour) and is recorded in `budget.clustering`. A refuted unit drops every
 member; a crashed unit refuter keeps it (`refuterError: true`).
 
+**In code mode** a cluster is first split by kind, and its violations by rule
+(`splitByKind`), so a merge never turns an observation into something that gates.
+The earliest member represents the unit. A merged defect carries every member's
+reproduction and is confirmed when one of them shows the failure. Severity and
+confidence play no part.
+
 ### Refutation budget
+
+Plan mode only. A code review checks every claim, and ignores `maxRefutations`, which
+older callers may still pass.
 
 At most `DEFAULT_MAX_REFUTATIONS` (**5**) GATING consolidated units — distinct
 defects, after the consolidator merges duplicate findings — per review unit are
@@ -2623,19 +2758,12 @@ subset property test, not only as prose.
 
 **How much care the knob needs.** By the monotonicity argument above, a LOWER
 cap can never produce a `reviewed` that the default would not have: it only
-leaves more units ungraded. What an ungraded gating unit does next depends on
-the mode, and it is not merely "more noise":
+leaves more units ungraded. An ungraded gating unit stays in the survivor set as an
+`unrefuted` finding, so it can only add to what gates, and the Codex runtime refuses
+such a run as "Review incomplete".
 
-- in `code` mode, any cap that leaves a gating unit ungraded
-  (`budget.passedThroughBudget > 0`) makes the review evidence incomplete, so
-  `classifyOutcome` returns `escalated` — the item is parked, not reworked. The
-  Codex runtime refuses the same run outright as "Review incomplete";
-- in `plan` mode, the ungraded unit stays in the survivor set as an `unrefuted`
-  finding, so it can only add to what gates. The Codex runtime still refuses
-  such a run as "Review incomplete".
-
-So a low cap, `0` above all, trades refuter spend for parks on any unit with a
-gating finding past the cut. A HIGHER cap only costs one refuter per extra
+So a low cap, `0` above all, trades refuter spend for revise rounds over findings
+nobody checked. A HIGHER cap only costs one refuter per extra
 graded unit. There is no per-item or tier-derived budget: deriving N from a
 phase's difficulty would be an automatic budget, the opposite of this
 configurable one, and needs its own evidence.
@@ -2648,46 +2776,82 @@ fifth key, `worktree`, is optional and has no ambient default.
 
 ### `deps.worktree`: one throwaway worktree per review
 
-Code mode only. Without this key every agent of a review is read-only, and
-nothing in this section applies. With it, the refuters within the budget share
-one throwaway worktree of the reviewed commit, where they may edit files and run
-the project. The code under review then runs with whatever access the refuter
-has, so pass the key only where that is acceptable.
+Code mode only. Every agent of a review is read-only except the refuters of its
+defects, which run the reported reproductions. They share one throwaway worktree of
+the reviewed commit, where they may edit files and run the project. The host supplies
+its lifecycle:
 
 ```
-create(): Promise<{ path?, preamble?, options? }>   // once, before the first refuter
+create(): Promise<{ path?, preamble?, options? }>   // once, before the first defect call
 reset():  Promise<void>                             // before every attempt
 remove(): Promise<void>                             // once, whenever create was tried
 ```
 
-`preamble` is put in front of the refuter's prompt, whose own text does not
-change, and `options` is merged into its `agent()` options. `runInWorktree` owns
-the sequence: the refuters run one after another in rank order, because they
-share the tree, and no attempt starts in a tree that was not reset. With no
-finding to refute, `create` is not called. Finders, the consolidator and plan mode
-never get the worktree.
+`preamble` is put in front of the refuter's prompt and `options` is merged into its
+`agent()` options. `runInWorktree` owns the sequence: the calls run one after
+another, because they share the tree, and no attempt starts in a tree that was not
+reset. Within a call the refuter restores the tree between two findings itself, as the
+preamble tells it to. With no defect, `create` is not called. Finders, the
+consolidator, the reading refuter and plan mode never get the worktree.
 
 | Failure | What happens |
 |---|---|
-| a refuter throws, resolves `null` or returns an invalid verdict | reset, then one retry with label suffix `:retry`; when that fails too, the finding is kept with `refuterError: true`, as a crashed refuter's is without a worktree, and the next refuter runs |
-| `create` fails | no refuter is dispatched, every one of their findings is kept with `refuterError: true`, and `remove` still runs, as the create may have been partial |
-| `reset` fails | that attempt is not dispatched and counts as a failed one |
+| no worktree is supplied | no defect call is made; every defect is `could-not-run`, with `deps.noWorktreeReason` as the text |
+| a call throws, resolves `null` or returns a reply without one verdict for each finding | reset, then one retry with label suffix `:retry`; when that fails too, its findings are `could-not-run` with the text of the failure, and the next call runs |
+| `create` fails | no call is made, every defect is `could-not-run`, and `remove` still runs, as the create may have been partial |
+| `reset` fails | that attempt is not made and counts as a failed one |
 | `remove` fails | it is logged; the verdicts and the outcome stand |
-
-A `refuterError` makes the evidence incomplete, so these escalate by the rule
-that was already there.
 
 Each host has its own supplier. For Claude Code it is `workflowReviewWorktree`,
 which `rdm-wf-review-refute-fix` builds when it is given a `worktreeId` (see
 "Source-bound standalone code review"): its `reset` and `remove` do nothing, as
 the refuter and the orchestrator run the commands. For Codex it is
-`createReviewWorktree` ([`codex-runtime.md`](codex-runtime.md)). No shipped skill
-passes a `worktreeId` yet, and `runRuntime` passes no supplier.
+`createReviewWorktree` ([`codex-runtime.md`](codex-runtime.md)).
 
 **What a reset does not undo.** The worktree shares the repository's branches,
 tags and stash. A commit, a branch or a stash that a refuter makes there stays.
 The Codex sandbox denies it these; in Claude Code only the preamble forbids them,
 because Bash is not sandboxed there.
+
+### Who may let a review run the change's code
+
+Running a reproduction runs the change's own code on this machine. Neither the engine
+nor the Codex runtime can tell who wrote a change, so nothing is run until the caller
+states that **the project's own writers wrote every commit of the range**: people who
+can push to its source repository, or agents working for them. Never opt in for an
+outside contributor's change, a pull request under review included: what they wrote
+must not be executed (`TRUST-3` in
+[`guidance/threat-model.md`](guidance/threat-model.md)).
+
+| Caller | Opts in with | Reproductions run |
+|---|---|---|
+| `rdm-dispatch-phase`, and through it `rdm-do` and `rdm-autopilot` | `worktreeId` | always: it reviews its own implementer's commits |
+| `rdm-review` | `--run-reproductions`, or a yes to its question; it then passes `worktreeId` | only then |
+| a direct call of `rdm-wf-review-refute-fix` for a phase or task | `worktreeId` | only when it is passed |
+| the same engine without an item | nothing; `worktreeId` is refused | never |
+| Codex `code-review` (`runRuntime`, `reviewCode`) | `executeReproductions: true` in the run spec | only for `true` |
+| `scripts/run-codex-orchestration-spike.mjs` | nothing | never |
+| plan review, on either host | nothing | never: its refuters only read |
+
+**What a caller that passes nothing sees.** Nothing is run and no worktree is made.
+Each defect claim is `could-not-run`, and its `found` says why and names the setting.
+One such claim, true or not, ends the review `escalated`, with that text in `reason`,
+unless an unmet criterion or a confirmed finding makes it `rework`. The engine then
+returns no `gateCommands`, as for every escalation. Such a caller either opts in, for a
+change it knows to be the project's own, or a person judges the listed reproductions.
+Violations and structural problems are checked in every case, by reading.
+
+**What remains at risk after opting in.** Claude Code's Bash is not sandboxed, so there
+only the refuter's prompt confines a command: it reads each one first and refuses what
+writes outside the worktree and temporary directories, uses the network or
+credentials, or acts on another repository. The code under review runs with the
+user's rights, as it already does when the implementer or `rdm verify run` runs its
+tests. A finder that read hostile text elsewhere, such as in a dependency, could be led
+to write a harmful command, and that inspection is the only check on it. Opting in is
+the caller's statement about who wrote the change; a wrong one runs an outsider's code.
+The dispatch lane's range starts at the commit recorded before its first implementer
+ran. An item resumed without that record gets the whole branch of the lane's checkout,
+so what a user put there by hand counts as the lane's own.
 
 ### `context.sourceCommand`: pinning plan review to a worktree checkout
 
@@ -2768,7 +2932,8 @@ documents themselves). `context.guidance` is what the driver knows about it:
 `guidanceCommand(verb, guidance, reviewers)` is the one builder of the command
 line. Three callers use it: `findPrompt`, `refutePrompt` and the persist ladder.
 The reviewer it names is the **dimension's key**, never the `concern` a finding
-reports about itself, so a refuter runs exactly its finder's command. The
+reports about itself, so a plan refuter runs exactly its finder's command. A code
+refuter checks findings of several reviewers, so its command names none. The
 `follow-up` reviewer has no key a document can name, so its command names none and
 prints every document of the stage and the paths.
 
@@ -3052,6 +3217,8 @@ AFTER the plan-gate check — so it can only ever yield `rework`, never
 `escalated`, and it is independent of finding severity or refutation
 entirely: an AC-table `FAIL` forces `rework` even when zero findings survived.
 
+For code findings, `hasBlocking` counts exactly those with `disposition: 'confirmed'`.
+
 A finding that cites a premise (`isDowngraded`) is not a blocker for either
 classifier, `classifyOutcome` or the plan review's `classifyPlanOutcome`: a review
 whose only blockers are downgraded is `reviewed`. Neither is one that repeats a
@@ -3280,7 +3447,9 @@ do is pass unnoticed.
 `STATUS_MAPPING.reasonPrefix` (`[code]`), which describes the *interactive*
 review surface, where escalation comes out of the code gate.
 
-**Decision tree (`classifyOutcome`, total and deterministic).** Tier-scaled via
+**Decision tree (`classifyOutcome`, total and deterministic).** What a code review
+returns today is under "Code findings" above; the tree below is the plan gate and the
+code gate of the retired dispatch engine. Tier-scaled, for findings with a severity, via
 `hasBlocking(findings, tier)`: only `blocking` counts as blocking, except at the
 `large` tier where a surviving `concern` blocks too (a one-directional tightening
 — the gate can only get stricter, never looser).
@@ -3912,11 +4081,13 @@ the item from `not-started` straight to `blocked` with no in-progress signal.
 
 `rdm-wf-review-refute-fix` resolves the intended phase/task through `rdm review source` before every review, even when a caller supplies `diff`. Optional input keys are `source` (registered checkout), `base`, `expectedHead`, `expectedBranch`, `noCode`, `implements` (`plan/<approved-plan>`), and `settled`: the links `rdm review settled --on <item> --no-body --format json` printed as `comment` (`['rdm:review/<id>#c<n>', …]`), from which the engine builds `context.settled` (above). An entry that is not such a link is left out; an absent key, an empty list and a value that is not a list all mean nothing is settled. Phases use the shared roadmap checkout; tasks may bind an explicit registered shared checkout with an explicit base. Default bases are pinned merge bases with the configured default branch. Missing checkout, wrong repository/branch, moved expected head, and unexpected empty ranges refuse review. `noCode: true` is an explicit empty-diff declaration, not permission to omit acceptance review.
 
-`worktreeId` is optional too: 1 to 64 lowercase letters, digits and `-`, starting with a letter or digit, a fresh one for each run. With it the refuters share the throwaway worktree of that id at the pinned head (see "`deps.worktree`: one throwaway worktree per review"), and the result carries `worktreeCleanupScript`, the command that removes it. The caller runs it whatever the outcome, and it succeeds when there is nothing to remove; its exit status says nothing about the review. A malformed id throws, as does an id on the survivors-only shapes, which pin no commit. Without the key the run and its result are what they were, and there is no `worktreeCleanupScript`.
+`rules` is optional: the `{ path, kind }` of every document `rdm guidance list --stage review --at <base> --format json` prints (for a follow-up `--at-review <prior.review>`). It decides which broken rule gates (see "Code findings"); without it none does.
+
+`worktreeId` is optional too: 1 to 64 lowercase letters, digits and `-`, starting with a letter or digit, a fresh one for each run. Passing it states that the project's own writers wrote the change (see "Who may let a review run the change's code"). With it the refuters of the defects share the throwaway worktree of that id at the pinned head (see "`deps.worktree`: one throwaway worktree per review"), and the result carries `worktreeCleanupScript`, the command that removes it. The caller runs it whatever the outcome, and it succeeds when there is nothing to remove; its exit status says nothing about the review. A malformed id throws, as does an id on the survivors-only shapes, which pin no commit. Without the key no reproduction is run, every claimed defect is `could-not-run`, and there is no `worktreeCleanupScript`.
 
 The returned `source` contains canonical item/repository/path/branch, full base/head, committed changed files and diff, and the no-code declaration. Every finder/refuter receives this identity and acceptance text. Supplied diffs are currently reacquired rather than trusted as an optimization. Persistence revalidates and runs in that checkout, targeting `change/<full-head> --base <full-base> --implements plan/<slug>`; omitting `implements` retains core's approved-plan inference. Source-bound approval never falls back to an item-document target. Explicit `persist.on` must equal the pinned change target. Failed persistence or failed status write/readback escalates. `review pending --format json` exposes `review_sha` alongside `branch` for stamp verification.
 
-Automatic approval consumes the latest attempt's coverage, structured nonempty valid AC table, refutation overflow and grader errors. Missing selected dimensions, absent/invalid AC results, over-budget grading candidates (including concerns at small tiers), and failed grading produce `escalated` with `writesCompletion: false`; suggestions intentionally passed through remain non-gating. Existing severity thresholds, confidence floor 70 and refutation cap are unchanged. Historical incomplete attempts remain visible but a complete later attempt can approve. Legacy survivors-only calls remain reports and do not issue automatic approvals. The retiring dispatch driver's bespoke orchestration is unchanged.
+Automatic approval consumes the latest attempt's coverage, structured nonempty valid AC table and unchecked claims. Missing selected dimensions, absent/invalid AC results, and a claim that could have gated and that nobody could check produce `escalated` with `writesCompletion: false`, the last one only when nothing makes the outcome `rework`. `reason` names each such claim and what stood in the way. `maxRefutations` and `tier` are accepted from older callers and have no effect. Historical incomplete attempts remain visible but a complete later attempt can approve. Legacy survivors-only calls remain reports and do not issue automatic approvals. The retiring dispatch driver's bespoke orchestration is unchanged.
 
 The workflow's source validation and a plan Store write are not a transaction across repositories. Revalidation at acquisition, persistence and status boundaries detects drift; an external concurrent git mutation between checks remains possible. No live Claude Workflow execution was performed by the Codex implementation host; real Git/CLI fixtures and injected workflow agents supply regression evidence.
 
@@ -3963,22 +4134,21 @@ What each result does:
     above); `reviewers` is not passed. It asks whether each comment of the
     followed review that is `addressed` by a commit in the range was fixed the
     way its reply says, and whether the range introduces a defect. Models,
-    efforts, `maxRefutations` and `tier` are honoured as in a full review.
+    efforts, `rules` and `worktreeId` are honoured as in a full review.
   - **The addressed comments.** The prompt names
     `<rdmBin> review show <prior.review> --format json` and the finder runs it.
     Identifiers cross the boundary; the comments are never transcribed into the
     prompt.
-  - **Delta scope.** Each refuter grades `inScope` against the range instead of
-    against the plan. A finding about code the range did not touch, and not
-    about a fix an addressed comment claims, survives with `inScope: false`:
+  - **Delta scope.** The refuter of a defect grades `inScope` against the range
+    instead of against the plan. A defect in code the range did not touch, and not
+    about a fix an addressed comment claims, survives as `out-of-scope`; a violation
+    or structural problem there is `pre-existing`, an observation:
     it is recorded, it does not gate (`hasBlocking`), and triage routes it
     `wont-fix` as deferred work. That is what stops an out-of-delta comment
     from causing another fix commit and another round.
   - **Evidence.** A follow-up has no acceptance-criteria table. Its evidence is
-    complete when its reviewer ran, nothing was passed through for budget and no
-    refuter crashed (`coverage.followUp`, under "`OUTCOME` (review pipeline)").
-    `classifyOutcome` is unchanged: a surviving in-scope blocker is `rework`,
-    incomplete evidence is `escalated`, anything else is `reviewed`.
+    complete when its reviewer ran (`coverage.followUp`, under "`OUTCOME` (review
+    pipeline)"). The outcome is classified as in a full review.
   - **Guidance.** The finder and its refuters read the project's guidance at the
     revision the followed review recorded (`--at-review <prior.review>`; see
     "`context.guidance`" above), and the follow-up records that revision in turn.

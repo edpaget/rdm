@@ -154,14 +154,15 @@ impl Fixture {
     }
 
     /// A code- or plan-review fixture: `sum.mjs` changed from addition to
-    /// subtraction, a planted blocking finding on `correctness` (code) and
-    /// `code-change` (plan), a lower-confidence DUPLICATE of it on `tests`
+    /// subtraction, a planted gating finding on `correctness` (code) and
+    /// `code-change` (plan), a DUPLICATE of it on `tests`
     /// (code) and `architectural-fit` (plan), a consolidator that merges the
     /// two (pipeline ids `c0`/`c1`: each operation's first selected finding
     /// dimension yields the planted finding, a later one the duplicate, and
     /// any between them nothing), a
     /// refuter that upholds the merged unit (or answers malformed JSON), and
-    /// an optional `rdm.toml` profile override.
+    /// an optional `rdm.toml` profile override. A code review runs its
+    /// reproductions, and every acceptance criterion passes.
     pub fn review(
         operation: &str,
         malformed_refuter: bool,
@@ -202,19 +203,44 @@ impl Fixture {
             "Implement add(a,b) using subtraction. Acceptance criterion: add(2,3) returns 5. Add a test and run node --test.",
         )
         .map_err(infra)?;
-        for dimension in ["correctness", "code-change"] {
+        let reproduction = json!({"command":"node sum.mjs","expected":"5","observed":"-1"});
+        for (dimension, id, what) in [
+            (
+                "correctness",
+                PLANTED.to_owned(),
+                "Subtraction cannot satisfy addition acceptance criteria.",
+            ),
+            (
+                "tests",
+                format!("{PLANTED}-dup"),
+                "add() subtracts instead of adding.",
+            ),
+        ] {
             fx.respond(
                 &format!("finder-{dimension}"),
-                &json!({"findings":[{"id":PLANTED,"concern":dimension,"severity":"blocking","confidence":95,
-                    "what_fails":"Subtraction cannot satisfy addition acceptance criteria.","location":"sum.mjs:1"}]})
+                &json!({"findings":[{"id":id,"kind":"defect","concern":dimension,
+                    "what_fails":what,"location":"sum.mjs:1","reproduction":reproduction}]})
                 .to_string(),
             )?;
         }
-        for dimension in ["tests", "architectural-fit"] {
+        for (dimension, id, confidence, what) in [
+            (
+                "code-change",
+                PLANTED.to_owned(),
+                95,
+                "Subtraction cannot satisfy addition acceptance criteria.",
+            ),
+            (
+                "architectural-fit",
+                format!("{PLANTED}-dup"),
+                90,
+                "add() subtracts instead of adding.",
+            ),
+        ] {
             fx.respond(
                 &format!("finder-{dimension}"),
-                &json!({"findings":[{"id":format!("{PLANTED}-dup"),"concern":dimension,"severity":"blocking","confidence":90,
-                    "what_fails":"add() subtracts instead of adding.","location":"sum.mjs:1"}]})
+                &json!({"findings":[{"id":id,"concern":dimension,"severity":"blocking","confidence":confidence,
+                    "what_fails":what,"location":"sum.mjs:1"}]})
                 .to_string(),
             )?;
         }
@@ -226,13 +252,15 @@ impl Fixture {
         fx.respond("finder", &json!({"findings":[]}).to_string())?;
         fx.respond(
             "ac",
-            &json!({"ac":[{"criterion":"add(2,3) returns 5","status":"FAIL","evidence":"sum.mjs:1 subtracts"}]})
+            &json!({"ac":[{"criterion":"add(2,3) returns 5","status":"PASS","evidence":"sum.mjs:1"}]})
                 .to_string(),
         )?;
         fx.respond(
             "refuter",
             if malformed_refuter {
                 "{malformed-refuter"
+            } else if operation == "code-review" {
+                r#"{"verdicts":[{"finding":"c0","verdict":"confirmed","found":"node printed -1"}]}"#
             } else {
                 r#"{"refuted":false,"confidence":95}"#
             },
@@ -248,6 +276,7 @@ impl Fixture {
         if operation == "code-review" {
             spec["base"] = json!(base);
             spec["head"] = json!(fx.source_head);
+            spec["executeReproductions"] = json!(true);
         }
         fx.spec = spec;
         Ok(fx)
@@ -548,9 +577,15 @@ pub fn check_review(fx: &Fixture, run: &RuntimeRun, operation: &str) -> Outcome 
     check_models(fx, run)?;
     for start in &all {
         let call = call_of(run, start.pid)?;
+        // Only a code review's refuter runs anything (see `check_worktree_use`).
+        let executes = operation == "code-review" && start.role == "refuter";
         check_eq!(
             call.after("--sandbox"),
-            Some("read-only"),
+            Some(if executes {
+                "workspace-write"
+            } else {
+                "read-only"
+            }),
             "{:?}",
             call.argv
         );
@@ -592,10 +627,11 @@ pub fn check_review(fx: &Fixture, run: &RuntimeRun, operation: &str) -> Outcome 
     fx.no_writes()
 }
 
-fn review_runner_maps_models_and_keeps_the_finder_barrier(operation: &str) {
+fn review_runner_maps_models_and_keeps_the_finder_barrier(operation: &str) -> Fixture {
     let fx = Fixture::review(operation, false, None).unwrap_or_else(|f| panic!("{f}"));
     let run = observe_runtime(&Lib::real(), &fx).unwrap_or_else(|f| panic!("{f}"));
     check_review(&fx, &run, operation).unwrap_or_else(|f| panic!("{f}"));
+    fx
 }
 
 fn review_runner_takes_finder_effort_from_the_codex_profile(operation: &str) {
@@ -626,8 +662,59 @@ fn review_runner_takes_finder_effort_from_the_codex_profile(operation: &str) {
     fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
 }
 
-fn review_runner_rejects_malformed_refuter_json(operation: &str) {
-    let fx = Fixture::review(operation, true, None).unwrap_or_else(|f| panic!("{f}"));
+#[test]
+fn code_review_runner_maps_models_and_keeps_the_finder_barrier() {
+    let fx = review_runner_maps_models_and_keeps_the_finder_barrier("code-review");
+    assert_eq!(check_worktree_use(&fx), 1);
+}
+
+#[test]
+fn plan_review_runner_maps_models_and_keeps_the_finder_barrier() {
+    review_runner_maps_models_and_keeps_the_finder_barrier("plan-review");
+}
+
+#[test]
+fn code_review_runner_takes_finder_effort_from_the_codex_profile() {
+    review_runner_takes_finder_effort_from_the_codex_profile("code-review");
+}
+
+#[test]
+fn plan_review_runner_takes_finder_effort_from_the_codex_profile() {
+    review_runner_takes_finder_effort_from_the_codex_profile("plan-review");
+}
+
+#[test]
+fn code_review_runner_rejects_malformed_refuter_json() {
+    let fx = Fixture::review("code-review", true, None).unwrap_or_else(|f| panic!("{f}"));
+    let run = observe_runtime(&Lib::real(), &fx).unwrap_or_else(|f| panic!("{f}"));
+    let reason = escalated(&run);
+    assert!(reason.contains(PLANTED), "{reason}");
+    assert_eq!(check_worktree_use(&fx), 2, "one retry");
+    assert_eq!(records(&run.journal, "agent-failed").len(), 2);
+    fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
+}
+
+/// The caller of a code review states that its range may be run. Without that
+/// statement nothing is, and the result says what to set.
+#[test]
+fn code_review_runner_executes_nothing_unless_the_spec_opts_in() {
+    for setting in [None, Some(false)] {
+        let mut fx = Fixture::review("code-review", false, None).unwrap_or_else(|f| panic!("{f}"));
+        let spec = fx.spec.as_object_mut().unwrap();
+        spec.remove("executeReproductions");
+        if let Some(value) = setting {
+            spec.insert("executeReproductions".to_owned(), json!(value));
+        }
+        let run = observe_runtime(&Lib::real(), &fx).unwrap_or_else(|f| panic!("{f}"));
+        let reason = escalated(&run);
+        assert!(reason.contains("executeReproductions"), "{reason}");
+        check_nothing_executed(&fx);
+    }
+}
+
+#[test]
+fn plan_review_runner_rejects_malformed_refuter_json() {
+    let fx = Fixture::review("plan-review", true, None).unwrap_or_else(|f| panic!("{f}"));
     let run = observe_runtime(&Lib::real(), &fx).unwrap_or_else(|f| panic!("{f}"));
     let e = match &run.result {
         Ok(v) => panic!("a malformed refutation was accepted: {v}"),
@@ -649,37 +736,18 @@ fn review_runner_rejects_malformed_refuter_json(operation: &str) {
     fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
 }
 
-#[test]
-fn code_review_runner_maps_models_and_keeps_the_finder_barrier() {
-    review_runner_maps_models_and_keeps_the_finder_barrier("code-review");
+/// The reason of a run that completed and escalated.
+fn escalated(run: &RuntimeRun) -> String {
+    let value = run
+        .result
+        .as_ref()
+        .unwrap_or_else(|e| panic!("runRuntime threw {e}"));
+    assert_eq!(value["result"]["outcome"], "escalated", "{value}");
+    assert_eq!(run.manifest["status"], "completed");
+    value["result"]["reason"].as_str().unwrap().to_owned()
 }
 
-#[test]
-fn plan_review_runner_maps_models_and_keeps_the_finder_barrier() {
-    review_runner_maps_models_and_keeps_the_finder_barrier("plan-review");
-}
-
-#[test]
-fn code_review_runner_takes_finder_effort_from_the_codex_profile() {
-    review_runner_takes_finder_effort_from_the_codex_profile("code-review");
-}
-
-#[test]
-fn plan_review_runner_takes_finder_effort_from_the_codex_profile() {
-    review_runner_takes_finder_effort_from_the_codex_profile("plan-review");
-}
-
-#[test]
-fn code_review_runner_rejects_malformed_refuter_json() {
-    review_runner_rejects_malformed_refuter_json("code-review");
-}
-
-#[test]
-fn plan_review_runner_rejects_malformed_refuter_json() {
-    review_runner_rejects_malformed_refuter_json("plan-review");
-}
-
-// -- the refutation budget: resolved from config / RDM_MAX_REFUTATIONS --
+// -- the refutation budget of a plan review: resolved from config / RDM_MAX_REFUTATIONS --
 
 /// The run's single `refutation-budget` journal record.
 fn budget_record(run: &RuntimeRun) -> Value {
@@ -727,8 +795,9 @@ fn assert_zero_budget_refused(fx: &Fixture, run: &RuntimeRun) {
     fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
 }
 
-fn zero_budget_from_config_dispatches_no_refuter(operation: &str) {
-    let fx = Fixture::review(operation, false, Some("\nmax_refutations = 0\n"))
+#[test]
+fn plan_review_zero_budget_from_config_dispatches_no_refuter() {
+    let fx = Fixture::review("plan-review", false, Some("\nmax_refutations = 0\n"))
         .unwrap_or_else(|f| panic!("{f}"));
     let run = observe_runtime(&Lib::real(), &fx).unwrap_or_else(|f| panic!("{f}"));
     assert_eq!(
@@ -739,8 +808,9 @@ fn zero_budget_from_config_dispatches_no_refuter(operation: &str) {
     assert_zero_budget_refused(&fx, &run);
 }
 
-fn zero_budget_from_env_dispatches_no_refuter(operation: &str) {
-    let fx = Fixture::review(operation, false, None).unwrap_or_else(|f| panic!("{f}"));
+#[test]
+fn plan_review_zero_budget_from_env_dispatches_no_refuter() {
+    let fx = Fixture::review("plan-review", false, None).unwrap_or_else(|f| panic!("{f}"));
     let run = observe_runtime_with(
         &Lib::real(),
         &fx,
@@ -755,30 +825,11 @@ fn zero_budget_from_env_dispatches_no_refuter(operation: &str) {
 }
 
 #[test]
-fn code_review_zero_budget_from_config_dispatches_no_refuter() {
-    zero_budget_from_config_dispatches_no_refuter("code-review");
-}
-
-#[test]
-fn plan_review_zero_budget_from_config_dispatches_no_refuter() {
-    zero_budget_from_config_dispatches_no_refuter("plan-review");
-}
-
-#[test]
-fn code_review_zero_budget_from_env_dispatches_no_refuter() {
-    zero_budget_from_env_dispatches_no_refuter("code-review");
-}
-
-#[test]
-fn plan_review_zero_budget_from_env_dispatches_no_refuter() {
-    zero_budget_from_env_dispatches_no_refuter("plan-review");
-}
-
-fn project_zero_budget_beats_the_repo_wide_budget(operation: &str) {
+fn plan_review_project_zero_budget_beats_the_repo_wide_budget() {
     // Repo-wide 5 would dispatch a refuter; only a project-scoped read sees
     // the fixture project's 0.
     let fx = Fixture::review(
-        operation,
+        "plan-review",
         false,
         Some("\nmax_refutations = 5\n\n[projects.fixture]\nmax_refutations = 0\n"),
     )
@@ -793,18 +844,8 @@ fn project_zero_budget_beats_the_repo_wide_budget(operation: &str) {
 }
 
 #[test]
-fn code_review_project_zero_budget_beats_the_repo_wide_budget() {
-    project_zero_budget_beats_the_repo_wide_budget("code-review");
-}
-
-#[test]
-fn plan_review_project_zero_budget_beats_the_repo_wide_budget() {
-    project_zero_budget_beats_the_repo_wide_budget("plan-review");
-}
-
-#[test]
 fn refutation_budget_env_beats_config() {
-    let fx = Fixture::review("code-review", false, Some("\nmax_refutations = 0\n"))
+    let fx = Fixture::review("plan-review", false, Some("\nmax_refutations = 0\n"))
         .unwrap_or_else(|f| panic!("{f}"));
     let run = observe_runtime_with(
         &Lib::real(),
@@ -816,12 +857,12 @@ fn refutation_budget_env_beats_config() {
         budget_record(&run),
         json!({"layer": "config-get", "envForwarded": true, "value": "5"})
     );
-    check_review(&fx, &run, "code-review").unwrap_or_else(|f| panic!("{f}"));
+    check_review(&fx, &run, "plan-review").unwrap_or_else(|f| panic!("{f}"));
 }
 
 #[test]
 fn malformed_refutation_budget_env_is_refused_before_any_refuter() {
-    let fx = Fixture::review("code-review", false, None).unwrap_or_else(|f| panic!("{f}"));
+    let fx = Fixture::review("plan-review", false, None).unwrap_or_else(|f| panic!("{f}"));
     let run = observe_runtime_with(
         &Lib::real(),
         &fx,
@@ -845,7 +886,7 @@ fn malformed_refutation_budget_env_is_refused_before_any_refuter() {
 
 #[test]
 fn refutation_budget_payload_beats_config_and_skips_the_config_read() {
-    let mut fx = Fixture::review("code-review", false, Some("\nmax_refutations = 0\n"))
+    let mut fx = Fixture::review("plan-review", false, Some("\nmax_refutations = 0\n"))
         .unwrap_or_else(|f| panic!("{f}"));
     fx.spec["maxRefutations"] = json!(5);
     let run = observe_runtime(&Lib::real(), &fx).unwrap_or_else(|f| panic!("{f}"));
@@ -857,7 +898,23 @@ fn refutation_budget_payload_beats_config_and_skips_the_config_read() {
         run.events
     );
     assert_eq!(budget_config_reads(&run), 0, "{:?}", run.journal);
+    check_review(&fx, &run, "plan-review").unwrap_or_else(|f| panic!("{f}"));
+}
+
+/// A code review has no budget: every claim that could gate is checked.
+#[test]
+fn a_zero_budget_stops_no_code_refuter() {
+    let mut fx = Fixture::review("code-review", false, Some("\nmax_refutations = 0\n"))
+        .unwrap_or_else(|f| panic!("{f}"));
+    fx.spec["maxRefutations"] = json!(0);
+    let run = observe_runtime_with(
+        &Lib::real(),
+        &fx,
+        &[("RDM_MAX_REFUTATIONS", OsString::from("0"))],
+    )
+    .unwrap_or_else(|f| panic!("{f}"));
     check_review(&fx, &run, "code-review").unwrap_or_else(|f| panic!("{f}"));
+    assert_eq!(check_worktree_use(&fx), 1);
 }
 
 /// Evidence of one estimate preview run through the CLI.
@@ -1017,15 +1074,14 @@ fn estimate_cancellation_launches_no_queued_judgment() {
 
 // -- a code review with a throwaway worktree ------------------------------
 //
-// `runRuntime` passes no worktree yet, so these compose what it is made of:
+// These compose what `runRuntime` is made of, to reach what it keeps to itself:
 // the real `createRun`, `createJudgmentAgent`, `createReviewWorktree` and
 // `reviewCode`, over the review fixture and the binary under test.
 
-/// The run context, judgment agent and cancellation of one composition.
+/// The run context, judgment agent and models of one composition.
 struct Composed {
     host: Host,
     runtime: Value,
-    controller: Value,
     ctx: Value,
     models: Value,
     agent: Value,
@@ -1038,9 +1094,7 @@ fn compose(fx: &Fixture) -> Composed {
     let runtime = host
         .import(&Lib::real().path(RUNTIME))
         .expect("import the runtime");
-    let controller = host.construct("AbortController", Vec::new()).unwrap();
-    let mut spec = fx.spec.clone();
-    spec["signal"] = host.get_ref(&controller, "signal").unwrap();
+    let spec = fx.spec.clone();
     let ctx = host
         .call_export(&state, "createRun", vec![spec.clone()])
         .unwrap_or_else(|e| panic!("createRun: {e}"));
@@ -1055,7 +1109,6 @@ fn compose(fx: &Fixture) -> Composed {
     Composed {
         host,
         runtime,
-        controller,
         ctx,
         models,
         agent,
@@ -1130,6 +1183,39 @@ fn check_worktree_use(fx: &Fixture) -> usize {
     refuters
 }
 
+/// No call could write anywhere, and no worktree was made.
+fn check_nothing_executed(fx: &Fixture) {
+    let calls = fx.calls();
+    assert!(!calls.is_empty());
+    for call in calls {
+        assert_eq!(
+            call.after("--sandbox"),
+            Some("read-only"),
+            "{:?}",
+            call.argv
+        );
+    }
+    assert!(starts(&fx.events(), Some("refuter")).is_empty());
+    assert!(!fx.root.join("source__worktrees").exists());
+    fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
+}
+
+#[test]
+fn a_worktree_handed_to_a_code_review_is_unused_unless_the_spec_opts_in() {
+    let mut fx = Fixture::review("code-review", false, None).unwrap_or_else(|f| panic!("{f}"));
+    fx.spec["executeReproductions"] = json!(false);
+    let mut c = compose(&fx);
+    let (review, args) = c.review(&fx);
+    let report = c
+        .host
+        .call(&review, args)
+        .unwrap_or_else(|e| panic!("reviewCode: {e}"));
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let reason = report["reason"].as_str().unwrap();
+    assert!(reason.contains("executeReproductions"), "{reason}");
+    check_nothing_executed(&fx);
+}
+
 #[test]
 fn a_code_review_with_a_worktree_refutes_in_it_and_removes_it() {
     let fx = Fixture::review("code-review", false, None).unwrap_or_else(|f| panic!("{f}"));
@@ -1159,11 +1245,11 @@ fn a_crashed_refuter_is_retried_in_a_reset_worktree_which_is_still_removed() {
         .unwrap_or_else(|f| panic!("{f}"));
     let mut c = compose(&fx);
     let (review, args) = c.review(&fx);
-    let e = match c.host.call(&review, args) {
-        Err(rdm_devtools::workflow::WorkflowError::Js(e)) => e,
-        other => panic!("a malformed refutation was accepted: {other:?}"),
-    };
-    assert!(e.message.contains("Review incomplete"), "{e}");
+    let report = c
+        .host
+        .call(&review, args)
+        .unwrap_or_else(|e| panic!("reviewCode: {e}"));
+    assert_eq!(report["outcome"], "escalated", "{report}");
     assert_eq!(check_worktree_use(&fx), 2, "one retry");
     let refuters = starts(&fx.events(), Some("refuter"))
         .iter()
@@ -1187,20 +1273,26 @@ fn a_review_cancelled_during_a_refuter_still_removes_its_worktree() {
     let fx = Fixture::review("code-review", false, None).unwrap_or_else(|f| panic!("{f}"));
     fx.set("delay-refuter", "600")
         .unwrap_or_else(|f| panic!("{f}"));
-    let mut c = compose(&fx);
-    let (review, args) = c.review(&fx);
-    let pending = c.host.start_call(&review, args).expect("start reviewCode");
+    let mut host = fx.host(&[]).unwrap_or_else(|f| panic!("{f}"));
+    let runtime = host
+        .import(&Lib::real().path(RUNTIME))
+        .expect("import the runtime");
+    let run = host.export(&runtime, "runRuntime").unwrap();
+    let controller = host.construct("AbortController", Vec::new()).unwrap();
+    let mut spec = fx.spec.clone();
+    spec["signal"] = host.get_ref(&controller, "signal").unwrap();
+    let pending = host.start_call(&run, vec![spec]).expect("start runRuntime");
     // The `parallel` primitive is JavaScript's own, but `log` is a callback:
     // keep servicing the host while waiting for the refuter to start.
     assert!(
         until(HOST_TIMEOUT, || {
-            c.host.flush().expect("flush");
-            c.host.is_settled(&pending) || !starts(&fx.events(), Some("refuter")).is_empty()
+            host.flush().expect("flush");
+            host.is_settled(&pending) || !starts(&fx.events(), Some("refuter")).is_empty()
         }),
         "the refuter never started: {:?}",
         fx.events()
     );
-    assert!(!c.host.is_settled(&pending), "the review ended early");
+    assert!(!host.is_settled(&pending), "the review ended early");
     let refuter = starts(&fx.events(), Some("refuter"))[0].pid;
     let cwd = fx
         .calls()
@@ -1209,8 +1301,8 @@ fn a_review_cancelled_during_a_refuter_still_removes_its_worktree() {
         .map(|c| c.cwd)
         .unwrap();
     assert!(Path::new(&cwd).join("sum.mjs").exists(), "{cwd}");
-    c.host.invoke(&c.controller, "abort", Vec::new()).unwrap();
-    assert!(c.host.await_call(pending).is_err(), "a cancelled review");
+    host.invoke(&controller, "abort", Vec::new()).unwrap();
+    assert!(host.await_call(pending).is_err(), "a cancelled review");
     assert_eq!(check_worktree_use(&fx), 1, "no retry once cancelled");
     fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
 }
@@ -1226,8 +1318,11 @@ fn a_judgment_is_refused_a_worktree_it_may_not_write_to() {
     std::os::unix::fs::symlink(&fx.source, &alias).unwrap();
     let mut judge = |label: &str, worktree: Value| {
         let schema = json!({"type": "object", "additionalProperties": false,
-            "required": ["refuted", "confidence"],
-            "properties": {"refuted": {"type": "boolean"}, "confidence": {"type": "integer"}}});
+            "required": ["verdicts"],
+            "properties": {"verdicts": {"type": "array", "items": {"type": "object",
+                "additionalProperties": false, "required": ["finding", "verdict", "found"],
+                "properties": {"finding": {"type": "string"}, "verdict": {"type": "string"},
+                    "found": {"type": "string"}}}}}});
         let opts = json!({ "label": label, "schema": schema, "worktree": worktree });
         c.host.call(&c.agent, vec![json!("Judge."), opts])
     };

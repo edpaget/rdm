@@ -29,7 +29,8 @@ use crate::plan_fixture::{
 };
 use crate::sandbox::rdm_bin;
 use crate::support::{
-    Agent, Failure, Js, Lib, Outcome, REVIEW_ENGINE, Reply, infra, run_driver, run_real,
+    Agent, Failure, Js, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, defect, infra, merge,
+    observation, run_driver, run_real,
 };
 
 pub(crate) const PROJECT: &str = "rev-verify";
@@ -135,23 +136,11 @@ pub(crate) fn fixture() -> Result<Fx, Failure> {
     })
 }
 
-/// Shallow-merges objects left to right.
-pub(crate) fn merge(parts: &[Value]) -> Value {
-    let mut out = serde_json::Map::new();
-    for p in parts {
-        if let Some(o) = p.as_object() {
-            for (k, v) in o {
-                out.insert(k.clone(), v.clone());
-            }
-        }
-    }
-    Value::Object(out)
-}
-
-/// The engine arguments every source-bound case shares, plus `extra`.
+/// The engine arguments every source-bound case shares, plus `extra`. They opt
+/// in to running reproductions.
 pub(crate) fn args(pin: &Pin, extra: Value) -> Value {
     merge(&[
-        json!({ "mode": "code", "rdmBin": rdm_bin(), "project": PROJECT, "gate": true }),
+        json!({ "mode": "code", "rdmBin": rdm_bin(), "project": PROJECT, "gate": true, "worktreeId": "review-1" }),
         pin.args(),
         extra,
     ])
@@ -176,7 +165,7 @@ pub(crate) fn persist_args(pin: &Pin) -> Value {
 
 /// A fleet whose `ac` finder reports one PASS row, whose other finders each
 /// plant the next of `findings` (spread across [`DIMS`]), whose refuters
-/// never refute, and whose consolidator resolves `null` (so the pipeline
+/// confirm everything, and whose consolidator resolves `null` (so the pipeline
 /// fails open to singletons, the pre-consolidation behaviour). A
 /// cross-provider finder (`find-cross:`) resolves `null`, as one whose model id
 /// the gateway rejected does.
@@ -200,7 +189,7 @@ fn fleet_with_ac(ac: Value, findings: Vec<Value>) -> Agent {
             }
         }
         if label.starts_with("refute:") {
-            return Reply::Value(json!({ "refuted": false, "confidence": 95 }));
+            return bundle_reply(&json!({}), call);
         }
         if label.starts_with("consolidate:") || label.starts_with("find-cross:") {
             return Reply::Null;
@@ -349,12 +338,18 @@ fn header_anchor(js: &mut Js, c: &Value) -> Result<Value, Failure> {
     Ok(h.get("anchor").cloned().unwrap_or(Value::Null))
 }
 
-pub(crate) fn finding(id: &str, severity: &str, extra: Value) -> Value {
-    merge(&[
-        json!({ "id": id, "concern": "correctness", "severity": severity, "confidence": 90,
-                "what_fails": format!("{id} fails") }),
-        extra,
-    ])
+/// A planted finding of `kind`, `defect` or `observation`, that names no place
+/// beyond what `extra` says.
+pub(crate) fn finding(id: &str, kind: &str, extra: Value) -> Value {
+    let mut f = if kind == "defect" {
+        defect(id, json!({}))
+    } else {
+        observation(id, json!({}))
+    };
+    if let Some(o) = f.as_object_mut() {
+        o.remove("location");
+    }
+    merge(&[f, extra])
 }
 
 /// Commits on `wt`'s branch: `before` ends at the pinned base, `after` at the
@@ -420,8 +415,8 @@ fn rework_gates_phase_to_in_progress() {
             phase_args(&fx, "phase-2-dirty", json!({})),
             vec![finding(
                 "real-bug",
-                "blocking",
-                json!({ "confidence": 95, "what_fails": "it drops a write" }),
+                "defect",
+                json!({ "what_fails": "it drops a write" }),
             )],
         )?;
         check_eq!(r["outcome"], json!("rework"), "a live blocker reworks");
@@ -531,8 +526,8 @@ fn find_and_verify_effort_reach_every_finder_and_refuter() {
         // Two findings, so the consolidator is dispatched too.
         let blocker = || {
             vec![
-                finding("c-1", "blocking", json!({})),
-                finding("c-2", "blocking", json!({})),
+                finding("c-1", "defect", json!({})),
+                finding("c-2", "defect", json!({})),
             ]
         };
         let (_, agent) = drive(
@@ -653,22 +648,22 @@ fn persist_ladder_records_change_review_anchors() {
                 // `location` defeats pathFromLocation's end-anchored strip.
                 finding(
                     "anchored-bug",
-                    "blocking",
-                    json!({ "confidence": 95, "location": "roadmap-work.txt:1 (mirrored at README.md:9-12)",
+                    "defect",
+                    json!({ "location": "roadmap-work.txt:1 (mirrored at README.md:9-12)",
                             "path": "roadmap-work.txt", "quote": "shipped" }),
                 ),
                 // Prose-only location and no path: the requested anchor is
                 // dropped at build time.
                 finding(
                     "degraded-bug",
-                    "concern",
+                    "observation",
                     json!({ "concern": "tests", "location": "throughout the gate step", "quote": "shipped" }),
                 ),
                 // No quote: this finding never asked for an anchor.
                 finding(
                     "whole-doc-note",
-                    "suggestion",
-                    json!({ "concern": "architecture", "confidence": 80, "location": "general" }),
+                    "observation",
+                    json!({ "concern": "architecture", "location": "general" }),
                 ),
             ],
         )?;
@@ -754,8 +749,8 @@ fn apostrophe_finding_runs_under_system_bash() {
             persist_args(&fx.roadmap_pin),
             vec![finding(
                 "apostrophe-bug",
-                "blocking",
-                json!({ "confidence": 95, "what_fails": text, "location": "general" }),
+                "defect",
+                json!({ "what_fails": text, "location": "general" }),
             )],
         )?;
         let (review, _) = land(&fx, &r)?;
@@ -782,7 +777,7 @@ fn path_with_line_suffix_lands_anchor() {
             persist_args(&fx.roadmap_pin),
             vec![finding(
                 "suffixed-path-bug",
-                "blocking",
+                "defect",
                 json!({ "location": "see the gate step", "path": "dir/roadmap-work.txt:1", "quote": "shipped" }),
             )],
         )?;
@@ -830,12 +825,12 @@ fn a_repeated_quote_anchors_to_the_findings_line() {
             vec![
                 finding(
                     "dup-at-four",
-                    "blocking",
+                    "defect",
                     json!({ "path": "dup.txt", "location": "dup.txt:4", "quote": "same line" }),
                 ),
                 finding(
                     "dup-at-one",
-                    "blocking",
+                    "defect",
                     json!({ "path": "dup.txt", "location": "dup.txt:1", "quote": "same line" }),
                 ),
             ],
@@ -851,7 +846,7 @@ fn a_repeated_quote_anchors_to_the_findings_line() {
             "nothing degraded at build time"
         );
         for (needle, occurrence, line) in [("dup-at-four", 2, 4), ("dup-at-one", 1, 1)] {
-            let c = comment_with(&review, needle)?;
+            let c = comment_with(&review, &format!("finding-id: {needle}"))?;
             check_eq!(
                 c["anchor"]["anchor_type"],
                 json!("file-quote"),
@@ -993,7 +988,7 @@ fn runtime_refusal_outside_hunk_blocking_reworks() {
             merge(&[persist_args(&pin), json!({ "gate": true })]),
             vec![finding(
                 "outside-hunk-bug",
-                "blocking",
+                "defect",
                 json!({ "location": "see the gate step", "path": "outside-hunk.txt", "quote": "keepme" }),
             )],
         )?;
@@ -1061,15 +1056,15 @@ fn runtime_refusal_outside_hunk_blocking_reworks() {
 }
 
 #[test]
-fn runtime_refusal_persists_at_every_severity() {
+fn runtime_refusal_persists_whether_or_not_the_finding_gates() {
     run_real(|lib| {
         let fx = fixture()?;
         let mut js = Js::open(lib)?;
-        for severity in ["blocking", "suggestion"] {
+        for kind in ["defect", "observation"] {
             // A path never committed, with a quote that exists elsewhere.
-            let real = format!("systemic-real-{severity}.txt");
-            let absent = format!("systemic-never-committed-{severity}.txt");
-            let id = format!("path-missing-{severity}");
+            let real = format!("systemic-real-{kind}.txt");
+            let absent = format!("systemic-never-committed-{kind}.txt");
+            let id = format!("path-missing-{kind}");
             let (review, out, _) = refused(
                 lib,
                 &fx,
@@ -1077,7 +1072,7 @@ fn runtime_refusal_persists_at_every_severity() {
                 &[(real.as_str(), "first line\nsecond line, changed\n")],
                 finding(
                     &id,
-                    severity,
+                    kind,
                     json!({ "location": "see the gate step", "path": absent, "quote": "second line" }),
                 ),
             )?;
@@ -1087,8 +1082,8 @@ fn runtime_refusal_persists_at_every_severity() {
             assert_closes(&fx, &review)?;
 
             // A quote that occurs twice in a touched file.
-            let dup = format!("systemic-ambiguous-{severity}.txt");
-            let id = format!("ambiguous-{severity}");
+            let dup = format!("systemic-ambiguous-{kind}.txt");
+            let id = format!("ambiguous-{kind}");
             let (review, out, _) = refused(
                 lib,
                 &fx,
@@ -1096,7 +1091,7 @@ fn runtime_refusal_persists_at_every_severity() {
                 &[(dup.as_str(), "dup\ndup\nchanged\n")],
                 finding(
                     &id,
-                    severity,
+                    kind,
                     json!({ "location": "see the gate step", "path": dup, "quote": "dup" }),
                 ),
             )?;
@@ -1120,7 +1115,7 @@ fn runtime_refusal_outside_hunk_suggestion_persists() {
             &[("outside-hunk-suggestion.txt", "keepme\nchanged\n")],
             finding(
                 "outside-hunk-suggestion",
-                "suggestion",
+                "observation",
                 json!({ "location": "see the gate step", "path": "outside-hunk-suggestion.txt", "quote": "keepme" }),
             ),
         )?;
@@ -1148,8 +1143,8 @@ fn runtime_refusal_quote_not_found_persists() {
             &[("missing-quote.txt", "keepme\nchanged\n")],
             finding(
                 "quote-does-not-exist",
-                "concern",
-                json!({ "concern": "tests", "confidence": 70, "location": "see the gate step",
+                "observation",
+                json!({ "concern": "tests", "location": "see the gate step",
                         "path": "missing-quote.txt", "quote": "this text appears nowhere in the file" }),
             ),
         )?;
@@ -1178,7 +1173,7 @@ fn runtime_refusal_unmodified_file_benign() {
             &[("other-change.txt", "something else entirely\n")],
             finding(
                 "whole-file-untouched",
-                "suggestion",
+                "observation",
                 json!({ "location": "see the gate step", "path": "never-modified.txt", "quote": "existing content" }),
             ),
         )?;
@@ -1206,8 +1201,8 @@ fn runtime_refusal_path_absent_at_head_persists() {
             &[("real-file.txt", "first line\nsecond line, changed\n")],
             finding(
                 "path-does-not-exist-at-head",
-                "concern",
-                json!({ "concern": "tests", "confidence": 70, "location": "see the gate step",
+                "observation",
+                json!({ "concern": "tests", "location": "see the gate step",
                         "path": "this-path-was-never-committed.txt", "quote": "second line" }),
             ),
         )?;
@@ -1239,13 +1234,13 @@ fn mixed_anchor_run_reports_partial() {
             vec![
                 finding(
                     "lands-fine",
-                    "blocking",
+                    "defect",
                     json!({ "location": "see the gate step", "path": "landed.txt", "quote": "shipped-anchor" }),
                 ),
                 finding(
                     "refused-at-runtime",
-                    "concern",
-                    json!({ "concern": "tests", "confidence": 85, "location": "see the gate step",
+                    "observation",
+                    json!({ "concern": "tests", "location": "see the gate step",
                             "path": "untouched.txt", "quote": "never touched" }),
                 ),
             ],
@@ -1298,8 +1293,8 @@ fn whole_document_by_design_never_degrades() {
             ),
             vec![finding(
                 "note-only",
-                "suggestion",
-                json!({ "confidence": 80, "location": "general" }),
+                "observation",
+                json!({ "location": "general" }),
             )],
         )?;
         check_eq!(
@@ -1354,13 +1349,13 @@ fn all_anchors_degraded_sets_all() {
             vec![
                 finding(
                     "first-degraded",
-                    "blocking",
+                    "defect",
                     json!({ "location": "throughout the gate step", "quote": "shipped" }),
                 ),
                 finding(
                     "second-degraded",
-                    "concern",
-                    json!({ "concern": "tests", "confidence": 85, "location": "elsewhere, also prose-only", "quote": "shipped" }),
+                    "observation",
+                    json!({ "concern": "tests", "location": "elsewhere, also prose-only", "quote": "shipped" }),
                 ),
             ],
         )?;
@@ -1436,7 +1431,7 @@ fn document_run(
         args,
         vec![finding(
             "about-the-document",
-            "concern",
+            "observation",
             json!({ "concern": "tests", "location": "the acceptance criteria", "path": path,
                     "quote": "AC1: it works" }),
         )],
@@ -1517,20 +1512,20 @@ fn findings_about_other_plan_documents_persist_as_document_comments() {
             vec![
                 finding(
                     "about-the-roadmap",
-                    "concern",
+                    "observation",
                     json!({ "concern": "tests", "location": "the roadmap summary",
                             "path": format!("roadmap/{ROADMAP}") }),
                 ),
                 finding(
                     "about-a-sibling-phase",
-                    "concern",
+                    "observation",
                     json!({ "concern": "tests", "location": "the acceptance criteria",
                             "path": format!("rdm:phase/{ROADMAP}/phase-1-clean:4"),
                             "quote": "AC1: it works" }),
                 ),
                 finding(
                     "about-another-task",
-                    "concern",
+                    "observation",
                     json!({ "concern": "tests", "location": format!("task/{TASK}") }),
                 ),
             ],
@@ -1580,13 +1575,13 @@ fn a_bare_phase_stem_resolves_against_the_reviewed_roadmap() {
             vec![
                 finding(
                     "by-bare-stem",
-                    "concern",
+                    "observation",
                     json!({ "concern": "tests", "location": "the acceptance criteria",
                             "path": "phase-1-clean" }),
                 ),
                 finding(
                     "by-bare-number",
-                    "concern",
+                    "observation",
                     json!({ "concern": "tests", "location": "the acceptance criteria",
                             "path": "1" }),
                 ),
@@ -1607,7 +1602,7 @@ fn a_bare_phase_stem_resolves_against_the_reviewed_roadmap() {
             ),
             vec![finding(
                 "bare-stem-on-a-task",
-                "concern",
+                "observation",
                 json!({ "concern": "tests", "location": "the acceptance criteria",
                         "path": "phase-1-clean", "quote": "AC1: it works" }),
             )],
@@ -1640,7 +1635,7 @@ fn a_ref_to_a_missing_document_falls_back_to_whole_document() {
             .map(|(id, path)| {
                 finding(
                     id,
-                    "concern",
+                    "observation",
                     json!({ "concern": "tests", "location": "the acceptance criteria",
                             "path": path }),
                 )
@@ -1648,7 +1643,7 @@ fn a_ref_to_a_missing_document_falls_back_to_whole_document() {
             .collect();
         findings.push(finding(
             "the-real-roadmap",
-            "suggestion",
+            "observation",
             json!({ "concern": "tests", "location": "the roadmap summary",
                     "path": format!("roadmap/{ROADMAP}"), "confidence": 85 }),
         ));
@@ -1753,7 +1748,7 @@ fn empty_range(
         merge(&[persist_args(&pin), json!({ "noCode": true })]),
         vec![finding(
             id,
-            "concern",
+            "observation",
             json!({ "location": "see the gate step", "path": path, "quote": "shipped" }),
         )],
     )?;
@@ -1883,7 +1878,7 @@ fn stubbed_ladder(lib: &Lib, fx: &Fx, id: &str) -> Result<(String, Value), Failu
         persist_args(&pin),
         vec![finding(
             id,
-            "blocking",
+            "defect",
             json!({ "location": "see the gate step", "path": file, "quote": "changed" }),
         )],
     )?;
@@ -1931,7 +1926,7 @@ fn every_lost_anchor_reason_persists_and_submits() {
                 &[(touched, "keepme\ndup\ndup\nchanged\n")],
                 finding(
                     &id,
-                    "blocking",
+                    "defect",
                     json!({ "location": "see the gate step", "path": path, "quote": quote }),
                 ),
             )?;
@@ -2016,7 +2011,7 @@ fn approve_with_lost_anchors_gates_to_reviewed() {
             merge(&[persist_args(&pin), json!({ "gate": true })]),
             vec![finding(
                 "lost-suggestion",
-                "suggestion",
+                "observation",
                 json!({ "location": "see the gate step", "path": "approve-lost.txt",
                         "quote": "this text appears nowhere in the file" }),
             )],
@@ -2126,25 +2121,28 @@ fn no_ac_reviewer_escalates() {
 // --- Escalations are persisted ---------------------------------------------------
 
 /// The four escalations the persist rule covers, each as `(name, extra args,
-/// fleet)`: two incomplete-evidence runs that still have findings (a hit
-/// refutation budget, an empty acceptance-criteria table) and two failures
+/// fleet)`: two that still have findings (defects nobody ran, because the
+/// caller did not opt in, and an empty acceptance-criteria table) and two failures
 /// that produced none (an engine refusal before any agent, every finder
 /// failing).
 fn escalation_cases() -> Vec<(&'static str, Value, Agent)> {
     vec![
         (
-            "budget hit",
-            json!({ "maxRefutations": 1 }),
+            "claims nobody could run",
+            json!({ "worktreeId": Value::Null }),
             fleet(vec![
-                finding("budget-a", "concern", json!({})),
-                finding("budget-b", "concern", json!({ "concern": "tests" })),
-                finding("budget-c", "concern", json!({ "concern": "architecture" })),
+                finding("unrun-a", "defect", json!({})),
+                finding("unrun-b", "defect", json!({ "concern": "tests" })),
+                finding("note", "observation", json!({ "concern": "architecture" })),
             ]),
         ),
         (
             "empty AC table",
             json!({}),
-            fleet_with_ac(json!([]), vec![finding("empty-ac", "concern", json!({}))]),
+            fleet_with_ac(
+                json!([]),
+                vec![finding("empty-ac", "observation", json!({}))],
+            ),
         ),
         (
             "engine failure",
@@ -2212,13 +2210,13 @@ fn land_escalation(fx: &Fx, pin: &Pin, r: &Value) -> Result<(Value, String), Fai
 }
 
 #[test]
-fn budget_hit_escalation_persists_every_finding_and_the_cause() {
+fn could_not_run_escalation_persists_every_finding_and_the_cause() {
     run_real(|lib| {
         let fx = fixture()?;
         let (_, extra, agent) = escalation_cases().remove(0);
         let r = escalate(lib, &fx.roadmap_pin, &extra, &agent, true)?;
         let (review, gate) = land_escalation(&fx, &fx.roadmap_pin, &r)?;
-        for id in ["budget-a", "budget-b", "budget-c"] {
+        for id in ["unrun-a", "unrun-b", "note"] {
             comment_with(&review, &format!("finding-id: {id}"))?;
         }
         check_eq!(
@@ -2227,8 +2225,10 @@ fn budget_hit_escalation_persists_every_finding_and_the_cause() {
             "three findings and the gate comment"
         );
         check!(
-            gate.contains("review budget hit") && gate.contains("2 findings went ungraded"),
-            "the gate comment names the budget hit and the ungraded count: {gate}"
+            ["unrun-a", "unrun-b", "worktreeId"]
+                .iter()
+                .all(|cause| gate.contains(cause)),
+            "the gate comment names both claims and the setting: {gate}"
         );
         Ok(())
     });
@@ -2526,7 +2526,7 @@ pub(crate) fn triaged_on(lib: &Lib, fx: Fx, gated: bool) -> Result<Triaged, Fail
         persist_args(&fx.roadmap_pin),
         vec![finding(
             PRIOR_FINDING,
-            "concern",
+            "observation",
             json!({ "location": "general" }),
         )],
     )?;
@@ -2872,11 +2872,11 @@ fn follow_up_with_a_blocker_in_the_delta_reworks_and_still_follows() {
             if label == "find:code:follow-up" {
                 Reply::Value(json!({ "findings": [finding(
                     "delta-bug",
-                    "blocking",
+                    "defect",
                     json!({ "what_fails": "the fix drops the write again", "location": "general" }),
                 )] }))
             } else if label.starts_with("refute:") {
-                Reply::Value(json!({ "refuted": false, "confidence": 95, "inScope": true }))
+                bundle_reply(&json!({ "delta-bug": { "inScope": true } }), call)
             } else {
                 Reply::Throw(format!("unexpected agent label: {label}"))
             }
@@ -3039,7 +3039,10 @@ fn refute_prompt_plan_command_follows_mode() {
 fn out_of_scope_blocker_reviewed_in_scope_reworks() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        for (in_scope, want) in [(false, "reviewed"), (true, "rework")] {
+        for (in_scope, disposition, want) in [
+            (false, "out-of-scope", "reviewed"),
+            (true, "confirmed", "rework"),
+        ] {
             let agent = Agent::scripted(move |call| {
                 let l = call.label.as_str();
                 if l == "find:code:ac" {
@@ -3048,18 +3051,14 @@ fn out_of_scope_blocker_reviewed_in_scope_reworks() {
                                          "findings": [] }),
                     )
                 } else if l == "find:code:correctness" {
-                    Reply::Value(
-                        json!({ "findings": [{ "id": "scope-bug", "concern": "correctness", "severity": "blocking",
-                                                        "confidence": 90, "what_fails": "it drops a write" }] }),
-                    )
+                    Reply::Value(json!({ "findings": [defect("scope-bug", json!({}))] }))
                 } else if l.starts_with("refute:") {
-                    Reply::Value(json!({ "refuted": false, "confidence": 90, "inScope": in_scope }))
+                    bundle_reply(&json!({ "scope-bug": { "inScope": in_scope } }), call)
                 } else {
                     Reply::Value(json!({ "findings": [] }))
                 }
             });
-            let out = js.review_ok(
-                "code",
+            let out = js.code_review(
                 &agent,
                 json!({ "reviewers": ["ac", "correctness"], "planCommand": "rdm plan show scope-flip --format json",
                         "target": "the change under review" }),
@@ -3068,12 +3067,12 @@ fn out_of_scope_blocker_reviewed_in_scope_reworks() {
             check_eq!(
                 survivors.as_array().map(Vec::len),
                 Some(1),
-                "inScope {in_scope}: the blocker survives refutation"
+                "inScope {in_scope}: the defect is kept"
             );
             check_eq!(
-                survivors[0]["inScope"],
-                json!(in_scope),
-                "the verdict's scope rides on the survivor"
+                survivors[0]["disposition"],
+                json!(disposition),
+                "the verdict's scope decides the disposition"
             );
             check_eq!(
                 js.call(

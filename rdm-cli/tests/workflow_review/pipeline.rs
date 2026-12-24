@@ -4,8 +4,8 @@ use rdm_devtools::workflow::JsError;
 use serde_json::{Value, json};
 
 use crate::support::{
-    Agent, Failure, Js, Label, Lib, Outcome, Reply, find, ids, load, parse_label, plant, run_real,
-    split,
+    Agent, Failure, Js, Label, Lib, Outcome, Reply, bundle_reply, defect, find, ids, load, merge,
+    observation, parse_label, plant, run_real, split, violation,
 };
 
 const CTX_TARGET: &str = "phase widget/phase-1-foo";
@@ -28,36 +28,35 @@ fn code_findings() -> serde_json::Value {
     plant(&[(
         "correctness",
         json!([
-            { "id": "real-bug", "concern": "correctness", "severity": "blocking", "confidence": 90, "what_fails": "off-by-one" },
-            { "id": "false-alarm", "concern": "correctness", "severity": "concern", "confidence": 85, "what_fails": "looks wrong but is fine" },
-            { "id": "low-conf", "concern": "correctness", "severity": "suggestion", "confidence": 50, "what_fails": "possible nit" }
+            defect("real-bug", json!({})),
+            defect("false-alarm", json!({})),
+            observation("nit", json!({}))
         ]),
     )])
 }
 
 fn code_verdicts() -> serde_json::Value {
     plant(&[
-        ("real-bug", json!({ "refuted": false, "confidence": 95 })),
-        ("false-alarm", json!({ "refuted": true, "confidence": 88 })),
-        ("low-conf", json!({ "refuted": false, "confidence": 40 })),
+        ("real-bug", json!({ "verdict": "confirmed" })),
+        ("false-alarm", json!({ "verdict": "not-reproduced" })),
     ])
 }
 
-/// Only the real, un-refuted, high-confidence finding survives; one finder
-/// per code dimension; a distinct fresh refuter per gating finding whose
-/// prompt is not a finder's; the target reaches every prompt; the `ac`
-/// finder returning no `ac` array leaves no AC table.
-fn code_mode_drops_refuted_and_low_confidence(lib: &Lib) -> Outcome {
+/// Only what did not reproduce leaves the list; one finder per code dimension;
+/// a fresh refuter per file with a defect, whose prompt is not a finder's, and
+/// none for an observation; the target reaches every prompt; the `ac` finder
+/// returning no `ac` array leaves no AC table.
+fn code_mode_drops_not_reproduced(lib: &Lib) -> Outcome {
     let mut js = Js::open(lib)?;
     let dims = js.call("resolveReviewers", vec![json!("code")])?;
     let dim_count = dims.as_array().map_or(0, Vec::len);
     let agent = Agent::planted(code_findings(), code_verdicts());
-    let out = js.review_ok("code", &agent, ctx())?;
+    let out = js.code_review(&agent, ctx())?;
 
     check_eq!(
         ids(&out, "survivors"),
-        vec!["real-bug"],
-        "only the real finding survives"
+        vec!["real-bug", "nit"],
+        "what did not reproduce is dropped"
     );
     check_eq!(
         out["acTable"],
@@ -75,16 +74,17 @@ fn code_mode_drops_refuted_and_low_confidence(lib: &Lib) -> Outcome {
         "finder labels are distinct per dimension"
     );
     check_eq!(
-        refuters.len(),
-        2,
-        "a fresh refuter per GATING finding (the suggestion is passed through)"
+        agent.refuted_ids(),
+        ["real-bug", "false-alarm"],
+        "the observation is not checked"
     );
-    let refute_labels: std::collections::BTreeSet<_> =
-        refuters.iter().map(|c| c.label.clone()).collect();
     check_eq!(
-        refute_labels.len(),
-        refuters.len(),
-        "refuter labels are unique per finding"
+        refuters
+            .iter()
+            .map(|c| c.label.as_str())
+            .collect::<Vec<_>>(),
+        ["refute:code:c0", "refute:code:c1"],
+        "a refuter for each of the two files, named by the findings it checks"
     );
     check!(
         refuters
@@ -102,22 +102,18 @@ fn code_mode_drops_refuted_and_low_confidence(lib: &Lib) -> Outcome {
     let survivor = find(&out, "survivors", "real-bug")
         .cloned()
         .unwrap_or_default();
+    let as_reported = defect("real-bug", json!({}));
     check_eq!(
-        survivor["severity"],
-        json!("blocking"),
-        "survivor keeps its severity"
-    );
-    check_eq!(
-        survivor["confidence"],
-        json!(90),
-        "survivor keeps the finder's confidence"
+        merge(&[survivor.clone(), as_reported]),
+        survivor,
+        "a survivor keeps what its reviewer reported"
     );
     Ok(())
 }
 
 #[test]
-fn code_mode_drops_refuted_and_low_confidence_findings() {
-    run_real(code_mode_drops_refuted_and_low_confidence);
+fn code_mode_drops_findings_that_do_not_reproduce() {
+    run_real(code_mode_drops_not_reproduced);
 }
 
 fn survival_rule(lib: &Lib) -> Outcome {
@@ -273,19 +269,19 @@ fn plan_mode_battery() {
 }
 
 fn deterministic(lib: &Lib, mode: &str) -> Outcome {
-    let (findings, verdicts) = if mode == "code" {
-        (code_findings(), code_verdicts())
-    } else {
-        (plan_findings(), plan_verdicts())
+    let run = || {
+        let mut js = Js::open(lib)?;
+        if mode == "code" {
+            js.code_review(&Agent::planted(code_findings(), code_verdicts()), ctx())
+        } else {
+            js.review_ok(
+                mode,
+                &Agent::planted(plan_findings(), plan_verdicts()),
+                ctx(),
+            )
+        }
     };
-    let mut a = Js::open(lib)?;
-    let first = a.review_ok(
-        mode,
-        &Agent::planted(findings.clone(), verdicts.clone()),
-        ctx(),
-    )?;
-    let mut b = Js::open(lib)?;
-    let second = b.review_ok(mode, &Agent::planted(findings, verdicts), ctx())?;
+    let (first, second) = (run()?, run()?);
     check_eq!(
         first.to_string(),
         second.to_string(),
@@ -336,29 +332,41 @@ fn thrown_finder_drops_only_its_dimension() {
 fn crashed_refuter_keeps_finding() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        let base = Agent::planted(
-            plant(&[(
-                "correctness",
-                json!([{ "id": "infra", "concern": "correctness", "severity": "blocking", "confidence": 90, "what_fails": "real bug" }]),
-            )]),
-            json!({}),
-        );
-        let agent = Agent::scripted(move |call| {
-            if call.label.starts_with("refute:") {
-                return Reply::Throw("boom refuter".to_owned());
-            }
-            base.reply_for(call)
-        });
-        let out = js.review_ok("code", &agent, ctx())?;
+        let crashing = |findings: Value| {
+            let base = Agent::planted(findings, json!({}));
+            Agent::scripted(move |call| {
+                if call.label.starts_with("refute:") {
+                    return Reply::Throw("boom refuter".to_owned());
+                }
+                base.reply_for(call)
+            })
+        };
+        let agent = crashing(plant(&[(
+            "correctness",
+            json!([defect("infra", json!({}))]),
+        )]));
+        let out = js.code_review(&agent, ctx())?;
+        let kept = find(&out, "survivors", "infra")
+            .cloned()
+            .unwrap_or_default();
         check_eq!(
-            ids(&out, "survivors"),
-            vec!["infra"],
-            "a refuter crash keeps the finding"
+            kept["disposition"],
+            json!("could-not-run"),
+            "code: a refuter crash keeps the finding, unchecked: {out}"
         );
+        check!(
+            kept["found"]
+                .as_str()
+                .is_some_and(|f| f.contains("boom refuter")),
+            "code: with the error: {kept}"
+        );
+
+        let agent = crashing(plan_findings());
+        let out = js.review_ok("plan", &agent, ctx())?;
         check_eq!(
-            find(&out, "survivors", "infra").map(|f| f["refuterError"].clone()),
+            find(&out, "survivors", "vague-step").map(|f| f["refuterError"].clone()),
             Some(json!(true)),
-            "and marks it refuterError"
+            "plan: it is kept and marked refuterError"
         );
         Ok(())
     });
@@ -422,27 +430,35 @@ fn finder_schema_accepts_category() {
                 .map(|c| c.opts["schema"].clone())
                 .unwrap_or_default()
         };
-        for finding in finding_schemas(&schema_of("find:code:correctness")) {
-            check_eq!(
-                finding["properties"]["category"]["type"],
-                json!("string"),
-                "a FINDING may carry a `category` string"
-            );
-            check_eq!(
-                finding["required"],
-                json!(["id", "concern", "severity", "confidence", "what_fails"]),
-                "`category` is optional: the required set is unchanged"
-            );
-            check_eq!(
-                finding["properties"]["severity"]["enum"],
-                json!(["blocking", "concern", "suggestion"]),
-                "the severity vocabulary is the three-value contract"
-            );
+        for (dim, kinds) in [
+            ("correctness", json!(["defect", "violation", "observation"])),
+            (
+                "architecture",
+                json!(["defect", "violation", "structural", "observation"]),
+            ),
+        ] {
+            for finding in finding_schemas(&schema_of(&format!("find:code:{dim}"))) {
+                check_eq!(
+                    finding["properties"]["category"]["type"],
+                    json!("string"),
+                    "{dim}: a finding may carry a `category` string"
+                );
+                check_eq!(
+                    finding["required"],
+                    json!(["id", "kind", "concern", "location", "what_fails"]),
+                    "{dim}: `category` is optional"
+                );
+                check_eq!(
+                    finding["properties"]["kind"]["enum"],
+                    kinds,
+                    "{dim}: the kinds this reviewer may report"
+                );
+            }
         }
         check_eq!(
             schema_of("find:code:ac")["properties"]["findings"],
             schema_of("find:code:correctness")["properties"]["findings"],
-            "the ac reviewer's narrative findings share the FINDING shape"
+            "the ac reviewer's narrative findings share the finding shape"
         );
         let outcome = js.call(
             "classifyPlanOutcome",
@@ -485,7 +501,6 @@ fn ac_finder_dispatched_with_ac_review_schema() {
             "the FAIL row is resolved intact as the AC table"
         );
         let ac_schema = js.get("AC_REVIEW_SCHEMA")?;
-        let findings_schema = js.get("FINDINGS_SCHEMA")?;
         let ac_call = agent.calls_with("find:code:ac");
         check_eq!(ac_call.len(), 1, "the ac finder was dispatched once");
         check_eq!(
@@ -494,10 +509,9 @@ fn ac_finder_dispatched_with_ac_review_schema() {
             "the ac finder is dispatched with AC_REVIEW_SCHEMA"
         );
         let other = agent.calls_with("find:code:correctness");
-        check_eq!(
-            other[0].opts["schema"],
-            findings_schema,
-            "other finders get FINDINGS_SCHEMA"
+        check!(
+            other[0].opts["schema"]["properties"].get("ac").is_none(),
+            "no other finder is asked for a table"
         );
 
         let plan = js.review_ok(
@@ -674,33 +688,38 @@ fn all_null_finders_reject_without_model() {
     });
 }
 
-/// A premise for the `security` finding `s`, and everything a verdict on it
-/// may say.
+/// The document of the premise the citing tests name.
 const TRUST: &str = "docs/guidance/trust.md";
 
-fn security_finding(extra: serde_json::Value) -> serde_json::Value {
-    let mut f = json!({ "id": "s", "concern": "security", "severity": "blocking",
-                        "confidence": 90, "what_fails": "a local user can read it",
-                        "assumed_attacker": "another account on this machine" });
-    for (k, v) in extra.as_object().into_iter().flatten() {
-        f[k] = v.clone();
-    }
-    f
+const ATTACKER: &str = "another account on this machine";
+
+/// The `security` reviewer's defect `s`, plus `extra`.
+fn security_finding(extra: Value) -> Value {
+    let named = json!({ "concern": "security", "assumed_attacker": ATTACKER });
+    defect("s", merge(&[named, extra]))
+}
+
+/// A plan reviewer's blocking finding `s`, plus `extra`.
+fn plan_finding(extra: Value) -> Value {
+    let base = json!({ "id": "s", "concern": "architectural-fit", "severity": "blocking",
+                       "confidence": 90, "what_fails": "a local user can read it",
+                       "assumed_attacker": ATTACKER });
+    merge(&[base, extra])
 }
 
 #[test]
-fn a_finding_that_arrives_with_a_citation_gets_no_refuter() {
+fn a_plan_finding_that_arrives_with_a_citation_gets_no_refuter() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let premise = json!({ "document": TRUST, "anchor": "TRUST-1" });
-        let run = |js: &mut Js, extra: serde_json::Value, budget: serde_json::Value| {
+        let run = |js: &mut Js, extra: Value, budget: Value| {
             let agent = Agent::planted(
-                plant(&[("security", json!([security_finding(extra)]))]),
+                plant(&[("architectural-fit", json!([plan_finding(extra)]))]),
                 plant(&[("s", json!({ "refuted": true, "confidence": 99 }))]),
             );
             let mut context = ctx();
             context["maxRefutations"] = budget;
-            let out = js.review_ok("code", &agent, context)?;
+            let out = js.review_ok("plan", &agent, context)?;
             Ok::<_, Failure>((out, agent.refuted_ids()))
         };
         // A budget of 0 would pass a gating finding through for cost; this one
@@ -710,11 +729,7 @@ fn a_finding_that_arrives_with_a_citation_gets_no_refuter() {
         let s = find(&out, "survivors", "s").cloned().unwrap_or_default();
         check_eq!(s["severity"], json!("blocking"), "the reported severity");
         check_eq!(s["premise"], premise, "the citation");
-        check_eq!(
-            s["assumed_attacker"],
-            json!("another account on this machine"),
-            "the attacker"
-        );
+        check_eq!(s["assumed_attacker"], json!(ATTACKER), "the attacker");
         check_eq!(s["unrefutedReason"], json!("non-gating"), "why ungraded");
         check_eq!(out["budget"]["gating"], json!(0), "it consumes no budget");
 
@@ -737,58 +752,97 @@ fn a_finding_that_arrives_with_a_citation_gets_no_refuter() {
 }
 
 #[test]
+fn a_code_finding_that_arrives_with_a_citation_is_an_observation() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let premise = json!({ "document": TRUST, "anchor": "TRUST-1" });
+        let of_kind = |kind: &str, extra: Value| match kind {
+            "violation" => violation("s", "docs/rules.md", extra),
+            _ => security_finding(extra),
+        };
+        for kind in ["defect", "violation"] {
+            let run = |js: &mut Js, cited: Value| {
+                let f = of_kind(kind, json!({ "premise": cited }));
+                let agent = Agent::planted(plant(&[("security", json!([f]))]), json!({}));
+                let out = js.code_review(&agent, ctx())?;
+                let s = find(&out, "survivors", "s").cloned().unwrap_or_default();
+                Ok::<_, Failure>((s, agent.refuted_ids()))
+            };
+            let (s, checked) = run(&mut js, premise.clone())?;
+            check!(checked.is_empty(), "{kind}: no refuter: {checked:?}");
+            check_eq!(
+                (&s["disposition"], &s["claimedKind"], &s["premise"]),
+                (&json!("observation"), &json!(kind), &premise),
+                "{kind}: {s}"
+            );
+            // A citation with no anchor is none.
+            let (s, checked) = run(&mut js, json!({ "document": TRUST }))?;
+            check_eq!(checked, ["s"], "{kind}: checked like any other");
+            check_eq!(s["kind"], json!(kind), "{kind}: and still one: {s}");
+        }
+        Ok(())
+    });
+}
+
+#[test]
 fn a_refuters_citation_joins_the_finding_and_never_refutes_it() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let premise = json!({ "document": TRUST, "anchor": "TRUST-1" });
-        for (verdict, survives, cites) in [
-            (
-                json!({ "refuted": false, "confidence": 90, "premise": premise }),
-                true,
-                true,
-            ),
-            (
-                json!({ "refuted": true, "confidence": 90, "premise": premise }),
-                true,
-                true,
-            ),
-            (
-                json!({ "refuted": true, "confidence": 90, "premise": { "document": TRUST, "anchor": "" } }),
-                false,
-                false,
-            ),
-            (
-                json!({ "refuted": false, "confidence": 90, "premise": { "document": TRUST } }),
-                true,
-                false,
-            ),
+        let blank = json!({ "document": TRUST, "anchor": "" });
+        let none = json!({ "document": TRUST });
+        for (upheld, cited, survives, cites) in [
+            (true, &premise, true, true),
+            (false, &premise, true, true),
+            (false, &blank, false, false),
+            (true, &none, true, false),
         ] {
-            let agent = Agent::planted(
-                plant(&[("security", json!([security_finding(json!({}))]))]),
-                plant(&[("s", verdict.clone())]),
-            );
-            let out = js.review_ok("code", &agent, ctx())?;
-            check_eq!(agent.refuted_ids(), vec!["s"], "{verdict}: graded once");
-            let s = find(&out, "survivors", "s").cloned();
-            check_eq!(s.is_some(), survives, "{verdict}: kept");
-            let s = s.unwrap_or_default();
-            if cites {
-                check_eq!(s["premise"], premise, "{verdict}: carries the citation");
-                check!(
-                    s.get("unrefuted").is_none(),
-                    "{verdict}: it was graded: {s}"
+            // The two modes say it differently: a flag, or a verdict.
+            let said = |mode: &str| {
+                if mode == "code" {
+                    let verdict = if upheld {
+                        "confirmed"
+                    } else {
+                        "not-reproduced"
+                    };
+                    json!({ "verdict": verdict, "premise": cited })
+                } else {
+                    json!({ "refuted": !upheld, "confidence": 90, "premise": cited })
+                }
+            };
+            for mode in ["code", "plan"] {
+                let what = format!("{mode}, upheld {upheld}, {cited}");
+                let verdicts = plant(&[("s", said(mode))]);
+                let (agent, out) = if mode == "code" {
+                    let found = plant(&[("security", json!([security_finding(json!({}))]))]);
+                    let agent = Agent::planted(found, verdicts);
+                    let out = js.code_review(&agent, ctx())?;
+                    (agent, out)
+                } else {
+                    let found = plant(&[("architectural-fit", json!([plan_finding(json!({}))]))]);
+                    let agent = Agent::planted(found, verdicts);
+                    let out = js.review_ok("plan", &agent, ctx())?;
+                    (agent, out)
+                };
+                check_eq!(agent.refuted_ids(), vec!["s"], "{what}: graded once");
+                let s = find(&out, "survivors", "s").cloned();
+                check_eq!(s.is_some(), survives, "{what}: kept");
+                let s = s.unwrap_or_default();
+                check_eq!(
+                    s.get("premise"),
+                    cites.then_some(&premise),
+                    "{what}: the citation: {s}"
                 );
-            } else {
-                check!(s.get("premise").is_none(), "{verdict}: cites nothing: {s}");
+                check!(s.get("unrefuted").is_none(), "{what}: it was graded: {s}");
+                check_eq!(
+                    js.call(
+                        "hasBlocking",
+                        vec![out["survivors"].clone(), json!("large")]
+                    )?,
+                    json!(survives && !cites),
+                    "{what}: gates"
+                );
             }
-            check_eq!(
-                js.call(
-                    "hasBlocking",
-                    vec![out["survivors"].clone(), json!("large")]
-                )?,
-                json!(survives && !cites),
-                "{verdict}: gates"
-            );
         }
         Ok(())
     });
@@ -806,16 +860,16 @@ fn a_verdict_can_cite_a_premise_and_a_settled_comment() {
             plant(&[("security", json!([security_finding(json!({}))]))]),
             plant(&[(
                 "s",
-                json!({ "refuted": true, "confidence": 90, "premise": premise, "repeats": link }),
+                json!({ "verdict": "not-reproduced", "premise": premise, "repeats": link }),
             )]),
         );
         let mut context = ctx();
         context["settled"] = json!({ "command": "true", "comments": [link] });
-        let out = js.review_ok("code", &agent, context)?;
+        let out = js.code_review(&agent, context)?;
         let s = find(&out, "survivors", "s").cloned().unwrap_or_default();
         check_eq!(
-            (&s["premise"], &s["repeats"]),
-            (&premise, &json!(link)),
+            (&s["premise"], &s["repeats"], &s["disposition"]),
+            (&premise, &json!(link), &json!("observation")),
             "{out}"
         );
         Ok(())
@@ -900,13 +954,9 @@ fn validate(
 /// The findings the nesting tests plant, by reviewer.
 fn planted_for(dim: &str) -> Value {
     match dim {
-        "correctness" => json!([
-            { "id": "bug", "concern": "correctness", "severity": "blocking", "confidence": 90, "what_fails": "off-by-one" }
-        ]),
+        "correctness" => json!([defect("bug", json!({}))]),
         "security" => json!([security_finding(json!({}))]),
-        "ac" => json!([
-            { "id": "note", "concern": "ac", "severity": "concern", "confidence": 85, "what_fails": "one case is untested" }
-        ]),
+        "ac" => json!([observation("note", json!({ "concern": "ac" }))]),
         _ => json!([]),
     }
 }
@@ -939,10 +989,10 @@ fn a_doubly_nested_findings_reply_reviews_like_the_flat_one() {
                 Label::Find { dim, .. } => {
                     Reply::Value(finder_reply(&dim, maybe_nested(planted_for(&dim), nested)))
                 }
-                Label::Refute { .. } => Reply::Value(json!({ "refuted": false, "confidence": 90 })),
+                Label::Refute { .. } => bundle_reply(&json!({}), call),
                 _ => Reply::Null,
             });
-            let out = js.review_ok("code", &agent, ctx())?;
+            let out = js.code_review(&agent, ctx())?;
             for dim in ["correctness", "security", "ac"] {
                 let reply = finder_reply(dim, maybe_nested(planted_for(dim), nested));
                 let verdict = validate(&mut js, lib, &agent, &format!("find:code:{dim}"), &reply)?;
@@ -999,9 +1049,7 @@ fn a_nested_reply_is_unwrapped_on_the_retry_and_the_cross_pass() {
                         Label::Find { dim, .. } | Label::CrossFind { dim } => {
                             Reply::Value(finder_reply(&dim, json!([])))
                         }
-                        Label::Refute { .. } => {
-                            Reply::Value(json!({ "refuted": false, "confidence": 90 }))
-                        }
+                        Label::Refute { .. } => bundle_reply(&json!({}), call),
                         _ => Reply::Null,
                     }
                 });
@@ -1009,7 +1057,7 @@ fn a_nested_reply_is_unwrapped_on_the_retry_and_the_cross_pass() {
                 if cross {
                     context["crossFindModel"] = json!("other-provider");
                 }
-                results.push(js.review_ok("code", &agent, context)?);
+                results.push(js.code_review(&agent, context)?);
             }
             check_eq!(
                 results[0]["survivors"].as_array().map(Vec::len),

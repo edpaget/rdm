@@ -182,14 +182,24 @@ may not go there: that skill never edits source files. The gate comment of a `re
 finding that gates (the one naming the unmet criterion) is handled like a whole-change
 source comment. Every route records the commit that made
 the fix: `--applied-commit` accepts a source-repo or a plan-repo SHA and stores which repository
-it resolved in. A finding marked `unrefutedReason: budget` was never
-graded, so its reply says so explicitly on either branch. A finding that repeats a comment already
+it resolved in. What a code finding's comment asks for follows from its `disposition`. A `confirmed`
+one is fixed. An `out-of-scope` one is closed `wont-fix` as future work. An `advisory` one or an
+`observation` is fixed when the fix is small, else filed or closed with a reason, and never uses up a
+rework round of its own. A `could-not-run` one beside a finding that gates goes to the implementer as
+unverified. A review whose only open question is a `could-not-run` claim escalates, and a person
+decides. A finding that repeats a comment already
 settled on the item is persisted with a `Repeats:` line naming that comment; it does not gate, and
 triage closes it `wont-fix` by reference to that comment once it has confirmed the match.
 A comment marked `disposition: correction` is a narrower claim a refuter verified while rejecting a
 finding: it never gates, and triage fixes it when the fix is small, files it, or closes it `wont-fix`
 with a reason. A finding that did not survive is on the review too, as a comment already closed when
 the review was written, and triage skips it.
+
+**Reproductions run in a throwaway worktree.** A claimed defect counts only when a refuter
+reproduced it. The dispatch always opts in to that, because it reviews its own implementer's commits:
+it picks a `worktreeId` for each engine call, passes the project's review rules beside it, and removes
+the worktree as soon as the engine returns. The condition for opting in, and what remains at risk, are
+in [`docs/workflow-schemas.md`](workflow-schemas.md) § "Who may let a review run the change's code".
 
 **Re-review by rule.** After triage the orchestrator does not choose what to review again. It
 calls the code-review engine once more with the item's latest change review as `prior` (its id,

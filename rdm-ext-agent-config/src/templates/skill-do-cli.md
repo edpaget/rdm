@@ -49,7 +49,8 @@ Workflow calls don't block on a prompt.
 
 `--plan-only`, `--max-plan-revise N`, `--max-code-rework N`, `--max-refutations N`, `--models <preset>`,
 `--rdm-bin <path>` and `--project <name>` are passed straight through — the orchestrator resolves the
-last two into its own `rdmBin` and `<proj-flag>` placeholders.
+last two into its own `rdmBin` and `<proj-flag>` placeholders. `--max-refutations` bounds the plan
+review only; a code review checks every claim.
 
 `--models <preset>` — optional. The name of a model preset for this run. When given, every
 `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and

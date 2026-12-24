@@ -14,6 +14,12 @@ Both the archive and the corpus are local artifacts. They hold other projects'
 code, plans and paths, so they live outside this repository and are never
 committed.
 
+**Code findings are replayed under the contract they were recorded with.** The corpus holds
+one severity-graded finding with one `refuted` verdict for each refuter call. Since a
+code finding has a `kind` and its refuter answers for several at once, new code reviews
+add nothing: the miner skips such a call as `bundled-verdicts`. Plan reviews are mined
+as before.
+
 Next step: `label-refuter-corpus` labels the corpus with a stronger judge,
 calibrated on its dispositioned findings; see
 [refuter-precision.md](refuter-precision.md).

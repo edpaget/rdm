@@ -4,14 +4,20 @@
 use rdm_devtools::workflow::Host;
 use serde_json::{Value, json};
 
-use crate::support::{Agent, Failure, Js, Outcome, Reply, run_real};
+use crate::support::{Agent, Failure, Js, Outcome, Reply, bundle_reply, defect, merge, run_real};
 
 fn classify(js: &mut Js, input: Value) -> Result<Value, Failure> {
     js.call("classifyOutcome", vec![input])
 }
 
+/// A blocking plan finding.
 fn blocker() -> Value {
     json!([{ "id": "x", "severity": "blocking", "confidence": 90, "what_fails": "boom" }])
+}
+
+/// A code finding that ended as `disposition`.
+fn graded(kind: &str, disposition: &str) -> Value {
+    json!({ "id": "x", "kind": kind, "disposition": disposition, "what_fails": "boom" })
 }
 
 #[test]
@@ -24,6 +30,7 @@ fn classify_outcome_and_status_mapping() {
             "the outcome vocabulary"
         );
         let b = blocker();
+        let gates = json!([graded("defect", "confirmed")]);
         let cases = [
             (
                 json!({ "planFindings": b }),
@@ -31,9 +38,9 @@ fn classify_outcome_and_status_mapping() {
                 "a blocking plan finding escalates",
             ),
             (
-                json!({ "planFindings": [], "codeReviews": [b, b] }),
+                json!({ "planFindings": [], "codeReviews": [gates, gates] }),
                 "rework",
-                "a blocking finding on the last round is rework",
+                "a finding that gates on the last round is rework",
             ),
             (
                 json!({ "planFindings": [], "codeReviews": [[]] }),
@@ -41,9 +48,9 @@ fn classify_outcome_and_status_mapping() {
                 "a clean review is reviewed",
             ),
             (
-                json!({ "planFindings": [], "codeFindings": b, "maxRework": 0 }),
+                json!({ "planFindings": [], "codeFindings": gates, "maxRework": 0 }),
                 "rework",
-                "budget 0 with a blocking first pass is rework",
+                "budget 0 with a first pass that gates is rework",
             ),
         ];
         for (input, want, why) in cases {
@@ -241,7 +248,7 @@ fn deferred_ac_agent(findings: Value) -> Agent {
         } else if call.label.starts_with("find:") {
             Reply::Value(json!({ "findings": [] }))
         } else if call.label.starts_with("refute:") {
-            Reply::Value(json!({ "refuted": false, "confidence": 92 }))
+            bundle_reply(&json!({}), call)
         } else {
             Reply::Throw(format!("unexpected agent label: {}", call.label))
         }
@@ -249,8 +256,7 @@ fn deferred_ac_agent(findings: Value) -> Agent {
 }
 
 fn deferred_ac_outcome(js: &mut Js, findings: Value) -> Result<(Value, Value), Failure> {
-    let out = js.review_ok(
-        "code",
+    let out = js.code_review(
         &deferred_ac_agent(findings),
         json!({ "target": "task widget/deferred-ac" }),
     )?;
@@ -264,22 +270,21 @@ fn deferred_ac_outcome(js: &mut Js, findings: Value) -> Result<(Value, Value), F
 }
 
 #[test]
-fn blocking_ac_finding_forces_rework_with_all_pass_table() {
+fn confirmed_ac_defect_forces_rework_with_all_pass_table() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
         let (out, outcome) = deferred_ac_outcome(
             &mut js,
-            json!([{ "id": "deferred-ac", "concern": "ac", "severity": "blocking", "confidence": 90,
-                     "what_fails": "Acceptance criterion \"Feature X ships fully configurable\" is deferred as a follow-up." }]),
+            json!([defect("not-configurable", json!({ "concern": "ac" }))]),
         )?;
         check!(
-            crate::support::ids(&out, "survivors").contains(&"deferred-ac".to_owned()),
-            "the blocking ac finding survives refutation"
+            crate::support::ids(&out, "survivors").contains(&"not-configurable".to_owned()),
+            "the ac reviewer's defect is confirmed"
         );
         check_eq!(
             outcome,
             json!("rework"),
-            "a surviving blocking ac finding forces rework through an all-PASS table"
+            "which forces rework through an all-PASS table"
         );
 
         // Negative control: the same table and no findings-array entry.
@@ -320,6 +325,8 @@ fn classify_outcome_completeness_cases() {
             json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": ac, "budget": { "passedThroughBudget": 1 } } }),
             json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": ac,
                     "survivors": [{ "severity": "concern", "refuterError": true }] } }),
+            json!({ "codeReviews": [[graded("defect", "could-not-run")]],
+                    "evidence": { "criteria": criteria, "coverage": complete, "acTable": ac } }),
         ];
         for (i, input) in escalated.into_iter().enumerate() {
             check_eq!(
@@ -330,7 +337,9 @@ fn classify_outcome_completeness_cases() {
         }
         let reviewed = [
             json!({ "codeReviews": [[]], "evidence": { "criteria": criteria, "coverage": complete, "acTable": ac,
-                    "survivors": [{ "severity": "suggestion", "unrefuted": true, "unrefutedReason": "non-gating" }] } }),
+                    "survivors": [graded("observation", "observation")] } }),
+            json!({ "codeReviews": [[graded("violation", "could-not-run")]],
+                    "evidence": { "criteria": criteria, "coverage": complete, "acTable": ac } }),
             json!({ "codeReviews": [[]], "evidence": { "criteria": criteria,
                     "coverage": { "complete": false, "last": complete }, "acTable": ac } }),
         ];
@@ -514,6 +523,11 @@ fn follow_up_evidence_needs_no_ac_table() {
                 "a follow-up survivor whose refuter crashed",
             ),
             (
+                json!({ "coverage": coverage(json!({})), "budget": {}, "acTable": null,
+                        "survivors": [merge(&[graded("structural", "could-not-run"), json!({ "found": "no reply" })])] }),
+                "a follow-up with a structural claim nobody checked",
+            ),
+            (
                 json!({ "coverage": coverage(json!({ "followUp": Host::undefined() })), "budget": {},
                         "acTable": null, "survivors": [] }),
                 "a round that is not a follow-up still needs its AC table",
@@ -528,7 +542,7 @@ fn follow_up_evidence_needs_no_ac_table() {
             check_eq!(
                 classify(
                     &mut js,
-                    json!({ "codeReviews": [[]], "acTable": null, "evidence": evidence })
+                    json!({ "codeReviews": [evidence["survivors"]], "acTable": null, "evidence": evidence })
                 )?,
                 json!("escalated"),
                 "{why} escalates"
@@ -538,7 +552,7 @@ fn follow_up_evidence_needs_no_ac_table() {
     });
 }
 
-/// A finding that repeats a settled comment keeps its severity and gates
+/// A plan finding that repeats a settled comment keeps its severity and gates
 /// nothing, at any tier, and is ranked and summarized as one that does not.
 #[test]
 fn a_repeat_of_a_settled_comment_denies_a_finding_its_gating_power() {
@@ -555,15 +569,15 @@ fn a_repeat_of_a_settled_comment_denies_a_finding_its_gating_power() {
         let link = json!("rdm:review/2026-01-01-1200-ab12#c3");
         for (repeats, downgraded) in [(link.clone(), true), (Value::Null, false)] {
             for (tier, severity, unfixed) in [
-                ("small", "blocking", "rework"),
-                ("medium", "blocking", "rework"),
-                ("large", "blocking", "rework"),
-                ("large", "concern", "rework"),
+                ("small", "blocking", "escalated"),
+                ("medium", "blocking", "escalated"),
+                ("large", "blocking", "escalated"),
+                ("large", "concern", "escalated"),
                 ("medium", "concern", "reviewed"),
             ] {
                 let f = finding("s", severity, &repeats);
                 check_eq!(
-                    classify(&mut js, json!({ "tier": tier, "codeReviews": [[f]] }))?,
+                    classify(&mut js, json!({ "tier": tier, "planFindings": [f] }))?,
                     json!(if downgraded { "reviewed" } else { unfixed }),
                     "{tier}, {severity}, {repeats}"
                 );
@@ -572,8 +586,8 @@ fn a_repeat_of_a_settled_comment_denies_a_finding_its_gating_power() {
         let again = finding("again", "blocking", &link);
         let gates = finding("gates", "blocking", &Value::Null);
         check_eq!(
-            classify(&mut js, json!({ "codeReviews": [[again, gates]] }))?,
-            json!("rework"),
+            classify(&mut js, json!({ "planFindings": [again, gates] }))?,
+            json!("escalated"),
             "a repeat does not hide a finding that gates"
         );
         let minor = finding("minor", "suggestion", &Value::Null);
@@ -594,8 +608,8 @@ fn a_repeat_of_a_settled_comment_denies_a_finding_its_gating_power() {
     });
 }
 
-/// A finding that cites a premise keeps its severity and gates nothing, at
-/// any tier and in either mode; a citation with no anchor changes nothing.
+/// A plan finding that cites a premise keeps its severity and gates nothing, at
+/// any tier; a citation with no anchor changes nothing.
 #[test]
 fn a_premise_citation_denies_a_finding_its_gating_power() {
     run_real(|lib| {
@@ -622,16 +636,16 @@ fn a_premise_citation_denies_a_finding_its_gating_power() {
         ] {
             let of = |gates: &str| if downgraded { "reviewed" } else { gates }.to_owned();
             for (tier, severity, unfixed) in [
-                ("medium", "blocking", "rework"),
-                ("large", "blocking", "rework"),
-                ("large", "concern", "rework"),
+                ("medium", "blocking", "escalated"),
+                ("large", "blocking", "escalated"),
+                ("large", "concern", "escalated"),
                 ("medium", "concern", "reviewed"),
             ] {
                 let f = finding("s", severity, "security", &premise);
                 check_eq!(
-                    classify(&mut js, json!({ "tier": tier, "codeReviews": [[f]] }))?,
+                    classify(&mut js, json!({ "tier": tier, "planFindings": [f] }))?,
                     json!(of(unfixed)),
-                    "code, {tier}, {severity}, {premise}"
+                    "{tier}, {severity}, {premise}"
                 );
             }
             for (concern, unfixed) in [
@@ -644,7 +658,7 @@ fn a_premise_citation_denies_a_finding_its_gating_power() {
                         vec![json!([finding("s", "blocking", concern, &premise)])]
                     )?,
                     json!(of(unfixed)),
-                    "plan, {concern}, {premise}"
+                    "{concern}, {premise}"
                 );
             }
         }

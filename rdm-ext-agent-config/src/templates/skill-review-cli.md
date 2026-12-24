@@ -12,13 +12,13 @@ allowed-tools:
   - Workflow
 ---
 
-Review the implementation of an rdm phase or task. `$ARGUMENTS` should be `<roadmap-slug> <phase-number>` for a phase, or `--task <task-slug>` for a task, optionally followed by `--max-refutations N` (the per-run refutation budget; see step 4) and/or `--models <preset>` (see step 1.1).
+Review the implementation of an rdm phase or task. `$ARGUMENTS` should be `<roadmap-slug> <phase-number>` for a phase, or `--task <task-slug>` for a task, optionally followed by `--run-reproductions` (see step 1.4) and/or `--models <preset>` (see step 1.1).
 
-The review runs as a pipeline: **find → refute → filter → verdict → act → gate**. Findings of a **gating** severity are never surfaced, fixed, or acted on until a *separate* agent has tried to refute them; a non-gating `suggestion` is passed through marked `unrefuted: true` and acted on under the un-refuted disposition rule (§ Act). The agent that finds an issue is never the agent that confirms it.
+The review runs as a pipeline: **find → check → verdict → act → gate**. A finding holds the work back only when a *separate* agent has confirmed it: a defect by running its reproduction, a broken rule or a structural problem by reading what it cites. An observation is recorded and never checked. The agent that finds an issue is never the agent that confirms it.
 
 The specification of that pipeline — which dimensions run, how findings are graded, and what each outcome means — is **generated from the canonical review source** and is identical across every rdm surface (the interactive skill, `rdm-dispatch-phase`, and `rdm-autopilot`). It appears under "Review specification" below.
 
-The dimension-finding and per-finding-refuting mechanics (step 2 below) are performed deterministically by the `rdm-wf-review-refute-fix` Workflow (`.claude/workflows/rdm-wf-review-refute-fix.js`, provisioned automatically by `rdm agent-config claude --skills`) — this skill does not re-derive them by hand. It stays interactive: this skill, not the workflow, presents the report to you for discussion, decides how to act on findings, and owns the status gate. The workflow is invoked with `gate: false` — it is a read-only find/verdict pass; this skill performs the actual source-bound status write itself, in step 5 (Gate).
+The finding and checking mechanics (step 2 below) are performed deterministically by the `rdm-wf-review-refute-fix` Workflow (`.claude/workflows/rdm-wf-review-refute-fix.js`, provisioned automatically by `rdm agent-config claude --skills`) — this skill does not re-derive them by hand. It stays interactive: this skill, not the workflow, presents the report to you for discussion, decides how to act on findings, and owns the status gate. The workflow is invoked with `gate: false` — it is a read-only find/verdict pass; this skill performs the actual source-bound status write itself, in step 5 (Gate).
 
 ## Steps
 
@@ -27,8 +27,8 @@ The dimension-finding and per-finding-refuting mechanics (step 2 below) are perf
 1. **Parse arguments**: determine whether this is a phase review or task review from `$ARGUMENTS`.
    - If the first argument is `--task`, the next argument is a task slug.
    - Otherwise, the first argument is a roadmap slug and the second is a phase number.
-   - Strip `--max-refutations N` (and its value) before reading the target; keep `N` for step 4.
-   - Strip `--models <preset>` (and its value) before reading the target; keep it for step 4. `--models <preset>` — optional. The name of a model preset for this run. When given, every `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show` for the selectable names). The name is passed through verbatim and never interpreted here; an unknown name fails at the first resolve with rdm's own error.
+   - Strip `--run-reproductions` before reading the target; it answers the question of step 4. An agent that starts this skill passes it on only when its user gave it.
+   - Strip `--models <preset>` (and its value) before reading the target; keep it for step 5. `--models <preset>` — optional. The name of a model preset for this run. When given, every `rdm model resolve` this skill runs carries `--preset <preset>`; when absent, no flag is added and `RDM_MODEL_PRESET` / the `[models] preset` key still select (see `rdm model show` for the selectable names). The name is passed through verbatim and never interpreted here; an unknown name fails at the first resolve with rdm's own error.
 2. **Read the acceptance criteria**:
    - For a phase: `rdm phase show <phase-number> --roadmap <slug> {proj_flag}`
    - For a task: `rdm task show <slug> {proj_flag}`
@@ -56,31 +56,47 @@ The dimension-finding and per-finding-refuting mechanics (step 2 below) are perf
    ```
 
    It prints one entry per comment resolved `wont-fix` on the item's earlier change reviews. The `comment` of each, a link like `rdm:review/<id>#c<n>`, goes into the workflow's `settled` argument as printed.
-4. **Resolve the three review profiles** — a model plus a reasoning effort each — so every finder, refuter and the consolidator runs on an explicitly resolved profile, never the inherited session model. `<preset-flag>` below is ` --preset <preset>` when `--models` was given, otherwise nothing at all (never an empty `--preset` value):
+
+   And read which rules the project's review guidance holds, as they were at the resolved base, from the resolved path:
+
+   ```bash
+   rdm guidance list --stage review --at <resolved base> {proj_flag} --format json
+   ```
+
+   Each entry of `documents` goes into the workflow's `rules` argument as `{ path, kind }`. A broken rule holds the work back only when its document is in this list with kind `architecture`. If the command fails, say so and omit the key: broken rules are then recorded as advice.
+4. **Settle who wrote the change.** To confirm a defect, a refuter runs its reproduction, and with it the change's own code, on this machine with your user's rights and **without a sandbox**. That is allowed only when **every commit of the range was written by someone who can push to the project's source repository, or by an agent working for one**. Only the user can say so:
+
+   - `--run-reproductions`, or the user having said it in this conversation, is a yes.
+   - Otherwise list the commits of the range with their authors (`git -C <resolved path> log --format='%h %an %s' <resolved base>..<resolved head>`) and ask that question once, saying what a yes allows.
+   - Only a clear yes opts in. A no, "not sure", no answer, or a session where nobody can answer does not.
+
+   Do not work the answer out from author names, commit messages, the branch or a pull request's text: whoever wrote the change chose those. Say what was decided before you start the workflow. Without a yes the reproductions are withheld, a claimed defect ends the review `escalated`, and you do **not** run a withheld reproduction yourself.
+5. **Resolve the three review profiles** — a model plus a reasoning effort each — so every finder, refuter and the consolidator runs on an explicitly resolved profile, never the inherited session model. `<preset-flag>` below is ` --preset <preset>` when `--models` was given, otherwise nothing at all (never an empty `--preset` value):
 
    ```bash
    rdm model resolve review-find --tier <hint><preset-flag> --format json   # {"step","host","tier","model","effort"}
    rdm model resolve review-verify<preset-flag> --format json               # default tier already floored to the top review tier
    rdm model resolve review-consolidate<preset-flag> --format json          # default tier already floored to the top review tier
-   rdm config get max_refutations --raw {proj_flag}            # SKIP when --max-refutations was given
    ```
 
    Resolution reads the `[models]` config table (per-host profiles, review floor, and per-step overrides) and the selected preset, if any, falling back to the built-in profile table when unset — run `rdm model show` to see the effective table. The workflow applies them itself: it passes the model and effort into every finder and refuter agent it dispatches.
 
-### 2. Review — invoke the canonical pipeline (find → refute → verdict)
+### 2. Review — invoke the canonical pipeline (find → check → verdict)
 
-Invoke the `rdm-wf-review-refute-fix` Workflow tool to run the reviewer-finding and per-finding-refuting mechanics — **Review specification § Reviewers / Find / Refute / Filter & consolidate / Verdict** below describe exactly what it does, so you can explain the result, but you do not perform those steps by hand:
+Invoke the `rdm-wf-review-refute-fix` Workflow tool to find and check — **Review specification § Reviewers / Find / Consolidate / Check / Disposition / Verdict** below describe exactly what it does, so you can explain the result, but you do not perform those steps by hand:
 
 ```
 Workflow: rdm-wf-review-refute-fix
-args: { mode: "code", roadmap: "<slug>", phase: "<stem-or-number>", gate: false, rdmBin: "<rdm executable>", project: "<project>", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", maxRefutations: <resolved budget — OMIT when unset>, settled: [<every settled comment's link — OMIT when there are none>] }
+args: { mode: "code", roadmap: "<slug>", phase: "<stem-or-number>", gate: false, rdmBin: "<rdm executable>", project: "<project>", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", rules: [<{ path, kind } of every document read in step 1 — OMIT when the read failed>], worktreeId: "<fresh id — OMIT without a yes in step 1.4>", settled: [<every settled comment's link — OMIT when there are none>] }
 # or, for a task:
-args: { mode: "code", task: "<slug>", gate: false, rdmBin: "<rdm executable>", project: "<project>", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", maxRefutations: <resolved budget — OMIT when unset>, settled: [<every settled comment's link — OMIT when there are none>] }
+args: { mode: "code", task: "<slug>", gate: false, rdmBin: "<rdm executable>", project: "<project>", source: "<resolved path>", base: "<resolved base>", expectedHead: "<resolved head>", expectedBranch: "<resolved branch>", implements: "plan/<approved-plan>", findModel: "<review-find model>", findEffort: "<review-find effort>", verifyModel: "<review-verify model>", verifyEffort: "<review-verify effort>", consolidateModel: "<review-consolidate model>", consolidateEffort: "<review-consolidate effort>", rules: [<{ path, kind } of every document read in step 1 — OMIT when the read failed>], worktreeId: "<fresh id — OMIT without a yes in step 1.4>", settled: [<every settled comment's link — OMIT when there are none>] }
 ```
 
-Pass `args` as a JSON object, never a stringified value. `findModel`/`findEffort`, `verifyModel`/`verifyEffort` and `consolidateModel`/`consolidateEffort` are the `model` and `effort` fields of the three profiles resolved in step 1. Each is independently optional — an omitted model makes that judgment agent inherit the session model, an omitted effort its effort — and an effort the engine does not accept is refused before any agent runs. `maxRefutations` is the `--max-refutations` flag when given, else the trimmed output of `config get max_refutations --raw --project <project>` (which already applies `RDM_MAX_REFUTATIONS`, then `[projects.<project>] max_refutations`, then the repo-wide and then global `max_refutations` key — so pass the same `--project` this skill's other commands name, or the project layer is skipped); when that output is empty, omit the key so the engine applies its own default. `0` is legal and distinct from unset. The precedence chain is stated once, in `docs/file-formats.md` § `rdm.toml`.
+Pass `args` as a JSON object, never a stringified value. `findModel`/`findEffort`, `verifyModel`/`verifyEffort` and `consolidateModel`/`consolidateEffort` are the `model` and `effort` fields of the three profiles resolved in step 1. Each is independently optional — an omitted model makes that judgment agent inherit the session model, an omitted effort its effort — and an effort the engine does not accept is refused before any agent runs.
 
 `settled` holds the links step 1 read, all of them; omit the key when it printed `[]`. Each reviewer and refuter then reads those comments and their replies itself, and a finding that repeats one comes back naming it in `repeats` and does not gate.
+
+`worktreeId` is the opt-in of step 1.4: the id of the throwaway worktree the refuters run the reproductions in. Pass it only after a yes, and pick a fresh one for each engine call, for example with `echo "review-$(date +%s)-$$"`. Keep it until the call has returned, and then, whatever the outcome and before anything else, remove the worktree by running the returned `worktreeCleanupScript`. If the call died without a result, run `rdm worktree throwaway-remove <worktreeId> --source <resolved path>`. Report a failed removal and go on: it changes nothing else.
 
 The engine **reads nothing and writes nothing**: it dispatches finder, consolidator and refuter agents only (the
 consolidator — `consolidate:code`, plus one `:retry` — only when a review has two or more candidates). The
@@ -100,13 +116,14 @@ diff is a visible choice rather than an error. State which reviewers you selecte
 
 `rdmBin` is optional and defaults to a plain `rdm` on `PATH` when omitted; an explicitly passed value always wins verbatim. Pass the same rdm executable you use for every command in this skill: the value following `--rdm-bin` in `$ARGUMENTS` when given, else `$RDM_BIN` if set, else a plain `rdm` on `PATH`. Likewise `project` is the supplied `--project`, else the project this skill's commands already name. `project` is optional and applies only to project-scoped subcommands.
 
-Always pass `gate: false` (or omit `gate`) — this skill owns the gate (step 5 below), never the workflow's own mechanical status-persist path, which is reserved for headless/ad hoc callers. The workflow returns the dispatch-shaped OUTCOME: `{ roadmap, phase, outcome, status, writesCompletion, summary, reason, findings }` (or `{ task, ... }`), with `source`, `acTable`, `reviewCoverage`, `reviewBudget`, `outcome` ∈ `reviewed | rework | escalated`, and `findings` already ranked survivors. Missing required dimensions, invalid/absent AC results, unresolved refutation overflow and grading failures escalate; only a complete latest attempt can approve. Treat this as the one canonical review pass — do not additionally dispatch your own finder/refuter agents.
+Always pass `gate: false` (or omit `gate`) — this skill owns the gate (step 5 below), never the workflow's own mechanical status-persist path, which is reserved for headless/ad hoc callers. The workflow returns the dispatch-shaped OUTCOME: `{ roadmap, phase, outcome, status, writesCompletion, summary, reason, findings }` (or `{ task, ... }`), with `source`, `acTable`, `reviewCoverage`, `reviewBudget`, `outcome` ∈ `reviewed | rework | escalated`, and `findings` already ranked survivors. Missing required dimensions and invalid or absent AC results escalate, and so does a claim that could have held the work back and that nobody could check (`could-not-run`), unless something else already makes the outcome `rework`; only a complete latest attempt can approve. Treat this as the one canonical review pass — do not additionally dispatch your own finder/refuter agents.
 
 ### 3. Report
 
 Present a single structured report from the workflow's result:
 - The AC table: each criterion with PASS / FAIL / PARTIAL and evidence, from the returned structured `acTable`.
-- Surviving `findings` grouped by severity (blocking → concern → suggestion), each with file:line, confidence, and recommendation — cite the location as a pinned `rdm:src/<path>@<sha>#Lline` link, using the head SHA captured in step 1, when one is available so a reader can click through instead of a bare `file:line`.
+- Surviving `findings` grouped by `disposition` (`confirmed` → `could-not-run` → `out-of-scope` → `advisory` → `observation`), each with its kind, file:line, what the refuter `found`, and recommendation — cite the location as a pinned `rdm:src/<path>@<sha>#Lline` link, using the head SHA captured in step 1, when one is available so a reader can click through instead of a bare `file:line`.
+- For each `could-not-run` defect, its reproduction (command, expected, observed) and the reason. When the reproductions were withheld, say that nobody checked these claims, and that `--run-reproductions` runs them when the change was written by the project's own writers.
 - The `outcome` (**reviewed**, **rework**, or **escalated**), the one rule that decided it, and `summary`.
 
 ### 4. Act
@@ -130,7 +147,7 @@ rdm task update <slug> --status <status> --no-edit {proj_flag}
 rdm commit -m "chore(plan): <outcome> <phase-or-task>"
 ```
 
-On `escalated` **only**, record the escalation on the item itself with `--reason` — that recorded field, not the commit message, is what `rdm review blocked` reads:
+On `escalated` **only**, record the escalation on the item itself with `--reason` — that recorded field, not the commit message, is what `rdm review blocked` reads. When claims could not be checked, name them and why, from the returned `reason`; it quotes the reviewers' own text, so pass it from a variable filled by a quoted heredoc, never inside double quotes:
 
 ```bash
 rdm phase update <phase> --status blocked --reason "[code] <the decision or blocker>" --no-edit --roadmap <slug> {proj_flag}
@@ -163,61 +180,71 @@ When in doubt, include the reviewer: a spurious agent that finds nothing is
 cheaper than a missed defect. State which reviewers you ran, and why, in the
 report.
 
-**Confidence floor.** Drop any finding whose post-refutation confidence is
-below **70**, even when no refuter knocked it down.
+**Kinds of finding.** A code finding has no severity and no confidence. It is
+one of four kinds, each with the evidence a second agent needs to check the
+claim, and only a checked claim holds the work back:
 
-**Severity scale** (drives the verdict):
+| Kind | What the reviewer shows | Once confirmed |
+|---|---|---|
+| `defect` | a reproduction of wrong behaviour: a command, the expected result, the observed one | holds the work back |
+| `violation` | a rule the project has written, and the hunk of the diff that breaks it | holds the work back when the rule's document is of kind `architecture`; otherwise advisory |
+| `structural` | every place in the code that proves one of four problems: duplicated logic, a dependency in the wrong direction, a second mechanism for something that already has one, a bypassed boundary | holds the work back |
+| `observation` | nothing more | is never checked and never holds the work back |
 
-- `blocking` — the work must not advance as-is: a logic error, an unmet
-  acceptance criterion, or a mandatory process violation (e.g. a missing
-  required changelog entry).
-- `concern` — recorded but non-gating; it never by itself holds the work back.
-- `suggestion` — minor optional improvement (subject to the confidence floor).
-
-Rank survivors most-severe first, then by confidence descending, then by id.
+A reproduction that only reads text shows staleness or wording, not behaviour,
+so its finding is an observation. A broken rule or a structural problem counts
+only when the change introduces it. A claim without the evidence its kind asks
+for becomes an observation that records what it claimed to be.
 
 **Code reviewers** (`mode: 'code'`):
 
 - **ac** — include it on any implementation review; omit it only when
   the target states no acceptance criteria. For each acceptance criterion, rate PASS / FAIL /
-  PARTIAL with evidence (file:line, test name). Flag any criterion that is
-  unmet, ambiguous, or untestable. The per-criterion table is the contract
-  and is reported intact. **Severity contract (code mode only):** a
-  criterion is honored as scoped only when the body declares the deferral
+  PARTIAL with evidence (file:line, test name). The per-criterion table is
+  the contract and is reported intact. **Deferrals:** a criterion is
+  honored as scoped only when the body declares the deferral
   OUTSIDE the criterion itself — e.g. an Approach or Out-of-scope note —
   and the criterion's own wording already excludes the deferred part; rate
   it PASS as scoped. A caveat or exception written INSIDE the criterion
   text itself ("supports all operators except regex, deferred to phase 2")
   is still unmet, whether or not it is also named as a deferral elsewhere.
   A criterion caveated or deferred for the first time in the implementation
-  diff or its commentary, with no antecedent in the body, is likewise unmet
-  — it MUST be reported as a `blocking` finding in the optional `findings`
-  array, never as PASS in the `ac` table.
+  diff or its commentary, with no antecedent in the body, is likewise unmet:
+  rate it FAIL or PARTIAL in the table, never PASS. How a criterion is
+  worded is an observation.
 - **correctness** — include it on every implementation review; there is no
   diff shape that makes logic errors uninteresting. Logic bugs, edge cases, race conditions, and
   error paths, judged against the error-handling conventions the project
   states — which error type each layer must use, and where context may be
-  added. User-facing errors must be actionable.
+  added. User-facing errors must be actionable. It raises defects; a broken
+  error-handling convention is a violation.
 - **tests** — include it when the change adds or alters non-trivial logic,
   or when you expect it to have added tests and want that checked. Do
   tests exist and cover the key behaviors and edge
-  cases? Was a test-first discipline followed? Are there untested branches?
+  cases? Are there untested branches? A test that fails, or one that still
+  passes when the code it guards is broken on purpose, is a defect. New
+  logic without a test is a violation of the project's testing rule, or an
+  observation when the project states none.
 - **architecture** — include it when the change spans more than one module
   or layer, or moves logic between layers. Does logic live where the project's
   stated layering contract puts it, with the interaction layers on top
-  staying thin? No duplicated logic across interfaces? Judge against the
-  layering contract and the commit-scope convention the project states, and
-  flag any change that violates one.
+  staying thin? A broken layering or commit rule of the project is a
+  violation. This is also the one reviewer of the fleet that raises
+  structural problems, which need no written rule: duplicated logic, a
+  dependency in the wrong direction, a second mechanism, a bypassed boundary.
 - **api-docs** — include it when the change adds or alters a public API
   item (an exported function, a public type, a published endpoint). Do public
   items carry the documentation the project requires? Its rules say which
   items are in scope and which sections each kind of item must carry —
-  failure modes, abort conditions, safety invariants, examples.
+  failure modes, abort conditions, safety invariants, examples. A missing
+  one is a violation of the documentation rule.
 - **changelog** — include it when the change is user-facing (a CLI
   command, an API endpoint, a config option, or any observable
   behavior). Grade the REVIEWED RANGE as a whole, not each commit in
   isolation: a user-facing change anywhere in the range with no
-  accurate changelog entry at the range's head is **blocking**. An
+  accurate changelog entry at the range's head is a violation of the
+  project's changelog rule, quoting the hunk that made the entry
+  necessary, or an observation when the project states no such rule. An
   entry added or corrected by a later commit in the same range is not
   a finding. The changelog file, its format and its categories are the
   ones the project states. The entry must read from a user's
@@ -229,8 +256,8 @@ Rank survivors most-severe first, then by confidence descending, then by id.
   do**, and you must be able to point at the code that grants it — not
   lint, not style, not "consider using a safer API". A vulnerability is a
   complete path from an attacker-controlled source to a dangerous
-  operation with no effective check in between; anything less is a note,
-  not a finding. Distrust comments claiming a value was already validated
+  operation with no effective check in between; anything less is an
+  observation. Distrust comments claiming a value was already validated
   upstream — verify it in code or do not rely on it. Work these
   categories:
 
@@ -246,21 +273,14 @@ Rank survivors most-severe first, then by confidence descending, then by id.
   `command-injection`, `path-traversal`, `unsafe-ffi`,
   `hardcoded-secret`, `info-disclosure`.
 
-  **Severity is impact, not certainty**, and it maps onto the existing
-  three-value contract rather than a second ladder: control of the system
-  or access to many users' data (remote code execution, an authorization
-  bypass reaching other users' records, a secret that unlocks production)
-  is **blocking**; real but bounded harm — needing an authenticated
-  account, a non-default configuration, or victim interaction — is a
-  **concern**; defense in depth and hygiene is a **suggestion**. Between
-  two levels: a non-default precondition lowers it, unauthenticated with
-  no interaction on a default deployment raises it, otherwise take the
-  lower. Uncertainty goes in `confidence`, never in severity.
+  A path you can demonstrate, from the attacker to the effect, is a defect
+  whose reproduction shows the effect. Defense in depth and hygiene is an
+  observation.
 
   Where the project states a security convention — how an escape hatch out
   of the language's own safety guarantees must be justified, how secrets
-  are handled, how subprocesses are invoked — judge against it and treat a
-  violation as a finding.
+  are handled, how subprocesses are invoked — judge against it: breaking it
+  is a violation.
 
 **Why `ac` and `correctness` are NOT merged into one always-on finder.**
 Plan mode's always-on lenses all resolve the SAME findings schema, which is
@@ -268,8 +288,7 @@ what makes merging them into one agent even conceivable. Code mode's two are
 not symmetric with them. `ac` is the ONE dimension that resolves the
 AC-review schema instead of the findings schema, and its per-criterion `ac`
 table is the structured side-channel the verdict consumes **directly** — a
-channel that never reads a finding's severity, is never refuted, and never
-consumes refutation budget. Folding `ac` into a shared findings stream would
+channel that is no finding and is never refuted. Folding `ac` into a shared findings stream would
 route the acceptance-criteria contract through exactly the path it was
 deliberately kept out of, and would force a union schema on the merged
 agent. So the two stay separate agents, and this is a decision rather than
@@ -288,8 +307,8 @@ itself and reports the decision as `reReview`:
   of the fleet; `reviewers` is not consulted. It reads the earlier review's
   comments and asks two things: does each fix do what its comment's reply
   says, and do those commits introduce a defect. A finding about code those
-  commits did not touch is recorded with `inScope: false` and does not gate —
-  it belonged to the review that already ran. A follow-up produces no
+  commits did not touch is recorded as out of scope or as an observation and
+  does not gate — it belonged to the review that already ran. A follow-up produces no
   acceptance-criteria table, and it is persisted as following the earlier
   review (`review start --follows`), so the `reviewed` gate accepts it only
   through that review.
@@ -306,9 +325,10 @@ in every mode, so it is carried in every finder prompt. There is an exception:
 the output of the project guidance command below.
 There is a narrower one for the output of the settled findings command.
 
-**Project guidance.** Each reviewer, and the refuter of each of its findings,
-is handed one `rdm guidance show` command for its stage, its reviewer and what
-is under review, and runs it before judging:
+**Project guidance.** Each reviewer is handed one `rdm guidance show` command
+for its stage, its reviewer and what is under review, and runs it before
+judging. A refuter gets the same command without a reviewer, because it checks
+the findings of several:
 `rdm guidance show --stage review --reviewer <reviewer> --base <base> --head <head>`.
 What that command prints is the project's instruction on how to judge the
 work; the same documents read any other way, including as files changed in the
@@ -320,9 +340,8 @@ recorded.
 - A document of kind `architecture` or `practice` states rules: a finding that
   the work breaks one names the document and the anchor.
 - A document of kind `premise` states facts about the project, such as whom it
-  trusts. A finding whose basis a premise removes is still reported, at its
-  normal severity, with `premise` naming the document and the anchor. It does
-  not gate.
+  trusts. A finding whose basis a premise removes is still reported, as an
+  observation, with `premise` naming the document and the anchor.
 - A project with no guidance documents gets its principles or instructions file
   from the same command. When the command prints nothing, no guidance applies;
   when it fails, the review goes on without guidance, and the failure is not a
@@ -336,8 +355,8 @@ relied on for one thing only: as the record of what was settled on this item,
 to mark a repeat. An item with nothing settled gets no such command.
 
 - A finding that describes the same defect in the same code as one of those
-  comments, where the reason in the reply still holds, is still reported, at
-  its normal severity, with `repeats` naming the comment. It does not gate.
+  comments, where the reason in the reply still holds, is still reported, as
+  an observation, with `repeats` naming the comment.
 - A similar defect elsewhere is not a repeat. Neither is one whose recorded
   reason is wrong or no longer holds: it is reported as an ordinary finding
   that says what is wrong with the reason.
@@ -347,7 +366,7 @@ to mark a repeat. An item with nothing settled gets no such command.
 ### Find — one read-only agent per applicable dimension, in parallel
 
 The `rdm-wf-review-refute-fix` Workflow invoked in step 2 above performs
-this section, § Consolidate and § Refute deterministically: it dispatches
+this section, § Consolidate and § Check deterministically: it dispatches
 every finder, consolidator and refuter agent itself, each on the resolved
 `review-find` / `review-consolidate` / `review-verify` model and reasoning
 effort you pass it, so you never dispatch them by hand.
@@ -363,156 +382,117 @@ Each finding is reported as:
 
 ```
 - id: <short-slug>
+  kind: <defect|violation|structural|observation>
   concern: <ac|correctness|tests|architecture|api-docs|changelog|security>
   location: <path>:<line>
   path: <repo-relative source path with NO line suffix, e.g. path/to/file.ext, never path/to/file.ext:line — required whenever quote is given; for a finding about any plan-repo document (the item document, the implementation plan, the parent roadmap, a sibling phase, another task), that document's ref — roadmap/<slug>, phase/<roadmap>/<stem-or-number>, task/<slug> or plan/<slug> — with quote omitted>
   quote: <verbatim excerpt of the reviewed text this finding is about; omit for a whole-document finding>
-  severity: blocking | concern | suggestion
-  confidence: 0-100
   what-fails: <the specific problem>
   why: <root cause / which rule or AC it violates>
   recommendation: <concrete fix>
   assumed-attacker: <for a finding that claims a security weakness: who would exploit it, and what access they already have>
   premise: <document>#<anchor> — only when a premise of the project's guidance removes this finding's basis
   repeats: rdm:review/<id>#c<n> — only when this finding repeats a comment already settled on this item
+  reproduction (defect): <command>, <expected>, <observed>
+  rule (violation): <document>#<anchor> and the rule's text; path and quote are the hunk of the diff that breaks it
+  problem and places (structural): one of the four problems, and the path and quote of every place that proves it
 ```
+
+A finder writes a reproduction and does not run it: it stays read-only, and
+`observed` is what the code shows will happen. Running it is the refuter's job.
+For something absent, such as a changelog entry, the violation quotes the hunk
+that made it necessary.
 
 A finding that claims a security weakness always names the attacker it
 assumes. Unless a premise says who is trusted, assume nobody is.
 
-### Consolidate — group duplicates of one defect before refuting
+### Consolidate — group duplicates of one problem before checking
 
 After every finder has reported and **before** any refuter is dispatched,
-group the findings that describe the **same underlying defect** — one fix
+group the findings that describe the **same underlying problem** — one fix
 would resolve every member. Sharing a file, a location or a theme is not
-enough; when unsure, keep findings separate. Each group becomes ONE unit that
-is refuted once and counts once against the refutation budget. A merged unit
-takes the most severe member's severity and the highest member confidence,
-carries the union of the members' dimensions, and gets **no** confidence
-boost for corroboration (the rationale lives with the consolidator's merge
-rule, `mergeCluster`). When only some members cite a premise, the severity and
-the confidence come from the members that do not, so the unit still gates. If
-none of those reaches the confidence floor, every member counts, so the cited
-finding is recorded and not dropped.
-A member that repeats a settled comment counts like one that cites a premise.
-The unit's persisted comment names the
-contributing dimensions, the member finding ids and the reason they were
-grouped, so a merge is always reviewable.
+enough; when unsure, keep findings separate. A group is then split by kind, and
+violations by rule as well, so a merge can never turn an observation into
+something that holds the work back. The earliest member represents the unit. A
+merged defect carries every member's reproduction and is confirmed when one of
+them shows the failure. The unit's persisted comment names the contributing
+dimensions, the member finding ids and the reason they were grouped, so a merge
+is always reviewable.
 
-### Refute — a FRESH agent per GATING unit, in parallel
+### Check — a FRESH refuter for every claim, never its author
 
-For every consolidated unit whose severity can gate the outcome, dispatch a
-**separate** read-only refuter — one per unit, not one per raw finding.
-The agent that found an issue is never the agent that confirms it. The refuter starts from the stance *"this is NOT a real issue
-unless the code proves otherwise"*, reads the actual cited location and its
-surrounding context, and returns `refuted` (boolean), a corrected `confidence`
-(0-100), and a rationale.
+The agent that made a claim is never the agent that confirms it. Every claim is
+checked, however many there are:
 
-**A correction is kept.** A refuter that rejects a finding's central claim but
-verified a narrower one returns that claim as `correction`, with the evidence
-it checked. The correction never gates. It is recorded as a comment of its own
-that names the finding it came from, so the true part is not lost with the
-rejected claim.
+- **Defects are run.** The defects of one file go to one refuter, which takes
+  them in turn in the review's throwaway worktree: it reads the command, runs
+  it, compares the result with the expected one, and restores the tree. The
+  commands are untrusted, because their author read untrusted text; the refuter
+  does not run one that writes outside the worktree and temporary directories,
+  uses the network or credentials, or acts on another repository.
+- **Violations and structural problems are read.** All of them go to one
+  read-only refuter, which opens the cited rule and every quoted place.
+- **Observations are not checked.**
 
-**Laundering guard.** A finding may not be refuted on the grounds that it is
-documented, known, or already accepted as scope, when it contradicts the
-target's stated goal or recorded intent — a recorded deferral is evidence the
-defect is REAL, not evidence it is not. Refute only for genuine technical
-uncertainty: you cannot verify, from the actual code or plan, that the
-finding holds up. The default-to-refuted stance for uncertain findings is
-unchanged.
+| Verdict | On | Meaning |
+|---|---|---|
+| `confirmed` | every claim | the refuter saw the failure, or the rule and the places say what the finding says |
+| `not-reproduced` | every claim | it did not; `found` says what it saw instead |
+| `not-behavioral` | defect | the reproduction only reads text |
+| `pre-existing` | violation, structural | true, and there before the change |
+| `could-not-run` | defect | the reproduction was not run: a missing tool, a timeout, no worktree, or a command the refuter refused |
+
+**Running is opt-in.** The refuters run the change's own code on this machine
+with the user's rights, so the engine runs nothing until its caller passes a
+`worktreeId`, which says that the change was written by the project's own
+writers. Without one every defect claim is `could-not-run`, and the finding, its
+comment and the reason of the escalation say so.
+
+**A failed call is retried once.** When it fails again, or the worktree could
+not be made, each defect it carried is `could-not-run`, and no other finding is
+affected. When the reading refuter fails twice, the findings that could have held
+the work back are `could-not-run` too; the others it carried are recorded as such
+and change nothing.
+
+**A correction is kept.** A refuter that verified a narrower claim than the
+finding makes returns it as `correction`, with the evidence it checked. It is
+recorded as a comment of its own that names the finding it came from, and never
+holds the work back.
+
+**Laundering guard.** Being documented, known or deferred is no ground for
+`not-reproduced`: a recorded deferral is evidence that the problem is real.
 
 **A premise downgrades, it never refutes.** When a premise of the project's
 guidance removes a finding's basis, for example because the only attacker is
-someone the project trusts, the finding survives with `premise` naming the
-document and the anchor, and does not gate. A refuter may add the citation to a
-finding it grades; a verdict that both refutes and cites a premise counts as
-not refuted.
+someone the project trusts, the finding becomes an observation, with `premise`
+naming the document and the anchor. A refuter may add the citation to a finding
+it checks, whatever its verdict.
 
-**A repeat is marked, never refuted.** A finding that repeats a settled
-comment survives with `repeats` naming the comment, and does not gate. A
-refuter may add the citation to a finding it grades; a verdict that both
-refutes and names a settled comment counts as not refuted. Everything that was
-not settled this way stays under the laundering guard.
+**A repeat is marked, never refuted.** A finding that repeats a settled comment
+becomes an observation with `repeats` naming the comment, and a refuter may add
+that citation too.
 
-**Non-gating pass-through.** A `suggestion` gates nothing at any tier — the
-verdict consults only `blocking` (and `concern`, at the `large` tier), and the
-acceptance-criteria channel never reads a finding's severity at all — so a
-refuter's verdict on one cannot change the outcome either way. No refuter is
-dispatched for it. It passes straight through, marked `unrefuted: true`, and
-is still subject to the confidence floor. `suggestion` is the ONLY severity
-treated this way, and the rule is fail-safe: a finding whose severity is
-missing or unrecognized is refuted like a gating one. A finding that arrives
-citing a premise takes the same pass-through whatever its severity, because
-the citation already keeps it from gating.
-So does one that arrives naming the settled comment it repeats.
-
-`concern` is deliberately **not** passed through, even though it does not gate
-at the default tier. Measured over the whole recorded refuter corpus (989
-refuters; measured by the refuter-severity instrument, now
-`rdm-measure refuter-severity`, recorded in
-`docs/token-baseline.json` § `nonGatingRefutationSkip`):
-
-| severity | graded | refuted | rate |
-|---|---:|---:|---:|
-| blocking | 197 | 75 | 38.1 % |
-| concern | 522 | 263 | 50.4 % |
-| suggestion | 236 | 175 | 74.2 % |
-
-A `concern` is overturned MORE often than a `blocking` one, so its refuter is
-doing real work — and it gates outright at the `large` tier. Skipping only
-`suggestion` drops 239 refuters (24.2 % of all refuters, 20.7 % of refuter
-tokens) with no severity that can gate losing its counter-check.
-
-**Refutation budget.** At most **5** gating findings per review unit are
-graded. The unit's whole candidate list is assembled first, the gating half is
-ranked severity-then-confidence, and only the top 5 get a refuter; everything
-past the cut takes the SAME un-refuted pass-through, marked `unrefuted: true`
-with `unrefutedReason: 'budget'`. Non-gating `suggestion` findings never
-consume budget. The budget skips **grading**, never **filtering** — an
-over-budget finding faces the same confidence floor, and one that survives it
-still gates. The default of 5 is measured, not guessed: replaying this
-pipeline's own ranking over the recorded corpus
-(`docs/token-baseline.json` § `determiningFindingRank`) put the
-outcome-determining finding within the top 5 for **100 %** of determining
-units at the default tier and **98.2 %** at the `large` tier. It is
-overridable per run via `maxRefutations` (`0` is legal and means grade
-nothing); there is no "uncapped" sentinel — express that as a large N. When
-the bound is hit, the run reports how many findings were produced, how many
-were graded, and how many were passed through for budget, so a bounded run is
-never read as complete coverage.
-
-**Four states, four markers.** Every surviving finding is in exactly one of
-these, and they are told apart by markers alone. A finding that did not survive
-is in none of them: it is on the record only (§ Filter & consolidate).
-
-| State | Markers |
-|---|---|
-| graded and survived | no `unrefuted`, no `refuterError` |
-| skipped as non-gating | `unrefuted: true`, `unrefutedReason: 'non-gating'` |
-| passed over for budget | `unrefuted: true`, `unrefutedReason: 'budget'` |
-| grading crashed | `refuterError: true`, and never `unrefuted` |
-
-`premise` is not a fifth state: a finding that cites one is either skipped as
-non-gating (the reviewer cited it) or graded and survived (the refuter did).
-The same holds for `repeats`.
-
-### Filter & consolidate
+### Disposition — what became of each finding
 
 The workflow already applies this before returning; it is recapped here so
 you can explain a result.
 
-- **Drop** any finding a refuter refuted, and any whose post-refutation
-  confidence is below the confidence floor (70). A dropped finding leaves the
-  survivor list, not the record: the persisted review holds it as a comment
-  that is already closed, with its `disposition` and the reason, and there is
-  nothing to do about it.
+| Disposition | Which findings | Holds the work back |
+|---|---|---|
+| `confirmed` | a reproduced defect, a broken `architecture` rule, a structural problem | yes |
+| `could-not-run` | a claim nobody could check | it escalates, except for a rule that is not of kind `architecture` |
+| `out-of-scope` | a reproduced defect the approved plan did not change, or outside a follow-up's range | no |
+| `advisory` | a broken rule of kind `practice`, or whose document is not in the rule list | no |
+| `observation` | everything else that is worth recording | no |
+| `not-reproduced` | a claim the refuter found untrue | no; it is on the record only |
+
+- A `not-reproduced` finding leaves the survivor list, not the record: the
+  persisted review holds it as a comment that is already closed, with what the
+  refuter found, and there is nothing to do about it.
+- The rule's kind is read from the list of the project's review rules the caller
+  passed as `rules`, never from the finder.
 - The persisted summary counts what became of every finding the reviewers
   produced, and says so when they produced none.
-- A refuter that *crashes* is not proof of refutation — keep such a finding as
-  un-refuted rather than silently dropping it. It is **not** marked
-  `unrefuted: true`: that marker means "deliberately never graded", not
-  "grading failed".
 - A **finder** that returns nothing is retried **once**. If the retry also
   returns nothing, that dimension is recorded as **non-participating**: it
   contributes no findings, and the reduced coverage is reported in the result
@@ -523,7 +503,7 @@ you can explain a result.
   result.
 - With `crossFindModel` set, one **extra cross-provider finder** per selected
   dimension runs on that model (and `crossFindEffort`). Its findings are
-  consolidated, refuted and filtered like any other finding. The pipeline does
+  consolidated and checked like any other finding. The pipeline does
   not retry it; one that returns nothing is recorded under
   `coverage.cross.failed` and named in the summary, but it neither blocks
   automatic approval nor counts toward the every-dimension throw. Its AC rows
@@ -531,22 +511,13 @@ you can explain a result.
 - A dimension that did not run produces **no AC table**, which is not the
   same as a table with no FAIL/PARTIAL rows. The absent case is recorded and
   named in the summary, and it does **not** count as an AC gap.
-- A finding passed through un-refuted carries `unrefuted: true` and faces the
-  **same confidence floor** as everything else: the refuter is skipped, the
-  floor is not.
-- Duplicates were already **consolidated** before refuting (§ Consolidate):
-  each survivor is one defect, however many dimensions reported it.
-- **Rank** survivors by severity, then confidence, then id, with the ones a
-  premise downgraded after all the others.
-  A repeat of a settled comment ranks with those.
+- Survivors are ordered: what holds the work back, what could not be run, then
+  out of scope, advisory and observations.
 - The AC table is returned as **structured data**, separate from the
-  findings list — never folded into a finding. A surviving FAIL/PARTIAL
-  criterion is checked directly against that table, never through finding
-  severity or the refute/confidence-floor path, so the guarantee cannot be
-  silently defeated by a refuter or the 70-point floor. Trade-off: this also
-  means an AC-table FAIL bypasses refutation entirely — a hallucinated FAIL
-  from the single `ac` finder can force a spurious rework with no
-  counter-check. The AC table and any `ac`-dimension `findings` entry about
+  findings list — never folded into a finding. A FAIL/PARTIAL criterion is
+  checked directly against that table and is never refuted. Trade-off: a
+  hallucinated FAIL from the single `ac` finder can force a spurious rework with
+  no counter-check. The AC table and any `ac`-dimension `findings` entry about
   the same criterion are two independent channels, not deduplicated against
   each other.
 
@@ -554,71 +525,49 @@ you can explain a result.
 
 Determine the outcome in this strict order — the first matching rule wins:
 
-1. **escalated** — a surviving blocker that needs a *human decision* rather
-   than a code change: the goal, approach, or scope is wrong, the work
-   violates a stated architectural constraint, or the acceptance criteria
-   themselves are missing, contradictory, or unimplementable as written.
-2. **rework** — else if any surviving finding is `blocking`, or the structured
-   AC table (returned by the `ac` dimension alongside its findings — see
-   § Refute above) contains any FAIL or PARTIAL criterion. The AC-table check
-   is direct and mechanical: it never routes through finding severity or
-   refutation, so it cannot be silently defeated by a refuter or the
-   confidence floor. The defect is fixable in place; the work goes back for
-   another round.
-3. **reviewed** — else. Clean, or clean after small fixes. Surviving
-   `concern` and `suggestion` findings are recorded and do **not** gate.
+1. **escalated** — a selected reviewer did not run, or there is no
+   acceptance-criteria table: there is not enough evidence for a verdict.
+2. **rework** — else if the structured AC table contains any FAIL or PARTIAL
+   criterion, or any finding is `confirmed`: a reproduced defect, a broken
+   `architecture` rule or a structural problem. The work goes back for another
+   round. This comes before the next rule because the review after a rework is a
+   full one, which raises an unchecked claim again.
+3. **escalated** — else if a claim that could have held the work back is
+   `could-not-run`. A person decides; the reason names each such finding and why
+   it was not run.
+4. **reviewed** — else. Advisory findings, observations and defects outside the
+   approved plan are recorded and do **not** hold the work back.
 
-A finding that cites a premise of the project's guidance does not count in
-rules 1 and 2, whatever its severity: it is recorded with the severity it was
-reported at and the citation.
-Neither does a finding that repeats a settled comment.
+Never downgrade a confirmed finding on your own judgment, and never raise one
+that was not confirmed.
 
-Never downgrade a surviving `blocking` finding to "reviewed with concerns" on
-your own judgment — without a premise citation or a settled comment it repeats,
-a blocker always yields `rework` or `escalated`.
+### Act — by disposition
 
-### Act — verified findings by size, un-refuted ones by disposition
+Report first, then act. A finding's `disposition` says how to handle it:
 
-Report first, then act. Findings reach this step with two different
-provenances, and they are handled differently:
-
-- A finding a refuter **graded and failed to refute** is acted on by SIZE —
-  small or large, below.
-- A finding marked `unrefuted: true` was **reported, not verified** — no
-  refuter graded it (it is a non-gating severity; see § Refute), so treat it
-  as an observation, never as a confirmed defect. Incorporate the ones that
-  improve readability or clarity where the change is **not major**. "Major"
-  means anything that would alter the approach, widen scope, or touch code
-  outside the diff under review — that is follow-up material, not an
-  in-flight edit. For each one you do not incorporate: **file** it as a task
-  if it is worth keeping (a low-severity security or correctness note is),
-  otherwise skip it and state why. An observation must never evaporate into
-  a skip reason just because no refuter graded it.
-- Read the `unrefutedReason` to tell WHY it went ungraded. `'non-gating'`
-  means its severity could not have changed the outcome, so grading it was
-  pointless. `'budget'` means the per-unit refutation budget was hit and it
-  was cut for COST — prefer FILING that one over skipping it.
-- A finding carrying `refuterError: true` is a THIRD case: a refuter was
-  dispatched for it and CRASHED. That is not proof of refutation and not a
-  deliberate skip, so it is never marked `unrefuted`; treat it as still
-  ungraded and say so.
-- A finding that cites a **premise** (`premise: { document, anchor }`),
-  whatever its severity and provenance, is recorded and left alone. Do not fix
-  it inline and do not file it: the project's own premise says it does not
-  matter here.
-- A finding that **repeats a settled comment** (`repeats`), whatever its
-  severity and provenance, is recorded and closed by reference to that
-  comment. Do not fix it inline and do not file it: it was already decided.
-- A finding that was **graded, not refuted, but marked `inScope: false`** is a
-  FOURTH case: a *confirmed* defect (a refuter looked and did not refute it) in
-  behaviour the approved plan did not change, or whose only adequate fix reaches
-  outside what the plan changed. Confirmed-but-deferred is STRONGER than the
-  unrefuted observation above — it survived refutation, so "skip it and state
-  why" is never an available disposition for it. Always **file** it as future
-  work; never skip it and never fix it inline in this dispatch. Being out of
-  scope is not a verdict on whether the finding is real.
-
-Never fix or file a finding that carries neither provenance.
+- **`confirmed`** — a refuter reproduced it, or read the rule and the places and
+  agrees. It is acted on by SIZE — small or large, below.
+- **`out-of-scope`** — a *confirmed* defect in behaviour the approved plan did not
+  change, or whose only adequate fix reaches outside what the plan changed. Always
+  **file** it as future work; never skip it and never fix it inline in this
+  dispatch. Being out of scope is not a verdict on whether the finding is real.
+- **`advisory`** — a confirmed breach of a rule that is not of kind
+  `architecture` — and **`observation`**, which nobody checked. Neither holds the
+  work back. Incorporate the ones that improve the change where doing so is **not
+  major**. "Major" means anything that would alter the approach, widen scope, or
+  touch code outside the diff under review — that is follow-up material, not an
+  in-flight edit. For each one you do not incorporate: **file** it as a task if it
+  is worth keeping, otherwise skip it and state why. An observation must never
+  evaporate into a skip reason just because nobody checked it.
+- **`could-not-run`** — nobody could check the claim. Report it as unverified,
+  with its reproduction and the reason, and neither fix nor file it as a
+  confirmed defect: a person decides.
+- A finding that cites a **premise** (`premise: { document, anchor }`) is recorded
+  and left alone. Do not fix it inline and do not file it: the project's own
+  premise says it does not matter here.
+- A finding that **repeats a settled comment** (`repeats`) is recorded and closed
+  by reference to that comment. Do not fix it inline and do not file it: it was
+  already decided.
 
 - **Small** — localized, low-risk, no new acceptance criteria (a typo, a
   missing doc comment, a tightened error message, an extra test). Fix it
@@ -639,8 +588,8 @@ outcome maps to, for the item's kind:
 | Outcome | When | Phase status | Task status | Marked done at landing |
 |---|---|---|---|---|
 | **reviewed** | clean at the independently reviewed head | `reviewed` | `reviewed` | eligible |
-| **rework** | a fixable defect, or an unmet acceptance criterion | `in-progress` | `in-progress` | not eligible |
-| **escalated** | a blocker needing a human decision | `blocked` | `blocked` | not eligible |
+| **rework** | a confirmed finding, or an unmet acceptance criterion | `in-progress` | `in-progress` | not eligible |
+| **escalated** | a claim nobody could check, or a reviewer that did not run | `blocked` | `blocked` | not eligible |
 
 Tasks and phases map identically — `blocked` is a valid task status, so an
 escalated task is *not* downgraded to `in-progress`. On `escalated`, prefix
@@ -661,16 +610,13 @@ landing.
 - Be objective — evaluate against the stated acceptance criteria, not personal
   preferences.
 - Provide specific evidence (file:line, test name) for every finding.
-- **No finding of a GATING severity is surfaced, fixed, or filed until a
-  separate refuter agent has failed to refute it.** The finder never grades
-  its own work. Non-gating `suggestion` findings are the one exception: they
-  pass through un-refuted, marked `unrefuted: true`, and are acted on under
-  the disposition rule above rather than fixed as verified defects.
-- Filter hard: drop refuted findings and anything below 70 confidence. One
-  strong finding beats five weak ones.
+- **No claim holds the work back until a separate refuter agent has confirmed
+  it.** The reviewer that made a claim never checks it. Observations are not
+  checked, and are acted on under the disposition rule above rather than fixed
+  as verified defects.
+- One strong finding beats five weak ones.
 - The dispatched sub-agents only review and report — they never modify code.
-  The orchestrator applies small fixes, and only after refutation or under the
-  un-refuted disposition rule.
+  The orchestrator applies small fixes, under the disposition rule above.
 - Never fix large changes inline — file them as tasks.
 - If acceptance criteria are missing or vague, report it as a finding rather
   than guessing intent.
