@@ -407,6 +407,46 @@ fn second() {}
     assert_eq!(rust.parse("fn whole() {}\n").unwrap().first_error, None);
 }
 
+#[test]
+fn every_line_is_the_innermost_items() {
+    let outline = outline(
+        "\
+use std::fmt;
+
+// The review.
+struct Landing { head: u8, tip: u8 }
+
+impl Landing {
+    /// Refuses.
+    #[must_use]
+    fn refuse() {
+        1;
+    } fn accept() {
+
+        2;
+    }
+
+    // between two of them
+}
+fn last() {}",
+    );
+    let owners: Vec<&str> = outline
+        .owners()
+        .into_iter()
+        .map(|owner| owner.map_or("-", |item| outline.items()[item].name.as_str()))
+        .collect();
+    let (field, item) = ("Landing::head", "Landing");
+    let (refuse, accept) = ("Landing::refuse", "Landing::accept");
+    assert_eq!(
+        owners,
+        [
+            "-", "-", item, field, "-", item, refuse, refuse, refuse, refuse, refuse, accept,
+            accept, accept, item, item, item, "last"
+        ]
+    );
+    assert_eq!(outline.line_count(), 18);
+}
+
 // The syntax tree is searched a number of levels at a time, and what lies
 // across two of the parts is found all the same.
 #[test]

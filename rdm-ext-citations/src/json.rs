@@ -81,9 +81,11 @@ pub enum Reason {
     /// Its citations, each with its text and the name of the code it covers,
     /// come to more than an answer takes from one file.
     TooManyCitations,
-    /// It is a markdown file, which is never searched. Only
-    /// `citation.from` says so.
+    /// It is a markdown file, which is never searched for citations. Only
+    /// `citation.from` and a tour, for one that is no document, say so.
     Markdown,
+    /// It is a symlink, whose target is not its text. Only a tour says so.
+    Symlink,
 }
 
 impl fmt::Display for Reason {
@@ -95,6 +97,7 @@ impl fmt::Display for Reason {
             Reason::TooComplex => "too many steps to parse",
             Reason::TooManyCitations => "over 1 MiB of citations",
             Reason::Markdown => "a markdown file, which is not searched",
+            Reason::Symlink => "a symlink",
         })
     }
 }

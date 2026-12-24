@@ -2332,6 +2332,7 @@ dependencies = [
 name = "rdm-ext-citations"
 version = "0.25.0"
 dependencies = [
+ "gix-imara-diff",
  "rdm-core",
  "rdm-extkit",
  "rdm-host",

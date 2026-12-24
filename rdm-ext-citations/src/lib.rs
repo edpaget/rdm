@@ -22,7 +22,7 @@
 //! - [`rust`]: that data for Rust, the one language rdm ships.
 //!
 //! [`citation`] finds the citations in a comment and the text that goes with
-//! each.
+//! each. [`diff`] finds the lines two versions of a file do not share.
 //!
 //! [`CitationsExtension`] offers three lookups over one committed revision of
 //! the source repository as the host operations `citation.to`,
@@ -39,7 +39,9 @@
 //! in behind its default `ext-citations` cargo feature.
 
 pub mod citation;
+pub mod diff;
 pub mod display;
+pub mod document;
 mod error;
 mod extension;
 pub mod json;
@@ -47,6 +49,7 @@ pub mod language;
 mod lines;
 mod lookup;
 pub mod outline;
+pub mod place;
 pub mod rust;
 mod scan;
 pub mod tree_sitter;

@@ -30,6 +30,11 @@ use crate::lines::Lines;
 /// that only nests would grow with the square of its size.
 const QUALIFIED_BY: usize = 32;
 
+/// About how many bytes of a qualified name are its ancestors' at most.
+/// Without this bound the names of many small items inside a few with long
+/// names would come to hundreds of times the size of the file.
+const QUALIFIED_LENGTH: usize = 1000;
+
 /// The first and last line of something, 1-based and inclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineRange {
@@ -53,7 +58,7 @@ pub struct Item {
 }
 
 /// What a comment covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Covered {
     /// The whole file.
     File,
@@ -76,6 +81,7 @@ pub struct Outline {
     items: Vec<Item>,
     comments: Vec<PlacedComment>,
     first_error: Option<u32>,
+    line_count: u32,
 }
 
 impl Outline {
@@ -96,7 +102,7 @@ impl Outline {
     /// let languages = Languages::shipped();
     /// let rust = languages.for_path("src/land.rs").unwrap();
     /// let outline = Outline::new(text, rust.parse(text).unwrap(), rust.separator());
-    /// let item = outline.item_at(4).unwrap();
+    /// let item = &outline.items()[outline.owners()[3].unwrap()];
     /// assert_eq!((item.kind.as_str(), item.name.as_str()), ("function", "Landing::refuse"));
     /// ```
     #[must_use]
@@ -173,6 +179,7 @@ impl Outline {
             items,
             comments,
             first_error,
+            line_count: u32::try_from(text.lines().count()).unwrap_or(u32::MAX),
         }
     }
 
@@ -194,20 +201,54 @@ impl Outline {
         self.first_error
     }
 
-    /// The innermost item whose lines hold `line`, the first of them when
-    /// several share the line.
+    /// How many lines the file has.
     #[must_use]
-    pub fn item_at(&self, line: u32) -> Option<&Item> {
-        let mut found = None;
-        for (index, item) in self.items.iter().enumerate() {
-            // An item's lines are within its parent's, so descending one level
-            // at a time misses none.
-            if item.parent == found && (item.lines.start..=item.lines.end).contains(&line) {
-                found = Some(index);
-            }
-        }
-        found.map(|index| &self.items[index])
+    pub fn line_count(&self) -> u32 {
+        self.line_count
     }
+
+    /// For each line of the file, in order, the innermost item holding it, as
+    /// an index into [`items`](Self::items): the first of them when several
+    /// share the line, and `None` between items.
+    #[must_use]
+    pub fn owners(&self) -> Vec<Option<usize>> {
+        let ranges: Vec<_> = self
+            .items
+            .iter()
+            .map(|item| (item.lines, item.parent))
+            .collect();
+        innermost(&ranges, self.line_count)
+    }
+}
+
+/// For each of the lines 1 to `lines`, the innermost of `ranges` holding it,
+/// the first of them when several share the line. Each range comes with the
+/// one directly around it, which is before it and holds all its lines.
+pub(crate) fn innermost(ranges: &[(LineRange, Option<usize>)], lines: u32) -> Vec<Option<usize>> {
+    let mut next = 0;
+    // The ranges around the line, the outermost first.
+    let mut open: Vec<usize> = Vec::new();
+    (1..=lines)
+        .map(|line| {
+            while open.last().is_some_and(|&last| ranges[last].0.end < line) {
+                open.pop();
+            }
+            while let Some((range, around)) = ranges.get(next)
+                && range.start <= line
+            {
+                if range.end >= line {
+                    // It starts on the line a range beside it ends on: that
+                    // one has the line, and this one the next.
+                    if *around != open.last().copied() {
+                        break;
+                    }
+                    open.push(next);
+                }
+                next += 1;
+            }
+            open.last().copied()
+        })
+        .collect()
 }
 
 /// The item directly around each of `items`, which are sorted.
@@ -272,10 +313,18 @@ fn qualified(
     index: usize,
     separator: &str,
 ) -> String {
-    let mut names: Vec<&str> = std::iter::successors(Some(index), |&at| parents[at])
-        .take(QUALIFIED_BY + 1)
-        .map(|at| items[at].name.as_str())
-        .collect();
+    let mut names = vec![items[index].name.as_str()];
+    let mut room = QUALIFIED_LENGTH;
+    names.extend(
+        std::iter::successors(parents[index], |&at| parents[at])
+            .take(QUALIFIED_BY)
+            .map(|at| items[at].name.as_str())
+            .take_while(|name| {
+                let within = room > 0;
+                room = room.saturating_sub(name.len());
+                within
+            }),
+    );
     names.reverse();
     names.join(separator)
 }
@@ -552,8 +601,8 @@ mod tests {
             "x\n# above\na{\n  x\n  # in\n  b{ } c{ }\n}\n",
             &["a{\n  x\n  # in\n  b{ } c{ }\n}", "b{ }", "c{ }"],
         );
-        let at = |line| outline.item_at(line).map(|item| item.name.as_str());
-        let found: Vec<Option<&str>> = (1..=8).map(at).collect();
+        let name = |item: Option<usize>| item.map(|item| outline.items()[item].name.as_str());
+        let found: Vec<Option<&str>> = outline.owners().into_iter().map(name).collect();
         assert_eq!(
             found,
             [
@@ -564,12 +613,54 @@ mod tests {
                 Some("a.b"),
                 Some("a.b"),
                 Some("a"),
-                None
             ]
         );
         let parents: Vec<Option<usize>> = outline.items().iter().map(|item| item.parent).collect();
         assert_eq!(parents, [None, Some(0), Some(0)]);
         assert_eq!(outline.first_error(), Some(7));
+    }
+
+    #[test]
+    fn a_line_several_items_share_is_the_first_ones() {
+        let range = |start, end| LineRange { start, end };
+        // `1` ends where `2` starts, and `2` holds `3`, which ends where `4`
+        // starts and ends.
+        let ranges = [
+            (range(1, 9), None),
+            (range(2, 4), Some(0)),
+            (range(4, 7), Some(0)),
+            (range(4, 6), Some(2)),
+            (range(6, 6), Some(2)),
+            (range(9, 10), None),
+        ];
+        assert_eq!(
+            innermost(&ranges, 11),
+            [0, 1, 1, 1, 3, 3, 2, 0, 0, 5]
+                .map(Some)
+                .into_iter()
+                .chain([None])
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(innermost(&[], 2), [None, None]);
+    }
+
+    // Filling in each item's lines in turn would take longer here than a test
+    // may run.
+    #[test]
+    fn the_lines_of_many_nested_items_are_found_in_one_pass() {
+        let depth: u32 = 200_000;
+        let ranges: Vec<(LineRange, Option<usize>)> = (0..depth)
+            .map(|at| {
+                let lines = LineRange {
+                    start: at + 1,
+                    end: 2 * depth - at,
+                };
+                (lines, usize::try_from(at).unwrap().checked_sub(1))
+            })
+            .collect();
+        let owners = innermost(&ranges, 2 * depth);
+        assert_eq!(owners.first(), owners.last());
+        assert_eq!(owners[ranges.len()], Some(ranges.len() - 1));
     }
 
     // Reading back to the one comment from every item would take longer here
@@ -626,5 +717,28 @@ mod tests {
         let last = &outline.items()[depth - 1];
         assert_eq!(last.name.split('.').count(), QUALIFIED_BY + 1);
         assert!(last.name.ends_with(&format!(".{}", depth - 1)));
+    }
+
+    #[test]
+    fn long_names_around_an_item_are_not_all_part_of_its_name() {
+        let long = "n".repeat(QUALIFIED_LENGTH / 2);
+        let text = "a{".repeat(9) + &"}".repeat(9);
+        let items = (0..9)
+            .map(|at| RawItem {
+                range: at * 2..text.len() - at,
+                kind: "item".to_string(),
+                name: if at == 8 {
+                    "last".to_string()
+                } else {
+                    long.clone()
+                },
+            })
+            .collect();
+        let parsed = Parsed {
+            items,
+            ..Parsed::default()
+        };
+        let outline = Outline::new(&text, parsed, ".");
+        assert_eq!(outline.items()[8].name, format!("{long}.{long}.last"));
     }
 }
