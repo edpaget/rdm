@@ -1,5 +1,5 @@
-amends "package://github.com/jdx/hk/releases/download/v1.45.0/hk@1.45.0#/Config.pkl"
-import "package://github.com/jdx/hk/releases/download/v1.45.0/hk@1.45.0#/Builtins.pkl"
+amends "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Builtins.pkl"
 
 // Linters mirror the Rust gates in CI and add shell lint/format.
 // shellcheck honors .shellcheckrc; shfmt honors .editorconfig ([*.sh] block).
@@ -48,14 +48,27 @@ local linters = new Mapping<String, Step> {
         check = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_PREFIX -u GIT_CONFIG_PARAMETERS cargo nextest run --workspace --exclude rdm-cli --exclude rdm-devtools --features rdm-server/git"
         exclusive = true
     }
-    ["shellcheck"] = Builtins.shellcheck
-    ["shfmt"] = Builtins.shfmt
+    // Only `*.sh`, as in CI: the builtins also select extensionless shell scripts,
+    // which .editorconfig's [*.sh] block does not cover, so shfmt would reject
+    // .githooks/pre-commit.
+    ["shellcheck"] = (Builtins.shellcheck) {
+        match_any = null
+        glob = "**/*.sh"
+    }
+    ["shfmt"] = (Builtins.shfmt) {
+        match_any = null
+        glob = "**/*.sh"
+    }
 }
 
-// Check-only (no `fix`/`stash`) for parity with `cargo fmt --check`: the gate
-// reports problems but never rewrites files out from under a commit.
+// Check-only for parity with `cargo fmt --check`: the gate reports problems but
+// never rewrites files out from under a commit. `fix`, `stage` and `stash` are
+// stated in `pre-commit` because hk 2 stages by default in a hook of that name.
 hooks {
     ["pre-commit"] {
+        fix = false
+        stage = false
+        stash = "none"
         steps = linters
     }
     ["check"] {
