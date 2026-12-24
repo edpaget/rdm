@@ -12,7 +12,7 @@ repository = "https://github.com/edpaget/rdm"
 [workspace.dependencies]
 base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
-serde-saphyr = { version = "2.1.1", default-features = false, features = ["deserialize", "serialize"] }
+serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize", "serialize"] }
 clap = { version = "4", features = ["derive", "env", "string"] }
 anyhow = "1"
 toml = { version = "1.1", features = ["preserve_order"] }
