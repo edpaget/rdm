@@ -1,0 +1,59 @@
+{% extends "../../rdm-html/templates/base.html" %}
+{% block home %}{{ home }}{% endblock %}
+
+{% block title %}History of {{ kind }} {{ id }} - rdm{% endblock %}
+
+{% block breadcrumb %}
+<li><a href="{{ home }}">Home</a></li>
+<li><a href="/projects/{{ project }}/docs">{{ project }} documents</a></li>
+<li><a href="/projects/{{ project }}/docs/{{ kind }}">{{ kind }}</a></li>
+{% if let Some(href) = document %}
+<li><a href="{{ href }}">{{ id }}</a></li>
+{% else %}
+<li>{{ id }}</li>
+{% endif %}
+<li><span aria-current="page">History</span></li>
+{% endblock %}
+
+{% block content %}
+<h1>History of {{ kind }} {{ id }}</h1>
+{% if document.is_none() %}
+<p>This document no longer exists.</p>
+{% endif %}
+{% if uncommitted %}
+<p><span class="badge badge-uncommitted">uncommitted</span> This document has changes that are not committed. They are not listed here.</p>
+{% endif %}
+{% if revisions.is_empty() %}
+{% if later_page %}
+<p>There are no older revisions.</p>
+{% else %}
+<p>No commit has this document yet.</p>
+{% endif %}
+{% endif %}
+{% for revision in revisions %}
+<section class="revision" aria-labelledby="revision-{{ revision.sha }}">
+  <h2 id="revision-{{ revision.sha }}">{% if revision.summary.is_empty() %}(no summary){% else %}{{ revision.summary }}{% endif %}</h2>
+  <p class="revision-meta">
+    <time datetime="{{ revision.committed_at }}">{{ revision.date }}</time>
+    {% if let Some(href) = revision.href %}<a href="{{ href }}">{% endif %}<code>{{ revision.short_sha }}</code>{% if revision.href.is_some() %}</a>{% endif %}
+  </p>
+  {% if revision.removed %}
+  <p>This commit removed the document.</p>
+  {% endif %}
+  {% if let Some((from, to)) = revision.moved %}
+  <p>Moved from <code>{{ from }}</code> to <code>{{ to }}</code>.</p>
+  {% endif %}
+  {% if let Some(problem) = revision.problem %}
+  <p>The document cannot be read as this commit left it: {{ problem }}</p>
+  {% endif %}
+  {% if revision.diff.is_empty() %}
+  <p>Its text did not change.</p>
+  {% else %}
+  <pre class="diff">{% for run in revision.diff %}<span class="{{ run.class }}">{{ run.text }}</span>{% endfor %}</pre>
+  {% endif %}
+</section>
+{% endfor %}
+{% if let Some(href) = next %}
+<p><a href="{{ href }}" rel="next">Older revisions</a></p>
+{% endif %}
+{% endblock %}

@@ -1,5 +1,6 @@
 //! Generic document routes: every kind the server's host registers, read
-//! through the kernel's `doc.list`, `doc.get` and `edge.list` operations.
+//! through the kernel's `doc.list`, `doc.get`, `doc.history` and `edge.list`
+//! operations.
 //!
 //! - `GET /projects/{project}/docs` — the registered kinds, each linking
 //!   its collection ([`docs_index`]).
@@ -7,7 +8,11 @@
 //!   ([`list_docs`]).
 //! - `GET /projects/{project}/docs/{kind}/{*id}` — one document
 //!   ([`get_doc`]); the id may hold slashes, as a phase's
-//!   `<roadmap>/<stem>` does. `?at=<revision>` reads it as it was then.
+//!   `<roadmap>/<stem>` does. `?at=<revision>` reads it as it was then, and
+//!   `?view=history` lists the commits that changed it, each with its diff,
+//!   a page at a time (`&before=<sha>` is the next). The view is a query, not
+//!   a path, because `<id>/history` is itself the id of a phase named
+//!   `history`.
 //!
 //! Each answers in JSON (the operation's output as it is), HAL (that, with
 //! `_links`) and HTML ([`Representation`]). An unregistered kind, or a
@@ -25,6 +30,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use rdm_html::links::resolve_text;
+use rdm_kernel::Timestamp;
 use rdm_kernel::kind::{DocRef, KindRegistry};
 use rdm_kernel::link::Link;
 use serde::{Deserialize, Serialize};
@@ -35,8 +41,12 @@ use crate::error::problem_detail_into_response;
 use crate::host::{DOCS_PAGE, RequestCall, Session, home};
 use crate::problem::ProblemDetail;
 use crate::state::AppState;
-use crate::templates::{DocDetailPage, DocEntryView, DocLinkView, DocListPage, DocsIndexPage};
-use rdm_host::{ExtensionError, Pages};
+use crate::templates::{
+    DiffRun, DocDetailPage, DocEntryView, DocHistoryPage, DocLinkView, DocListPage, DocsIndexPage,
+    RevisionView,
+};
+use rdm_host::http::encode;
+use rdm_host::{ErrorClass, ExtensionError, Pages};
 use rdm_html::hal::{HalLink, HalResource};
 
 /// The query a document read takes.
@@ -44,6 +54,11 @@ use rdm_html::hal::{HalLink, HalResource};
 pub struct DocQuery {
     /// The revision to read the document at; now when absent.
     pub at: Option<String>,
+    /// `history` for the document's history instead of the document.
+    pub view: Option<String>,
+    /// With `view=history`, the commit to list the older ones of; the newest
+    /// are listed when absent.
+    pub before: Option<String>,
 }
 
 /// A 404 problem details carrying `detail`.
@@ -53,6 +68,17 @@ fn not_found(detail: String) -> Response {
         title: "Not Found".to_string(),
         status: StatusCode::NOT_FOUND.as_u16(),
         detail: Some(detail),
+        instance: None,
+    })
+}
+
+/// The 400 for a query the route does not take, for the reason `detail`.
+fn invalid_query(detail: &str) -> Response {
+    problem_detail_into_response(ProblemDetail {
+        problem_type: "about:blank".to_string(),
+        title: "Bad Request".to_string(),
+        status: StatusCode::BAD_REQUEST.as_u16(),
+        detail: Some(detail.to_string()),
         instance: None,
     })
 }
@@ -319,12 +345,15 @@ struct ReadDoc {
     body_html: String,
     /// The pages its links go to.
     pages: Pages,
+    /// The page of its history, when the plan repo has any.
+    history: Option<String>,
     /// Where its page links home.
     home: &'static str,
 }
 
 /// `GET /projects/{project}/docs/{kind}/{*id}` — one document, through
-/// `doc.get`, with its links and backlinks from `edge.list`.
+/// `doc.get`, with its links and backlinks from `edge.list`; with
+/// `?view=history`, its history ([`doc_history`]).
 pub async fn get_doc(
     State(state): State<AppState>,
     Path((project, kind, id)): Path<(String, String, String)>,
@@ -335,20 +364,42 @@ pub async fn get_doc(
     if kinds.kind(&kind).is_none() {
         return unknown_kind(kinds, &kind);
     }
+    match query.view.as_deref() {
+        Some("history") if query.at.is_some() => {
+            return invalid_query(
+                "`at` does not go with `view=history`, which lists every revision — leave out one \
+                 of the two",
+            );
+        }
+        Some("history") => {
+            let doc = DocRef::new(kind, id);
+            return doc_history(&state, project, doc, query.before, representation).await;
+        }
+        Some(_) => return invalid_query("the only `view` of a document is `history`"),
+        None if query.before.is_some() => {
+            return invalid_query("`before` goes with `view=history` only");
+        }
+        None => {}
+    }
     let mut input = json!({ "project": project, "kind": kind, "id": id });
     if let Some(at) = &query.at {
         input["at"] = json!(at);
     }
     let label = format!("{kind}/{id}");
     let (read_project, read_label) = (project.clone(), label.clone());
+    let doc_ref = DocRef::new(kind.as_str(), id.as_str());
     let read_doc = read(&state, &project, move |session| {
         let pages = session.host().pages().clone();
+        let history = session
+            .has_history()
+            .then(|| pages.history(&read_project, &doc_ref));
         let mut read = ReadDoc {
             doc: session.call("doc.get", input)?.output,
             backlinks: Vec::new(),
             outgoing: Vec::new(),
             body_html: String::new(),
             pages,
+            history,
             home: home(session.host()),
         };
         if read.doc.is_null() || representation == Representation::Json {
@@ -371,6 +422,7 @@ pub async fn get_doc(
         outgoing,
         body_html,
         pages,
+        history,
         home,
     } = match read_doc {
         Ok(read) if read.doc.is_null() => {
@@ -431,6 +483,9 @@ pub async fn get_doc(
         if let Some(canonical) = canonical {
             resource = resource.with_link("canonical", HalLink::new(canonical));
         }
+        if let Some(history) = history {
+            resource = resource.with_link("rdm:history", HalLink::new(history));
+        }
         return hal_body(&resource);
     }
     let page = DocDetailPage {
@@ -441,6 +496,7 @@ pub async fn get_doc(
         title: title_of(kinds, &doc),
         at: query.at.clone(),
         canonical,
+        history,
         entries: doc["entries"]
             .as_array()
             .map(|entries| {
@@ -465,4 +521,203 @@ pub async fn get_doc(
             .collect(),
     };
     html_body(&page)
+}
+
+/// A page of a document's history, as `doc.history` gives it.
+#[derive(Deserialize)]
+struct History {
+    path: Option<String>,
+    uncommitted: bool,
+    revisions: Vec<HistoryRevision>,
+    next: Option<String>,
+}
+
+/// One revision of a [`History`].
+#[derive(Deserialize)]
+struct HistoryRevision {
+    sha: String,
+    committed_at: Timestamp,
+    summary: String,
+    path: Option<String>,
+    moved_from: Option<String>,
+    problem: Option<String>,
+    diff: String,
+}
+
+impl HistoryRevision {
+    /// The page of `doc` at this revision. There is none when the commit
+    /// removed the document, or left it so that it cannot be read.
+    fn href(&self, project: &str, doc: &DocRef) -> Option<String> {
+        (self.path.is_some() && self.problem.is_none()).then(|| {
+            let page = docs_href(project, doc.kind(), doc.id());
+            format!("{page}?at={}", encode(&self.sha))
+        })
+    }
+
+    /// What the page shows of it.
+    fn view(self, project: &str, doc: &DocRef) -> RevisionView {
+        let committed_at = self.committed_at.to_string();
+        RevisionView {
+            href: self.href(project, doc),
+            short_sha: self.sha.chars().take(7).collect(),
+            sha: self.sha,
+            date: format!("{:.0}", self.committed_at)
+                .replace('T', " ")
+                .replace('Z', " UTC"),
+            committed_at,
+            summary: self.summary,
+            removed: self.path.is_none(),
+            moved: self.moved_from.zip(self.path),
+            problem: self.problem,
+            diff: diff_runs(&self.diff),
+        }
+    }
+}
+
+/// The lines of the unified diff `diff`, those that follow one another and
+/// are of one sort together.
+fn diff_runs(diff: &str) -> Vec<DiffRun> {
+    let mut runs: Vec<DiffRun> = Vec::new();
+    // Not `lines`, which would drop a carriage return.
+    for line in diff.split_inclusive('\n') {
+        let class = match line.as_bytes().first() {
+            Some(b'+') => "diff-added",
+            Some(b'-') => "diff-removed",
+            Some(b'@') => "diff-hunk",
+            Some(b'\\') => "diff-note",
+            _ => "diff-context",
+        };
+        match runs.last_mut() {
+            Some(run) if run.class == class => run.text.push_str(line),
+            _ => runs.push(DiffRun {
+                class,
+                text: line.to_string(),
+            }),
+        }
+    }
+    runs
+}
+
+/// `GET /projects/{project}/docs/{kind}/{*id}?view=history` — the commits
+/// that changed the document, through `doc.history`: the newest, or those
+/// older than `before`. A document that is gone still has its history.
+async fn doc_history(
+    state: &AppState,
+    project: String,
+    doc: DocRef,
+    before: Option<String>,
+    representation: Representation,
+) -> Response {
+    let mut input = json!({ "project": project, "kind": doc.kind(), "id": doc.id() });
+    if let Some(before) = &before {
+        input["before"] = json!(before);
+    }
+    let answer = read(state, &project, move |session| {
+        let output = session.call("doc.history", input)?.output;
+        Ok((output, home(session.host())))
+    })
+    .await;
+    let (output, home) = match answer {
+        Ok(answer) => answer,
+        Err(response) => return *response,
+    };
+    if output.is_null() {
+        return not_found(format!(
+            "no {} `{}` in project `{project}`, and no commit ever had one",
+            doc.kind(),
+            doc.id()
+        ));
+    }
+    if representation == Representation::Json {
+        return json_body(&output);
+    }
+    let history: History = match serde_json::from_value(output.clone()) {
+        Ok(history) => history,
+        Err(err) => {
+            return failed(&ExtensionError::new(
+                "server.unexpected-output",
+                format!("operation `doc.history` answered output the page cannot read: {err}"),
+                ErrorClass::Internal,
+            ));
+        }
+    };
+    let page_after = |before: Option<&str>| {
+        let first = Pages::fallback(DOCS_PAGE).history(&project, &doc);
+        match before {
+            Some(before) => format!("{first}&before={}", encode(before)),
+            None => first,
+        }
+    };
+    let document = history
+        .path
+        .is_some()
+        .then(|| docs_href(&project, doc.kind(), doc.id()));
+    let next = history.next.as_deref().map(|next| page_after(Some(next)));
+    if representation == Representation::Hal {
+        let revisions = history
+            .revisions
+            .iter()
+            .filter_map(|revision| {
+                Some(HalLink {
+                    href: revision.href(&project, &doc)?,
+                    title: Some(revision.sha.clone()),
+                    templated: None,
+                })
+            })
+            .collect();
+        let mut resource = HalResource::new(output, page_after(before.as_deref()))
+            .with_link(
+                "collection",
+                HalLink::new(format!("/projects/{project}/docs/{}", doc.kind())),
+            )
+            .with_links("rdm:revision", revisions);
+        for (rel, href) in [("rdm:document", document), ("next", next)] {
+            if let Some(href) = href {
+                resource = resource.with_link(rel, HalLink::new(href));
+            }
+        }
+        return hal_body(&resource);
+    }
+    html_body(&DocHistoryPage {
+        home,
+        kind: doc.kind().to_string(),
+        id: doc.id().to_string(),
+        document,
+        uncommitted: history.uncommitted,
+        later_page: before.is_some(),
+        revisions: history
+            .revisions
+            .into_iter()
+            .map(|revision| revision.view(&project, &doc))
+            .collect(),
+        next,
+        project,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_diff_is_split_where_the_sort_of_its_lines_changes() {
+        let diff =
+            "@@ -1,3 +1,3 @@\n +kept\r\n--gone\n-gone\n+@@ new\n\\ No newline at end of file\n";
+        let runs = diff_runs(diff);
+        let runs: Vec<(&str, &str)> = runs
+            .iter()
+            .map(|run| (run.class, run.text.as_str()))
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                ("diff-hunk", "@@ -1,3 +1,3 @@\n"),
+                ("diff-context", " +kept\r\n"),
+                ("diff-removed", "--gone\n-gone\n"),
+                ("diff-added", "+@@ new\n"),
+                ("diff-note", "\\ No newline at end of file\n"),
+            ]
+        );
+        assert_eq!(diff_runs(""), []);
+    }
 }

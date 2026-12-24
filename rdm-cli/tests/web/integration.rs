@@ -1125,6 +1125,28 @@ async fn a_document_at_a_revision_with_fs_store_returns_404() {
 }
 
 #[tokio::test]
+async fn there_is_no_history_without_a_git_repository() {
+    let (_dir, addr, client) = spawn_server().await;
+    for doc in [
+        "roadmap/api",
+        "phase/api/phase-1-design",
+        "task/bug-1",
+        "task/nope",
+    ] {
+        let history = url(addr, &format!("/projects/demo/docs/{doc}?view=history"));
+        for accept in ["application/json", "application/hal+json", "text/html"] {
+            let request = client.get(&history).header("accept", accept);
+            let resp = request.send().await.unwrap();
+            assert_eq!(resp.status(), 404, "{doc} as {accept}");
+            assert_eq!(resp.headers()["content-type"], "application/problem+json");
+            let json: serde_json::Value = resp.json().await.unwrap();
+            let detail = json["detail"].as_str().unwrap();
+            assert!(detail.contains("no history available"), "{detail}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn roadmap_show_without_at_omits_revision_field() {
     let (_dir, addr, client) = spawn_server().await;
     let resp = client

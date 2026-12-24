@@ -273,13 +273,17 @@ is `404` there.
 
 Every kind of document the host registers — `roadmap`, `phase`, `task`,
 `plan`, `review`, `run`, and any other a built-in declares — is readable
-through the kernel's `doc.list`, `doc.get` and `edge.list` operations:
+through the kernel's `doc.list`, `doc.get`, `doc.history` and `edge.list`
+operations:
 
 - `GET /projects/:project/docs` lists the kinds, each linking its collection.
 - `GET /projects/:project/docs/:kind` lists the kind's documents (`doc.list`).
 - `GET /projects/:project/docs/:kind/:id` shows one (`doc.get`). The id may
   hold slashes: a phase is `/projects/:project/docs/phase/<roadmap>/<stem>`.
   `?at=<revision>` reads the document as it was at that revision.
+- `GET /projects/:project/docs/:kind/:id?view=history` lists the commits that
+  changed it, each with its diff (`doc.history`): [its
+  history](#a-documents-history).
 
 Each answers in three representations:
 
@@ -290,13 +294,15 @@ Each answers in three representations:
   index), `collection` (the kind's list), `canonical` (the page an extension
   contributes for this document, if one does), `rdm:link` (one per link the
   document holds: a document's canonical page, or a code location's or
-  commit's annotations page) and `rdm:backlink` (one per document linking
-  it, at its canonical page). A list
+  commit's annotations page), `rdm:backlink` (one per document linking
+  it, at its canonical page) and `rdm:history` (its history, when the plan
+  repo has one). A list
   embeds each document under `_embedded.docs`, each with its `self` link.
 - **`text/html`**: a generic page — the title (the kind's title field's
   `value`, else the id), a frontmatter table (each entry's `value`, else its
-  source text), the rendered body, a "Referenced by" list and, when an
-  extension contributes a page for the document, a link to it.
+  source text), the rendered body, a "Referenced by" list, a link to its
+  history when the plan repo has one and, when an extension contributes a page
+  for the document, a link to that.
   Every `rdm:` document link in the body links its target's canonical page.
 
 A document's **canonical page** is the one an extension contributes for its
@@ -306,10 +312,67 @@ other kinds, and every page then links to them. With no page contributed for
 source locations, a link to one is shown without a link to its annotations.
 
 An unregistered kind, or a document that does not exist (now, or at the
-revision asked for), is `404` Problem Details.
+revision asked for), is `404` Problem Details; so is a revision asked for over
+a plan root without history.
 
 So the project pages link a document no extension has a page for — a plan, a
 review or a run record — to its generic page.
+
+### A document's history
+
+`GET /projects/:project/docs/:kind/:id?view=history` lists the commits that
+changed a document of any kind, newest first, each with the change it made to
+the document's text. It is a view of the document's own address, not a path
+below it, because `<id>/history` is the id of a phase named `history`.
+
+- **`application/json`**: the output of
+  [`doc.history`](extension-host.md#the-kernels-operations):
+
+  ```json
+  {
+    "kind": "phase", "id": "r/one",
+    "path": "projects/p/roadmaps/r/one.md",
+    "uncommitted": false,
+    "revisions": [
+      { "sha": "…", "committed_at": "2026-03-02T04:30:00Z", "summary": "…",
+        "path": "projects/p/roadmaps/r/one.md",
+        "diff": "@@ -1,4 +1,4 @@\n…" }
+    ],
+    "next": null
+  }
+  ```
+
+- **`application/hal+json`**: that, with `_links`: `self`, `collection` (the
+  kind's list), `rdm:document` (the document, when it still exists),
+  `rdm:revision` (the document at each revision that has a page, titled with
+  the revision's SHA) and `next`.
+- **`text/html`**: a page of the same, each revision linking to the document's
+  generic page at that revision.
+
+What an entry says:
+
+- `diff` is a unified diff against the next older entry, without a file
+  header; the oldest entry adds the whole document. A merge is listed when it
+  changed the document against every parent.
+- Archiving a document, or bringing it back, is an entry with `moved_from` and
+  usually no change of text. Renames are not followed: the list begins at the
+  rename.
+- An entry without `path` is the commit that deleted the document. A deleted
+  document still has its history, though its own page is `404`.
+- `problem` says why the document cannot be read as a commit left it. Such an
+  entry has its diff and no page.
+- `uncommitted` says that the document now is not what was committed last. The
+  edit itself is not listed.
+
+A page holds at most 20 revisions, fewer when their diffs pass 1 MiB; no diff
+is cut. `next`, and the page's "Older revisions" link, lead to the older ones:
+the same address with `&before=<sha>`.
+
+`before` with a commit that is not one of the document's, `before` without
+`view=history`, `at` together with it, and any other `view` are `400`. A
+document that neither exists nor ever did is `404`. So is every history over a
+plan root that is no git repository or has no commit yet, and then no page or
+resource links to one.
 
 ## Request-forgery check
 

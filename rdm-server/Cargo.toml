@@ -60,6 +60,10 @@ required-features = ["git"]
 name = "docs"
 required-features = ["git"]
 
+[[test]]
+name = "doc_history"
+required-features = ["git"]
+
 [dev-dependencies]
 tower = { workspace = true }
 tempfile = { workspace = true }

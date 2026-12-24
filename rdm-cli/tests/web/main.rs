@@ -12,6 +12,8 @@ mod docs;
 mod extension_ui;
 mod git_history;
 #[cfg(feature = "git")]
+mod history;
+#[cfg(feature = "git")]
 mod host_writes;
 mod integration;
 #[cfg(feature = "git")]

@@ -1226,6 +1226,11 @@ extension contributes one. So the pages of `/docs`, of the `web` extension
 and of any other link a document at the same place, and an extension that
 contributes the page of a kind is linked from all of them.
 
+`Pages::history(project, doc)` is the page of
+[the document's history](rest-api.md#a-documents-history), a view of its
+generic page whatever page is contributed for its kind. A plan repo may have
+no history, so link to it only when `Host::head` answers.
+
 `Pages::navigation(project)` lists the titled routes a page can link to,
 under their titles, in the order the extensions were given: those whose path
 has no parameter and, on a page of a project, those whose only parameter is

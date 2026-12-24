@@ -1000,13 +1000,43 @@ impl Pages {
     /// of segments.
     #[must_use]
     pub fn document(&self, project: &str, doc: &DocRef) -> String {
-        self.contributed(project, doc).unwrap_or_else(|| {
-            let id: Vec<String> = doc.id().split('/').map(encode).collect();
-            self.fallback
-                .replace("{project}", &encode(project))
-                .replace("{kind}", &encode(doc.kind()))
-                .replace("{id}", &id.join("/"))
-        })
+        self.contributed(project, doc)
+            .unwrap_or_else(|| self.generic(project, doc))
+    }
+
+    /// The path of the history of document `doc` of project `project`: the
+    /// commits that changed it, each with its diff. It is a view of the
+    /// document's generic page, whatever page is contributed for its kind.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::http::{PageOf, Pages};
+    /// use rdm_kernel::kind::DocRef;
+    ///
+    /// let pages = Pages::fallback("/projects/{project}/docs/{kind}/{id}")
+    ///     .page(&PageOf::Document("task".to_string()), "/projects/{project}/tasks/{task}");
+    /// assert_eq!(
+    ///     pages.history("rdm", &DocRef::new("task", "fix")),
+    ///     "/projects/rdm/docs/task/fix?view=history"
+    /// );
+    /// assert_eq!(
+    ///     pages.history("rdm", &DocRef::new("phase", "road/one")),
+    ///     "/projects/rdm/docs/phase/road/one?view=history"
+    /// );
+    /// ```
+    #[must_use]
+    pub fn history(&self, project: &str, doc: &DocRef) -> String {
+        format!("{}?view=history", self.generic(project, doc))
+    }
+
+    /// The fallback page of document `doc` of project `project`.
+    fn generic(&self, project: &str, doc: &DocRef) -> String {
+        let id: Vec<String> = doc.id().split('/').map(encode).collect();
+        self.fallback
+            .replace("{project}", &encode(project))
+            .replace("{kind}", &encode(doc.kind()))
+            .replace("{id}", &id.join("/"))
     }
 
     /// The page contributed for document `doc`, when there is one its id

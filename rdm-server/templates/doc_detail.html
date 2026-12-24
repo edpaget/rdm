@@ -15,6 +15,9 @@
 {% if let Some(page) = canonical %}
 <p><a href="{{ page }}" rel="canonical">The page of this {{ kind }}</a></p>
 {% endif %}
+{% if let Some(href) = history %}
+<p><a href="{{ href }}">History</a></p>
+{% endif %}
 {% if let Some(revision) = at %}
 <p>As of revision <code>{{ revision }}</code>.</p>
 {% endif %}

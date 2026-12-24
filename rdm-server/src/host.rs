@@ -400,6 +400,13 @@ impl Session {
         &self.host
     }
 
+    /// Whether the plan repo has committed history to read: not when it is no
+    /// git repository, has no commit yet or cannot be read.
+    #[must_use]
+    pub fn has_history(&self) -> bool {
+        self.store.head_sha().is_ok()
+    }
+
     /// Whether an operation that mutates succeeded in this session.
     #[must_use]
     pub fn mutated(&self) -> bool {
@@ -550,6 +557,7 @@ mod tests {
             .call("note.list", json!({ "project": "demo" }))
             .unwrap();
         assert!(!session.mutated(), "a read mutates nothing");
+        assert!(!session.has_history(), "the plan repo is a bare directory");
         let err = session
             .call("nothing.here", json!({}))
             .expect_err("an unregistered operation is refused");
