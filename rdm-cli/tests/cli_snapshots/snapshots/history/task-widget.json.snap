@@ -35,7 +35,7 @@ status: 0
   },
   {
     "committed_at": "2026-02-03T10:00:00Z",
-    "error": "failed to parse frontmatter in projects/test/tasks/widget.md at e1b199a4cb1a1c883664f600ee4e97cfc52046f0: unknown variant `sideways`, expected one of open, in-progress, needs-review, reviewed, done, blocked, wont-fix at line 4, column 9",
+    "error": "failed to parse frontmatter in projects/test/tasks/widget.md at e1b199a4cb1a1c883664f600ee4e97cfc52046f0: unknown variant `sideways`, expected one of `open`, `in-progress`, `needs-review`, `reviewed`, `done`, `blocked`, `wont-fix` at line 4, column 9",
     "sha": "e1b199a4cb1a1c883664f600ee4e97cfc52046f0",
     "state": "unparseable",
     "summary": "an old format"

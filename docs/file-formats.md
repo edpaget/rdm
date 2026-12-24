@@ -87,7 +87,9 @@ close_reason: |
   though other YAML tools may read them differently.
 - **Multi-line strings.** A string with a line break in it is a literal block
   scalar: `|` when it ends in one line break, `|-` when it ends in none, `|+`
-  when it ends in several. Its lines are written as they are, a line that
+  when it ends in several. When its first line with text starts with a space
+  or a tab, a digit gives the indentation (`|2-`), so that the space or tab is
+  read as part of the value. Its lines are written as they are, a line that
   ends in spaces included, so an editor that strips trailing whitespace
   changes the value. A multi-line string holding a character a block scalar
   cannot carry (a carriage return, U+2028) is one double-quoted line with
@@ -106,6 +108,12 @@ YAML style — single quotes, flow lists, folded scalars — keeps loading to th
 same data. The next time rdm writes that file it is rewritten in the form
 above, once: that write shows a frontmatter-only diff, and the write after it
 shows none. rdm never rewrites files it has no other reason to write.
+
+There is one exception, in a spelling rdm has never written: a YAML tag of
+your own on an empty optional value (`completed: !foo`, `priority: !foo ~`).
+rdm used to read the value as absent. It now refuses the file and names the
+place, or, where the tag is one of the field's own values (`priority: !high`),
+reads that value. Remove the tag to leave the field empty.
 
 #### Keys rdm does not declare
 

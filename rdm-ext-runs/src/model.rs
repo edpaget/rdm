@@ -384,6 +384,54 @@ mod tests {
         assert_eq!(from_str::<Run>(&yaml).unwrap(), run);
     }
 
+    /// The flattened target makes serde buffer the target's key and every key
+    /// the run does not declare before it knows their types.
+    #[test]
+    fn a_run_reads_hand_written_scalars_in_declared_and_undeclared_keys() {
+        use rdm_kernel::frontmatter::{read_typed_with_entries, write_entries};
+
+        for value in [
+            "'3'",
+            "!foo 3",
+            "!foo",
+            "!int '3'",
+            "!!null none",
+            "99999999999999999999",
+            "0x10000000000000000",
+        ] {
+            let yaml = format!(
+                "id: r\nproject: rdm\ndriver: autopilot\nroadmap: '3'\nargs: !foo a\n\
+                 status: open\nstarted: 2026-09-24T15:30:12.345Z\nunits:\n\
+                 - unit: '3'\n  attempt: '3'\n  started: 2026-09-24T15:30:12.345Z\n  \
+                 extra: {value}\nextra: {value}\n"
+            );
+            let (run, entries) = read_typed_with_entries::<Run>(&yaml).unwrap();
+            assert_eq!(run.target, RunTarget::Roadmap("3".to_string()), "{value}");
+            assert_eq!(run.args.as_deref(), Some("a"), "{value}");
+            assert_eq!(run.units[0].unit, "3", "{value}");
+            assert_eq!(run.units[0].attempt, 3, "{value}");
+            assert_eq!(write_entries(&entries).unwrap(), yaml);
+        }
+
+        // In the target itself: text is read, a number is not one.
+        let target = |value: &str| {
+            let yaml = format!(
+                "id: r\nproject: rdm\ndriver: autopilot\ntask: {value}\nstatus: open\n\
+                 started: 2026-09-24T15:30:12.345Z\n"
+            );
+            from_str::<Run>(&yaml).map(|run| run.target)
+        };
+        for (value, slug) in [
+            ("!str 3", "3"),
+            ("0X1F", "0X1F"),
+            ("0x10000000000000000", "0x10000000000000000"),
+        ] {
+            assert_eq!(target(value).unwrap(), RunTarget::Task(slug.to_string()));
+        }
+        assert!(target("3").is_err());
+        assert!(target("99999999999999999999").is_err());
+    }
+
     #[test]
     fn run_timestamps_keep_sub_second_precision() {
         let run = sample_run(RunTarget::Roadmap("auth".to_string()));

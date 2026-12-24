@@ -8,14 +8,17 @@
 //! The reader is `serde-saphyr`, a YAML 1.2 parser. The files in an existing
 //! plan repo were written by `serde_yaml` (libyaml, YAML 1.1 flavoured), and
 //! rdm promises that those files keep loading to the same model. Out of the
-//! box the two disagree, so this module does two things on top of the
+//! box the two disagree, so this module does three things on top of the
 //! library:
 //!
 //! * [`options`] turns off the inference and strictness the old reader did
 //!   not have;
-//! * three text-level adjustments cover what no option reaches —
-//!   [`line_separators_as_breaks`], [`strip_unterminated_block_scalar`] and
-//!   [`quote_scalars_read_differently`].
+//! * four text-level adjustments cover what no option reaches —
+//!   [`line_separators_as_breaks`], [`strip_unterminated_block_scalar`],
+//!   [`quote_scalars_read_differently`] and, for a typed read only,
+//!   [`respell_for_the_guess`];
+//! * [`Typed`] reads a string as a number or a boolean where the type asks
+//!   for one, which the library no longer does itself.
 //!
 //! The reader is therefore handed a text that can differ from the one in the
 //! file. Each adjustment states its changes as [`Replacement`]s and
@@ -75,10 +78,12 @@ use crate::error::FrontmatterError;
 
 mod nested;
 mod tree;
+mod typed;
 mod values;
 
 use nested::NestedUnknown;
 pub use nested::{Nested, NestedKeys, Same};
+use typed::Typed;
 pub use values::{FieldValue, read_values};
 
 /// Reads `text`, the YAML between a document's `---` delimiters, into `T`.
@@ -102,9 +107,7 @@ pub(crate) fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, Frontmatter
 /// column it was found at, counted within `text` as it was given. It names
 /// no document; the caller that knows the document adds it.
 pub fn from_frontmatter<T: DeserializeOwned>(text: &str) -> Result<T, FrontmatterError> {
-    let text = adjusted(text);
-    serde_saphyr::from_str_with_options::<T>(text.as_str(), options())
-        .map_err(|err| describe(&err, &text))
+    read_typed(&adjusted(text))
 }
 
 /// Reads `text`, the YAML between a document's `---` delimiters, into `T`,
@@ -123,8 +126,7 @@ pub fn read_typed_with_entries<T: DeserializeOwned>(
     text: &str,
 ) -> Result<(T, Vec<Entry>), FrontmatterError> {
     let text = adjusted(text);
-    let value = serde_saphyr::from_str_with_options::<T>(text.as_str(), options())
-        .map_err(|err| describe(&err, &text))?;
+    let value = read_typed(&text)?;
     let entries = entries_of(&text)?.unwrap_or_default();
     Ok((value, entries))
 }
@@ -141,6 +143,20 @@ pub fn read_typed_with_entries<T: DeserializeOwned>(
 /// `text` is not YAML.
 pub fn read_entries(text: &str) -> Result<Option<Vec<Entry>>, FrontmatterError> {
     entries_of(&adjusted(text))
+}
+
+/// `text`, already [`adjusted`], read as a `T`.
+///
+/// The text the reader is handed goes through one more adjustment,
+/// [`respell_for_the_guess`], which only a typed read needs: a walk over the
+/// entries reports a tag as it is written.
+fn read_typed<T: DeserializeOwned>(text: &Rewritten<'_>) -> Result<T, FrontmatterError> {
+    let mut text = text.clone();
+    text.apply(respell_for_the_guess(text.as_str()));
+    serde_saphyr::with_deserializer_from_str_with_options(text.as_str(), options(), |reader| {
+        T::deserialize(Typed(reader))
+    })
+    .map_err(|err| describe(&err, &text))
 }
 
 /// `text` with the adjustments that make the reader read it the way the
@@ -477,14 +493,14 @@ fn entries_of(text: &Rewritten<'_>) -> Result<Option<Vec<Entry>>, FrontmatterErr
         };
         let is_node = matches!(
             event,
-            Event::Scalar(..)
-                | Event::Alias(_)
-                | Event::SequenceStart(..)
-                | Event::MappingStart(..)
+            Event::Scalar { .. }
+                | Event::Alias { .. }
+                | Event::SequenceStart { .. }
+                | Event::MappingStart { .. }
         );
         if open.is_empty() {
             match event {
-                Event::MappingStart(style, ..) => {
+                Event::MappingStart { style, .. } => {
                     top = Some(style);
                     open.push(style);
                 }
@@ -507,21 +523,25 @@ fn entries_of(text: &Rewritten<'_>) -> Result<Option<Vec<Entry>>, FrontmatterErr
 
         let mut closed = None;
         match &event {
-            Event::SequenceStart(style, ..) | Event::MappingStart(style, ..) => open.push(*style),
-            Event::SequenceEnd | Event::MappingEnd => closed = open.pop(),
+            Event::SequenceStart { style, .. } | Event::MappingStart { style, .. } => {
+                open.push(*style)
+            }
+            Event::SequenceEnd { .. } | Event::MappingEnd { .. } => closed = open.pop(),
             _ => {}
         }
         let Some(capture) = entry.as_mut() else {
             continue;
         };
         match &event {
-            Event::Scalar(_, _, anchor, _) => {
+            Event::Scalar {
+                anchor_id: anchor, ..
+            } => {
                 capture.end = capture.end.max(scalar_end(adjusted, start, end));
                 if *anchor != 0 {
                     capture.anchors.push(*anchor);
                 }
             }
-            Event::Alias(id) => {
+            Event::Alias { anchor_id: id, .. } => {
                 capture.end = capture.end.max(end);
                 let alias = adjusted[start..end].to_string();
                 let ours = kept_anchors.contains(id) || capture.anchors.contains(id);
@@ -530,14 +550,21 @@ fn entries_of(text: &Rewritten<'_>) -> Result<Option<Vec<Entry>>, FrontmatterErr
                 }
                 capture.aliases.push((*id, alias));
             }
-            Event::SequenceStart(_, anchor, _) | Event::MappingStart(_, anchor, _) => {
+            Event::SequenceStart {
+                anchor_id: anchor, ..
+            }
+            | Event::MappingStart {
+                anchor_id: anchor, ..
+            } => {
                 if *anchor != 0 {
                     capture.anchors.push(*anchor);
                 }
             }
             // A block collection's end can sit at the next key; a flow
             // collection ends at its closing bracket.
-            Event::SequenceEnd | Event::MappingEnd if closed == Some(StructureStyle::Flow) => {
+            Event::SequenceEnd { .. } | Event::MappingEnd { .. }
+                if closed == Some(StructureStyle::Flow) =>
+            {
                 capture.end = capture.end.max(end);
             }
             _ => {}
@@ -546,13 +573,13 @@ fn entries_of(text: &Rewritten<'_>) -> Result<Option<Vec<Entry>>, FrontmatterErr
         // A node directly in the top-level mapping is complete once the
         // walk is back at that level.
         let completes = open.len() == 1
-            && (matches!(event, Event::Scalar(..) | Event::Alias(_)) || closed.is_some());
+            && (matches!(event, Event::Scalar { .. } | Event::Alias { .. }) || closed.is_some());
         if !completes {
             continue;
         }
         if capture.key.is_none() {
             capture.key = Some(match &event {
-                Event::Scalar(value, ..) => value.to_string(),
+                Event::Scalar { value, .. } => value.to_string(),
                 _ => adjusted[capture.start..capture.end].to_string(),
             });
             continue;
@@ -734,7 +761,7 @@ fn reads_as_null(value: &str, style: ScalarStyle, tag: Option<&Tag>) -> bool {
     match tag {
         Some(tag) => tag.is_yaml_core_schema_tag("null"),
         None => {
-            matches!(style, ScalarStyle::Plain)
+            matches!(style, ScalarStyle::Plain { .. })
                 && matches!(value, "" | "~" | "null" | "Null" | "NULL")
         }
     }
@@ -800,10 +827,13 @@ pub(crate) fn reference_scalars(
         };
         let depth = open.len();
         match event {
-            Event::MappingStart(_, anchor, _) | Event::SequenceStart(_, anchor, _)
-                if depth == 0 =>
-            {
-                if !matches!(event, Event::MappingStart(..)) {
+            Event::MappingStart {
+                anchor_id: anchor, ..
+            }
+            | Event::SequenceStart {
+                anchor_id: anchor, ..
+            } if depth == 0 => {
+                if !matches!(event, Event::MappingStart { .. }) {
                     return Ok(Vec::new());
                 }
                 open.push(OpenCollection {
@@ -811,8 +841,14 @@ pub(crate) fn reference_scalars(
                     items: None,
                 });
             }
-            Event::Scalar(..) | Event::Alias(_) if depth == 0 => return Ok(Vec::new()),
-            Event::Scalar(value, style, anchor, tag) => {
+            Event::Scalar { .. } | Event::Alias { .. } if depth == 0 => return Ok(Vec::new()),
+            Event::Scalar {
+                value,
+                style,
+                anchor_id: anchor,
+                tag,
+                ..
+            } => {
                 let value = value.to_string();
                 if anchor != 0 {
                     // An alias of a null reads as null: it names nothing.
@@ -853,7 +889,9 @@ pub(crate) fn reference_scalars(
                 };
                 let source = &text.original[at.clone()];
                 let style = match style {
-                    ScalarStyle::Literal | ScalarStyle::Folded => ReferenceStyle::Block,
+                    ScalarStyle::Literal { .. } | ScalarStyle::Folded { .. } => {
+                        ReferenceStyle::Block
+                    }
                     _ if source.starts_with('\'') => ReferenceStyle::SingleQuoted,
                     _ if source.starts_with('"') => ReferenceStyle::DoubleQuoted,
                     _ => ReferenceStyle::Plain,
@@ -866,7 +904,7 @@ pub(crate) fn reference_scalars(
                     shared: (list_anchored || anchor != 0).then_some(Sharing::Anchored),
                 });
             }
-            Event::Alias(id) => {
+            Event::Alias { anchor_id: id, .. } => {
                 let values = anchors.get(&id).cloned();
                 if let Some(items) = open.last_mut().and_then(|open| open.items.as_mut()) {
                     items.extend(values.iter().flatten().cloned());
@@ -907,8 +945,13 @@ pub(crate) fn reference_scalars(
                     });
                 }
             }
-            Event::MappingStart(_, anchor, _) | Event::SequenceStart(_, anchor, _) => {
-                let is_list = matches!(event, Event::SequenceStart(..));
+            Event::MappingStart {
+                anchor_id: anchor, ..
+            }
+            | Event::SequenceStart {
+                anchor_id: anchor, ..
+            } => {
+                let is_list = matches!(event, Event::SequenceStart { .. });
                 if depth == 1 {
                     let is_key = key.is_none();
                     let list_of = match (is_list, key.take()) {
@@ -926,7 +969,7 @@ pub(crate) fn reference_scalars(
                     items: is_list.then(Vec::new),
                 });
             }
-            Event::MappingEnd | Event::SequenceEnd => {
+            Event::MappingEnd { .. } | Event::SequenceEnd { .. } => {
                 if let Some(closed) = open.pop()
                     && closed.anchor != 0
                     && let Some(items) = closed.items
@@ -1046,7 +1089,13 @@ pub fn scalars(text: &str) -> Result<Vec<Scalar>, FrontmatterError> {
     for event in Parser::new_from_str(text.as_str()) {
         let (event, _span) = event.map_err(|err| text.syntax_error(&err))?;
         match event {
-            Event::Scalar(value, style, anchor, tag) => {
+            Event::Scalar {
+                value,
+                style,
+                anchor_id: anchor,
+                tag,
+                ..
+            } => {
                 let value = value.to_string();
                 let null = reads_as_null(&value, style, tag.as_deref());
                 if anchor != 0 && !null {
@@ -1065,7 +1114,7 @@ pub fn scalars(text: &str) -> Result<Vec<Scalar>, FrontmatterError> {
                     Slot::Root | Slot::Value(_) => {}
                 }
             }
-            Event::Alias(id) => {
+            Event::Alias { anchor_id: id, .. } => {
                 if skipped > 0 {
                     continue;
                 }
@@ -1084,12 +1133,12 @@ pub fn scalars(text: &str) -> Result<Vec<Scalar>, FrontmatterError> {
                     Slot::Root | Slot::Value(None) => {}
                 }
             }
-            Event::MappingStart(..) | Event::SequenceStart(..) => {
+            Event::MappingStart { .. } | Event::SequenceStart { .. } => {
                 if skipped > 0 {
                     skipped += 1;
                     continue;
                 }
-                let frame = if matches!(event, Event::MappingStart(..)) {
+                let frame = if matches!(event, Event::MappingStart { .. }) {
                     Frame::Map(MapKey::Expected)
                 } else {
                     Frame::Seq(0)
@@ -1114,7 +1163,7 @@ pub fn scalars(text: &str) -> Result<Vec<Scalar>, FrontmatterError> {
                     }
                 }
             }
-            Event::MappingEnd | Event::SequenceEnd => {
+            Event::MappingEnd { .. } | Event::SequenceEnd { .. } => {
                 if skipped > 0 {
                     skipped -= 1;
                     continue;
@@ -1215,6 +1264,7 @@ struct Replacement {
 
 /// A [`Replacement`] once applied: `removed` bytes at `at`, an offset in
 /// the text before the change, became `inserted` bytes.
+#[derive(Clone)]
 struct Edit {
     at: usize,
     removed: usize,
@@ -1223,6 +1273,7 @@ struct Edit {
 
 /// The text the reader is handed, with the changes that made it out of the
 /// original, so a place in it can be traced back.
+#[derive(Clone)]
 struct Rewritten<'a> {
     original: &'a str,
     text: Cow<'a, str>,
@@ -1350,7 +1401,7 @@ fn position_at(text: &str, at: usize) -> (u64, u64) {
 /// The reader options under which a file `serde_yaml` wrote, or accepted,
 /// reads the way it did.
 ///
-/// All but the last differ from the library's defaults. They matter where
+/// Each differs from the library's default. They matter most where
 /// serde buffers a value before it knows the target type — an internally
 /// tagged enum (`ReviewTarget`), a flattened struct (`Run`), an anchor — and
 /// the reader has to guess what a bare scalar is.
@@ -1359,9 +1410,11 @@ fn options() -> Options {
         // `yes`, `no`, `on`, `off`, `y` and `n` are strings; the old writer
         // left them unquoted.
         strict_booleans: true,
-        // So are `0755` and `1_000`.
+        // So are `0755`, `1_000` and `0X1F`. A number field takes the last
+        // two, which `Typed` reads from their text.
         leading_zero_numbers_as_strings: true,
-        underscored_numbers_as_strings: true,
+        allow_numeric_underscores: false,
+        lowercase_radix_prefixes_only: true,
         // A repeated unknown key is ignored, and a repeated known field is
         // serde's to reject, as before.
         duplicate_keys: DuplicateKeyPolicy::PassThrough,
@@ -1371,9 +1424,12 @@ fn options() -> Options {
         ignore_binary_tag_for_string: true,
         // One-line messages: rdm reports the position itself.
         with_snippet: false,
-        // The default, stated because `quote_scalars_read_differently`
-        // tells a number that is not finite by the error it produces.
-        non_finite_float_policy: NonFiniteFloatPolicy::Reject,
+        // A tag on a key says nothing about the field the key names.
+        reject_tagged_field_names: false,
+        // `.inf` and `.nan` are their text where the type is guessed. Bare
+        // ones are quoted by `quote_scalars_read_differently`; this is for a
+        // tagged one, which `Typed` then reads where a float is asked for.
+        non_finite_float_policy: NonFiniteFloatPolicy::AsString,
     }
 }
 
@@ -1427,8 +1483,11 @@ fn last_block_scalar_kept_break(text: &str) -> Option<LastBlockScalar> {
         let (event, span) = event.ok()?;
         let (start, end) = (span.start.byte_offset()?, span.end.byte_offset()?);
         match event {
-            Event::Scalar(value, style, ..) => {
-                let block = matches!(style, ScalarStyle::Literal | ScalarStyle::Folded);
+            Event::Scalar { value, style, .. } => {
+                let block = matches!(
+                    style,
+                    ScalarStyle::Literal { .. } | ScalarStyle::Folded { .. }
+                );
                 last_scalar = (block && value.ends_with('\n')).then_some(LastBlockScalar {
                     content_start: start,
                     end,
@@ -1437,12 +1496,12 @@ fn last_block_scalar_kept_break(text: &str) -> Option<LastBlockScalar> {
                 previous_end = end;
             }
             // Closing events follow the last node without being one.
-            Event::StreamStart
-            | Event::StreamEnd
-            | Event::DocumentStart(..)
-            | Event::DocumentEnd
-            | Event::MappingEnd
-            | Event::SequenceEnd => {}
+            Event::StreamStart { .. }
+            | Event::StreamEnd { .. }
+            | Event::DocumentStart { .. }
+            | Event::DocumentEnd { .. }
+            | Event::MappingEnd { .. }
+            | Event::SequenceEnd { .. } => {}
             _ => {
                 last_scalar = None;
                 previous_end = end;
@@ -1554,9 +1613,9 @@ fn strip_unterminated_block_scalar(text: &str) -> Option<Replacement> {
 ///
 /// The second is a number that is not finite — `.inf`, `.nan` — which the
 /// old reader took for a number too. Where the type is guessed the reader
-/// refuses it, and none of its policies returns the text as written.
-/// Quoted, it reads as that text there, and still as the number where a
-/// float is asked for.
+/// refuses it or respells it (`.INF` as `.inf`), by its policy, and never
+/// returns the text as written. Quoted, it reads as that text there, and
+/// [`Typed`] still reads the number where a float is asked for.
 ///
 /// The two readers are asked rather than the spellings listed:
 /// [`old_reader_read_a_number`] restates the old reader's rule, and
@@ -1569,6 +1628,9 @@ fn strip_unterminated_block_scalar(text: &str) -> Option<Replacement> {
 /// Every such scalar is found in this one walk, so the text is read once
 /// however many there are.
 fn quote_scalars_read_differently(text: &str) -> Vec<Replacement> {
+    // Here a number that is not finite is told by the error it produces.
+    let mut refusing = options();
+    refusing.non_finite_float_policy = NonFiniteFloatPolicy::Reject;
     // Each replacement, and whether the reader refuses the scalar.
     let mut quoted = Vec::new();
     for event in Parser::new_from_str(text) {
@@ -1580,14 +1642,21 @@ fn quote_scalars_read_differently(text: &str) -> Vec<Replacement> {
             break;
         };
         // A tag states the type, so nothing is guessed.
-        let Event::Scalar(value, ScalarStyle::Plain, _, None) = event else {
+        let Event::Scalar {
+            value,
+            style: ScalarStyle::Plain { .. },
+            tag: None,
+            ..
+        } = event
+        else {
             continue;
         };
         if !value.starts_with(|first| matches!(first, '0'..='9' | '+' | '-' | '.')) {
             continue;
         }
         // To the reader it is a string already, as it was to the old one.
-        let Err(guess) = serde_saphyr::from_str_with_options::<GuessedString>(&value, options())
+        let Err(guess) =
+            serde_saphyr::from_str_with_options::<GuessedString>(&value, refusing.clone())
         else {
             continue;
         };
@@ -1619,6 +1688,154 @@ fn quote_scalars_read_differently(text: &str) -> Vec<Replacement> {
         .into_iter()
         .map(|(replacement, _)| replacement)
         .collect()
+}
+
+/// The standard tags. Written with one `!`, they mean the standard type too.
+const STANDARD_TAGS: [&str; 9] = [
+    "null",
+    "bool",
+    "int",
+    "float",
+    "str",
+    "seq",
+    "map",
+    "timestamp",
+    "binary",
+];
+
+/// The standard type `tag` names, as `!!int`, `!int` or `!!!int`.
+fn standard_tag(tag: &Tag) -> Option<&'static str> {
+    let local = || {
+        tag.suffix_in_namespace("!")
+            .or_else(|| tag.suffix_in_namespace("tag:yaml.org,2002:!"))
+    };
+    let name = tag.core_suffix().map(Cow::from).or_else(local)?;
+    STANDARD_TAGS.into_iter().find(|standard| *standard == name)
+}
+
+/// Respells what the reader would type differently from the versions of rdm
+/// that read with serde-saphyr 2, returning one replacement for each, in the
+/// order they occur in `text`:
+///
+/// * a local tag that names a standard type (`!int 5`) becomes the standard
+///   one, which the reader no longer takes it for;
+/// * a value tagged null that says something else (`!!null none`) becomes
+///   `~`, and an explicit integer or float in a spelling the reader's options
+///   leave as text (`!!int 1_000`, `!!float 007`) is respelled without it;
+/// * a bare integer with a radix prefix that is past 64 bits is quoted: it
+///   is text where the type is guessed.
+fn respell_for_the_guess(text: &str) -> Vec<Replacement> {
+    // Cheap pre-filter: only a tag or a radix prefix is respelled.
+    if !["!", "0x", "0o", "0b"]
+        .iter()
+        .any(|mark| text.contains(mark))
+    {
+        return Vec::new();
+    }
+    let mut replacements = Vec::new();
+    for event in Parser::new_from_str(text) {
+        // A text that does not parse is the reader's to report.
+        let Ok((event, span)) = event else {
+            break;
+        };
+        let (value, plain, tag) = match &event {
+            Event::Scalar {
+                value, style, tag, ..
+            } => (
+                Some(&**value),
+                matches!(style, ScalarStyle::Plain { .. }),
+                tag,
+            ),
+            Event::SequenceStart { tag, .. } | Event::MappingStart { tag, .. } => {
+                (None, false, tag)
+            }
+            _ => continue,
+        };
+        let Some(standard) = tag.as_deref().and_then(standard_tag) else {
+            if let (Some(value), Some(at)) = (value, span.byte_range())
+                && plain
+                && is_wide_radix_integer(value)
+            {
+                replacements.push(Replacement {
+                    at,
+                    with: format!("'{value}'"),
+                });
+            }
+            continue;
+        };
+        let (Some(tag_at), Some(at)) = (
+            span.tag_span().and_then(|span| span.byte_range()),
+            span.byte_range(),
+        ) else {
+            continue;
+        };
+        if let Some(respelled) = value.and_then(|value| respelled_value(standard, value)) {
+            // From the tag through the value's last character: a block
+            // scalar's header goes too, the line break after it stays.
+            let written = text[tag_at.end..at.end].trim_end();
+            // An anchor between the two stays; a comment may precede it.
+            let anchor = written
+                .lines()
+                .map(str::trim_start)
+                .find(|line| !line.is_empty() && !line.starts_with('#'))
+                .and_then(|line| line.split_whitespace().next())
+                .filter(|word| word.starts_with('&'))
+                .unwrap_or_default();
+            replacements.push(Replacement {
+                at: tag_at.start..tag_at.end + written.len(),
+                with: format!("!!{standard} {anchor} {respelled}"),
+            });
+        } else {
+            replacements.push(Replacement {
+                at: tag_at,
+                with: format!("!!{standard}"),
+            });
+        }
+    }
+    replacements
+}
+
+/// `value`, tagged as the standard type `tag`, in a spelling the reader
+/// takes under [`options`]; `None` when it needs none, or is not of that
+/// type and is the reader's to refuse.
+fn respelled_value(tag: &str, value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    match tag {
+        "null" => (!matches!(value, "" | "~" | "null" | "Null" | "NULL")).then(|| "~".to_string()),
+        "int" => {
+            let bare = trimmed.replace('_', "").to_ascii_lowercase();
+            (bare != trimmed && typed::spelled::<i128>("int", trimmed).is_some()).then_some(bare)
+        }
+        "float" => {
+            let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+            let leading_zero = digits.len() > 1
+                && digits.starts_with('0')
+                && digits.bytes().all(|digit| digit.is_ascii_digit());
+            leading_zero.then(|| format!("{trimmed}.0"))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `value` is an integer with a radix prefix, in lower case, that no
+/// 64-bit integer holds.
+fn is_wide_radix_integer(value: &str) -> bool {
+    let (negative, unsigned) = match value.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, value.strip_prefix('+').unwrap_or(value)),
+    };
+    [("0x", 16), ("0o", 8), ("0b", 2)]
+        .into_iter()
+        .find_map(|(prefix, radix)| Some((unsigned.strip_prefix(prefix)?, radix)))
+        .and_then(|(digits, radix)| u128::from_str_radix(digits, radix).ok())
+        .is_some_and(|magnitude| {
+            magnitude
+                > if negative {
+                    u128::from(i64::MIN.unsigned_abs())
+                } else {
+                    u128::from(u64::MAX)
+                }
+        })
 }
 
 /// Whether the old reader, `serde_yaml` 0.9, read the bare scalar `scalar`
@@ -2086,6 +2303,199 @@ mod tests {
         }
     }
 
+    /// `value` as the value of a key read as a `T`.
+    fn field<T: DeserializeOwned>(value: &str) -> Result<T, FrontmatterError> {
+        #[derive(Deserialize)]
+        struct Field<T> {
+            n: T,
+        }
+        from_str::<Field<T>>(&format!("n: {value}\nz: 1\n")).map(|field| field.n)
+    }
+
+    #[test]
+    fn a_quoted_number_or_boolean_is_read_where_one_is_asked_for() {
+        for three in [
+            "\"3\"", "'3'", "\"+3\"", "' 3 '", "'0x3'", "|\n  3", ">-\n  3", "! 3",
+        ] {
+            assert_eq!(field::<u32>(three).unwrap(), 3, "{three:?}");
+            assert_eq!(field::<i64>(three).unwrap(), 3, "{three:?}");
+        }
+        assert_eq!(field::<f64>("\"1.5\"").unwrap(), 1.5);
+        assert_eq!(field::<f64>("'3'").unwrap(), 3.0);
+        assert!(field::<bool>("\"true\"").unwrap());
+        assert!(!field::<bool>("'False'").unwrap());
+        assert_eq!(field::<Option<u32>>("'3'").unwrap(), Some(3));
+        assert_eq!(field::<Vec<u32>>("[1, '2']").unwrap(), [1, 2]);
+        assert_eq!(
+            field::<std::collections::BTreeMap<u32, bool>>("{'3': 'true'}").unwrap(),
+            [(3, true)].into()
+        );
+        // Text where the type is text, or guessed.
+        assert_eq!(field::<String>("\"3\"").unwrap(), "3");
+        assert_eq!(field::<Value>("\"3\"").unwrap(), json!("3"));
+        assert_eq!(field::<Value>("'true'").unwrap(), json!("true"));
+    }
+
+    #[test]
+    fn a_number_spelled_as_no_guess_takes_it_is_read_where_one_is_asked_for() {
+        for (spelling, value) in [("1_000", 1000), ("0X1F", 31), ("0x1_F", 31)] {
+            assert_eq!(field::<u32>(spelling).unwrap(), value, "{spelling}");
+            assert_eq!(field::<Value>(spelling).unwrap(), json!(spelling));
+        }
+        assert_eq!(field::<f64>("007").unwrap(), 7.0);
+        assert_eq!(field::<Value>("007").unwrap(), json!("007"));
+        // A leading zero has never been an integer's.
+        assert!(field::<u32>("007").is_err());
+    }
+
+    #[test]
+    fn a_value_that_is_no_number_or_boolean_is_refused_where_it_is() {
+        let refused = [
+            (field::<u32>("'x'").err(), "invalid u32"),
+            (field::<u32>("'3 # x'").err(), "invalid u32"),
+            (field::<u32>("'[3]'").err(), "invalid u32"),
+            (field::<u32>("-3").err(), "invalid u32"),
+            (field::<u32>("1.5").err(), "invalid u32"),
+            (field::<u32>("true").err(), "invalid u32"),
+            (field::<u32>("~").err(), "invalid u32"),
+            (field::<u8>("'300'").err(), "invalid u8"),
+            (field::<f64>("'x'").err(), "invalid floating point"),
+            (
+                field::<bool>("'yes'").err(),
+                "invalid boolean (true or false expected)",
+            ),
+            (
+                field::<bool>("1").err(),
+                "invalid boolean (true or false expected)",
+            ),
+        ];
+        for (index, (err, problem)) in refused.into_iter().enumerate() {
+            let err = err.unwrap_or_else(|| panic!("case {index} was read"));
+            assert_eq!(err.problem(), problem, "case {index}");
+            assert_eq!(
+                (err.line(), err.column()),
+                (Some(1), Some(4)),
+                "case {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_integer_past_64_bits_is_a_float_or_text_where_the_type_is_guessed() {
+        assert_eq!(field::<Value>("99999999999999999999").unwrap(), json!(1e20));
+        for text in ["0x10000000000000000", "-0x8000000000000001"] {
+            assert_eq!(field::<Value>(text).unwrap(), json!(text));
+        }
+        assert_eq!(
+            field::<Value>("0xFFFFFFFFFFFFFFFF").unwrap(),
+            json!(u64::MAX)
+        );
+    }
+
+    #[test]
+    fn a_local_tag_that_names_a_standard_type_means_it() {
+        let read = [
+            ("!str 3", json!("3")),
+            ("!str", json!("")),
+            ("!<!str> 3", json!("3")),
+            ("!int '3'", json!(3)),
+            ("!float 3", json!(3.0)),
+            ("!bool 'true'", json!(true)),
+            ("!null 3", json!(null)),
+            ("!seq [1]", json!([1])),
+            ("!map {a: 1}", json!({"a": 1})),
+            ("!binary aGk=", json!("aGk=")),
+            // Any other tag is passed over.
+            ("!foo 3", json!(3)),
+        ];
+        for (value, expected) in read {
+            assert_eq!(field::<Value>(value).unwrap(), expected, "{value:?}");
+        }
+        assert_eq!(field::<f64>("!float .inf").unwrap(), f64::INFINITY);
+        assert_eq!(field::<Option<String>>("!null x").unwrap(), None);
+    }
+
+    #[test]
+    fn a_tagged_value_the_reader_would_refuse_is_read_as_its_tag_says() {
+        let read = [
+            ("!!null none", json!(null)),
+            ("!!null 'none'", json!(null)),
+            ("!!null |\n  none", json!(null)),
+            ("!!int 1_000", json!(1000)),
+            ("!!int '0X1F'", json!(31)),
+            ("!!float 007", json!(7.0)),
+        ];
+        for (value, expected) in read {
+            assert_eq!(field::<Value>(value).unwrap(), expected, "{value:?}");
+            // An undeclared key holding one does not stop the read.
+            let yaml = format!("extra: {value}\nn: 1\n");
+            #[derive(Deserialize)]
+            struct N {
+                n: u32,
+            }
+            assert_eq!(from_str::<N>(&yaml).unwrap().n, 1, "{value:?}");
+        }
+        let aliased: Value =
+            from_str("a: !!null &a none\nb: *a\nc: !!int &c 1_0\nd: *c\n").unwrap();
+        assert_eq!(aliased, json!({"a": null, "b": null, "c": 10, "d": 10}));
+        let commented: Value = from_str("a: !!null # why\n  &a none\nb: *a\n").unwrap();
+        assert_eq!(commented, json!({"a": null, "b": null}));
+    }
+
+    #[test]
+    fn a_tag_on_a_key_does_not_stop_the_read() {
+        #[derive(Deserialize)]
+        struct N {
+            n: u32,
+        }
+        for yaml in ["!foo n: 1\n", "!!str n: 1\n", "!str n: 1\n"] {
+            assert_eq!(from_str::<N>(yaml).unwrap().n, 1, "{yaml:?}");
+        }
+    }
+
+    /// The reader takes a value with a tag of its own for present, and a tag
+    /// is also how a file can name an enum's variant, so nothing in the text
+    /// says the field is to be left empty.
+    #[test]
+    fn a_custom_tag_on_an_empty_optional_value_is_refused_where_it_is() {
+        let err = field::<Option<u32>>("!foo").unwrap_err();
+        assert_eq!((err.line(), err.column()), (Some(1), Some(8)));
+        assert_eq!(field::<Option<u32>>("!!null").unwrap(), None);
+    }
+
+    /// For the same reason, a tag that names one of an optional enum's
+    /// variants selects it.
+    #[test]
+    fn a_custom_tag_on_an_empty_optional_enum_names_the_variant() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        enum Level {
+            High,
+        }
+        assert_eq!(field::<Level>("!high").unwrap(), Level::High);
+        assert_eq!(field::<Option<Level>>("!high").unwrap(), Some(Level::High));
+        let err = field::<Option<Level>>("!foo").unwrap_err();
+        assert_eq!((err.line(), err.column()), (Some(1), Some(8)));
+    }
+
+    #[test]
+    fn a_typed_read_leaves_the_entries_as_written() {
+        #[derive(Deserialize)]
+        struct N {
+            n: u32,
+        }
+        let yaml = "n: '3'\ntag: !str 3\nnone: !!null x\nbig: 0x10000000000000000\n";
+        let (read, entries) = read_typed_with_entries::<N>(yaml).unwrap();
+        assert_eq!(read.n, 3);
+        assert_eq!(write_entries(&entries).unwrap(), yaml);
+        let values = read_values("a: 0X1F\nb: 1_000\nc: '3'\n").unwrap();
+        let quoted: Vec<bool> = values
+            .into_iter()
+            .map(|(_, value)| matches!(value, Ok(FieldValue::Scalar { quoted: true, .. })))
+            .collect();
+        assert_eq!(quoted, [false, false, true]);
+    }
+
     #[test]
     fn a_non_finite_number_is_still_a_number_where_a_float_is_asked_for() {
         #[derive(Deserialize)]
@@ -2274,7 +2684,7 @@ mod tests {
             ("a\nb\n\n", "k: |+\n  a\n  b\n\nz: 1\n"),
             // A line that ends in a space, and one that starts with a tab.
             ("a \nb", "k: |-\n  a \n  b\nz: 1\n"),
-            ("\ta\nb", "k: |-\n  \ta\n  b\nz: 1\n"),
+            ("\ta\nb", "k: |2-\n  \ta\n  b\nz: 1\n"),
             // A first line that starts with a space, and a leading line
             // break.
             (" a\nb", "k: |2-\n   a\n  b\nz: 1\n"),
@@ -2282,6 +2692,23 @@ mod tests {
         ];
         for (value, expected) in cases {
             assert_eq!(written(value), expected, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_string_that_starts_with_a_tab_reads_back_as_written() {
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Last {
+            k: String,
+        }
+        for value in ["\ta\nb", "\ta\nb\n", "\n\ta", "\t\n", "\t\na\n\n", "\ta"] {
+            let value = Last {
+                k: value.to_string(),
+            };
+            let text = to_string(&value).unwrap();
+            // As it reaches the reader: without the last line break.
+            let read: Last = from_str(text.strip_suffix('\n').unwrap()).unwrap();
+            assert_eq!(read, value, "{text:?}");
         }
     }
 

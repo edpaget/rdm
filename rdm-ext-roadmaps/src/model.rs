@@ -472,6 +472,14 @@ commit: abc123def456
     }
 
     #[test]
+    fn phase_number_in_quotes_is_the_number() {
+        let yaml = "phase: \"2\"\ntitle: \"2\"\nstatus: not-started\n";
+        let phase: Phase = rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
+        assert_eq!(phase.phase, 2);
+        assert_eq!(phase.title, "2");
+    }
+
+    #[test]
     fn phase_deserialize_missing_completed() {
         let yaml = r#"
 phase: 2

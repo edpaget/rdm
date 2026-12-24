@@ -216,7 +216,7 @@ fn spelled(value: &str, style: ReferenceStyle) -> String {
 /// Whether `ch` can only be written in a double-quoted scalar, escaped: a
 /// control character (line breaks and tab included), a byte-order mark, a
 /// Unicode line or paragraph separator, or a noncharacter. Matches rdm's
-/// own writer, serde-saphyr 2.2.0 (`is_controll_which_needs_escaping`).
+/// own writer, serde-saphyr 3.1.0 (`is_controll_which_needs_escaping`).
 fn needs_escape(ch: char) -> bool {
     ch.is_control()
         || matches!(
@@ -225,7 +225,7 @@ fn needs_escape(ch: char) -> bool {
         )
 }
 
-/// `value` as a YAML double-quoted scalar, escaped as serde-saphyr 2.2.0
+/// `value` as a YAML double-quoted scalar, escaped as serde-saphyr 3.1.0
 /// (`src/ser/quoting.rs`, `escape_double_quoted`) escapes it.
 fn double_quoted(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);

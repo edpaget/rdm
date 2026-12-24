@@ -709,7 +709,7 @@ fn tag_list_names_a_malformed_task_as_before() {
     assert_eq!(
         String::from_utf8(out.stderr).unwrap(),
         "error: failed to parse frontmatter in projects/demo/tasks/t2.md: \
-         unknown variant `bogus`, expected one of open, in-progress, needs-review, reviewed, \
-         done, blocked, wont-fix at line 4, column 9\n"
+         unknown variant `bogus`, expected one of `open`, `in-progress`, `needs-review`, \
+         `reviewed`, `done`, `blocked`, `wont-fix` at line 4, column 9\n"
     );
 }

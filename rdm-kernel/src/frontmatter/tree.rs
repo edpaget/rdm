@@ -118,7 +118,13 @@ impl Tree {
                 ));
             };
             let node = match event {
-                Event::Scalar(value, style, anchor, tag) => Node {
+                Event::Scalar {
+                    value,
+                    style,
+                    anchor_id: anchor,
+                    tag,
+                    ..
+                } => Node {
                     start,
                     end: scalar_end(adjusted, start, end),
                     anchor,
@@ -126,18 +132,22 @@ impl Tree {
                         null: super::reads_as_null(&value, style, tag.as_deref()),
                         quoted: match &tag {
                             Some(tag) => tag.is_yaml_core_schema_tag("str"),
-                            None => !matches!(style, ScalarStyle::Plain),
+                            None => !matches!(style, ScalarStyle::Plain { .. }),
                         },
                         text: value.to_string(),
                     },
                 },
-                Event::Alias(id) => Node {
+                Event::Alias { anchor_id: id, .. } => Node {
                     start,
                     end,
                     anchor: 0,
                     value: NodeValue::Alias(id),
                 },
-                Event::MappingStart(style, anchor, _) => {
+                Event::MappingStart {
+                    style,
+                    anchor_id: anchor,
+                    ..
+                } => {
                     open.push(Open {
                         start,
                         anchor,
@@ -150,7 +160,11 @@ impl Tree {
                     });
                     continue;
                 }
-                Event::SequenceStart(style, anchor, _) => {
+                Event::SequenceStart {
+                    style,
+                    anchor_id: anchor,
+                    ..
+                } => {
                     open.push(Open {
                         start,
                         anchor,
@@ -160,7 +174,7 @@ impl Tree {
                     });
                     continue;
                 }
-                Event::MappingEnd | Event::SequenceEnd => {
+                Event::MappingEnd { .. } | Event::SequenceEnd { .. } => {
                     let Some(closed) = open.pop() else {
                         continue;
                     };

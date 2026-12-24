@@ -856,8 +856,8 @@ mod tests {
         };
         assert_eq!(
             err.problem(),
-            "unknown variant `bogus`, expected one of open, in-progress, needs-review, \
-             reviewed, done, blocked, wont-fix"
+            "unknown variant `bogus`, expected one of `open`, `in-progress`, `needs-review`, \
+             `reviewed`, `done`, `blocked`, `wont-fix`"
         );
         assert_eq!((err.line(), err.column()), (Some(4), Some(9)));
         assert_eq!(err.document(), None);
