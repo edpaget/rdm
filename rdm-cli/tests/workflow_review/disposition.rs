@@ -33,6 +33,16 @@ fn refuted(rationale: &str) -> Value {
 /// `cluster` (none: every finding stays its own unit). The `ac` finder reports
 /// one PASS row.
 fn panel(found: Value, verdicts: Value, cluster: Option<Vec<&'static str>>) -> Agent {
+    panel_with_ac("PASS", found, verdicts, cluster)
+}
+
+/// [`panel`] whose `ac` finder reports its one row as `status`.
+fn panel_with_ac(
+    status: &'static str,
+    found: Value,
+    verdicts: Value,
+    cluster: Option<Vec<&'static str>>,
+) -> Agent {
     Agent::scripted(move |call| {
         let label = call.label.as_str();
         if let Some(rest) = label.strip_prefix("find:") {
@@ -43,7 +53,7 @@ fn panel(found: Value, verdicts: Value, cluster: Option<Vec<&'static str>>) -> A
             }
             if label == "find:code:ac" {
                 return Reply::Value(json!({ "findings": findings,
-                    "ac": [{ "criterion": "AC1: it works", "status": "PASS", "evidence": "tested" }] }));
+                    "ac": [{ "criterion": "AC1: it works", "status": status, "evidence": "tested" }] }));
             }
             return Reply::Value(json!({ "findings": findings }));
         }
@@ -242,6 +252,37 @@ fn crashed_and_over_budget_findings_are_counted() {
                 "review-gate": ["gate", "open"],
             }),
             "both, and the comment naming why the review escalated"
+        );
+        Ok(())
+    });
+}
+
+/// An unmet criterion with nothing left to act on adds the `review-gate`
+/// comment ahead of the correction and the dropped finding, and closing the
+/// dropped one leaves both of them open.
+#[test]
+fn a_gate_comment_stays_open_beside_a_dropped_finding() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let mut js = Js::open(lib)?;
+        let agent = panel_with_ac(
+            "FAIL",
+            json!({ "correctness": [finding("gone", "blocking", json!({}))] }),
+            json!({ "gone": merge(&[refuted("no"), json!({ "correction": "a narrower claim" })]) }),
+            None,
+        );
+        let r = drive_as(lib, persist_args(&fx.roadmap_pin), &agent)?;
+        check_eq!(r["outcome"], json!("rework"), "the unmet criterion gates");
+        let (review, _) = land(&fx, &r)?;
+        check_eq!(review["verdict"], json!("request-changes"), "the verdict");
+        check_eq!(
+            fates(&recorded(&mut js, &review)?),
+            json!({
+                "review-gate": ["gate", "open"],
+                "gone.correction": ["correction", "open"],
+                "gone": ["refuted", "wont-fix"],
+            }),
+            "only the dropped finding is closed"
         );
         Ok(())
     });
@@ -448,8 +489,8 @@ fn decided(result: &Value) -> Value {
 }
 
 /// `review` holds the refuted finding `claim`, and its refuter's correction as
-/// an open, non-gating comment naming it.
-fn assert_correction(js: &mut Js, review: &Value) -> Outcome {
+/// an open, non-gating comment naming it; `reviewers` ran (`<ran> of <total>`).
+fn assert_correction(js: &mut Js, review: &Value, reviewers: &str) -> Outcome {
     let comments = recorded(js, review)?;
     check_eq!(
         fates(&comments),
@@ -476,14 +517,9 @@ fn assert_correction(js: &mut Js, review: &Value) -> Outcome {
     assert_summary_line(
         review,
         &format!(
-            "Finder outputs: 1 ({} reviewers ran) - survived 0, refuted 1, below the confidence \
-             floor 0, non-gating 0, passed through for budget 0, refuter crashed 0; corrections \
-             kept 1.",
-            if review["target"]["kind"] == json!("plan") {
-                "3 of 3"
-            } else {
-                "7 of 7"
-            }
+            "Finder outputs: 1 ({reviewers} reviewers ran) - survived 0, refuted 1, below the \
+             confidence floor 0, non-gating 0, passed through for budget 0, refuter crashed 0; \
+             corrections kept 1."
         ),
     )
 }
@@ -515,7 +551,7 @@ fn a_refuters_correction_is_kept_and_does_not_gate() {
             decided(&without),
             "code: nothing it decides"
         );
-        assert_correction(&mut js, &land(&fx, &with)?.0)?;
+        assert_correction(&mut js, &land(&fx, &with)?.0, "7 of 7")?;
 
         let repo = plan_repo()?;
         let run = |verdict: &Value| {
@@ -534,7 +570,33 @@ fn a_refuters_correction_is_kept_and_does_not_gate() {
             decided(&without),
             "plan: nothing it decides"
         );
-        assert_correction(&mut js, &land_plan(&repo, &with)?)
+        assert_correction(&mut js, &land_plan(&repo, &with)?, "3 of 3")
+    });
+}
+
+/// A plan review of an item builds its ladder apart from a review of an
+/// implementation plan, one per unit, and records the same things.
+#[test]
+fn an_items_plan_review_records_what_it_dropped() {
+    run_real(|lib| {
+        let repo = plan_repo()?;
+        let mut js = Js::open(lib)?;
+        let verdict = merge(&[
+            refuted("the main path is fine"),
+            json!({ "correction": "only the retry path is affected" }),
+        ]);
+        let agent = panel(
+            json!({ "scope": [finding("claim", "blocking", json!({}))] }),
+            json!({ "claim": verdict }),
+            None,
+        );
+        let args = json!({ "rdmBin": rdm_bin(), "project": "prv", "roadmap": "r",
+                           "phase": "phase-1-x", "persist": true });
+        let r = run_driver(lib, PLAN_ENGINE, args, &agent)?.map_err(Failure::Js)?;
+        check_eq!(r["outcome"], json!("reviewed"), "the outcome");
+        let review = land_plan(&repo, &r["units"][0])?;
+        check_eq!(review["verdict"], json!("approve"), "the verdict");
+        assert_correction(&mut js, &review, "3 of 3")
     });
 }
 
