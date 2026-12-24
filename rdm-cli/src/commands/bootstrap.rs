@@ -91,10 +91,12 @@ pub fn run(
     let state = classify_target(&target)?;
 
     let clone_url = resolve_clone_url(plan_repo_url, token)?;
+    // The URL as given may hold a credential of its own.
+    let display_url = rdm_store_git::redact_url(plan_repo_url);
 
     let outcome = match state {
         TargetState::Empty => clone_fresh(
-            plan_repo_url,
+            &display_url,
             &clone_url,
             &target,
             branch.as_deref(),
@@ -367,13 +369,7 @@ fn clone_fresh(
         .map(|s| s.with_kinds(crate::extensions::kinds()))
     {
         Ok(s) => drop(s),
-        Err(e) => {
-            // Scrub any occurrence of the (possibly token-bearing) clone URL
-            // from the error before surfacing it. Git sometimes echoes the
-            // URL back in its messages.
-            let msg = e.to_string().replace(clone_url, display_url);
-            bail!("failed to clone plan repo: {msg}");
-        }
+        Err(e) => bail!("failed to clone plan repo: {e}"),
     }
 
     if target.join("rdm.toml").exists() {
@@ -557,7 +553,7 @@ pub fn doctor(plan_repo: Option<&str>, token: Option<&str>) -> i32 {
         critical_failures += 1;
         return exit_code(critical_failures);
     };
-    println!("  ✓ plan repo URL: {url}");
+    println!("  ✓ plan repo URL: {}", rdm_store_git::redact_url(url));
 
     // 4. Token presence (conditional on URL kind).
     let url_kind = classify_url(url);

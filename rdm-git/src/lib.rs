@@ -32,7 +32,9 @@ pub use source::GitSourceRepo;
 pub mod commit_lookup;
 #[cfg(test)]
 mod git_test_support;
+pub mod network;
 mod process;
+pub mod redact;
 pub mod source;
 pub mod worktree;
 

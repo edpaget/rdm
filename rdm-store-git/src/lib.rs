@@ -57,6 +57,8 @@ mod merge;
 mod plan_repo;
 mod remote;
 mod repo;
+#[cfg(test)]
+mod sync_fixture;
 
 pub use commit::{ChangesetScope, CommitReport, CommitScope};
 pub use log::GitCommitLog;
@@ -64,6 +66,9 @@ pub use plan_repo::whole_tree_commit;
 /// HEAD/commit info, re-exported from [`rdm_git`] as the return type of
 /// [`GitRepo::head_commit_info`].
 pub use rdm_git::HeadCommitInfo;
+/// Takes what may be a credential out of a remote's URL, re-exported from
+/// [`rdm_git`].
+pub use rdm_git::redact::redact_url;
 /// The report types the plan-repo port returns, defined by the kernel
 /// ([`rdm_kernel::store::repo`]) and reachable here at their old paths.
 pub use rdm_kernel::store::repo::{
@@ -219,7 +224,8 @@ impl GitStore {
     ///
     /// Returns [`Error::Git`] if:
     /// - The target directory exists and is not empty
-    /// - `git clone` fails (bad URL, missing branch, network error, etc.)
+    /// - `git clone` fails (bad URL, missing branch, network error, etc.);
+    ///   the message holds no credential of `url`
     /// - The cloned repository cannot be opened
     ///
     /// Returns [`Error::Io`] if parent directory creation or directory reading
@@ -247,11 +253,14 @@ impl GitStore {
             args.push("--branch");
             args.push(b);
         }
+        args.push("--");
         args.push(url);
         args.push(&root_str);
         let output = rdm_git::run_git(&args)?;
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
+            // git may say the URL back, and a clone's may hold a token.
+            let stderr = rdm_git::redact::Redactor::for_clone(url)
+                .clean(&String::from_utf8_lossy(&output.stderr));
             return Err(Error::Git(format!("git clone failed: {}", stderr.trim())));
         }
         // Open the cloned repo
@@ -953,6 +962,7 @@ static_assertions::assert_impl_all!(GitStore: Send, Sync);
 mod tests {
     use super::*;
     use crate::git_test_support::git_command;
+    use rdm_kernel::SyncError;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tempfile::TempDir;
 
@@ -1734,8 +1744,8 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(
-            err.to_string().contains("git error"),
-            "expected Git error, got: {err}"
+            matches!(err, Error::Sync(SyncError::Failed { .. })),
+            "expected a failed fetch, got: {err}"
         );
     }
 
@@ -2047,8 +2057,7 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(
-            err.to_string().contains("push rejected")
-                || err.to_string().contains("non-fast-forward"),
+            matches!(err, Error::Sync(SyncError::Rejected { .. })),
             "expected push rejection, got: {err}"
         );
 
@@ -2168,6 +2177,7 @@ mod tests {
             .write(&RelPath::new("init.md").unwrap(), "init".to_string())
             .unwrap();
         store.commit().unwrap();
+        store.commit_whole_tree("seed: add init.md").unwrap();
 
         let bare_dir = setup_bare_remote(&mut store, "origin");
 

@@ -1,8 +1,9 @@
 //! Single git-subprocess spawner shared by every git call site in the crate.
 //!
-//! All process spawning routes through [`git_command`], or through
-//! [`git_command_with_input`] where git reads its standard input. Both build
-//! the `git` command in one place, which scrubs the ambient `GIT_DIR`/`GIT_WORK_TREE`/
+//! All process spawning routes through [`git_command`], through
+//! [`git_command_with_input`] where git reads its standard input, or through
+//! [`crate::network`] where it may have to be stopped. All build the `git`
+//! command in one place, which scrubs the ambient `GIT_DIR`/`GIT_WORK_TREE`/
 //! `GIT_INDEX_FILE` environment variables once, and hardens every child to be
 //! strictly non-interactive. The two error domains in this crate
 //! ([`rdm_kernel::error::Error`] for the primitives and the source port, and
@@ -80,7 +81,7 @@ pub(crate) fn git_command_with_input(
 }
 
 /// `git` with `args` in `cwd`, in the environment [`git_command`] describes.
-fn command(cwd: Option<&Path>, args: &[&str]) -> Command {
+pub(crate) fn command(cwd: Option<&Path>, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(args)
         .env_remove("GIT_DIR")

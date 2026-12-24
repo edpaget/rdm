@@ -316,6 +316,7 @@ struct PushOut {
     remote: String,
     branch: String,
     commits_pushed: usize,
+    changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -762,7 +763,8 @@ fn operations() -> Vec<OperationSpec> {
             output(json!({
                 "remote": { "type": "string" },
                 "branch": { "type": "string" },
-                "commits_pushed": { "type": "integer", "minimum": 0 }
+                "commits_pushed": { "type": "integer", "minimum": 0 },
+                "changed": { "type": "boolean" }
             })),
             AdapterHints::default()
                 .positional(&["name"])
@@ -1109,9 +1111,13 @@ pub(crate) fn serve(
         }
         "remote.add" => {
             let RemoteAddIn { name, url } = decode(raw)?;
-            repo.add_remote(&name, &url)
+            let added = repo
+                .add_remote(&name, &url)
                 .map_err(failed("failed to add remote"))?;
-            Served::new(RemoteOut { name, url })
+            Served::new(RemoteOut {
+                name: added.name,
+                url: added.url,
+            })
         }
         "remote.remove" => {
             let NameIn { name } = decode(raw)?;
@@ -1134,8 +1140,7 @@ pub(crate) fn serve(
         "remote.fetch" => {
             let OptionalNameIn { name } = decode(raw)?;
             let remote = remote_of(name, context)?;
-            repo.fetch(&remote)
-                .map_err(failed("failed to fetch from remote"))?;
+            repo.fetch(&remote)?;
             Served::new(json!({ "remote": remote }))
         }
         "remote.push" => {
@@ -1148,6 +1153,7 @@ pub(crate) fn serve(
                 remote: pushed.remote,
                 branch: pushed.branch,
                 commits_pushed: pushed.commits_pushed,
+                changed: pushed.changed,
             })
         }
         "remote.pull" => {
@@ -1771,7 +1777,7 @@ fn view_of(op: &str, output: &Value) -> Result<View, ExtensionError> {
         "remote.fetch" => View::new().paragraph(format!("Fetched from '{}'.", field("remote"))),
         "remote.push" => {
             let out: PushOut = read(output)?;
-            View::new().paragraph(if out.commits_pushed == 0 {
+            View::new().paragraph(if !out.changed {
                 "Already up to date.".to_string()
             } else {
                 format!(

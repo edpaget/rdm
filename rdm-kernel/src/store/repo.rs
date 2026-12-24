@@ -220,7 +220,8 @@ pub fn unattributed_summary(count: usize) -> Option<String> {
 pub struct RemoteInfo {
     /// The remote's name (e.g., `"origin"`).
     pub name: String,
-    /// The remote's fetch URL.
+    /// The remote's fetch URL, without its user and its query: either may
+    /// hold a credential.
     pub url: String,
 }
 
@@ -250,6 +251,9 @@ pub struct PushResult {
     pub branch: String,
     /// Number of commits pushed.
     pub commits_pushed: usize,
+    /// Whether the remote's branch changed. A forced push can change it
+    /// without a commit the remote did not have.
+    pub changed: bool,
 }
 
 /// Result of a successful pull (fetch + fast-forward or clean merge).
@@ -563,19 +567,24 @@ pub trait PlanRepo {
     /// A backend error when the restore fails.
     fn discard(&mut self, all: bool) -> Result<ScopedDiscard>;
 
-    /// The configured remotes, by name.
+    /// From now on, synchronises with remotes as when nobody is at a
+    /// terminal; see [`Unattended`]. A store that was not told so is at one.
+    fn set_unattended(&mut self, unattended: Unattended);
+
+    /// The configured remotes, by name, their URLs without credentials.
     ///
     /// # Errors
     ///
     /// A backend error when they cannot be listed.
     fn remotes(&self) -> Result<Vec<RemoteInfo>>;
 
-    /// Adds remote `name` at `url`.
+    /// Adds remote `name` at `url`, and returns it as
+    /// [`remotes`](Self::remotes) lists it.
     ///
     /// # Errors
     ///
     /// A backend error when one of that name exists or it cannot be added.
-    fn add_remote(&mut self, name: &str, url: &str) -> Result<()>;
+    fn add_remote(&mut self, name: &str, url: &str) -> Result<RemoteInfo>;
 
     /// Removes remote `name`.
     ///
@@ -588,7 +597,8 @@ pub trait PlanRepo {
     ///
     /// # Errors
     ///
-    /// A backend error when the remote is unknown or unreachable.
+    /// [`Error::Sync`](crate::Error::Sync) when the remote is unknown or the
+    /// fetch does not succeed.
     fn fetch(&mut self, remote: &str) -> Result<()>;
 
     /// The sync state against `remote`, or `None` when there is no tracking
@@ -596,21 +606,26 @@ pub trait PlanRepo {
     ///
     /// # Errors
     ///
-    /// A backend error when it cannot be determined.
+    /// [`Error::Sync`](crate::Error::Sync) when the remote is unknown, and a
+    /// backend error when it cannot be determined.
     fn sync_status(&self, remote: &str) -> Result<Option<SyncStatus>>;
 
-    /// Pushes the current branch to `remote`, forcing when `force`.
+    /// Pushes the current branch to `remote`, forcing when `force` and never
+    /// otherwise.
     ///
     /// # Errors
     ///
-    /// A backend error when the push is rejected or fails.
+    /// [`Error::Sync`](crate::Error::Sync) when the push is rejected or does
+    /// not succeed.
     fn push(&mut self, remote: &str, force: bool) -> Result<PushResult>;
 
     /// Pulls from `remote`: a conflict is an outcome, not an error.
     ///
     /// # Errors
     ///
-    /// A backend error when the pull fails.
+    /// [`Error::Sync`](crate::Error::Sync) when the fetch does not succeed
+    /// or what it brought cannot be merged, and a backend error when the
+    /// pull fails otherwise.
     fn pull(&mut self, remote: &str) -> Result<PullOutcome>;
 }
 

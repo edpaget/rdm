@@ -15,6 +15,7 @@ use rdm_kernel::session::{ResolvedSession, Rung, SessionId, SessionPaths};
 use rdm_kernel::store::repo::{
     CommitTarget, FileChange, FileStatus, MergeConflictResult, PlanRepo, PullOutcome, PullResult,
     PushResult, RemoteInfo, ResolveResult, ScopedCommit, ScopedDiscard, StatusReport, SyncStatus,
+    Unattended,
 };
 use rdm_kernel::store::{DirEntry, MemoryStore, RelPath, Revision};
 use rdm_kernel::{Store, VersionedStore};
@@ -173,9 +174,16 @@ impl PlanRepo for FakeRepo {
         }])
     }
 
-    fn add_remote(&mut self, name: &str, url: &str) -> rdm_kernel::Result<()> {
+    fn set_unattended(&mut self, _unattended: Unattended) {}
+
+    /// The URL it returns is not the one it was given, as a store's is not
+    /// when that holds a credential.
+    fn add_remote(&mut self, name: &str, url: &str) -> rdm_kernel::Result<RemoteInfo> {
         self.calls.push(format!("add_remote {name} {url}"));
-        Ok(())
+        Ok(RemoteInfo {
+            name: name.to_string(),
+            url: "https://shown.example/plan.git".to_string(),
+        })
     }
 
     fn remove_remote(&mut self, name: &str) -> rdm_kernel::Result<()> {
@@ -202,6 +210,7 @@ impl PlanRepo for FakeRepo {
             remote: remote.to_string(),
             branch: "main".to_string(),
             commits_pushed: 3,
+            changed: true,
         })
     }
 

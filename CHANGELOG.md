@@ -125,6 +125,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Remote URLs are shown without credentials.** `rdm remote list`, `rdm remote add`, `rdm bootstrap` and every error of a fetch, a push or a clone leave out a URL's user, query and fragment, and any token of a configured remote that git or a hook prints. `git remote -v` shows a URL as it is configured. For library consumers, `PlanRepo::add_remote` returns the `RemoteInfo` it added, `PushResult` gains `changed`, and `PlanRepo::set_unattended` is new and required: a store told so asks nobody for anything, and ends a fetch or a push at a time limit.
+- **One fetch, pull or push of a plan repo runs at a time.** Another one waits up to 30 seconds and is then refused. Commits, writes and discards do not wait for it.
+- **`rdm remote push` pushes the current branch and nothing else, and forces only with `--force`,** whatever refspecs and tags the remote's configuration names. A refusal gives the remote's reason.
 - **`rdm serve` does not start on a user configuration it cannot read.** A malformed or unreadable `~/.config/rdm/config.toml` used to be ignored, with a warning or silently; it can now restrict access, so ignoring it would open the server. A key rdm does not know under `[server]` makes the file malformed.
 - **`rdm config set --global` and `rdm init` leave a user configuration they cannot read as it is.** They used to replace it by the defaults and the new value, losing the rest. `rdm config set --global` now fails, and so does `rdm init --default-format`, before it makes anything.
 - **`GET /healthz` no longer says which changeset the server writes to.** It is answered to anybody who can reach the server, so it says only that one runs: `x-rdm-changeset` is on every other response but a refusal by the access check or the request-forgery check.
@@ -257,6 +260,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **`rdm remote` sees every remote git sees:** those of an included configuration file or the user's, and those of the repository a linked worktree belongs to. `rdm remote remove` names the file when a remote is configured in one that rdm does not edit, and changes nothing.
+- **`rdm remote push` counts the pushed commits before it pushes,** so the first push of a branch and a forced push no longer report a wrong number.
 - **An HTTP client can no longer end the operator's merge with a commit.** While a merge is in progress in the plan repo, `POST /ops/repo.commit` is refused with `403` and names `rdm resolve <file>`. It used to commit the server's changes and lose the merge.
 - **A generic document page asked for at a revision over a directory without git says why there is none.** `GET /projects/:project/docs/:kind/:id?at=<sha>` answered a bare `500`; it is now `404` with the reason, no history available, as the roadmap, phase and task pages answer.
 - **`rdm phase history` and `rdm task history` list the commits of the document named and of no other.** A `*`, `?` or `[...]` in the name of the project, roadmap, phase or task was a pattern, so `rdm phase history '*' --roadmap r` answered with the commits of every phase of `r`, deleted ones included. So did `phase.history` and `task.history` through `rdm op call` and through `POST /ops` of `rdm serve`, where a client could read the commits of documents it did not name. Such a character now stands for itself.

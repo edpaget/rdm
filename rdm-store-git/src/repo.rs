@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use rdm_git::GitSourceRepo;
 use rdm_kernel::KindRegistry;
 use rdm_kernel::error::{Error, Result};
+use rdm_kernel::store::repo::Unattended;
 
 /// The git capability: a gix handle paired with the repository root.
 ///
@@ -29,6 +30,9 @@ pub struct GitRepo {
     /// The registry that names paths in error messages, if one is attached;
     /// see [`GitStore::with_kinds`](crate::GitStore::with_kinds).
     pub(crate) kinds: Option<&'static KindRegistry>,
+    /// How to synchronise with a remote when nobody is at a terminal; `None`
+    /// at one.
+    pub(crate) unattended: Option<Unattended>,
 }
 
 impl GitRepo {
@@ -39,6 +43,7 @@ impl GitRepo {
             root,
             repo,
             kinds: None,
+            unattended: None,
         }
     }
 

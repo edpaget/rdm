@@ -355,6 +355,29 @@ fn bootstrap_token_env_is_not_echoed_on_failure() {
     assert!(!stderr.contains(SECRET), "token leaked to stderr: {stderr}");
 }
 
+/// Nothing listens on the port, so the clone fails at once.
+#[test]
+fn a_token_in_the_url_itself_is_not_echoed() {
+    let parent = TempDir::new().unwrap();
+    for args in [&["bootstrap"] as &[&str], &["bootstrap", "doctor"]] {
+        let output = rdm()
+            .args(args)
+            .arg("--plan-repo")
+            .arg("http://user:T0K3N@127.0.0.1:9/x.git?key=S3CR3T")
+            .env("RDM_ROOT", parent.path().join("plan"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let said = [output.stdout, output.stderr].concat();
+        let said = String::from_utf8(said).unwrap();
+        assert!(said.contains("http://127.0.0.1:9/x.git"), "{said}");
+        assert!(
+            !said.contains("T0K3N") && !said.contains("S3CR3T"),
+            "{said}"
+        );
+    }
+}
+
 #[test]
 fn bootstrap_rejects_token_over_plain_http() {
     let target_parent = TempDir::new().unwrap();

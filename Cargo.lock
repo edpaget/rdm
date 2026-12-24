@@ -2553,8 +2553,10 @@ name = "rdm-git"
 version = "0.1.0"
 dependencies = [
  "gix",
+ "percent-encoding",
  "rdm-core",
  "rdm-kernel",
+ "rustix",
  "tempfile",
 ]
 

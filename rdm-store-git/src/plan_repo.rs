@@ -6,7 +6,7 @@ use rdm_kernel::session::journal::read_journal;
 use rdm_kernel::session::{ResolvedSession, SessionPaths};
 use rdm_kernel::store::repo::{
     CommitTarget, FileStatus, PlanRepo, PullOutcome, PushResult, RemoteInfo, ResolveResult,
-    ScopedCommit, ScopedDiscard, StatusReport, SyncStatus,
+    ScopedCommit, ScopedDiscard, StatusReport, SyncStatus, Unattended,
 };
 
 use crate::{CommitReport, GitRepo, GitStore};
@@ -115,11 +115,15 @@ impl PlanRepo for GitStore {
         self.discard_changeset()
     }
 
-    fn remotes(&self) -> Result<Vec<RemoteInfo>> {
-        Ok(self.git.git_remote_list()?)
+    fn set_unattended(&mut self, unattended: Unattended) {
+        self.git.unattended = Some(unattended);
     }
 
-    fn add_remote(&mut self, name: &str, url: &str) -> Result<()> {
+    fn remotes(&self) -> Result<Vec<RemoteInfo>> {
+        self.git.git_remote_list()
+    }
+
+    fn add_remote(&mut self, name: &str, url: &str) -> Result<RemoteInfo> {
         Ok(self.git.git_remote_add(name, url)?)
     }
 
@@ -128,19 +132,19 @@ impl PlanRepo for GitStore {
     }
 
     fn fetch(&mut self, remote: &str) -> Result<()> {
-        Ok(self.git.git_fetch(remote)?)
+        self.git.git_fetch(remote)
     }
 
     fn sync_status(&self, remote: &str) -> Result<Option<SyncStatus>> {
-        Ok(self.git.git_sync_status(remote)?)
+        self.git.git_sync_status(remote)
     }
 
     fn push(&mut self, remote: &str, force: bool) -> Result<PushResult> {
-        Ok(self.git.git_push(remote, force)?)
+        self.git.git_push(remote, force)
     }
 
     fn pull(&mut self, remote: &str) -> Result<PullOutcome> {
-        Ok(self.git.git_pull(remote)?)
+        self.git.git_pull(remote)
     }
 }
 
