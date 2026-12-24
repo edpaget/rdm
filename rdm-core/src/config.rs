@@ -352,6 +352,34 @@ fn without_urls(text: &str) -> String {
     hidden.collect()
 }
 
+/// `value` up to its first `://`: a URL that ended up where something else
+/// belongs may hold a secret, which no error may repeat.
+fn without_url(value: &str) -> String {
+    match value.split_once("://") {
+        Some((scheme, _)) => format!("{scheme}://(hidden)"),
+        None => value.to_string(),
+    }
+}
+
+/// `err`, met in `text`, showing no URL: neither in the line it quotes
+/// ([`without_urls`]) nor in its message, which can repeat a value of the wrong
+/// type or an unknown key.
+fn shows_no_url(mut err: toml::de::Error, text: &str) -> toml::de::Error {
+    err.set_input(Some(&without_urls(text)));
+    let message = err.message();
+    if !message.contains("://") {
+        return err;
+    }
+    // What was expected comes after the value or key, and quotes nothing.
+    let ends = ["\", expected ", "`, expected "];
+    let end = ends.iter().filter_map(|end| message.rfind(end)).max();
+    let (found, expected) = message.split_at(end.unwrap_or(message.len()));
+    let shown = format!("{}{expected}", without_url(found));
+    let whole = err.to_string().replace(message, &shown);
+    // An error's message cannot be set, so this is one that says it all.
+    serde::de::Error::custom(whole.trim_end())
+}
+
 /// The global config's `[server]` table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -463,8 +491,8 @@ impl fmt::Debug for HookUrl {
 }
 
 impl GlobalAccessConfig {
-    /// The setting of the key `server.access.<name>` as text, or `None` when
-    /// it is unset or there is no such key.
+    /// The setting of the key `server.access.<name>` as text, not yet fit to
+    /// be [`shown`], or `None` when it is unset or there is no such key.
     fn field(&self, name: &str) -> Option<String> {
         match name {
             "user_header" => self.user_header.clone(),
@@ -472,7 +500,7 @@ impl GlobalAccessConfig {
             "capability" => self.capability.clone(),
             "level" => self.level.clone(),
             "cloudflare" => self.cloudflare.map(|on| on.to_string()),
-            "hook" => self.hook.as_ref().map(ToString::to_string),
+            "hook" => self.hook.as_ref().map(|url| url.as_str().to_string()),
             "hook_headers" => self.hook_headers.clone(),
             "hook_timeout" => self.hook_timeout.map(|secs| secs.to_string()),
             _ => None,
@@ -557,10 +585,7 @@ impl GlobalConfig {
     /// not match the expected config schema. Returns [`Error::InvalidConfigValue`]
     /// if a field value fails validation.
     pub fn from_toml(s: &str) -> Result<Self> {
-        let config: Self = toml::from_str(s).map_err(|mut err| {
-            err.set_input(Some(&without_urls(s)));
-            err
-        })?;
+        let config: Self = toml::from_str(s).map_err(|err| shows_no_url(err, s))?;
         config.validate()?;
         Ok(config)
     }
@@ -1508,7 +1533,7 @@ pub fn parse_switch(key: &str, value: &str) -> Result<bool> {
         "0" | "false" => Ok(false),
         _ => Err(Error::InvalidConfigValue {
             key: key.to_string(),
-            value: value.to_string(),
+            value: without_url(value),
             valid: "true, false, 1 or 0".to_string(),
         }),
     }
@@ -1562,7 +1587,7 @@ fn parse_seconds(key: &str, value: &str, most: u64) -> Result<u64> {
         .filter(|secs| (1..=most).contains(secs))
         .ok_or_else(|| Error::InvalidConfigValue {
             key: key.to_string(),
-            value: value.to_string(),
+            value: without_url(value),
             valid: format!("a number of seconds from 1 to {most}"),
         })
 }
@@ -1964,7 +1989,7 @@ pub fn global_value(config: &GlobalConfig, key: &str) -> Option<String> {
         _ => {
             let name = key.strip_prefix("server.access.")?;
             let access = config.server.as_ref()?.access.as_ref()?;
-            access.field(name)
+            access.field(name).map(|value| shown(key, value))
         }
     }
 }
@@ -2033,17 +2058,20 @@ pub fn resolve_key(
 }
 
 /// `value`, of `key`, without what may not be shown of it: the path and query
-/// of `server.access.hook` ([`HookUrl`]).
+/// of `server.access.hook` ([`HookUrl`]), also when that URL was given to one
+/// of the settings beside it, which take none.
 ///
 /// A value of the user's configuration or the environment is shown to more
 /// than the user: `rdm serve` answers `config.get` and `config.list` to
 /// whoever may read.
 #[must_use]
 pub fn shown(key: &str, value: String) -> String {
-    if key == "server.access.hook" {
-        HookUrl::from(value).to_string()
-    } else {
-        value
+    match key {
+        "server.access.hook" => HookUrl::from(value).to_string(),
+        "server.access.cloudflare"
+        | "server.access.hook_headers"
+        | "server.access.hook_timeout" => without_url(&value),
+        _ => value,
     }
 }
 
@@ -2632,8 +2660,74 @@ mod tests {
             assert!(said.contains(line), "{said}");
             assert!(!said.contains("s3cret"), "{said}");
         }
+        // The message has the value or the key too, where it is out of place.
+        const URL: &str = "http://127.0.0.1:9000/s3cret?key=\u{fc}s3cret";
+        for (text, line, says) in [
+            (
+                format!("[server]\naccess = \"{URL}\"\n"),
+                2,
+                "string \"http://(hidden)\", expected struct",
+            ),
+            (format!("server = \"{URL}\"\n"), 1, "expected struct"),
+            (
+                format!("[server.access]\n\nhook_timeout = \"{URL}\" # s3cret\n"),
+                3,
+                "expected u64",
+            ),
+            (
+                format!("[server.access]\ncloudflare = '{URL}\"s3cret'\n"),
+                2,
+                "expected a boolean",
+            ),
+            (
+                format!("[server.access]\ncloudflare = \"\"\"{URL}\ns3cret\"\"\"\n"),
+                2,
+                "expected a boolean",
+            ),
+            (
+                format!("[server.access]\nhook_headers = [\"{URL}\"]\n"),
+                2,
+                "expected a string",
+            ),
+            (
+                format!("[server.access]\n\"{URL}\\ns3cret\" = 1\n"),
+                2,
+                "unknown field `http://(hidden)`, expected one of `user_header`",
+            ),
+        ] {
+            let said = GlobalConfig::from_toml(&text).unwrap_err().to_string();
+            assert!(said.contains(&format!("at line {line}, ")), "{said}");
+            assert!(said.contains(says), "{said}");
+            assert!(!said.contains("s3cret"), "{said}");
+        }
         let said = GlobalConfig::from_toml("default_format = 3\n").unwrap_err();
         assert!(said.to_string().contains("default_format = 3"), "{said}");
+    }
+
+    #[test]
+    fn a_url_given_to_a_setting_beside_the_hook_is_not_shown() {
+        const URL: &str = "http://127.0.0.1:9000/s3cret";
+        for refused in [
+            parse_switch("server.access.cloudflare", URL).unwrap_err(),
+            parse_hook_timeout("server.access.hook_timeout", URL).unwrap_err(),
+        ] {
+            let said = refused.to_string();
+            assert!(said.contains("'http://(hidden)'"), "{said}");
+        }
+
+        let text = format!("[server.access]\nhook_headers = \"{URL}\"\n");
+        let global = GlobalConfig::from_toml(&text).unwrap();
+        let headers = global_value(&global, "server.access.hook_headers");
+        assert_eq!(headers.as_deref(), Some("http://(hidden)"));
+        for key in [
+            "server.access.cloudflare",
+            "server.access.hook_headers",
+            "server.access.hook_timeout",
+        ] {
+            let env = |asked: &str| (asked == env_key(key)).then(|| URL.to_string());
+            let given = resolve_key(key, None, Config::default, &GlobalConfig::default(), env);
+            assert_eq!(given.unwrap().unwrap().value, "http://(hidden)", "{key}");
+        }
     }
 
     #[test]

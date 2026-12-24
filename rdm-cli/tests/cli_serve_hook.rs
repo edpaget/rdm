@@ -649,6 +649,7 @@ fn a_hook_that_cannot_be_is_refused_without_its_url() {
         (format!("hook = \"{secret}\"\n"), "must be `http`"),
         (format!("hook = \"{secret}\n"), "config.toml"),
         (format!("hok = \"{secret}\"\n"), "config.toml"),
+        (format!("hook_timeout = \"{secret}\"\n"), "expected u64"),
     ] {
         fx.write_global(&format!("[server.access]\n{config}"));
         let refused = fx.refuses_to_serve(&headers, &[]);
