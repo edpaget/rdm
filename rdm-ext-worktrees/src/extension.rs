@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::items::PlanItems;
-use crate::json::{WorktreeJson, prune_json};
+use crate::json::{ThrowawayJson, WorktreeJson, prune_json};
 use crate::status::{HostWorktrees, StatusRequest, worktree_status};
 use crate::verify::{
     EXIT_ITEM_UNRESOLVED, EXIT_UNRESOLVED, EXIT_UNRUNNABLE, item_worktree, multi_line_refusal,
@@ -37,16 +37,17 @@ use crate::verify::{
 ///   the validated `start_commit`, and the `reviewed` gate's observation of
 ///   the item's worktree — which those writers call.
 ///
-/// Both read the repositories through the host's workspace ports. Six
+/// Both read the repositories through the host's workspace ports. Eight
 /// **local** operations act on the machine the adapter runs on, in the
 /// directory it was invoked in, through `rdm-git` ([`crate::commands`]):
-/// `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`
-/// and `worktree.prune` (the `rdm worktree` commands), and `verify.run`,
-/// which spawns the project's verification command (`rdm verify run`, its
-/// exit status the command's). None stages a plan-repo write. Every
-/// operation reads plan items only through the item operations
-/// (`phase.get`, `task.get`, `roadmap.get`, and `roadmap.show` for a
-/// roadmap's progress; see [`crate::items`]).
+/// `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`,
+/// `worktree.prune`, `worktree.throwaway` and `worktree.throwaway-remove`
+/// (the `rdm worktree` commands), and `verify.run`, which spawns the
+/// project's verification command (`rdm verify run`, its exit status the
+/// command's). None stages a plan-repo write. Every operation reads plan
+/// items only through the item operations (`phase.get`, `task.get`,
+/// `roadmap.get`, and `roadmap.show` for a roadmap's progress; see
+/// [`crate::items`]).
 #[derive(Debug, Default)]
 pub struct WorktreesExtension;
 
@@ -177,6 +178,15 @@ fn local(
 /// One worktree, as the worktree operations answer it ([`WorktreeJson`]).
 fn worktree_output() -> Value {
     object_with(&["item", "branch", "path"])
+}
+
+/// The `source` property of the throwaway operations.
+fn throwaway_source() -> Value {
+    described(
+        string(),
+        "A checkout of the project repo the worktree belongs to (defaults to the current \
+         directory)",
+    )
 }
 
 #[allow(clippy::too_many_lines)]
@@ -315,6 +325,60 @@ fn local_operations() -> Vec<OperationSpec> {
                 )),
         ),
         local(
+            "worktree.throwaway",
+            "Create, or reset, a disposable worktree at a commit",
+            object(
+                &["id", "head"],
+                json!({
+                    "id": described(
+                        string(),
+                        "Id to name the worktree by: 1 to 64 lowercase letters, digits and `-`, \
+                         starting with a letter or digit"
+                    ),
+                    "head": described(string(), "Full id of the commit to check out, detached"),
+                    "source": throwaway_source()
+                }),
+            ),
+            object_with(&["id", "head", "path", "created"]),
+            AdapterHints::default()
+                .positional(&["id"])
+                .command(worktree_command(
+                    "throwaway",
+                    Some(
+                        "Prints the worktree's path. Running it again with the same id and \
+                         commit resets the worktree: tracked files are restored and untracked \
+                         ones deleted, while ignored build output is kept. It never resets or \
+                         deletes a worktree it did not create, and no other `rdm worktree` \
+                         command lists or removes this one: use `rdm worktree \
+                         throwaway-remove <ID>`. Creating one also deletes the repository's \
+                         throwaway worktrees created more than a day ago. A linked worktree \
+                         shares its branches and its stash with the repository, so a branch, \
+                         commit or stash made in it stays.",
+                    ),
+                )),
+        ),
+        local(
+            "worktree.throwaway-remove",
+            "Delete a disposable worktree, whatever its state",
+            object(
+                &["id"],
+                json!({
+                    "id": described(string(), "Id the worktree was created with"),
+                    "source": throwaway_source()
+                }),
+            ),
+            object_with(&["id", "removed"]),
+            AdapterHints::default()
+                .positional(&["id"])
+                .command(worktree_command(
+                    "throwaway-remove",
+                    Some(
+                        "Deletes the worktree `rdm worktree throwaway <ID>` created, with \
+                         everything uncommitted in it. Succeeds when there is none.",
+                    ),
+                )),
+        ),
+        local(
             "verify.run",
             "Run the configured verification command and report its result",
             object(
@@ -442,6 +506,21 @@ struct PruneInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ThrowawayInput {
+    id: String,
+    head: String,
+    source: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThrowawayRemoveInput {
+    id: String,
+    source: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct VerifyRunInput {
     project: String,
     item: Option<String>,
@@ -483,6 +562,14 @@ fn worktree_error(err: &WorktreeError) -> ExtensionError {
         WorktreeError::UnmergedBranch(_) => ("unmerged-branch", ErrorClass::Refused),
         WorktreeError::NotRdmWorktree(_) => ("not-rdm-worktree", ErrorClass::Refused),
         WorktreeError::NotFound(_) => ("worktree-not-found", ErrorClass::NotFound),
+        WorktreeError::InvalidThrowawayId(_) => ("invalid-throwaway-id", ErrorClass::InvalidInput),
+        WorktreeError::InvalidThrowawayHead(_) => {
+            ("invalid-throwaway-head", ErrorClass::InvalidInput)
+        }
+        WorktreeError::ThrowawayHeadMismatch { .. } => {
+            ("throwaway-head-mismatch", ErrorClass::Refused)
+        }
+        WorktreeError::ThrowawayPathOccupied(_) => ("throwaway-path-occupied", ErrorClass::Refused),
         WorktreeError::GitMissing => ("git-missing", ErrorClass::Internal),
         WorktreeError::Git(_) => ("git", ErrorClass::Internal),
     };
@@ -499,8 +586,9 @@ fn resolve_error(err: crate::commands::ResolveError) -> ExtensionError {
 }
 
 /// `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`,
-/// `worktree.prune` and `verify.run`: the local operations, each running
-/// in the directory the adapter was invoked in.
+/// `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove` and
+/// `verify.run`: the local operations, each running in the directory the
+/// adapter was invoked in, which a throwaway's `source` is relative to.
 fn call_local(op: &str, raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
     let cwd = invoking_dir()?;
     match op {
@@ -613,6 +701,22 @@ fn call_local(op: &str, raw: Value, store: &mut HostStore<'_>) -> Result<Value, 
             output["dry_run"] = Value::Bool(dry_run);
             Ok(output)
         }
+        "worktree.throwaway" => {
+            let ThrowawayInput { id, head, source } = KIT.input(raw)?;
+            let source = source.map_or_else(|| cwd.clone(), |dir| cwd.join(dir));
+            let plan_root = plan_root(store.host_ref())?;
+            let made = crate::commands::throwaway(&source, &plan_root, &id, &head)
+                .map_err(|e| worktree_error(&e))?;
+            KIT.output(ThrowawayJson::from(made))
+        }
+        "worktree.throwaway-remove" => {
+            let ThrowawayRemoveInput { id, source } = KIT.input(raw)?;
+            let source = source.map_or_else(|| cwd.clone(), |dir| cwd.join(dir));
+            let plan_root = plan_root(store.host_ref())?;
+            let removed = crate::commands::throwaway_remove(&source, &plan_root, &id)
+                .map_err(|e| worktree_error(&e))?;
+            Ok(json!({ "id": id, "removed": removed }))
+        }
         "verify.run" => {
             let VerifyRunInput { project, item } = KIT.input(raw)?;
             verify_run(store, &cwd, &project, item.as_deref())
@@ -720,6 +824,8 @@ impl Extension for WorktreesExtension {
             "worktree.current" => view::current(request.output),
             "worktree.remove" => view::remove(request.output),
             "worktree.prune" => view::prune(request.output),
+            "worktree.throwaway" => view::throwaway(request.output),
+            "worktree.throwaway-remove" => view::throwaway_remove(request.output),
             "verify.run" => view::verify_run(request.output),
             other => return Err(KIT.unknown_operation(other)),
         };
@@ -837,6 +943,12 @@ mod tests {
             ),
             ("worktree.remove", &["worktree", "remove"], Some("project")),
             ("worktree.prune", &["worktree", "prune"], Some("project")),
+            ("worktree.throwaway", &["worktree", "throwaway"], None),
+            (
+                "worktree.throwaway-remove",
+                &["worktree", "throwaway-remove"],
+                None,
+            ),
             ("verify.run", &["verify", "run"], Some("project")),
         ];
         for (op, path, project) in local {
@@ -937,6 +1049,33 @@ mod tests {
             pruned.ends_with("1 removed, 0 branch kept, 0 skipped (dirty), 1 failed.\n"),
             "{pruned}"
         );
+    }
+
+    #[test]
+    fn a_throwaway_reads_as_its_path_and_its_removal_as_what_it_did() {
+        use rdm_host::view::NoSpell;
+        let made = json!({
+            "id": "review-1", "head": "a".repeat(40), "path": "/w/throwaway-review-1",
+            "created": true
+        });
+        assert_eq!(
+            crate::display::view::throwaway(&made)
+                .unwrap()
+                .text(&NoSpell),
+            "/w/throwaway-review-1\n"
+        );
+        for (removed, text) in [
+            (true, "Removed throwaway worktree review-1\n"),
+            (false, "No throwaway worktree review-1.\n"),
+        ] {
+            let output = json!({ "id": "review-1", "removed": removed });
+            assert_eq!(
+                crate::display::view::throwaway_remove(&output)
+                    .unwrap()
+                    .text(&NoSpell),
+                text
+            );
+        }
     }
 
     #[test]

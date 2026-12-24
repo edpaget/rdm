@@ -1014,3 +1014,229 @@ fn estimate_cancellation_launches_no_queued_judgment() {
     host.shutdown()
         .expect("the runner survives its handled SIGTERM");
 }
+
+// -- a code review with a throwaway worktree ------------------------------
+//
+// `runRuntime` passes no worktree yet, so these compose what it is made of:
+// the real `createRun`, `createJudgmentAgent`, `createReviewWorktree` and
+// `reviewCode`, over the review fixture and the binary under test.
+
+/// The run context, judgment agent and cancellation of one composition.
+struct Composed {
+    host: Host,
+    runtime: Value,
+    controller: Value,
+    ctx: Value,
+    models: Value,
+    agent: Value,
+}
+
+fn compose(fx: &Fixture) -> Composed {
+    let mut host = fx.host(&[]).unwrap_or_else(|f| panic!("{f}"));
+    let state = Lib::real().path("scripts/lib/codex-runtime-state.mjs");
+    let state = host.import(&state).expect("import the state module");
+    let runtime = host
+        .import(&Lib::real().path(RUNTIME))
+        .expect("import the runtime");
+    let controller = host.construct("AbortController", Vec::new()).unwrap();
+    let mut spec = fx.spec.clone();
+    spec["signal"] = host.get_ref(&controller, "signal").unwrap();
+    let ctx = host
+        .call_export(&state, "createRun", vec![spec.clone()])
+        .unwrap_or_else(|e| panic!("createRun: {e}"));
+    let models = json!(fx.expected);
+    let agent = host
+        .call_export(
+            &runtime,
+            "createJudgmentAgent",
+            vec![ctx.clone(), models.clone(), spec],
+        )
+        .unwrap_or_else(|e| panic!("createJudgmentAgent: {e}"));
+    Composed {
+        host,
+        runtime,
+        controller,
+        ctx,
+        models,
+        agent,
+    }
+}
+
+impl Composed {
+    /// `reviewCode` and its arguments, with a worktree at the reviewed head.
+    fn review(&mut self, fx: &Fixture) -> (Value, Vec<Value>) {
+        let worktree = self
+            .host
+            .call_export(
+                &self.runtime,
+                "createReviewWorktree",
+                vec![self.ctx.clone(), json!({ "head": fx.source_head })],
+            )
+            .unwrap_or_else(|e| panic!("createReviewWorktree: {e}"));
+        let deps = json!({
+            "agent": self.agent,
+            "parallel": Host::primitive("parallel"),
+            "pipeline": self.host.register_fn(|_| Err("a review uses no pipeline".to_owned())),
+            "log": self.host.register_fn(|_| Ok(Value::Null)),
+            "worktree": worktree,
+        });
+        let review = self.host.export(&self.runtime, "reviewCode").unwrap();
+        let args = vec![
+            self.ctx.clone(),
+            fx.spec.clone(),
+            deps,
+            self.models.clone(),
+            json!("medium"),
+        ];
+        (review, args)
+    }
+}
+
+/// Every refuter ran writable in one throwaway worktree of the source, and
+/// every other call read-only in the source checkout; the worktree is gone,
+/// its registration with it. Returns how many refuters ran.
+fn check_worktree_use(fx: &Fixture) -> usize {
+    let source = fx.source.to_str().unwrap();
+    let roles: BTreeMap<u32, String> = fx
+        .events()
+        .into_iter()
+        .filter(|e| e.kind == "start")
+        .map(|e| (e.pid, e.role))
+        .collect();
+    let mut worktrees = Vec::new();
+    for call in fx.calls() {
+        let sandbox = call.after("--sandbox");
+        if roles[&call.pid] == "refuter" {
+            assert_eq!(sandbox, Some("workspace-write"), "{:?}", call.argv);
+            worktrees.push(call.cwd);
+        } else {
+            assert_eq!(sandbox, Some("read-only"), "{:?}", call.argv);
+            assert_eq!(call.cwd, source, "{:?}", call.argv);
+        }
+    }
+    let refuters = worktrees.len();
+    worktrees.dedup();
+    assert_eq!(worktrees.len(), 1, "one worktree: {worktrees:?}");
+    let worktree = Path::new(&worktrees[0]);
+    assert_eq!(
+        worktree.parent(),
+        Some(fx.root.join("source__worktrees").as_path())
+    );
+    assert!(!worktree.exists(), "{} is left behind", worktree.display());
+    let list = fx
+        .root
+        .git(&fx.source, &["worktree", "list", "--porcelain"]);
+    assert_eq!(list.matches("worktree ").count(), 1, "{list}");
+    refuters
+}
+
+#[test]
+fn a_code_review_with_a_worktree_refutes_in_it_and_removes_it() {
+    let fx = Fixture::review("code-review", false, None).unwrap_or_else(|f| panic!("{f}"));
+    let mut c = compose(&fx);
+    let (review, args) = c.review(&fx);
+    let report = c
+        .host
+        .call(&review, args)
+        .unwrap_or_else(|e| panic!("reviewCode: {e}"));
+    assert_eq!(report["outcome"], "rework", "{report}");
+    assert_eq!(check_worktree_use(&fx), 1);
+    let journal = journal(&fx.run_dir);
+    for start in records(&journal, "agent-started") {
+        let data = &start["data"];
+        let (cwd, sandbox) = (data["cwd"].as_str().unwrap(), &data["sandbox"]);
+        let refuter = data["role"] == "refuter";
+        assert_eq!(cwd != fx.source.to_str().unwrap(), refuter, "{data}");
+        assert_eq!(sandbox == "workspace-write", refuter, "{data}");
+    }
+    fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
+}
+
+#[test]
+fn a_crashed_refuter_is_retried_and_its_worktree_still_removed() {
+    let fx = Fixture::review("code-review", true, None).unwrap_or_else(|f| panic!("{f}"));
+    let mut c = compose(&fx);
+    let (review, args) = c.review(&fx);
+    let e = match c.host.call(&review, args) {
+        Err(rdm_devtools::workflow::WorkflowError::Js(e)) => e,
+        other => panic!("a malformed refutation was accepted: {other:?}"),
+    };
+    assert!(e.message.contains("Review incomplete"), "{e}");
+    assert_eq!(check_worktree_use(&fx), 2, "one retry");
+    fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
+}
+
+#[test]
+fn a_review_cancelled_during_a_refuter_still_removes_its_worktree() {
+    let fx = Fixture::review("code-review", false, None).unwrap_or_else(|f| panic!("{f}"));
+    fx.set("delay-refuter", "600")
+        .unwrap_or_else(|f| panic!("{f}"));
+    let mut c = compose(&fx);
+    let (review, args) = c.review(&fx);
+    let pending = c.host.start_call(&review, args).expect("start reviewCode");
+    // The `parallel` primitive is JavaScript's own, but `log` is a callback:
+    // keep servicing the host while waiting for the refuter to start.
+    assert!(
+        until(HOST_TIMEOUT, || {
+            c.host.flush().expect("flush");
+            c.host.is_settled(&pending) || !starts(&fx.events(), Some("refuter")).is_empty()
+        }),
+        "the refuter never started: {:?}",
+        fx.events()
+    );
+    assert!(!c.host.is_settled(&pending), "the review ended early");
+    let refuter = starts(&fx.events(), Some("refuter"))[0].pid;
+    let cwd = fx
+        .calls()
+        .into_iter()
+        .find(|c| c.pid == refuter)
+        .map(|c| c.cwd)
+        .unwrap();
+    assert!(Path::new(&cwd).join("sum.mjs").exists(), "{cwd}");
+    c.host.invoke(&c.controller, "abort", Vec::new()).unwrap();
+    assert!(c.host.await_call(pending).is_err(), "a cancelled review");
+    assert_eq!(check_worktree_use(&fx), 1, "no retry once cancelled");
+    fx.no_writes().unwrap_or_else(|f| panic!("{f}"));
+}
+
+#[test]
+fn a_judgment_is_refused_a_worktree_it_may_not_write_to() {
+    let fx = Fixture::review("code-review", false, None).unwrap_or_else(|f| panic!("{f}"));
+    let mut c = compose(&fx);
+    let good = fx.root.mkdir("elsewhere");
+    let inside = fx.source.join("nested");
+    fs::create_dir(&inside).unwrap();
+    let alias = fx.root.join("alias");
+    std::os::unix::fs::symlink(&fx.source, &alias).unwrap();
+    let mut judge = |label: &str, worktree: Value| {
+        let schema = json!({"type": "object", "additionalProperties": false,
+            "required": ["refuted", "confidence"],
+            "properties": {"refuted": {"type": "boolean"}, "confidence": {"type": "integer"}}});
+        let opts = json!({ "label": label, "schema": schema, "worktree": worktree });
+        c.host.call(&c.agent, vec![json!("Judge."), opts])
+    };
+    for (what, label, worktree) in [
+        ("the source checkout", "refute:code:x", json!(fx.source)),
+        ("an alias of it", "refute:code:x", json!(alias)),
+        ("inside it", "refute:code:x", json!(inside)),
+        ("the plan repo", "refute:code:x", json!(fx.plans)),
+        ("around both", "refute:code:x", json!(fx.root.path)),
+        ("a relative path", "refute:code:x", json!("elsewhere")),
+        (
+            "no directory",
+            "refute:code:x",
+            json!(fx.root.join("absent")),
+        ),
+        ("a file", "refute:code:x", json!(fx.source.join("sum.mjs"))),
+        ("null", "refute:code:x", Value::Null),
+        ("a finder", "find:code:x", json!(good)),
+        ("a consolidator", "consolidate:code", json!(good)),
+    ] {
+        assert!(judge(label, worktree).is_err(), "{what}");
+    }
+    assert!(fx.calls().is_empty(), "a process was started");
+    judge("refute:code:x", json!(good)).unwrap_or_else(|e| panic!("a good worktree: {e}"));
+    let calls = fx.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].cwd, good.to_str().unwrap());
+}

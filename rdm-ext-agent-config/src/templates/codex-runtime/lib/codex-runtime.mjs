@@ -1,11 +1,11 @@
 /** Explicit Codex host integration. Canonical modules retain review/estimate policy. */
 import fs from 'node:fs';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {createRun, safeGit, rdmEnvironment} from './codex-runtime-state.mjs';
 import {runCodex, boundedParallel} from './codex-process.mjs';
 import {runEstimate} from './codex-runtime-estimate.mjs';
-import {buildReviewPipeline, classifyOutcome, shellQuote, resolveReviewers} from '../shared/review.mjs';
+import {buildReviewPipeline, classifyOutcome, shellQuote, resolveReviewers, worktreePreamble} from '../shared/review.mjs';
 import {runPlanReviewDriver} from '../shared/plan-review.mjs';
 const hash = text => createHash('sha256').update(text).digest('hex');
 const tiers = ['small','medium','large','frontier'];
@@ -40,7 +40,26 @@ export async function resolveModels(ctx, host, steps, tier) {
   return result;
 }
 
-/** Fresh read-only judgment only. Mechanical operations never enter this interface. */
+/**
+ * The directory a refuter handed `opts.worktree` may write to. It must not be,
+ * hold or lie inside the reviewed checkout or the plan repo.
+ */
+function writableDirectory(ctx, role, worktree) {
+  if (role !== 'refuter') throw new Error('Only a refuter may be given a worktree');
+  if (typeof worktree !== 'string' || !path.isAbsolute(worktree) || !fs.statSync(worktree,{throwIfNoEntry:false})?.isDirectory()) throw new Error('A judgment worktree must be an existing absolute directory');
+  const real = fs.realpathSync(worktree);
+  const holds = (outer, inner) => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
+  for (const kept of [ctx.identity.sourceDir,ctx.identity.planRoot]) {
+    if (holds(kept,real) || holds(real,kept)) throw new Error('A judgment worktree must be apart from the source checkout and the plan repo');
+  }
+  return real;
+}
+
+/**
+ * Fresh judgment only. Mechanical operations never enter this interface. A call
+ * is read-only in the source checkout, except a refuter handed `opts.worktree`,
+ * which runs in that directory and may write to it.
+ */
 export function createJudgmentAgent(ctx, models, spec) {
   let call = 0;
   return async (prompt, opts = {}) => {
@@ -51,12 +70,15 @@ export function createJudgmentAgent(ctx, models, spec) {
     const step = role === 'finder' ? 'review-find' : role === 'refuter' ? 'review-verify' : role === 'consolidator' ? 'review-consolidate' : 'plan';
     const binding = models[step];
     if (!binding) throw new Error(`Missing model configuration for ${step}`);
+    const executes = opts.worktree !== undefined;
+    const cwd = executes ? writableDirectory(ctx,role,opts.worktree) : ctx.identity.sourceDir;
+    const sandbox = executes ? 'workspace-write' : 'read-only';
     const id = ++call;
     const evidenceDir = path.join(ctx.runDir,`call-${id}`);
     fs.mkdirSync(evidenceDir,{mode:0o700});
-    ctx.record('agent-started',{id,label,role,step,binding});
+    ctx.record('agent-started',{id,label,role,step,binding,cwd,sandbox});
     try {
-      const result = await runCodex({cwd:ctx.identity.sourceDir,prompt,schema:opts.schema,
+      const result = await runCodex({cwd,sandbox,prompt,schema:opts.schema,
         env:rdmEnvironment({...ctx.identity, session:ctx.session ?? ctx.identity.session}),
         model:binding.model,effort:binding.effort,timeoutMs:spec.agentTimeoutMs ?? 180000,
         evidenceDir,label:`call-${id}`,signal:spec.signal});
@@ -65,6 +87,26 @@ export function createJudgmentAgent(ctx, models, spec) {
     } catch (error) { ctx.record('agent-failed',{id,label,message:error.message}); throw error; }
   };
 }
+
+/**
+ * The review pipeline's `deps.worktree` for this host: one throwaway worktree of
+ * `head`, which `rdm worktree throwaway` creates, resets and removes. Removal goes
+ * through `ctx.cleanup`, so a cancelled run removes it too.
+ */
+export function createReviewWorktree(ctx, {head}) {
+  const id = `review-${randomUUID()}`;
+  const from = ['--source',ctx.identity.sourceDir,'--format','json'];
+  const prepare = () => ctx.rdm(['worktree','throwaway',id,'--head',head,...from],{json:true});
+  return {
+    async create() {
+      const {path: worktree} = await prepare();
+      return {path:worktree,options:{worktree},preamble:worktreePreamble('It is your current directory.')};
+    },
+    async reset() { await prepare(); },
+    async remove() { await ctx.cleanup(['worktree','throwaway-remove',id,...from]); },
+  };
+}
+
 function requireComplete(result, code = false) {
   const acSelected = code && result.coverage?.selected?.includes('ac');
   if (result.coverage?.complete !== true || result.budget?.passedThroughBudget > 0 || result.budget?.refuterErrors > 0 || (acSelected && !result.acTable?.length)) throw new Error('Review incomplete: missing coverage, AC evidence, or independent refutation');

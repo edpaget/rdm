@@ -7,8 +7,8 @@
 //! of this crate: the plan-store backend in `rdm-store-git` delegates its
 //! HEAD/log/branch reads here, while the project-repo concerns — review-history
 //! reachability ([`is_ancestor_of_head_at`], [`is_ancestor_of_branch_at`]) and
-//! the [`worktree`] lifecycle — live here too, so neither set leaks into the
-//! other crate's API.
+//! the [`worktree`] lifecycle, disposable [`throwaway`] worktrees included —
+//! live here too, so neither set leaks into the other crate's API.
 //!
 //! All process spawning is set up in the private `process` module; the
 //! [`run_git`]/[`run_git_at`]/[`run_git_at_with_input`] wrappers map the raw
@@ -36,6 +36,7 @@ pub mod network;
 mod process;
 pub mod redact;
 pub mod source;
+pub mod throwaway;
 pub mod worktree;
 
 /// Information about a single commit (its SHA and raw message).

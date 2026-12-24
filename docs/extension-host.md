@@ -1480,8 +1480,9 @@ and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
 `rdm-ext-runs` also depends on `rdm-transcript`, the transcript reader.
 `rdm-ext-worktrees` also depends on `rdm-git`, for the code-repository
 compositions behind its local operations (`worktree.add`, `worktree.list`,
-`worktree.current`, `worktree.remove`, `worktree.prune` and `verify.run`),
-which the `rdm worktree` and `rdm verify run` commands run; its other
+`worktree.current`, `worktree.remove`, `worktree.prune`,
+`worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`), which
+the `rdm worktree` and `rdm verify run` commands run; its other
 operations read git only through the host's workspace ports:
 
 | Crate | Feature | Operations |
@@ -1498,7 +1499,7 @@ operations read git only through the host's workspace ports:
 | `rdm-ext-agent-config` | `ext-agent-config` | local: `agent-config.emit` |
 | `rdm-ext-gates` | `ext-gates` | `gate.check` (`validate` on `phase`, `task`) |
 | `rdm-ext-web` | `ext-web` | `web.*`, one for each HTTP route of the project pages, and `web.layout`, which no route has ([Extension pages](#extension-pages)); no command (see below) |
-| `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `verify.run` |
+| `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove`, `verify.run` |
 | `rdm-ext-guidance` | `ext-guidance` | `guidance.list`, `guidance.show` |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
@@ -1779,6 +1780,8 @@ rows, run on two copies of one seeded repo).
 | worktree current | local read | `worktree.current` | worktrees |
 | worktree remove | local: removes a checkout and its branch | `worktree.remove` | worktrees |
 | worktree prune | local: removes done items' checkouts | `worktree.prune` | worktrees |
+| worktree throwaway | local: creates or resets a disposable checkout of one commit | `worktree.throwaway` | worktrees |
+| worktree throwaway-remove | local: removes a disposable checkout | `worktree.throwaway-remove` | worktrees |
 | guidance list | JSON read; source | `guidance.list` | guidance |
 | guidance show | JSON read; source | `guidance.show` | guidance |
 | describe | JSON read | `describe.show` | projects |

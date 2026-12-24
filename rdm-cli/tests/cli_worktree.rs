@@ -1099,3 +1099,154 @@ fn an_item_that_does_not_parse_reports_its_own_error_not_not_found() {
             .stderr(predicate::str::contains("not found").not());
     }
 }
+
+/// `rdm worktree throwaway <id> --head <head> --source <source>` run from
+/// `cwd`; its JSON.
+fn throwaway_json(
+    plan: &TempDir,
+    cwd: &Path,
+    id: &str,
+    head: &str,
+    source: &Path,
+) -> serde_json::Value {
+    let source = source.to_str().unwrap();
+    worktree_json(
+        plan,
+        cwd,
+        &["throwaway", id, "--head", head, "--source", source],
+    )
+}
+
+#[test]
+fn throwaway_creates_resets_and_removes_a_worktree_at_a_commit() {
+    let plan = init_plan_repo();
+    let project = init_project_repo();
+    let first = head_of(project.path());
+    commit_file(project.path(), "later.txt");
+
+    // Run from outside any repository: `--source` names the project's.
+    let elsewhere = TempDir::new().unwrap();
+    let made = throwaway_json(&plan, elsewhere.path(), "review-1", &first, project.path());
+    assert_eq!(made["id"], "review-1");
+    assert_eq!(made["head"], first.as_str());
+    assert_eq!(made["created"], true);
+    let path = PathBuf::from(made["path"].as_str().unwrap());
+    assert_eq!(head_of(&path), first);
+    assert!(!path.join("later.txt").exists());
+
+    // The text output is the path alone, here from the current directory.
+    fs::write(path.join("README.md"), "edited").unwrap();
+    worktree_cmd(&plan, &project)
+        .args(["throwaway", "review-1", "--head", &first])
+        .assert()
+        .success()
+        .stdout(format!("{}\n", path.display()));
+    assert_eq!(
+        fs::read_to_string(path.join("README.md")).unwrap(),
+        "# project"
+    );
+
+    let remove = |cwd: &Path| worktree_json(&plan, cwd, &["throwaway-remove", "review-1"]);
+    // The source may be the throwaway worktree itself.
+    assert_eq!(
+        remove(&path),
+        serde_json::json!({ "id": "review-1", "removed": true })
+    );
+    assert!(!path.exists());
+    assert_eq!(
+        remove(project.path()),
+        serde_json::json!({ "id": "review-1", "removed": false })
+    );
+}
+
+#[test]
+fn throwaway_refuses_a_bad_id_a_partial_commit_and_the_plan_repo() {
+    let plan = init_plan_repo();
+    let project = init_project_repo();
+    let head = head_of(project.path());
+    for (args, message) in [
+        (
+            ["throwaway", "../x", "--head", &head],
+            "not a throwaway worktree id",
+        ),
+        (
+            ["throwaway", "x", "--head", "main"],
+            "not the full id of a commit",
+        ),
+    ] {
+        worktree_cmd(&plan, &project)
+            .args(args)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(message));
+    }
+    git(plan.path(), &["commit", "--allow-empty", "-m", "seed"]);
+    let head = head_of(plan.path());
+    for args in [
+        &["throwaway", "x", "--head", &head][..],
+        &["throwaway-remove", "x"],
+    ] {
+        worktree_cmd_at(&plan, plan.path())
+            .args(args)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("is the plan repo"));
+    }
+}
+
+#[test]
+fn a_throwaway_worktree_is_invisible_to_the_other_worktree_commands() {
+    let plan = init_plan_repo();
+    let project = init_project_repo();
+    let item = worktree_json(
+        &plan,
+        project.path(),
+        &["add", "task/fix-bug", "--project", "demo"],
+    );
+    let item = PathBuf::from(item["path"].as_str().unwrap());
+    commit_file(&item, "fix.txt");
+    let head = head_of(&item);
+    let listed = worktree_json(&plan, project.path(), &["list"]);
+    let made = throwaway_json(&plan, &item, "review-1", &head, &item);
+    let path = PathBuf::from(made["path"].as_str().unwrap());
+
+    assert_eq!(worktree_json(&plan, project.path(), &["list"]), listed);
+    assert!(worktree_json(&plan, &path, &["current"]).is_null());
+    worktree_cmd(&plan, &project)
+        .args(["remove", path.to_str().unwrap(), "--force"])
+        .args(["--project", "demo"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("is not an rdm-managed worktree"));
+
+    // The item's own worktree is still the one a review of it binds.
+    let out = rdm_at(&plan, project.path())
+        .args(["review", "source", "--on", "task/fix-bug"])
+        .args(["--base", "main", "--project", "demo", "--format", "json"])
+        .assert()
+        .success();
+    let source: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(source["head"], head.as_str());
+    assert_eq!(
+        Path::new(source["path"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        item.canonicalize().unwrap()
+    );
+
+    // With the item done, a prune removes its worktree and no other.
+    rdm_at(&plan, project.path())
+        .args(["task", "update", "fix-bug", "--status", "done"])
+        .args(["--no-edit", "--project", "demo"])
+        .assert()
+        .success();
+    let pruned = worktree_json(
+        &plan,
+        project.path(),
+        &["prune", "--force", "--project", "demo"],
+    );
+    assert_eq!(pruned["results"].as_array().map(Vec::len), Some(1));
+    assert_eq!(pruned["removed"], 1);
+    assert!(!item.exists());
+    assert_eq!(head_of(&path), head);
+}

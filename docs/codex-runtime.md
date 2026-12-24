@@ -21,8 +21,9 @@ outcome. Inspect findings and acceptance-criteria evidence before any independen
 status decision. The runtime neither lands source nor marks items done.
 
 Judgment roles are finder, consolidator, refuter and estimator. Every call starts
-a fresh, ephemeral, read-only Codex CLI process; finders, the consolidator and
-refuters have separate contexts. Mechanical reads and writes use direct RDM argv, never an LLM.
+a fresh, ephemeral Codex CLI process, read-only in the source checkout unless it
+is a refuter handed a worktree (see "A worktree for refuters"); finders, the
+consolidator and refuters have separate contexts. Mechanical reads and writes use direct RDM argv, never an LLM.
 This role is shell/file review, without claims of equivalent Claude permissions,
 external connectors, or an autonomous implementation agent.
 
@@ -185,6 +186,29 @@ nonzero shell lookup is retained in raw evidence but may be followed by a valid
 completed judgment; interrupted commands, failed tools, and failed Codex turns
 still stop execution.
 
+### A worktree for refuters
+
+`createReviewWorktree(ctx, {head})` in `scripts/lib/codex-runtime.mjs` gives a
+code review one throwaway worktree of the reviewed commit: pass it to
+`reviewCode` as `deps.worktree`. `runRuntime` does not pass it yet, so every call
+of the runner is read-only. The runtime itself creates the worktree, resets it
+before each refuter and removes it, with `rdm worktree throwaway` and
+`throwaway-remove`; the sequence and what each failure leads to are in
+[`workflow-schemas.md`](workflow-schemas.md) § "`deps.worktree`: one throwaway
+worktree per review".
+
+A refuter called with the option `worktree` runs with that directory as its
+working directory and `--sandbox workspace-write`, without network access. Every
+other call stays `--sandbox read-only` in the source checkout, and only a refuter
+may have the option. The directory must exist, be given as an absolute path, and
+be neither the source checkout nor the plan repo, nor inside or around either;
+otherwise the call is refused before a process starts. The `agent-started`
+journal record holds the working directory and the sandbox.
+
+The sandbox denies a refuter writes to the source checkout and to the repository's
+git directory, so it can make no commit, branch or stash. It leaves `/tmp` and
+`TMPDIR` writable: a checkout or plan repo kept there is not protected.
+
 ### Estimates
 
 For `estimate`, replace the review fields with `roadmap` and optionally
@@ -279,6 +303,10 @@ API. `createRun(spec)` exposes `identity`, `session`, `runDir`,
 durable intent before execution. Direct subprocesses support cancellation and
 timeouts, await process-group shutdown, and reject further commands or final
 success after cancellation.
+`cleanup(args)` runs one more command even in a cancelled run, for removing what
+the run left outside the plan repo, such as a review's worktree. The same timeout
+bounds it. It is journalled as `cleanup-started` and then `cleanup-completed` or
+`cleanup-failed`, and it is no plan write, so a failure leaves no uncertainty.
 Adapters that detect uncertainty after a successful process must throw an
 error with `uncertainWrites: true`, which `fail` persists. Existing run
 evidence cannot be reused and terminal contexts reject more commands.

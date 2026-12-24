@@ -95,12 +95,22 @@ function directRdm(bin, args, { cwd, env, timeout, signal, started }) {
   });
 }
 
+/** Refuse argv that is malformed or would replace the run's own identity. */
+function checkArguments(args, mutating) {
+  if (!Array.isArray(args) || args.length === 0 || args.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw new Error('RDM arguments must be a nonempty string array');
+  if (args.some(arg => arg === '--all' || arg.startsWith('--all='))) throw new Error('RDM --all is forbidden; commits must use the runtime-owned session');
+  if (args.some(arg => ['--root', '--changeset', '--session'].some(flag => arg === flag || arg.startsWith(flag + '=')))) throw new Error('RDM identity override is forbidden');
+  if (args[0] === 'commit' && !mutating) throw new Error('Commit requires mutating: true');
+}
+
 /**
  * Create a fresh run. Paths, project, session, operation and unused runDir are required.
  * Each run mints its own RDM session, so commits cannot include caller-session changes.
  * Async rdm() accepts exact argv (including explicit format options); json parses stdout;
  * env forwards explicit RDM_* values to that one child (identity keys cannot be overridden).
  * Failed mutations are uncertain, never retried, and permanently prohibit finish().
+ * cleanup() accepts argv too and also runs in a cancelled run: it is for removing what
+ * the run left outside the plan repo, and never counts as a plan write.
  * Existing evidence is never reopened or overwritten. Recovery requires a new run.
  */
 export function createRun(spec) {
@@ -155,10 +165,7 @@ export function createRun(spec) {
       ensureOpen();
       if (spec.signal?.aborted) throw new Error('Run cancelled');
       if (activeCalls) throw new Error('A direct RDM command is already running');
-      if (!Array.isArray(args) || args.length === 0 || args.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw new Error('RDM arguments must be a nonempty string array');
-      if (args.some(arg => arg === '--all' || arg.startsWith('--all='))) throw new Error('RDM --all is forbidden; commits must use the runtime-owned session');
-      if (args.some(arg => ['--root', '--changeset', '--session'].some(flag => arg === flag || arg.startsWith(flag + '=')))) throw new Error('RDM identity override is forbidden');
-      if (args[0] === 'commit' && !mutating) throw new Error('Commit requires mutating: true');
+      checkArguments(args, mutating);
       if (manifest.uncertainWrites && mutating) throw new Error('An uncertain write requires manual reconciliation before a new run');
       if (env === null || typeof env !== 'object' || Object.entries(env).some(([key, value]) => !/^RDM_[A-Z0-9_]+$/.test(key) || typeof value !== 'string' || value.includes('\0'))) throw new Error('RDM env overrides must be RDM_* string values');
       const callId = ++callNumber;
@@ -183,6 +190,26 @@ export function createRun(spec) {
           atomicJson(runDir, 'manifest.json', manifest);
         }
         record(mutating ? 'write-uncertain' : 'read-failed', { callId, message: error.message, status: error.status ?? null, signal: error.signal ?? null });
+        throw error;
+      } finally { activeCalls--; }
+    },
+    async cleanup(args) {
+      ensureOpen();
+      if (activeCalls) throw new Error('A direct RDM command is already running');
+      checkArguments(args, false);
+      const callId = ++callNumber;
+      record('cleanup-started', { callId, args });
+      activeCalls++;
+      try {
+        // No signal: a cancelled run is exactly when this still has to run.
+        const stdout = await directRdm(rdmBin, args, {
+          cwd: sourceDir, timeout, env: rdmEnvironment(identity),
+          started: data => record('rdm-started', { callId, ...data }),
+        });
+        record('cleanup-completed', { callId, stdout });
+        return stdout;
+      } catch (error) {
+        record('cleanup-failed', { callId, message: error.message, status: error.status ?? null, signal: error.signal ?? null });
         throw error;
       } finally { activeCalls--; }
     },

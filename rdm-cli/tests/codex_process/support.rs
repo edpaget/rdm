@@ -414,6 +414,7 @@ F="$CODEX_FIXTURE_DIR"
 call="$F/calls/$$"
 mkdir -p "$call"
 echo $$ > "$call/pid"
+pwd -P > "$call/cwd"
 : > "$call/args"
 prev=
 for arg in "$@"; do

@@ -199,6 +199,36 @@ pub mod view {
             .paragraph(counts))
     }
 
+    /// `worktree.throwaway`: the worktree's path alone, so `path=$(rdm
+    /// worktree throwaway …)` captures it.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a throwaway worktree.
+    pub fn throwaway(output: &Value) -> Result<View, serde_json::Error> {
+        let made: crate::json::ThrowawayJson = serde_json::from_value(output.clone())?;
+        Ok(View::new().paragraph(made.path))
+    }
+
+    /// `worktree.throwaway-remove`: whether there was one to remove.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a removal's.
+    pub fn throwaway_remove(output: &Value) -> Result<View, serde_json::Error> {
+        #[derive(Deserialize)]
+        struct Removal {
+            id: String,
+            removed: bool,
+        }
+        let Removal { id, removed } = serde_json::from_value(output.clone())?;
+        Ok(View::new().paragraph(if removed {
+            format!("Removed throwaway worktree {id}")
+        } else {
+            format!("No throwaway worktree {id}.")
+        }))
+    }
+
     /// `verify.run`: the command's output tail, then whether it passed —
     /// or that no command is configured.
     ///

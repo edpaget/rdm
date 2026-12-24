@@ -1,8 +1,9 @@
 //! The worktree JSON `rdm worktree add`/`list`/`current`/`remove`/`prune`
-//! print with `--format json`.
+//! and `throwaway` print with `--format json`.
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
+use rdm_git::throwaway::Throwaway;
 use rdm_git::worktree::{PruneAction, PruneResult, WorktreeInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -186,6 +187,30 @@ impl WorktreeJson {
             &info.path,
             info.item_ref().map(|i| ReviewTarget::from(to_core(&i))),
         )
+    }
+}
+
+/// A disposable worktree, as `rdm worktree throwaway` reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThrowawayJson {
+    /// The id it was asked for by.
+    pub id: String,
+    /// The commit it has checked out.
+    pub head: String,
+    /// Its absolute path.
+    pub path: String,
+    /// Whether it was created (`false` when it was reset).
+    pub created: bool,
+}
+
+impl From<Throwaway> for ThrowawayJson {
+    fn from(made: Throwaway) -> Self {
+        ThrowawayJson {
+            id: made.id,
+            head: made.head,
+            path: made.path.display().to_string(),
+            created: made.created,
+        }
     }
 }
 

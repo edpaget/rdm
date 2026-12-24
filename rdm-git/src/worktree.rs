@@ -43,6 +43,23 @@ pub enum WorktreeError {
     NotRdmWorktree(PathBuf),
     /// No rdm worktree matches the given item or path.
     NotFound(String),
+    /// The id does not name a throwaway worktree
+    /// ([`throwaway`](crate::throwaway)): it is not `[a-z0-9][a-z0-9-]{0,63}`.
+    InvalidThrowawayId(String),
+    /// The revision a throwaway worktree was asked for is not the full id of a
+    /// commit in the repository.
+    InvalidThrowawayHead(String),
+    /// A throwaway worktree with this id exists, at another commit.
+    ThrowawayHeadMismatch {
+        /// The worktree's id.
+        id: String,
+        /// The commit it was created at.
+        recorded: String,
+        /// The commit it was asked for now.
+        requested: String,
+    },
+    /// Something other than the throwaway worktree is at the path it would use.
+    ThrowawayPathOccupied(PathBuf),
     /// A git command failed; carries the trimmed stderr.
     Git(String),
 }
@@ -79,6 +96,27 @@ impl std::fmt::Display for WorktreeError {
                 write!(f, "{} is not an rdm-managed worktree", p.display())
             }
             WorktreeError::NotFound(item) => write!(f, "no rdm worktree found for '{item}'"),
+            WorktreeError::InvalidThrowawayId(id) => write!(
+                f,
+                "'{id}' is not a throwaway worktree id — use 1 to 64 lowercase letters, digits and '-', starting with a letter or digit"
+            ),
+            WorktreeError::InvalidThrowawayHead(head) => write!(
+                f,
+                "'{head}' is not the full id of a commit in this repository — pass the commit `git rev-parse` prints"
+            ),
+            WorktreeError::ThrowawayHeadMismatch {
+                id,
+                recorded,
+                requested,
+            } => write!(
+                f,
+                "throwaway worktree '{id}' is at {recorded}, not {requested} — use another id, or remove it first with `rdm worktree throwaway-remove {id}`"
+            ),
+            WorktreeError::ThrowawayPathOccupied(p) => write!(
+                f,
+                "{} is not a throwaway worktree rdm created, and was left alone — use another id",
+                p.display()
+            ),
             WorktreeError::Git(msg) => write!(f, "git error: {msg}"),
         }
     }
@@ -520,6 +558,12 @@ fn main_worktree(cwd: &Path) -> Option<PathBuf> {
 /// Computes the sibling worktree path for `item` relative to `repo_root`.
 ///
 /// `<parent-of-repo>/<repo-dir-name>__worktrees/<branch-with-slashes-as-dashes>`.
+fn worktree_path(repo_root: &Path, item: &ItemRef) -> PathBuf {
+    worktrees_dir(repo_root).join(item.dir_name())
+}
+
+/// The directory beside `repo_root` that holds its worktrees,
+/// `<parent-of-repo>/<repo-dir-name>__worktrees`.
 ///
 /// A bare canonical repo's directory usually carries a `.git`/`.bare` suffix (or
 /// is literally `.bare`); the suffix is stripped so siblings are named after the
@@ -529,7 +573,7 @@ fn main_worktree(cwd: &Path) -> Option<PathBuf> {
 /// The `unwrap_or` fallbacks guard the degenerate case of a repo at the
 /// filesystem root (no parent / no file name); they never trigger for a real
 /// project checkout.
-fn worktree_path(repo_root: &Path, item: &ItemRef) -> PathBuf {
+pub(crate) fn worktrees_dir(repo_root: &Path) -> PathBuf {
     let raw_name = repo_root
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -548,9 +592,7 @@ fn worktree_path(repo_root: &Path, item: &ItemRef) -> PathBuf {
         stem.to_string()
     };
     let parent = repo_root.parent().unwrap_or(repo_root);
-    parent
-        .join(format!("{repo_name}__worktrees"))
-        .join(item.dir_name())
+    parent.join(format!("{repo_name}__worktrees"))
 }
 
 /// Adds (or reuses) a worktree for `item` on `branch`, based on `base`.
@@ -902,7 +944,7 @@ fn is_dirty(path: &Path) -> bool {
 /// Runs a git command in `path`, mapping a missing `git` binary to
 /// [`WorktreeError::GitMissing`] and a missing/invalid working directory to
 /// [`WorktreeError::NoSuchDirectory`].
-fn run_git_at(path: &Path, args: &[&str]) -> Result<Output> {
+pub(crate) fn run_git_at(path: &Path, args: &[&str]) -> Result<Output> {
     match crate::process::git_command(Some(path), args) {
         Ok(o) => Ok(o),
         Err(e) => {

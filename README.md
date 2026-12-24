@@ -250,6 +250,10 @@ rdm worktree list
 rdm worktree remove my-roadmap/phase-1-indexing
 rdm worktree remove my-roadmap/phase-1-indexing --delete-branch
 rdm worktree remove /path/to/worktree --force
+
+# A throwaway worktree of one commit, for no plan item — prints the path
+rdm worktree throwaway repro-1 --head "$(git rev-parse HEAD)"
+rdm worktree throwaway-remove repro-1
 ```
 
 **Branch naming:** roadmaps use `roadmap/<slug>`; phases use `phase/<roadmap>/<stem>`; tasks use `task/<slug>`.
@@ -257,6 +261,8 @@ rdm worktree remove /path/to/worktree --force
 **Location:** worktrees are created as siblings of the project repo under `<parent>/<repo-name>__worktrees/<branch-with-slashes-as-dashes>` (e.g. `../myrepo__worktrees/phase-my-roadmap-phase-1-indexing`).
 
 `add` is idempotent — re-running it for an existing item prints the existing path instead of erroring. Only worktrees created by rdm (tracked via an internal marker file) are listed or removable; `remove` refuses worktrees it didn't create.
+
+**Throwaway worktrees:** `throwaway <id>` checks out the commit `--head` names (its full id) in a worktree on no branch, for trying something out. Running it again with the same id resets the worktree: edits and untracked files go, while ignored files such as build output stay. `throwaway-remove <id>` deletes it, and succeeds when there is none. Both take `--source <checkout>` when run from elsewhere. The worktree is locked, `list`, `current`, `remove` and `prune` ignore it, and one left behind for more than 24 hours is removed when another is created. It shares branches and the stash with the repository, so a commit or stash made in it is not undone. Needs git 2.33 or later.
 
 
 ## REST API

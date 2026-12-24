@@ -699,3 +699,36 @@ fn run_codex_cancellation_kills_descendants() {
         "descendant {descendant} survived cancellation"
     );
 }
+
+#[test]
+fn run_codex_is_read_only_unless_the_call_asks_for_a_writable_directory() {
+    const NO_NETWORK: &str = "sandbox_workspace_write.network_access=false";
+    for (asked, sandbox) in [
+        (None, "read-only"),
+        (Some("read-only"), "read-only"),
+        (Some("workspace-write"), "workspace-write"),
+    ] {
+        let mut t = Transport::new();
+        let mut opts = t.opts("ok", answer(&[]));
+        if let Some(asked) = asked {
+            opts["sandbox"] = json!(asked);
+        }
+        js_ok(t.run(opts), "runCodex");
+        let call = t.only_call();
+        assert_eq!(call.after("--sandbox"), Some(sandbox), "{:?}", call.argv);
+        assert_eq!(
+            call.configs().contains(&NO_NETWORK),
+            sandbox == "workspace-write",
+            "{:?}",
+            call.argv
+        );
+        assert_eq!(call.cwd, t.root.path.to_str().unwrap());
+    }
+    for unknown in [json!("danger-full-access"), json!(""), json!(null)] {
+        let mut t = Transport::new();
+        let mut opts = t.opts("ok", answer(&[]));
+        opts["sandbox"] = unknown.clone();
+        js_err(t.run(opts), &format!("sandbox {unknown}"));
+        assert!(t.calls().is_empty(), "{unknown}: nothing was started");
+    }
+}

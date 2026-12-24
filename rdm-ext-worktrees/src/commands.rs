@@ -11,7 +11,9 @@
 
 use std::fmt;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use rdm_git::throwaway::{self, Throwaway};
 use rdm_git::worktree::{
     self, CurrentWorktree, ItemRef, PruneOptions, PruneResult, RemoveOptions, Removed, Result,
     WorktreeError, WorktreeInfo,
@@ -235,4 +237,31 @@ pub fn prune<C: Calls>(
 ) -> Result<Vec<PruneResult>> {
     let repo = worktree::discover_project_repo(cwd)?;
     worktree::prune(&repo, |item| items.is_done(project, &to_core(item)), opts)
+}
+
+/// `rdm worktree throwaway`: creates the disposable worktree `id` at the
+/// commit `head`, or resets it, in the project repo `source` is in, which
+/// must not be the plan repo at `plan_root`.
+///
+/// # Errors
+///
+/// Discovering the project repo's, or [`throwaway::prepare`]'s.
+pub fn throwaway(source: &Path, plan_root: &Path, id: &str, head: &str) -> Result<Throwaway> {
+    let repo = worktree::discover_distinct_project_repo(source, plan_root)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    throwaway::prepare(&repo, id, head, now)
+}
+
+/// `rdm worktree throwaway-remove`: deletes the disposable worktree `id` of
+/// the project repo `source` is in, which must not be the plan repo at
+/// `plan_root`, and returns whether there was one.
+///
+/// # Errors
+///
+/// Discovering the project repo's, or [`throwaway::remove`]'s.
+pub fn throwaway_remove(source: &Path, plan_root: &Path, id: &str) -> Result<bool> {
+    let repo = worktree::discover_distinct_project_repo(source, plan_root)?;
+    throwaway::remove(&repo, id)
 }

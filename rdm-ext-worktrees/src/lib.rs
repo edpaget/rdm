@@ -24,9 +24,9 @@
 //! ([`WorktreesExtension`]): `review.source` and `worktree.status`, which
 //! the `phase.update` and `task.update` operations call for the worktree
 //! side of their write, and the local operations `worktree.add`,
-//! `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`
-//! and `verify.run`, which the generated `rdm worktree …` and `rdm verify
-//! run` commands run.
+//! `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`,
+//! `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`, which
+//! the generated `rdm worktree …` and `rdm verify run` commands run.
 //!
 //! It reads plan items only through the host's item operations
 //! (the shared `rdm_extkit::items::PlanItems`, re-exported as

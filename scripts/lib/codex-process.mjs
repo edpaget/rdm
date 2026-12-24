@@ -14,6 +14,11 @@ const ROLE_CONFIG = ['approval_policy="never"', 'web_search="disabled"',
   ...['apps', 'plugins', 'remote_plugin', 'browser_use', 'computer_use', 'hooks',
     'multi_agent', 'multi_agent_v2', 'workspace_dependencies', 'image_generation']
     .map(feature => `features.${feature}=false`)];
+// The sandboxes a call may run in, with the configuration each adds. Writable
+// means the call's own `cwd`, plus the temporary directories Codex always leaves
+// writable; it still has no network.
+const SANDBOXES = new Map([['read-only', []],
+  ['workspace-write', ['sandbox_workspace_write.network_access=false']]]);
 const KEYWORDS = new Set(['type', 'properties', 'required', 'additionalProperties', 'items', 'enum',
   'minimum', 'maximum', 'minLength', 'maxLength', 'minItems', 'maxItems', 'description', 'title']);
 const TYPES = new Set(['object', 'array', 'string', 'boolean', 'integer', 'number', 'null']);
@@ -105,11 +110,15 @@ function removeOptionalNulls(value, schema) {
   } else if (schema.type === 'array' && Array.isArray(value)) value.forEach(entry => removeOptionalNulls(entry, schema.items));
 }
 
-/** Run fresh read-only Codex execution; reject incomplete/error streams and invalid responses. */
+/**
+ * Run a fresh Codex execution, read-only unless `sandbox` is 'workspace-write';
+ * reject incomplete/error streams and invalid responses.
+ */
 export async function runCodex({bin = 'codex', cwd, prompt, schema, model, effort,
   timeoutMs = 120000, signal, env = process.env, evidenceDir, label = 'call', resumeThreadId,
-  persistSession = false}) {
+  persistSession = false, sandbox = 'read-only'}) {
   checkSchema(schema);
+  if (!SANDBOXES.has(sandbox)) throw Error('Unsupported sandbox');
   if (!model || typeof model !== 'string') throw Error('Explicit model is required');
   // No default: the effort is the caller's resolved profile (`rdm model resolve
   // --host codex`), so a missing one is a caller bug, never a silent `medium`.
@@ -125,8 +134,8 @@ export async function runCodex({bin = 'codex', cwd, prompt, schema, model, effor
   try {
     const schemaPath = join(temp, 'schema.json'), outputPath = join(temp, 'output.json');
     await writeFile(schemaPath, JSON.stringify(strictSchema(schema)), {mode: 0o600});
-    const args = ['exec', '--sandbox', 'read-only', '-c', `model_reasoning_effort=${JSON.stringify(effort)}`,
-      ...ROLE_CONFIG.flatMap(config => ['-c', config])];
+    const args = ['exec', '--sandbox', sandbox, '-c', `model_reasoning_effort=${JSON.stringify(effort)}`,
+      ...[...ROLE_CONFIG, ...SANDBOXES.get(sandbox)].flatMap(config => ['-c', config])];
     if (resumeThreadId) args.push('resume');
     args.push('--ignore-user-config', '--json', '--output-schema', schemaPath, '-m', model, '-o', outputPath);
     if (!persistSession && !resumeThreadId) args.push('--ephemeral');

@@ -38,3 +38,4 @@ mod pipeline;
 mod plan;
 mod plan_driver;
 mod settled;
+mod worktree;

@@ -591,3 +591,79 @@ fn active_command_blocks_finish_and_fail() {
     s.fail(&ctx, json!({"message": "cancelled"}));
     assert_eq!(s.manifest()["status"], "failed");
 }
+
+/// A run whose `signal` has already fired.
+fn cancelled_run(s: &mut State) -> Value {
+    let controller = js_ok(s.host.construct("AbortController", Vec::new()), "new");
+    let signal = js_ok(s.host.get_ref(&controller, "signal"), "signal");
+    let mut spec = s.spec();
+    spec["signal"] = signal;
+    let ctx = js_ok(s.create(spec), "createRun");
+    js_ok(s.host.invoke(&controller, "abort", Vec::new()), "abort");
+    ctx
+}
+
+#[test]
+fn a_cleanup_runs_in_a_cancelled_run_and_is_no_write() {
+    let mut s = State::new();
+    s.reply("done\n");
+    let ctx = cancelled_run(&mut s);
+    let session = ctx["session"].as_str().unwrap().to_owned();
+    js_err(s.rdm(&ctx, &["show"], json!({})), "rdm once cancelled");
+    let args = json!(["worktree", "throwaway-remove", "review-1"]);
+    let out = js_ok(s.method(&ctx, "cleanup", vec![args.clone()]), "cleanup");
+    assert_eq!(out, json!("done\n"));
+    let calls = s.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(json!(calls[0].argv), args);
+    assert_eq!(calls[0].cwd, s.source.to_str().unwrap());
+    assert_eq!(calls[0].env.get("RDM_SESSION"), Some(&session));
+
+    // A failed cleanup is reported, and leaves no uncertain plan write.
+    js_err(
+        s.method(&ctx, "cleanup", vec![json!(["fail"])]),
+        "a failed cleanup",
+    );
+    s.fail(&ctx, json!({"message": "cancelled"}));
+    assert_eq!(s.manifest()["uncertainWrites"], false);
+    let journal = s.journal();
+    for (kind, count) in [
+        ("cleanup-started", 2),
+        ("cleanup-completed", 1),
+        ("cleanup-failed", 1),
+        ("write-intent", 0),
+    ] {
+        assert_eq!(records(&journal, kind).len(), count, "{kind}: {journal:?}");
+    }
+}
+
+#[test]
+fn a_cleanup_is_bounded_and_keeps_the_run_identity() {
+    let mut s = State::new();
+    let mut spec = s.spec();
+    spec["rdmTimeoutMs"] = json!(100);
+    let ctx = js_ok(s.create(spec), "createRun");
+    let e = js_err(
+        s.method(&ctx, "cleanup", vec![json!(["sleep"])]),
+        "a hung cleanup",
+    );
+    assert!(contains_any(&e.message, &["timed out"]), "{e}");
+    let started = records(&s.journal(), "rdm-started").len();
+    for args in [
+        json!([]),
+        json!(["x", "--root", "/elsewhere"]),
+        json!(["x", "--session=other"]),
+        json!(["commit", "-m", "x"]),
+    ] {
+        js_err(
+            s.method(&ctx, "cleanup", vec![args.clone()]),
+            &args.to_string(),
+        );
+    }
+    assert_eq!(
+        records(&s.journal(), "rdm-started").len(),
+        started,
+        "nothing else was executed"
+    );
+    s.fail(&ctx, json!({"message": "test complete"}));
+}

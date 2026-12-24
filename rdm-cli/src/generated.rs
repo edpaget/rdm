@@ -3841,6 +3841,8 @@ mod tests {
                     ("list", "worktrees"),
                     ("prune", "worktrees"),
                     ("remove", "worktrees"),
+                    ("throwaway", "worktrees"),
+                    ("throwaway-remove", "worktrees"),
                 ][..],
             ),
             ("verify", &[("resolve", "projects"), ("run", "worktrees")]),
@@ -3885,7 +3887,8 @@ mod tests {
         &["verify", "resolve", "--project", "p"],
     ];
 
-    /// The interface every `rdm worktree` command had as a derived command.
+    /// The interface of every `rdm worktree` command: what it had as a derived
+    /// command, for each that was one.
     #[cfg(all(feature = "ext-worktrees", feature = "ext-projects"))]
     const WORKTREE_INTERFACE: &[(&str, &[&str])] = &[
         (
@@ -3911,6 +3914,18 @@ mod tests {
                 "--force",
                 "--project takes 1",
             ],
+        ),
+        (
+            "throwaway",
+            &[
+                "#1 required takes 1",
+                "--head required takes 1",
+                "--source takes 1",
+            ],
+        ),
+        (
+            "throwaway-remove",
+            &["#1 required takes 1", "--source takes 1"],
         ),
     ];
 

@@ -31,8 +31,8 @@ use std::process::{Command, Output, Stdio};
 /// `git` (a hook, an alias, a wrapper script) smuggles into every child,
 /// which can reintroduce `diff.external` underneath the flag. Removing both
 /// makes rdm's git reads independent of the invoking process's environment,
-/// not merely of the on-disk config files. Nothing in this workspace passes
-/// `git -c`, so nothing relies on `GIT_CONFIG_PARAMETERS` being inherited.
+/// not merely of the on-disk config files. A caller's own `git -c` is an
+/// argument, so nothing relies on `GIT_CONFIG_PARAMETERS` being inherited.
 ///
 /// Every rdm-invoked git subprocess is non-interactive by construction; this
 /// must never depend on the caller's terminal state, `core.editor`,

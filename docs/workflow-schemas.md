@@ -1047,6 +1047,39 @@ cannot score a false pass), throwaway roots required rather than defaulted since
 two shapes write to a plan repo, and command validity. Each of the four has a
 planted-mutation self-test.
 
+### Where a refuter may write: `rdm worktree throwaway`, not `isolation`
+
+A refuter that is to reproduce a defect needs a checkout it may edit and run.
+`agent()` has an option for that, `isolation: 'worktree'`. The lane does not use
+it; it uses two `rdm` commands instead:
+
+| Need | `isolation: 'worktree'` | `rdm worktree throwaway` |
+|---|---|---|
+| Pin the reviewed commit | takes no revision: the option is the bare string, and the worktree is of the session's repository, not of the reviewed checkout | `--source <checkout> --head <sha>` |
+| One worktree for each review, with warm builds | a fresh one for each call, so every reproduction builds from nothing | one for each id, kept between calls |
+| Cleanup | removed only when unchanged, and a call that executes changes it | removed by id, whatever its state |
+| The lane's commands | its Bash guard has blocked commands that contain `source`, which `rdm review source` does | ordinary Bash |
+| Codex | Claude Code only | the same command |
+
+A Workflow script has no shell, and the engine dispatches judgment agents only,
+so no agent was added to run the commands. Whoever has a shell already runs them:
+
+| Step | Claude Code | Codex runtime |
+|---|---|---|
+| Choose the id | the orchestrator, as the engine argument `worktreeId` (a script has no randomness) | the runtime, `review-<uuid>` |
+| Create, and reset before each attempt | the refuter: the first command its prompt names, which creates the worktree when there is none and resets it otherwise | the runtime, by the same command |
+| Remove | the orchestrator, by the `worktreeCleanupScript` the engine returns | the runtime, when the refuters are done |
+
+When a Claude Code run dies before the engine returns, the orchestrator still has
+the id and can run `rdm worktree throwaway-remove <id> --source <checkout>`. When
+the session died as well, or a Codex runtime was killed outright, the worktree
+stays, in no `rdm worktree list`, until the next `rdm worktree throwaway` that
+creates one in that repository: it removes those older than 24 hours.
+
+The command's own rules (what it resets, what it refuses to touch) are in
+`rdm-git/src/throwaway.rs`. The dependency that uses it is described under
+"`deps.worktree`: one throwaway worktree per review".
+
 ### Planner/implementer effort route spike (phase 4, model-effort-profiles)
 
 **2026-09-23.** The section above measured `agentType`/`effort` at the *mechanical*
@@ -2411,13 +2444,15 @@ finding. `verdict.confidence` is recorded but does not gate.
 `agent()` errors, its finding is kept as **un-refuted** (`verdict = null`,
 marked `refuterError: true`) and survives on the confidence floor alone, rather
 than being silently dropped as if refuted — the pipeline logs how many findings
-were kept this way.
+were kept this way. That refuter is not retried. The exception is a review with a
+throwaway worktree, whose refuter gets one retry, in a worktree reset again; see
+"`deps.worktree`: one throwaway worktree per review".
 
 A **finder** that resolves `null`/`undefined` is **retried exactly once** (same
 prompt, same options, label suffixed `:retry`). `agent()` resolves null only
 AFTER the runtime has exhausted its own internal retries, so this second-order
-retry is the first one lane code controls; finders are read-only and idempotent,
-so re-dispatching one is safe. A `null` **cannot be attributed to a cause** — it
+retry is the first one lane code controls; finders are always read-only and
+idempotent, so re-dispatching one is safe. A `null` **cannot be attributed to a cause** — it
 means either a transient API death or an unknown/unavailable model id (the
 `model` spike's silent-null consequence) — and nothing distinguishes them at the
 call site, so no attempt is made to classify it: one retry handles a transient
@@ -2474,7 +2509,8 @@ Returns an async `runReview(context)` that composes
    cut at the refutation budget (see below). The cut is taken BEFORE any refuter
    is dispatched, so it can never depend on agent-completion order.
 3. **Refute** — a **fresh** refuter `agent()` per finding in the top N, in
-   parallel. Non-gating findings and the over-budget overflow take the
+   parallel, or one after another when the review has a throwaway worktree
+   (`deps.worktree`, below). Non-gating findings and the over-budget overflow take the
    un-refuted pass-through instead.
 4. **Filter** — drop findings that were refuted or fell below `CONFIDENCE_FLOOR`.
 5. **Rank** — resolve `{ survivors: rankFindings(survivors), acTable, budget }`.
@@ -2607,7 +2643,51 @@ configurable one, and needs its own evidence.
 `context.target` (and any other fields) is threaded into every finder and refuter
 prompt, so the review material reaches the agents. `deps` (`{ agent, pipeline,
 parallel, log }`) is omitted in the Workflow runtime (the ambient globals are
-used) and injected by the verify harness to drive the pipeline with fakes.
+used) and injected by the verify harness to drive the pipeline with fakes. A
+fifth key, `worktree`, is optional and has no ambient default.
+
+### `deps.worktree`: one throwaway worktree per review
+
+Code mode only. Without this key every agent of a review is read-only, and
+nothing in this section applies. With it, the refuters within the budget share
+one throwaway worktree of the reviewed commit, where they may edit files and run
+the project. The code under review then runs with whatever access the refuter
+has, so pass the key only where that is acceptable.
+
+```
+create(): Promise<{ path?, preamble?, options? }>   // once, before the first refuter
+reset():  Promise<void>                             // before every attempt
+remove(): Promise<void>                             // once, whenever create was tried
+```
+
+`preamble` is put in front of the refuter's prompt, whose own text does not
+change, and `options` is merged into its `agent()` options. `runInWorktree` owns
+the sequence: the refuters run one after another in rank order, because they
+share the tree, and no attempt starts in a tree that was not reset. With no
+finding to refute, `create` is not called. Finders, the consolidator and plan mode
+never get the worktree.
+
+| Failure | What happens |
+|---|---|
+| a refuter throws, resolves `null` or returns an invalid verdict | reset, then one retry with label suffix `:retry`; when that fails too, the finding is kept with `refuterError: true`, as a crashed refuter's is without a worktree, and the next refuter runs |
+| `create` fails | no refuter is dispatched, every one of their findings is kept with `refuterError: true`, and `remove` still runs, as the create may have been partial |
+| `reset` fails | that attempt is not dispatched and counts as a failed one |
+| `remove` fails | it is logged; the verdicts and the outcome stand |
+
+A `refuterError` makes the evidence incomplete, so these escalate by the rule
+that was already there.
+
+Each host has its own supplier. For Claude Code it is `workflowReviewWorktree`,
+which `rdm-wf-review-refute-fix` builds when it is given a `worktreeId` (see
+"Source-bound standalone code review"): its `reset` and `remove` do nothing, as
+the refuter and the orchestrator run the commands. For Codex it is
+`createReviewWorktree` ([`codex-runtime.md`](codex-runtime.md)). No shipped skill
+passes a `worktreeId` yet, and `runRuntime` passes no supplier.
+
+**What a reset does not undo.** The worktree shares the repository's branches,
+tags and stash. A commit, a branch or a stash that a refuter makes there stays.
+The Codex sandbox denies it these; in Claude Code only the preamble forbids them,
+because Bash is not sandboxed there.
 
 ### `context.sourceCommand`: pinning plan review to a worktree checkout
 
@@ -3831,6 +3911,8 @@ the item from `not-started` straight to `blocked` with no in-progress signal.
 ## Source-bound standalone code review
 
 `rdm-wf-review-refute-fix` resolves the intended phase/task through `rdm review source` before every review, even when a caller supplies `diff`. Optional input keys are `source` (registered checkout), `base`, `expectedHead`, `expectedBranch`, `noCode`, `implements` (`plan/<approved-plan>`), and `settled`: the links `rdm review settled --on <item> --no-body --format json` printed as `comment` (`['rdm:review/<id>#c<n>', …]`), from which the engine builds `context.settled` (above). An entry that is not such a link is left out; an absent key, an empty list and a value that is not a list all mean nothing is settled. Phases use the shared roadmap checkout; tasks may bind an explicit registered shared checkout with an explicit base. Default bases are pinned merge bases with the configured default branch. Missing checkout, wrong repository/branch, moved expected head, and unexpected empty ranges refuse review. `noCode: true` is an explicit empty-diff declaration, not permission to omit acceptance review.
+
+`worktreeId` is optional too: 1 to 64 lowercase letters, digits and `-`, starting with a letter or digit, a fresh one for each run. With it the refuters share the throwaway worktree of that id at the pinned head (see "`deps.worktree`: one throwaway worktree per review"), and the result carries `worktreeCleanupScript`, the command that removes it. The caller runs it whatever the outcome, and it succeeds when there is nothing to remove; its exit status says nothing about the review. A malformed id throws, as does an id on the survivors-only shapes, which pin no commit. Without the key the run and its result are what they were, and there is no `worktreeCleanupScript`.
 
 The returned `source` contains canonical item/repository/path/branch, full base/head, committed changed files and diff, and the no-code declaration. Every finder/refuter receives this identity and acceptance text. Supplied diffs are currently reacquired rather than trusted as an optimization. Persistence revalidates and runs in that checkout, targeting `change/<full-head> --base <full-base> --implements plan/<slug>`; omitting `implements` retains core's approved-plan inference. Source-bound approval never falls back to an item-document target. Explicit `persist.on` must equal the pinned change target. Failed persistence or failed status write/readback escalates. `review pending --format json` exposes `review_sha` alongside `branch` for stamp verification.
 
