@@ -135,9 +135,12 @@ released extension does.
 
 `0.1.14` adds links to a heading of a markdown file: an edge's `code` target
 may carry `heading`, the heading's slug, where a line range carries `lines`,
-and never both. It is absent from every other edge, so the change is additive;
-an extension that does not know the key reads such a link as one to the whole
-file.
+and never both. It is absent from every other edge, but a child that decodes
+edges against the `0.1.13` schema (a `code` target of only `path`, `rev` and
+`lines`), as any built on an older `rdm-host` does, fails on such an edge, and
+with it on the whole [`host/edges`](#calls) answer. The version stays within
+`0.1` for the reason given above. An extension that reads edges should require
+`"^0.1.14"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two

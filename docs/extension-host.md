@@ -65,8 +65,10 @@ An extension describes itself with a `Manifest`, read once, at registration:
   `0.1.13` the error class `upstream`, `0.1.14` the `heading` of an edge's
   `code` target;
   `^0.1` still matches it). A child that decodes the registry against the `0.1.3`
-  schema fails on that alias form, and one that decodes edges against the
-  `0.1.4` schema on a `part` target; see
+  schema fails on that alias form, one that decodes edges against the
+  `0.1.4` schema on a `part` target, and one that decodes them against the
+  `0.1.13` schema on a `code` target's `heading`, so an extension that reads
+  edges should require `^0.1.14`; see
   [the protocol's Version](extension-protocol.md#version).
 - **`requires`** names other extensions and the version range of each.
 - **`subscriptions`** names the write-path events the extension handles,
