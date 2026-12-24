@@ -292,6 +292,36 @@ async fn discard_is_forbidden_while_the_operator_s_merge_is_in_progress() {
 }
 
 #[tokio::test]
+async fn commit_is_forbidden_while_the_operator_s_merge_is_in_progress() {
+    let (dir, addr, client) = spawn(true).await;
+    create_note(&client, addr, "staged").await;
+    start_conflicting_merge(dir.path());
+    // The operator's resolution, made in the tree.
+    std::fs::write(dir.path().join("conflict.md"), "resolved\n").unwrap();
+    let head = git(dir.path(), &["rev-parse", "HEAD"]).stdout;
+
+    let resp = call(&client, addr, "repo.commit", json!({ "message": "land" })).await;
+    assert_eq!(resp.status(), 403);
+    let detail = body(resp).await["detail"].as_str().unwrap().to_string();
+    assert!(detail.contains("rdm resolve <file>"), "{detail}");
+
+    assert!(dir.path().join(".git/MERGE_HEAD").exists());
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]).stdout, head);
+    let mut store = GitStore::new(dir.path()).unwrap();
+    let repo: &mut dyn PlanRepo = &mut store;
+    assert_eq!(repo.unmerged().unwrap(), ["conflict.md"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("conflict.md")).unwrap(),
+        "resolved\n",
+        "the operator's resolution survives"
+    );
+    assert!(
+        dirty(dir.path()).contains(&"projects/demo/notes/staged.md".to_string()),
+        "the server's change stays staged"
+    );
+}
+
+#[tokio::test]
 async fn every_refused_operation_names_its_command_and_others_are_not_found() {
     let (_dir, addr, client) = spawn(true).await;
     for (op, input, command) in [

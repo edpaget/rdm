@@ -247,6 +247,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **An HTTP client can no longer end the operator's merge with a commit.** While a merge is in progress in the plan repo, `POST /ops/repo.commit` is refused with `403` and names `rdm resolve <file>`. It used to commit the server's changes and lose the merge.
 - **A generic document page asked for at a revision over a directory without git says why there is none.** `GET /projects/:project/docs/:kind/:id?at=<sha>` answered a bare `500`; it is now `404` with the reason, no history available, as the roadmap, phase and task pages answer.
 - **`rdm phase history` and `rdm task history` list the commits of the document named and of no other.** A `*`, `?` or `[...]` in the name of the project, roadmap, phase or task was a pattern, so `rdm phase history '*' --roadmap r` answered with the commits of every phase of `r`, deleted ones included. So did `phase.history` and `task.history` through `rdm op call` and through `POST /ops` of `rdm serve`, where a client could read the commits of documents it did not name. Such a character now stands for itself.
 - **`rdm phase history` no longer lists a phase's commits out of order when machines' clocks disagree.** Once a phase had been archived with its roadmap, its history was sorted by commit date alone, so a commit made on a machine whose clock ran ahead could be listed after ones made on top of it. The commits of the live and of the archived file now each keep their own order, and only their merging goes by date.

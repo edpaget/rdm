@@ -263,7 +263,7 @@ shell instead. The plan-repo allowlist:
 | Operation | Over HTTP | Why |
 |---|---|---|
 | `repo.status` | allowed, reporting sync against the plan repo's `remote.default` as `rdm status` does; `fetch: true` is `403` | read-only; a fetch is network access from the server process |
-| `repo.commit` | allowed for the server's own changeset; `all` or `changeset` is `403` | landing what HTTP clients staged is what `--autocommit` already does; another session's changeset, or the whole tree, is the operator's call at a shell |
+| `repo.commit` | allowed for the server's own changeset; `all` or `changeset` is `403`, and so is any commit while a merge is in progress | landing what HTTP clients staged is what `--autocommit` already does; another session's changeset, or the whole tree, is the operator's call at a shell, and a commit ends the merge in progress, which the operator finishes with `rdm resolve <file>` |
 | `repo.discard` | allowed for the server's own changeset with `force: true`; `all` is `403`, and so is any discard while a merge is in progress | the clients that staged it may drop it; `all` destroys every session's work, and a discard aborts the merge in progress, which is the operator's (the server never starts one), with every resolution made in the tree |
 | `repo.conflicts`, `session.id`, `session.journal`, `session.list` | allowed | read-only |
 | `repo.resolve` | `403` | completes or edits a merge the operator is running in the working tree |

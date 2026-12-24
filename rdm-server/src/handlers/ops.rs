@@ -71,9 +71,9 @@ enum Policy {
     /// Answered, unless an input the check refuses is given.
     Allowed(fn(&Value) -> Option<&'static str>),
     /// Answered as [`Policy::Allowed`], but refused (403) while a merge is
-    /// in progress, which the operation would abort: the server never
-    /// starts one, so the merge is the operator's. The operator runs the
-    /// command named at the server's shell.
+    /// in progress, which the operation would end: the server never starts
+    /// one, so the merge is the operator's. The operator runs the command
+    /// named at the server's shell.
     AllowedOutsideMerge(fn(&Value) -> Option<&'static str>, &'static str),
     /// Refused (403): the operator runs it at the server's shell, with the
     /// command named.
@@ -96,7 +96,10 @@ fn status_input(input: &Value) -> Option<&'static str> {
 }
 
 /// `repo.commit`: only the server's own changeset. Another session's, or
-/// the whole tree, is the operator's call at a shell.
+/// the whole tree, is the operator's call at a shell. Outside a merge only
+/// ([`Policy::AllowedOutsideMerge`]): a commit resets git's index to what it
+/// lands, and with it the merge in progress is gone, its files left as they
+/// are.
 fn commit_input(input: &Value) -> Option<&'static str> {
     if set(input, "all") {
         Some("rdm commit --all")
@@ -124,7 +127,7 @@ fn discard_input(input: &Value) -> Option<&'static str> {
 fn policy(op: &str) -> Option<Policy> {
     Some(match op {
         "repo.status" => Policy::Allowed(status_input),
-        "repo.commit" => Policy::Allowed(commit_input),
+        "repo.commit" => Policy::AllowedOutsideMerge(commit_input, "rdm resolve <file>"),
         "repo.discard" => Policy::AllowedOutsideMerge(discard_input, "rdm discard --force"),
         "repo.conflicts" | "session.id" | "session.journal" | "session.list" => {
             Policy::Allowed(any_input)
@@ -351,7 +354,7 @@ fn refuse_during_merge(state: &AppState, name: &str, command: &str) -> Option<Re
     match repo.merge_in_progress() {
         Ok(false) => None,
         Ok(true) => Some(forbidden(format!(
-            "`{name}` is not served over HTTP while a merge is in progress: it would abort the \
+            "`{name}` is not served over HTTP while a merge is in progress: it would end the \
              operator's merge — run `{command}` at the server's shell"
         ))),
         Err(err) => Some(problem_detail_into_response(ProblemDetail::from(
