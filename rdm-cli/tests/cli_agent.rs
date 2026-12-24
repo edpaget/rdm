@@ -738,19 +738,12 @@ fn launch_with_a_live_label_returns_that_session(fx: &Fixture) {
     let again = json_of(fx.launch_command("something else", &["--label", "fix"]));
     assert_eq!(again, json!({ "session": first, "started": false }));
 
-    let outside = fx.user.launch_command(&[
-        "--agent",
-        fx.agent_name,
-        "--place",
-        "tmux",
-        "--label",
-        "fix",
-    ]);
-    assert_eq!(
-        json_of(outside),
-        json!({ "session": first, "started": false })
-    );
+    // Outside tmux this is a launch of Claude in the background: another place
+    // than the session's, and for Codex and Pi another agent too.
+    let outside = json_of(fx.user.launch_command(&["--label", "fix"]));
+    assert_eq!(outside, json!({ "session": first, "started": false }));
     assert_eq!(fx.server.windows().len(), 2);
+    assert_eq!(fx.user.records().len(), 1);
 
     fx.launch(&["--label", "other"]);
     assert_eq!(fx.server.windows().len(), 3);

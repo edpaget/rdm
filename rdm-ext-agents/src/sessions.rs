@@ -1405,6 +1405,20 @@ mod tests {
     }
 
     #[test]
+    fn a_label_is_held_whatever_agent_and_place_the_next_launch_names() {
+        let fx = Fixture::new();
+        let first = fx.started(&labelled("fix"));
+        let elsewhere = Launch {
+            agent: Some("far".to_string()),
+            place: Some("there".to_string()),
+            ..labelled("fix")
+        };
+        assert_eq!(fx.launch(&elsewhere).unwrap(), (first.clone(), false));
+        assert_eq!(fx.calls(), ["start near"]);
+        assert_eq!(fx.recorded(), [first.id]);
+    }
+
+    #[test]
     fn a_label_whose_session_may_be_running_starts_nothing() {
         let fx = Fixture::new();
         let first = fx.started(&labelled("fix"));

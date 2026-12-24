@@ -158,7 +158,12 @@ mod tests {
             "{started}"
         );
         assert!(!started.contains("Label"), "{started}");
-        assert!(text(false).contains("nothing was started"));
+        // The running session may be another agent's, and in another place,
+        // than the launch asked for.
+        let running = text(false);
+        for shown in ["nothing was started", "Agent: claude", "Place: tmux"] {
+            assert!(running.contains(shown), "{running}");
+        }
     }
 
     #[test]
