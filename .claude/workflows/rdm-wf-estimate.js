@@ -373,9 +373,9 @@ const roadmapSlug = estimateArgs.roadmap
 const estimateCfg = { rdmBin: estimateArgs.rdmBin, project: estimateArgs.project }
 
 // coerceRawArgs(a) — the same JSON-string tolerance parseEstimateArgs applies,
-// so a stringified payload still surfaces the optional caller-supplied hoists
-// below. Never throws: anything unusable yields {} and every hoist read then
-// falls through to its agent.
+// so a stringified payload still surfaces the caller-supplied `phaseList`
+// below. Never throws: anything unusable yields {}, and the run then stops for
+// want of `phaseList`.
 function coerceRawArgs(a) {
   let raw = a || {}
   if (typeof raw === 'string') {
@@ -388,12 +388,9 @@ function coerceRawArgs(a) {
   if (!raw || typeof raw !== 'object') raw = {}
   return raw
 }
-// Optional caller-supplied hoists (see docs/mechanical-agent-inventory.md). The
-// rdm-estimate shim is already a running agent with the repo in context, so it
-// runs `rdm model resolve mechanical` / `rdm phase list --format json` itself
-// and passes the results here — this workflow then spawns no subagent for them.
-// Both are OPTIONAL: absent or malformed falls through to the original agent,
-// which is what a direct `Workflow` invocation always does.
+// The caller runs `rdm phase list --format json` itself and passes the parsed
+// array as `phaseList`. It is REQUIRED: this engine reads nothing, so an absent
+// or malformed value stops the run with the command to use.
 const rawEstimateArgs = coerceRawArgs(args)
 
 // THE ONLY AGENT THIS ENGINE DISPATCHES IS THE RATER. The `model:mechanical`,

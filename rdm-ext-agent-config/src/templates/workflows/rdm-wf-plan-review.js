@@ -2513,7 +2513,7 @@ function correctionFinding(finding, verdict) {
 //
 // `calls` is one `{ label, findings }` for every refuter call that was made,
 // `findings` being the ids it carried. It is kept because nobody has measured whether
-// the first verdicts of a shared call sway the later ones (docs/refuter-batching.md).
+// the first verdicts of a shared call sway the later ones.
 function reviewRecord(graded, produced, coverage, calls, unreadable) {
   const dispositions = Object.fromEntries(DISPOSITIONS.map((name) => [name, 0]));
   const dropped = [];

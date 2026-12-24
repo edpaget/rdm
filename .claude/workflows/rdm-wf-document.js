@@ -11,10 +11,9 @@
 // NO rdm DOCUMENT CROSSES AN AGENT BOUNDARY HERE. The gatherer reads its phase
 // itself and returns its own JUDGMENT of what shipped, never the phase body; the
 // synthesizer is given the per-phase `rdm phase show` commands and reads each
-// body in its own context. Both are the engine's own rule (see
-// docs/mechanical-agent-inventory.md § "The orchestrator passes identifiers,
-// never documents"): a body that loses a line in transit degrades the
-// documentation with no signal, so nothing transports one.
+// body in its own context. The rule is to pass identifiers, never documents: a
+// body that loses a line in transit degrades the documentation with no signal,
+// so nothing transports one.
 //
 // IMPORTANT: this workflow produces an artifact, not a completion signal — the
 // terminal human approval lives in the rdm-document skill shim, never here. The
@@ -388,9 +387,9 @@ const roadmapSlug = documentArgs.roadmap
 const outPath = resolveOutPath(documentArgs)
 
 // coerceRawArgs(a) — JSON-string-tolerant read of the raw payload, so a
-// stringified `args` still surfaces the optional caller-supplied hoists below.
-// Never throws: anything unusable yields {} and every hoist read then falls
-// through to its agent.
+// stringified `args` still surfaces the caller-supplied `roadmapMeta` below.
+// Never throws: anything unusable yields {}, and the run then stops for want of
+// `roadmapMeta`.
 function coerceRawArgs(a) {
   let raw = a || {}
   if (typeof raw === 'string') {
@@ -403,15 +402,12 @@ function coerceRawArgs(a) {
   if (!raw || typeof raw !== 'object') raw = {}
   return raw
 }
-// Optional caller-supplied hoists (see docs/mechanical-agent-inventory.md). The
-// rdm-document shim is already a running agent with the repo in context, so it
-// runs `rdm model resolve mechanical` / `rdm roadmap show --format json` itself
-// and passes the results here. Both are OPTIONAL: absent or malformed falls
-// through to the original agent, which is what a direct `Workflow` invocation
-// always does.
+// The caller runs `rdm roadmap show --format json` itself and passes the result
+// as `roadmapMeta`. It is REQUIRED: this engine reads nothing, so an absent or
+// malformed value stops the run with the command to use.
 const rawDocumentArgs = coerceRawArgs(args)
-// hoistedRoadmapMetaOk(m) — the shape guard, matching the fetch agent's own
-// success condition: `found === true` plus an array of phases. Anything else is
+// hoistedRoadmapMetaOk(m) — the shape guard: `found === true` plus an array
+// of phases. Anything else is
 // rejected so the all-done validation below can never run on a partial payload.
 function hoistedRoadmapMetaOk(m) {
   return !!(m && typeof m === 'object' && m.found === true && Array.isArray(m.phases))

@@ -560,9 +560,9 @@ const BACKLOG_REPORT_SCHEMA = {
 // --- Driver ------------------------------------------------------------------
 
 // coerceRawArgs(a) — JSON-string-tolerant read of the raw payload, so a
-// stringified `args` still surfaces the optional caller-supplied hoists below.
-// Never throws: anything unusable yields {} and every hoist read then falls
-// through to its agent.
+// stringified `args` still surfaces the caller-supplied `report` below.
+// Never throws: anything unusable yields {}, and the run then stops for want of
+// `report`.
 function coerceRawArgs(a) {
   let raw = a || {}
   if (typeof raw === 'string') {
@@ -575,7 +575,7 @@ function coerceRawArgs(a) {
   if (!raw || typeof raw !== 'object') raw = {}
   return raw
 }
-// The caller-supplied `report` (see docs/mechanical-agent-inventory.md). The
+// The caller-supplied `report`. The
 // rdm-backlog shim is already a running agent with the repo in context, so it
 // runs `rdm backlog report --format json` itself and passes the parsed object
 // here. It is REQUIRED and FAIL-CLOSED: absent or malformed aborts the run with
