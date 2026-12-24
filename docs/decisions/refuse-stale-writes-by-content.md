@@ -12,7 +12,7 @@ rdm compares contents twice, and refuses when another session has changed them:
 - before it writes a file, with what the command read;
 - before it commits a file, with what the session wrote. For a file the session deleted, it checks that the file is still gone.
 
-[Session identity](../session-identity.md#rdm-commit) describes commits, and [Lost-update refusals](../rest-api.md#lost-update-refusals-409-conflict) what the server answers.
+[When a write or a commit is refused](../session-identity.md#when-a-write-or-a-commit-is-refused) describes each refusal, and [Lost-update refusals](../rest-api.md#lost-update-refusals-409-conflict) what the server answers.
 
 ## Why
 

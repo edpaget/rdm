@@ -221,26 +221,10 @@ Three consequences the dispatch path depends on:
    so the guard converts it to a thrown stage — the only thing `pipeline()` turns
    into a `null` element.
 
-**`rdm-wf-plan-review.js` used to omit `findModel`/`verifyModel` — that omission
-was an OVERSIGHT, not policy, and has been fixed by
-`thread-plan-review-judgment-models`.** `.claude/workflows/lib/plan-review.mjs`
-used to call `runPlanReview({ target })` at both call sites with no model keys,
-so `buildReviewPipeline` saw no `ctx.findModel`/`ctx.verifyModel` and its
-finders and refuters inherited the ambient session model (see the "key
-omitted" row above), while the then-sibling `rdm-wf-dispatch-phase.js` threaded
-`{ findModel: models.review_find, verifyModel: models.review_verify }`. The
-counter-argument that judgment sites are deliberately unpinned did not cover
-this case: `f4e89d7` and `scripts/verify-workflow-review.sh` §5b-mechanical both
-govern only the MECHANICAL pin, and no artifact said a judgment site should
-carry no model at all. Both call sites in `lib/plan-review.mjs` (and the
-byte-identical `rdm-wf-plan-review.js` copy) now pass `findModel`/`verifyModel`
-inline on the same physical line as the `runPlanReview({...})` call, resolved
-by extending the file's existing single `model:mechanical` bootstrap agent to
-also resolve `review-find`/`review-verify` in one call (see the
-`rdm-wf-plan-review` hoist-census rows below) rather than adding a second
-bootstrap. Evidence, citations, and the still-unchanged refuter-*tier* decision
-(`keep-opus`) are in [`docs/refuter-model-tiering.md`](refuter-model-tiering.md)
-— not restated here.
+The caller resolves the models and passes them as `findModel` and `verifyModel`
+([Arguments the caller supplies](#arguments-the-caller-supplies)). No workflow
+resolves one itself. Why a refuter keeps the strongest model is in
+[`docs/refuter-model-tiering.md`](refuter-model-tiering.md).
 
 Tier→model resolution itself belongs to `rdm-core` (`rdm model resolve <step>
 [--tier <t>]`). The hint is forwarded **only** for `plan`/`implement`, and only
@@ -3675,270 +3659,30 @@ documented in that module. Node is resolved from `RDM_TEST_NODE`, `PATH`, or
 `mise which node`, and a missing runtime fails the run rather than skipping it.
 See `docs/test-migration-inventory.md` § "Phase 2".
 
-## Optional caller-supplied args (mechanical-agent hoists)
+## Arguments the caller supplies
 
-> **Historical, like "dispatch-phase contracts" above:** every `rdm-wf-dispatch-phase`
-> row and mention in this section and its subsections — the hoist table, "absorbs its
-> diff", "Which caller surfaces supply them today" — refers to the engine
-> `agent-orchestrated-dispatch` phase 7 deleted; the prose `rdm-dispatch-phase`
-> orchestrator runs in the driving session with Bash and hoists nothing. The rows for
-> the surviving workflows (`rdm-wf-estimate`, `rdm-wf-plan-review`, `rdm-wf-backlog`,
-> `rdm-wf-document`, `rdm-wf-review-refute-fix`) are live.
+A workflow cannot run a command, and none starts an agent to run one for it
+([why](decisions/workflows-hold-only-judging-agents.md)). The caller runs the
+command and passes the result.
 
-A Workflow script cannot run a shell command itself, which is why the lane spawns
-**mechanical** subagents — agents that run one `rdm`/`git` command and return its
-output. That forces a *subagent*; it does not force a *dedicated* one. The parent
-**skill shim** is already a running agent with the repo in context, so anything it
-runs itself and passes through the `Workflow` tool's `args` costs a tool call
-instead of a whole 27k-token context load.
+Without these, the run stops before it starts an agent. Its result has
+`fetchError: true` and the command to run:
 
-Each workflow therefore accepts a set of **optional** args. The full census, the
-classification rule behind them, and the measured delta live in
-[`docs/mechanical-agent-inventory.md`](mechanical-agent-inventory.md).
-
-| workflow | optional arg | replaces | shape guard |
+| Workflow | Argument | What it holds | Where the command is |
 |---|---|---|---|
-| `rdm-wf-dispatch-phase` | `phaseMeta` | `fetch:phase-meta` | **all-or-nothing** — see below |
-| `rdm-wf-dispatch-phase` | `taskMeta` | `fetch:task-meta` | **all-or-nothing** — see below |
-| `rdm-wf-dispatch-phase` | `alreadyInProgress` | `stamp:in-progress` | boolean; the caller must already have written the status |
-| `rdm-wf-estimate` | `mechanicalModel` | `model:mechanical` | non-empty string |
-| `rdm-wf-estimate` | `phaseList` | `estimate:list` | array |
-| `rdm-wf-plan-review` | `fetched` | `fetch:roadmap` / `fetch:<kind>` | object with a non-empty `body` **and** a `tags` array of strings (roadmap kind additionally: an array `phases` whose every entry carries a non-empty `stem`, a string `body`, and its own `tags` array) |
-| `rdm-wf-plan-review` | `wontFixedTexts` | `fetch:wontfix` | array |
-| `rdm-wf-plan-review` | `mechanicalModel` | `model:mechanical` | non-empty string, **all-or-nothing with `findModel`/`verifyModel`** — see below |
-| `rdm-wf-plan-review` | `findModel` | `model:mechanical` | non-empty string, **all-or-nothing with `mechanicalModel`/`verifyModel`** — see below |
-| `rdm-wf-plan-review` | `verifyModel` | `model:mechanical` | non-empty string, **all-or-nothing with `mechanicalModel`/`findModel`** — see below |
-| `rdm-wf-backlog` | `mechanicalModel` | `model:mechanical` | non-empty string |
-| `rdm-wf-backlog` | `report` | `fetch:report` | object carrying all four signal arrays |
-| `rdm-wf-document` | `mechanicalModel` | `model:mechanical` | non-empty string |
-| `rdm-wf-document` | `roadmapMeta` | `fetch:roadmap-meta` | object with `found === true` and an array `phases` |
-| `rdm-wf-review-refute-fix` | `diff` (untrusted compatibility input) | `source:resolve` always runs | committed content reacquired from validated source |
+| `rdm-wf-estimate` | `phaseList` | The parsed array of `rdm phase list --format json` | `listCommand` |
+| `rdm-wf-backlog` | `report` | The parsed object of `rdm backlog report --format json`, with the arrays `stale_tasks`, `duplicate_clusters`, `tag_clusters` and `archivable_roadmaps` | `reportCommand` |
+| `rdm-wf-document` | `roadmapMeta` | `{ found: true, slug, title, phases: [{ stem, title, status, commit }] }` | `roadmapCommand` |
 
-`rdmBin` is **not** a hoist — it is an environment arg, and it is optional: an
-absent value falls back to a plain `rdm` on `PATH` (see "Environment args"
-above). `project` is optional too and is likewise an environment arg rather than
-a mechanical-agent hoist.
+`rdm-wf-plan-review` reads these when they are given:
 
-### The invariant: every hoist is optional
-
-At every one of these sites the original `agent()` call is kept **byte-unchanged**
-and reached through an `else` branch. It is never deleted, and no hoisted field is
-ever added to a schema's `required` list. A missing key, a wrong type, a `null`, an
-empty string, an empty array, or a JSON-string `args` payload that fails to parse
-all reject-and-fall-back rather than throwing. A **direct `Workflow` invocation**
-therefore behaves exactly as it did before — and, until the five unconverted skill
-templates become shims, that fallback is a live production path, not a degenerate
-case.
-
-Each site logs which path it took (`hoisted` vs `fetched`), so a direct invocation
-is observable in the run transcript.
-
-### `phaseMeta` / `taskMeta` are all-or-nothing
-
-`hoistedMetaComplete(meta, isTask)` (in the retired `.claude/workflows/lib/dispatch-phase.mjs`)
-accepted a payload only when the `body` is a non-empty string, all five model
-ids (`plan`, `implement`, `review_find`, `review_verify`, `mechanical`) are
-non-empty strings, and — in **phase** mode — the `model` difficulty tier is a
-non-empty string. A partial payload is rejected outright, because the fetch agent
-it replaces did *two* things — read the body **and** resolve the five per-step model
-ids — so a partial hoist would still need a model-resolving agent (saving nothing)
-while tripping the driver's `unresolvedStep` check and short-circuiting the whole
-dispatch as a `fetchError`.
-
-The `model` tier is in that set for a sharper reason than cost. It is the driver's
-**sole** source for the phase's difficulty: unlike `stem` and `roadmap`, which fall
-back to values the top-level args already carry, an absent `model` falls back to a
-hard-coded `'medium'` (`const tier = isTask ? 'medium' : phaseMeta.model || 'medium'`).
-That default was not neutral — the review of that time let a surviving
-`concern`-severity finding block at `large` and not at `medium`, so a `large`
-phase whose hoisted payload silently lost its tier would have passed straight to `reviewed`
-on a finding that should have forced a rework round. Accepting it would loosen the
-gate with no error, warning, or log, which is the opposite direction from the
-one-directional tightening the gate exists to uphold. `PHASE_META_SCHEMA` lists
-`model` in its own `required` array, so the fallback agent path always supplies it;
-the hoist path is simply held to the same bar. `TASK_META` carries no tier at all
-and the driver hard-codes a task to `medium`, so task mode imposes no such
-requirement. *(The retired `scripts/verify-workflow-dispatch.sh` §6a covered both
-directions: four negative cases — absent / empty / blank / non-string tier — falling
-back to the agent, and a positive pair proving a hoisted `large` and a hoisted
-`medium` produce different outcomes from one identical concern seed.)*
-
-### `rdm-wf-plan-review`'s `mechanicalModel` / `findModel` / `verifyModel` are all-or-nothing
-
-The runtime-entry bootstrap in `rdm-wf-plan-review.js` accepts a hoisted model
-trio only when `mechanicalModel`, `findModel`, **and** `verifyModel` are all
-non-empty strings; a partial hoist (e.g. `mechanicalModel` alone) is discarded
-wholesale and the bootstrap `model:mechanical` agent resolves all three from
-scratch — the same rationale as `phaseMeta`/`taskMeta` above: the fetch agent
-it replaces resolves all three ids in one call, so a partial hoist would still
-need a model-resolving agent and saves nothing. The local
-`.claude/skills/rdm-plan-review/SKILL.md` shim hoists all three together (see
-its `mechanicalModel`/`findModel`/`verifyModel` bullet).
-
-### `rdm-wf-plan-review`'s `fetched` is structured-keys-only
-
-`parsePlanArgs` reads `fetched` / `wontFixedTexts` / `mechanicalModel` from
-**structured object keys only** — never from the `$ARGUMENTS` flag string, which
-would let a raw prose target string masquerade as a fetched payload. This hoist is
-the one in the set that is not a pure cost question: the agents it replaces have
-twice transcribed junk over real plan tags in production, and `agent(..., { schema })`
-provably cannot catch it (both corrupt returns were schema-valid). See
-[`docs/mechanical-agent-inventory.md`](mechanical-agent-inventory.md) §
-"The hoist with a recorded correctness failure". Driver-side validation of a
-*hoisted* payload's content is still out of scope for `fetched` specifically —
-that path bypasses the agent entirely, so there is nothing for the fetch-side
-guards below to run against. What task `fix-plan-review-gate-tag-clobber`
-landed instead is identity/collision validation of the **fetch agent path** —
-see "The fetch stage is now raw-transcript-capture + driver-side parse" below,
-now further hardened by `fetchTranscriptionOk`'s body-content-blind check (same
-section, bottom) — content validation of the caller-hoisted path above remains
-the one deliberately-untouched exception.
-
-`hoistedFetchedOk` is nonetheless held to be **no weaker than the shape
-`buildReviewUnits` requires**: a `body`, and a `tags` value that is either a
-real string array or (task `fix-plan-review-gate-tag-clobber`, "the one
-blocking defect that remains") entirely absent — per phase entry as well.
-The absent case is not laxity: `rdm ... show --format json` never prints
-`tags: []` for an untagged item, it omits the key outright
-(`Option<Vec<String>>` / `skip_serializing_if(Option::is_none)` in
-`rdm-core/src/json.rs`), so treating omission as corruption meant an
-untagged item could never be plan-reviewed. `tagsOk`/`normalizeTags` accept
-the omission and normalize it to a real `[]`; a `tags` key that IS present
-but malformed (not a string array) is still rejected outright — that is not
-shape pedantry, since the gate writes the list back with `rdm ... update
---tags "<list>"`, and `--tags` **replaces** the whole list. A payload
-accepted with a malformed `tags` value could be written verbatim and
-corrupt the item's real tags. Rejecting a malformed value costs one fetch
-agent; accepting it costs the item's tags. Accepting a merely-absent value
-costs nothing.
-
-### The fetch stage is now raw-transcript-capture + driver-side parse
-
-The `fetch:roadmap` / `fetch:<kind>` mechanical agents used to be handed a
-composed-JSON schema (`PLAN_TARGET_SCHEMA` / `ROADMAP_TARGET_SCHEMA`, since
-removed) and asked to fill it in from `rdm ... show --format json` — which is
-exactly the shape that let an agent fabricate a schema-valid but unrelated
-response (the two corruptions above). `PLAN_TARGET_SCHEMA` /
-`ROADMAP_TARGET_SCHEMA` are gone; every fetch agent now satisfies a single
-`RAW_STDOUT_SCHEMA` (one `transcript` string field) and is instructed to
-transcribe the command's raw stdout verbatim — copy, not compose. This is the
-closest achievable equivalent to a literal headless Bash call while staying at
-**one agent per target**: the Workflow runtime has no `process`/`child_process`
-(see "Import spike" above), so the agent stays in the loop as the thing that
-actually runs the command, but it is reduced to a mechanical transcriber with
-no JSON-composition step left to fail at. All parsing, field extraction, and —
-new — identity/collision validation (a phase stem colliding with the roadmap's
-own slug, a duplicate stem, or a phase block's own `roadmap` field disagreeing
-with the one under review) happen driver-side, in
-`.claude/workflows/lib/plan-review.mjs`'s `parseTranscriptBlocks` /
-`parseJsonStdout` / `extractRoadmapFromJson` / `extractPhaseFromJson` /
-`extractTaskFromJson`. The roadmap fetch keeps its existing single-turn,
-multi-command shape (one `roadmap show` call, then one `phase show` call per
-phase found) — it does **not** become a `parallel()` fan-out of one agent per
-phase; see `docs/mechanical-agent-inventory.md`'s "must not be reintroduced"
-note, which this design is held to.
-
-**Update (`fix-plan-review-gate-tag-clobber` continued).** The identity/collision
-checks above still leave one gap: they trust the agent's transcription the
-moment it satisfies them, with no further content check. `fetchTranscriptionOk`
-(`.claude/workflows/lib/plan-review.mjs`, next to `hoistedFetchedOk`) closes it
-with a further, body-content-blind guard — rdm's own `phase-<N>-` phase-stem
-convention plus a small closed `RESERVED_FETCH_TOKENS` list drawn verbatim from
-both recorded incidents' own fabricated tags — applied ONLY to this
-agent-transcribed fetch path, never to the caller-hoisted `fetched` payload
-discussed above. A failing check triggers ONE bounded retry (a fresh,
-independent `agent()` call) before falling into the existing fail-closed
-`fetchFailed` path; see `docs/mechanical-agent-inventory.md` § "The hoist with
-a recorded correctness failure" for the full account and
-the since-deleted `scripts/verify-workflow-review.sh` §7g/§7h for the regression coverage
-(both recorded corruption payloads replayed as negatives, a retry-recovery
-positive, the empty-phases/body-text-mimicry non-tripping cases, and a
-four-target-type sweep).
-
-**Why this closes the "Workflow-driven via Bash" directive, not merely
-approximates it.** `fix-plan-review-gate-tag-clobber`'s own follow-up
-directives asked for the fetch stage to become "Workflow-driven via Bash, not
-agent-driven, to the extent the Workflow runtime allows," with an explicit
-fallback: "if a literal Bash call from the Workflow script is infeasible —
-[the Workflow] should validate the agent's output as strictly as a genuine
-call would allow." A literal call is not a design choice to weigh — it is
-categorically unavailable. The "Import spike" table above tested every code
-and process-execution vector the runtime exposes (`import()`, `eval`, `new
-Function`, `require`, `process`, `Deno`, `Bun`, `fetch`) and the enumerated
-global scope (`log, phase, console, budget, setTimeout, clearTimeout, Date,
-agent, parallel, pipeline, workflow, args`, plus pure JS built-ins) contains no
-`Bash`, no `exec`, and no I/O primitive of any kind — `agent()` is the *only*
-channel from a Workflow script to any tool, including Bash. "To the extent the
-runtime allows" therefore bottoms out at: the Workflow script cannot invoke
-Bash itself, so the only remaining lever is *what the agent it dispatches is
-permitted to do*, and that lever is pulled all the way. `fetch:roadmap` /
-`fetch:<kind>` run under `agentType: 'rdm-mechanical'`
-(`.claude/agents/rdm-mechanical.md`), whose `tools:` frontmatter is hard-set to
-exactly `Bash, StructuredOutput` and confirmed enforced from inside a Workflow
-run (`docs/workflow-schemas.md` § "agentType / effort options spike": case B's
-recorded `toolNames` was exactly `["Bash", "StructuredOutput"]`, not the
-default agent's nine). The dispatched agent is thus not "an LLM composing plan
-data" but a sandboxed process with no capability except running the one
-command named verbatim in its prompt and copying stdout into a single
-`transcript` string (`RAW_STDOUT_SCHEMA` — no other field exists to compose
-into). Combined with the fallback the directive itself authorizes — driver-side
-validation "as strictly as a genuine call would allow," landed as
-`fetchTranscriptionOk` plus the identity/collision checks and the bounded
-retry-then-fail-closed loop above — every clause of the directive is satisfied
-by the mechanism actually available, not worked around. There is no further
-"more Bash-driven" state to move to inside this runtime; the remaining gap
-between this design and a literal shell call is the V8 isolate boundary
-itself, which is enforced host-side and cannot be crossed by any workflow
-script, present or future, short of a runtime change tracked outside this
-repo's control.
-
-**Update (`fix-plan-review-gate-tag-clobber` continued — the gate writes from
-a pre-fetch cache).** A separate literal gap survived the closures above: the
-phase body's own "Implementation constraints" asked for the gate to "cache the
-item's real tags before the fetch runs, then filter and write back the
-filtered ORIGINAL tags — never the fetched tags," and the write instead read
-`u.tags`, `buildReviewUnits`' own copy of the fetched tags threaded through the
-review-unit object for the review pipeline's benefit. `snapshotOriginalTags`
-closes this: called once, immediately after `fetched` is accepted and before
-`buildReviewUnits` runs, it caches every unit's real tags into a dedicated
-map that the gate write reads exclusively. This is a structural fix, not a
-new trust source — it does not (and, while holding to the "one fetch call per
-target" cost commitment above, cannot) make the write independent of
-`fetchTranscriptionOk`'s own correctness, since the snapshot and the review
-units are still both built from the same validated `fetched`. What it removes
-is any dependency on `buildReviewUnits`/`reviewUnit`/the review pipeline
-themselves for what gets written. The still-accurate claim above stands
-unchanged: content validation of the **caller-hoisted** `fetched` payload
-remains explicitly out of scope — only the agent-fetch path's write mechanics
-changed. See `docs/mechanical-agent-inventory.md`'s matching update (same
-heading) for the full account and the since-deleted `scripts/verify-workflow-review.sh`
-§5b-cache / §5b-exec / §5b-mut(ix) for the regression coverage.
-
-### `rdm-wf-dispatch-phase` absorbs its diff instead of hoisting it
-
-`diff:signals` is not hoisted — it is **absorbed**. `runCodeGate` calls
-`d.implement(...)` immediately before every `d.review()` with nothing in between, so
-the implementer (already in the worktree it just wrote to) runs the same two `git
-diff` commands and returns `{ changedFiles, diffText }` under
-`IMPLEMENT_RESULT_SCHEMA`. The review closure consumes it **one-shot** — read and
-cleared — so a round-2 review can never inherit round 1's diff, and a null/empty
-return falls back to the untouched `diff:signals` agent. Adding the schema changes
-only the implementer's output contract: its `model` and effort are untouched.
-
-`stamp:in-progress` is deliberately **not** absorbed: it fires before `runPlanGate`,
-and a blocking plan finding escalates before any implementer runs, which would take
-the item from `not-started` straight to `blocked` with no in-progress signal.
-
-### Which caller surfaces supply them today
-
-- **`rdm-wf-dispatch-phase`, `rdm-do --auto`** — supplied by the *distributed*
-  skill shims (`rdm-ext-agent-config/src/templates/skill-{dispatch-phase,do}-cli.md`)
-  and their local copies.
-- **`rdm-wf-plan-review`, `rdm-wf-backlog`, `rdm-wf-document`, `rdm-wf-review-refute-fix`, `rdm-wf-estimate`** — supplied
-  only by this repo's **local** `.claude/skills/*/SKILL.md` dogfood copies. Their
-  distributed templates are not yet Workflow shims; converting them is tracked by task
-  `convert-remaining-skill-templates-to-workflow-shims`.
-
+- **`wontFixedTexts`**: the titles of the plan-review tasks closed as `wont-fix`.
+  Without it, no finding is left out for having been declined before.
+- **`findModel`, `verifyModel`, `consolidateModel`**: the model of each kind of
+  agent. Each applies by itself. An agent whose model is not given runs on the
+  session's.
+- **`findEffort`, `verifyEffort`, `consolidateEffort`**: the effort of each, by
+  the same rule.
 
 ## Source-bound standalone code review
 

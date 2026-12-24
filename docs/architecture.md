@@ -79,7 +79,7 @@ All persistence goes through the `Store` trait: core reads and writes plan docum
 
 - **`PlanRepo`** (in `rdm-kernel`, `store::repo`) is the plan-repo port: the session's changeset, merges and remotes. It is not generic over `Store`; a store that has one (`GitStore`) offers it through `VersionedStore::plan_repo`.
 - **`FsStore`** (in `rdm-store-fs`) provides filesystem storage with atomic writes via temp-file + rename.
-- **`GitStore`** (in `rdm-store-git`) wraps `FsStore` and adds git commits after each mutation.
+- **`GitStore`** (in `rdm-store-git`) wraps `FsStore` and adds git history. A write goes to disk only; a commit is made when a caller asks for one. Remotes, merges and worktrees need `git` on `PATH`.
 - **`MemoryStore`** (in `rdm-kernel`) is a first-class in-memory implementation used by all core tests — not a mock.
 
 Staging semantics are built in: `Store::write()` and `Store::delete()` stage changes; `Store::commit()` flushes them atomically. Reads see staged changes before commit (read-your-own-writes).

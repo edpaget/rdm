@@ -919,6 +919,28 @@ Both sections can print together when the tree holds a mix of the two. A
 journaled path whose working-tree file has since vanished (a concurrent
 discard, a manual `rm`) is skipped and reported, never fatal.
 
+### When a write or a commit is refused
+
+Two sessions can change the same document. rdm refuses the one that would lose
+the other's change, and says which document it was.
+
+| Refused | When | What to do |
+| --- | --- | --- |
+| A write | A file it is about to write has changed since the command read it. None of its files are written. | Run the command again. |
+| A commit | Another session overwrote a path this changeset wrote. Nothing is committed. | Run the command that made your change again, then commit. |
+| A commit | Another session created a path again that this changeset deleted. Nothing is committed. | Decide whether it should be deleted, and delete it again if so. |
+| Any change to the plan repo | Another rdm process has held the plan repo for thirty seconds. Nothing has changed. | Run the command again. |
+
+- **The comparison is by content.** The same bytes written by two sessions are no
+  conflict.
+- **Running the command again after an overwrite keeps both edits**, and the
+  commit lands them under your message.
+- **Some paths are not checked:** a file that cannot be read as text, and a path
+  whose journal line has no digest ([Journal format](#journal-format)).
+- **An editor and a plain `git` command take no part in the thirty-second wait.**
+  Neither do two processes in a plan repo without git: there is no lock between
+  them.
+
 ### `rdm status`
 
 Shows this session's changeset by default, `--all` for the whole tree. Output

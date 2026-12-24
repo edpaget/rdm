@@ -796,9 +796,10 @@ finds there, and ignores it.
 - **How long.** The request is answered when git is done. git is stopped after
   the limit, and when the server shuts down. The remote may have taken a push
   that was stopped: fetch to see whether it did. If the client goes away first,
-  the sync still finishes. A pull can wait up to thirty seconds more for whoever
-  holds the plan repo; behind a proxy that gives up earlier, read the state again
-  rather than assume that nothing happened.
+  the sync still finishes. A pull can also
+  [wait for whoever holds the plan repo](session-identity.md#when-a-write-or-a-commit-is-refused);
+  behind a proxy that gives up earlier, read the state again rather than assume
+  that nothing happened.
 - **One at a time**, those run at a shell included: another is `409` at once.
   Everything else is answered meanwhile, saves and commits too. They wait only
   while a pull is applied ([Concurrent writers](#concurrent-writers)).
@@ -1171,15 +1172,14 @@ and every other rdm process:
   new; a request that reads several can see some from before another request's
   write and some from after. Only the documents a request *writes* are checked
   for having changed since it read them.
-- **A request waits up to thirty seconds** for another process that holds the
-  plan repo, and is then refused with a `409` (`PlanRepoBusy`, below).
+- **A request that waits too long for another process is refused** with a `409`
+  (`PlanRepoBusy`). [When a write or a commit is refused](session-identity.md#when-a-write-or-a-commit-is-refused)
+  says how long that is, and who takes no part in it.
 - **`rdm remote pull`, `rdm resolve` and aborting a merge take part.** A pull
   asks its remote first, with nothing held up, and only then merges and
   applies what it got, as one step to everybody else. A write that waited for
   it and was based on a document it changed is refused as out of date
   (`StaleWrite`, `409`); any other lands on top of it.
-
-A plain `git` command and an editor do not take part in this.
 
 ## Content Negotiation
 
@@ -1227,14 +1227,16 @@ The few store errors a route maps itself follow an exhaustive mapping over
 
 Two writers racing on the same document are refused rather than silently
 resolved. Each refusal carries the core error's own message verbatim as `detail`,
-and each states that **nothing was written or committed** — so a `409` is always
-safe to retry after re-reading:
+and **nothing was written or committed**, so a `409` is always safe to retry
+after re-reading. [When a write or a commit is refused](session-identity.md#when-a-write-or-a-commit-is-refused)
+says what is compared, and what to do about each:
 
-| Core error | When | What to do |
-|------------|------|------------|
-| `StaleWrite` | The document changed on disk between this request reading it and writing it back — another session wrote it concurrently. | Re-issue the request so the change applies on top of the current content. |
-| `ChangesetPathOverwritten` | At commit time, another session had overwritten a path this changeset wrote, so committing would land their content under your message. | Re-run the request that produced your change, then commit. |
-| `PlanRepoBusy` | Another rdm process has held the plan repo for thirty seconds. | Send the request again. |
+| Core error | When |
+|------------|------|
+| `StaleWrite` | The document changed after this request read it. |
+| `ChangesetPathOverwritten` | Another session overwrote a path the changeset wrote. |
+| `ChangesetDeletePathRecreated` | Another session created a path again that the changeset deleted. |
+| `PlanRepoBusy` | Another rdm process held the plan repo for too long. |
 
 ### `reviewed` gate refusals (`409 Conflict`)
 

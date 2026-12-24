@@ -12,7 +12,7 @@ An agent started by a workflow script judges something: it finds, checks, merges
 - **The caller reads and writes.** It has a shell. It passes a workflow short values, such as names, commit ids, paths and lists of titles, and it runs the commands a workflow returns.
 - **An agent that needs a document reads it itself,** by the command its prompt names. No document passes from one agent to another through a script.
 
-[Workflow schemas](../workflow-schemas.md) has the arguments and results that follow from this.
+[Arguments the caller supplies](../workflow-schemas.md#arguments-the-caller-supplies) says what each workflow must be given.
 
 ## Why
 
