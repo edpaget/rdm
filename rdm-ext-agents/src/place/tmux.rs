@@ -190,7 +190,11 @@ impl Place for Tmux {
         self.run(socket, arguments).map(drop).map_err(|reason| {
             if !self.discard(socket, start.session.id) {
                 return Error::StartFailed {
-                    reason: format!("{reason}; its window may still be open"),
+                    reason: format!(
+                        "{reason}, and its window, called `{}` or `{}`, may still be open: close \
+                         it",
+                        start.window_name, start.session.id
+                    ),
                 };
             }
             if reason.contains(TOO_LONG) {

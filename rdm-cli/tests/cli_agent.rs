@@ -584,7 +584,8 @@ fn a_restarted_server_or_a_respawned_pane_is_gone() {
     ]);
     assert_eq!(fx.state(id_of(&second)), "gone");
     let said = refusal_of(fx.agent(&["focus", "Fixer"]));
-    assert!(said.contains(id_of(&second)), "{said}");
+    let remedy = format!("rdm agent stop {}", id_of(&second));
+    assert!(said.contains(&remedy), "{said}");
 }
 
 #[test]
@@ -840,6 +841,36 @@ fn launch_that_fails_after_its_window_opened_leaves_nothing() {
         assert_eq!(opened.lines().count(), 2, "{opened}");
         assert_eq!(opened.contains("Fixer"), cut.is_empty(), "{opened}");
         fx.assert_nothing_started();
+    }
+}
+
+/// The record is gone then, so the message is all that tells of the window.
+#[test]
+fn launch_that_cannot_close_the_window_it_opened_says_so() {
+    let Some(fx) = Fixture::new() else { return };
+    let real = fx.server.tmux.display();
+    let program = fx.user.bin().join("tmux");
+    // The window cannot be closed, or nobody can say whether it is.
+    for (broken, name) in [("kill-pane", "First"), ("list-panes", "Second")] {
+        std::fs::remove_file(&program).unwrap();
+        write_script(
+            &program,
+            &format!(
+                "case \"$3\" in\n\
+                 new-window) '{real}' \"$@\" ;;\n\
+                 {broken}) ;;\n\
+                 *) exec '{real}' \"$@\" ;;\n\
+                 esac\n\
+                 echo 'it broke' >&2\n\
+                 exit 1\n"
+            ),
+        );
+        let said = refusal_of(fx.launch_command("fix it", &["--name", name]));
+        assert!(said.contains("it broke"), "{said}");
+        assert!(said.contains("still be open"), "{said}");
+        assert!(said.contains(&format!("`{name}`")), "{said}");
+        assert_eq!(fx.server.windows().last().unwrap(), name);
+        assert_eq!(fx.user.records(), Vec::<PathBuf>::new());
     }
 }
 

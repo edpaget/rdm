@@ -25,7 +25,7 @@ pub enum Error {
         /// The option it was given with.
         option: &'static str,
     },
-    /// A name or a label holds a control character, or a value a NUL byte.
+    /// The prompt holds a NUL byte, or another value a control character.
     ControlCharacter {
         /// The option it was given with.
         option: &'static str,
@@ -191,11 +191,13 @@ impl fmt::Display for Error {
                 "the prompt is the single word `{prompt}`, which {agent} would take for one of \
                  its subcommands: add a word to it"
             ),
-            Error::EmptyValue { option } => write!(f, "`{option}` is empty"),
+            Error::EmptyValue { option } => {
+                write!(f, "`{option}` is empty: give it a value")
+            }
             Error::ControlCharacter { option } => {
                 write!(
                     f,
-                    "`{option}` holds a control character that cannot be passed on"
+                    "`{option}` holds a control character that cannot be passed on: remove it"
                 )
             }
             Error::UnknownPermissionMode { agent, mode, modes } => write!(
@@ -218,7 +220,11 @@ impl fmt::Display for Error {
                 write!(f, "{agent} does not take `{option}`: leave it out")
             }
             Error::UnusableDirectory { directory, reason } => {
-                write!(f, "cannot start a session in `{directory}`: {reason}")
+                write!(
+                    f,
+                    "cannot start a session in `{directory}`: {reason}; use a directory that \
+                     exists and that you can enter, with a path in UTF-8"
+                )
             }
             Error::ProgramMissing { program } => write!(
                 f,
@@ -233,22 +239,29 @@ impl fmt::Display for Error {
                 "TMUX is `{value}`, which names no tmux server, so nothing was started: run `rdm \
                  agent launch` from a tmux window"
             ),
-            Error::NoArguments => {
-                f.write_str("the agent gave no arguments, and tmux would run it through a shell")
-            }
+            Error::NoArguments => f.write_str(
+                "the agent gave no arguments, and tmux would run it through a shell, so nothing \
+                 was started: this is a bug in rdm, please report it",
+            ),
             Error::PromptTooLong { reason } => write!(
                 f,
                 "the prompt is too long to pass on ({reason}), so nothing was started: put the \
                  text in a file and name that file in the prompt"
             ),
-            Error::StartFailed { reason } => write!(f, "the session was not started: {reason}"),
+            Error::StartFailed { reason } => write!(
+                f,
+                "the session was not started: {reason}; launch it again when that is solved"
+            ),
             Error::NoStateDirectory => f.write_str(
                 "there is nowhere to record sessions: set XDG_STATE_HOME or HOME to an absolute \
                  path",
             ),
-            Error::State { path, source } => {
-                write!(f, "cannot use {}: {source}", path.display())
-            }
+            Error::State { path, source } => write!(
+                f,
+                "cannot use {}: {source}; rdm records sessions there, so make sure that you can \
+                 read and write it, then try again",
+                path.display()
+            ),
             Error::Busy => f.write_str(
                 "another `rdm agent launch` or `rdm agent stop` is still running: try again when \
                  it is done",
@@ -256,7 +269,7 @@ impl fmt::Display for Error {
             Error::LabelUndecided { label, id, reason } => write!(
                 f,
                 "session {id} has the label `{label}` and may still be running ({reason}), so \
-                 nothing was started"
+                 nothing was started: solve that and launch again, or launch with another label"
             ),
             Error::UnreadableRecord {
                 label,
@@ -275,28 +288,43 @@ impl fmt::Display for Error {
             ),
             Error::NotLaunched { session } => write!(
                 f,
-                "no launched session has the id, label or name `{session}`: rdm agent stop ends \
-                 only sessions that rdm agent launch started"
+                "no launched session has the id, label or name `{session}`, and `rdm agent stop` \
+                 ends only sessions that `rdm agent launch` started: `rdm agent list` shows them"
             ),
             Error::AmbiguousSession { session, ids } => write!(
                 f,
                 "`{session}` names more than one session; give one of these ids: {}",
                 ids.join(", ")
             ),
-            Error::SessionGone { id } => write!(f, "session {id} has ended"),
-            Error::SessionUnknown { id, reason } => {
-                write!(f, "cannot tell whether session {id} is running: {reason}")
-            }
-            Error::FocusFailed { id, reason } => {
-                write!(f, "cannot bring session {id} to the front: {reason}")
-            }
-            Error::StopFailed { id, reason } => write!(f, "session {id} did not end: {reason}"),
+            Error::SessionGone { id } => write!(
+                f,
+                "session {id} has ended: launch it again, or remove it from the list with `rdm \
+                 agent stop {id}`"
+            ),
+            Error::SessionUnknown { id, reason } => write!(
+                f,
+                "cannot tell whether session {id} is running: {reason}; try again when that is \
+                 solved"
+            ),
+            Error::FocusFailed { id, reason } => write!(
+                f,
+                "cannot bring session {id} to the front: {reason}; go to its window yourself, or \
+                 try again when that is solved"
+            ),
+            Error::StopFailed { id, reason } => write!(
+                f,
+                "session {id} did not end: {reason}; try again when that is solved, or end the \
+                 agent in its window yourself"
+            ),
         }
     }
 }
 
 fn working(pairs: &[String]) -> String {
-    format!("these work: {}", pairs.join(", "))
+    format!(
+        "use an agent and a place that work together ({})",
+        pairs.join(", ")
+    )
 }
 
 impl std::error::Error for Error {
