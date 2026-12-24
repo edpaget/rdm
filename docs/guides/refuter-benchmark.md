@@ -89,7 +89,7 @@ target/debug/rdm-measure replay-refuter-corpus \
   --rdm-bin ~/rdm-bench/pinned/rdm --max-items 300 --dry-run
 ```
 
-- **Run in parts.** Replace `--dry-run` by `--max-calls <N>`. Start with about 120 calls, then replace it by `--report` and read the tokens for each call and the permission denials. Go on until the dry run shows `pending 0`. Finished calls are kept, and the report of any part is an honest smaller sample.
+- **Run in parts.** Replace `--dry-run` by `--max-calls <N>`. Start with about 120 calls, then replace it by `--report` and read the tokens for each call and the permission denials. Go on until the dry run shows `pending 0`. Finished calls are kept, and the report of any part is an honest smaller sample. After 8 failures in a row it stops with exit status 3, for example when the login has lapsed: fix that, and run the same command again.
 - **Keep `--rdm-bin`, `--work-dir` and `--max-items` the same** for the run, the dry run and the report. The first two are part of every prompt, so a change throws away the calls already made: `superseded` in the dry run must stay 0. A larger `--max-items` extends the same sample.
 
 ## 5. Size the next comparison
