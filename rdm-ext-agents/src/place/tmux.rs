@@ -14,7 +14,11 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::{Handle, Located, Place, Start, State};
+use super::{
+    Focused, Handle, Located, Place, Start, StartError, Started, State, Stopped, foreign_handle,
+};
+use crate::agent::Agent;
+use crate::reports::Listings;
 use crate::{Environment, Error, Result};
 
 /// The pane option that marks a session's pane: `<id> <process id>`.
@@ -149,8 +153,7 @@ impl Tmux {
 
     /// The panes of `session`'s server, or the error of a session that is not
     /// there to act on.
-    fn rows_for(&self, session: Located<'_>) -> Result<Vec<Row>> {
-        let Handle::Tmux { socket } = session.handle;
+    fn rows_for(&self, session: Located<'_>, socket: &str) -> Result<Vec<Row>> {
         self.rows(socket).map_err(|unlisted| match unlisted {
             Unlisted::Gone => Error::SessionGone {
                 id: session.id.to_string(),
@@ -185,6 +188,17 @@ impl Tmux {
     }
 }
 
+/// The socket of the server `session` is on.
+fn socket_in(session: Located<'_>) -> Result<&str> {
+    match session.handle {
+        Handle::Tmux { socket } => Ok(socket),
+        Handle::Background { .. } => Err(Error::SessionUnknown {
+            id: session.id.to_string(),
+            reason: foreign_handle(Tmux::NAME),
+        }),
+    }
+}
+
 /// What tmux says of a command that does not fit in one message, and what is
 /// reported when the system refuses the arguments before tmux sees them.
 const TOO_LONG: &str = "command too long";
@@ -194,40 +208,53 @@ impl Place for Tmux {
         Tmux::NAME
     }
 
-    fn check(&self) -> Result<Handle> {
+    fn check(&self, _agent: &dyn Agent) -> Result<Handle> {
         self.program()?;
         Ok(Handle::Tmux {
             socket: self.own_socket()?.to_string(),
         })
     }
 
-    fn start(&self, start: &Start<'_>) -> Result<()> {
-        let Handle::Tmux { socket } = start.session.handle;
-        let arguments = launch_arguments(start, self.path.as_deref().unwrap_or_default())?;
-        self.run(socket, arguments).map(drop).map_err(|reason| {
-            if !self.discard(socket, start.session.id) {
-                return Error::StartFailed {
-                    reason: format!(
-                        "{reason}, and its window, called `{}` or `{}`, may still be open: close \
-                         it",
-                        start.window_name, start.session.id
-                    ),
-                };
-            }
-            if reason.contains(TOO_LONG) {
-                Error::PromptTooLong { reason }
-            } else {
-                Error::StartFailed { reason }
-            }
+    fn start(
+        &self,
+        start: &Start<'_>,
+        _listings: &Listings<'_>,
+    ) -> std::result::Result<Started, StartError> {
+        let open = || {
+            let socket = socket_in(start.session)?;
+            let arguments = launch_arguments(start, self.path.as_deref().unwrap_or_default())?;
+            self.run(socket, arguments).map(drop).map_err(|reason| {
+                if !self.discard(socket, start.session.id) {
+                    return Error::StartFailed {
+                        reason: format!(
+                            "{reason}, and its window, called `{}` or `{}`, may still be open: \
+                             close it",
+                            start.window_name, start.session.id
+                        ),
+                    };
+                }
+                if reason.contains(TOO_LONG) {
+                    Error::PromptTooLong { reason }
+                } else {
+                    Error::StartFailed { reason }
+                }
+            })
+        };
+        open().map_err(StartError::NotStarted)?;
+        Ok(Started {
+            handle: start.session.handle.clone(),
+            state: State::Alive,
         })
     }
 
-    fn states(&self, sessions: &[Located<'_>]) -> Vec<State> {
+    fn states(&self, sessions: &[Located<'_>], _listings: &Listings<'_>) -> Vec<State> {
         let mut servers: Vec<(&str, std::result::Result<Vec<Row>, Unlisted>)> = Vec::new();
         sessions
             .iter()
             .map(|session| {
-                let Handle::Tmux { socket } = session.handle;
+                let Handle::Tmux { socket } = session.handle else {
+                    return State::Unknown(foreign_handle(Tmux::NAME));
+                };
                 let known = servers.iter().position(|(asked, _)| asked == socket);
                 let index = known.unwrap_or_else(|| {
                     servers.push((socket, self.rows(socket)));
@@ -242,9 +269,9 @@ impl Place for Tmux {
             .collect()
     }
 
-    fn focus(&self, session: Located<'_>) -> Result<Option<String>> {
-        let Handle::Tmux { socket } = session.handle;
-        let rows = self.rows_for(session)?;
+    fn focus(&self, session: Located<'_>) -> Result<Focused> {
+        let socket = socket_in(session)?;
+        let rows = self.rows_for(session, socket)?;
         // A window can be linked into several tmux sessions, and the caller's
         // own is then the one to select it in.
         let here = self.callers_session(socket, &rows);
@@ -273,9 +300,9 @@ impl Place for Tmux {
             reason,
         })?;
         if here.is_none_or(|here| here == row.session) {
-            return Ok(None);
+            return Ok(Focused::default());
         }
-        Ok(self
+        let message = self
             .run(socket, ["switch-client", "-t", &row.session])
             .err()
             .map(|reason| {
@@ -283,25 +310,31 @@ impl Place for Tmux {
                     "the session's window is selected, but it is in another tmux session, and \
                      this client could not be switched to that: {reason}"
                 )
-            }))
+            });
+        Ok(Focused {
+            command: None,
+            message,
+        })
     }
 
-    fn stop(&self, session: Located<'_>) -> Result<bool> {
-        let Handle::Tmux { socket } = session.handle;
-        let rows = match self.rows_for(session) {
+    fn stop(&self, session: Located<'_>, _listings: &Listings<'_>) -> Result<Stopped> {
+        let socket = socket_in(session)?;
+        let rows = match self.rows_for(session, socket) {
             Ok(rows) => rows,
-            Err(Error::SessionGone { .. }) => return Ok(false),
+            Err(Error::SessionGone { .. }) => return Ok(Stopped::AlreadyEnded),
             Err(err) => return Err(err),
         };
         let Some(row) = rows.iter().find(|row| row.holds(session.id)) else {
-            return Ok(false);
+            return Ok(Stopped::AlreadyEnded);
         };
         let killed = self.run(socket, ["kill-pane", "-t", &row.pane]);
         let deadline = Instant::now() + STOP_WAIT;
         loop {
             let reason = match self.rows(socket) {
-                Err(Unlisted::Gone) => return Ok(true),
-                Ok(rows) if !rows.iter().any(|row| row.holds(session.id)) => return Ok(true),
+                Err(Unlisted::Gone) => return Ok(Stopped::Ended),
+                Ok(rows) if !rows.iter().any(|row| row.holds(session.id)) => {
+                    return Ok(Stopped::Ended);
+                }
                 Ok(_) => "its pane is still there".to_string(),
                 // A server that is ending with its last pane answers nothing
                 // for a moment.
@@ -501,6 +534,7 @@ mod tests {
             session: Located {
                 id: "the-id",
                 handle: &handle,
+                agent: None,
             },
             directory,
             program: Path::new("/bin/agent"),
@@ -628,16 +662,19 @@ mod tests {
     /// The state of a session on the server at `socket`, asked with `path` as
     /// `PATH`.
     fn state(socket: &Path, path: &Path) -> State {
-        let tmux = Tmux::new(&Environment {
+        let environment = Environment {
             path: Some(path.into()),
             ..Environment::default()
-        });
+        };
+        let tmux = Tmux::new(&environment);
         let handle = tmux_handle(socket);
         let located = Located {
             id: "the-id",
             handle: &handle,
+            agent: None,
         };
-        tmux.states(&[located]).remove(0)
+        tmux.states(&[located], &Listings::new(&environment))
+            .remove(0)
     }
 
     #[test]
@@ -677,6 +714,29 @@ mod tests {
     }
 
     #[test]
+    fn a_handle_of_another_place_is_unknown_or_refused() {
+        let environment = Environment::default();
+        let (tmux, listings) = (Tmux::new(&environment), Listings::new(&environment));
+        let handle = Handle::Background {
+            id: Some("1".to_string()),
+            listed: true,
+            store: None,
+        };
+        let session = Located {
+            id: "the-id",
+            handle: &handle,
+            agent: None,
+        };
+        assert!(tmux.states(&[session], &listings)[0].unknown().is_some());
+        for err in [
+            tmux.focus(session).unwrap_err(),
+            tmux.stop(session, &listings).unwrap_err(),
+        ] {
+            assert!(matches!(err, Error::SessionUnknown { .. }), "{err}");
+        }
+    }
+
+    #[test]
     fn a_launch_needs_tmux_and_a_tmux_window() {
         let dir = tempfile::tempdir().unwrap();
         let check = |variable: Option<&str>| {
@@ -685,7 +745,7 @@ mod tests {
                 tmux: variable.map(Into::into),
                 ..Environment::default()
             })
-            .check()
+            .check(&crate::agent::claude::Claude)
         };
         assert!(matches!(
             check(Some("/s,1,0")),

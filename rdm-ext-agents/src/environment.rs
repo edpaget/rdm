@@ -16,6 +16,8 @@ pub struct Environment {
     pub tmux: Option<OsString>,
     /// `TMUX_PANE`, the id of the pane the caller runs in.
     pub tmux_pane: Option<OsString>,
+    /// `CLAUDE_CONFIG_DIR`, which selects the sessions Claude knows of.
+    pub claude_config_dir: Option<OsString>,
 }
 
 impl Environment {
@@ -28,6 +30,11 @@ impl Environment {
             xdg_state_home: std::env::var_os("XDG_STATE_HOME"),
             tmux: std::env::var_os("TMUX"),
             tmux_pane: std::env::var_os("TMUX_PANE"),
+            // Claude takes a relative one from where it runs, so the same
+            // value means another directory elsewhere.
+            claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR").map(|dir| {
+                std::path::absolute(&dir).map_or(dir, std::path::PathBuf::into_os_string)
+            }),
         }
     }
 }

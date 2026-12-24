@@ -247,7 +247,22 @@ path = "/opt/acme/bin/rdm-ext-acme"   # absolute; the executable at this path ru
 |-------|------|-------------|
 | `extensions.trusted.<name>.path` | string (absolute path) | The executable trusted as extension `<name>` (lowercase kebab-case). Recorded as given, symlinks unresolved, so replacing the file at the path needs no re-trust. A relative path, a name that is not kebab-case or any other key makes the file malformed: rdm warns and ignores it, trusting nothing. Written by `rdm ext trust <name> --path <executable>` and removed by `rdm ext untrust <name>`. Global-only. See [Trust](extension-host.md#trust) |
 
-So are the settings that say what each request to `rdm serve` may do:
+And the agent and the place that `rdm agent launch` uses when it is given no flag:
+
+```toml
+[agents]
+default_agent = "claude"
+default_place = "background"
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `agents.default_agent` | string (`claude`) | The agent for a launch without `--agent`. `claude` when absent |
+| `agents.default_place` | string (`tmux` or `background`) | The place for a launch without `--place`. When absent, `tmux` inside tmux and `background` elsewhere |
+
+Edit this table by hand. A value that is none of these makes `rdm agent launch` refuse, unless both flags are given; an unknown key is ignored with a warning. Other commands do not read the table, and one that rewrites the file keeps it. See [Agent sessions](agent-sessions.md#your-defaults).
+
+The settings that say what each request to `rdm serve` may do are global-only too:
 
 ```toml
 [server]

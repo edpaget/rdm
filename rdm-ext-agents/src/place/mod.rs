@@ -1,5 +1,6 @@
 //! The places a session can be shown in.
 
+pub mod background;
 pub mod tmux;
 
 use std::ffi::OsString;
@@ -7,7 +8,9 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::Result;
+use crate::agent::{Agent, LaunchRequest};
+use crate::reports::Listings;
+use crate::{Error, Result};
 
 /// Whether a session is running, as its place answers when it is asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +21,9 @@ pub enum State {
     Gone,
     /// The place cannot say, for this reason.
     Unknown(String),
+    /// Whether it ever started was never confirmed, for this reason. It is
+    /// unknown like the others, but [`Place::stop`] can clear it.
+    Unconfirmed(String),
 }
 
 impl State {
@@ -27,7 +33,16 @@ impl State {
         match self {
             State::Alive => "alive",
             State::Gone => "gone",
-            State::Unknown(_) => "unknown",
+            State::Unknown(_) | State::Unconfirmed(_) => "unknown",
+        }
+    }
+
+    /// Why the state is not known, when it is not.
+    #[must_use]
+    pub fn unknown(&self) -> Option<&str> {
+        match self {
+            State::Alive | State::Gone => None,
+            State::Unknown(reason) | State::Unconfirmed(reason) => Some(reason),
         }
     }
 }
@@ -43,19 +58,44 @@ pub enum Handle {
         /// The path of the server's socket.
         socket: String,
     },
+    /// A session the agent runs by itself, among those its own listing shows.
+    Background {
+        /// The id the agent gave it; `None` until it has printed one.
+        id: Option<String>,
+        /// Whether the launch saw that id in the listing. Only then does one
+        /// that is missing there mean that the session has ended.
+        listed: bool,
+        /// The value of the variable that selects the agent's sessions
+        /// ([`BackgroundMode::store`](crate::agent::BackgroundMode::store)),
+        /// if it was set.
+        store: Option<String>,
+    },
+}
+
+impl Handle {
+    /// The id the agent itself gave the session, if it gave one.
+    #[must_use]
+    pub fn agents_id(&self) -> Option<&str> {
+        match self {
+            Handle::Tmux { .. } => None,
+            Handle::Background { id, .. } => id.as_deref(),
+        }
+    }
 }
 
 /// One session, as a place is asked about it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Located<'a> {
     /// The session's id.
     pub id: &'a str,
-    /// The handle [`Place::check`] gave it.
+    /// The handle [`Place::check`] or [`Place::start`] gave it.
     pub handle: &'a Handle,
+    /// Its agent, unless this rdm has none of that name any more.
+    pub agent: Option<&'a dyn Agent>,
 }
 
 /// A session to start.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Start<'a> {
     /// The session's id and handle.
     pub session: Located<'a>,
@@ -69,14 +109,69 @@ pub struct Start<'a> {
     pub window_name: &'a str,
 }
 
+/// A session that a place started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    /// What the place finds it by from now on.
+    pub handle: Handle,
+    /// Its state.
+    pub state: State,
+}
+
+/// A start that did not end in a session the place can vouch for.
+#[derive(Debug)]
+pub enum StartError {
+    /// Nothing runs, unless the error's message says that something may.
+    NotStarted(Error),
+    /// A session may be running.
+    Undecided {
+        /// What the place would find it by.
+        handle: Handle,
+        /// What is known.
+        reason: String,
+    },
+}
+
+/// What came of bringing a session to the front.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Focused {
+    /// The command that attaches to the session, for the caller to run, when
+    /// the place has no front to bring it to.
+    pub command: Option<String>,
+    /// A message for the caller when it worked only in part.
+    pub message: Option<String>,
+}
+
+/// What came of ending a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stopped {
+    /// This call ended it.
+    Ended,
+    /// It had ended before.
+    AlreadyEnded,
+    /// Nobody can say that it ended, or that it ever ran, for this reason;
+    /// but there is nothing left to do with its record.
+    Unconfirmed(String),
+}
+
 /// Where a session is shown, and how one is started, asked about, brought to
 /// the front and ended there.
 pub trait Place {
     /// The name `--place` takes.
     fn name(&self) -> &str;
 
-    /// Whether a session can start from here, and the handle one would get.
-    /// Nothing is started, so the session can be recorded first.
+    /// The arguments that start `agent` on `request` here, without the
+    /// program: the agent's own, unless the place needs others.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Agent::arguments`].
+    fn arguments(&self, agent: &dyn Agent, request: &LaunchRequest<'_>) -> Result<Vec<OsString>> {
+        agent.arguments(request)
+    }
+
+    /// Whether a session of `agent` can start from here, and the handle one
+    /// would get. Nothing is started, so the session can be recorded first.
     ///
     /// # Errors
     ///
@@ -85,30 +180,43 @@ pub trait Place {
     /// - [`Error::OutsideTmux`](crate::Error::OutsideTmux) when the place is
     ///   [`Tmux`](tmux::Tmux) and the caller is not in a tmux window;
     /// - [`Error::UnreadableTmuxVariable`](crate::Error::UnreadableTmuxVariable)
-    ///   when the place is [`Tmux`](tmux::Tmux) and `TMUX` names no socket.
-    fn check(&self) -> Result<Handle>;
+    ///   when the place is [`Tmux`](tmux::Tmux) and `TMUX` names no socket;
+    /// - [`Error::UnsupportedPair`](crate::Error::UnsupportedPair) when the
+    ///   place is [`Background`](background::Background) and the agent has no
+    ///   [`BackgroundMode`](crate::agent::BackgroundMode).
+    fn check(&self, agent: &dyn Agent) -> Result<Handle>;
 
     /// Starts `start`, without a shell and without moving the caller.
+    /// `listings` are what the agents say of their sessions.
     ///
     /// # Errors
     ///
-    /// Nothing of the session is left running, unless the message of
+    /// [`StartError::Undecided`] when a session may be running, but nobody can
+    /// say so. Otherwise [`StartError::NotStarted`], and nothing of the
+    /// session is left running unless the message of
     /// [`Error::StartFailed`](crate::Error::StartFailed) says that something
-    /// may be.
+    /// may be:
     ///
     /// - [`Error::NoArguments`](crate::Error::NoArguments) when there are no
     ///   arguments, and the place would run the program through a shell;
     /// - [`Error::PromptTooLong`](crate::Error::PromptTooLong) when the command
     ///   is longer than the place takes;
+    /// - [`Error::DirectoryNotTrusted`](crate::Error::DirectoryNotTrusted)
+    ///   when the agent refused because the user has not trusted the
+    ///   directory;
     /// - [`Error::StartFailed`](crate::Error::StartFailed) when the place could
     ///   not be asked, or did not start the session for another reason.
-    fn start(&self, start: &Start<'_>) -> Result<()>;
+    fn start(
+        &self,
+        start: &Start<'_>,
+        listings: &Listings<'_>,
+    ) -> std::result::Result<Started, StartError>;
 
-    /// The state of each of `sessions`, in their order.
-    fn states(&self, sessions: &[Located<'_>]) -> Vec<State>;
+    /// The state of each of `sessions`, in their order. A session whose handle
+    /// is another place's is [`State::Unknown`].
+    fn states(&self, sessions: &[Located<'_>], listings: &Listings<'_>) -> Vec<State>;
 
-    /// Brings `session` to the front. The answer is a message for the caller
-    /// when that worked only in part.
+    /// Brings `session` to the front, or says how the caller can.
     ///
     /// # Errors
     ///
@@ -118,10 +226,9 @@ pub trait Place {
     ///   cannot say whether it is running;
     /// - [`Error::FocusFailed`](crate::Error::FocusFailed) when it is running,
     ///   but the place could not bring it to the front.
-    fn focus(&self, session: Located<'_>) -> Result<Option<String>>;
+    fn focus(&self, session: Located<'_>) -> Result<Focused>;
 
-    /// Ends `session` and waits until it has: `false` when it had ended
-    /// before.
+    /// Ends `session` and waits until it has.
     ///
     /// # Errors
     ///
@@ -130,5 +237,10 @@ pub trait Place {
     /// - [`Error::StopFailed`](crate::Error::StopFailed) when it is still
     ///   running after the place tried to end it, or the place cannot say that
     ///   it is not.
-    fn stop(&self, session: Located<'_>) -> Result<bool>;
+    fn stop(&self, session: Located<'_>, listings: &Listings<'_>) -> Result<Stopped>;
+}
+
+/// The reason a place gives for a session whose handle is another place's.
+fn foreign_handle(place: &str) -> String {
+    format!("its record does not say where {place} finds it")
 }

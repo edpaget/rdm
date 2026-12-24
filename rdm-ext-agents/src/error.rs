@@ -59,8 +59,24 @@ pub enum Error {
         agent: String,
         /// The place asked for.
         place: String,
-        /// The pairs that work.
-        pairs: Vec<String>,
+        /// The places it can run in.
+        places: Vec<String>,
+    },
+    /// The user's configuration file cannot be read.
+    UnreadableConfig {
+        /// The file.
+        path: PathBuf,
+        /// Why not.
+        reason: String,
+    },
+    /// The user's configuration names a default that cannot be used.
+    UnusableDefault {
+        /// The file.
+        path: PathBuf,
+        /// The key, with its table.
+        key: String,
+        /// Why not.
+        reason: String,
     },
     /// The agent does not take an option that was given.
     UnsupportedOption {
@@ -99,6 +115,23 @@ pub enum Error {
     /// The place did not start the session.
     StartFailed {
         /// What the place said.
+        reason: String,
+    },
+    /// The agent starts nothing in a directory the user has not trusted.
+    DirectoryNotTrusted {
+        /// The directory.
+        directory: String,
+        /// The agent's program, which asks for the trust.
+        program: String,
+        /// Whether trust in this directory would be remembered, so that
+        /// accepting it once helps.
+        remembered: bool,
+    },
+    /// The session may or may not have been started. Its record stays.
+    StartUndecided {
+        /// Its id.
+        id: String,
+        /// What is known.
         reason: String,
     },
     /// Neither variable names a state directory.
@@ -214,8 +247,31 @@ impl fmt::Display for Error {
             Error::UnsupportedPair {
                 agent,
                 place,
-                pairs,
-            } => write!(f, "{agent} cannot run in {place}: {}", working(pairs)),
+                places,
+            } => {
+                write!(f, "{agent} cannot run in {place}, so nothing was started: ")?;
+                if places.is_empty() {
+                    f.write_str("this rdm has no place for it, so use another agent")
+                } else {
+                    write!(
+                        f,
+                        "give `--place` one of the places it can run in ({})",
+                        places.join(", ")
+                    )
+                }
+            }
+            Error::UnreadableConfig { path, reason } => write!(
+                f,
+                "cannot read the default agent and place from {}: {reason}; nothing was started: \
+                 repair that file, or give both `--agent` and `--place`",
+                path.display()
+            ),
+            Error::UnusableDefault { path, key, reason } => write!(
+                f,
+                "cannot use `{key}` in {}: {reason}; nothing was started: change or remove that \
+                 key, or give both `--agent` and `--place`",
+                path.display()
+            ),
             Error::UnsupportedOption { agent, option } => {
                 write!(f, "{agent} does not take `{option}`: leave it out")
             }
@@ -232,7 +288,7 @@ impl fmt::Display for Error {
             ),
             Error::OutsideTmux => f.write_str(
                 "this is not a tmux window, so nothing was started: run `rdm agent launch` from \
-                 inside tmux",
+                 inside tmux, or in another place with `--place`",
             ),
             Error::UnreadableTmuxVariable { value } => write!(
                 f,
@@ -251,6 +307,32 @@ impl fmt::Display for Error {
             Error::StartFailed { reason } => write!(
                 f,
                 "the session was not started: {reason}; launch it again when that is solved"
+            ),
+            Error::DirectoryNotTrusted {
+                directory,
+                program,
+                remembered: true,
+            } => write!(
+                f,
+                "{program} does not trust `{directory}`, so nothing was started: run `{program}` \
+                 there once and accept the trust prompt, then launch it again"
+            ),
+            Error::DirectoryNotTrusted {
+                directory,
+                program,
+                remembered: false,
+            } => write!(
+                f,
+                "{program} does not trust `{directory}` and would not remember it if you accepted \
+                 the trust prompt there, because it is your home directory; nothing was started: \
+                 launch it in a project's directory, or with `--place tmux`, where {program} can \
+                 ask you"
+            ),
+            Error::StartUndecided { id, reason } => write!(
+                f,
+                "it is not certain whether session {id} was started: {reason}. `rdm agent list` \
+                 shows what is known; `rdm agent stop {id}` clears its record, and stops the \
+                 session if the agent gave it an id"
             ),
             Error::NoStateDirectory => f.write_str(
                 "there is nowhere to record sessions: set XDG_STATE_HOME or HOME to an absolute \
@@ -308,13 +390,13 @@ impl fmt::Display for Error {
             ),
             Error::FocusFailed { id, reason } => write!(
                 f,
-                "cannot bring session {id} to the front: {reason}; go to its window yourself, or \
-                 try again when that is solved"
+                "cannot bring session {id} to the front: {reason}; go to it yourself, or try \
+                 again when that is solved"
             ),
             Error::StopFailed { id, reason } => write!(
                 f,
                 "session {id} did not end: {reason}; try again when that is solved, or end the \
-                 agent in its window yourself"
+                 agent yourself"
             ),
         }
     }
@@ -355,6 +437,9 @@ impl Error {
             Error::SessionNotFound { .. } => ErrorClass::NotFound,
             Error::Busy | Error::AmbiguousSession { .. } => ErrorClass::Conflict,
             Error::ProgramMissing { .. }
+            | Error::UnreadableConfig { .. }
+            | Error::UnusableDefault { .. }
+            | Error::DirectoryNotTrusted { .. }
             | Error::OutsideTmux
             | Error::UnreadableTmuxVariable { .. }
             | Error::NoStateDirectory
@@ -365,6 +450,7 @@ impl Error {
             | Error::SessionUnknown { .. } => ErrorClass::Refused,
             Error::NoArguments
             | Error::StartFailed { .. }
+            | Error::StartUndecided { .. }
             | Error::State { .. }
             | Error::FocusFailed { .. }
             | Error::StopFailed { .. } => ErrorClass::Internal,

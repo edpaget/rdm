@@ -334,6 +334,15 @@ pub struct GlobalConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<toml::Value>,
 
+    /// The `[agents]` table, kept as written so that rewriting the file
+    /// keeps it. The agents extension owns the table, reading and
+    /// validating it; core never interprets it.
+    ///
+    /// Global-only: which agent and place a person's sessions open in is
+    /// not a plan repo's choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agents: Option<toml::Value>,
+
     /// The executable extensions this user trusts (`[extensions.trusted]`).
     ///
     /// Global-only: a plan repo can require an extension
@@ -2891,6 +2900,15 @@ default = "upstream"
         let global = GlobalConfig::from_toml(toml_str).unwrap();
         assert_eq!(global.to_toml().unwrap(), toml_str);
         assert!(Config::from_toml("models = 3\n").is_ok());
+    }
+
+    /// Nor `[agents]`, which only the user's own file has.
+    #[test]
+    fn an_agents_table_is_kept_as_written() {
+        let toml_str = "[agents]\nzeta = 1\ndefault_place = \"moon\"\n";
+        let global = GlobalConfig::from_toml(toml_str).unwrap();
+        assert_eq!(global.to_toml().unwrap(), toml_str);
+        assert!(GlobalConfig::from_toml("agents = 3\n").is_ok());
     }
 
     #[test]

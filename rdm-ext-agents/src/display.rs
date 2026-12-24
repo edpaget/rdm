@@ -56,6 +56,7 @@ pub fn list(output: &Value) -> Result<View, serde_json::Error> {
             "Agent",
             "Place",
             "State",
+            "Activity",
             "Name",
             "Label",
             "Directory",
@@ -70,6 +71,7 @@ pub fn list(output: &Value) -> Result<View, serde_json::Error> {
                     session.agent,
                     session.place,
                     session.state,
+                    session.activity,
                     or_dash(session.name),
                     or_dash(session.label),
                     session.directory,
@@ -80,17 +82,30 @@ pub fn list(output: &Value) -> Result<View, serde_json::Error> {
     ))
 }
 
-/// `agent.focus`: which session came to the front.
+/// `agent.focus`: which session came to the front, or how to attach to it.
 ///
 /// # Errors
 ///
 /// [`serde_json::Error`] when `output` is not a session.
 pub fn focus(output: &Value) -> Result<View, serde_json::Error> {
-    let session: Session = serde_json::from_value(output.clone())?;
-    Ok(View::new().paragraph(format!("Session {} is in front.", session.id)))
+    #[derive(Deserialize)]
+    struct Focused {
+        #[serde(flatten)]
+        session: Session,
+        command: Option<String>,
+    }
+    let Focused { session, command } = serde_json::from_value(output.clone())?;
+    Ok(View::new().paragraph(match command {
+        Some(command) => format!(
+            "Session {} runs without a window. Attach to it with: {command}",
+            session.id
+        ),
+        None => format!("Session {} is in front.", session.id),
+    }))
 }
 
-/// `agent.stop`: whether the session was ended or had ended before.
+/// `agent.stop`: whether the session was ended, had ended before, or nobody
+/// can say.
 ///
 /// # Errors
 ///
@@ -105,6 +120,8 @@ pub fn stop(output: &Value) -> Result<View, serde_json::Error> {
     let Stopped { session, stopped } = serde_json::from_value(output.clone())?;
     Ok(View::new().paragraph(if stopped {
         format!("Stopped session {}.", session.id)
+    } else if session.state == "unknown" {
+        format!("The record of session {} is removed.", session.id)
     } else {
         format!(
             "Session {} had already ended: its record is removed.",
@@ -122,7 +139,7 @@ mod tests {
     fn session() -> Value {
         json!({
             "id": "the-id", "agent": "claude", "place": "tmux", "directory": "/work",
-            "name": "Fixer", "label": null, "state": "alive",
+            "name": "Fixer", "label": null, "state": "alive", "activity": "busy",
             "started_at": "2026-12-24T10:00:00Z"
         })
     }
@@ -150,7 +167,7 @@ mod tests {
         assert!(matches!(
             view.blocks.as_slice(),
             [rdm_host::Block::Table { rows, .. }]
-                if rows == &[vec!["the-id", "claude", "tmux", "alive", "Fixer", "-", "/work"]]
+                if rows == &[vec!["the-id", "claude", "tmux", "alive", "busy", "Fixer", "-", "/work"]]
         ));
         let empty = list(&json!({ "sessions": [] })).unwrap();
         assert_eq!(empty.text(&NoSpell), "No launched sessions.\n");
@@ -169,6 +186,19 @@ mod tests {
         };
         assert_eq!(text(true), "Stopped session the-id.\n");
         assert!(text(false).contains("already ended"));
+
+        let mut background = session();
+        background["command"] = json!("agent attach 1");
+        let said = focus(&background).unwrap().text(&NoSpell);
+        assert!(said.contains("agent attach 1") && !said.contains("in front"));
+
+        let mut unconfirmed = session();
+        unconfirmed["stopped"] = json!(false);
+        unconfirmed["state"] = json!("unknown");
+        assert_eq!(
+            stop(&unconfirmed).unwrap().text(&NoSpell),
+            "The record of session the-id is removed.\n"
+        );
     }
 
     #[test]

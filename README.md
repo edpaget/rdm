@@ -269,16 +269,16 @@ rdm worktree throwaway-remove repro-1
 
 ## Agent sessions
 
-`rdm agent` opens an interactive coding agent on a prompt, in a directory you name, and finds it again later. For now that is Claude Code in a new window of the tmux session you are in:
+`rdm agent` opens an interactive coding agent on a prompt, in a directory you name, and finds it again later. For now that is Claude Code, in a new window when you are inside tmux and in the background when you are not; `--place` or your configuration chooses otherwise:
 
 ```bash
-# Open an agent; a second launch with the same label answers with the running session
+# Start an agent; a second launch with the same label answers with the running session
 rdm agent launch --dir ../fbm-parser --prompt "Fix the failing test in parser.rs" --label task/fix-parser
 
-# Sessions, and whether each is alive
+# Sessions, whether each is alive and what it is doing
 rdm agent list
 
-# Go to its window, or end it (its directory stays as it is)
+# Go to its window or see how to attach to it, or end it (its directory stays as it is)
 rdm agent focus task/fix-parser
 rdm agent stop task/fix-parser
 ```
@@ -301,7 +301,7 @@ rdm serve --port 8400
 - [Running the server](docs/running-the-server.md) — the web UI on your own machine, or shared over Tailscale
 - [Citing documents from code](docs/citations.md) — how a code comment names the document section it implements, and how to look the citations up
 - [Tours of a change](docs/tours.md) — `rdm tour`: a change in the order of the document sections that explain it, and what no section explains
-- [Agent sessions](docs/agent-sessions.md) — opening an interactive coding agent in tmux, and finding it again
+- [Agent sessions](docs/agent-sessions.md) — starting an interactive coding agent in tmux or in the background, and finding it again
 - [REST API](docs/rest-api.md) — endpoint reference, content negotiation, and error format
 - [Bootstrap & Init](docs/bootstrap-init.md) — detailed guide to initializing and configuring a plan repo
 - [Emacs package](docs/emacs.md) — installing and using the in-repo Emacs integration

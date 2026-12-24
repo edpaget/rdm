@@ -1,5 +1,6 @@
 //! The `agents` extension: the launcher's commands as host operations.
 
+use rdm_core::root::GlobalConfigText;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, described, object, object_with, string};
 use rdm_host::{
@@ -10,8 +11,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::Environment;
-use crate::agent::claude::Claude;
-use crate::place::tmux::Tmux;
 use crate::registry::Registry;
 use crate::sessions::{LOCK_WAIT, Launch, Session, Sessions};
 use crate::state::StateDirectory;
@@ -22,24 +21,41 @@ use crate::state::StateDirectory;
 /// `agent.stop`, are **local**: they start and find programs on the machine
 /// the adapter runs on, in the environment it was invoked in, so a server
 /// refuses them. They stage no plan-repo write and need no plan repo.
-#[derive(Debug, Default)]
-pub struct AgentsExtension;
+#[derive(Debug)]
+pub struct AgentsExtension {
+    /// Reads the global config file, which holds the user's defaults.
+    global_config: fn() -> GlobalConfigText,
+}
+
+impl Default for AgentsExtension {
+    fn default() -> AgentsExtension {
+        AgentsExtension::new()
+    }
+}
 
 impl AgentsExtension {
     /// The extension's name.
     pub const NAME: &'static str = "agents";
 
-    /// The extension.
+    /// The extension, with the process's own global config file.
     #[must_use]
     pub fn new() -> AgentsExtension {
-        AgentsExtension
+        AgentsExtension::with_global_config(rdm_core::root::read_global_config_text)
+    }
+
+    /// [`new`](Self::new), with the global config that `read` gives.
+    #[must_use]
+    pub fn with_global_config(read: fn() -> GlobalConfigText) -> AgentsExtension {
+        AgentsExtension {
+            global_config: read,
+        }
     }
 }
 
 const KIT: Kit = Kit::new(AgentsExtension::NAME);
 
 /// The keys every session in an output has.
-const SESSION: [&str; 8] = [
+const SESSION: [&str; 9] = [
     "id",
     "agent",
     "place",
@@ -47,6 +63,7 @@ const SESSION: [&str; 8] = [
     "name",
     "label",
     "state",
+    "activity",
     "started_at",
 ];
 
@@ -71,7 +88,7 @@ fn operations() -> Vec<OperationSpec> {
     vec![
         local(
             "agent.launch",
-            "Open an interactive coding agent on a prompt, in a directory",
+            "Start an interactive coding agent on a prompt, in a directory",
             object(
                 &["dir", "prompt"],
                 json!({
@@ -91,25 +108,26 @@ fn operations() -> Vec<OperationSpec> {
                         string(),
                         "Permission mode the agent starts in; its own default when not given"
                     ),
-                    "agent": described(
-                        json!({ "type": "string", "default": Claude::NAME }),
-                        "Agent to start"
-                    ),
+                    "agent": described(string(), "Agent to start: `claude`"),
                     "place": described(
-                        json!({ "type": "string", "default": Tmux::NAME }),
-                        "Where to show it"
+                        string(),
+                        "Where to run it: `tmux`, a new window, or `background`, without a \
+                         terminal"
                     )
                 }),
             ),
             object_with(&["session", "started"]),
             launch_hints,
             "launch",
-            "Run it from a tmux window: the agent gets a new window of that tmux session, and \
-             you stay where you are. `rdm agent focus` goes there.",
+            "In a tmux window the agent gets a new window of that tmux session, and elsewhere \
+             it runs in the background; `--place` chooses. You stay where you are, and `rdm \
+             agent focus` goes there or says how to attach. `default_agent` and `default_place` \
+             under `[agents]` in the global configuration file change what is used without \
+             `--agent` and `--place`.",
         ),
         local(
             "agent.list",
-            "List the launched agent sessions and whether each is alive",
+            "List the launched agent sessions, whether each is alive and what it is doing",
             object(&[], json!({})),
             object(
                 &["sessions"],
@@ -117,18 +135,21 @@ fn operations() -> Vec<OperationSpec> {
             ),
             AdapterHints::default(),
             "list",
-            "A session is `alive`, `gone` once its window or its program ended, or `unknown` \
-             when that cannot be found out. One that is gone stays in the list until `rdm agent \
-             stop` or a new launch with its label removes it.",
+            "A session is `alive`, `gone` once its window, its program or its work ended, or \
+             `unknown` when that cannot be found out. What an alive one is doing is `busy`, \
+             `waiting` for an answer, `idle`, or `unknown` when its agent does not say. One that \
+             is gone stays in the list until `rdm agent stop` or a new launch with its label \
+             removes it.",
         ),
         local(
             "agent.focus",
-            "Go to the window of a launched agent session",
+            "Go to the window of a launched agent session, or say how to attach to it",
             selector("go to"),
-            object_with(&SESSION),
+            object_with(&[&SESSION[..], &["command"]].concat()),
             text(AdapterHints::default(), "session").positional(&["session"]),
             "focus",
-            "Ids are looked at first, then labels, then names.",
+            "A session in the background has no window: the answer is the command that attaches \
+             to it, for you to run. Ids are looked at first, then labels, then names.",
         ),
         local(
             "agent.stop",
@@ -216,8 +237,8 @@ fn run(op: &str, raw: Value, sessions: &mut Sessions<'_>) -> Result<Value, Exten
                 label: input.label,
                 model: input.model,
                 permission_mode: input.permission_mode,
-                agent: input.agent.unwrap_or_else(|| Claude::NAME.to_string()),
-                place: input.place.unwrap_or_else(|| Tmux::NAME.to_string()),
+                agent: input.agent,
+                place: input.place,
             };
             let (session, started) = sessions.launch(&cwd, &launch).map_err(fail)?;
             Ok(json!({ "session": KIT.output(session)?, "started": started }))
@@ -229,7 +250,10 @@ fn run(op: &str, raw: Value, sessions: &mut Sessions<'_>) -> Result<Value, Exten
         }
         "agent.focus" => {
             let SessionInput { session } = KIT.input(raw)?;
-            KIT.output(sessions.focus(&session).map_err(fail)?)
+            let (session, command) = sessions.focus(&session).map_err(fail)?;
+            let mut output = KIT.output(session)?;
+            output["command"] = json!(command);
+            Ok(output)
         }
         "agent.stop" => {
             let SessionInput { session } = KIT.input(raw)?;
@@ -271,7 +295,13 @@ impl Extension for AgentsExtension {
         let registry = Registry::builtin(&environment);
         let state =
             StateDirectory::locate(&environment).map_err(crate::Error::into_extension_error)?;
-        let mut sessions = Sessions::new(&registry, &state, &environment, LOCK_WAIT);
+        let mut sessions = Sessions::new(
+            &registry,
+            &state,
+            &environment,
+            &self.global_config,
+            LOCK_WAIT,
+        );
         let answer = run(op, raw, &mut sessions);
         for notice in sessions.into_notices() {
             host.warn(KIT.warning(notice.code, notice.message));

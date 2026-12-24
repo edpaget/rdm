@@ -3,6 +3,7 @@
 use crate::agent::claude::Claude;
 use crate::agent::{Agent, LaunchOption};
 use crate::place::Place;
+use crate::place::background::Background;
 use crate::place::tmux::Tmux;
 use crate::{Environment, Error, Result};
 
@@ -19,13 +20,38 @@ impl Registry {
         Registry { agents, places }
     }
 
-    /// What rdm ships: Claude, in tmux, for a caller with `environment`.
+    /// What rdm ships: Claude, in tmux and in the background, for a caller
+    /// with `environment`.
     #[must_use]
     pub fn builtin(environment: &Environment) -> Registry {
         Registry::new(
             vec![Box::new(Claude)],
-            vec![Box::new(Tmux::new(environment))],
+            vec![
+                Box::new(Tmux::new(environment)),
+                Box::new(Background::new(environment)),
+            ],
         )
+    }
+
+    /// The agent called `name`.
+    #[must_use]
+    pub fn agent(&self, name: &str) -> Option<&dyn Agent> {
+        self.agents
+            .iter()
+            .map(Box::as_ref)
+            .find(|agent| agent.name() == name)
+    }
+
+    /// The names of all agents.
+    #[must_use]
+    pub fn agent_names(&self) -> Vec<&str> {
+        self.agents.iter().map(|agent| agent.name()).collect()
+    }
+
+    /// The names of all places.
+    #[must_use]
+    pub fn place_names(&self) -> Vec<&str> {
+        self.places.iter().map(|place| place.name()).collect()
     }
 
     /// The place called `name`.
@@ -44,26 +70,22 @@ impl Registry {
     ///
     /// - [`Error::UnknownAgent`] when there is no agent called `agent`;
     /// - [`Error::UnknownPlace`] when there is no place called `place`;
-    /// - [`Error::UnsupportedPair`] when that agent cannot run in that place;
+    /// - [`Error::UnsupportedPair`] when that agent cannot run in that place,
+    ///   with the places it can run in;
     /// - [`Error::UnsupportedOption`] when the agent does not take one of
     ///   `options`, naming the first such.
     ///
-    /// The first three carry the pairs that work.
+    /// The first two carry the pairs that work.
     pub fn pair(
         &self,
         agent: &str,
         place: &str,
         options: &[LaunchOption],
     ) -> Result<(&dyn Agent, &dyn Place)> {
-        let found = self
-            .agents
-            .iter()
-            .map(Box::as_ref)
-            .find(|candidate| candidate.name() == agent)
-            .ok_or_else(|| Error::UnknownAgent {
-                agent: agent.to_string(),
-                pairs: self.pairs(),
-            })?;
+        let found = self.agent(agent).ok_or_else(|| Error::UnknownAgent {
+            agent: agent.to_string(),
+            pairs: self.pairs(),
+        })?;
         let shown = self.place(place).ok_or_else(|| Error::UnknownPlace {
             place: place.to_string(),
             pairs: self.pairs(),
@@ -72,7 +94,12 @@ impl Registry {
             return Err(Error::UnsupportedPair {
                 agent: agent.to_string(),
                 place: place.to_string(),
-                pairs: self.pairs(),
+                places: self
+                    .place_names()
+                    .into_iter()
+                    .filter(|name| found.places().contains(name))
+                    .map(str::to_string)
+                    .collect(),
             });
         }
         if let Some(option) = options.iter().find(|o| !found.options().contains(o)) {

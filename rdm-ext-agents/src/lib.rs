@@ -3,19 +3,25 @@
 //! interactive coding-agent sessions on this machine and finds them again.
 //!
 //! It offers four **local** operations, the `rdm agent …` commands:
-//! `agent.launch` opens an agent on a prompt in a directory, `agent.list`
-//! says which launched sessions are alive, `agent.focus` brings one to the
-//! front and `agent.stop` ends one. None of them reads or writes the plan
+//! `agent.launch` starts an agent on a prompt in a directory, `agent.list`
+//! says which launched sessions are alive and what they are doing,
+//! `agent.focus` brings one to the front or says how to attach to it, and
+//! `agent.stop` ends one. None of them reads or writes the plan
 //! repo, and none needs one.
 //!
 //! Two interfaces keep the commands apart from what they drive:
 //!
 //! - an [`Agent`](agent::Agent) is a program to talk to
-//!   ([`Claude`](agent::claude::Claude)): which options it takes and how its
-//!   command line is written;
-//! - a [`Place`](place::Place) is where a session is shown
-//!   ([`Tmux`](place::tmux::Tmux)): how one is started, asked about, brought
-//!   to the front and ended.
+//!   ([`Claude`](agent::claude::Claude)): which options it takes, how its
+//!   command lines are written and what its output means;
+//! - a [`Place`](place::Place) is where a session runs
+//!   ([`Tmux`](place::tmux::Tmux), or without a terminal in the
+//!   [`Background`](place::background::Background)): how one is started, asked
+//!   about, brought to the front and ended.
+//!
+//! What an agent says of its own sessions is read through [`reports`], once in
+//! a command. The user's defaults come from the `[agents]` table of the global
+//! configuration file ([`config`]).
 //!
 //! The [`Registry`](registry::Registry) holds both and says which pairs
 //! work; [`Sessions`](sessions::Sessions) is the four commands over it, over
@@ -23,18 +29,22 @@
 //! [`Environment`]. A session is told apart by the id rdm gave it, never by a
 //! window or pane id, which a place reuses.
 //!
-//! It depends on `rdm-host`, `rdm-kernel` and the shared `rdm-extkit`, and on
-//! no other extension crate; only its tests use `rdm-core`. The `rdm` binary
+//! It depends on `rdm-host`, `rdm-kernel`, `rdm-core` (the global
+//! configuration file) and the shared `rdm-extkit`, on `rdm-process`, which
+//! runs the agents' programs, and on no other extension crate. The `rdm` binary
 //! compiles it in behind its default `ext-agents` cargo feature.
 
 pub mod agent;
+pub mod config;
 pub mod display;
 mod environment;
 pub mod error;
 mod extension;
 mod path;
 pub mod place;
+mod program;
 pub mod registry;
+pub mod reports;
 pub mod sessions;
 pub mod state;
 

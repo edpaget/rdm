@@ -3,7 +3,9 @@
 //!
 //! Every test has a tmux server of its own, on a socket inside its `TempDir`,
 //! which it ends with that socket; none touches the machine's default server.
-//! The stand-in `claude` records how it was started and then sleeps.
+//! The stand-in `claude` records every call. In a window it then sleeps; its
+//! background sessions are files that its other commands read and change. The
+//! tests of the background need no tmux.
 //!
 //! Without a `tmux` on `PATH` a test that needs one prints a skip notice and
 //! passes, unless `RDM_TMUX_REQUIRED` is set (CI), when it fails.
@@ -196,11 +198,76 @@ impl Drop for Server {
     }
 }
 
+/// The stand-in for `claude`, after a line that sets `root` to a directory of
+/// its own. A script `on/<first argument>` there runs first, to misbehave.
+///
+/// `sessions/<id>` holds what the listing says of a session. One in a window
+/// is listed only when a test writes that file.
+const CLAUDE: &str = r#"
+printf '%s|' "$@" >>"$root/calls"
+echo >>"$root/calls"
+if [ -f "$root/on/$1" ]; then . "$root/on/$1"; fi
+
+# record <id> <argument>...
+record() {
+    out="$root/started/$1"
+    shift
+    /bin/mkdir -p "$out"
+    printf '%s\0' "$@" >"$out/arguments"
+    pwd -P >"$out/directory"
+    printf '%s' "$PATH" >"$out/path"
+    printf '%s' "${CLAUDE_CODE_CHILD_SESSION-removed}" >"$out/child"
+    printf '%s' "$$" >"$out/pid.new"
+    /bin/mv "$out/pid.new" "$out/pid"
+}
+
+case "$1" in
+--session-id)
+    record "$2" "$@"
+    exec /bin/sleep 1000
+    ;;
+--bg)
+    n=1
+    while [ -e "$root/started/bg$n" ]; do n=$((n + 1)); done
+    record "bg$n" "$@"
+    printf '{"id": "bg%s", "sessionId": "full-%s", "state": "working", "status": "busy", "pid": 1}' \
+        "$n" "$n" >"$root/sessions/bg$n"
+    echo "backgrounded · bg$n · a name"
+    ;;
+agents)
+    printf '['
+    comma=
+    for file in "$root"/sessions/*; do
+        [ -e "$file" ] || continue
+        printf '%s' "$comma"
+        /bin/cat "$file"
+        comma=,
+    done
+    echo ']'
+    ;;
+stop)
+    printf '{"id": "%s", "state": "stopped"}' "$2" >"$root/sessions/$2"
+    echo "stopped $2"
+    ;;
+attach) ;;
+rm)
+    read -r directory <"$root/started/$2/directory"
+    /bin/rm -rf "$directory" "$root/sessions/$2"
+    ;;
+*)
+    echo "unknown call: $*" >&2
+    exit 1
+    ;;
+esac
+"#;
+
 /// How the stand-in was started.
 struct Started {
     arguments: Vec<String>,
     directory: String,
     path: String,
+    /// `CLAUDE_CODE_CHILD_SESSION`, or `removed`.
+    child: String,
     pid: String,
 }
 
@@ -218,26 +285,77 @@ impl User {
         let user = User { dir, sandbox };
         std::fs::create_dir(user.bin()).unwrap();
         std::fs::create_dir(user.dir.path().join("work")).unwrap();
-        let started = user.dir.path().join("started");
-        write_script(
-            &user.bin().join("claude"),
-            &format!(
-                "out='{}'/\"$2\"\n\
-                 /bin/mkdir -p \"$out\"\n\
-                 printf '%s\\0' \"$@\" >\"$out/arguments\"\n\
-                 pwd -P >\"$out/directory\"\n\
-                 printf '%s' \"$PATH\" >\"$out/path\"\n\
-                 printf '%s' \"$$\" >\"$out/pid.new\"\n\
-                 /bin/mv \"$out/pid.new\" \"$out/pid\"\n\
-                 exec /bin/sleep 1000\n",
-                started.display()
-            ),
-        );
+        for directory in ["started", "sessions", "on"] {
+            std::fs::create_dir_all(user.claude(directory)).unwrap();
+        }
+        let root = format!("root='{}'\n", user.claude("").display());
+        write_script(&user.bin().join("claude"), &(root + CLAUDE));
         user
     }
 
     fn bin(&self) -> PathBuf {
         self.dir.path().join("bin")
+    }
+
+    /// The file `name` of the stand-in.
+    fn claude(&self, name: &str) -> PathBuf {
+        self.dir.path().join("claude").join(name)
+    }
+
+    /// Makes the stand-in run `script` when it is called with `command`.
+    fn on(&self, command: &str, script: &str) {
+        std::fs::write(self.claude("on").join(command), script).unwrap();
+    }
+
+    /// Makes the stand-in list `entry` as the session `id`.
+    fn report(&self, id: &str, entry: &Value) {
+        std::fs::write(self.claude("sessions").join(id), entry.to_string()).unwrap();
+    }
+
+    /// The calls of the stand-in, each argument followed by `|`.
+    fn calls(&self) -> Vec<String> {
+        let calls = std::fs::read_to_string(self.claude("calls")).unwrap_or_default();
+        calls.lines().map(str::to_string).collect()
+    }
+
+    /// The first argument of each call.
+    fn commands(&self) -> Vec<String> {
+        let first = |call: &String| call.split('|').next().unwrap().to_string();
+        self.calls().iter().map(first).collect()
+    }
+
+    /// Forgets the calls so far.
+    fn forget_calls(&self) {
+        std::fs::write(self.claude("calls"), "").unwrap();
+    }
+
+    /// The user's configuration file, with `text` in it.
+    fn configure(&self, text: &str) -> PathBuf {
+        let file = self.sandbox.xdg_config.join("rdm/config.toml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        file
+    }
+
+    /// `rdm agent launch` in the work directory, from outside tmux.
+    fn launch_command(&self, more: &[&str]) -> Command {
+        let work = self.work();
+        let mut command = self.agent(&["launch", "--dir", &work, "--prompt", "fix it"]);
+        command.args(more);
+        command
+    }
+
+    /// Launches a session from outside tmux and returns it.
+    fn launch(&self, more: &[&str]) -> Value {
+        let launched = json_of(self.launch_command(more));
+        assert_eq!(launched["started"], true, "{launched}");
+        launched["session"].clone()
+    }
+
+    /// The sessions `rdm agent list` gives.
+    fn list(&self) -> Vec<Value> {
+        let listed = json_of(self.agent(&["list"]));
+        listed["sessions"].as_array().unwrap().clone()
     }
 
     /// The directory the tests launch in unless they need another.
@@ -278,7 +396,7 @@ impl User {
 
     /// How the stand-in that has `id` was started, once it was.
     fn started(&self, id: &str) -> Started {
-        let dir = self.dir.path().join("started").join(id);
+        let dir = self.claude("started").join(id);
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
         let pid = wait_for("the agent to start", || {
             std::fs::read_to_string(dir.join("pid")).ok()
@@ -293,6 +411,7 @@ impl User {
                 .collect(),
             directory: read("directory").trim_end_matches('\n').to_string(),
             path: read("path"),
+            child: read("child"),
             pid,
         }
     }
@@ -355,8 +474,7 @@ impl Fixture {
 
     /// The sessions `rdm agent list` gives, asked outside tmux.
     fn list(&self) -> Vec<Value> {
-        let listed = json_of(self.user.agent(&["list"]));
-        listed["sessions"].as_array().unwrap().clone()
+        self.user.list()
     }
 
     /// The state of the session `id` in [`Fixture::list`].
@@ -542,7 +660,7 @@ fn list_reports_every_field_and_a_closed_window_as_gone() {
         json!({
             "id": session["id"], "agent": "claude", "place": "tmux",
             "directory": fx.user.work(), "name": name, "label": label, "state": state,
-            "started_at": session["started_at"],
+            "activity": "unknown", "started_at": session["started_at"],
         })
     };
     let listed = fx.list();
@@ -616,7 +734,9 @@ fn focus_selects_the_window() {
     fx.server
         .run(&["split-window", "-t", &window, "--", "/bin/sleep", "1000"]);
 
-    assert_eq!(json_of(fx.agent(&["focus", id_of(&first)])), first);
+    let mut focused = first.clone();
+    focused["command"] = Value::Null;
+    assert_eq!(json_of(fx.agent(&["focus", id_of(&first)])), focused);
     assert_eq!(fx.server.current_window("main"), "One");
     let shown = ["display-message", "-p", "-t", "main", "#{pane_pid}"];
     assert_eq!(fx.server.run(&shown), fx.user.started(id_of(&first)).pid);
@@ -870,9 +990,10 @@ fn launch_outside_tmux_is_refused() {
         &user.bin().join("tmux"),
         &format!(": >'{}'\n", called.display()),
     );
-    let said = refusal_of(user.agent(&["launch", "--dir", "work", "--prompt", "fix it"]));
+    let said = refusal_of(user.launch_command(&["--place", "tmux"]));
     assert!(said.contains("tmux window"), "{said}");
     assert!(!called.exists(), "tmux was run");
+    assert_eq!(user.calls(), Vec::<String>::new());
     assert_eq!(user.records(), Vec::<PathBuf>::new());
 }
 
@@ -1015,4 +1136,352 @@ fn a_session_is_unknown_while_tmux_cannot_be_asked() {
     symlink(&fx.server.tmux, &program).unwrap();
     assert_eq!(fx.list(), [session]);
     assert_eq!(fx.server.windows().len(), 2);
+}
+
+#[test]
+fn a_launch_without_a_place_uses_tmux_inside_it_and_the_background_outside() {
+    let Some(fx) = Fixture::new() else { return };
+    assert_eq!(fx.launch(&[])["place"], "tmux");
+    assert_eq!(fx.server.windows(), ["operator", "claude"]);
+
+    assert_eq!(fx.user.launch(&[])["place"], "background");
+    let mut command = fx.user.launch_command(&[]);
+    command.env("TMUX", "");
+    assert_eq!(json_of(command)["session"]["place"], "background");
+    assert_eq!(fx.server.windows(), ["operator", "claude"]);
+}
+
+#[test]
+fn a_configured_place_goes_before_the_rule_and_a_flag_before_both() {
+    let Some(fx) = Fixture::new() else { return };
+    fx.user
+        .configure("[agents]\ndefault_place = \"background\"\n");
+    assert_eq!(fx.launch(&[])["place"], "background");
+    assert_eq!(fx.server.windows(), ["operator"]);
+    assert_eq!(fx.launch(&["--place", "tmux"])["place"], "tmux");
+    assert_eq!(fx.server.windows(), ["operator", "claude"]);
+
+    fx.user.configure("[agents]\ndefault_place = \"tmux\"\n");
+    fx.user.forget_calls();
+    let records = fx.user.records().len();
+    let said = refusal_of(fx.user.launch_command(&[]));
+    assert!(said.contains("tmux window"), "{said}");
+    assert_eq!(fx.user.calls(), Vec::<String>::new());
+    assert_eq!(fx.user.records().len(), records);
+    assert_eq!(
+        fx.user.launch(&["--place", "background"])["place"],
+        "background"
+    );
+}
+
+#[test]
+fn a_configuration_that_cannot_be_used_starts_nothing_unless_both_flags_are_given() {
+    let user = User::new();
+    for (text, named) in [
+        ("[agents\n", "config.toml"),
+        ("[agents]\ndefault_place = 1\n", "agents.default_place"),
+        ("[agents]\ndefault_place = \"sofa\"\n", "sofa"),
+        ("[agents]\ndefault_agent = \"nobody\"\n", "nobody"),
+    ] {
+        let file = user.configure(text);
+        let said = refusal_of(user.launch_command(&[]));
+        assert!(said.contains(named), "{said}");
+        assert!(said.contains(file.to_str().unwrap()), "{said}");
+    }
+    assert_eq!(user.calls(), Vec::<String>::new());
+    assert_eq!(user.records(), Vec::<PathBuf>::new());
+
+    user.configure("[agents\n");
+    user.launch(&["--agent", "claude", "--place", "background"]);
+}
+
+#[test]
+fn a_configured_place_survives_a_command_that_writes_the_file() {
+    let user = User::new();
+    let file = user.configure("[agents]\ndefault_place = \"background\"\n");
+    let mut command = user.sandbox.rdm();
+    command.args(["config", "set", "default_format", "json", "--global"]);
+    let out = command.current_dir(user.dir.path()).output().unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let written: toml::Table = std::fs::read_to_string(file).unwrap().parse().unwrap();
+    assert_eq!(
+        written["agents"]["default_place"].as_str(),
+        Some("background")
+    );
+    assert_eq!(written["default_format"].as_str(), Some("json"));
+}
+
+#[test]
+fn a_background_launch_gives_claude_the_directory_the_options_and_the_prompt() {
+    let user = User::new();
+    let prompt = "--say \"it's\"\n\n$HOME `id` é";
+    let mut command = user.agent(&["launch", "--dir", "work", "--prompt", prompt]);
+    command
+        .args(["--name", "Fixer", "--label", "fix", "--model", "opus"])
+        .args(["--permission-mode", "plan"])
+        .env("CLAUDE_CODE_CHILD_SESSION", "1");
+    let launched = json_of(command);
+    assert_eq!(launched["started"], true);
+    let session = &launched["session"];
+    assert_eq!(
+        *session,
+        json!({
+            "id": session["id"], "agent": "claude", "place": "background",
+            "directory": user.work(), "name": "Fixer", "label": "fix", "state": "alive",
+            "activity": "busy", "started_at": session["started_at"],
+        })
+    );
+
+    let started = user.started("bg1");
+    assert_eq!(
+        started.arguments,
+        [
+            "--bg",
+            "--name",
+            "Fixer",
+            "--model",
+            "opus",
+            "--permission-mode",
+            "plan",
+            "--",
+            prompt,
+        ]
+    );
+    assert_eq!(started.directory, user.work());
+    assert_eq!(started.child, "removed");
+
+    // The label's session answers a second launch.
+    let again = json_of(user.launch_command(&["--label", "fix"]));
+    assert_eq!(again["started"], false);
+    assert_eq!(again["session"]["id"], session["id"]);
+    let starts = user.commands().iter().filter(|c| *c == "--bg").count();
+    assert_eq!(starts, 1);
+}
+
+/// Claude's start leaves a service behind that may hold its output open.
+#[test]
+fn a_background_launch_does_not_wait_for_what_claude_leaves_running() {
+    let user = User::new();
+    let helper = user.dir.path().join("helper");
+    user.on(
+        "--bg",
+        &format!(
+            "/bin/sleep 60 &\nprintf '%s' \"$!\" >'{}'\n",
+            helper.display()
+        ),
+    );
+    let started = Instant::now();
+    user.launch(&[]);
+    let took = started.elapsed();
+    let pid = std::fs::read_to_string(helper).unwrap();
+    assert!(is_running(&pid), "the helper was ended");
+    let pid = rustix::process::Pid::from_raw(pid.parse().unwrap()).unwrap();
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+    assert!(took < DEADLINE, "{took:?}");
+}
+
+#[test]
+fn list_shows_both_places_with_the_activity_claude_reports() {
+    let Some(fx) = Fixture::new() else { return };
+    let first = fx.launch(&["--name", "Front"]);
+    let second = fx.launch(&[]);
+    let third = fx.user.launch(&["--name", "Back"]);
+    let fourth = fx.user.launch(&[]);
+    assert_eq!(first["activity"], "unknown");
+    assert_eq!(third["activity"], "busy");
+    fx.user.report(
+        id_of(&first),
+        &json!({ "sessionId": first["id"], "pid": 1, "status": "waiting" }),
+    );
+    fx.user.report(
+        "bg2",
+        &json!({ "id": "bg2", "sessionId": "full-2", "state": "blocked" }),
+    );
+
+    let row = |session: &Value, activity: &str| {
+        let mut session = session.clone();
+        session["activity"] = json!(activity);
+        session
+    };
+    fx.user.forget_calls();
+    assert_eq!(
+        fx.list(),
+        [
+            row(&first, "waiting"),
+            row(&second, "unknown"),
+            row(&third, "busy"),
+            row(&fourth, "waiting"),
+        ]
+    );
+    // However many sessions there are, Claude is asked once.
+    assert_eq!(fx.user.calls(), ["agents|--json|--all|"]);
+    let out = fx.user.agent(&["list"]).output().unwrap();
+    let table = text(&out.stdout);
+    for shown in ["Front", "Back", "background", "tmux", "busy", "waiting"] {
+        assert!(table.contains(shown), "{table}");
+    }
+
+    for script in ["echo 'no luck' >&2\nexit 1\n", "echo '{'\nexit 0\n"] {
+        fx.user.on("agents", script);
+        let mut command = fx.user.agent(&["list", "--format", "json"]);
+        let out = command.output().unwrap();
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+        for (place, state) in [("tmux", "alive"), ("background", "unknown")] {
+            let sessions = listed["sessions"].as_array().unwrap();
+            let there: Vec<_> = sessions.iter().filter(|s| s["place"] == place).collect();
+            assert_eq!(there.len(), 2);
+            for session in there {
+                assert_eq!(session["state"], state, "{session}");
+                assert_eq!(session["activity"], "unknown", "{session}");
+            }
+        }
+        let warned = text(&out.stderr);
+        assert_eq!(warned.matches("cannot be listed").count(), 1, "{warned}");
+    }
+}
+
+#[test]
+fn a_launch_and_a_focus_in_tmux_do_not_ask_for_the_listing() {
+    let Some(fx) = Fixture::new() else { return };
+    let session = fx.launch(&["--name", "Fixer"]);
+    fx.user.started(id_of(&session));
+    json_of(fx.agent(&["focus", "Fixer"]));
+    assert_eq!(fx.server.current_window("main"), "Fixer");
+    assert_eq!(fx.user.commands(), ["--session-id"]);
+}
+
+#[test]
+fn focus_on_a_background_session_prints_how_to_attach() {
+    let user = User::new();
+    let session = user.launch(&["--name", "Fixer"]);
+    let mut expected = session.clone();
+    expected["command"] = json!("claude attach bg1");
+    assert_eq!(json_of(user.agent(&["focus", id_of(&session)])), expected);
+    let out = user.agent(&["focus", "Fixer"]).output().unwrap();
+    let said = text(&out.stdout);
+    assert!(said.contains("claude attach bg1"), "{said}");
+    assert!(!user.commands().contains(&"attach".to_string()));
+}
+
+#[test]
+fn stop_of_a_background_session_leaves_its_worktree_and_branch() {
+    let user = User::new();
+    let repo = user.dir.path().join("repo");
+    let worktree = user.directory("tree");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| user.sandbox.git(&repo, args).unwrap();
+    git(&["init", "--quiet"]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "start"]);
+    git(&["worktree", "add", "--quiet", "-b", "fix", &worktree]);
+    let unsaved = Path::new(&worktree).join("unsaved");
+    std::fs::write(&unsaved, "x").unwrap();
+    let launch = ["launch", "--dir", &worktree, "--prompt", "fix it"];
+    let session = json_of(user.agent(&launch))["session"].clone();
+
+    let mut expected = session.clone();
+    expected["state"] = json!("gone");
+    expected["activity"] = json!("unknown");
+    expected["stopped"] = json!(true);
+    assert_eq!(json_of(user.agent(&["stop", id_of(&session)])), expected);
+
+    assert_eq!(std::fs::read_to_string(&unsaved).unwrap(), "x");
+    let listed = git(&["worktree", "list", "--porcelain"]);
+    assert!(listed.contains(&worktree), "{listed}");
+    git(&["rev-parse", "--verify", "--quiet", "refs/heads/fix"]);
+    assert_eq!(user.list(), Vec::<Value>::new());
+    assert!(user.calls().contains(&"stop|bg1|".to_string()));
+    assert!(!user.commands().contains(&"rm".to_string()));
+}
+
+/// Waits as long as `stop` does for a session to end.
+#[test]
+fn stop_keeps_the_record_of_a_background_session_that_does_not_end() {
+    let user = User::new();
+    let session = user.launch(&["--name", "Fixer"]);
+    user.on("stop", "echo 'it broke' >&2\nexit 1\n");
+    let said = refusal_of(user.agent(&["stop", "Fixer"]));
+    assert!(said.contains(id_of(&session)), "{said}");
+    assert!(said.contains("it broke"), "{said}");
+    assert_eq!(user.list(), [session]);
+}
+
+#[test]
+fn a_directory_that_is_not_trusted_is_refused_with_how_to_accept_it() {
+    let user = User::new();
+    for (redirect, status) in [("", 0), ("", 1), (">&2", 0), (">&2", 1)] {
+        let refuse = |words: &str| {
+            let script = format!("echo '{words}' {redirect}\nexit {status}\n");
+            user.on("--bg", &script);
+            let said = refusal_of(user.launch_command(&[]));
+            assert_eq!(user.records(), Vec::<PathBuf>::new(), "{said}");
+            said
+        };
+        let said = refuse("Workspace not trusted. Run claude there first.");
+        assert!(said.contains(&user.work()), "{said}");
+        assert!(said.contains("run `claude` there once"), "{said}");
+        assert!(said.contains("accept the trust prompt"), "{said}");
+
+        let said = refuse("The home directory is trusted one session at a time.");
+        assert!(said.contains(&user.work()), "{said}");
+        assert!(said.contains("--place tmux"), "{said}");
+
+        let said = refuse("Workspace not trusted: /x could not be resolved on disk");
+        assert!(said.contains("could not be resolved on disk"), "{said}");
+        assert!(!said.contains("accept the trust prompt"), "{said}");
+    }
+    assert!(user.commands().iter().all(|command| command == "--bg"));
+}
+
+#[test]
+fn a_start_that_claude_does_not_confirm_keeps_its_record_until_it_is_stopped() {
+    let user = User::new();
+    user.on("--bg", "echo 'something new' >&2\nexit 1\n");
+    let said = refusal_of(user.launch_command(&["--label", "fix"]));
+    assert!(said.contains("something new"), "{said}");
+    assert!(said.contains("was not started"), "{said}");
+    assert_eq!(user.records(), Vec::<PathBuf>::new());
+
+    user.on("--bg", "echo 'something new'\nexit 0\n");
+    let said = refusal_of(user.launch_command(&["--label", "fix"]));
+    assert!(said.contains("something new"), "{said}");
+    assert!(said.contains("rdm agent stop"), "{said}");
+    let listed = user.list();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["state"], "unknown");
+
+    // It may be running, so its label is not given to another.
+    user.forget_calls();
+    let said = refusal_of(user.launch_command(&["--label", "fix"]));
+    assert!(said.contains(id_of(&listed[0])), "{said}");
+
+    let mut command = user.agent(&["stop", "fix", "--format", "json"]);
+    let out = command.output().unwrap();
+    let warned = text(&out.stderr);
+    assert!(out.status.success(), "{warned}");
+    assert!(warned.contains("claude agents"), "{warned}");
+    let stopped: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(stopped["stopped"], false);
+    assert_eq!(stopped["state"], "unknown");
+    assert_eq!(user.records(), Vec::<PathBuf>::new());
+    assert!(!user.commands().contains(&"stop".to_string()));
+}
+
+#[test]
+fn a_background_session_of_another_claude_configuration_is_unknown() {
+    let user = User::new();
+    let session = user.launch(&["--name", "Fixer"]);
+    let other = |args: &[&str]| {
+        let mut command = user.agent(args);
+        command.env("CLAUDE_CONFIG_DIR", user.dir.path().join("other"));
+        command
+    };
+    let out = other(&["list", "--format", "json"]).output().unwrap();
+    let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(listed["sessions"][0]["state"], "unknown");
+    let warned = text(&out.stderr);
+    assert!(warned.contains("CLAUDE_CONFIG_DIR"), "{warned}");
+    let said = refusal_of(other(&["stop", "Fixer"]));
+    assert!(said.contains("CLAUDE_CONFIG_DIR"), "{said}");
+    assert_eq!(user.list(), [session]);
 }

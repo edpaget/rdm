@@ -1498,8 +1498,10 @@ compositions behind its local operations (`worktree.add`, `worktree.list`,
 `worktree.throwaway`, `worktree.throwaway-remove` and `verify.run`), which
 the `rdm worktree` and `rdm verify run` commands run; its other
 operations read git only through the host's workspace ports.
-`rdm-ext-agents` runs `tmux` for its local operations, keeps its records in
-the user's state directory and uses `rdm-core` only in its tests:
+`rdm-ext-agents` also depends on `rdm-process`, to run an agent's program with
+a time limit. Its local operations run `tmux` and `claude`, keep their records
+in the user's state directory and read the `[agents]` table of the global
+configuration:
 
 | Crate | Feature | Operations |
 |---|---|---|
@@ -1811,9 +1813,9 @@ rows, run on two copies of one seeded repo).
 | tour | JSON read; source, with `--on` the item's worktree | `tour.show` | citations |
 | describe | JSON read | `describe.show` | projects |
 | agent-config | local: writes the guide, skills, plugin tree, agents or starter guidance into a consumer's repo; needs no plan repo | `agent-config.emit` | agent-config |
-| agent launch | local: opens an agent in a tmux window; needs no plan repo | `agent.launch` | agents |
+| agent launch | local: starts an agent in a tmux window or in the background; needs no plan repo | `agent.launch` | agents |
 | agent list | local read; needs no plan repo | `agent.list` | agents |
-| agent focus | local: selects a session's window; needs no plan repo | `agent.focus` | agents |
+| agent focus | local: selects a session's window, or says how to attach to it; needs no plan repo | `agent.focus` | agents |
 | agent stop | local: ends a session; needs no plan repo | `agent.stop` | agents |
 | status | JSON read (bare) | `repo.status` | rdm-host |
 | commit | git commit (bare JSON) | `repo.commit` | rdm-host |

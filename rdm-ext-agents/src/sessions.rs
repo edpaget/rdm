@@ -4,12 +4,18 @@
 use std::path::Path;
 use std::time::Duration;
 
+use rdm_core::root::GlobalConfigText;
 use rdm_kernel::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{LaunchOption, LaunchRequest};
-use crate::place::{Located, Place, Start, State};
+use crate::agent::claude::Claude;
+use crate::agent::{Activity, LaunchOption, LaunchRequest};
+use crate::config::Defaults;
+use crate::place::background::Background;
+use crate::place::tmux::Tmux;
+use crate::place::{Handle, Located, Place, Start, StartError, Started, State, Stopped};
 use crate::registry::Registry;
+use crate::reports::Listings;
 use crate::state::{RECORD_VERSION, Record, Skipped, StateDirectory};
 use crate::{Environment, Error, Result};
 
@@ -34,12 +40,15 @@ pub struct Session {
     pub label: Option<String>,
     /// `alive`, `gone` or `unknown`.
     pub state: String,
+    /// `busy`, `waiting`, `idle` or `unknown`: what an alive session is doing,
+    /// as far as its agent was asked and says so.
+    pub activity: String,
     /// When it was launched.
     pub started_at: Timestamp,
 }
 
 impl Session {
-    fn new(record: &Record, state: &State) -> Session {
+    fn new(record: &Record, state: &State, activity: Activity) -> Session {
         Session {
             id: record.id.clone(),
             agent: record.agent.clone(),
@@ -48,6 +57,7 @@ impl Session {
             name: record.name.clone(),
             label: record.label.clone(),
             state: state.name().to_string(),
+            activity: activity.name().to_string(),
             started_at: record.started_at,
         }
     }
@@ -68,10 +78,10 @@ pub struct Launch {
     pub model: Option<String>,
     /// The permission mode to start in.
     pub permission_mode: Option<String>,
-    /// The agent's name.
-    pub agent: String,
-    /// The place's name.
-    pub place: String,
+    /// The agent's name; the default one when `None`.
+    pub agent: Option<String>,
+    /// The place's name; the default one when `None`.
+    pub place: Option<String>,
 }
 
 /// Something the caller should know although the command went on.
@@ -88,23 +98,28 @@ pub struct Sessions<'a> {
     registry: &'a Registry,
     state: &'a StateDirectory,
     environment: &'a Environment,
+    config: &'a dyn Fn() -> GlobalConfigText,
     lock_wait: Duration,
     notices: Vec<Notice>,
 }
 
 impl<'a> Sessions<'a> {
-    /// The sessions recorded in `state`, in the places of `registry`.
+    /// The sessions recorded in `state`, in the places of `registry`. `config`
+    /// reads the user's configuration file, which only a launch without an
+    /// agent or a place needs.
     #[must_use]
     pub fn new(
         registry: &'a Registry,
         state: &'a StateDirectory,
         environment: &'a Environment,
+        config: &'a dyn Fn() -> GlobalConfigText,
         lock_wait: Duration,
     ) -> Sessions<'a> {
         Sessions {
             registry,
             state,
             environment,
+            config,
             lock_wait,
             notices: Vec::new(),
         }
@@ -119,15 +134,17 @@ impl<'a> Sessions<'a> {
     /// Starts a session, unless a running one has the same label: that one is
     /// then the answer, with `false`.
     ///
-    /// Everything that can be refused is, before anything starts. The record
-    /// is written before the session and removed when that fails, so a
+    /// Everything that rdm itself can refuse is, before anything starts. The
+    /// record is written before the session and removed when that fails, so a
     /// launcher that is killed in between leaves no session `list` cannot
-    /// find.
+    /// find. The lock is held until the place has answered, which another
+    /// launch may see as [`Error::Busy`].
     ///
     /// # Errors
     ///
-    /// No session is left running or recorded then, unless the message of
-    /// [`Error::StartFailed`] or a notice says that one may be.
+    /// No session is left running or recorded then, unless the error is
+    /// [`Error::StartUndecided`], or the message of [`Error::StartFailed`] or a
+    /// notice says that one may be.
     ///
     /// Of the input:
     ///
@@ -146,6 +163,12 @@ impl<'a> Sessions<'a> {
     /// - [`Error::SingleWordPrompt`] when the prompt is one lowercase word,
     ///   which the agent could take for one of its subcommands;
     /// - [`Error::UnknownPermissionMode`] when the agent has no such mode.
+    ///
+    /// Of the defaults, when no agent or no place was given:
+    ///
+    /// - [`Error::UnreadableConfig`] when the user's configuration file exists
+    ///   but cannot be read or parsed;
+    /// - [`Error::UnusableDefault`] when it names no agent or place there is.
     ///
     /// Of the records:
     ///
@@ -170,10 +193,15 @@ impl<'a> Sessions<'a> {
     ///   place would run it through a shell;
     /// - [`Error::PromptTooLong`] when the command, with the prompt in it, is
     ///   longer than the place takes;
+    /// - [`Error::DirectoryNotTrusted`] when the agent refused because the
+    ///   user has not trusted the directory;
     /// - [`Error::StartFailed`] when the place could not be asked, or did not
-    ///   start the session for another reason.
+    ///   start the session for another reason;
+    /// - [`Error::StartUndecided`] when the session may be running, but nobody
+    ///   can say so: its record stays.
     pub fn launch(&mut self, cwd: &Path, launch: &Launch) -> Result<(Session, bool)> {
         check_input(launch)?;
+        let (agent, place) = self.chosen(launch)?;
         let directory = resolve_directory(cwd, &launch.directory)?;
         let options: Vec<LaunchOption> = [
             (LaunchOption::Model, launch.model.is_some()),
@@ -185,30 +213,32 @@ impl<'a> Sessions<'a> {
         .into_iter()
         .filter_map(|(option, given)| given.then_some(option))
         .collect();
-        let (agent, place) = self.registry.pair(&launch.agent, &launch.place, &options)?;
+        let (agent, place) = self.registry.pair(&agent, &place, &options)?;
         let id = uuid::Uuid::new_v4().to_string();
-        let arguments = agent.arguments(&LaunchRequest {
+        let request = LaunchRequest {
             id: &id,
             prompt: &launch.prompt,
             name: launch.name.as_deref(),
             model: launch.model.as_deref(),
             permission_mode: launch.permission_mode.as_deref(),
-        })?;
+        };
+        let arguments = place.arguments(agent, &request)?;
 
+        let listings = Listings::new(self.environment);
         let _lock = self.state.lock(self.lock_wait)?;
         let ended = match &launch.label {
-            Some(label) => match self.holders(label)? {
+            Some(label) => match self.holders(label, &listings)? {
                 Holders::Running(session) => return Ok((session, false)),
                 Holders::Ended(records) => records,
             },
             None => Vec::new(),
         };
-        let handle = place.check()?;
+        let handle = place.check(agent)?;
         let program = crate::path::find(agent.program(), self.environment.path.as_deref())
             .ok_or_else(|| Error::ProgramMissing {
                 program: agent.program().to_string(),
             })?;
-        let record = Record {
+        let mut record = Record {
             version: RECORD_VERSION,
             id,
             agent: agent.name().to_string(),
@@ -220,21 +250,78 @@ impl<'a> Sessions<'a> {
             handle,
         };
         self.state.write(&record)?;
-        let started = place.start(&Start {
-            session: located(&record),
+        let start = Start {
+            session: self.located(&record),
             directory: &record.directory,
             program: &program,
             arguments: &arguments,
             window_name: record.name.as_deref().unwrap_or(agent.name()),
-        });
-        if let Err(err) = started {
-            self.forget(&record.id);
-            return Err(err);
+        };
+        let (handle, outcome) = match place.start(&start, &listings) {
+            Ok(Started { handle, state }) => (handle, Ok(state)),
+            Err(StartError::Undecided { handle, reason }) => (handle, Err(reason)),
+            Err(StartError::NotStarted(err)) => {
+                self.forget(&record.id);
+                return Err(err);
+            }
+        };
+        if handle != record.handle {
+            record.handle = handle;
+            self.complete(&record);
         }
         for old in ended {
             self.forget(&old.id);
         }
-        Ok((Session::new(&record, &State::Alive), true))
+        let state = outcome.map_err(|reason| Error::StartUndecided {
+            id: record.id.clone(),
+            reason,
+        })?;
+        if let Some(reason) = state.unknown() {
+            self.notices.push(state_unknown(&record.id, reason));
+        }
+        let activity = self.activity_at_hand(&record, &state, &listings);
+        Ok((Session::new(&record, &state, activity), true))
+    }
+
+    /// The agent and the place of `launch`: what it names, or else what the
+    /// user's configuration does, or else Claude, in tmux when the caller is
+    /// in it and in the background when not.
+    fn chosen(&mut self, launch: &Launch) -> Result<(String, String)> {
+        let defaults = if launch.agent.is_some() && launch.place.is_some() {
+            Defaults::default()
+        } else {
+            Defaults::read(
+                &(self.config)(),
+                &self.registry.agent_names(),
+                &self.registry.place_names(),
+            )?
+        };
+        for key in defaults.unknown_keys {
+            self.notices.push(Notice {
+                code: "unknown-config-key",
+                message: format!(
+                    "ignored `{key}` in the global configuration: rdm has no such key"
+                ),
+            });
+        }
+        let in_tmux = self
+            .environment
+            .tmux
+            .as_ref()
+            .is_some_and(|tmux| !tmux.is_empty());
+        let place = if in_tmux {
+            Tmux::NAME
+        } else {
+            Background::NAME
+        };
+        Ok((
+            (launch.agent.clone())
+                .or(defaults.agent)
+                .unwrap_or_else(|| Claude::NAME.to_string()),
+            (launch.place.clone())
+                .or(defaults.place)
+                .unwrap_or_else(|| place.to_string()),
+        ))
     }
 
     /// Every recorded session, oldest first, each asked about now.
@@ -243,33 +330,43 @@ impl<'a> Sessions<'a> {
     ///
     /// [`Error::State`] when the directory of the records exists but cannot be
     /// listed. A record that cannot be read is left out, and a state that
-    /// cannot be found out is `unknown`; either is a notice, not an error.
+    /// cannot be found out is `unknown`, as is an activity; each is a notice,
+    /// not an error.
     pub fn list(&mut self) -> Result<Vec<Session>> {
         let records = self.records()?;
-        let states = self.states(&records);
-        let mut told: Vec<&String> = Vec::new();
+        let listings = Listings::new(self.environment);
+        let states = self.states(&records, &listings);
+        let mut told: Vec<String> = Vec::new();
         for (record, state) in records.iter().zip(&states) {
-            if let State::Unknown(reason) = state
-                && !told.contains(&reason)
+            if let Some(reason) = state.unknown()
+                && !told.iter().any(|known| known == reason)
             {
-                told.push(reason);
-                self.notices.push(Notice {
-                    code: "state-unknown",
-                    message: format!(
-                        "cannot tell whether session {} is running: {reason}",
-                        record.id
-                    ),
-                });
+                told.push(reason.to_string());
+                self.notices.push(state_unknown(&record.id, reason));
             }
         }
-        Ok(records
-            .iter()
-            .zip(&states)
-            .map(|(record, state)| Session::new(record, state))
-            .collect())
+        let mut sessions = Vec::new();
+        for (record, state) in records.iter().zip(&states) {
+            let activity = self
+                .activity(record, state, &listings)
+                .unwrap_or_else(|reason| {
+                    if !told.contains(&reason) {
+                        self.notices.push(Notice {
+                            code: "activity-unknown",
+                            message: format!("cannot tell what the sessions are doing: {reason}"),
+                        });
+                        told.push(reason);
+                    }
+                    Activity::Unknown
+                });
+            sessions.push(Session::new(record, state, activity));
+        }
+        Ok(sessions)
     }
 
-    /// Brings the session `selector` names to the front.
+    /// Brings the session `selector` names to the front. One in a place
+    /// without a front stays where it is, and the answer has the command that
+    /// attaches to it, which is not run.
     ///
     /// # Errors
     ///
@@ -283,31 +380,40 @@ impl<'a> Sessions<'a> {
     ///   running, or the registry has no such place;
     /// - [`Error::FocusFailed`] when it is running, but its place could not
     ///   bring it to the front.
-    pub fn focus(&mut self, selector: &str) -> Result<Session> {
-        let (record, state) = self.select(selector)?.ok_or(Error::SessionNotFound {
-            session: selector.to_string(),
-        })?;
+    pub fn focus(&mut self, selector: &str) -> Result<(Session, Option<String>)> {
+        let listings = Listings::new(self.environment);
+        let (record, state) = self
+            .select(selector, &listings)?
+            .ok_or(Error::SessionNotFound {
+                session: selector.to_string(),
+            })?;
         match &state {
             State::Alive => {}
             State::Gone => return Err(Error::SessionGone { id: record.id }),
-            State::Unknown(reason) => {
+            State::Unknown(reason) | State::Unconfirmed(reason) => {
                 return Err(Error::SessionUnknown {
                     id: record.id,
                     reason: reason.clone(),
                 });
             }
         }
-        if let Some(message) = self.place_of(&record)?.focus(located(&record))? {
+        let focused = self.place_of(&record)?.focus(self.located(&record))?;
+        if let Some(message) = focused.message {
             self.notices.push(Notice {
                 code: "partly-focused",
                 message,
             });
         }
-        Ok(Session::new(&record, &state))
+        let activity = self.activity_at_hand(&record, &state, &listings);
+        Ok((Session::new(&record, &state, activity), focused.command))
     }
 
     /// Ends the session `selector` names and removes its record, never its
     /// directory: `false` when it had ended before.
+    ///
+    /// A session whose start was never confirmed can be cleared this way. When
+    /// nobody can say that it ended either, the answer is `false` with the
+    /// state `unknown`, and a notice says where to look for it.
     ///
     /// # Errors
     ///
@@ -324,15 +430,20 @@ impl<'a> Sessions<'a> {
     ///   to end it, or the place cannot say that it is not;
     /// - [`Error::State`] when the lock cannot be taken or the records cannot
     ///   be listed, and also when the record cannot be removed: the session
-    ///   **has ended** by then.
+    ///   **has ended** by then, unless its start was never confirmed.
     pub fn stop(&mut self, selector: &str) -> Result<(Session, bool)> {
         let _lock = self.state.lock(self.lock_wait)?;
-        let (record, state) = self.select(selector)?.ok_or(Error::NotLaunched {
-            session: selector.to_string(),
-        })?;
+        let listings = Listings::new(self.environment);
+        let (record, state) = self
+            .select(selector, &listings)?
+            .ok_or(Error::NotLaunched {
+                session: selector.to_string(),
+            })?;
         let stopped = match state {
-            State::Alive => self.place_of(&record)?.stop(located(&record))?,
-            State::Gone => false,
+            State::Alive | State::Unconfirmed(_) => self
+                .place_of(&record)?
+                .stop(self.located(&record), &listings)?,
+            State::Gone => Stopped::AlreadyEnded,
             State::Unknown(reason) => {
                 return Err(Error::SessionUnknown {
                     id: record.id,
@@ -341,26 +452,41 @@ impl<'a> Sessions<'a> {
             }
         };
         self.state.remove(&record.id)?;
-        Ok((Session::new(&record, &State::Gone), stopped))
+        let state = match &stopped {
+            Stopped::Ended | Stopped::AlreadyEnded => State::Gone,
+            Stopped::Unconfirmed(reason) => {
+                self.notices.push(Notice {
+                    code: "stop-unconfirmed",
+                    message: format!("{reason}. Its record is removed"),
+                });
+                State::Unconfirmed(reason.clone())
+            }
+        };
+        Ok((
+            Session::new(&record, &state, Activity::Unknown),
+            stopped == Stopped::Ended,
+        ))
     }
 
     /// The sessions with `label`: the one that is running, or the records of
     /// those that have all ended.
-    fn holders(&self, label: &str) -> Result<Holders> {
+    fn holders(&self, label: &str, listings: &Listings<'_>) -> Result<Holders> {
         let (records, skipped) = self.state.read()?;
         let records: Vec<Record> = records
             .into_iter()
             .filter(|record| record.label.as_deref() == Some(label))
             .collect();
-        let states = self.states(&records);
+        let states = self.states(&records, listings);
         if let Some(index) = states.iter().position(|state| *state == State::Alive) {
+            let activity = self.activity_at_hand(&records[index], &State::Alive, listings);
             return Ok(Holders::Running(Session::new(
                 &records[index],
                 &State::Alive,
+                activity,
             )));
         }
         for (record, state) in records.iter().zip(states) {
-            if let State::Unknown(reason) = state {
+            if let State::Unknown(reason) | State::Unconfirmed(reason) = state {
                 return Err(Error::LabelUndecided {
                     label: label.to_string(),
                     id: record.id.clone(),
@@ -381,7 +507,11 @@ impl<'a> Sessions<'a> {
     /// The session `selector` names, and its state. It is matched with the
     /// ids, then the labels, then the names; of several matches the one that
     /// is alive is meant.
-    fn select(&mut self, selector: &str) -> Result<Option<(Record, State)>> {
+    fn select(
+        &mut self,
+        selector: &str,
+        listings: &Listings<'_>,
+    ) -> Result<Option<(Record, State)>> {
         let records = self.records()?;
         let by: [fn(&Record) -> Option<&str>; 3] = [
             |record| Some(&record.id),
@@ -398,7 +528,7 @@ impl<'a> Sessions<'a> {
         }) else {
             return Ok(None);
         };
-        let states = self.states(&matches);
+        let states = self.states(&matches, listings);
         let mut found: Vec<(Record, State)> = matches.into_iter().zip(states).collect();
         if found.iter().any(|(_, state)| *state == State::Alive) {
             found.retain(|(_, state)| *state == State::Alive);
@@ -424,7 +554,7 @@ impl<'a> Sessions<'a> {
     }
 
     /// The state of each of `records`, asking each place once.
-    fn states(&self, records: &[Record]) -> Vec<State> {
+    fn states(&self, records: &[Record], listings: &Listings<'_>) -> Vec<State> {
         let mut states: Vec<Option<State>> = vec![None; records.len()];
         for index in 0..records.len() {
             if states[index].is_some() {
@@ -434,9 +564,9 @@ impl<'a> Sessions<'a> {
             let here: Vec<usize> = (index..records.len())
                 .filter(|other| records[*other].place == *name)
                 .collect();
-            let asked: Vec<Located<'_>> = here.iter().map(|i| located(&records[*i])).collect();
+            let asked: Vec<Located<'_>> = here.iter().map(|i| self.located(&records[*i])).collect();
             let answers = match self.registry.place(name) {
-                Some(place) => place.states(&asked),
+                Some(place) => place.states(&asked, listings),
                 None => vec![State::Unknown(no_place(name)); asked.len()],
             };
             for (index, answer) in here.into_iter().zip(answers) {
@@ -447,6 +577,73 @@ impl<'a> Sessions<'a> {
             .into_iter()
             .map(|state| state.unwrap_or_else(|| State::Unknown("its place did not say".into())))
             .collect()
+    }
+
+    /// What the session of `record` is doing, or why its agent's listing
+    /// cannot be had. It is asked for only when the session is alive.
+    fn activity(
+        &self,
+        record: &Record,
+        state: &State,
+        listings: &Listings<'_>,
+    ) -> std::result::Result<Activity, String> {
+        let agent = self.registry.agent(&record.agent);
+        let Some(agent) = agent.filter(|_| *state == State::Alive) else {
+            return Ok(Activity::Unknown);
+        };
+        let Some(listing) = listings.of(agent) else {
+            return Ok(Activity::Unknown);
+        };
+        let entries = listing.as_ref().as_ref().map_err(String::clone)?;
+        let entry = entries.iter().find(|entry| match &record.handle {
+            Handle::Tmux { .. } => entry.session_id.as_deref() == Some(&record.id),
+            Handle::Background { id, .. } => id.is_some() && entry.background_id == *id,
+        });
+        Ok(entry.map_or(Activity::Unknown, |entry| entry.activity))
+    }
+
+    /// The [`activity`](Self::activity) of a session whose state came from the
+    /// listing. A launch and a focus do not wait for the listing only to
+    /// report it, so it is unknown for any other.
+    fn activity_at_hand(
+        &self,
+        record: &Record,
+        state: &State,
+        listings: &Listings<'_>,
+    ) -> Activity {
+        match record.handle {
+            Handle::Background { .. } => self
+                .activity(record, state, listings)
+                .unwrap_or(Activity::Unknown),
+            Handle::Tmux { .. } => Activity::Unknown,
+        }
+    }
+
+    fn located<'r>(&self, record: &'r Record) -> Located<'r>
+    where
+        'a: 'r,
+    {
+        Located {
+            id: &record.id,
+            handle: &record.handle,
+            agent: self.registry.agent(&record.agent),
+        }
+    }
+
+    /// Stores what the start added to `record`. The session stands when that
+    /// fails, so the caller is told what the agent calls it.
+    fn complete(&mut self, record: &Record) {
+        if let Err(err) = self.state.write(record) {
+            self.notices.push(Notice {
+                code: "record-incomplete",
+                message: format!(
+                    "the record of session {} could not be completed, so `rdm agent` will not \
+                     find what runs; the agent calls it `{}`: {err}",
+                    record.id,
+                    record.handle.agents_id().unwrap_or("unknown")
+                ),
+            });
+        }
     }
 
     fn place_of(&self, record: &Record) -> Result<&'a dyn Place> {
@@ -478,10 +675,10 @@ enum Holders {
     Ended(Vec<Record>),
 }
 
-fn located(record: &Record) -> Located<'_> {
-    Located {
-        id: &record.id,
-        handle: &record.handle,
+fn state_unknown(id: &str, reason: &str) -> Notice {
+    Notice {
+        code: "state-unknown",
+        message: format!("cannot tell whether session {id} is running: {reason}"),
     }
 }
 
@@ -543,7 +740,7 @@ fn resolve_directory(cwd: &Path, directory: &str) -> Result<String> {
 mod tests {
     use super::*;
     use crate::agent::Agent;
-    use crate::place::Handle;
+    use crate::place::Focused;
     use std::cell::RefCell;
     use std::ffi::OsString;
     use std::os::unix::fs::PermissionsExt;
@@ -556,6 +753,21 @@ mod tests {
         states: Vec<(String, State)>,
         calls: Vec<String>,
         fails: bool,
+        /// The answer to the next start.
+        start: Option<Answer>,
+        /// The answer to every stop, if not that it ended the session.
+        stopped: Option<Stopped>,
+    }
+
+    type Answer = Box<dyn FnOnce() -> std::result::Result<Started, StartError>>;
+
+    /// A handle that a place completed at the start.
+    fn completed() -> Handle {
+        Handle::Background {
+            id: Some("0a1b".to_string()),
+            listed: false,
+            store: None,
+        }
     }
 
     struct FakePlace {
@@ -568,27 +780,37 @@ mod tests {
             self.name
         }
 
-        fn check(&self) -> Result<Handle> {
+        fn check(&self, _agent: &dyn Agent) -> Result<Handle> {
             Ok(Handle::Tmux {
                 socket: "the same for all".to_string(),
             })
         }
 
-        fn start(&self, start: &Start<'_>) -> Result<()> {
+        fn start(
+            &self,
+            start: &Start<'_>,
+            _listings: &Listings<'_>,
+        ) -> std::result::Result<Started, StartError> {
             let mut world = self.world.borrow_mut();
             world.calls.push(format!("start {}", start.window_name));
             if world.fails {
-                return Err(Error::StartFailed {
+                return Err(StartError::NotStarted(Error::StartFailed {
                     reason: "no".to_string(),
-                });
+                }));
+            }
+            if let Some(answer) = world.start.take() {
+                return answer();
             }
             world
                 .states
                 .push((start.session.id.to_string(), State::Alive));
-            Ok(())
+            Ok(Started {
+                handle: start.session.handle.clone(),
+                state: State::Alive,
+            })
         }
 
-        fn states(&self, sessions: &[Located<'_>]) -> Vec<State> {
+        fn states(&self, sessions: &[Located<'_>], _listings: &Listings<'_>) -> Vec<State> {
             let world = self.world.borrow();
             sessions
                 .iter()
@@ -602,17 +824,20 @@ mod tests {
                 .collect()
         }
 
-        fn focus(&self, session: Located<'_>) -> Result<Option<String>> {
+        fn focus(&self, session: Located<'_>) -> Result<Focused> {
             let mut world = self.world.borrow_mut();
             world.calls.push(format!("focus {}", session.id));
-            Ok(Some("only in part".to_string()))
+            Ok(Focused {
+                command: Some("go there".to_string()),
+                message: Some("only in part".to_string()),
+            })
         }
 
-        fn stop(&self, session: Located<'_>) -> Result<bool> {
+        fn stop(&self, session: Located<'_>, _listings: &Listings<'_>) -> Result<Stopped> {
             let mut world = self.world.borrow_mut();
             world.calls.push(format!("stop {}", session.id));
             world.states.retain(|(id, _)| id != session.id);
-            Ok(true)
+            Ok(world.stopped.clone().unwrap_or(Stopped::Ended))
         }
     }
 
@@ -651,10 +876,18 @@ mod tests {
         registry: Registry,
         state: StateDirectory,
         environment: Environment,
+        /// Reads the user's configuration file.
+        config: Box<dyn Fn() -> GlobalConfigText>,
     }
 
     impl Fixture {
         fn new() -> Fixture {
+            Fixture::of(["near", "far"], ["here", "there"])
+        }
+
+        /// The same, with these names: the first agent runs in the first
+        /// place only, and the second in the second.
+        fn of(agents: [&'static str; 2], places: [&'static str; 2]) -> Fixture {
             let dir = tempfile::tempdir().unwrap();
             let program = dir.path().join("agent");
             std::fs::write(&program, "").unwrap();
@@ -681,16 +914,24 @@ mod tests {
             Fixture {
                 registry: Registry::new(
                     vec![
-                        agent("near", vec![LaunchOption::Model], "here"),
-                        agent("far", vec![], "there"),
+                        agent(agents[0], vec![LaunchOption::Model], places[0]),
+                        agent(agents[1], vec![], places[1]),
                     ],
-                    vec![place("here"), place("there")],
+                    vec![place(places[0]), place(places[1])],
                 ),
                 state: StateDirectory::locate(&environment).unwrap(),
                 environment,
                 world,
                 dir,
+                config: Box::new(|| panic!("nobody may need the configuration")),
             }
+        }
+
+        fn configure(&mut self, text: &'static str) {
+            self.config = Box::new(move || GlobalConfigText::Read {
+                path: "/c/config.toml".into(),
+                text: text.to_string(),
+            });
         }
 
         fn sessions(&self) -> Sessions<'_> {
@@ -698,6 +939,7 @@ mod tests {
                 &self.registry,
                 &self.state,
                 &self.environment,
+                &self.config,
                 Duration::ZERO,
             )
         }
@@ -732,8 +974,8 @@ mod tests {
         Launch {
             directory: ".".to_string(),
             prompt: "do it".to_string(),
-            agent: "near".to_string(),
-            place: "here".to_string(),
+            agent: Some("near".to_string()),
+            place: Some("here".to_string()),
             ..Launch::default()
         }
     }
@@ -757,8 +999,8 @@ mod tests {
         let fx = Fixture::new();
         let ask = |agent: &str, place: &str| {
             fx.launch(&Launch {
-                agent: agent.to_string(),
-                place: place.to_string(),
+                agent: Some(agent.to_string()),
+                place: Some(place.to_string()),
                 ..plain()
             })
             .unwrap_err()
@@ -766,8 +1008,8 @@ mod tests {
         let pairs = ["near in here", "far in there"];
         assert!(matches!(
             ask("near", "there"),
-            Error::UnsupportedPair { agent, place, pairs: listed }
-                if agent == "near" && place == "there" && listed == pairs
+            Error::UnsupportedPair { agent, place, places }
+                if agent == "near" && place == "there" && places == ["here"]
         ));
         assert!(matches!(
             ask("nobody", "here"),
@@ -780,6 +1022,180 @@ mod tests {
         assert!(fx.calls().is_empty() && fx.recorded().is_empty());
     }
 
+    /// What a launch without an agent and a place chooses.
+    fn chosen(fx: &Fixture) -> Result<(String, String)> {
+        let (session, _) = fx.launch(&Launch {
+            agent: None,
+            place: None,
+            ..plain()
+        })?;
+        Ok((session.agent, session.place))
+    }
+
+    #[test]
+    fn a_flag_wins_over_the_configuration_and_that_over_the_built_in_choice() {
+        let pair = |agent: &str, place: &str| (agent.to_string(), place.to_string());
+        let mut fx = Fixture::of(["claude", "other"], ["background", "tmux"]);
+        fx.config = Box::new(|| GlobalConfigText::Missing);
+        assert_eq!(chosen(&fx).unwrap(), pair("claude", "background"));
+        fx.environment.tmux = Some("".into());
+        assert_eq!(chosen(&fx).unwrap(), pair("claude", "background"));
+
+        fx.configure("[agents]\ndefault_agent = \"other\"\ndefault_place = \"tmux\"\n");
+        assert_eq!(chosen(&fx).unwrap(), pair("other", "tmux"));
+        let (session, _) = fx
+            .launch(&Launch {
+                agent: Some("claude".to_string()),
+                place: Some("background".to_string()),
+                ..plain()
+            })
+            .unwrap();
+        assert_eq!((session.agent, session.place), pair("claude", "background"));
+
+        let mut fx = Fixture::of(["claude", "other"], ["tmux", "background"]);
+        fx.environment.tmux = Some("/s,1,0".into());
+        fx.configure("");
+        assert_eq!(chosen(&fx).unwrap(), pair("claude", "tmux"));
+        fx.configure("[agents]\ndefault_agent = \"other\"\ndefault_place = \"background\"\n");
+        assert_eq!(chosen(&fx).unwrap(), pair("other", "background"));
+    }
+
+    #[test]
+    fn a_default_place_the_agent_does_not_support_is_refused_like_a_given_one() {
+        let mut fx = Fixture::new();
+        fx.configure("[agents]\ndefault_agent = \"near\"\ndefault_place = \"there\"\n");
+        assert!(matches!(
+            chosen(&fx),
+            Err(Error::UnsupportedPair { agent, place, places })
+                if agent == "near" && place == "there" && places == ["here"]
+        ));
+        assert!(fx.calls().is_empty() && fx.recorded().is_empty());
+    }
+
+    #[test]
+    fn a_broken_configuration_starts_nothing_and_does_not_matter_when_both_are_given() {
+        let mut fx = Fixture::new();
+        fx.configure("[agents]\ndefault_place = \"moon\"\n");
+        assert!(matches!(
+            chosen(&fx),
+            Err(Error::UnusableDefault { key, .. }) if key == "agents.default_place"
+        ));
+        fx.configure("[agents");
+        assert!(matches!(chosen(&fx), Err(Error::UnreadableConfig { .. })));
+        assert!(fx.calls().is_empty() && fx.recorded().is_empty());
+        fx.started(&plain());
+    }
+
+    #[test]
+    fn an_unknown_key_of_the_table_is_told() {
+        let mut fx = Fixture::new();
+        fx.configure("[agents]\ndefault_agent = \"near\"\ndefault_place = \"here\"\nzeta = 1\n");
+        let mut sessions = fx.sessions();
+        let launch = Launch {
+            agent: None,
+            ..plain()
+        };
+        sessions.launch(fx.dir.path(), &launch).unwrap();
+        let notices = sessions.into_notices();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].code, "unknown-config-key");
+        assert!(notices[0].message.contains("agents.zeta"));
+    }
+
+    #[test]
+    fn an_undecided_start_keeps_what_the_place_learned_and_blocks_the_label() {
+        let fx = Fixture::new();
+        fx.world.borrow_mut().start = Some(Box::new(|| {
+            Err(StartError::Undecided {
+                handle: completed(),
+                reason: "no answer".to_string(),
+            })
+        }));
+        let Err(Error::StartUndecided { id, reason }) = fx.launch(&labelled("fix")) else {
+            panic!("the start is undecided");
+        };
+        assert_eq!(reason, "no answer");
+        let (records, _) = fx.state.read().unwrap();
+        assert_eq!((&records[0].id, &records[0].handle), (&id, &completed()));
+
+        let unconfirmed = State::Unconfirmed("never seen".to_string());
+        fx.world.borrow_mut().states.push((id.clone(), unconfirmed));
+        assert_eq!(fx.sessions().list().unwrap()[0].state, "unknown");
+        assert!(matches!(
+            fx.launch(&labelled("fix")),
+            Err(Error::LabelUndecided { reason, .. }) if reason == "never seen"
+        ));
+        assert!(matches!(
+            fx.sessions().focus(&id),
+            Err(Error::SessionUnknown { .. })
+        ));
+
+        fx.world.borrow_mut().stopped = Some(Stopped::Unconfirmed("nobody knows".to_string()));
+        let mut sessions = fx.sessions();
+        let (session, stopped) = sessions.stop(&id).unwrap();
+        assert!(!stopped);
+        assert_eq!(session.state, "unknown");
+        let notices = sessions.into_notices();
+        assert_eq!(notices[0].code, "stop-unconfirmed");
+        assert!(notices[0].message.contains("nobody knows"));
+        assert!(fx.recorded().is_empty());
+        fx.started(&labelled("fix"));
+    }
+
+    #[test]
+    fn a_started_session_whose_state_is_unknown_is_told() {
+        let fx = Fixture::new();
+        fx.world.borrow_mut().start = Some(Box::new(|| {
+            Ok(Started {
+                handle: completed(),
+                state: State::Unknown("no answer".to_string()),
+            })
+        }));
+        let mut sessions = fx.sessions();
+        let (session, started) = sessions.launch(fx.dir.path(), &plain()).unwrap();
+        assert!(started);
+        assert_eq!(session.state, "unknown");
+        let notices = sessions.into_notices();
+        assert_eq!(notices[0].code, "state-unknown");
+        assert!(notices[0].message.contains("no answer"));
+        assert_eq!(fx.state.read().unwrap().0[0].handle, completed());
+    }
+
+    #[test]
+    fn a_handle_that_cannot_be_stored_leaves_the_outcome_and_is_told() {
+        let undecided = || {
+            Err(StartError::Undecided {
+                handle: completed(),
+                reason: "no answer".to_string(),
+            })
+        };
+        let started = || {
+            Ok(Started {
+                handle: completed(),
+                state: State::Alive,
+            })
+        };
+        let answers: [fn() -> std::result::Result<Started, StartError>; 2] = [started, undecided];
+        for (answer, is_started) in answers.into_iter().zip([true, false]) {
+            let fx = Fixture::new();
+            let records = fx.state.path().to_path_buf();
+            fx.world.borrow_mut().start = Some(Box::new(move || {
+                std::fs::remove_dir_all(&records).unwrap();
+                std::fs::write(&records, "").unwrap();
+                answer()
+            }));
+            let mut sessions = fx.sessions();
+            match sessions.launch(fx.dir.path(), &plain()) {
+                Ok((session, _)) => assert!(is_started && session.state == "alive"),
+                Err(Error::StartUndecided { .. }) => assert!(!is_started),
+                Err(err) => panic!("{err}"),
+            }
+            let notices = sessions.into_notices();
+            assert_eq!(notices[0].code, "record-incomplete");
+            assert!(notices[0].message.contains("`0a1b`"));
+        }
+    }
+
     #[test]
     fn an_option_the_agent_does_not_take_is_named_and_starts_nothing() {
         let fx = Fixture::new();
@@ -789,8 +1205,8 @@ mod tests {
         };
         let err = fx
             .launch(&Launch {
-                agent: "far".to_string(),
-                place: "there".to_string(),
+                agent: Some("far".to_string()),
+                place: Some("there".to_string()),
                 ..model.clone()
             })
             .unwrap_err();
@@ -926,7 +1342,10 @@ mod tests {
             sessions.focus("first"),
             Err(Error::SessionGone { id }) if id == first.id
         ));
-        assert_eq!(sessions.focus("second").unwrap(), second);
+        assert_eq!(
+            sessions.focus("second").unwrap(),
+            (second.clone(), Some("go there".to_string()))
+        );
         let (stopped, was_alive) = sessions.stop("second").unwrap();
         assert!(was_alive);
         assert_eq!((&stopped.id, stopped.state.as_str()), (&second.id, "gone"));
@@ -1002,12 +1421,12 @@ mod tests {
     fn a_session_is_selected_by_id_then_label_then_name() {
         let fx = Fixture::new();
         let by_name = fx.started(&named("fix"));
-        assert_eq!(fx.sessions().focus("fix").unwrap().id, by_name.id);
+        assert_eq!(fx.sessions().focus("fix").unwrap().0.id, by_name.id);
         let by_label = fx.started(&labelled("fix"));
-        assert_eq!(fx.sessions().focus("fix").unwrap().id, by_label.id);
+        assert_eq!(fx.sessions().focus("fix").unwrap().0.id, by_label.id);
         let by_id = fx.started(&named(&by_label.id));
-        assert_eq!(fx.sessions().focus(&by_label.id).unwrap().id, by_label.id);
-        assert_eq!(fx.sessions().focus(&by_id.id).unwrap().id, by_id.id);
+        assert_eq!(fx.sessions().focus(&by_label.id).unwrap().0.id, by_label.id);
+        assert_eq!(fx.sessions().focus(&by_id.id).unwrap().0.id, by_id.id);
 
         assert!(matches!(
             fx.sessions().focus("nothing"),
@@ -1032,7 +1451,7 @@ mod tests {
         let both = [first.id.clone(), second.id.clone()];
         assert_eq!(ambiguous(fx.sessions().stop("fix")), both);
         fx.set(&second.id, State::Gone);
-        assert_eq!(fx.sessions().focus("fix").unwrap().id, first.id);
+        assert_eq!(fx.sessions().focus("fix").unwrap().0.id, first.id);
         fx.set(&first.id, State::Gone);
         assert_eq!(ambiguous(fx.sessions().stop("fix")), both);
         assert_eq!(fx.calls(), [format!("focus {}", first.id)]);
