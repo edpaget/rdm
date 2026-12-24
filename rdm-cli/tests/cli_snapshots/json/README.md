@@ -139,5 +139,5 @@ differs from run to run is masked. Then commit the changed `.snap` files with
 the change that caused them. A new field needs this too: the comparison is of
 the whole text, so an addition fails like any other change.
 
-`docs/dev-harnesses.md` § "Accepting a change in CLI output" covers the rest:
+`docs/guides/dev-harnesses.md` § "Accepting a change in CLI output" covers the rest:
 adding a command, and finding the snapshots a removed one leaves behind.

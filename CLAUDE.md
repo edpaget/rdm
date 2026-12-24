@@ -95,9 +95,9 @@ rdm's own development is tracked in a plan repo at `$RDM_ROOT` (set in `.mise.to
 For sessions running in a sandboxed Claude Code web environment (no local plan repo mounted), use the template + harness shipped in this repo:
 
 - Setup: `scripts/install-claude-code-web-template.sh <target-source-repo>` — drops in a `SessionStart` hook that clones the plan repo into the sandbox on every session start.
-- Full setup, credentials, and troubleshooting: `docs/claude-code-web.md`.
+- Full setup, credentials, and troubleshooting: `docs/guides/claude-code-web.md`.
 
-Regression harnesses for this loop and the rest of the dogfooding/autonomous lane: [`docs/dev-harnesses.md`](docs/dev-harnesses.md).
+Regression harnesses for this loop and the rest of the dogfooding/autonomous lane: [`docs/guides/dev-harnesses.md`](docs/guides/dev-harnesses.md).
 
 ### Workflow-tool orchestration (autonomous lane)
 
@@ -105,7 +105,7 @@ The review pipeline is a deterministic **Claude Code Workflow-tool** script unde
 
 - Script conventions: [`docs/standards/workflows.md`](docs/standards/workflows.md). Schema contracts: [`docs/workflow-schemas.md`](docs/workflow-schemas.md).
 - After editing the source of a generated file (a `lib/*.mjs`, a template), regenerate in the same commit: [`GEN-1`](docs/standards/generated-files.md#gen-1--a-generated-file-is-never-edited-by-hand).
-- `.claude/workflows/lib/review.mjs` is the **single canonical review implementation** every surface consumes — find → refute → filter → verdict → gate policy, across `code` and `plan` modes. See [`docs/workflow-schemas.md`](docs/workflow-schemas.md) §§ `buildReviewPipeline(mode, deps?)`, `OUTCOME (review pipeline)`, and "Two projections, two `--check`-gated generators" for the mechanics, and [`docs/mechanical-agent-inventory.md`](docs/mechanical-agent-inventory.md) for the canonical sweep record.
+- `.claude/workflows/lib/review.mjs` is the **single canonical review implementation** every surface consumes — find → refute → filter → verdict → gate policy, across `code` and `plan` modes. See [`docs/workflow-schemas.md`](docs/workflow-schemas.md) §§ `buildReviewPipeline(mode, deps?)`, `OUTCOME (review pipeline)`, and "Two projections, two `--check`-gated generators" for the mechanics.
 
 #### `.claude/agents/` — the custom-agent registry, now a shipped emission surface
 

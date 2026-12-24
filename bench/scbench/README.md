@@ -8,7 +8,7 @@ control prompts: `just-solve`, `anti_slop`, `plan_first` and `plan-and-test`.
 The `tracked` and `planned` arms add rdm tracking, then rdm's planning lane.
 The `full-lane` arm (see "Full-lane arm") runs the full rdm lane.
 
-**Benchmark guide.** [`docs/scbench-benchmark.md`](../../docs/scbench-benchmark.md)
+**Benchmark guide.** [`docs/guides/scbench-benchmark.md`](../../docs/guides/scbench-benchmark.md)
 is the operator's guide: prerequisites, how cost scales, triggering
 `scbench ladder` on the roadmap branch, reading the report and recording a
 baseline. This README is the reference for the runner itself.
@@ -544,7 +544,7 @@ previous one, cost, tokens, agent wall-clock and the lane-failure count.
 Each figure carries a 95% bootstrap interval over seeds.
 A value SCBench recorded as `Infinity`, `-Infinity` or `NaN` is left out of
 every figure and counted per arm and metric (`non_finite_left_out`, report
-schema 7; see [`docs/scbench-benchmark.md`](../../docs/scbench-benchmark.md)
+schema 7; see [`docs/guides/scbench-benchmark.md`](../../docs/guides/scbench-benchmark.md)
 § "Metrics").
 A checkpoint whose agent session was cut off is named per arm
 (`usage_incomplete`, report schema 9; see "Session timeout" above): its cost,

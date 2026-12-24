@@ -11,7 +11,7 @@ are forbidden.
 
 ## Bootstrap
 
-Follow [Codex setup and capability boundaries](docs/codex-support.md). For this
+Follow [Codex setup and capability boundaries](docs/guides/codex-support.md). For this
 repository, set `RDM_BIN` to the absolute path of **this checkout's** executable
 `scripts/rdm-dev.sh`; it rebuilds before invoking rdm. Never use a globally
 installed `rdm` for dogfooding source changes. Carry explicit `RDM_ROOT` (the

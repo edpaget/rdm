@@ -16,7 +16,7 @@ A refuter is the agent that tries to prove a review finding wrong. To compare tw
 - **What is mined, labelled or replayed is never committed.** It quotes the code and plans of other projects. A report carries totals only.
 - **A report changes no default.** It states an effect, its uncertainty and its cost. The operator decides.
 
-Benchmarking the refuter has a guide of its own, which says how to run it.
+[Benchmarking the refuter](../guides/refuter-benchmark.md) says how to run it.
 
 ## Why
 
@@ -32,7 +32,7 @@ Benchmarking the refuter has a guide of its own, which says how to run it.
 
 - **Taking the past verdict as the truth.** The refuter would be graded by itself.
 - **Leaving failed judgments in as "not a defect".** They stay unlabelled and are counted.
-- **A public benchmark.** The one examined, SlopCodeBench, carries no review findings. It is used for [another question](../scbench-benchmark.md).
+- **A public benchmark.** The one examined, SlopCodeBench, carries no review findings. It is used for [another question](../guides/scbench-benchmark.md).
 
 ## What would reopen this
 

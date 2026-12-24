@@ -116,7 +116,7 @@ fn preflight(
     if !is_set(variable) {
         return Err(format!(
             "{variable} is not set; provider {provider} needs it \
-             (see docs/scbench-benchmark.md § Prerequisites)"
+             (see docs/guides/scbench-benchmark.md § Prerequisites)"
         ));
     }
     probe(&probes.uv, "uv not found", "uv is not usable")?;

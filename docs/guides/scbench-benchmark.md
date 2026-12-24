@@ -18,10 +18,11 @@ specification change at a time, and measures how the code erodes over the
 checkpoints, as well as whether it passes. The manifest
 (`bench/scbench/manifest.toml`) pins SCBench, the problem set, the model,
 the Claude Code version and the arms. The arms form an ablation ladder
-([`bench/scbench/ladder.md`](../bench/scbench/ladder.md)), in this order:
+([`bench/scbench/ladder.md`](../../bench/scbench/ladder.md)), in this order:
 
-- the `control` arms: upstream's own prompts `just-solve`, `anti_slop`,
-  `plan_first` and `plan-and-test`, in SCBench's stock image
+- the `control` arms, in SCBench's stock image: upstream's own prompts
+  `just-solve`, `anti_slop`, `plan_first` and `plan-and-test`, and
+  `just-solve-lint`, whose prompt is the manifest's own
 - the `rdm` arms, in the rdm-equipped image: `tracked` (rdm tracking only),
   `planned` (tracking plus rdm's planning lane with plan review) and
   `full-lane` (the whole rdm lane through `rdm:dispatch-phase` and
@@ -60,7 +61,7 @@ tracking, to planning, or to the rest of the lane.
 
   `image build` refuses a dirty checkout. It is slow (a release build of rdm
   and SCBench's base image) but makes no paid call. See
-  [`bench/scbench/README.md`](../bench/scbench/README.md) § "rdm-equipped
+  [`bench/scbench/README.md`](../../bench/scbench/README.md) § "rdm-equipped
   image".
 - **Disk.** The pinned checkouts and SCBench's own cache live under
   `bench/scbench/cache/`. Each run's output, including every checkpoint's
@@ -319,7 +320,7 @@ starts again from zero, so the checkpoint's cost, tokens and steps are
 incomplete. They stay in every figure as recorded, so the arm's cost and
 tokens read low. The evidence is the checkpoint's `agent/stdout.jsonl`: a
 turn that started (`system`/`init`) without a `result`. See
-[`bench/scbench/README.md`](../bench/scbench/README.md) § "Session timeout".
+[`bench/scbench/README.md`](../../bench/scbench/README.md) § "Session timeout".
 
 The report also gives every erosion metric **per checkpoint**, with its
 change from the previous checkpoint of the same problem and seed. That is
@@ -353,7 +354,7 @@ For an rdm arm, `lane_failures` counts the checkpoints whose phase did not
 reach `done`. `lane_failure_reasons` counts them per reason (`parked`,
 `escalated`, `phase-missing`, `unfinished`, `abandoned`, `plan-repo-missing`,
 `plan-repo-unreadable`), summed over seeds. See
-[`bench/scbench/README.md`](../bench/scbench/README.md) § "Full-lane arm" for
+[`bench/scbench/README.md`](../../bench/scbench/README.md) § "Full-lane arm" for
 each reason. A lane failure separates "the lane produced worse code" from
 "the lane did not finish". File each one a live run exposes as an rdm task
 tagged `benchmark`, and fix it in rdm proper, never in bench config.
@@ -385,12 +386,12 @@ official and re-scored. The re-scored figures are a sensitivity check, so
 read them as "how much of this arm's score the trap cost". The official
 figures are the result, and the comparisons, lift and paired tables use only
 them. When a trapped unit was not re-scored, the report says so and gives no
-re-scored figure. See [`bench/scbench/README.md`](../bench/scbench/README.md)
+re-scored figure. See [`bench/scbench/README.md`](../../bench/scbench/README.md)
 § "The dependency trap and its re-score" for the detection rule.
 
 ### Paired comparison
 
-The report (schema 4) also sets every arm against the `--lift-against` arm
+The report also sets every arm against the `--lift-against` arm
 (default `just-solve`) by problem. Per problem and seed it fits the slope of
 SCBench's erosion and verbosity, and of the application code's Cognitive
 Complexity per kLOC, against the checkpoint index. It gives each arm's mean
@@ -398,7 +399,7 @@ paired slope difference with a 95% bootstrap interval over problems, the
 same over the problems where both arms spent within 20% of the same tokens,
 the paired token difference (per lane stage for two rdm arms), and each
 slope difference per million additional tokens. See
-[`bench/scbench/README.md`](../bench/scbench/README.md) § "Paired comparison
+[`bench/scbench/README.md`](../../bench/scbench/README.md) § "Paired comparison
 against an arm" for the definitions and their limits.
 
 ### Sizing a sweep
@@ -418,7 +419,7 @@ spread from `arms[].variance` (report schema 5): pass `--seed-variance
 the between-problem variance by running once with `--variance 0` and once
 with `--variance V̂_A` (its `level_variance`); likewise for tokens.
 
-See [`bench/scbench/README.md`](../bench/scbench/README.md) § "Sizing a
+See [`bench/scbench/README.md`](../../bench/scbench/README.md) § "Sizing a
 sweep: scbench power".
 
 ## Recording a baseline
@@ -440,7 +441,7 @@ directly comparable with published SlopCodeBench numbers, or with baselines
 taken on the upstream environment.** Four of the 20 problems
 (`etl_pipeline`, `dynamic_config_service_api`, `log_query` and
 `eve_market_tools`) name no launch command in any spec, so nothing changes
-for them. See [`bench/scbench/README.md`](../bench/scbench/README.md) § "The
+for them. See [`bench/scbench/README.md`](../../bench/scbench/README.md) § "The
 pinned environment".
 
 ```bash

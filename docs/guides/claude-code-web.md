@@ -78,6 +78,14 @@ present (if needed), and — for GitHub HTTPS URLs — that the token has access
 to the repo via `GET /repos/:owner/:repo`. The doctor exits non-zero when a
 critical check fails, so a CI job can use it as a readiness gate.
 
+Outside the sandbox two things must be set before it passes. The hook sets the
+first, and the sandbox settings the second:
+
+- the plan repo as `root` in the global config: run
+  `rdm config set --global root <path>` with the path `rdm bootstrap` printed.
+  `RDM_ROOT` does not count;
+- the plan repo's URL, in `RDM_PLAN_REPO` or as `--plan-repo <url>`.
+
 ## Wiring options
 
 Pick one of the following.
@@ -144,8 +152,8 @@ clones in place of GitHub, so it needs no network and no credentials:
 cargo nextest run -p rdm-cli --test cli_loops -E 'test(/^claude_code_web::/)'
 ```
 
-The test seeds a throwaway plan repo with a `verify-demo/phase-1-ping`
-phase, runs the SessionStart template against a fake sandbox `$HOME` (with
+The test seeds a throwaway plan repo with one phase, `ping`, of a roadmap
+`verify-demo`, runs the SessionStart template against a fake sandbox `$HOME` (with
 `rdm` already on `PATH` and a `curl` stub that fails loudly), makes
 a source-repo commit, runs the manual-land step against it (`rdm phase update
 --status done --commit <sha>` plus `rdm commit`), confirms the plan repo
@@ -167,10 +175,16 @@ through the whole pipeline including `gh pr create` and an actual merge:
    source repo.
 2. `gh repo create <owner>/rdm-verify-plan --private --clone` — disposable
    plan repo.
-3. In the plan repo clone: `rdm init --default-project verify`,
-   `rdm roadmap create verify-demo --title "Verify Demo" --project verify`,
-   `rdm phase create ping --title Ping --number 1 --roadmap verify-demo --project verify`,
-   `git push`.
+3. In the plan repo clone, create a roadmap with one phase and push it:
+
+   ```bash
+   rdm --root . init --default-project verify
+   rdm --root . roadmap create verify-demo --title "Verify Demo" --no-edit --project verify
+   rdm --root . phase create ping --title Ping --number 1 --no-edit \
+     --roadmap verify-demo --project verify
+   rdm --root . commit -m "chore(plan): add the demo roadmap"
+   git push
+   ```
 4. Install the template into `rdm-verify-src` with
    `scripts/install-claude-code-web-template.sh ~/src/rdm-verify-src`.
 5. Start a Claude Code web session on `rdm-verify-src` with these env vars
@@ -178,15 +192,15 @@ through the whole pipeline including `gh pr create` and an actual merge:
    - `RDM_PLAN_REPO=https://github.com/<owner>/rdm-verify-plan.git`
    - `RDM_PLAN_REPO_TOKEN=<fine-grained PAT scoped to rdm-verify-plan>`
    - `RDM_DEFAULT_PROJECT=verify`
-6. In the session, run `rdm phase show phase-1-ping --roadmap verify-demo`.
+6. In the session, run `rdm phase show ping --roadmap verify-demo`.
 7. Make a trivial code change, commit it, push.
 8. `gh pr create` and merge the PR.
 9. In the session, run
-   `rdm phase update phase-1-ping --status done --commit <merge-sha> --roadmap verify-demo`,
-   then `rdm commit -m "chore(plan): mark phase-1-ping done"`, and push the
-   plan repo.
+   `rdm phase update ping --status done --no-edit --commit <merge-sha> --roadmap verify-demo`,
+   then `rdm commit -m "chore(plan): mark ping done"`, and push the plan repo
+   with `rdm remote push`.
 10. On your laptop, pull the plan repo and confirm
-    `rdm phase show phase-1-ping --roadmap verify-demo` reports the phase
+    `rdm phase show ping --roadmap verify-demo` reports the phase
     `done` with the merge commit SHA.
 11. Tear down: `gh repo delete --yes <owner>/rdm-verify-src`,
     `gh repo delete --yes <owner>/rdm-verify-plan`.

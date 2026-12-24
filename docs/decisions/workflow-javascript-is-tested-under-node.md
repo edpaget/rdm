@@ -24,7 +24,7 @@ Tests that Rust owns run with `cargo nextest run`, the one command that accepts 
 
 Node was already needed by other tests and by CI, adds no crate, and belongs to the same family of engines as the program that runs the workflows.
 
-**Pretended agents and live runs show different things.** A test with pretended agents shows that the logic does what it should. It does not show that Claude's or Codex's own program behaves that way, or that a model follows a prompt. A live run shows that once, for one version. So neither replaces the other: a test is not dropped because its agents are pretended, and a live check that did not run is reported as not run. The live checks are listed in [Dev harnesses](../dev-harnesses.md#exceptions-to-cargo-nextest-run).
+**Pretended agents and live runs show different things.** A test with pretended agents shows that the logic does what it should. It does not show that Claude's or Codex's own program behaves that way, or that a model follows a prompt. A live run shows that once, for one version. So neither replaces the other: a test is not dropped because its agents are pretended, and a live check that did not run is reported as not run. The live checks are listed in [Dev harnesses](../guides/dev-harnesses.md#exceptions-to-cargo-nextest-run).
 
 ## Rejected
 

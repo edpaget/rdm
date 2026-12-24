@@ -109,7 +109,7 @@ So a normally installed `rdm` needs no configuration — the flag and env var ar
 
 ### Emacs
 
-`editors/emacs/` ships an Emacs package (Emacs 31.1+) that drives the `rdm` CLI from Emacs. You can pick and view roadmaps, phases and tasks, change status, tags and bodies, author and resolve reviews, manage worktrees, and commit the plan repo. Install it with straight from this repo. See [docs/emacs.md](docs/emacs.md) for the recipe, the environment contract, `rdm-doctor` and the keymaps.
+`editors/emacs/` ships an Emacs package (Emacs 31.1+) that drives the `rdm` CLI from Emacs. You can pick and view roadmaps, phases and tasks, change status, tags and bodies, author and resolve reviews, manage worktrees, and commit the plan repo. Install it with straight from this repo. See [docs/guides/emacs.md](docs/guides/emacs.md) for the recipe, the environment contract, `rdm-doctor` and the keymaps.
 
 ### Codex: manual, review-gated lane
 
@@ -122,7 +122,7 @@ This writes `AGENTS.md` and four `.agents/skills` entries: `rdm-roadmap`,
 `rdm-do`, `rdm-revise`, and `rdm-land`. Implementation stops at `needs-review`
 for independent review; automated review/dispatch and Codex plugin emission
 are not yet supported. Inspect existing instruction files before overwriting
-them. See [Codex setup, support matrix, and repository dogfooding](docs/codex-support.md).
+them. See [Codex setup, support matrix, and repository dogfooding](docs/guides/codex-support.md).
 
 ### CLI Agent Config (Fallback)
 
@@ -169,7 +169,7 @@ Run Claude Code web sessions against your plan repo from a source-repo sandbox. 
 scripts/install-claude-code-web-template.sh /path/to/your/source-repo
 ```
 
-See [docs/claude-code-web.md](docs/claude-code-web.md) for the full setup, required env vars, and troubleshooting.
+See [docs/guides/claude-code-web.md](docs/guides/claude-code-web.md) for the full setup, required env vars, and troubleshooting.
 
 ## Core Workflow: Plan, Implement, Done
 
@@ -287,7 +287,7 @@ See [Agent sessions](docs/agent-sessions.md) for the options each agent takes, t
 
 ## REST API
 
-For programmatic integrations beyond the CLI, `rdm serve` starts a REST API that mirrors the CLI commands, and a web UI in which to read and edit the plan repo. See [Running the server](docs/running-the-server.md) for how to run it on your own machine or share it over Tailscale, and [docs/rest-api.md](docs/rest-api.md) for endpoints, content negotiation, and error format.
+For programmatic integrations beyond the CLI, `rdm serve` starts a REST API that mirrors the CLI commands, and a web UI in which to read and edit the plan repo. See [Running the server](docs/guides/running-the-server.md) for how to run it on your own machine or share it over Tailscale, and [docs/rest-api.md](docs/rest-api.md) for endpoints, content negotiation, and error format.
 
 ```bash
 rdm serve --port 8400
@@ -300,13 +300,13 @@ rdm serve --port 8400
 - [File Formats](docs/file-formats.md) — plan repo structure, YAML frontmatter reference, and field descriptions
 - [Architecture](docs/architecture.md) — crate layout, Store trait, and design overview
 - [Standards](docs/standards/README.md) — the rules, practices and premises that govern the codebase, one document per topic
-- [Running the server](docs/running-the-server.md) — the web UI on your own machine, or shared over Tailscale
+- [Running the server](docs/guides/running-the-server.md) — the web UI on your own machine, or shared over Tailscale
 - [Citing documents from code](docs/citations.md) — how a code comment names the document section it implements, and how to look the citations up
 - [Tours of a change](docs/tours.md) — `rdm tour`: a change in the order of the document sections that explain it, and what no section explains
 - [Agent sessions](docs/agent-sessions.md) — starting an interactive coding agent in tmux or in the background, and finding it again
 - [REST API](docs/rest-api.md) — endpoint reference, content negotiation, and error format
-- [Bootstrap & Init](docs/bootstrap-init.md) — detailed guide to initializing and configuring a plan repo
-- [Emacs package](docs/emacs.md) — installing and using the in-repo Emacs integration
+- [Bootstrap & Init](docs/guides/bootstrap-init.md) — detailed guide to initializing and configuring a plan repo
+- [Emacs package](docs/guides/emacs.md) — installing and using the in-repo Emacs integration
 
 ## Contributing
 

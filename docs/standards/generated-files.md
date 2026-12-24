@@ -23,7 +23,7 @@ Run every row whose source changed, from the top down. An edit to `review.mjs` c
 
 - **Some files are generated in part.** In a workflow or a skill with marker comments, only the text between the markers is generated. The rest is edited by hand.
 - **The `gen-workflow-*` and `gen-skill-review` scripts take `--check`,** which writes nothing and fails when an output is out of date. `cargo nextest run` makes the same comparison for every row.
-- **Snapshots are read before they are accepted.** [Accepting a change in CLI output](../dev-harnesses.md#accepting-a-change-in-cli-output) gives the commands.
+- **Snapshots are read before they are accepted.** [Accepting a change in CLI output](../guides/dev-harnesses.md#accepting-a-change-in-cli-output) gives the commands.
 
 #### Why
 

@@ -96,7 +96,7 @@ value came from. Precedence is per key.
   The writes you make from one Emacs therefore form one changeset, and
   `rdm-plan-status`, `rdm-plan-commit` and `rdm-plan-discard` act on exactly
   that changeset; each echoes a summary and returns rdm's `--format json`
-  reply as a plist. See [session identity](session-identity.md).
+  reply as a plist. See [session identity](../session-identity.md).
 - **Caching.** Resolved contexts are cached per project root and
   override/environment values, so a changed override or `RDM_*` variable
   resolves afresh. After changing something only `rdm info` reports (rdm's

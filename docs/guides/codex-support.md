@@ -1,15 +1,10 @@
-# Codex support: manual skills and explicit runtime
+# Codex setup
 
-Phase one enables manual, review-gated work. The [phase-three runtime](codex-runtime.md)
-adds explicit implementation-plan review, pinned code review, and roadmap
-estimates with durable evidence and conservative recovery. Phase four repairs
-the shared interfaces and distributes that explicit runtime. Automated skill
-dispatch remains later integration work.
-
-The [phase-two execution spike](codex-orchestration-spike.md) records experimental
-Codex execution of shared review and estimate logic. It does not enable the
-withheld production skills. The runtime is a separate explicit entrypoint;
-the skill support matrix below remains the manual lane.
+rdm gives Codex four manual skills, which plan, implement, revise and land work
+with a person approving each review. It also installs a [runtime](../codex-runtime.md)
+that reviews a plan or a change and estimates a roadmap when you start it
+yourself. The skills do not call the runtime. The [support matrix](#support-matrix)
+says what each skill does under Codex.
 
 ## Installation and discovery
 
@@ -22,7 +17,7 @@ The first command writes `AGENTS.md`; inspect existing instructions before
 emission because the generator overwrites its output files. The second writes
 four `.agents/skills/<name>/SKILL.md` files and reports the seven withheld
 skills. It also installs the explicit runtime and shared modules under
-`.agents/rdm-runtime`; see [runtime setup](codex-runtime.md). This does not enable
+`.agents/rdm-runtime`; see [runtime setup](../codex-runtime.md). This does not enable
 automated skills, install Claude workflows/custom agents/plugins, or remove
 unrelated or previously installed skills. Node and authenticated Codex are
 needed only when executing runtime judgment, not for ordinary CLI use.
@@ -32,8 +27,8 @@ needed only when executing runtime judgment, not for ordinary CLI use.
 `~/.agents/rdm-runtime`, independently of
 `CODEX_HOME`. rdm preserves relative environment paths: a relative `CODEX_HOME`
 is resolved against the invoking process's working directory. Prefer absolute
-values when switching checkouts. The existing `agents-md` platform retains its previous behavior;
-use `codex` for Codex-specific paths. Codex plugin generation by rdm is not
+values when switching checkouts. The `agents-md` platform does not use these
+paths: use `codex` for them. Codex plugin generation by rdm is not
 implemented: use `--skills --out`, not the Claude plugin tree.
 
 Codex discovers repository skills from the current directory up to the git
@@ -50,11 +45,9 @@ name. Installed plugin skills may be namespaced (the fixture below exposes
 Do not uninstall other copies without permission. Restart if newly generated
 skills are not visible.
 
-Paths and discovery were checked against the official
+Codex documents these rules in its
 [skills documentation](https://learn.chatgpt.com/docs/build-skills) and
-[AGENTS.md documentation](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
-on 2026-09-15. Installation/discovery is distinct from successful workflow
-execution; see the support matrix below.
+[AGENTS.md documentation](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
 
 ## Developing rdm itself
 
@@ -68,11 +61,10 @@ sh scripts/gen-codex-skills.sh
 
 That command refreshes generated runtime templates from their canonical
 production modules before building. Validate Codex distribution with
-`cargo nextest run -p rdm-core -E 'test(codex)'` and
+`cargo nextest run -p rdm-ext-agent-config -E 'test(codex)'` and
 `cargo nextest run -p rdm-cli --test cli_agent_config --test codex_distribution`.
-The Rust tests check generated-local drift and execute installed production
-runtime code in an unrelated source/plan fixture. Standalone shell verification
-harnesses are not Codex acceptance gates.
+They check that the generated files are current and run the installed runtime
+in an unrelated source and plan repository.
 
 Set explicit values before launching Codex, or repeat them on every shell
 tool invocation. Replace the paths and choose a unique session ID once for
@@ -84,7 +76,7 @@ export RDM_PROJECT=rdm
 export RDM_SESSION=codex-your-unique-conversation-id
 export RDM_BIN=/absolute/path/to/rdm/scripts/rdm-dev.sh
 "$RDM_BIN" session id
-"$RDM_BIN" roadmap show codex-agent-support --project rdm
+"$RDM_BIN" roadmap show <roadmap> --project rdm
 ```
 
 The wrapper uses Cargo to rebuild the checkout it lives in before every
@@ -104,39 +96,30 @@ separate calls if the harness creates a new shell each time. `rdm status` and
 session's changes.
 
 An external plan repo or sibling worktree may lie outside the host's writable
-roots. Request narrowly scoped normal approval when needed. An unreadable
+roots. Request narrowly scoped normal approval when needed. A `codex exec`
+that is started from a sandboxed Codex session, as the runtime does, also needs
+the host's approval before it can initialize; see
+[the decision to use it](../decisions/codex-judgments-run-through-codex-exec.md#why). An unreadable
 plan repo is not permission to create a replacement, silently switch projects,
 or disable sandboxing. Missing toolchain, authentication, or approval should
 be reported with the failed command and the action needed to continue.
 
 ## Support matrix
 
-“Workflow” describes the existing Claude surface, not a Codex capability.
-Distributed Claude ships eleven skills but only one workflow engine; local
-Claude has five production engines and a separate spike. Eight local skills
-depend on workflow behavior. The manual Codex `rdm-do` is a deliberate bounded
-alternative, not a claim that its Claude finalization workflow was ported.
+The two Claude columns say how a skill works there: as prose, or by starting a
+workflow script. Codex has nothing that runs those scripts, so skills that need
+one are withheld, and `rdm agent-config codex --skills` names them. The Codex
+`rdm-do` is an alternative with fewer steps, and not a port of Claude's.
 
-Audit sources: distributed prose lives in
-`rdm-ext-agent-config/src/templates/skill-<name>-cli.md`; local Claude entrypoints are
-`.claude/skills/rdm-<name>/SKILL.md`. Codex templates live in
-`rdm-ext-agent-config/src/templates/codex/rdm-<name>.md` and generate the local
-`.agents/skills` copies. Claude's one shipped engine is
-`rdm-wf-review-refute-fix` (`rdm-wf-dispatch-phase` was a second until
-`agent-orchestrated-dispatch` phase 7 retired it in favour of the prose
-`rdm-dispatch-phase` orchestrator); its four additional
-local engines are `rdm-wf-plan-review`, `rdm-wf-estimate`, `rdm-wf-backlog`,
-and `rdm-wf-document`. Their local files are under `.claude/workflows`;
-shared review specifications originate in `.claude/workflows/lib/review.mjs`
-and are stamped into generated blocks, not independently rewritten for Codex.
-Claude tool names (`Workflow`, `Agent`, `Bash`, `Read`), `$ARGUMENTS`, and
-permission-mode flags are replaced by ordinary Codex shell/file tools,
-explicit user task text, and host-managed approvals in the manual templates.
+The Codex skills are generated from
+`rdm-ext-agent-config/src/templates/codex/rdm-<name>.md`. They use ordinary shell
+and file tools, the text of your request, and the host's approvals, where the
+Claude skills use Claude's tool names, `$ARGUMENTS` and permission flags.
 
-| Skill | Distributed Claude | Local Claude | Codex phase one |
+| Skill | Distributed Claude | This repository's Claude | Codex |
 | --- | --- | --- | --- |
 | rdm-roadmap | Prose | Prose | Manual planning; independent review handoff |
-| rdm-do | Dispatch/review workflow | Dispatch/review workflow | Manual implementation → needs-review |
+| rdm-do | Hands over to rdm-dispatch-phase | Hands over to rdm-dispatch-phase | Manual implementation → needs-review |
 | rdm-revise | Prose | Prose | Document revision with per-comment provenance |
 | rdm-land | Prose | Prose | Explicit reviewed landing |
 | rdm-review | Review workflow | Review workflow | Withheld; independent human/working host |
@@ -147,39 +130,13 @@ explicit user task text, and host-managed approvals in the manual templates.
 | rdm-dispatch-phase | Prose orchestrator (two Workflow calls) | Prose orchestrator (two Workflow calls) | Withheld; one manual rdm-do item. The procedure is prose, but its plan-review and code-review stages are `Workflow` calls Codex has no runtime for. |
 | rdm-autopilot | Estimate workflow + prose orchestrator | Estimate workflow + prose orchestrator | Withheld; one manual rdm-do item |
 
-Existing Pi generation is unchanged. Native Codex review, agent delegation,
-or external tools must not be represented as the unported canonical workflow.
+Codex's own review, agent delegation and external tools do not stand in for
+the withheld review workflows.
 The manual implementation skill provides a precise review handoff and leaves
 status `needs-review` until independent review evidence exists. Landing is
 never implied by permission to implement.
 
-## Verification and first improvement candidate
-
-Rust distribution tests cover fresh project and user emission, frontmatter,
-manual-lane host boundaries, plugin rejection, generated-local drift, and
-explicit runtime execution against foreign source/plan repositories. These
-deterministic checks do not substitute for a live Codex discovery/invocation
-smoke test; record the tested CLI version and its observed result separately.
-
-On 2026-09-15, a fresh Codex CLI 0.154.0 read-only `exec` session discovered
-the repository `rdm-do` in its skill catalog, explicitly invoked it, read the
-generated skill and `AGENTS.md`, and correctly described the `needs-review`
-handoff without mutating source or plans. The outer host required approval
-to initialize the CLI; the child session retained its read-only sandbox.
-This proves discovery and instruction-following for the manual entrypoint,
-not an automated review runtime or a completed end-to-end autonomous cycle.
-
-A second fresh CLI session explicitly used `rdm-roadmap` for inspection,
-invoked `scripts/rdm-dev.sh`, preserved the supplied session identity, and
-successfully read the real Codex roadmap and task backlog without document
-mutations. The wrapper was also invoked from the primary checkout's working
-directory and from the RDM-created linked worktree, resolving the same
-explicit plan repository and the selected worktree's development build.
-Main remains unchanged until this branch is landed. Codex app/IDE invocation
-has not been exercised here; documented discovery rules are not claims of
-runtime parity.
-
-### Reproducing the coexistence check
+## Checking that copies coexist
 
 The opt-in `rdm-smoke codex-coexistence` (repository-only crate `rdm-devtools`,
 never shipped) creates an isolated temporary HOME and CODEX_HOME, installs a
@@ -226,35 +183,8 @@ real check is the ignored `codex_coexistence_live` test (set `RDM_CODEX_BIN` and
 missing. The general-purpose bounded runner stays available as
 `cargo run -q -p rdm-devtools --bin rdm-smoke -- run --timeout-secs 120 --private-copy SRC:DEST -- <program> <args>`.
 
-This is also an optional arm of the existing distribution harness: set
-`RDM_CODEX_BIN` to the Codex executable and optionally `RDM_CODEX_AUTH_FILE`
-to the login file. Without the latter it reports live invocation as **not run**,
-not as passed. The default hermetic harness needs neither Codex nor an account.
-
-The full check passed with Codex CLI 0.154.0 on 2026-09-15: the real catalog
-contained the enabled repository, user, and installed-plugin copies; a fresh
-session read the requested repository SKILL.md, reported its independent
-plan-review gate, and left all protected bytes unchanged (recorded with the
-earlier JavaScript helper, whose flow `rdm-smoke codex-coexistence` ports
-unchanged). The check retains
-`catalog.json`, `events.jsonl`, `answer.json`, and `result.json` for inspection.
-This verifies the explicit-path CLI recipe, not automatic precedence or app/IDE
-selection behavior. Fixture manifests follow the official
+The check keeps `catalog.json`, `events.jsonl`, `answer.json` and `result.json`
+for inspection. It shows that asking for a skill by its path works on the command
+line. It does not show which copy Codex picks by itself, or what its app and IDE
+extension do. Fixture manifests follow the official
 [plugin packaging guidance](https://learn.chatgpt.com/docs/build-plugins).
-
-A bounded early dogfood candidate is the stalled `agent-orchestrated-dispatch`
-worktree mismatch: inspect the shared roadmap branch and phase-specific
-worktree before diagnosing why a reviewer saw no implementation. The
-`roadmap/phase` worktree reference appears capable of selecting an empty phase
-checkout while work exists on the shared roadmap branch; this is a diagnostic
-lead, not a proven historical cause. Do not mutate that roadmap or create a
-permanent fork of its retiring engine as part of this bootstrap phase.
-
-The read-only snapshot on 2026-09-15 found the shared
-`roadmap/agent-orchestrated-dispatch` at
-`2c55784d8658621f453ea8a567abca3570d1f2b2`, while the phase-four worktree
-`phase-agent-orchestrated-dispatch-phase-4-change-review-target` was still at
-`00a9aa045543b625c05e3f790919996e89a90afc` (the then-main base). A future
-diagnostic should pin and compare those actual heads, verify the review target
-and gate probe resolve the implementation worktree, and stop before any
-recovery mutation unless separately authorized.

@@ -177,7 +177,6 @@ Repo-level configuration. Lives at the plan repo root. All fields are optional.
 ```toml
 default_project = "fbm"       # used when --project is omitted
 default_format = "human"       # human | json | table | markdown
-stage = false                  # true = defer git commits until `rdm commit`
 min_rdm_version = "0.25.0"     # older rdm binaries refuse this repo
 
 [remote]
@@ -194,7 +193,6 @@ verify = "npm test"            # per-project override of dispatch.verify
 |-------|------|---------|-------------|
 | `default_project` | string | *(none)* | Project slug to use when `--project` is not passed |
 | `default_format` | string | `"human"` | Output format. Valid values: `human`, `json`, `table`, `markdown` |
-| `stage` | bool | `false` | When `true`, mutations write files but skip the git commit until you run `rdm commit` |
 | `remote.default` | string | *(none)* | Default git remote name |
 | `gates.reviewed` | bool | `false` | When `true`, `phase update --status reviewed` / `task update --status reviewed` refuse unless an approved plan, an approving `change/` review naming it, and a clean worktree all exist. Repo-only. See [`core-enforced-gates.md`](core-enforced-gates.md) |
 | `guidance.documents` | string (glob) | `docs/guidance/*.md` | Where the project's guidance documents are, from the root of its source repository. Trimmed; blank counts as unset. A value that could match nothing (a leading `/` or `!`, or an empty, `.` or `..` segment other than one trailing `/`) is refused. Repo-only. See [`guidance.md`](guidance.md) |

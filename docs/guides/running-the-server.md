@@ -13,7 +13,7 @@ There are four ways to run it:
 | [Shared over Cloudflare Tunnel](#sharing-it-over-cloudflare-tunnel), not yet tried against a real tunnel | also the people your Cloudflare Access policy lets in | one level for all of them, which you choose |
 | [With a service of your own that decides](#asking-a-service-of-your-own) | whoever can reach the address you give the server | what the service answers for each request |
 
-This guide says how to set up each one. [REST API](rest-api.md) has the
+This guide says how to set up each one. [REST API](../rest-api.md) has the
 reference.
 
 ## Who you trust
@@ -31,15 +31,15 @@ reference.
   secret in each request, such as a token, and not believe a plain name.
 - **Web pages from elsewhere are not trusted.** When one is open in a browser on
   the machine and tries to change something, the server refuses. See
-  [Request-forgery check](rest-api.md#request-forgery-check).
+  [Request-forgery check](../rest-api.md#request-forgery-check).
 - **The server is not meant for the public internet.** Do not put it behind
   Tailscale Funnel or a public proxy other than a Cloudflare Tunnel set up as
   below. Do not share it by giving `--bind` another address either: without a
   service of your own, the server then asks nobody who they are.
 - **Whoever may read can read everything**: every project in the plan repo and,
   where a project's source repository is configured as a local path, the files
-  committed there, which the [tour of a change](tours.md#the-page) shows. See
-  the [policy of `/ops`](rest-api.md#policy).
+  committed there, which the [tour of a change](../tours.md#the-page) shows. See
+  the [policy of `/ops`](../rest-api.md#policy).
 - **Whoever can push to the plan repo's remote** is trusted like someone at the
   server's shell.
 
@@ -102,7 +102,7 @@ Nothing then waits to be committed or discarded, and with access levels every
 edit needs `commit`.
 
 More in
-[Committing and discarding from the web pages](rest-api.md#committing-and-discarding-from-the-web-pages).
+[Committing and discarding from the web pages](../rest-api.md#committing-and-discarding-from-the-web-pages).
 
 ### Fetch, pull and push
 
@@ -136,7 +136,7 @@ helpers. It cannot ask for a password, so run `rdm remote fetch` once as that
 user to see that it works. Each operation is stopped after 45 seconds;
 `--sync-timeout <SECONDS>` changes that.
 
-More in [Syncing with a remote](rest-api.md#syncing-with-a-remote).
+More in [Syncing with a remote](../rest-api.md#syncing-with-a-remote).
 
 ## Sharing it over Tailscale Serve
 
@@ -430,7 +430,7 @@ It must print a line that begins with
 - With another `--bind` than loopback, the headers cross that network
   unencrypted.
 
-[Authorization hook](rest-api.md#authorization-hook) has all the questions and
+[Authorization hook](../rest-api.md#authorization-hook) has all the questions and
 answers.
 
 ## When it does not work
@@ -466,7 +466,7 @@ To find out which kind you have, run `rdm status`. Without git it fails with
 
 ## See also
 
-- [Access levels](rest-api.md#access-levels): the same settings as environment
+- [Access levels](../rest-api.md#access-levels): the same settings as environment
   variables or in your own configuration, and how the headers are read.
-- [`rdm.toml`](file-formats.md#rdmtoml): the `[server]` keys of your own
+- [`rdm.toml`](../file-formats.md#rdmtoml): the `[server]` keys of your own
   configuration.

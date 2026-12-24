@@ -142,4 +142,4 @@ echo
 echo "Next steps:"
 echo "  - Set RDM_PLAN_REPO in your Claude Code sandbox env."
 echo "  - Merge .claude/settings.claude-code-web.json.example into .claude/settings.json."
-echo "  - See docs/claude-code-web.md in the rdm repo for details."
+echo "  - See docs/guides/claude-code-web.md in the rdm repo for details."

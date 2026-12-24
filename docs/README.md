@@ -7,25 +7,20 @@ Each directory holds one kind of document. [`DOC-1`](standards/documentation.md#
 | [`docs/standards/`](standards/README.md) | How rdm is built: rules, practices and premises |
 | `docs/specs/` | What rdm does now, one page per capability |
 | [`docs/decisions/`](decisions/README.md) | Why each binding choice was made |
-| `docs/guides/` | How to do a task |
+| [`docs/guides/`](guides/README.md) | How to do a task |
 
-`docs/specs/` and `docs/guides/` do not exist yet. The documents outside these directories are listed here.
+`docs/specs/` does not exist yet. The documents outside these directories are listed here.
 
 | Document | What it is for |
 |---|---|
 | [Architecture](architecture.md) | The crates, and how they fit together |
 | [Autonomous roadmap loop](autonomous-loop.md) | How `rdm-autopilot` drives a roadmap to `reviewed`, and when it stops |
-| [Bootstrap and init](bootstrap-init.md) | Setting up a plan repo and its configuration |
 | [Change reviews](change-reviews.md) | Reviews of code: `change/<sha>` targets, anchors, recorded guidance |
 | [Citing documents from code](citations.md) | How a comment cites a document section, and `rdm citation` |
-| [Claude Code web sandbox](claude-code-web.md) | Using a plan repo from a Claude Code web session |
 | [Codex execution spike](codex-orchestration-spike.md) | The experiment that showed Codex can run the review logic |
 | [Codex runtime](codex-runtime.md) | The Node runner for reviews and estimates on Codex |
-| [Codex support](codex-support.md) | Setting up the Codex skills, and what they can do |
 | [Codex regression tests](codex-test-migration.md) | Which Rust tests own the Codex scenarios |
 | [Core-enforced gates](core-enforced-gates.md) | The `reviewed` gate: what it checks, and how to override it |
-| [Dev harnesses](dev-harnesses.md) | Test suites with special needs, and accepting a change in CLI output |
-| [Emacs package](emacs.md) | Installing and using the Emacs package |
 | [Escalation protocol](escalation-protocol.md) | When an autonomous run asks a person, and what it records |
 | [Estimator history eval](estimator-history-eval.md) | Whether difficulty ratings predict outcomes |
 | [Tags](expand-tag-support.md) | Tagging roadmaps, phases and tasks, and filtering by tag |
@@ -51,8 +46,6 @@ Each directory holds one kind of document. [`DOC-1`](standards/documentation.md#
 | [REST API](rest-api.md) | Endpoints, content negotiation and errors |
 | [Review-evidence closeout](review-evidence-closeout.md) | A reconciliation of the review records of one past roadmap |
 | [Run accounting](run-accounting.md) | What `rdm cost` counts, and how |
-| [Running the server](running-the-server.md) | Running `rdm serve` for yourself or for others |
-| [SlopCodeBench](scbench-benchmark.md) | Running the maintainability benchmark |
 | [Scoping model decision](scoping-model-decision.md) | Why a commit covers one session's changes |
 | [Session identity](session-identity.md) | How rdm tells sessions apart, and the changeset journal |
 | [Specs and standards](specs-and-standards.md) | The proposal for documents that outlive roadmaps |

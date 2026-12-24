@@ -4,7 +4,7 @@ rdm includes a REST API server for programmatic integrations beyond the CLI.
 
 ## Starting the Server
 
-[Running the server](running-the-server.md) is a guide to running it on your own
+[Running the server](guides/running-the-server.md) is a guide to running it on your own
 machine or sharing it over Tailscale or Cloudflare Tunnel. This page is the reference.
 
 ```bash
@@ -570,7 +570,7 @@ configuration, `~/.config/rdm/config.toml`, has under `[server.access]`:
 
 ### Behind Tailscale Serve
 
-[Running the server](running-the-server.md#sharing-it-over-tailscale-serve) goes
+[Running the server](guides/running-the-server.md#sharing-it-over-tailscale-serve) goes
 through this setup step by step.
 
 Grant the level in the tailnet policy, under a capability named after a domain
@@ -615,7 +615,7 @@ what is wrong with it, not its value: look there when a grant does not work.
 
 ### Behind Cloudflare Access
 
-[Running the server](running-the-server.md#sharing-it-over-cloudflare-tunnel) goes
+[Running the server](guides/running-the-server.md#sharing-it-over-cloudflare-tunnel) goes
 through this setup step by step. It follows Cloudflare's documentation and **has
 not been tried against a real tunnel**.
 
@@ -647,7 +647,7 @@ header, so a client could send one and choose its own level.
 
 With `--access-hook <URL> --access-hook-headers <NAMES>` the server asks an HTTP
 service of yours about each request, before it runs anything.
-[Running the server](running-the-server.md#asking-a-service-of-your-own) says when
+[Running the server](guides/running-the-server.md#asking-a-service-of-your-own) says when
 to use one.
 
 ```bash

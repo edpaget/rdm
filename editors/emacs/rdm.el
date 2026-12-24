@@ -14,7 +14,7 @@
 ;; review and commit an rdm plan repo's roadmaps, phases and tasks from
 ;; Emacs, driving the `rdm' CLI.  Installation (the straight recipe), the
 ;; environment contract, the command inventory and the keymaps are in
-;; docs/emacs.md in the rdm repository.
+;; docs/guides/emacs.md in the rdm repository.
 ;;
 ;; Requiring this file loads only the UI-free core (rdm-core.el).  Every
 ;; user-facing command is autoloaded from its own file, so a package

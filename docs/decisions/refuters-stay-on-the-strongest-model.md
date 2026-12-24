@@ -36,4 +36,4 @@ Sonnet was worse on the error that matters, and used 89% more tokens, because it
 
 ## What would reopen this
 
-A newer or different model. The labelled findings and the tool that replays them are kept, so the comparison can be repeated.
+A newer or different model. The labelled findings and the tool that replays them are kept, so [the comparison can be repeated](../guides/refuter-corpus.md).

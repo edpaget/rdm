@@ -508,7 +508,7 @@ review is an inline pipeline (not the `rdm-review` skill), and autopilot's
 advance step writes only `--status reviewed`. `rdm-land` marks it `done` after
 landing.
 
-The [Codex phase-one manual lane](codex-support.md) is an explicit exception:
+The [Codex phase-one manual lane](guides/codex-support.md) is an explicit exception:
 it stops at `needs-review` for independent review handoff and has no stop-hook
 reprompt or automatic review driver. The status remains supported; entering
 it captures `review_sha` and `review_branch` from the invoking checkout.

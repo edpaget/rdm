@@ -3,7 +3,7 @@
 Phase 2 demonstrates that Codex CLI subprocesses can execute RDM's canonical
 review logic and estimate pipeline. Proceed with a CLI-based integration in
 phase 3, limited to the demonstrated seams below. This is experimental tooling;
-the supported Codex skills remain the manual lane in [codex-support.md](codex-support.md).
+the supported Codex skills remain the manual lane in [codex-support.md](guides/codex-support.md).
 
 ## Baseline and method
 
@@ -151,7 +151,7 @@ of the retiring dispatch engine is needed.
 ## Reproduction and checks
 
 From this checkout, carry the explicit development environment required by
-[Codex support](codex-support.md). The live command uses saved CLI authentication
+[Codex support](guides/codex-support.md). The live command uses saved CLI authentication
 and performs model calls; the test command does not.
 
 ```sh

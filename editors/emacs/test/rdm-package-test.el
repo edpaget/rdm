@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Installs the package the way docs/emacs.md's straight recipe does
+;; Installs the package the way docs/guides/emacs.md's straight recipe does
 ;; (every editors/emacs/*.el except rdm-dev.el), generates its autoloads
 ;; as a package manager would, and loads it in a child `emacs -Q --batch'
 ;; whose `load-path' holds only that directory, so no soft dependency is

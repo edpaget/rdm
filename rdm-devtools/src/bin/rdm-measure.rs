@@ -92,7 +92,7 @@
 //! COST WARNING: `scbench run` without `--dry-run` runs paid Claude Code
 //! agents in Docker (arms x seeds x problems x checkpoints). So does
 //! `scbench ladder` without `--dry-run`, over every manifest arm; its
-//! `--dry-run` prints the projected run count. See docs/scbench-benchmark.md.
+//! `--dry-run` prints the projected run count. See docs/guides/scbench-benchmark.md.
 //!
 //! Stop a `scbench run` or `ladder` with Ctrl-C or `kill -INT`/`-TERM` on
 //! its pid: it forwards the signal to `slop-code`, removes the containers it

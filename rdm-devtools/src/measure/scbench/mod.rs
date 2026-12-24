@@ -65,7 +65,7 @@
 //! that fails before any spend (credential, `uv`, the Docker daemon and, for
 //! rdm arms, `scbench image check`), then `scbench run` over every manifest
 //! arm with the given seeds, then `scbench report`. The operator's guide is
-//! `docs/scbench-benchmark.md`.
+//! `docs/guides/scbench-benchmark.md`.
 //!
 //! `scbench report` ([`report`]) aggregates a run's SCBench outputs
 //! ([`outputs`]) per arm with seed-bootstrap confidence intervals
