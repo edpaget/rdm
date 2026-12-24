@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use crate::driver::{Fx, fixture, gate_on, mark_reviewed, persist_args};
 use crate::guidance::drive_as;
+use crate::pipeline::validate;
 use crate::recheck::{
     PHASE, RULES, Rounds, entry, fixed, judges, link, review, still_fails, stored,
 };
@@ -189,6 +190,44 @@ fn a_ground_that_cannot_be_read_is_serious() {
     });
 }
 
+/// The answers a refuter can put into words, on a host that does check them.
+#[test]
+fn a_reply_with_a_ground_satisfies_the_schema_of_its_call() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        for (what, answer) in [
+            ("none", small()),
+            ("a ground with its evidence", serious()),
+            ("an unknown word", json!({ "ground": "severe" })),
+        ] {
+            let found = vec![defect("bug", json!({})), structural("twice", json!({}))];
+            let agent = judges(found, json!({ "bug": answer, "twice": answer }));
+            review(&mut js, &agent, vec![], json!({}))?;
+            let calls = agent.calls_with("refute:");
+            let mut labels: Vec<&str> = calls.iter().map(|c| c.label.as_str()).collect();
+            labels.sort_unstable();
+            check_eq!(
+                labels,
+                ["refute:code:c0", "refute:code:reading"],
+                "{what}: one call of each kind"
+            );
+            for call in &calls {
+                let Reply::Value(reply) = agent.reply_for(call) else {
+                    return Err(Failure::Check(format!("{what}: no reply")));
+                };
+                check_eq!(
+                    reply["verdicts"][0]["ground"],
+                    answer["ground"],
+                    "{what}: the reply has the ground"
+                );
+                let verdict = validate(&mut js, lib, &agent, &call.label, &reply)?;
+                check!(verdict.is_ok(), "{what}, {}: {verdict:?}", call.label);
+            }
+        }
+        Ok(())
+    });
+}
+
 /// An `ac` reviewer that finds its criterion failed, beside [`judges`].
 fn failed_criterion(found: Vec<Value>, verdicts: Value) -> Agent {
     Agent::scripted(move |call| match call.label.as_str() {
@@ -292,6 +331,33 @@ fn an_earlier_finding_is_judged_by_its_ground_in_a_late_review() {
             );
             check_eq!(ids(&out, "survivors"), vec!["bug"], "{what}: on the record");
         }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_criterion_that_only_a_later_record_names_is_serious() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let bug = || defect("bug", json!({}));
+        let again = json!({
+            "criteria": ["AC1: it works"],
+            "recheck": { "comments": [link(1)], "checked": true },
+        });
+        let gating = vec![
+            entry(&mut js, &link(1), bug(), json!({}))?,
+            entry(&mut js, &link(2), bug(), again)?,
+        ];
+        let verdict = merge(&[still_fails(false, "it printed 2"), small()]);
+        let agent = judges(vec![], json!({ "bug": verdict }));
+        let ctx = json!({ "fixRounds": 2 });
+        let (out, outcome) = review(&mut js, &agent, gating, ctx)?;
+        check_eq!(outcome, json!("rework"), "{out}");
+        check_eq!(ids(&out, "survivors"), vec!["bug"], "one finding: {out}");
+        let f = &out["survivors"][0];
+        check_eq!(f["recheck"]["comments"], json!([link(1), link(2)]), "{f}");
+        check_eq!(f["disposition"], json!("confirmed"), "{f}");
+        check_eq!(f["serious"]["ground"], json!("acceptance-criterion"), "{f}");
         Ok(())
     });
 }

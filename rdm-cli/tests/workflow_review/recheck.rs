@@ -980,15 +980,26 @@ fn a_plan_change_is_kept_on_a_confirmed_finding_only() {
         let outside = merge(&[plan_change(), json!({ "inScope": false })]);
         let untrue = merge(&[plan_change(), json!({ "verdict": "not-behavioral" })]);
         let bug = || defect("bug", json!({}));
+        let small = merge(&[plan_change(), json!({ "ground": "none" })]);
         let plan = json!({ "planCommand": "rdm plan show p" });
-        for (what, finding, verdict, kind, ctx, kept) in [
-            ("a defect", bug(), plan_change(), "practice", &plan, true),
+        let late = merge(&[plan.clone(), json!({ "fixRounds": 2 })]);
+        for (what, finding, verdict, kind, ctx, disposition, kept) in [
+            (
+                "a defect",
+                bug(),
+                plan_change(),
+                "practice",
+                &plan,
+                "confirmed",
+                true,
+            ),
             (
                 "a violation",
                 broken.clone(),
                 plan_change(),
                 "architecture",
                 &plan,
+                "confirmed",
                 true,
             ),
             (
@@ -997,18 +1008,61 @@ fn a_plan_change_is_kept_on_a_confirmed_finding_only() {
                 plan_change(),
                 "practice",
                 &plan,
+                "confirmed",
                 true,
             ),
-            ("out of scope", bug(), outside, "practice", &plan, false),
-            ("advisory", broken, plan_change(), "practice", &plan, false),
-            ("not confirmed", bug(), untrue, "practice", &plan, false),
-            ("a blank quote", bug(), blank, "practice", &plan, false),
+            (
+                "out of scope",
+                bug(),
+                outside,
+                "practice",
+                &plan,
+                "out-of-scope",
+                false,
+            ),
+            (
+                "a broken practice rule",
+                broken,
+                plan_change(),
+                "practice",
+                &plan,
+                "advisory",
+                false,
+            ),
+            (
+                "not confirmed",
+                bug(),
+                untrue,
+                "practice",
+                &plan,
+                "observation",
+                false,
+            ),
+            (
+                "a small one in a late review",
+                bug(),
+                small,
+                "practice",
+                &late,
+                "let-through",
+                false,
+            ),
+            (
+                "a blank quote",
+                bug(),
+                blank,
+                "practice",
+                &plan,
+                "confirmed",
+                false,
+            ),
             (
                 "no approved plan",
                 bug(),
                 plan_change(),
                 "practice",
                 &json!({}),
+                "confirmed",
                 false,
             ),
         ] {
@@ -1017,6 +1071,11 @@ fn a_plan_change_is_kept_on_a_confirmed_finding_only() {
             let (out, _) = review(&mut js, &agent, vec![], ctx)?;
             let survivor = find(&out, "survivors", "bug").cloned().unwrap_or_default();
             let want = kept.then(|| graded.clone());
+            check_eq!(
+                survivor["disposition"],
+                json!(disposition),
+                "{what}: {survivor}"
+            );
             check_eq!(
                 survivor.get("planChange").cloned(),
                 want,

@@ -790,9 +790,9 @@ fn only_the_security_finder_is_required_to_name_an_attacker() {
     });
 }
 
-/// Validates `value` against the schema of the finder call labelled `label`,
-/// with the validator the Codex runtime applies to every reply.
-fn validate(
+/// Validates `value` against the schema of the call labelled `label`, with the
+/// validator the Codex runtime applies to every reply.
+pub(crate) fn validate(
     js: &mut Js,
     lib: &Lib,
     agent: &Agent,
