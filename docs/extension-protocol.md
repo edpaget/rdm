@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.12`.** It is the host API version,
+**Protocol version: `0.1.13`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -122,6 +122,16 @@ that changed each of several documents and whether each has uncommitted
 changes. It is additive: an older child never sends it, and an older host
 refuses it as an unknown method. An extension that asks should require
 `"^0.1.12"`.
+
+`0.1.13` adds a value to the `class` of an **ExtensionError** below,
+`upstream`: something outside this machine that the operation needs, such as a
+git remote or a service, failed or did not answer. An adapter over HTTP answers
+it with `502`. An older host cannot decode it, and reports the failure as
+`host.extension-protocol-error` of class `internal` instead, so an extension
+that fails with it should require `"^0.1.13"`. A child
+that calls another extension's operations can be answered with it, and one that
+decodes `class` against the `0.1.12` schema then fails; as with `0.1.4`, no
+released extension does.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -662,7 +672,7 @@ string `"accept"`, or `{"refuse": [...]}`.
   "properties": {
     "code": { "type": "string" },
     "message": { "type": "string" },
-    "class": { "enum": ["invalid-input", "not-found", "conflict", "refused", "internal"] }
+    "class": { "enum": ["invalid-input", "not-found", "conflict", "refused", "upstream", "internal"] }
   }
 }
 ```
@@ -1593,7 +1603,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.12"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.13"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

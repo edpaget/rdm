@@ -281,6 +281,7 @@ impl Error {
                 | rdm_kernel::Error::InvalidTag(_)
                 | rdm_kernel::Error::InvalidRevisionInput(_) => ErrorClass::InvalidInput,
                 rdm_kernel::Error::WriteRefused { .. } => ErrorClass::Refused,
+                rdm_kernel::Error::Sync(err) => ErrorClass::from(err),
                 _ => ErrorClass::Internal,
             },
         }
@@ -481,6 +482,42 @@ mod tests {
             let message = err.to_string();
             let err = ExtensionError::from(err);
             assert_eq!(err.class, ErrorClass::NotFound, "{message}");
+            assert_eq!(err.message, message);
+        }
+    }
+
+    #[test]
+    fn a_failed_sync_is_the_upstreams_fault_only_when_the_remote_failed() {
+        use rdm_kernel::{SyncError, SyncStep};
+        let remote = || "origin".to_string();
+        for (err, class) in [
+            (
+                SyncError::Failed {
+                    step: SyncStep::Fetch,
+                    remote: remote(),
+                    detail: "could not resolve host".to_string(),
+                    unattended: true,
+                },
+                ErrorClass::Upstream,
+            ),
+            (
+                SyncError::TimedOut {
+                    step: SyncStep::Push,
+                    remote: remote(),
+                    limit_secs: 45,
+                },
+                ErrorClass::Upstream,
+            ),
+            (SyncError::Busy, ErrorClass::Conflict),
+            (
+                SyncError::UnknownRemote { remote: remote() },
+                ErrorClass::NotFound,
+            ),
+            (SyncError::NoBranch, ErrorClass::Refused),
+        ] {
+            let message = err.to_string();
+            let err = ExtensionError::from(rdm_kernel::Error::from(err));
+            assert_eq!(err.class, class, "{message}");
             assert_eq!(err.message, message);
         }
     }

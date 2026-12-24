@@ -333,6 +333,7 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::BodyClobberRefused
         | E::MinRdmVersionTooNew { .. }
         | E::WriteRefused { .. } => ErrorClass::Refused,
+        E::Sync(err) => ErrorClass::from(err),
         E::InvalidChangeRevisionInput(_)
         | E::InvalidReviewTargetRef(_)
         | E::ChangeTargetHasNoDocument(_)
@@ -1398,6 +1399,12 @@ mod tests {
             class_of(&CoreError::Git("boom".to_string())),
             ErrorClass::Internal
         );
+        let stopped = rdm_kernel::SyncError::TimedOut {
+            step: rdm_kernel::SyncStep::Fetch,
+            remote: "origin".to_string(),
+            limit_secs: 45,
+        };
+        assert_eq!(class_of(&CoreError::Sync(stopped)), ErrorClass::Upstream);
     }
 
     #[test]

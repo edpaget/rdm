@@ -165,6 +165,200 @@ impl std::error::Error for ViewError {
     }
 }
 
+/// Which step of a synchronisation with a remote a [`SyncError`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncStep {
+    /// Reading the remote's branches.
+    Fetch,
+    /// Sending the current branch to the remote.
+    Push,
+    /// Merging what was fetched into the current branch.
+    Merge,
+}
+
+impl SyncStep {
+    /// The step as something being done: `fetching from`.
+    fn doing(self) -> &'static str {
+        match self {
+            SyncStep::Fetch => "fetching from",
+            SyncStep::Push => "pushing to",
+            SyncStep::Merge => "merging the changes of",
+        }
+    }
+}
+
+/// Why a fetch, a pull or a push of a remote did not happen, or did not
+/// finish.
+///
+/// Carried by [`Error::Sync`]. The documents, paths and reasons are text an
+/// operator reads: a backend puts no credential in any of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncError {
+    /// No remote of that name is configured.
+    UnknownRemote {
+        /// The name asked for.
+        remote: String,
+    },
+    /// Another fetch, pull or push of this plan repo is running.
+    Busy,
+    /// HEAD is on no branch, or on one without a commit, so there is nothing
+    /// to pull into or to push.
+    NoBranch,
+    /// The remote has no branch named like the current one.
+    NoRemoteBranch {
+        /// The remote.
+        remote: String,
+        /// The current branch.
+        branch: String,
+    },
+    /// The repository is in the middle of something a pull would disturb.
+    InProgress {
+        /// What it is, with its article: `a merge`.
+        what: String,
+    },
+    /// The remote's commits cannot be merged into the current branch.
+    CannotMerge {
+        /// Why, and what to do about it.
+        reason: String,
+    },
+    /// Files with uncommitted changes are where the pull would write.
+    InTheWay {
+        /// Each one, as the store's caller labels it. Never empty.
+        documents: Vec<String>,
+    },
+    /// The remote's branch holds something rdm does not write into a plan
+    /// repo's working tree.
+    Unwritable {
+        /// Its path.
+        path: String,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// The remote did not take the push.
+    Rejected {
+        /// The remote.
+        remote: String,
+        /// The branch pushed.
+        branch: String,
+        /// Why, and what to do about it.
+        reason: String,
+    },
+    /// The remote could not be reached, refused, or answered with an error.
+    Failed {
+        /// The step that failed.
+        step: SyncStep,
+        /// The remote.
+        remote: String,
+        /// What the program that spoke to it said.
+        detail: String,
+        /// Whether it ran with nobody to ask for credentials
+        /// ([`Unattended`](crate::store::repo::Unattended)).
+        unattended: bool,
+    },
+    /// The step did not finish within its time limit and was stopped.
+    TimedOut {
+        /// The step that was stopped.
+        step: SyncStep,
+        /// The remote.
+        remote: String,
+        /// The limit, in seconds.
+        limit_secs: u64,
+    },
+    /// The step was stopped because the process it ran in is ending.
+    Stopped {
+        /// The step that was stopped.
+        step: SyncStep,
+        /// The remote.
+        remote: String,
+    },
+}
+
+impl std::fmt::Display for SyncError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SyncError::UnknownRemote { remote } => write!(
+                f,
+                "remote not found: {remote} — `rdm remote list` names the configured ones, and \
+                 `rdm remote add` adds one"
+            ),
+            SyncError::Busy => write!(
+                f,
+                "another fetch, pull or push of this plan repo is running — try again once it is \
+                 done"
+            ),
+            SyncError::NoBranch => write!(
+                f,
+                "HEAD is on no branch with a commit, so there is nothing to pull into or to push \
+                 — check out a branch of the plan repo first"
+            ),
+            SyncError::NoRemoteBranch { remote, branch } => write!(
+                f,
+                "'{remote}' has no branch '{branch}', so there is nothing to pull — push the \
+                 branch first, or check out one the remote has"
+            ),
+            SyncError::InProgress { what } => write!(
+                f,
+                "{what} is in progress in the plan repo — finish or abort it at the shell first"
+            ),
+            SyncError::CannotMerge { reason } => f.write_str(reason),
+            SyncError::InTheWay { documents } => write!(
+                f,
+                "uncommitted changes are in the way of the pull, which changes the same files: \
+                 {}. Nothing was changed — commit or discard them, then pull again",
+                documents.join(", ")
+            ),
+            SyncError::Unwritable { path, reason } => write!(
+                f,
+                "the remote's branch holds {path}, which {reason}, so rdm does not pull it. \
+                 Nothing was changed — `git pull` in the plan repo can"
+            ),
+            SyncError::Rejected {
+                remote,
+                branch,
+                reason,
+            } => write!(f, "push to {remote}/{branch} rejected: {reason}"),
+            SyncError::Failed {
+                step,
+                remote,
+                detail,
+                unattended,
+            } => {
+                write!(f, "{} '{remote}' failed: {detail}", step.doing())?;
+                if *unattended {
+                    let command = match step {
+                        SyncStep::Fetch => "fetch",
+                        SyncStep::Push => "push",
+                        SyncStep::Merge => "pull",
+                    };
+                    write!(
+                        f,
+                        ". Nobody could be asked for a password, a passphrase or a host key; if \
+                         one was needed, run `rdm remote {command} {remote}` at a shell of this \
+                         machine, as the user this process runs as"
+                    )?;
+                }
+                Ok(())
+            }
+            SyncError::TimedOut {
+                step,
+                remote,
+                limit_secs,
+            } => write!(
+                f,
+                "{} '{remote}' did not finish within its limit of {limit_secs} s and was stopped",
+                step.doing()
+            ),
+            SyncError::Stopped { step, remote } => write!(
+                f,
+                "{} '{remote}' was stopped because this process is ending",
+                step.doing()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SyncError {}
+
 /// Errors the kernel raises, and that a backend raises through the kernel's
 /// [`Store`](crate::store::Store),
 /// [`VersionedStore`](crate::store::VersionedStore) and
@@ -272,6 +466,9 @@ pub enum Error {
         /// How long this process waited, in seconds.
         waited_secs: u64,
     },
+    /// A fetch, a pull or a push of a remote did not happen, or did not
+    /// finish. The payload says why, and the message is its message.
+    Sync(SyncError),
 }
 
 impl std::fmt::Display for Error {
@@ -350,6 +547,7 @@ impl std::fmt::Display for Error {
                  The write, commit or discard that waited for it was refused and changed nothing \
                  — try it again once that process is done"
             ),
+            Error::Sync(e) => e.fmt(f),
         }
     }
 }
@@ -358,9 +556,10 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io(e) => Some(e),
-            // `Display` already writes the whole of a frontmatter error and
-            // of a view check's refusal, so handing either payload on as a
-            // source would make a chain print it twice.
+            // `Display` already writes the whole of a frontmatter error, of
+            // a view check's refusal and of a sync error, so handing one of
+            // these payloads on as a source would make a chain print it
+            // twice.
             _ => None,
         }
     }
@@ -369,6 +568,12 @@ impl std::error::Error for Error {
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         Error::Io(e)
+    }
+}
+
+impl From<SyncError> for Error {
+    fn from(e: SyncError) -> Self {
+        Error::Sync(e)
     }
 }
 

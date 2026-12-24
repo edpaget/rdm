@@ -884,6 +884,14 @@ fn the_lossy_kernel_variants_keep_their_message() {
         panic!("{io:?}");
     };
     assert_eq!(inner.to_string(), "denied");
+
+    let busy = rdm_kernel::SyncError::Busy;
+    let text = busy.to_string();
+    let sync = rdm_kernel::Error::from(WireKernelError::from(&rdm_kernel::Error::Sync(busy)));
+    assert!(
+        matches!(&sync, rdm_kernel::Error::Git(message) if *message == text),
+        "{sync:?}"
+    );
     assert_eq!(io.to_string(), "I/O error: denied");
 
     let view = rdm_kernel::Error::from(WireKernelError::from(&rdm_kernel::Error::ViewRefused(

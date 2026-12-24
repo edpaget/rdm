@@ -1433,6 +1433,11 @@ impl From<&rdm_kernel::Error> for WireKernelError {
             K::PlanRepoBusy { waited_secs } => WireKernelError::PlanRepoBusy {
                 waited_secs: *waited_secs,
             },
+            // No call an executable extension can make synchronises, so the
+            // wire has no form of its own for it.
+            K::Sync(err) => WireKernelError::Git {
+                message: err.to_string(),
+            },
         }
     }
 }

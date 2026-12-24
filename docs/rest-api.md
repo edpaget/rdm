@@ -841,8 +841,9 @@ Errors follow [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457)
 An operation's error carries a class, and the status follows from it:
 `invalid-input` is `400` (every input refusal, including those that were
 `422` before the routes ran on operations), `not-found` `404`, `conflict`
-and `refused` (a rule's or a subscriber's refusal) `409`, and `internal`
-`500`, whose detail is withheld. The `detail` is the operation's message,
+and `refused` (a rule's or a subscriber's refusal) `409`, `upstream`
+(something outside the server's machine, such as a git remote, failed or did not
+answer) `502`, and `internal` `500`, whose detail is withheld. The `detail` is the operation's message,
 which names input properties (`` `near_line` ``), not CLI flags. A request
 without the [access level](#access-levels) for what it asks is `403`, and its
 `detail` names the level. A request

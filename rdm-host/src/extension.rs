@@ -330,8 +330,30 @@ pub enum ErrorClass {
     Conflict,
     /// The request was refused by a rule.
     Refused,
+    /// Something outside this machine that the operation needs failed or did
+    /// not answer: a git remote, a service.
+    Upstream,
     /// Anything else.
     Internal,
+}
+
+impl From<&rdm_kernel::SyncError> for ErrorClass {
+    /// The class of a failed synchronisation with a remote: `upstream` when
+    /// the remote, or the way to it, failed; otherwise what the plan repo's
+    /// own state or the request made of it.
+    fn from(err: &rdm_kernel::SyncError) -> Self {
+        use rdm_kernel::SyncError as S;
+        match err {
+            S::Failed { .. } | S::TimedOut { .. } | S::Stopped { .. } => ErrorClass::Upstream,
+            S::UnknownRemote { .. } => ErrorClass::NotFound,
+            S::Busy | S::InTheWay { .. } | S::Rejected { .. } => ErrorClass::Conflict,
+            S::NoBranch
+            | S::NoRemoteBranch { .. }
+            | S::InProgress { .. }
+            | S::CannotMerge { .. }
+            | S::Unwritable { .. } => ErrorClass::Refused,
+        }
+    }
 }
 
 /// An operation's failure: a namespaced code, an actionable message and a

@@ -12,6 +12,10 @@
 //! The report types here are file-status lists and counts, with no domain
 //! kind: a path is named as the repository names it.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
 use crate::error::Result;
 use crate::session::{ResolvedSession, SessionId, SessionPaths};
 
@@ -218,6 +222,23 @@ pub struct RemoteInfo {
     pub name: String,
     /// The remote's fetch URL.
     pub url: String,
+}
+
+/// How a store synchronises with a remote when nobody is at a terminal: in a
+/// server, say.
+///
+/// Nothing may then wait for a person. A program that would ask for a
+/// password, a passphrase or a host key fails instead; a step that talks to a
+/// remote is stopped at its limit; another synchronisation in progress is an
+/// error at once instead of a wait; and a pull that conflicts changes
+/// nothing, since nobody is there to resolve a merge left in the working
+/// tree.
+#[derive(Debug, Clone)]
+pub struct Unattended {
+    /// How long one step may take.
+    pub limit: Duration,
+    /// Set when the process is ending: a step in progress is then stopped.
+    pub stop: Arc<AtomicBool>,
 }
 
 /// Result of a successful push.

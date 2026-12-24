@@ -1,4 +1,4 @@
-use rdm_kernel::FrontmatterError;
+use rdm_kernel::{FrontmatterError, SyncError};
 
 /// Errors that can occur in rdm-core operations.
 #[derive(Debug)]
@@ -257,6 +257,9 @@ pub enum Error {
         /// How long this process waited, in seconds.
         waited_secs: u64,
     },
+    /// A fetch, a pull or a push of a remote of the plan repo did not
+    /// happen, or did not finish. The payload says why.
+    Sync(SyncError),
     /// The plan repo root could not be determined from any source in the
     /// priority chain (explicit override, global config `root`, XDG data dir).
     RootNotDetermined,
@@ -486,6 +489,7 @@ impl std::fmt::Display for Error {
                  The write, commit or discard that waited for it was refused and changed nothing \
                  — try it again once that process is done"
             ),
+            Error::Sync(e) => e.fmt(f),
             Error::RootNotDetermined => {
                 write!(
                     f,
@@ -561,6 +565,7 @@ impl From<rdm_kernel::Error> for Error {
             K::InvalidRevisionInput(value) => Error::InvalidChangeRevisionInput(value),
             K::WriteRefused { path, reason } => Error::WriteRefused { path, reason },
             K::PlanRepoBusy { waited_secs } => Error::PlanRepoBusy { waited_secs },
+            K::Sync(e) => Error::Sync(e),
             K::FrontmatterParse(e) => Error::FrontmatterParse(e),
             K::FrontmatterMissing => Error::FrontmatterMissing,
             K::InvalidTag(tag) => Error::InvalidTag(tag),
@@ -708,6 +713,9 @@ mod tests {
             ),
             (K::PlanRepoBusy { waited_secs: 30 }, |e| {
                 matches!(e, Error::PlanRepoBusy { waited_secs: 30 })
+            }),
+            (K::Sync(rdm_kernel::SyncError::Busy), |e| {
+                matches!(e, Error::Sync(rdm_kernel::SyncError::Busy))
             }),
             (K::InvalidTag(" ".to_string()), |e| {
                 matches!(e, Error::InvalidTag(_))

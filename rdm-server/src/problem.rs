@@ -112,6 +112,9 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(err.to_string()),
                 instance: None,
             },
+            Error::Sync(sync) => {
+                ProblemDetail::of_class(rdm_host::ErrorClass::from(sync), &err.to_string())
+            }
             Error::AlreadyInitialized => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Conflict".to_string(),
@@ -232,10 +235,13 @@ impl From<&Error> for ProblemDetail {
 /// | `not-found` | 404 Not Found |
 /// | `conflict` | 409 Conflict |
 /// | `refused` | 409 Conflict |
+/// | `upstream` | 502 Bad Gateway |
 /// | `internal` | 500 Internal Server Error, with no detail |
 ///
 /// `refused` is 409 for the reason the core mapping gives a refused write
 /// 409: the request is well-formed, and the plan repo's state forbids it.
+/// `upstream` is 502 because something this server depends on, such as a git
+/// remote, failed, and the request may well work later.
 /// Every other class carries the error's message as its detail.
 ///
 /// One code is mapped by itself: a call the server does not serve over HTTP
@@ -243,19 +249,36 @@ impl From<&Error> for ProblemDetail {
 /// no state of the plan repo would allow it.
 impl From<&rdm_host::ExtensionError> for ProblemDetail {
     fn from(err: &rdm_host::ExtensionError) -> Self {
+        if err.code == "host.call-not-served" {
+            return ProblemDetail {
+                problem_type: "about:blank".to_string(),
+                title: "Forbidden".to_string(),
+                status: 403,
+                detail: Some(err.message.clone()),
+                instance: None,
+            };
+        }
+        ProblemDetail::of_class(err.class, &err.message)
+    }
+}
+
+impl ProblemDetail {
+    /// The problem of a failure of `class`, whose `message` is its detail
+    /// unless it is internal.
+    fn of_class(class: rdm_host::ErrorClass, message: &str) -> Self {
         use rdm_host::ErrorClass;
-        let (status, title) = match err.class {
-            _ if err.code == "host.call-not-served" => (403, "Forbidden"),
+        let (status, title) = match class {
             ErrorClass::InvalidInput => (400, "Bad Request"),
             ErrorClass::NotFound => (404, "Not Found"),
             ErrorClass::Conflict | ErrorClass::Refused => (409, "Conflict"),
+            ErrorClass::Upstream => (502, "Bad Gateway"),
             ErrorClass::Internal => (500, "Internal Server Error"),
         };
         ProblemDetail {
             problem_type: "about:blank".to_string(),
             title: title.to_string(),
             status,
-            detail: (err.class != ErrorClass::Internal).then(|| err.message.clone()),
+            detail: (class != ErrorClass::Internal).then(|| message.to_string()),
             instance: None,
         }
     }
@@ -273,6 +296,7 @@ mod tests {
             (ErrorClass::NotFound, 404, "Not Found"),
             (ErrorClass::Conflict, 409, "Conflict"),
             (ErrorClass::Refused, 409, "Conflict"),
+            (ErrorClass::Upstream, 502, "Bad Gateway"),
             (ErrorClass::Internal, 500, "Internal Server Error"),
         ] {
             let err = ExtensionError::new("demo.thing", "what went wrong", class);

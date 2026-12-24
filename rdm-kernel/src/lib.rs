@@ -76,7 +76,7 @@ pub mod timestamp;
 pub use commit_log::{CommitLog, LoggedChange, LoggedCommit};
 pub use doc::Doc;
 pub use edge::{Edge, EdgeFilter, EdgeTable};
-pub use error::{Error, FrontmatterError, Result, ViewError};
+pub use error::{Error, FrontmatterError, Result, SyncError, SyncStep, ViewError};
 pub use kind::{DocRef, Kind, KindRegistry, KindSpec};
 pub use link::{Link, LinkParseError};
 pub use lock::AdvisoryLock;

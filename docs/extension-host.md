@@ -46,7 +46,7 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.12` (`0.1.1` added an operation's
+  `rdm_host::API_VERSION`, `0.1.13` (`0.1.1` added an operation's
   `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
   carry, `0.1.3` the link declarations of each wire kind — a part's
   `name`, the `ref_keys` and `commit` roles, a reference field's
@@ -61,7 +61,8 @@ An extension describes itself with a `Manifest`, read once, at registration:
   `assets`, `0.1.9` `repo_list`, which lists a source repository's files at a
   revision, `0.1.10` a manifest's `fields` and each registry kind's
   `contributed`, `0.1.11` a manifest's `slots` and a route's `title`,
-  `0.1.12` `last_changes`, the last commit of each of several documents;
+  `0.1.12` `last_changes`, the last commit of each of several documents,
+  `0.1.13` the error class `upstream`;
   `^0.1` still matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, and one that decodes edges against the
   `0.1.4` schema on a `part` target; see
@@ -569,12 +570,15 @@ job (phase 5), not the store port's.
 
 An extension fails with an `ExtensionError`: a code namespaced by the
 extension (`tasks.task-not-found`), an actionable message, and a status
-class (`invalid-input`, `not-found`, `conflict`, `refused`, `internal`). A
+class (`invalid-input`, `not-found`, `conflict`, `refused`, `upstream`,
+`internal`). `upstream` says that something outside this machine that the
+operation needs, such as a git remote or a service, failed or did not answer. A
 host error converts into one with `?`, as `host.<variant>`
 (`host.reentrant`); a nested operation's own failure keeps its code.
 rdm-server maps the class to an HTTP status in one place
 (`ProblemDetail`'s `From<&ExtensionError>`): `invalid-input` 400,
-`not-found` 404, `conflict` and `refused` 409, `internal` 500 with no
+`not-found` 404, `conflict` and `refused` 409, `upstream` 502, `internal` 500
+with no
 detail. The gates extension's refusals are its first user.
 
 ### Edges kept between calls
