@@ -261,6 +261,8 @@ pub struct Session {
     access: Access,
     /// Why the request may not write, when it may not.
     writes_refused: Option<String>,
+    /// Whether requests may sync ([`AppState::sync`]).
+    syncs: bool,
     mutated: bool,
 }
 
@@ -302,6 +304,7 @@ impl Session {
             history: state.history.clone(),
             writes_refused: state.refuses_writes(&access),
             access,
+            syncs: state.sync.is_some(),
             mutated: false,
         }
     }
@@ -359,7 +362,7 @@ impl Session {
             ));
         };
         if extension == RepoExtension::NAME {
-            let refused = match crate::handlers::ops::host_operation_level(op) {
+            let refused = match crate::handlers::ops::host_operation_level(op, self.syncs) {
                 Some(level) => (self.access.level() < level).then(|| lacks(level)),
                 None => Some("it is not served over HTTP".to_string()),
             };
@@ -700,7 +703,9 @@ mod tests {
             let request =
                 RequestCall::new("demo", access(level)).with_entry(ACCESS_CONTEXT, json!("sync"));
             let session = Session::new(&state, request);
-            assert_eq!(rdm_host::adapter::access(&session.context), Some(level));
+            // This server lets no request sync.
+            let usable = level.min(AccessLevel::Commit);
+            assert_eq!(rdm_host::adapter::access(&session.context), Some(usable));
         }
     }
 

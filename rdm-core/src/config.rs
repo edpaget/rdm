@@ -27,19 +27,30 @@ pub const KNOWN_KEYS: &[&str] = &[
     "server.access.capability_header",
     "server.access.capability",
     "server.access.level",
+    "server.allow_sync",
+    "server.sync_timeout",
 ];
 
 /// Keys that may only be set in the global config (not in a repo `rdm.toml`).
 ///
-/// What `rdm serve` lets a request do (`server.access.*`) is the operator's
-/// decision: anyone who can change the plan repo could widen it there.
+/// What `rdm serve` lets a request do (`server.access.*`, `server.allow_sync`
+/// and `server.sync_timeout`) is the operator's decision: anyone who can
+/// change the plan repo could widen it there.
 pub const GLOBAL_ONLY_KEYS: &[&str] = &[
     "root",
     "server.access.user_header",
     "server.access.capability_header",
     "server.access.capability",
     "server.access.level",
+    "server.allow_sync",
+    "server.sync_timeout",
 ];
+
+/// How many seconds one network command of a fetch, pull or push that
+/// `rdm serve` runs may take, without a `server.sync_timeout`.
+///
+/// Less than the 60 s after which many proxies give a request up.
+pub const DEFAULT_SYNC_TIMEOUT: u64 = 45;
 
 /// Keys that may only be set in the repo config (not in the global config).
 pub const REPO_ONLY_KEYS: &[&str] = &[
@@ -307,10 +318,10 @@ pub struct GlobalConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extensions: Option<GlobalExtensionsConfig>,
 
-    /// What `rdm serve` lets each request do (`[server.access]`).
+    /// What `rdm serve` lets each request do (`[server]`).
     ///
     /// Global-only ([`GLOBAL_ONLY_KEYS`]): a plan repo that sets it is warned
-    /// about ([`repo_access_keys`]) and otherwise ignored.
+    /// about ([`repo_server_keys`]) and otherwise ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<GlobalServerConfig>,
 }
@@ -322,6 +333,13 @@ pub struct GlobalServerConfig {
     /// `[server.access]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<GlobalAccessConfig>,
+    /// Whether the server lets requests fetch, pull and push.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_sync: Option<bool>,
+    /// How many seconds each of those may take, as [`parse_sync_timeout`]
+    /// takes it. Kept as written; `rdm serve` checks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_timeout: Option<u64>,
 }
 
 /// The global config's `[server.access]` table: how `rdm serve` tells what a
@@ -358,30 +376,40 @@ impl GlobalAccessConfig {
     }
 }
 
-/// The keys `toml`, a plan repo's `rdm.toml`, sets under `[server.access]`,
-/// which have no effect there ([`GLOBAL_ONLY_KEYS`]): each of the table's,
+/// The keys `toml`, a plan repo's `rdm.toml`, sets that decide what `rdm
+/// serve` lets a request do and have no effect there ([`GLOBAL_ONLY_KEYS`]):
+/// `server.allow_sync`, `server.sync_timeout`, and each of `[server.access]`,
 /// one that no rdm knows included. Text that is not TOML has none.
 ///
 /// # Examples
 ///
 /// ```
-/// use rdm_core::config::repo_access_keys;
+/// use rdm_core::config::repo_server_keys;
 ///
 /// let toml = "[server.access]\nlevel = \"sync\"\n";
-/// assert_eq!(repo_access_keys(toml), ["server.access.level"]);
-/// assert!(repo_access_keys("default_project = \"p\"\n").is_empty());
+/// assert_eq!(repo_server_keys(toml), ["server.access.level"]);
+/// assert!(repo_server_keys("default_project = \"p\"\n").is_empty());
 /// ```
 #[must_use]
-pub fn repo_access_keys(toml: &str) -> Vec<String> {
+pub fn repo_server_keys(toml: &str) -> Vec<String> {
     let config: toml::Table = toml.parse().unwrap_or_default();
-    match config.get("server").and_then(|server| server.get("access")) {
+    let Some(server) = config.get("server") else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = match server.get("access") {
         Some(toml::Value::Table(access)) => access
             .keys()
             .map(|key| format!("server.access.{key}"))
             .collect(),
         Some(_) => vec!["server.access".to_string()],
         None => Vec::new(),
+    };
+    for key in ["allow_sync", "sync_timeout"] {
+        if server.get(key).is_some() {
+            keys.push(format!("server.{key}"));
+        }
     }
+    keys
 }
 
 /// The global config's `[extensions]` table.
@@ -1350,6 +1378,63 @@ pub fn parse_max_refutations(key: &str, value: &str) -> Result<u64> {
     digits.parse::<u64>().map_err(|_| invalid())
 }
 
+/// Parses `value` as whether `rdm serve` lets requests fetch, pull and push:
+/// `1` or `true`, `0` or `false`. `key` names the source in the error.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidConfigValue`] for anything else.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::parse_allow_sync;
+///
+/// assert!(parse_allow_sync("server.allow_sync", "true")?);
+/// assert!(!parse_allow_sync("server.allow_sync", "0")?);
+/// assert!(parse_allow_sync("server.allow_sync", "yes").is_err());
+/// # Ok::<(), rdm_core::error::Error>(())
+/// ```
+pub fn parse_allow_sync(key: &str, value: &str) -> Result<bool> {
+    match value {
+        "1" | "true" => Ok(true),
+        "0" | "false" => Ok(false),
+        _ => Err(Error::InvalidConfigValue {
+            key: key.to_string(),
+            value: value.to_string(),
+            valid: "true, false, 1 or 0".to_string(),
+        }),
+    }
+}
+
+/// Parses `value` as how many seconds a fetch, pull or push of `rdm serve`
+/// may take, from 1 to 3600. `key` names the source in the error.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidConfigValue`] for anything else.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::parse_sync_timeout;
+///
+/// assert_eq!(parse_sync_timeout("server.sync_timeout", "90")?, 90);
+/// assert!(parse_sync_timeout("server.sync_timeout", "0").is_err());
+/// # Ok::<(), rdm_core::error::Error>(())
+/// ```
+pub fn parse_sync_timeout(key: &str, value: &str) -> Result<u64> {
+    value
+        .parse()
+        .ok()
+        .filter(|secs| (1..=3600).contains(secs))
+        .ok_or_else(|| Error::InvalidConfigValue {
+            key: key.to_string(),
+            value: value.to_string(),
+            valid: "a number of seconds from 1 to 3600".to_string(),
+        })
+}
+
 /// Resolves the per-run refutation budget for `project`, with its source.
 ///
 /// A projection of [`resolve_scoped_value`] for `max_refutations`, so the
@@ -1742,6 +1827,8 @@ pub fn global_value(config: &GlobalConfig, key: &str) -> Option<String> {
         "remote.default" => config.remote.as_ref().and_then(|r| r.default.clone()),
         "default_branch" => config.default_branch.clone(),
         "max_refutations" => config.max_refutations.map(|n| n.to_string()),
+        "server.allow_sync" => config.server.as_ref()?.allow_sync.map(|on| on.to_string()),
+        "server.sync_timeout" => config.server.as_ref()?.sync_timeout.map(|n| n.to_string()),
         _ => {
             let name = key.strip_prefix("server.access.")?;
             let access = config.server.as_ref()?.access.as_ref()?;
@@ -2256,7 +2343,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_repo_s_access_keys_are_listed_whatever_they_are() {
+    fn a_plan_repo_s_server_keys_are_listed_whatever_they_are() {
         for (toml, keys) in [
             ("", &[][..]),
             ("[server]\nquick_filters = []\n", &[]),
@@ -2272,9 +2359,17 @@ mod tests {
             ("server.access.level = \"x\"\n", &["server.access.level"]),
             ("[server]\naccess = \"open\"\n", &["server.access"]),
             ("server = \"open\"\n", &[]),
+            (
+                "[server]\nsync_timeout = \"long\"\nallow_sync = true\n[server.access]\nlevel = 1\n",
+                &[
+                    "server.access.level",
+                    "server.allow_sync",
+                    "server.sync_timeout",
+                ],
+            ),
             ("[server.access]\nlevel =\n", &[]),
         ] {
-            let mut listed = repo_access_keys(toml);
+            let mut listed = repo_server_keys(toml);
             listed.sort();
             assert_eq!(listed, keys, "{toml}");
         }
@@ -2282,7 +2377,8 @@ mod tests {
 
     #[test]
     fn access_settings_are_read_from_the_global_config_only() {
-        let text = "[server.access]\nuser_header = \"X-User\"\ncapability_header = \"X-Caps\"\n\
+        let text = "[server]\nallow_sync = false\nsync_timeout = 90\n\
+                    [server.access]\nuser_header = \"X-User\"\ncapability_header = \"X-Caps\"\n\
                     capability = \"example.com/cap/rdm\"\nlevel = \"read\"\n";
         let global = GlobalConfig::from_toml(text).unwrap();
         let again = GlobalConfig::from_toml(&global.to_toml().unwrap()).unwrap();
@@ -2295,6 +2391,8 @@ mod tests {
             ("server.access.capability_header", "X-Caps"),
             ("server.access.capability", "example.com/cap/rdm"),
             ("server.access.level", "read"),
+            ("server.allow_sync", "false"),
+            ("server.sync_timeout", "90"),
         ] {
             let resolved = resolve_key(key, None, || repo.clone(), &global, none)
                 .unwrap()

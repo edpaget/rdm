@@ -1548,6 +1548,8 @@ fn access_settings_go_in_the_global_config_only() {
             &["", " "],
         ),
         ("server.access.level", "write", &["", "admin", "Write"]),
+        ("server.allow_sync", "true", &["", "yes"]),
+        ("server.sync_timeout", "90", &["", "0", "3601"]),
     ];
     for (key, value, invalid) in keys {
         rdm_in(&config_dir)

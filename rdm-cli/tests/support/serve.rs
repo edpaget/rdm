@@ -6,7 +6,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -96,6 +96,33 @@ impl Served {
             addr,
             stderr: log,
         }
+    }
+
+    /// Asks the server to shut down, as an operator's Ctrl-C or a service
+    /// manager does.
+    pub fn terminate(&self) {
+        self.signal("-TERM");
+    }
+
+    /// Sends the server `signal`, as `kill` names it.
+    pub fn signal(&self, signal: &str) {
+        let pid = self.child.id().to_string();
+        let sent = Command::new("kill").args([signal, &pid]).status();
+        assert!(sent.unwrap().success());
+    }
+
+    /// Requires that the server ends by itself within `limit`, without a
+    /// failure.
+    pub fn ended(mut self, limit: Duration) {
+        let asked = Instant::now();
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(asked.elapsed() < limit, "still running: {}", self.stderr());
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(status.success(), "{status}: {}", self.stderr());
     }
 
     /// What the server has written to stderr so far.

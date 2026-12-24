@@ -5,6 +5,7 @@ use rdm_host::{EdgeCache, ExtensionHost, HistoryIndex};
 use rdm_kernel::kind::KindRegistry;
 use rdm_kernel::session::SessionId;
 use rdm_kernel::store::VersionedStore;
+use rdm_kernel::store::repo::Unattended;
 use rdm_store_fs::FsStore;
 
 use crate::access::AccessPolicy;
@@ -100,6 +101,16 @@ pub struct AppState {
     /// flags. [`AccessPolicy::ProxyHeaders`] refuses every request while
     /// [`loopback_only`](Self::loopback_only) is unset.
     pub access: AccessPolicy,
+    /// Whether requests may fetch, pull and push the plan repo's remotes, and
+    /// if so for how long a remote is waited for, and the flag that stops
+    /// that wait when the server shuts down.
+    ///
+    /// `None`, the default, refuses every one, whatever
+    /// [`access`](Self::access) grants. With it, one takes
+    /// [`AccessLevel::Sync`](rdm_host::adapter::AccessLevel::Sync), which
+    /// the default access does not give. `rdm serve` sets it from
+    /// `--allow-sync`.
+    pub sync: Option<Unattended>,
     /// The host every request is served by, and the kinds it registers.
     ///
     /// Given by the embedder — `rdm serve` hands over the CLI's host, every
@@ -263,6 +274,7 @@ impl Default for AppState {
             loopback_only: true,
             allowed_hosts: Vec::new(),
             access: AccessPolicy::default(),
+            sync: None,
             host: ServerHost::kernel_only(),
             edge_cache: Arc::default(),
             history: None,
@@ -279,8 +291,18 @@ impl AppState {
     /// [`AppState::with_store_factory`] for deterministic test control
     /// (e.g. forcing a specific backend) rather than as the only way to
     /// get real history.
+    ///
+    /// Its plan repo is unattended when requests may [`sync`](Self::sync):
+    /// nobody is there to answer a prompt or to resolve a conflict.
     pub fn store(&self) -> Box<dyn VersionedStore + Send + Sync> {
-        (self.store_factory)(&self.plan_root, self.session_id().as_ref(), self.kinds())
+        let mut store =
+            (self.store_factory)(&self.plan_root, self.session_id().as_ref(), self.kinds());
+        if let Some(sync) = &self.sync
+            && let Some(repo) = store.plan_repo()
+        {
+            repo.set_unattended(sync.clone());
+        }
+        store
     }
 
     /// A fresh host for one request: [`ServerHost::host`].

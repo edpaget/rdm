@@ -72,6 +72,21 @@ pub fn set_field(config: &mut GlobalConfig, key: &str, value: &str) -> Result<()
             let level: AccessLevel = value.parse().map_err(|e| format!("invalid {key}: {e}"))?;
             access(config).level = Some(level.to_string());
         }
+        "server.allow_sync" => {
+            let on = rdm_core::config::parse_allow_sync(key, value).map_err(|e| e.to_string())?;
+            config
+                .server
+                .get_or_insert_with(Default::default)
+                .allow_sync = Some(on);
+        }
+        "server.sync_timeout" => {
+            let secs =
+                rdm_core::config::parse_sync_timeout(key, value).map_err(|e| e.to_string())?;
+            config
+                .server
+                .get_or_insert_with(Default::default)
+                .sync_timeout = Some(secs);
+        }
         _ if is_repo_only(key) => {
             return Err(format!(
                 "'{key}' can only be set in repo config — omit --global"

@@ -513,10 +513,13 @@ impl AppState {
     }
 
     /// The highest level a request of `access` can use: one that has `write`
-    /// but not `commit` can only read where every write is committed.
+    /// but not `commit` can only read where every write is committed, and
+    /// none goes beyond `commit` where no request may sync.
     pub(crate) fn usable_level(&self, access: &Access) -> AccessLevel {
         if access.level < self.write_level() {
             AccessLevel::Read
+        } else if self.sync.is_none() {
+            access.level.min(AccessLevel::Commit)
         } else {
             access.level
         }
@@ -938,7 +941,21 @@ mod tests {
         );
         assert_eq!(
             committing.usable_level(&has(AccessLevel::Sync)),
-            AccessLevel::Sync
+            AccessLevel::Commit
+        );
+        let syncing = AppState {
+            sync: Some(rdm_kernel::store::repo::Unattended {
+                limit: std::time::Duration::from_secs(1),
+                stop: Default::default(),
+            }),
+            ..committing
+        };
+        for level in [AccessLevel::Commit, AccessLevel::Sync] {
+            assert_eq!(syncing.usable_level(&has(level)), level);
+        }
+        assert_eq!(
+            syncing.usable_level(&has(AccessLevel::Write)),
+            AccessLevel::Read
         );
     }
 }

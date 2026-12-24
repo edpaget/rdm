@@ -124,6 +124,8 @@ pub(crate) enum Command {
         allowed_host: Vec<String>,
         #[command(flatten)]
         access: AccessArgs,
+        #[command(flatten)]
+        sync: SyncArgs,
         /// Quick-filter chip to render on list pages.
         ///
         /// Format: `Label:tag` (e.g. `Bugs:bug`). Repeat to add more.
@@ -262,8 +264,30 @@ impl std::fmt::Display for OutputFormat {
     }
 }
 
+/// Whether requests to `rdm serve` may reach the plan repo's git remotes.
+#[cfg(feature = "server")]
+#[derive(clap::Args, Debug, Default)]
+pub struct SyncArgs {
+    /// Let requests fetch, pull and push the plan repo's configured remotes.
+    ///
+    /// git runs as you, with your credentials, and never asks for one. With
+    /// `--access-*` settings a request needs the `sync` level; without them
+    /// every request may. Adding a remote, removing one and forcing a push
+    /// are never served. Also `RDM_SERVER_ALLOW_SYNC=1` (or `true`), else
+    /// `server.allow_sync` in your own configuration; the plan repo's is
+    /// never read.
+    #[arg(long)]
+    pub allow_sync: bool,
+    /// How many seconds each fetch, pull or push may wait for the remote, from
+    /// 1 to 3600. Defaults to `RDM_SERVER_SYNC_TIMEOUT`, else
+    /// `server.sync_timeout` in your own configuration, else 45.
+    #[arg(long, value_name = "SECONDS")]
+    pub sync_timeout: Option<String>,
+}
+
 /// Whose word `rdm serve` takes for what a request may do. Without any of
-/// these every request may read, write and commit.
+/// these every request may read, write and commit, and with
+/// `--allow-sync` sync.
 #[cfg(feature = "server")]
 #[derive(clap::Args, Debug, Default)]
 pub struct AccessArgs {

@@ -27,6 +27,10 @@ a scheme, port, path or wildcard, or an IPv6 address) stops the start. See
 server says of its user. Without them, every request may do everything the
 server does. See [Access levels](#access-levels).
 
+`--allow-sync` lets requests fetch, pull and push the plan repo's git remotes,
+and `--sync-timeout <SECONDS>` says how long one may wait. See
+[Syncing with a remote](#syncing-with-a-remote).
+
 `rdm serve` does not start while your own configuration
 (`~/.config/rdm/config.toml`) is malformed or cannot be read, since that file
 can limit access too.
@@ -237,7 +241,9 @@ In order:
 1. An operation the host does not register is `404`.
 2. The host's own plan-repo operations (`repo.*`, `session.*`, `remote.*`)
    are served only as the allowlist below says. An explicit list, not an
-   operation hint; one it does not name is `403`.
+   operation hint; one it does not name is `403`, and so are the ones that
+   reach a remote unless the server runs with
+   [`--allow-sync`](#syncing-with-a-remote).
 3. An operation whose hints set `local` acts on the machine it runs on
    (`agent-config.emit`, `config.set`, `worktree.*`, `verify.run`), so it is
    `403`, its detail naming the `rdm` command to run at the server's shell.
@@ -278,13 +284,14 @@ shell instead. The plan-repo allowlist:
 
 | Operation | Level | Over HTTP | Why |
 |---|---|---|---|
-| `repo.status` | `read` | allowed, reporting sync against the plan repo's `remote.default` as `rdm status` does; `fetch: true` is `403` | read-only; a fetch is network access from the server process |
+| `repo.status` | `read` | allowed, reporting sync against the plan repo's `remote.default` as `rdm status` does; `fetch: true` is `403` | read-only; to fetch, call `remote.fetch`, which takes another level |
 | `repo.commit` | `commit` | allowed for the server's own changeset; `all` or `changeset` is `403`, and so is any commit while a merge is in progress | landing what HTTP clients staged is what `--autocommit` already does; another session's changeset, or the whole tree, is the operator's call at a shell, and a commit ends the merge in progress, which the operator finishes with `rdm resolve <file>` |
 | `repo.discard` | `commit` | allowed for the server's own changeset with `force: true`; `all` is `403`, and so is any discard while a merge is in progress | the clients that staged it may drop it; `all` destroys every session's work, and a discard aborts the merge in progress, which is the operator's (the server never starts one), with every resolution made in the tree |
 | `repo.conflicts`, `session.id`, `session.journal`, `session.list` | `read` | allowed | read-only |
 | `repo.resolve` | | `403` | completes or edits a merge the operator is running in the working tree |
 | `session.adopt`, `session.discard`, `session.gc` | | `403` | they re-point or delete changeset state that CLI sessions own |
-| `remote.add`, `remote.remove`, `remote.list`, `remote.fetch`, `remote.push`, `remote.pull` | | `403` (current policy, pending task `remote-commands-over-http`) | add followed by push exfiltrates the plan repo, fetch and pull pull foreign content in, every one is network access, and remote URLs can embed tokens. Task `remote-commands-over-http` tracks serving fetch, push, pull and list over HTTP |
+| `remote.list`, `remote.fetch`, `remote.pull`, `remote.push` | `sync` | allowed with `--allow-sync`, else `403`; a push with `force: true` is always `403` | they run git over the network with the operator's credentials, and exchange the plan repo with others, so the operator turns them on: see [Syncing with a remote](#syncing-with-a-remote). A forced push drops what others pushed |
+| `remote.add`, `remote.remove` | | `403` | which remotes there are is the operator's: whoever could add one could push the plan repo to it |
 
 A build without the `git` feature registers no plan-repo operation, so each
 is `404` there.
@@ -441,17 +448,17 @@ rdm serve --port 8400 --allowed-host devbox.example.ts.net   # behind a proxy to
 ## Access levels
 
 By default the server asks nobody who they are: every request that passes the
-[request-forgery check](#request-forgery-check) may read, write and commit.
-Behind a proxy that knows its users, such as
-[Tailscale Serve](https://tailscale.com/kb/1312/serve), it can give each user a
-level instead. Each level includes the ones before it:
+[request-forgery check](#request-forgery-check) may read, write and commit, and
+with [`--allow-sync`](#syncing-with-a-remote) also sync. Behind a proxy that
+knows its users, such as [Tailscale Serve](https://tailscale.com/kb/1312/serve),
+it can give each user a level instead. Each level includes the ones before it:
 
 | Level | Allows |
 |---|---|
 | `read` | every page, resource, asset and document, `GET /ops`, and every operation that changes nothing |
 | `write` | staging changes: every route and operation that writes |
 | `commit` | `repo.commit` and `repo.discard`, which land or drop what every client staged |
-| `sync` | nothing more yet; it is for exchanging commits with a remote |
+| `sync` | `remote.list`, `remote.fetch`, `remote.pull` and `remote.push`, on a server that runs with [`--allow-sync`](#syncing-with-a-remote); on any other the same as `commit` |
 
 - **What a request does decides, not its method.** A route that says it only
   reads and then writes is refused like any other, with nothing staged.
@@ -549,6 +556,87 @@ The headers are only as good as the way to the server:
 - **A trusted executable extension runs as the server's user**, whoever the
   request is from. What it does through rdm is held to the request's level;
   what it does by itself is not.
+
+## Syncing with a remote
+
+```bash
+rdm serve --port 8400 --allow-sync
+```
+
+The server then fetches, pulls and pushes the git remotes the plan repo already
+has. Without the flag it never reaches the network, and each of these is `403`:
+
+| Operation | Does |
+|---|---|
+| `remote.list` | lists the configured remotes, their URLs without credentials |
+| `remote.fetch` | asks the remote what it has; changes no document |
+| `remote.pull` | fetches, then brings the remote's commits into the plan repo |
+| `remote.push` | sends the current branch's commits to the branch of the same name |
+
+Each takes the name of a configured remote as `name`, else uses the plan repo's
+`remote.default`. Never served, whatever is set: `remote.add`, `remote.remove`
+and a push with `force: true`. A URL or a path is no name.
+
+| Flag | Variable | Your configuration | |
+|---|---|---|---|
+| `--allow-sync` | `RDM_SERVER_ALLOW_SYNC` | `server.allow_sync` | `1` or `true`, `0` or `false` |
+| `--sync-timeout <SECONDS>` | `RDM_SERVER_SYNC_TIMEOUT` | `server.sync_timeout` | from 1 to 3600; 45 when none is given |
+
+A flag wins over the variable, and that over your configuration. A value that
+is none of these, a blank variable included, stops the start. The plan repo's
+`rdm.toml` cannot turn it on or change the limit: the server warns about what it
+finds there, and ignores it.
+
+- **Who may.** With [access levels](#access-levels), a request with the `sync`
+  level. Without them, every request, on whatever address the server is bound
+  to. The server says so when it starts.
+- **Whose credentials.** git runs as the user the server runs as, with that
+  user's configuration, ssh agent and credential helpers. Nobody can be asked for
+  a password, a passphrase or a new host key, so a remote that needs one fails:
+  run the `rdm remote` command the answer names once at a shell of that machine,
+  as that user.
+- **How long.** The request is answered when git is done. git is stopped after
+  the limit, and when the server shuts down. If the client goes away first, the
+  sync still finishes. A pull can wait up to thirty seconds more for whoever
+  holds the plan repo; behind a proxy that gives up earlier, read the state again
+  rather than assume that nothing happened.
+- **One at a time**, those run at a shell included: another is `409` at once.
+  Everything else is answered meanwhile, saves and commits too. They wait only
+  while a pull is applied ([Concurrent writers](#concurrent-writers)).
+- **What it answers.** `remote.fetch`, `remote.pull` and `remote.push` return
+  `sync`: the branch, and how many commits it is `ahead` of and `behind` the
+  remote's as of now; `null` when that is not known.
+
+**A pull changes everything it brings, or nothing.** It keeps uncommitted work,
+whoever's it is, in files it does not touch. These stop it, with nothing changed:
+
+| What | Answer |
+|---|---|
+| Both sides changed a document in ways that do not merge | `200` with `changed: false`, `conflict: true`, `merge_started: false`, and the documents in `conflicted`, each with its `path`, and its `kind`, `id` and `project` when it is one |
+| An uncommitted change to a file the pull changes | `409` naming every such document |
+| A merge or a rebase in progress, no branch checked out, no such branch on the remote, or no commit in common | `409` |
+| A symbolic link, a submodule or an unsafe name among the pulled files, or a file that becomes a directory | `409` naming it; `git pull` at a shell can take it |
+
+**So read `conflict`, not only the status.** To resolve a conflict, run `rdm
+remote pull` at the server's shell, which leaves the merge in the working tree
+once everything is committed, and then `rdm resolve <file>`.
+
+A push the remote refuses is `409` with the remote's reason, most often that it
+has commits to pull first. A remote that cannot be reached, fails or takes too
+long is `502`.
+
+**No credential is shown.** User names, passwords, queries and fragments of the
+configured URLs are cut from every answer and every line of the server's log,
+git's own messages included. The arguments of the running git can be seen by
+other programs of the machine.
+
+**What a pull can change.** Documents, and the plan repo's `rdm.toml`: its
+default remote among those configured, its quick filters, its gates. Not the
+settings of this section or of [access levels](#access-levels), nor which
+extensions run, nor the remotes. A pulled project may name a local `source.repo`,
+which no request may set, and the server then answers with content of that
+directory. **Whoever can push to the remote is therefore trusted like somebody
+who writes to the plan repo at the shell.**
 
 ## Review comments
 

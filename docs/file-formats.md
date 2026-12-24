@@ -277,9 +277,13 @@ path = "/opt/acme/bin/rdm-ext-acme"   # absolute; the executable at this path ru
 |-------|------|-------------|
 | `extensions.trusted.<name>.path` | string (absolute path) | The executable trusted as extension `<name>` (lowercase kebab-case). Recorded as given, symlinks unresolved, so replacing the file at the path needs no re-trust. A relative path, a name that is not kebab-case or any other key makes the file malformed: rdm warns and ignores it, trusting nothing. Written by `rdm ext trust <name> --path <executable>` and removed by `rdm ext untrust <name>`. Global-only. See [Trust](extension-host.md#trust) |
 
-So are the settings that limit what each request to `rdm serve` may do:
+So are the settings that say what each request to `rdm serve` may do:
 
 ```toml
+[server]
+allow_sync = true
+sync_timeout = 90
+
 [server.access]
 user_header = "Tailscale-User-Login"
 capability_header = "Tailscale-App-Capabilities"
@@ -288,12 +292,14 @@ capability = "example.com/cap/rdm"
 
 | Field | Type | Description |
 |-------|------|-------------|
+| `server.allow_sync` | boolean | Whether requests may fetch, pull and push the plan repo's remotes. `false` when absent. See [Syncing with a remote](rest-api.md#syncing-with-a-remote) |
+| `server.sync_timeout` | integer (seconds, 1 to 3600) | How long each of those may wait for the remote. `45` when absent |
 | `server.access.user_header` | string (header name) | The header a proxy on this machine names the user in |
 | `server.access.capability_header` | string (header name) | The header with what the user was granted |
 | `server.access.capability` | string | The capability in it that holds the user's level |
 | `server.access.level` | string (`read`, `write`, `commit` or `sync`) | One level for every named user, instead of a capability |
 
-Set them with `rdm config set <key> <value> --global`. A flag of `rdm serve`, or an `RDM_SERVER_ACCESS_*` variable, overrides each. In `rdm.toml` they have no effect, and `rdm serve` warns about them. See [Access levels](rest-api.md#access-levels) for which go together.
+Set them with `rdm config set <key> <value> --global`. A flag of `rdm serve`, or its `RDM_SERVER_*` variable, overrides each. In `rdm.toml` they have no effect, and `rdm serve` warns about them. See [Access levels](rest-api.md#access-levels) for which of the access settings go together.
 
 Any other key under `[server]` makes the file malformed, so a misspelled setting is not silently ignored: other commands warn and ignore the file, and `rdm serve` does not start. A command that rewrites the file (`rdm config set --global`, `rdm ext trust` and `untrust`, `rdm init`) leaves one it cannot read as it is.
 

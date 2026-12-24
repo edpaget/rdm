@@ -595,7 +595,8 @@ async fn a_call_is_told_the_level_its_request_can_use() {
     for (policy, has, told) in [
         (MutationPolicy::StagingOnly, "read", "read"),
         (MutationPolicy::StagingOnly, "write", "write"),
-        (MutationPolicy::StagingOnly, "sync", "sync"),
+        // No request may sync there.
+        (MutationPolicy::StagingOnly, "sync", "commit"),
         // It has no use for `write` there.
         (MutationPolicy::Autocommit, "write", "read"),
         (MutationPolicy::Autocommit, "commit", "commit"),

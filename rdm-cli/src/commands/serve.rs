@@ -1,15 +1,22 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
-use rdm_core::config::{GlobalAccessConfig, env_key, repo_access_keys};
+use rdm_core::config::{
+    DEFAULT_SYNC_TIMEOUT, GlobalAccessConfig, GlobalServerConfig, env_key, parse_allow_sync,
+    parse_sync_timeout, repo_server_keys,
+};
 use rdm_host::adapter::AccessLevel;
+use rdm_kernel::store::repo::Unattended;
 use rdm_server::access::{AccessPolicy, Grant, ProxyHeader};
 use rdm_server::forgery::AllowedHost;
 use rdm_server::state::ServerOptions;
 
-use crate::cli::AccessArgs;
+use crate::cli::{AccessArgs, SyncArgs};
 
 /// The environment variable of the allowed hosts, comma-separated.
 const ALLOWED_HOSTS_ENV: &str = "RDM_SERVER_ALLOWED_HOSTS";
@@ -24,6 +31,8 @@ pub struct ServeOptions {
     pub allowed_host: Vec<String>,
     /// The `--access-*` settings.
     pub access: AccessArgs,
+    /// `--allow-sync` and `--sync-timeout`.
+    pub sync: SyncArgs,
     /// The `--quick-filter` chips.
     pub quick_filter: Vec<String>,
     /// `--autocommit`.
@@ -50,9 +59,10 @@ pub struct ServeOptions {
 ///
 /// Returns an error if an allowed host or a quick filter is invalid, the
 /// access settings are not valid together ([`access_policy`]) or believe a
-/// proxy on a bind that is not loopback, the repo requires an extension the
-/// server's host does not have, the tokio runtime cannot be created, the
-/// listener cannot bind, or the server errors.
+/// proxy on a bind that is not loopback, a sync setting is not valid
+/// ([`sync_limit`]), the repo requires an extension the server's host does
+/// not have, the tokio runtime cannot be created, the listener cannot bind,
+/// or the server errors.
 pub fn run(
     root: PathBuf,
     global: &rdm_core::config::GlobalConfig,
@@ -63,20 +73,32 @@ pub fn run(
         bind,
         allowed_host,
         access,
+        sync,
         quick_filter,
         autocommit,
         changeset,
     } = options;
     let loopback_only = is_loopback(&bind);
-    let configured = global.server.as_ref().and_then(|s| s.access.as_ref());
-    let access = access_policy(&access, |key| std::env::var_os(key), configured)?;
+    let configured = global.server.as_ref();
+    let env = |key: &str| std::env::var_os(key);
+    let sync = sync_limit(&sync, env, configured)?.map(|limit| Unattended {
+        limit,
+        stop: Arc::new(AtomicBool::new(false)),
+    });
+    let access = access_policy(&access, env, configured.and_then(|s| s.access.as_ref()))?;
+    let access = match access {
+        // Nobody says who is calling, so whoever calls may do what the
+        // operator let the server do.
+        AccessPolicy::Open(_) if sync.is_some() => AccessPolicy::Open(AccessLevel::Sync),
+        access => access,
+    };
     let proxied = matches!(access, AccessPolicy::ProxyHeaders { .. });
     if proxied && !loopback_only {
         bail!(PROXY_NEEDS_LOOPBACK);
     }
     // Text that cannot be read sets nothing, here as elsewhere.
     let repo_config = std::fs::read_to_string(root.join(rdm_core::config::REPO_CONFIG_FILE));
-    if let Some(notice) = repo_access_notice(&repo_config.unwrap_or_default()) {
+    if let Some(notice) = repo_server_notice(&repo_config.unwrap_or_default()) {
         eprintln!("{notice}");
     }
     let env = std::env::var(ALLOWED_HOSTS_ENV).ok();
@@ -112,6 +134,7 @@ pub fn run(
             loopback_only,
             allowed_hosts,
             access,
+            sync: sync.clone(),
             mutation_policy: options.mutation_policy,
             host,
             ..Default::default()
@@ -122,6 +145,9 @@ pub fn run(
             eprintln!("{notice}");
         }
         eprintln!("{}", access_notice(&state.access));
+        if let Some(sync) = &sync {
+            eprintln!("{}", sync_notice(sync.limit));
+        }
         let app = rdm_server::router::build_router(state);
         let addr = format!("{bind}:{port}");
         let listener = tokio::net::TcpListener::bind(&addr)
@@ -134,7 +160,14 @@ pub fn run(
         }
         eprintln!("rdm serve listening on http://{local_addr}");
         axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown_signal())
+            .with_graceful_shutdown(async move {
+                shutdown_signal().await;
+                // A request that waits for a remote would hold the server up
+                // for as long as the limit is.
+                if let Some(sync) = sync {
+                    sync.stop.store(true, Ordering::Relaxed);
+                }
+            })
             .await
             .context("server error")?;
         Ok::<(), anyhow::Error>(())
@@ -250,6 +283,62 @@ fn access_policy(
     Ok(AccessPolicy::ProxyHeaders { user_header, grant })
 }
 
+/// How long a fetch, pull or push may wait for its remote, or `None` when no
+/// request may make one. `allow_sync` and `sync_timeout` are each its flag,
+/// else its environment variable, read with `env`, else `configured`, the
+/// user's own configuration. Never the plan repo's `rdm.toml`, as for
+/// [`access_policy`].
+///
+/// # Errors
+///
+/// A value of either, wherever it is given and whether or not it is the one
+/// that counts, that [`parse_allow_sync`] or [`parse_sync_timeout`] refuses;
+/// a variable that is set but blank, or not UTF-8, included.
+fn sync_limit(
+    flags: &SyncArgs,
+    env: impl Fn(&str) -> Option<OsString>,
+    configured: Option<&GlobalServerConfig>,
+) -> Result<Option<Duration>> {
+    let variable = |key: &str| {
+        let name = env_key(key);
+        // What is not UTF-8 is no value of either once it is replaced.
+        env(&name).map(|value| (name, value.to_string_lossy().into_owned()))
+    };
+    let key = "server.allow_sync";
+    let allowed = variable(key)
+        .map(|(name, value)| parse_allow_sync(&name, &value))
+        .transpose()?;
+    let allowed = flags.allow_sync
+        || allowed
+            .or_else(|| configured.and_then(|server| server.allow_sync))
+            .unwrap_or(false);
+
+    let key = "server.sync_timeout";
+    let flag = flags.sync_timeout.clone();
+    let configured = configured.and_then(|server| server.sync_timeout);
+    let given = [
+        flag.map(|value| ("--sync-timeout".to_string(), value)),
+        variable(key),
+        configured.map(|secs| (key.to_string(), secs.to_string())),
+    ];
+    let given = given
+        .into_iter()
+        .flatten()
+        .map(|(source, value)| parse_sync_timeout(&source, &value))
+        .collect::<rdm_core::error::Result<Vec<u64>>>()?;
+    let limit = given.first().copied().unwrap_or(DEFAULT_SYNC_TIMEOUT);
+    Ok(allowed.then(|| Duration::from_secs(limit)))
+}
+
+/// What a server that lets requests sync says of it when it starts.
+fn sync_notice(limit: Duration) -> String {
+    format!(
+        "rdm serve: a request with the `sync` level may fetch, pull and push the plan repo's \
+         remotes, waiting at most {} s for one",
+        limit.as_secs()
+    )
+}
+
 /// The header `value` names, which `source` gave.
 fn proxy_header((source, value): &(String, String)) -> Result<ProxyHeader> {
     ProxyHeader::from_str(value).with_context(|| format!("invalid {source}"))
@@ -259,6 +348,9 @@ fn proxy_header((source, value): &(String, String)) -> Result<ProxyHeader> {
 /// misspelled variable shows.
 fn access_notice(access: &AccessPolicy) -> String {
     match access {
+        AccessPolicy::Open(AccessLevel::Sync) => {
+            "rdm serve: every request may read, write, commit and sync".to_string()
+        }
         AccessPolicy::Open(_) => "rdm serve: every request may read, write and commit".to_string(),
         AccessPolicy::ProxyHeaders { user_header, grant } => {
             let levels = match grant {
@@ -272,10 +364,10 @@ fn access_notice(access: &AccessPolicy) -> String {
     }
 }
 
-/// The warning that the access settings of `rdm_toml`, the plan repo's
-/// configuration, do nothing; `None` when it has none.
-fn repo_access_notice(rdm_toml: &str) -> Option<String> {
-    let keys = repo_access_keys(rdm_toml);
+/// The warning that the access and sync settings of `rdm_toml`, the plan
+/// repo's configuration, do nothing; `None` when it has none.
+fn repo_server_notice(rdm_toml: &str) -> Option<String> {
+    let keys = repo_server_keys(rdm_toml);
     if keys.is_empty() {
         return None;
     }
@@ -284,8 +376,8 @@ fn repo_access_notice(rdm_toml: &str) -> Option<String> {
         if keys.len() == 1 { "has" } else { "have" },
     );
     Some(format!(
-        "WARN: rdm.toml sets {keys}, which {have} no effect: access is set with --access-* \
-         flags, RDM_SERVER_ACCESS_* variables or your own configuration \
+        "WARN: rdm.toml sets {keys}, which {have} no effect: what a request may do is set with \
+         flags of rdm serve, RDM_SERVER_* variables or your own configuration \
          (~/.config/rdm/config.toml), never by the plan repo"
     ))
 }
@@ -671,13 +763,129 @@ mod access {
 
     #[test]
     fn a_plan_repo_s_settings_are_said_to_have_no_effect() {
-        assert_eq!(repo_access_notice("default_project = \"p\"\n"), None);
-        let said = repo_access_notice("[server.access]\nlevel = \"sync\"\n").unwrap();
+        assert_eq!(repo_server_notice("default_project = \"p\"\n"), None);
+        let said = repo_server_notice("[server.access]\nlevel = \"sync\"\n").unwrap();
         assert!(
             said.starts_with("WARN: rdm.toml sets server.access.level, which has no effect: "),
             "{said}"
         );
         assert!(!said.contains("sync"), "{said}");
+    }
+}
+
+#[cfg(test)]
+mod sync {
+    use super::*;
+
+    fn flags(allow_sync: bool, sync_timeout: Option<&str>) -> SyncArgs {
+        SyncArgs {
+            allow_sync,
+            sync_timeout: sync_timeout.map(str::to_string),
+        }
+    }
+
+    fn configured(allow_sync: Option<bool>, sync_timeout: Option<u64>) -> GlobalServerConfig {
+        GlobalServerConfig {
+            allow_sync,
+            sync_timeout,
+            ..Default::default()
+        }
+    }
+
+    /// The limit in seconds with these variables' values, `None` when no
+    /// request may sync.
+    fn resolved(
+        flags: &SyncArgs,
+        (allow, timeout): (Option<&str>, Option<&str>),
+        configured: &GlobalServerConfig,
+    ) -> Result<Option<u64>> {
+        let env = |key: &str| {
+            let value = match key {
+                "RDM_SERVER_ALLOW_SYNC" => allow,
+                "RDM_SERVER_SYNC_TIMEOUT" => timeout,
+                other => panic!("{other}"),
+            };
+            value.map(OsString::from)
+        };
+        Ok(sync_limit(flags, env, Some(configured))?.map(|limit| limit.as_secs()))
+    }
+
+    #[test]
+    fn a_flag_wins_over_a_variable_over_the_configuration() {
+        let (no_flags, no_env, no_config) =
+            (flags(false, None), (None, None), configured(None, None));
+        let of = |flags: &SyncArgs, env, config: &GlobalServerConfig| {
+            resolved(flags, env, config).unwrap()
+        };
+        assert_eq!(of(&no_flags, no_env, &no_config), None);
+        assert_eq!(of(&flags(true, None), no_env, &no_config), Some(45));
+        for on in ["1", "true"] {
+            assert_eq!(of(&no_flags, (Some(on), None), &no_config), Some(45));
+        }
+        let config = configured(Some(true), Some(100));
+        assert_eq!(of(&no_flags, no_env, &config), Some(100));
+        assert_eq!(of(&no_flags, (None, Some("200")), &config), Some(200));
+        assert_eq!(
+            of(&flags(false, Some("300")), (None, Some("200")), &config),
+            Some(300)
+        );
+        for off in ["0", "false"] {
+            assert_eq!(of(&no_flags, (Some(off), None), &config), None);
+            assert_eq!(
+                of(&flags(true, None), (Some(off), None), &config),
+                Some(100)
+            );
+        }
+        // A limit alone lets nobody sync.
+        assert_eq!(of(&flags(false, Some("300")), no_env, &no_config), None);
+    }
+
+    #[test]
+    fn a_value_that_is_not_clear_stops_the_start() {
+        let refused = |flags: &SyncArgs, env, config: &GlobalServerConfig, source: &str| {
+            let said = resolved(flags, env, config).expect_err(source).to_string();
+            assert!(said.contains(source), "{said}");
+        };
+        let none = configured(None, None);
+        for value in ["", " ", "yes", "TRUE", "on"] {
+            // Even where a flag replaces it.
+            for flags in [flags(false, None), flags(true, None)] {
+                refused(&flags, (Some(value), None), &none, "RDM_SERVER_ALLOW_SYNC");
+            }
+        }
+        for value in ["", "0", "3601", "-1", "1.5", "45s"] {
+            let env = (None, Some(value));
+            refused(
+                &flags(true, Some("9")),
+                env,
+                &none,
+                "RDM_SERVER_SYNC_TIMEOUT",
+            );
+            refused(
+                &flags(true, Some(value)),
+                (None, None),
+                &none,
+                "--sync-timeout",
+            );
+        }
+        for secs in [0, 3601] {
+            let config = configured(Some(true), Some(secs));
+            refused(
+                &flags(false, None),
+                (None, None),
+                &config,
+                "server.sync_timeout",
+            );
+        }
+    }
+
+    #[test]
+    fn an_open_server_that_syncs_says_so() {
+        assert_eq!(
+            access_notice(&AccessPolicy::Open(AccessLevel::Sync)),
+            "rdm serve: every request may read, write, commit and sync"
+        );
+        assert!(sync_notice(Duration::from_secs(45)).contains("at most 45 s"));
     }
 }
 

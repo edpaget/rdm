@@ -8,7 +8,9 @@
 //! 2. The host's own plan-repo operations (`repo.*`, `session.*`,
 //!    `remote.*`, the `repo` extension's) are answered only as the
 //!    allowlist below says ([`policy`]) — security by a stated list, not by
-//!    an operation hint. One the list does not name is refused (403).
+//!    an operation hint. One the list does not name is refused (403), and so
+//!    is one that reaches a remote unless the server lets requests sync
+//!    ([`AppState::sync`]).
 //! 3. An operation whose hints set `local` acts on the adapter's machine,
 //!    so it is refused (403), naming the command to run at the server's
 //!    shell.
@@ -73,8 +75,8 @@ use crate::state::AppState;
 use crate::templates::{OpDetailPage, OpRow, OpsPage};
 use rdm_html::hal::{HalLink, HalResource};
 
-/// The command that does at a shell what an operation is not served with this
-/// input for, or `None` when it is served.
+/// What to do instead of calling an operation that is not served with this
+/// input, or `None` when it is served.
 type InputCheck = fn(&Value) -> Option<&'static str>;
 
 /// What the server does with an operation the policy names when it is called
@@ -89,6 +91,11 @@ enum Policy {
     /// one, so the merge is the operator's. The operator runs the command
     /// named at the server's shell.
     AllowedOutsideMerge(AccessLevel, InputCheck, &'static str),
+    /// Reaches a remote or tells of one. Answered as [`Policy::Allowed`] to a
+    /// request of [`AccessLevel::Sync`] when the server lets requests sync
+    /// ([`AppState::sync`]), else refused (403): the operator runs the
+    /// command named at the server's shell.
+    Sync(InputCheck, &'static str),
     /// Refused (403): the operator runs it at the server's shell, with the
     /// command named.
     Refused(&'static str),
@@ -104,9 +111,15 @@ fn set(input: &Value, property: &str) -> bool {
     input.get(property) == Some(&Value::Bool(true))
 }
 
-/// `repo.status`: a fetch is network access from the server process.
+/// `repo.status`: a fetch is `remote.fetch`'s, which takes another level.
 fn status_input(input: &Value) -> Option<&'static str> {
-    set(input, "fetch").then_some("rdm status --fetch")
+    set(input, "fetch")
+        .then_some("call `remote.fetch` first, or run `rdm status --fetch` at the server's shell")
+}
+
+/// `remote.push`: a forced one drops the commits of whoever pushed before.
+fn push_input(input: &Value) -> Option<&'static str> {
+    set(input, "force").then_some("run `rdm remote push --force` at the server's shell")
 }
 
 /// `repo.commit`: only the server's own changeset. Another session's, or
@@ -116,9 +129,9 @@ fn status_input(input: &Value) -> Option<&'static str> {
 /// are.
 fn commit_input(input: &Value) -> Option<&'static str> {
     if set(input, "all") {
-        Some("rdm commit --all")
+        Some("run `rdm commit --all` at the server's shell")
     } else if input.get("changeset").is_some() {
-        Some("rdm commit --changeset <id>")
+        Some("run `rdm commit --changeset <id>` at the server's shell")
     } else {
         None
     }
@@ -129,17 +142,13 @@ fn commit_input(input: &Value) -> Option<&'static str> {
 /// a discard aborts the merge in progress first, and with it every
 /// resolution the operator has made.
 fn discard_input(input: &Value) -> Option<&'static str> {
-    set(input, "all").then_some("rdm discard --force --all")
+    set(input, "all").then_some("run `rdm discard --force --all` at the server's shell")
 }
 
 /// The HTTP policy for plan-repo operation `op`, or `None` when the list
 /// does not name it (403). One that is served states the level it takes:
 /// these operations change the plan repo without staging a write, so nothing
 /// else would hold a request to one.
-///
-/// The `remote.*` refusals are the current policy pending task
-/// `remote-commands-over-http`, which tracks serving fetch, push, pull and
-/// list over HTTP.
 fn policy(op: &str) -> Option<Policy> {
     Some(match op {
         "repo.status" => Policy::Allowed(AccessLevel::Read, status_input),
@@ -158,24 +167,25 @@ fn policy(op: &str) -> Option<Policy> {
         "session.adopt" => Policy::Refused("rdm session adopt <id>"),
         "session.discard" => Policy::Refused("rdm session discard <id> --force"),
         "session.gc" => Policy::Refused("rdm session gc"),
-        // Add then push exfiltrates the plan repo, fetch and pull pull
-        // foreign content in, every one is network access, and a remote URL
-        // can embed a token.
+        // Which remotes there are is the operator's: whoever could add one
+        // could then push the plan repo to it.
         "remote.add" => Policy::Refused("rdm remote add <name> <url>"),
         "remote.remove" => Policy::Refused("rdm remote remove <name>"),
-        "remote.list" => Policy::Refused("rdm remote list"),
-        "remote.fetch" => Policy::Refused("rdm remote fetch"),
-        "remote.push" => Policy::Refused("rdm remote push"),
-        "remote.pull" => Policy::Refused("rdm remote pull"),
+        "remote.list" => Policy::Sync(any_input, "rdm remote list"),
+        "remote.fetch" => Policy::Sync(any_input, "rdm remote fetch"),
+        "remote.push" => Policy::Sync(push_input, "rdm remote push"),
+        "remote.pull" => Policy::Sync(any_input, "rdm remote pull"),
         _ => return None,
     })
 }
 
-/// The level plan-repo operation `op` takes, or `None` when it is not served
-/// over HTTP: what [`Session::call`] holds every one to.
-pub(crate) fn host_operation_level(op: &str) -> Option<AccessLevel> {
+/// The level plan-repo operation `op` takes on a server that lets requests
+/// sync when `syncs`, or `None` when it is not served over HTTP: what
+/// [`Session::call`] holds every one to.
+pub(crate) fn host_operation_level(op: &str, syncs: bool) -> Option<AccessLevel> {
     match policy(op)? {
         Policy::Allowed(level, _) | Policy::AllowedOutsideMerge(level, _, _) => Some(level),
+        Policy::Sync(..) => syncs.then_some(AccessLevel::Sync),
         Policy::Refused(_) => None,
     }
 }
@@ -186,7 +196,8 @@ pub(crate) fn host_operation_level(op: &str) -> Option<AccessLevel> {
 /// schema's to refuse.
 fn source_input(input: &Value) -> Option<&'static str> {
     let source_repo = input.get("source_repo")?.as_str()?;
-    (!names_a_remote(source_repo)).then_some("rdm project update <name> --source-repo <path>")
+    (!names_a_remote(source_repo))
+        .then_some("run `rdm project update <name> --source-repo <path>` at the server's shell")
 }
 
 /// The check of the input of operation `op` of an extension other than the
@@ -212,8 +223,8 @@ pub(crate) fn serves(spec: &OperationSpec, input: &Value) -> Result<(), String> 
         ));
     }
     match extension_policy(&spec.name).map(|check| check(input)) {
-        Some(Some(command)) => Err(format!(
-            "with this input it is not served over HTTP — run `{command}` at the server's shell"
+        Some(Some(instead)) => Err(format!(
+            "with this input it is not served over HTTP — {instead}"
         )),
         _ => Ok(()),
     }
@@ -316,6 +327,15 @@ fn answer(
             Some(Policy::AllowedOutsideMerge(level, check, command)) => {
                 (lacking(level), check, Some(command))
             }
+            Some(Policy::Sync(check, _)) if state.sync.is_some() => {
+                (lacking(AccessLevel::Sync), check, None)
+            }
+            Some(Policy::Sync(_, command)) => {
+                return forbidden(format!(
+                    "`{name}` is served over HTTP only when the server is started with \
+                     `--allow-sync` — run `{command}` at the server's shell"
+                ));
+            }
             Some(Policy::Refused(command)) => {
                 return forbidden(format!(
                     "`{name}` is not served over HTTP — run `{command}` at the server's shell"
@@ -355,10 +375,9 @@ fn answer(
             );
         }
     };
-    if let Some(command) = check(&input) {
+    if let Some(instead) = check(&input) {
         return forbidden(format!(
-            "`{name}` with this input is not served over HTTP — run `{command}` at the \
-             server's shell"
+            "`{name}` with this input is not served over HTTP — {instead}"
         ));
     }
     if let Some(command) = ends_merge
@@ -605,9 +624,11 @@ mod tests {
     #[test]
     fn the_policy_refuses_the_inputs_that_reach_beyond_the_server_s_changeset() {
         let allowed = |op: &str, input: Value| match policy(op) {
-            Some(Policy::Allowed(_, check) | Policy::AllowedOutsideMerge(_, check, _)) => {
-                check(&input).is_none()
-            }
+            Some(
+                Policy::Allowed(_, check)
+                | Policy::AllowedOutsideMerge(_, check, _)
+                | Policy::Sync(check, _),
+            ) => check(&input).is_none(),
             _ => false,
         };
         assert!(allowed("repo.status", json!({})));
@@ -622,6 +643,12 @@ mod tests {
             "repo.discard",
             json!({ "force": true, "all": true })
         ));
+        assert!(allowed("remote.push", json!({ "remote": "o" })));
+        assert!(!allowed("remote.push", json!({ "force": true })));
+        for op in ["remote.list", "remote.fetch", "remote.push", "remote.pull"] {
+            assert_eq!(host_operation_level(op, true), Some(AccessLevel::Sync));
+            assert_eq!(host_operation_level(op, false), None, "{op}");
+        }
         for op in [
             "repo.resolve",
             "session.adopt",
@@ -629,12 +656,9 @@ mod tests {
             "session.gc",
             "remote.add",
             "remote.remove",
-            "remote.list",
-            "remote.fetch",
-            "remote.push",
-            "remote.pull",
         ] {
             assert!(matches!(policy(op), Some(Policy::Refused(_))), "{op}");
+            assert_eq!(host_operation_level(op, true), None, "{op}");
         }
         assert!(policy("task.create").is_none());
     }
