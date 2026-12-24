@@ -263,19 +263,45 @@ async fn the_pages_link_to_their_history_and_its_entries_to_each_revision() {
 async fn an_archived_roadmap_and_a_deleted_task_keep_their_history() {
     let served = Served::start().await;
     let root = served.dir.path();
+    let docs = [("roadmap", "r"), ("phase", "r/one")];
+    let stored = |(kind, id)| {
+        let input = json!({ "project": "demo", "kind": kind, "id": id });
+        let doc = support::call(root, "doc.get", input);
+        doc["path"].as_str().unwrap().to_string()
+    };
+    let before = docs.map(stored);
     let archive = json!({ "project": "demo", "slug": "r", "force": true });
     support::call(root, "roadmap.archive", archive);
+    let after = docs.map(stored);
     std::fs::remove_file(served.file("task", "t1")).unwrap();
     let last = served.commit("Put away", "2026-05-01T12:00:00Z");
     let [second, first] = served.commits.clone();
     let shas = [last, second, first];
 
-    for (kind, id) in [("roadmap", "r"), ("phase", "r/one")] {
+    for ((kind, id), (from, to)) in docs.into_iter().zip(before.iter().zip(&after)) {
         let path = history(kind, id);
         let page = served.json(&path, JSON).await;
         assert_eq!(each(&page, "sha"), shas, "{path}");
-        assert!(page["revisions"][0]["moved_from"].is_string(), "{page}");
+        assert_eq!(page["revisions"][0]["moved_from"], *from);
+        assert_eq!(page["revisions"][0]["path"], *to);
+        assert_eq!(page["revisions"][0]["diff"], "");
         let html = served.html(&path).await;
+        // The newest entry says where it moved from, then where to, and that
+        // its text is the same; the older ones say neither.
+        let shown: Vec<&str> = html.split("<section").skip(1).collect();
+        assert_eq!(shown.len(), 3, "{html}");
+        let place = |path: &str| shown[0].find(&format!("<code>{path}</code>"));
+        let (old, new) = (place(from), place(to));
+        assert!(old.is_some() && old < new, "{old:?} {new:?} {}", shown[0]);
+        assert!(
+            shown[0].contains("Its text did not change."),
+            "{}",
+            shown[0]
+        );
+        for entry in &shown[1..] {
+            assert!(!entry.contains(from.as_str()), "{entry}");
+            assert!(!entry.contains("Its text did not change."), "{entry}");
+        }
         let entries = links(&html, "<code>");
         assert_eq!(entries.len(), 3, "{html}");
         for entry in &entries[..2] {
