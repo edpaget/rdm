@@ -9,7 +9,7 @@ use super::{
     Reports, StartAnswer, Store,
 };
 use crate::Environment;
-use crate::place::{background::Background, tmux::Tmux};
+use crate::place::{background::Background, editor::Editor, tmux::Tmux};
 
 /// Claude Code, the `claude` program.
 #[derive(Debug, Default, Clone, Copy)]
@@ -64,7 +64,7 @@ impl Agent for Claude {
     }
 
     fn places(&self) -> &[&str] {
-        &[Tmux::NAME, Background::NAME]
+        &[Tmux::NAME, Background::NAME, Editor::NAME]
     }
 
     /// The `--` before the prompt does not keep Claude from reading one that

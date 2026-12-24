@@ -10,8 +10,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// The absolute path of the first executable regular file called `name` in
-/// the directories of `path`, a `PATH` value.
+/// the directories of `path`, a `PATH` value. An absolute `name` is that file
+/// itself, whatever `path` holds.
 pub(crate) fn find(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
+    let file = Path::new(name);
+    if file.is_absolute() {
+        return is_executable_file(file).then(|| file.to_path_buf());
+    }
     std::env::split_paths(path?)
         .map(|dir| dir.join(name))
         .find(|candidate| is_executable_file(candidate))
@@ -50,5 +55,17 @@ mod tests {
         assert_eq!(find("agent", Some(&path)), Some(third.join("agent")));
         assert_eq!(find("other", Some(&path)), None);
         assert_eq!(find("agent", None), None);
+    }
+
+    #[test]
+    fn an_absolute_path_is_taken_without_a_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("editor");
+        let name = program.to_str().unwrap();
+        assert_eq!(find(name, None), None);
+        file(&program, 0o644);
+        assert_eq!(find(name, None), None);
+        std::fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(find(name, None), Some(program.clone()));
     }
 }

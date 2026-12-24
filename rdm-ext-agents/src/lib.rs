@@ -2,12 +2,13 @@
 //! rdm-ext-agents: rdm's built-in `agents` extension, which starts
 //! interactive coding-agent sessions on this machine and finds them again.
 //!
-//! It offers four **local** operations, the `rdm agent …` commands:
-//! `agent.launch` starts an agent on a prompt in a directory, `agent.list`
-//! says which launched sessions are alive and what they are doing,
-//! `agent.focus` brings one to the front or says how to attach to it, and
-//! `agent.stop` ends one. None of them reads or writes the plan
-//! repo, and none needs one.
+//! It offers **local** operations, the `rdm agent …` commands: `agent.launch`
+//! starts an agent on a prompt in a directory, `agent.list` says which
+//! sessions are alive and what they are doing, `agent.focus` brings one to the
+//! front or says how to attach to it, `agent.stop` ends one, and
+//! `agent.unregister` takes one that ended in an editor off the list. None of
+//! them writes to the plan repo, and none needs one. A launch reads the
+//! `rdm.toml` of one, through the host, only to refuse editor commands in it.
 //!
 //! Two interfaces keep the commands apart from what they drive:
 //!
@@ -16,23 +17,24 @@
 //!   [`Pi`](agent::pi::Pi)): which options it takes, how its command lines are
 //!   written and what its output means;
 //! - a [`Place`](place::Place) is where a session runs
-//!   ([`Tmux`](place::tmux::Tmux), or without a terminal in the
-//!   [`Background`](place::background::Background)): how one is started, asked
-//!   about, brought to the front and ended.
+//!   ([`Tmux`](place::tmux::Tmux), without a terminal in the
+//!   [`Background`](place::background::Background), or in the user's
+//!   [`Editor`](place::editor::Editor)): how one is started, asked about,
+//!   brought to the front and ended.
 //!
 //! What an agent says of its own sessions is read through [`reports`], once in
-//! a command. The user's defaults come from the `[agents]` table of the global
-//! configuration file ([`config`]).
+//! a command. The user's defaults and editor commands come from the `[agents]`
+//! table of the global configuration file ([`config`]).
 //!
 //! The [`Registry`](registry::Registry) holds both and says which pairs
-//! work; [`Sessions`](sessions::Sessions) is the four commands over it, over
+//! work; [`Sessions`](sessions::Sessions) is the commands over it, over
 //! the machine-local records ([`state`]) and over the caller's
 //! [`Environment`]. A session is told apart by the id rdm gave it, never by a
 //! window or pane id, which a place reuses.
 //!
 //! It depends on `rdm-host`, `rdm-kernel`, `rdm-core` (the global
 //! configuration file) and the shared `rdm-extkit`, on `rdm-process`, which
-//! runs the agents' programs, and on no other extension crate. The `rdm` binary
+//! runs the agents' programs and the editor commands, and on no other extension crate. The `rdm` binary
 //! compiles it in behind its default `ext-agents` cargo feature.
 
 pub mod agent;

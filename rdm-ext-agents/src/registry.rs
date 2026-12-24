@@ -4,8 +4,10 @@ use crate::agent::claude::Claude;
 use crate::agent::codex::Codex;
 use crate::agent::pi::Pi;
 use crate::agent::{Agent, LaunchOption};
+use crate::config::EditorSettings;
 use crate::place::Place;
 use crate::place::background::Background;
+use crate::place::editor::Editor;
 use crate::place::tmux::Tmux;
 use crate::{Environment, Error, Result};
 
@@ -22,15 +24,17 @@ impl Registry {
         Registry { agents, places }
     }
 
-    /// What rdm ships: Claude, in tmux and in the background, and Codex and
-    /// Pi, in tmux, for a caller with `environment`.
+    /// What rdm ships: Claude, Codex and Pi, each in tmux and in the user's
+    /// editor, and Claude in the background too, for a caller with
+    /// `environment`. `editor` is where the editor's commands come from.
     #[must_use]
-    pub fn builtin(environment: &Environment) -> Registry {
+    pub fn builtin(environment: &Environment, editor: EditorSettings) -> Registry {
         Registry::new(
             vec![Box::new(Claude), Box::new(Codex), Box::new(Pi)],
             vec![
                 Box::new(Tmux::new(environment)),
                 Box::new(Background::new(environment)),
+                Box::new(Editor::new(environment, editor)),
             ],
         )
     }
@@ -66,7 +70,7 @@ impl Registry {
     }
 
     /// The agent and the place of those names, once it is certain that they
-    /// go together and that the agent takes `options`.
+    /// go together and that both take `options`.
     ///
     /// # Errors
     ///
@@ -74,6 +78,8 @@ impl Registry {
     /// - [`Error::UnknownPlace`] when there is no place called `place`;
     /// - [`Error::UnsupportedPair`] when that agent cannot run in that place,
     ///   with the places it can run in;
+    /// - [`Error::OptionNotCarried`] when the place cannot pass on one of
+    ///   `options`, naming the first such;
     /// - [`Error::UnsupportedOption`] when the agent does not take one of
     ///   `options`, naming the first such.
     ///
@@ -102,6 +108,12 @@ impl Registry {
                     .filter(|name| found.places().contains(name))
                     .map(str::to_string)
                     .collect(),
+            });
+        }
+        if let Some(option) = options.iter().find(|o| shown.refused_options().contains(o)) {
+            return Err(Error::OptionNotCarried {
+                place: place.to_string(),
+                option: option.flag(),
             });
         }
         if let Some(option) = options.iter().find(|o| !found.options().contains(o)) {

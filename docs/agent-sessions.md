@@ -2,13 +2,14 @@
 
 `rdm agent` opens an interactive coding agent on a prompt, in a directory you
 name, and finds the session again later: you can list the sessions, go to one,
-and end one. The agent runs in a tmux window of its own, or in the background
-without a terminal until you attach to it. In both you can read along, answer
-its questions and type.
+and end one. The agent runs in a tmux window of its own, in the background
+without a terminal until you attach to it, or [in your
+editor](#sessions-in-an-editor). In all of them you can read along, answer its
+questions and type.
 
 The agent is Claude Code (`claude`), Codex (`codex`) or Pi (`pi`), and the one
-you launch must be installed. Codex and Pi run in tmux only. tmux is needed
-only for sessions in tmux. The four commands need no plan repo and no project,
+you launch must be installed. Codex and Pi do not run in the background. tmux is
+needed only for sessions in tmux. The commands need no plan repo and no project,
 and they change nothing in the plan repo.
 
 This page covers starting the agents and finding them again. Which of rdm's
@@ -18,10 +19,11 @@ of their own: `codex-drives-rdm-items`, `codex-autopilot` and
 
 | Command | What it does |
 |---|---|
-| `rdm agent launch` | starts an agent in a new tmux window or in the background |
+| `rdm agent launch` | starts an agent in a new tmux window, in the background or in your editor |
 | `rdm agent list` | lists the sessions, whether each is alive and what it is doing |
-| `rdm agent focus <session>` | goes to a session's window, or prints the command that attaches to it |
+| `rdm agent focus <session>` | goes to a session's window, asks your editor to show it, or prints the command that attaches to it |
 | `rdm agent stop <session>` | ends a session and leaves its directory as it is |
+| `rdm agent unregister <session>` | takes a session in your editor off the list, once it has ended there |
 
 ## Launching
 
@@ -60,10 +62,10 @@ read, and name that file in the prompt instead.
 | `--prompt <PROMPT>` | what the agent is to do |
 | `--name <NAME>` | a name for the session, and for its window if it has one |
 | `--label <LABEL>` | makes the launch safe to repeat, see [Labels](#labels) |
-| `--model <MODEL>` | the model to use, as the agent's own `--model` takes it |
-| `--permission-mode <MODE>` | the permission mode to start in, for Claude Code only: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk` or `plan` |
+| `--model <MODEL>` | the model to use, as the agent's own `--model` takes it; not in your editor |
+| `--permission-mode <MODE>` | the permission mode to start in, for Claude Code only and not in your editor: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk` or `plan` |
 | `--agent <AGENT>` | the agent: `claude`, `codex` or `pi`, see [Agents](#agents) |
-| `--place <PLACE>` | where to run it: `tmux` or `background`, see [Places](#places) |
+| `--place <PLACE>` | where to run it: `tmux`, `background` or `editor`, see [Places](#places) |
 
 rdm passes no model and no permission mode unless you give one, so the agent
 uses its own defaults. It does not check that the agent knows the model.
@@ -74,6 +76,7 @@ uses its own defaults. It does not check that the agent knows the model.
 |---|---|---|
 | `tmux` | a new window of the tmux session you are in | `claude`, `codex`, `pi` |
 | `background` | the agent's own background mode, without a terminal; for Claude Code that is `claude --bg` | `claude` |
+| `editor` | your editor, which a [command you configured](#sessions-in-an-editor) asks to open the session | `claude`, `codex`, `pi` |
 
 Which one a launch uses is decided by the first of these that says something:
 
@@ -82,11 +85,13 @@ Which one a launch uses is decided by the first of these that says something:
 3. `tmux` if you are inside tmux (`TMUX` is set and not empty), otherwise
    `background`
 
+`editor` is used only if one of the first two names it.
+
 An agent and a place that do not go together are refused, and the message lists
 the places that agent can run in. rdm never picks another place for you. So
 outside tmux `--agent codex` alone is refused, because the place is then
 `background`. `--place tmux` is refused there too: launch Codex and Pi from
-[inside tmux](#which-tmux).
+[inside tmux](#which-tmux), or with `--place editor`.
 
 **In the background, Claude Code may work in another directory.** Before a
 background session edits files in the main checkout of a git repository, it
@@ -100,6 +105,7 @@ launched it in.
 |---|---|---|---|
 | `--place tmux` | yes | yes | yes |
 | `--place background` | yes | no, [see below](#why-codex-has-no-background-place) | no, Pi has no background mode |
+| `--place editor` | yes | yes | yes |
 | `--dir`, `--prompt`, `--label` | yes | yes | yes |
 | `--name` | names the session and the window | names the window and the session in rdm's list; Codex does not learn it | names the session and the window |
 | `--model` | yes | yes | yes, also a pattern, or a model with `:<thinking>` |
@@ -109,6 +115,11 @@ launched it in.
 An option that an agent has no equivalent for is refused by its name, and
 nothing is started: rdm does not guess at something similar. Set Codex's
 sandbox and approval policy in Codex's own configuration.
+
+The table says what holds in tmux and in the background. In your editor,
+`--model` and `--permission-mode` are refused for every agent, because the
+[command](#sessions-in-an-editor) does not carry them, what becomes of the name
+is up to the editor, and the activity is always `unknown`.
 
 The columns for Codex and Pi hold for Codex 0.155.1 and Pi 1.11.0. They were
 taken from the programs' help, documentation and source.
@@ -141,13 +152,19 @@ default_place = "background"
 ```
 
 `default_agent` is `claude`, `codex` or `pi`, and `claude` when you do not set
-it. `default_place` is `tmux` or `background`. With Codex or Pi as the default
-agent, `background` as the default place refuses every launch without a flag.
+it. `default_place` is `tmux`, `background` or `editor`. With Codex or Pi as the
+default agent, `background` as the default place refuses every launch without a
+flag.
+
+The same table holds `editor_command` and `editor_focus_command`, the commands
+for [sessions in an editor](#sessions-in-an-editor).
 
 Edit the file by hand; `rdm config set` does not know these keys. A plan repo's
-`rdm.toml` cannot set them. If the file cannot be read, or a value is no name
-rdm knows, a launch starts nothing and names the file and the key. With both
-`--agent` and `--place` the file is not read.
+`rdm.toml` cannot set them: there rdm ignores the defaults, and an editor
+command refuses launches in the editor. If your file cannot be read, or a value
+is no name rdm knows, a launch starts nothing and names the file and the key.
+With both `--agent` and `--place` the defaults are not read, and the file only
+for a launch in the editor.
 
 ### Directories the agent does not trust
 
@@ -164,6 +181,9 @@ is not remembered: launch in a project's directory instead, or with `--place
 tmux`. Claude Code before version 2.1.281 does not check trust in the
 background at all.
 
+In your editor, it depends on how the editor runs the agent whether you are
+asked.
+
 ### When nothing is started
 
 A launch that cannot work is refused before anything opens, and the message
@@ -173,6 +193,10 @@ not exist or you cannot enter it, or you chose `tmux` and are not inside it or
 it is not installed. If tmux itself refuses the window, or something fails
 after it opened, rdm closes what it opened. If it cannot, the message names the
 window that may still be open, so that you can close it.
+
+In your editor, rdm does not look for the agent, because the editor starts it.
+There a launch starts nothing if the command is not configured, is not
+installed or fails; the message then holds what the command printed.
 
 ### When a start is not certain
 
@@ -195,12 +219,17 @@ and only removes it from its list: a session that does run has to be ended with
 `claude stop`. If nobody can confirm that it ended, a warning says so, and in
 JSON `stopped` is `false` and `state` is `unknown`.
 
-### While Claude Code starts
+In your editor a start is not certain if the command is still running after 20
+seconds; rdm then ends it. Look in the editor whether the session is open. If it
+is not, clear it with `rdm agent unregister <id>`.
+
+### While a session starts
 
 A launch in the background waits until `claude` has started the session, which
-can take a while when its service has to start first. Another `launch` or `stop`
-waits meanwhile, for up to 30 seconds, and then says that the launcher is busy.
-Run it again.
+can take a while when its service has to start first. A launch in your editor
+waits up to 20 seconds for the command. Another `launch`, `stop` or `unregister`
+waits meanwhile, for up to 30 seconds, and then says that another command is
+still running. Run it again.
 
 ### Labels
 
@@ -233,6 +262,10 @@ one.
 Once the session has ended, the label is free and the next launch starts a new
 one. If rdm cannot find out whether the session has ended, it refuses the
 launch rather than start a second one.
+
+That is always so for a session in your editor. A launch with its label is
+refused until the session is off the list: go to it with `rdm agent focus`, or
+remove it with `rdm agent unregister` once it has ended.
 
 ## Listing
 
@@ -268,8 +301,12 @@ tmux, or of Claude Code for a session in the background, each time:
 | `gone` | the agent ended, its window was closed, or its tmux server is not running any more | it has finished and has no process any more, it failed, it was stopped, or Claude Code no longer lists it |
 | `unknown` | tmux could not be asked | Claude Code could not be asked or gave an unexpected answer, or the [start is not certain](#when-a-start-is-not-certain) |
 
-A warning says why a state is unknown. A session that is gone stays in the list
-until you stop it, or launch again with its label.
+A session in your editor is always `unknown`, because only the editor knows
+whether it still runs. It stays in the list until it is
+[unregistered](#sessions-in-an-editor).
+
+For the other places a warning says why a state is unknown. A session there that
+is gone stays in the list until you stop it, or launch again with its label.
 
 Claude Code may end the process of a background session that has been waiting
 for an hour. Such a session still is `alive`: its work is not over, attaching
@@ -321,7 +358,12 @@ prints the command that attaches to it, for you to run where you want it:
 Session 5b0c6a52-54f3-4d6e-9d2a-0f6f1f7f8f55 runs without a window. Attach to it with: claude attach 7c5dcf5d
 ```
 
-In JSON that is `command`, which is `null` for a session in tmux.
+In JSON that is `command`, which is `null` for a session in another place.
+
+For a session in your editor, `focus` runs the editor's [focus
+command](#sessions-in-an-editor) and says that the editor was asked to show the
+session. It fails if there is no such command, or if the command fails or takes
+longer than 10 seconds.
 
 `stop` ends the agent and removes the session from the list. In tmux it closes
 the agent's pane, which ends a Codex session too, even while Codex's shared
@@ -333,11 +375,104 @@ In the background `stop` runs `claude stop`, which keeps the conversation, and
 waits up to 10 seconds until Claude Code lists the session as ended. If the
 session does not end, `stop` fails and the session stays in the list.
 
+A session in your editor belongs to the editor, so `stop` refuses it: end it
+there.
+
 `stop` does not touch the directory, its branch or anything in it. That holds
 for a worktree Claude Code made for itself too: rdm never runs `claude rm`,
 which may delete one. It ends only sessions that `rdm agent launch` started: a
 window or a background session you opened yourself is not found, whatever it is
 called.
+
+## Sessions in an editor
+
+With `--place editor`, or `editor` as your default place, rdm runs a command of
+yours, and that command makes your editor open the session. rdm starts no agent
+itself and knows no editor: this section is all the two have to agree on.
+
+### The commands
+
+They are set in your `~/.config/rdm/config.toml`:
+
+```toml
+[agents]
+editor_command = ["emacsclient", "--eval", "--", "(my-agent-open)"]
+editor_focus_command = ["emacsclient", "--eval", "--", "(my-agent-focus)"]
+```
+
+`editor_command` opens a session and is needed for every launch in the editor.
+`editor_focus_command` shows one that is open; without it `rdm agent focus`
+fails for these sessions.
+
+Each is a list of strings, a program and its first arguments. The program is a
+name on your `PATH` or an absolute path; `~` is not expanded. No shell is
+involved, so quotes, `$` and `|` mean nothing special. If you need a shell,
+write a script and name that.
+
+A plan repo cannot set these commands. A command runs a program, so it belongs
+to a person and a machine, not to a repo that others share. If the `[agents]`
+table of the plan repo's `rdm.toml` has one of the two keys, rdm refuses every
+launch in the editor, even if your own file has a command, and says to move it.
+
+### Opening a session
+
+rdm adds exactly five arguments to `editor_command`, always in this order:
+
+| | Argument | |
+|---|---|---|
+| 1 | directory | the full path the agent is to run in |
+| 2 | agent | `claude`, `codex` or `pi` |
+| 3 | name | the `--name`, or an empty argument if there was none |
+| 4 | prompt | exactly as given; it may hold quotes and line breaks |
+| 5 | session id | rdm's id for the session, needed to show it and to unregister it |
+
+Any of them may begin with `-`. If the command reads options, make `--` the last
+one you configure, as above. The editor must keep it that way: pass the prompt to
+the agent as one argument, not through a shell, and after a `--`.
+
+The command runs in the session's directory with the environment you run rdm in,
+and without input. It should tell the editor to open the session and end, not
+wait until the session is over. What it does decides the launch:
+
+| The command | The launch |
+|---|---|
+| exits with 0 | the session is open and in the list |
+| exits with anything else | nothing was opened: the launch fails with what the command printed, and nothing is in the list |
+| still runs after 20 seconds | rdm ends the command; the [start is not certain](#when-a-start-is-not-certain) |
+
+So a command must not fail once the session is open.
+
+### Showing a session
+
+rdm adds the session id to `editor_focus_command` and keeps the result with the
+session when it launches it. Changing your configuration later does not change
+the sessions you already have.
+
+The command has 10 seconds. It should bring the session to the front and exit
+with 0, or exit with something else if the editor has no such session.
+
+### When a session ends
+
+rdm cannot see that. The editor has to say so:
+
+```bash
+rdm agent unregister <id>
+```
+
+That only removes the session from rdm's list; it ends nothing. It takes
+sessions in an editor only. If the editor crashes or forgets to call it, the
+session stays in the list until you run the command yourself.
+
+### Do not wait for rdm
+
+A launch lets no other `launch`, `stop` or `unregister` in until
+`editor_command` has ended. So the command must not run one of these and wait for
+it.
+
+Nor must the editor itself. It may be asked to open one session just as another
+ends. If it then stands still until `rdm agent unregister` is done, each waits
+for the other until the 20 seconds are over. Have the editor start `rdm agent`
+commands and go on without waiting for them.
 
 ## Which tmux
 
@@ -363,6 +498,9 @@ would answer for other sessions, so `list` gives the state `unknown` and
 `focus` and `stop` refuse; the message names the variable. Run the command
 again with the value the session was launched with.
 
+In your editor, the editor starts the agent, so the environment is what the
+editor gives it.
+
 Set it to a full path. rdm takes a relative value from the directory you run
 rdm in, whatever `--dir` says, so the same value names another configuration
 when you run rdm elsewhere. A `claude` command that rdm prints for you to run,
@@ -377,12 +515,12 @@ and a file `lock` that keeps two launches apart.
 
 A session's file holds its id, agent, place, directory, name, label, the time
 it was launched, and what finds it again: the path of its tmux server's socket,
-or Claude Code's id for it and the `CLAUDE_CONFIG_DIR` it was launched with. It
-holds neither the prompt nor the state, though others can see the prompt [while
+Claude Code's id for it and the `CLAUDE_CONFIG_DIR` it was launched with, or the
+editor's focus command. It holds neither the prompt nor the state, though others can see the prompt [while
 the session runs](#launching). If you delete the file, rdm forgets the session;
 the agent goes on running.
 
-`rdm serve` refuses these four operations: they act on the machine they run on,
+`rdm serve` refuses all of these operations: they act on the machine they run on,
 so run the commands there.
 
 ## Limits
@@ -393,9 +531,11 @@ so run the commands there.
   trusted](#directories-the-agent-does-not-trust). An older one starts there
   without checking, and rdm does not look at the version.
 - **Long prompts.** tmux takes a command of about 16 kB, and the prompt is part
-  of it. In the background the limit is the operating system's for a command. A
-  longer prompt is refused. Write it to a file and tell the agent to read that
-  file.
+  of it. In the background and in your editor the limit is the operating system's
+  for a command. A longer prompt is refused. Write it to a file and tell the
+  agent to read that file.
+- **Refused prompts.** The three that follow are refused in your editor too: rdm
+  cannot know how the editor passes a prompt on.
 - **One-word prompts.** Claude Code takes a prompt that is a single lowercase
   word, such as `status`, for one of its subcommands, so rdm refuses it. Add a
   word.

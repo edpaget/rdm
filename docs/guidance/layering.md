@@ -21,7 +21,7 @@ Each domain rule lives in the extension crate (`rdm-ext-*`) that owns it, with t
 
   Emitting artifacts outside a plan repo, once a third category, is no longer core's: the consumer-repo emitter is the `rdm-ext-agent-config` crate, which writes skill and plugin trees into a *consumer's* source repo. That repo is not a plan repo and has no store. The crate's carve-out is its local operation, `agent-config.emit`, which `rdm agent-config` runs: it writes the generated content with `std::fs` from the adapter's process, then runs the superseded-workflow cleanup (`resolve_superseded_workflows`); its generators return content and touch no filesystem.
 
-  The `rdm-ext-agents` crate has the other carve-out outside core: its four local operations, `agent.*`, keep one record for each launched agent session, and a lock file, in the user's state directory (`$XDG_STATE_HOME/rdm/agents`). A session exists on one machine and belongs to no project, so its record is machine-local state and no plan data.
+  The `rdm-ext-agents` crate has the other carve-out outside core: its local operations, `agent.*`, keep one record for each agent session on rdm's list, and a lock file, in the user's state directory (`$XDG_STATE_HOME/rdm/agents`). The record of a session in the user's editor may hold the command that shows it, which `agent.focus` runs. A session exists on one machine and belongs to no project, so its record is machine-local state and no plan data.
 
   Anything representing plan data goes through the `Store`, without exception. A new direct-I/O module in core or the kernel must fall into one of these two categories and name which one in its module docs; anything else belongs in an I/O crate.
 

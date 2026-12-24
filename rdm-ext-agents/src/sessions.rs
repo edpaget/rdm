@@ -1,5 +1,4 @@
-//! The four commands, over a registry, the records and the caller's
-//! environment.
+//! The commands, over a registry, the records and the caller's environment.
 
 use std::path::Path;
 use std::time::Duration;
@@ -21,7 +20,7 @@ use crate::reports::Listings;
 use crate::state::{RECORD_VERSION, Record, Skipped, StateDirectory};
 use crate::{Environment, Error, Result};
 
-/// How long a launch or a stop waits for another one to end.
+/// How long a command that changes the records waits for another one to end.
 pub const LOCK_WAIT: Duration = Duration::from_secs(30);
 
 /// A session as the commands report it: its record, and the state its place
@@ -160,6 +159,8 @@ impl<'a> Sessions<'a> {
     /// - [`Error::UnknownAgent`] when there is no such agent;
     /// - [`Error::UnknownPlace`] when there is no such place;
     /// - [`Error::UnsupportedPair`] when the agent cannot run in the place;
+    /// - [`Error::OptionNotCarried`] when the place cannot pass on an option
+    ///   that was given;
     /// - [`Error::UnsupportedOption`] when the agent does not take an option
     ///   that was given;
     /// - [`Error::MisreadPrompt`] when the agent would take the prompt for
@@ -172,12 +173,25 @@ impl<'a> Sessions<'a> {
     ///   but cannot be read or parsed;
     /// - [`Error::UnusableDefault`] when it names no agent or place there is.
     ///
+    /// Of the editor commands, when the place is
+    /// [`Editor`](crate::place::editor::Editor):
+    ///
+    /// - [`Error::EditorCommandInPlanRepo`] when the plan repo sets one;
+    /// - [`Error::UnreadableConfig`] when the user's configuration file exists
+    ///   but cannot be read or parsed;
+    /// - [`Error::EditorCommandNotSet`] when it does not say how to open a
+    ///   session;
+    /// - [`Error::UnusableEditorCommand`] when a command in it cannot be run
+    ///   as it stands.
+    ///
     /// Of the records:
     ///
-    /// - [`Error::Busy`] when another launch or stop held the lock for as long
-    ///   as this one was to wait;
+    /// - [`Error::Busy`] when another command held the lock for as long as
+    ///   this one was to wait;
     /// - [`Error::State`] when the lock cannot be taken, the records cannot be
     ///   listed or the new one cannot be written;
+    /// - [`Error::LabelHeldInEditor`] when no session with the label is known
+    ///   to run, but an editor has one;
     /// - [`Error::LabelUndecided`] when no session with the label is known to
     ///   run, but one may;
     /// - [`Error::UnreadableRecord`] when every session with the label has
@@ -185,8 +199,8 @@ impl<'a> Sessions<'a> {
     ///
     /// Of the place:
     ///
-    /// - [`Error::ProgramMissing`] when the agent's program or one the place
-    ///   needs is not on `PATH`;
+    /// - [`Error::ProgramMissing`] when the program that starts the session, or
+    ///   one the place needs, is not on `PATH`;
     /// - [`Error::OutsideTmux`] when the place is tmux and the caller is not in
     ///   a tmux window;
     /// - [`Error::UnreadableTmuxVariable`] when the place is tmux and `TMUX`
@@ -226,9 +240,11 @@ impl<'a> Sessions<'a> {
         };
         // docs/agent-sessions.md#when-nothing-is-started: a prompt or a mode
         // the agent cannot take is refused here, for every place, before the
-        // arguments are written and anything is recorded or opened.
+        // arguments are written and anything is recorded or opened. That holds
+        // in an editor too: rdm cannot know that the editor does not pass the
+        // prompt on the agent's command line.
         agent::check(agent, &request)?;
-        let CommandLine { program, arguments } = place.command_line(agent, &request)?;
+        let CommandLine { program, arguments } = place.command_line(agent, &request, &directory)?;
 
         let listings = Listings::new(self.environment);
         let _lock = self.state.lock(self.lock_wait)?;
@@ -277,6 +293,7 @@ impl<'a> Sessions<'a> {
             self.forget(&old.id);
         }
         let state = outcome.map_err(|reason| Error::StartUndecided {
+            clear: how_to_clear(&record),
             id: record.id.clone(),
             reason,
         })?;
@@ -370,7 +387,8 @@ impl<'a> Sessions<'a> {
 
     /// Brings the session `selector` names to the front. One in a place
     /// without a front stays where it is, and the answer has the command that
-    /// attaches to it, which is not run.
+    /// attaches to it, which is not run. For one in an editor its focus command
+    /// is run, although nobody can say that the session is still there.
     ///
     /// # Errors
     ///
@@ -378,12 +396,14 @@ impl<'a> Sessions<'a> {
     ///   be listed;
     /// - [`Error::SessionNotFound`] when no session answers to `selector`;
     /// - [`Error::AmbiguousSession`] when more than one does, and not exactly
-    ///   one of them is running;
+    ///   one of them is, or may be, running;
     /// - [`Error::SessionGone`] when the session has ended;
     /// - [`Error::SessionUnknown`] when its place cannot say whether it is
     ///   running, or the registry has no such place;
-    /// - [`Error::FocusFailed`] when it is running, but its place could not
-    ///   bring it to the front.
+    /// - [`Error::NoFocusCommand`] when it is in an editor, and its record has
+    ///   no focus command;
+    /// - [`Error::FocusFailed`] when its place could not bring it to the
+    ///   front.
     pub fn focus(&mut self, selector: &str) -> Result<(Session, Option<String>)> {
         let listings = Listings::new(self.environment);
         let (record, state) = self
@@ -392,7 +412,7 @@ impl<'a> Sessions<'a> {
                 session: selector.to_string(),
             })?;
         match &state {
-            State::Alive => {}
+            State::Alive | State::Hosted => {}
             State::Gone => return Err(Error::SessionGone { id: record.id }),
             State::Unknown(reason) | State::Unconfirmed(reason) => {
                 return Err(Error::SessionUnknown {
@@ -423,13 +443,15 @@ impl<'a> Sessions<'a> {
     ///
     /// The record is kept, so the session can be stopped again.
     ///
-    /// - [`Error::Busy`] when another launch or stop held the lock for as long
-    ///   as this one was to wait;
+    /// - [`Error::Busy`] when another command held the lock for as long as
+    ///   this one was to wait;
     /// - [`Error::NotLaunched`] when no session answers to `selector`;
     /// - [`Error::AmbiguousSession`] when more than one does, and not exactly
-    ///   one of them is running;
+    ///   one of them is, or may be, running;
     /// - [`Error::SessionUnknown`] when its place cannot say whether the
     ///   session is running, or the registry has no such place;
+    /// - [`Error::EditorOwned`] when it is in an editor, which alone can end
+    ///   it;
     /// - [`Error::StopFailed`] when the program that ends it could not be run,
     ///   when it is still running after its place tried to end it, or when the
     ///   place cannot say that it is not;
@@ -445,7 +467,7 @@ impl<'a> Sessions<'a> {
                 session: selector.to_string(),
             })?;
         let stopped = match state {
-            State::Alive | State::Unconfirmed(_) => self
+            State::Alive | State::Unconfirmed(_) | State::Hosted => self
                 .place_of(&record)?
                 .stop(self.located(&record), &listings)?,
             State::Gone => Stopped::AlreadyEnded,
@@ -473,8 +495,42 @@ impl<'a> Sessions<'a> {
         ))
     }
 
+    /// Takes the session `selector` names off the list. It must be in an
+    /// editor, which says this way that the session has ended: rdm cannot find
+    /// that out, and does not ask.
+    ///
+    /// # Errors
+    ///
+    /// The record is kept.
+    ///
+    /// - [`Error::Busy`] when another command held the lock for as long as
+    ///   this one was to wait;
+    /// - [`Error::State`] when the lock cannot be taken, the records cannot be
+    ///   listed or the record cannot be removed;
+    /// - [`Error::SessionNotFound`] when no session answers to `selector`;
+    /// - [`Error::AmbiguousSession`] when more than one does, and not exactly
+    ///   one of them is, or may be, running;
+    /// - [`Error::NotEditorSession`] when the session is in another place.
+    pub fn unregister(&mut self, selector: &str) -> Result<Session> {
+        let _lock = self.state.lock(self.lock_wait)?;
+        let listings = Listings::new(self.environment);
+        let (record, state) = self
+            .select(selector, &listings)?
+            .ok_or(Error::SessionNotFound {
+                session: selector.to_string(),
+            })?;
+        if !matches!(record.handle, Handle::Editor { .. }) {
+            return Err(Error::NotEditorSession {
+                id: record.id,
+                place: record.place,
+            });
+        }
+        self.state.remove(&record.id)?;
+        Ok(Session::new(&record, &state, Activity::Unknown))
+    }
+
     /// The sessions with `label`: the one that is running, or the records of
-    /// those that have all ended.
+    /// those that have all ended. It is an error when neither is certain.
     fn holders(&self, label: &str, listings: &Listings<'_>) -> Result<Holders> {
         let (records, skipped) = self.state.read()?;
         let records: Vec<Record> = records
@@ -491,12 +547,15 @@ impl<'a> Sessions<'a> {
             )));
         }
         for (record, state) in records.iter().zip(states) {
-            if let State::Unknown(reason) | State::Unconfirmed(reason) = state {
-                return Err(Error::LabelUndecided {
-                    label: label.to_string(),
-                    id: record.id.clone(),
-                    reason,
-                });
+            let (label, id) = (label.to_string(), record.id.clone());
+            match state {
+                State::Alive | State::Gone => {}
+                State::Unknown(reason) | State::Unconfirmed(reason) => {
+                    return Err(Error::LabelUndecided { label, id, reason });
+                }
+                // docs/agent-sessions.md#labels: such a session may run or
+                // not, so it is neither the answer nor replaced.
+                State::Hosted => return Err(Error::LabelHeldInEditor { label, id }),
             }
         }
         if let Some(Skipped { path, reason }) = skipped.into_iter().next() {
@@ -511,7 +570,8 @@ impl<'a> Sessions<'a> {
 
     /// The session `selector` names, and its state. It is matched with the
     /// ids, then the labels, then the names; of several matches the one that
-    /// is alive is meant.
+    /// is alive is meant. One in an editor may be alive, so it counts as such
+    /// here: the user is asked rather than taken to the wrong session.
     fn select(
         &mut self,
         selector: &str,
@@ -535,8 +595,9 @@ impl<'a> Sessions<'a> {
         };
         let states = self.states(&matches, listings);
         let mut found: Vec<(Record, State)> = matches.into_iter().zip(states).collect();
-        if found.iter().any(|(_, state)| *state == State::Alive) {
-            found.retain(|(_, state)| *state == State::Alive);
+        let meant = |state: &State| matches!(state, State::Alive | State::Hosted);
+        if found.iter().any(|(_, state)| meant(state)) {
+            found.retain(|(_, state)| meant(state));
         }
         if found.len() > 1 {
             return Err(Error::AmbiguousSession {
@@ -617,7 +678,7 @@ impl<'a> Sessions<'a> {
             Handle::Background { .. } => self
                 .activity(record, state, listings)
                 .unwrap_or(Activity::Unknown),
-            Handle::Tmux { .. } => Activity::Unknown,
+            Handle::Tmux { .. } | Handle::Editor { .. } => Activity::Unknown,
         }
     }
 
@@ -675,6 +736,22 @@ enum Holders {
     Running(Session),
     /// Sessions that have all ended, perhaps none.
     Ended(Vec<Record>),
+}
+
+/// How to clear the record of a session whose start is undecided, as the end
+/// of a sentence.
+fn how_to_clear(record: &Record) -> String {
+    let id = &record.id;
+    match record.handle {
+        Handle::Editor { .. } => format!(
+            "look for it in your editor, and if it is not there, take it off the list with `rdm \
+             agent unregister {id}`"
+        ),
+        Handle::Tmux { .. } | Handle::Background { .. } => format!(
+            "`rdm agent stop {id}` clears its record, and stops the session if the agent gave it \
+             an id"
+        ),
+    }
 }
 
 fn state_unknown(id: &str, reason: &str) -> Notice {
@@ -960,6 +1037,24 @@ mod tests {
             session
         }
 
+        /// Records a session `id` in an editor, labelled and named `called`.
+        fn hosted(&self, id: &str, called: &str) {
+            let record = Record {
+                version: RECORD_VERSION,
+                id: id.to_string(),
+                agent: "near".to_string(),
+                place: "here".to_string(),
+                directory: "/work".to_string(),
+                name: Some(called.to_string()),
+                label: Some(called.to_string()),
+                started_at: Timestamp::now(),
+                handle: Handle::Editor { focus: None },
+            };
+            self.state.write(&record).unwrap();
+            let state = (id.to_string(), State::Hosted);
+            self.world.borrow_mut().states.push(state);
+        }
+
         fn set(&self, id: &str, state: State) {
             let mut world = self.world.borrow_mut();
             let entry = world.states.iter_mut().find(|(known, _)| known == id);
@@ -1117,7 +1212,7 @@ mod tests {
                 reason: "no answer".to_string(),
             })
         }));
-        let Err(Error::StartUndecided { id, reason }) = fx.launch(&labelled("fix")) else {
+        let Err(Error::StartUndecided { id, reason, .. }) = fx.launch(&labelled("fix")) else {
             panic!("the start is undecided");
         };
         assert_eq!(reason, "no answer");
@@ -1512,6 +1607,82 @@ mod tests {
         fx.set(&first.id, State::Gone);
         assert_eq!(ambiguous(fx.sessions().stop("fix")), both);
         assert_eq!(fx.calls(), [format!("focus {}", first.id)]);
+    }
+
+    #[test]
+    fn a_session_in_an_editor_is_unknown_without_a_notice() {
+        let fx = Fixture::new();
+        fx.hosted("e1", "fix");
+        let mut sessions = fx.sessions();
+        let listed = sessions.list().unwrap();
+        assert_eq!(
+            (listed[0].state.as_str(), listed[0].activity.as_str()),
+            ("unknown", "unknown")
+        );
+        assert!(sessions.focus("fix").is_ok());
+        assert!(
+            sessions
+                .into_notices()
+                .iter()
+                .all(|n| n.code != "state-unknown")
+        );
+    }
+
+    #[test]
+    fn a_label_held_in_an_editor_starts_nothing_until_it_is_unregistered() {
+        let fx = Fixture::new();
+        fx.hosted("e1", "fix");
+        let err = fx.launch(&labelled("fix")).unwrap_err();
+        assert!(matches!(&err, Error::LabelHeldInEditor { id, .. } if id == "e1"));
+        for command in ["rdm agent focus e1", "rdm agent unregister e1"] {
+            assert!(err.to_string().contains(command), "{err}");
+        }
+        assert!(fx.calls().is_empty());
+        assert_eq!(fx.recorded(), ["e1"]);
+
+        assert_eq!(fx.sessions().unregister("fix").unwrap().id, "e1");
+        assert!(fx.recorded().is_empty());
+        fx.started(&labelled("fix"));
+    }
+
+    #[test]
+    fn only_a_session_in_an_editor_can_be_unregistered() {
+        let fx = Fixture::new();
+        let session = fx.started(&named("fix"));
+        for state in [State::Alive, State::Gone] {
+            fx.set(&session.id, state);
+            let err = fx.sessions().unregister("fix").unwrap_err();
+            assert!(
+                matches!(&err, Error::NotEditorSession { place, .. } if place == "here"),
+                "{err:?}"
+            );
+            assert!(err.to_string().contains("rdm agent stop"), "{err}");
+        }
+        assert_eq!(fx.recorded(), [session.id]);
+        assert!(matches!(
+            fx.sessions().unregister("nothing"),
+            Err(Error::SessionNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn a_session_in_an_editor_may_be_the_one_meant() {
+        let fx = Fixture::new();
+        let other = fx.started(&named("fix"));
+        fx.hosted("e1", "elsewhere");
+        fx.hosted("e2", "fix");
+        // `e2` has it as its label, and labels are looked at before names.
+        assert_eq!(fx.sessions().focus("fix").unwrap().0.id, "e2");
+
+        let mut record = fx.state.read().unwrap().0.pop().unwrap();
+        record.label = None;
+        fx.state.write(&record).unwrap();
+        assert!(matches!(
+            fx.sessions().focus("fix"),
+            Err(Error::AmbiguousSession { ids, .. }) if ids.len() == 2
+        ));
+        fx.set(&other.id, State::Gone);
+        assert_eq!(fx.sessions().focus("fix").unwrap().0.id, "e2");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The places a session can be shown in.
 
 pub mod background;
+pub mod editor;
 pub mod tmux;
 
 use std::ffi::OsString;
@@ -8,7 +9,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{Agent, Entry, LaunchRequest};
+use crate::agent::{Agent, Entry, LaunchOption, LaunchRequest};
 use crate::reports::Listings;
 use crate::{Error, Result};
 
@@ -24,6 +25,10 @@ pub enum State {
     /// Whether it ever started was never confirmed, for this reason. It is
     /// unknown like the others, but [`Place::stop`] can clear it.
     Unconfirmed(String),
+    /// Another program shows it, and only that one knows whether it runs. It
+    /// is called unknown like the two before, but nothing went wrong: there
+    /// is no reason to give.
+    Hosted,
 }
 
 impl State {
@@ -33,15 +38,15 @@ impl State {
         match self {
             State::Alive => "alive",
             State::Gone => "gone",
-            State::Unknown(_) | State::Unconfirmed(_) => "unknown",
+            State::Unknown(_) | State::Unconfirmed(_) | State::Hosted => "unknown",
         }
     }
 
-    /// Why the state is not known, when it is not.
+    /// Why the state could not be found out, when that failed.
     #[must_use]
     pub fn unknown(&self) -> Option<&str> {
         match self {
-            State::Alive | State::Gone => None,
+            State::Alive | State::Gone | State::Hosted => None,
             State::Unknown(reason) | State::Unconfirmed(reason) => Some(reason),
         }
     }
@@ -70,6 +75,12 @@ pub enum Handle {
         /// if it was set.
         store: Option<String>,
     },
+    /// A session an editor shows.
+    Editor {
+        /// The program and arguments that have the editor show it, if any
+        /// were given.
+        focus: Option<Vec<String>>,
+    },
 }
 
 impl Handle {
@@ -77,18 +88,20 @@ impl Handle {
     #[must_use]
     pub fn agents_id(&self) -> Option<&str> {
         match self {
-            Handle::Tmux { .. } => None,
+            Handle::Tmux { .. } | Handle::Editor { .. } => None,
             Handle::Background { id, .. } => id.as_deref(),
         }
     }
 
     /// The entry of the session `id`, which has this handle, among `entries`,
-    /// its agent's listing.
+    /// its agent's listing. There is none for a session in an editor, which
+    /// starts the agent without rdm's id.
     #[must_use]
     pub fn entry<'e>(&self, id: &str, entries: &'e [Entry]) -> Option<&'e Entry> {
         entries.iter().find(|entry| match self {
             Handle::Tmux { .. } => entry.session_id.as_deref() == Some(id),
             Handle::Background { id, .. } => id.is_some() && entry.background_id == *id,
+            Handle::Editor { .. } => false,
         })
     }
 }
@@ -107,7 +120,7 @@ pub struct Located<'a> {
 /// What starts a session: a program, and what it is given.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandLine {
-    /// The program's name on `PATH`.
+    /// The program: a name on `PATH`, or an absolute path.
     pub program: String,
     /// Its arguments.
     pub arguments: Vec<OsString>,
@@ -179,16 +192,30 @@ pub trait Place {
     /// The name `--place` takes.
     fn name(&self) -> &str;
 
-    /// What starts `agent` on `request` here: the agent's own program and
-    /// arguments, unless the place needs others. The request must have passed [`agent::check`](crate::agent::check), which no place
+    /// The launch options that cannot be passed on here, whatever the agent
+    /// takes: none, unless the place says otherwise.
+    fn refused_options(&self) -> &[LaunchOption] {
+        &[]
+    }
+
+    /// What starts `agent` on `request` in `directory` here: the agent's own
+    /// program and arguments, unless the place needs others. The request must
+    /// have passed [`agent::check`](crate::agent::check), which no place
     /// repeats.
     ///
     /// # Errors
     ///
-    /// [`Error::UnsupportedPair`](crate::Error::UnsupportedPair) when the
-    /// place is [`Background`](background::Background) and the agent has no
-    /// [`BackgroundMode`](crate::agent::BackgroundMode).
-    fn command_line(&self, agent: &dyn Agent, request: &LaunchRequest<'_>) -> Result<CommandLine> {
+    /// - [`Error::UnsupportedPair`](crate::Error::UnsupportedPair) when the
+    ///   place is [`Background`](background::Background) and the agent has no
+    ///   [`BackgroundMode`](crate::agent::BackgroundMode);
+    /// - when the place is [`Editor`](editor::Editor), what
+    ///   [`Editor::command_line`](editor::Editor#method.command_line) lists.
+    fn command_line(
+        &self,
+        agent: &dyn Agent,
+        request: &LaunchRequest<'_>,
+        _directory: &str,
+    ) -> Result<CommandLine> {
         Ok(CommandLine {
             program: agent.program().to_string(),
             arguments: agent.arguments(request),
@@ -209,7 +236,9 @@ pub trait Place {
     ///   when the place is [`Tmux`](tmux::Tmux) and `TMUX` names no socket;
     /// - [`Error::UnsupportedPair`](crate::Error::UnsupportedPair) when the
     ///   place is [`Background`](background::Background) and the agent has no
-    ///   [`BackgroundMode`](crate::agent::BackgroundMode).
+    ///   [`BackgroundMode`](crate::agent::BackgroundMode);
+    /// - the errors of [`command_line`](Self::command_line) about the user's
+    ///   settings, when the place is [`Editor`](editor::Editor).
     fn check(&self, agent: &dyn Agent, id: &str) -> Result<Handle>;
 
     /// Starts `start`, without a shell and without moving the caller.
@@ -259,8 +288,11 @@ pub trait Place {
     ///   or when the place is [`Background`](background::Background) and the
     ///   agent gave the session no id or has no
     ///   [`BackgroundMode`](crate::agent::BackgroundMode);
-    /// - [`Error::FocusFailed`](crate::Error::FocusFailed) when it is running,
-    ///   but the place could not bring it to the front.
+    /// - [`Error::NoFocusCommand`](crate::Error::NoFocusCommand) when an
+    ///   editor shows it, and no command that brings it to the front was
+    ///   recorded;
+    /// - [`Error::FocusFailed`](crate::Error::FocusFailed) when it may be
+    ///   running, but the place could not bring it to the front.
     fn focus(&self, session: Located<'_>) -> Result<Focused>;
 
     /// Ends `session` and waits until it has.
@@ -270,6 +302,8 @@ pub trait Place {
     /// - [`Error::SessionUnknown`](crate::Error::SessionUnknown) when the place
     ///   cannot say whether the session is running, or when its handle is
     ///   another place's;
+    /// - [`Error::EditorOwned`](crate::Error::EditorOwned) when an editor
+    ///   shows it: only the editor can end it;
     /// - [`Error::StopFailed`](crate::Error::StopFailed) when the program that
     ///   ends it is not on `PATH` or could not be run, when it is still running
     ///   after the place tried to end it, or when the place cannot say that it

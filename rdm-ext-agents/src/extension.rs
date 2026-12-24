@@ -4,23 +4,26 @@ use rdm_core::root::GlobalConfigText;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, described, object, object_with, string};
 use rdm_host::{
-    AdapterHints, CommandHint, Extension, ExtensionError, FlagHint, Host, Manifest, OperationSpec,
-    View, ViewRequest,
+    AdapterHints, CommandHint, Extension, ExtensionError, FlagHint, Host, HostStore, Manifest,
+    OperationSpec, View, ViewRequest,
 };
+use rdm_kernel::store::Store;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::Environment;
+use crate::config::EditorSettings;
 use crate::registry::Registry;
 use crate::sessions::{LOCK_WAIT, Launch, Session, Sessions};
 use crate::state::StateDirectory;
 
 /// The built-in `agents` extension.
 ///
-/// Its four operations, `agent.launch`, `agent.list`, `agent.focus` and
-/// `agent.stop`, are **local**: they start and find programs on the machine
-/// the adapter runs on, in the environment it was invoked in, so a server
-/// refuses them. They stage no plan-repo write and need no plan repo.
+/// Its operations, `agent.launch`, `agent.list`, `agent.focus`, `agent.stop`
+/// and `agent.unregister`, are **local**: they start and find programs on the
+/// machine the adapter runs on, in the environment it was invoked in, so a
+/// server refuses them. They stage no plan-repo write and need no plan repo;
+/// a launch reads the `rdm.toml` of one, only to refuse editor commands in it.
 #[derive(Debug)]
 pub struct AgentsExtension {
     /// Reads the global config file, which holds the user's defaults.
@@ -116,8 +119,9 @@ fn operations() -> Vec<OperationSpec> {
                     "agent": described(string(), "Agent to start: `claude`, `codex` or `pi`"),
                     "place": described(
                         string(),
-                        "Where to run it: `tmux`, a new window, or `background`, without a \
-                         terminal, which only `claude` can do"
+                        "Where to run it: `tmux`, a new window; `background`, without a \
+                         terminal, which only `claude` can do; or `editor`, through your \
+                         `editor_command`"
                     )
                 }),
             ),
@@ -128,7 +132,9 @@ fn operations() -> Vec<OperationSpec> {
              it runs in the background; `--place` chooses. You stay where you are, and `rdm \
              agent focus` goes there or says how to attach. `default_agent` and `default_place` \
              under `[agents]` in the global configuration file change what is used without \
-             `--agent` and `--place`.",
+             `--agent` and `--place`. `--place editor` runs `editor_command` from the same \
+             table, which opens the session in your editor; it passes on neither `--model` nor \
+             `--permission-mode`.",
         ),
         local(
             "agent.list",
@@ -144,7 +150,8 @@ fn operations() -> Vec<OperationSpec> {
              `unknown` when that cannot be found out. What an alive one is doing is `busy`, \
              `waiting` for an answer, `idle`, or `unknown` when its agent does not say. One that \
              is gone stays in the list until `rdm agent stop` or a new launch with its label \
-             removes it.",
+             removes it. One in an editor is always `unknown`, because only the editor knows, \
+             and stays until `rdm agent unregister`.",
         ),
         local(
             "agent.focus",
@@ -154,7 +161,8 @@ fn operations() -> Vec<OperationSpec> {
             text(AdapterHints::default(), "session").positional(&["session"]),
             "focus",
             "A session in the background has no window: the answer is the command that attaches \
-             to it, for you to run. Ids are looked at first, then labels, then names.",
+             to it, for you to run. For one in an editor, the command that was recorded with it \
+             asks the editor to show it. Ids are looked at first, then labels, then names.",
         ),
         local(
             "agent.stop",
@@ -163,8 +171,19 @@ fn operations() -> Vec<OperationSpec> {
             object_with(&[&SESSION[..], &["stopped"]].concat()),
             text(AdapterHints::default(), "session").positional(&["session"]),
             "stop",
-            "It ends only sessions that `rdm agent launch` started. Ids are looked at first, \
-             then labels, then names.",
+            "It ends only sessions that `rdm agent launch` started, and none in an editor: end \
+             that one there. Ids are looked at first, then labels, then names.",
+        ),
+        local(
+            "agent.unregister",
+            "Take an agent session in an editor off the list, once it has ended",
+            selector("take off the list"),
+            object_with(&SESSION),
+            text(AdapterHints::default(), "session").positional(&["session"]),
+            "unregister",
+            "Editors run this when a session ends, because rdm cannot see that. Nothing is \
+             stopped. A session in another place is refused: `rdm agent stop` takes that off \
+             the list. Ids are looked at first, then labels, then names.",
         ),
     ]
 }
@@ -267,8 +286,24 @@ fn run(op: &str, raw: Value, sessions: &mut Sessions<'_>) -> Result<Value, Exten
             output["stopped"] = Value::Bool(stopped);
             Ok(output)
         }
+        "agent.unregister" => {
+            let SessionInput { session } = KIT.input(raw)?;
+            KIT.output(sessions.unregister(&session).map_err(fail)?)
+        }
         other => Err(KIT.unknown_operation(other)),
     }
+}
+
+/// The text of the plan repo's `rdm.toml`, if there is one and it can be read.
+/// It is only looked through for editor commands, which are refused there and
+/// never run, so a file that cannot be read stops no launch.
+fn plan_repo_config(host: &mut dyn Host) -> Option<String> {
+    let store = HostStore::new(host);
+    let path = rdm_core::paths::config_path();
+    store
+        .exists(&path)
+        .then(|| store.read(&path).ok())
+        .flatten()
 }
 
 impl Extension for AgentsExtension {
@@ -282,6 +317,7 @@ impl Extension for AgentsExtension {
             "agent.list" => crate::display::list(request.output),
             "agent.focus" => crate::display::focus(request.output),
             "agent.stop" => crate::display::stop(request.output),
+            "agent.unregister" => crate::display::unregister(request.output),
             other => return Err(KIT.unknown_operation(other)),
         };
         built.map_err(|err| {
@@ -297,7 +333,15 @@ impl Extension for AgentsExtension {
 
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
         let environment = Environment::of_process();
-        let registry = Registry::builtin(&environment);
+        let editor = EditorSettings {
+            user: Box::new(self.global_config),
+            user_path: rdm_core::root::global_config_path()
+                .unwrap_or_else(|| "~/.config/rdm/config.toml".into()),
+            plan_repo: (op == "agent.launch")
+                .then(|| plan_repo_config(host))
+                .flatten(),
+        };
+        let registry = Registry::builtin(&environment, editor);
         let state =
             StateDirectory::locate(&environment).map_err(crate::Error::into_extension_error)?;
         let mut sessions = Sessions::new(
@@ -320,13 +364,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_manifest_registers_four_local_commands() {
+    fn the_manifest_registers_every_command_as_local() {
         let host = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
             .extension(Box::new(AgentsExtension::new()))
             .build();
         assert!(host.refusals().is_empty(), "{:?}", host.refusals());
         let reserved = ["root", "format", "no-index", "help", "body"];
-        for verb in ["launch", "list", "focus", "stop"] {
+        for verb in ["launch", "list", "focus", "stop", "unregister"] {
             let (extension, spec) = host.operation(&format!("agent.{verb}")).unwrap();
             assert_eq!(extension, "agents", "{verb}");
             let shape = rdm_host::adapter::CommandShape::new(spec, &reserved).unwrap();

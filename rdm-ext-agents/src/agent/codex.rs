@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 
 use super::{Agent, LaunchOption, LaunchRequest, Misreading};
-use crate::place::tmux::Tmux;
+use crate::place::{editor::Editor, tmux::Tmux};
 
 /// Keeps a session in the process of its own window.
 ///
@@ -23,7 +23,7 @@ const OWN_PROCESS: [&str; 2] = ["-c", "desktop={}"];
 
 /// Codex, the `codex` program.
 ///
-/// It runs in a window only. Nothing it has starts an interactive session
+/// It runs in a window only, tmux's or an editor's. Nothing it has starts an interactive session
 /// without a terminal and finds and ends it again, so there is no
 /// [`BackgroundMode`](super::BackgroundMode) here, as
 /// `docs/agent-sessions.md#why-codex-has-no-background-place` explains. What
@@ -54,7 +54,7 @@ impl Agent for Codex {
     }
 
     fn places(&self) -> &[&str] {
-        &[Tmux::NAME]
+        &[Tmux::NAME, Editor::NAME]
     }
 
     /// The `--` before the prompt only ends Codex's options. Codex submits the

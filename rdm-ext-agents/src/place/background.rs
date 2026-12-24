@@ -225,7 +225,12 @@ impl Place for Background {
         Background::NAME
     }
 
-    fn command_line(&self, agent: &dyn Agent, request: &LaunchRequest<'_>) -> Result<CommandLine> {
+    fn command_line(
+        &self,
+        agent: &dyn Agent,
+        request: &LaunchRequest<'_>,
+        _directory: &str,
+    ) -> Result<CommandLine> {
         Ok(CommandLine {
             program: agent.program().to_string(),
             arguments: mode_of(agent)?.arguments(request),
@@ -320,7 +325,7 @@ impl Place for Background {
                     reason,
                 });
             }
-            State::Alive | State::Unconfirmed(_) => {}
+            State::Alive | State::Unconfirmed(_) | State::Hosted => {}
         }
         let (
             Handle::Background {
@@ -388,7 +393,7 @@ impl Place for Background {
             match state {
                 State::Gone => return Ok(Stopped::Ended),
                 State::Alive => listed = true,
-                State::Unknown(_) | State::Unconfirmed(_) => {}
+                State::Unknown(_) | State::Unconfirmed(_) | State::Hosted => {}
             }
             if Instant::now() >= deadline {
                 break;
@@ -404,7 +409,7 @@ impl Place for Background {
                 mode.lookup_command()
             ))),
             State::Unknown(reason) => Err(failed(format!("{said}; {reason}"))),
-            State::Alive | State::Gone => {
+            State::Alive | State::Gone | State::Hosted => {
                 Err(failed(format!("{said}, and it is still running as {id}")))
             }
         }
@@ -904,7 +909,7 @@ mod tests {
             permission_mode: None,
         };
         assert_eq!(
-            with("/a").command_line(&agent, &request).unwrap(),
+            with("/a").command_line(&agent, &request, "/w").unwrap(),
             CommandLine {
                 program: "other".to_string(),
                 arguments: vec!["detach".into()],

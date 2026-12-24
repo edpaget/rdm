@@ -247,20 +247,24 @@ path = "/opt/acme/bin/rdm-ext-acme"   # absolute; the executable at this path ru
 |-------|------|-------------|
 | `extensions.trusted.<name>.path` | string (absolute path) | The executable trusted as extension `<name>` (lowercase kebab-case). Recorded as given, symlinks unresolved, so replacing the file at the path needs no re-trust. A relative path, a name that is not kebab-case or any other key makes the file malformed: rdm warns and ignores it, trusting nothing. Written by `rdm ext trust <name> --path <executable>` and removed by `rdm ext untrust <name>`. Global-only. See [Trust](extension-host.md#trust) |
 
-And the agent and the place that `rdm agent launch` uses when it is given no flag:
+And the agent and the place that `rdm agent launch` uses when it is given no flag, with the commands that open and show a session in your editor:
 
 ```toml
 [agents]
 default_agent = "claude"
 default_place = "background"
+editor_command = ["emacsclient", "--eval", "--", "(my-agent-open)"]
+editor_focus_command = ["emacsclient", "--eval", "--", "(my-agent-focus)"]
 ```
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `agents.default_agent` | string (`claude`, `codex` or `pi`) | The agent for a launch without `--agent`. `claude` when absent |
-| `agents.default_place` | string (`tmux` or `background`) | The place for a launch without `--place`. When absent, `tmux` inside tmux and `background` elsewhere. `codex` and `pi` run in `tmux` only |
+| `agents.default_place` | string (`tmux`, `background` or `editor`) | The place for a launch without `--place`. When absent, `tmux` inside tmux and `background` elsewhere. `codex` and `pi` do not run in `background` |
+| `agents.editor_command` | list of strings | The program, and its first arguments, that opens a session in the place `editor`. rdm adds the directory, the agent, the name, the prompt and the session id. Needed for that place only. Global-only: in a plan repo's `rdm.toml` it makes launches in the editor refuse. See [Sessions in an editor](agent-sessions.md#sessions-in-an-editor) |
+| `agents.editor_focus_command` | list of strings | The program, and its first arguments, that shows such a session. rdm adds the session id. Optional; global-only like `editor_command` |
 
-Edit this table by hand. A value that is none of these makes `rdm agent launch` refuse, unless both flags are given; an unknown key is ignored with a warning. Other commands do not read the table, and one that rewrites the file keeps it. See [Agent sessions](agent-sessions.md#your-defaults).
+Edit this table by hand. A default that is none of these values makes `rdm agent launch` refuse, unless both flags are given; an unusable editor command makes it refuse in the place `editor`; an unknown key is ignored with a warning. Other commands do not read the table, and one that rewrites the file keeps it. See [Agent sessions](agent-sessions.md#your-defaults).
 
 The settings that say what each request to `rdm serve` may do are global-only too:
 

@@ -195,7 +195,7 @@ impl Tmux {
 fn socket_in(session: Located<'_>) -> Result<&str> {
     match session.handle {
         Handle::Tmux { socket } => Ok(socket),
-        Handle::Background { .. } => Err(Error::SessionUnknown {
+        Handle::Background { .. } | Handle::Editor { .. } => Err(Error::SessionUnknown {
             id: session.id.to_string(),
             reason: foreign_handle(Tmux::NAME),
         }),
@@ -765,7 +765,7 @@ mod tests {
             assert!(matches!(
                 check(outside),
                 Err(Error::OutsideTmux { agent, places })
-                    if agent == "claude" && places == ["background"]
+                    if agent == "claude" && places == ["background", "editor"]
             ));
         }
         assert!(matches!(

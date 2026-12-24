@@ -1499,9 +1499,11 @@ compositions behind its local operations (`worktree.add`, `worktree.list`,
 the `rdm worktree` and `rdm verify run` commands run; its other
 operations read git only through the host's workspace ports.
 `rdm-ext-agents` also depends on `rdm-process`, to run an agent's program with
-a time limit. Its local operations run `tmux` and `claude`, and start `codex`
-and `pi` in a tmux window. They keep their records in the user's state directory
-and read the `[agents]` table of the global configuration:
+a time limit. Its local operations run `tmux`, `claude` and the editor commands
+the user configured, and start `codex` and `pi` in a tmux window. They keep their
+records in the user's state directory and read the `[agents]` table of the global
+configuration. Of the plan repo, `agent.launch` reads `rdm.toml` through the
+host's store, only to refuse an editor command there:
 
 | Crate | Feature | Operations |
 |---|---|---|
@@ -1520,7 +1522,7 @@ and read the `[agents]` table of the global configuration:
 | `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status`; local: `worktree.add`, `worktree.list`, `worktree.current`, `worktree.remove`, `worktree.prune`, `worktree.throwaway`, `worktree.throwaway-remove`, `verify.run` |
 | `rdm-ext-guidance` | `ext-guidance` | `guidance.list`, `guidance.show` |
 | `rdm-ext-citations` | `ext-citations` | `citation.to`, `citation.from`, `citation.list`, `tour.show`, `tour.page` (the route of [its page](tours.md#the-page)) |
-| `rdm-ext-agents` | `ext-agents` | local: `agent.launch`, `agent.list`, `agent.focus`, `agent.stop` |
+| `rdm-ext-agents` | `ext-agents` | local: `agent.launch`, `agent.list`, `agent.focus`, `agent.stop`, `agent.unregister` |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
@@ -1718,7 +1720,7 @@ rows, run on two copies of one seeded repo).
   so `rdm list --all` runs with none resolvable; `describe.show` and the
   `agent.*` operations hint no project and run without a plan repo.
 
-### In scope (112)
+### In scope (113)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -1813,10 +1815,11 @@ rows, run on two copies of one seeded repo).
 | tour | JSON read; source, with `--on` the item's worktree | `tour.show` | citations |
 | describe | JSON read | `describe.show` | projects |
 | agent-config | local: writes the guide, skills, plugin tree, agents or starter guidance into a consumer's repo; needs no plan repo | `agent-config.emit` | agent-config |
-| agent launch | local: starts an agent in a tmux window or in the background; needs no plan repo | `agent.launch` | agents |
+| agent launch | local: starts an agent in a tmux window, in the background or in the user's editor; needs no plan repo | `agent.launch` | agents |
 | agent list | local read; needs no plan repo | `agent.list` | agents |
-| agent focus | local: selects a session's window, or says how to attach to it; needs no plan repo | `agent.focus` | agents |
+| agent focus | local: selects a session's window, asks the user's editor to show it, or says how to attach to it; needs no plan repo | `agent.focus` | agents |
 | agent stop | local: ends a session; needs no plan repo | `agent.stop` | agents |
+| agent unregister | local: removes the record of a session in the user's editor; needs no plan repo | `agent.unregister` | agents |
 | status | JSON read (bare) | `repo.status` | rdm-host |
 | commit | git commit (bare JSON) | `repo.commit` | rdm-host |
 | discard | git discard (bare JSON) | `repo.discard` | rdm-host |
@@ -2291,7 +2294,7 @@ config …` command, and the worktrees extension's five `worktree.*` local
 operations every `rdm worktree …` command, as its `verify.run` with the
 projects extension's `verify.resolve` make `rdm verify run` and `rdm verify
 resolve`, and the agent-config extension's `agent-config.emit` makes
-the top-level `rdm agent-config`, and the agents extension's four
+the top-level `rdm agent-config`, and the agents extension's
 `agent.*` local operations every `rdm agent …` command, and the host's own
 17 `repo.*`,
 `session.*` and `remote.*` operations make the top-level `rdm status`,

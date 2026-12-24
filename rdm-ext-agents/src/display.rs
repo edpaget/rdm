@@ -5,6 +5,7 @@ use rdm_host::View;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::place::editor::Editor;
 use crate::sessions::Session;
 
 /// `agent.launch`: whether a session was started, and the session.
@@ -100,8 +101,23 @@ pub fn focus(output: &Value) -> Result<View, serde_json::Error> {
             "Session {} runs without a window. Attach to it with: {command}",
             session.id
         ),
+        // docs/agent-sessions.md#sessions-in-an-editor: the command of the
+        // user's that ran only asks, and nothing says what the editor did.
+        None if session.place == Editor::NAME => {
+            format!("The editor was asked to show session {}.", session.id)
+        }
         None => format!("Session {} is in front.", session.id),
     }))
+}
+
+/// `agent.unregister`: which session is off the list.
+///
+/// # Errors
+///
+/// [`serde_json::Error`] when `output` is not a session.
+pub fn unregister(output: &Value) -> Result<View, serde_json::Error> {
+    let session: Session = serde_json::from_value(output.clone())?;
+    Ok(View::new().paragraph(format!("Session {} is off the list.", session.id)))
 }
 
 /// `agent.stop`: whether the session was ended, had ended before, or nobody
@@ -179,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn focus_and_stop_name_the_session() {
+    fn focus_stop_and_unregister_name_the_session() {
         assert_eq!(
             focus(&session()).unwrap().text(&NoSpell),
             "Session the-id is in front.\n"
@@ -197,6 +213,17 @@ mod tests {
         let said = focus(&background).unwrap().text(&NoSpell);
         assert!(said.contains("agent attach 1") && !said.contains("in front"));
 
+        let mut hosted = session();
+        hosted["place"] = json!("editor");
+        assert_eq!(
+            focus(&hosted).unwrap().text(&NoSpell),
+            "The editor was asked to show session the-id.\n"
+        );
+        assert_eq!(
+            unregister(&hosted).unwrap().text(&NoSpell),
+            "Session the-id is off the list.\n"
+        );
+
         let mut unconfirmed = session();
         unconfirmed["stopped"] = json!(false);
         unconfirmed["state"] = json!("unknown");
@@ -208,7 +235,7 @@ mod tests {
 
     #[test]
     fn another_shape_is_an_error() {
-        for view in [launch, list, focus, stop] {
+        for view in [launch, list, focus, stop, unregister] {
             assert!(view(&json!({ "id": 1 })).is_err());
         }
     }

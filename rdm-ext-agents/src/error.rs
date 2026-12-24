@@ -71,6 +71,9 @@ pub enum Error {
         path: PathBuf,
         /// Why not.
         reason: String,
+        /// Whether a launch that names its agent and its place needs nothing
+        /// from it.
+        flags_suffice: bool,
     },
     /// The user's configuration names a default that cannot be used.
     UnusableDefault {
@@ -81,10 +84,41 @@ pub enum Error {
         /// Why not.
         reason: String,
     },
+    /// The user's configuration has no command that opens a session in an
+    /// editor.
+    EditorCommandNotSet {
+        /// The file, or where it would be.
+        path: PathBuf,
+        /// The key, with its table.
+        key: String,
+    },
+    /// The user's configuration has an editor command that cannot be run.
+    UnusableEditorCommand {
+        /// The file.
+        path: PathBuf,
+        /// The key, with its table.
+        key: String,
+        /// Why not.
+        reason: String,
+    },
+    /// The plan repo sets an editor command, which only the user may.
+    EditorCommandInPlanRepo {
+        /// The keys it sets, with their table.
+        keys: Vec<String>,
+        /// The user's configuration file, where they belong.
+        path: PathBuf,
+    },
     /// The agent does not take an option that was given.
     UnsupportedOption {
         /// The agent asked for.
         agent: String,
+        /// The option, as it is written on the command line.
+        option: &'static str,
+    },
+    /// The place cannot pass on an option that was given.
+    OptionNotCarried {
+        /// The place asked for.
+        place: String,
         /// The option, as it is written on the command line.
         option: &'static str,
     },
@@ -141,6 +175,8 @@ pub enum Error {
         id: String,
         /// What is known.
         reason: String,
+        /// How to clear its record, as the end of a sentence.
+        clear: String,
     },
     /// Neither variable names a state directory.
     NoStateDirectory,
@@ -151,8 +187,16 @@ pub enum Error {
         /// What failed.
         source: std::io::Error,
     },
-    /// Another launch or stop holds the lock.
+    /// Another command that changes the records holds the lock.
     Busy,
+    /// The label's session is in an editor, so nobody can say whether it has
+    /// ended.
+    LabelHeldInEditor {
+        /// The label.
+        label: String,
+        /// The session that has it.
+        id: String,
+    },
     /// The label's session cannot be asked about, so a launch could make a
     /// second.
     LabelUndecided {
@@ -208,6 +252,25 @@ pub enum Error {
         id: String,
         /// What the place said.
         reason: String,
+    },
+    /// An editor shows the session, and no command that has it do so was
+    /// recorded.
+    NoFocusCommand {
+        /// Its id.
+        id: String,
+    },
+    /// An editor shows the session, so it is not rdm's to stop.
+    EditorOwned {
+        /// Its id.
+        id: String,
+    },
+    /// The session is not in an editor, so its record is not to be removed
+    /// without ending it.
+    NotEditorSession {
+        /// Its id.
+        id: String,
+        /// The place it is in.
+        place: String,
     },
     /// The session did not end.
     StopFailed {
@@ -282,12 +345,53 @@ impl fmt::Display for Error {
                     Ok(())
                 }
             }
-            Error::UnreadableConfig { path, reason } => write!(
+            Error::UnreadableConfig {
+                path,
+                reason,
+                flags_suffice: true,
+            } => write!(
                 f,
                 "cannot read the default agent and place from {}: {reason}; nothing was started: \
                  repair that file, or give both `--agent` and `--place`",
                 path.display()
             ),
+            Error::UnreadableConfig {
+                path,
+                reason,
+                flags_suffice: false,
+            } => write!(
+                f,
+                "cannot read the command that opens a session in your editor from {}: {reason}; \
+                 nothing was started: repair that file",
+                path.display()
+            ),
+            Error::EditorCommandNotSet { path, key } => write!(
+                f,
+                "`{key}` is not set in {}, so rdm does not know how to open a session in your \
+                 editor and nothing was started: set it there to the command that does, as an \
+                 array of a program and its arguments",
+                path.display()
+            ),
+            Error::UnusableEditorCommand { path, key, reason } => write!(
+                f,
+                "cannot use `{key}` in {}: {reason}; nothing was started: make it an array of \
+                 strings, a program (a name on PATH or an absolute path) and then its arguments",
+                path.display()
+            ),
+            Error::EditorCommandInPlanRepo { keys, path } => {
+                let keys = keys
+                    .iter()
+                    .map(|key| format!("`{key}`"))
+                    .collect::<Vec<_>>()
+                    .join(" and ");
+                write!(
+                    f,
+                    "the plan repo's `rdm.toml` sets {keys}, so nothing was started: such a \
+                     command runs a program, so it belongs to a person and a machine, not to a \
+                     repo that is shared; move it to {}",
+                    path.display()
+                )
+            }
             Error::UnusableDefault { path, key, reason } => write!(
                 f,
                 "cannot use `{key}` in {}: {reason}; nothing was started: change or remove that \
@@ -297,6 +401,11 @@ impl fmt::Display for Error {
             Error::UnsupportedOption { agent, option } => {
                 write!(f, "{agent} does not take `{option}`: leave it out")
             }
+            Error::OptionNotCarried { place, option } => write!(
+                f,
+                "the place `{place}` cannot pass on `{option}`, so nothing was started: leave it \
+                 out, and have the editor choose it"
+            ),
             Error::UnusableDirectory { directory, reason } => {
                 write!(
                     f,
@@ -361,11 +470,10 @@ impl fmt::Display for Error {
                  launch it in a project's directory, or with `--place tmux`, where {program} can \
                  ask you"
             ),
-            Error::StartUndecided { id, reason } => write!(
+            Error::StartUndecided { id, reason, clear } => write!(
                 f,
                 "it is not certain whether session {id} was started: {reason}. `rdm agent list` \
-                 shows what is known; `rdm agent stop {id}` clears its record, and stops the \
-                 session if the agent gave it an id"
+                 shows what is known; {clear}"
             ),
             Error::NoStateDirectory => f.write_str(
                 "there is nowhere to record sessions: set XDG_STATE_HOME or HOME to an absolute \
@@ -378,8 +486,15 @@ impl fmt::Display for Error {
                 path.display()
             ),
             Error::Busy => f.write_str(
-                "another `rdm agent launch` or `rdm agent stop` is still running: try again when \
-                 it is done",
+                "another `rdm agent` command that changes the list of sessions is still running: \
+                 try again when it is done",
+            ),
+            Error::LabelHeldInEditor { label, id } => write!(
+                f,
+                "session {id} has the label `{label}` and is in an editor, where rdm cannot tell \
+                 whether it still runs, so nothing was started or recorded: go to it with `rdm \
+                 agent focus {id}`, or take it off the list with `rdm agent unregister {id}` if \
+                 it has ended"
             ),
             Error::LabelUndecided { label, id, reason } => write!(
                 f,
@@ -426,6 +541,21 @@ impl fmt::Display for Error {
                 "cannot bring session {id} to the front: {reason}; go to it yourself, or try \
                  again when that is solved"
             ),
+            Error::NoFocusCommand { id } => write!(
+                f,
+                "session {id} is in an editor, and no command that shows it was recorded: go to \
+                 it in the editor yourself"
+            ),
+            Error::EditorOwned { id } => write!(
+                f,
+                "session {id} belongs to the editor that shows it, so rdm does not stop it: end \
+                 it there. If it has ended, `rdm agent unregister {id}` takes it off the list"
+            ),
+            Error::NotEditorSession { id, place } => write!(
+                f,
+                "session {id} is in {place}, not in an editor, so it stays on the list: `rdm \
+                 agent stop {id}` ends it and takes it off"
+            ),
             Error::StopFailed { id, reason } => write!(
                 f,
                 "session {id} did not end: {reason}; try again when that is solved, or end the \
@@ -465,6 +595,7 @@ impl Error {
             | Error::UnknownPlace { .. }
             | Error::UnsupportedPair { .. }
             | Error::UnsupportedOption { .. }
+            | Error::OptionNotCarried { .. }
             | Error::UnusableDirectory { .. }
             | Error::PromptTooLong { .. } => ErrorClass::InvalidInput,
             Error::SessionNotFound { .. } => ErrorClass::NotFound,
@@ -472,6 +603,13 @@ impl Error {
             Error::ProgramMissing { .. }
             | Error::UnreadableConfig { .. }
             | Error::UnusableDefault { .. }
+            | Error::EditorCommandNotSet { .. }
+            | Error::UnusableEditorCommand { .. }
+            | Error::EditorCommandInPlanRepo { .. }
+            | Error::LabelHeldInEditor { .. }
+            | Error::NoFocusCommand { .. }
+            | Error::EditorOwned { .. }
+            | Error::NotEditorSession { .. }
             | Error::DirectoryNotTrusted { .. }
             | Error::OutsideTmux { .. }
             | Error::UnreadableTmuxVariable { .. }

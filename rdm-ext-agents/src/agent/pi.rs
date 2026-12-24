@@ -3,13 +3,13 @@
 use std::ffi::OsString;
 
 use super::{Agent, LaunchOption, LaunchRequest, Misreading};
-use crate::place::tmux::Tmux;
+use crate::place::{editor::Editor, tmux::Tmux};
 
 /// Pi, the `pi` program.
 ///
 /// It has no background mode, and says what a session is doing only in a
 /// terminal sequence that tmux does not pass on. So it runs in a window only,
-/// and has no [`Reports`](super::Reports).
+/// tmux's or an editor's, and has no [`Reports`](super::Reports).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Pi;
 
@@ -35,7 +35,7 @@ impl Agent for Pi {
     }
 
     fn places(&self) -> &[&str] {
-        &[Tmux::NAME]
+        &[Tmux::NAME, Editor::NAME]
     }
 
     /// The `--` before the prompt does not keep Pi from reading one that

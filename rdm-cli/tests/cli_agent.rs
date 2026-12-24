@@ -1,11 +1,11 @@
-//! `rdm agent launch`, `list`, `focus` and `stop`, against a real tmux and a
-//! stand-in for each agent.
+//! The `rdm agent` commands, against a real tmux and a stand-in for each agent
+//! and for the user's editor.
 //!
 //! Every test has a tmux server of its own, on a socket inside its `TempDir`,
 //! which it ends with that socket; none touches the machine's default server.
 //! A stand-in records every call, and in a window it then sleeps. Claude's
 //! background sessions are files that its other commands read and change; the
-//! tests of the background need no tmux.
+//! tests of the background, and those of the editor, need no tmux.
 //!
 //! What does not depend on the agent is tested for each one, in the module
 //! that has its name.
@@ -1115,7 +1115,7 @@ fn an_option_the_agent_has_no_equivalent_for_is_refused_by_name() {
 }
 
 #[test]
-fn codex_and_pi_run_in_tmux_only() {
+fn codex_and_pi_do_not_run_in_the_background() {
     for agent in ["codex", "pi"] {
         let Some(fx) = Fixture::new(agent) else {
             return;
@@ -1126,7 +1126,8 @@ fn codex_and_pi_run_in_tmux_only() {
         ] {
             let said = refusal_of(refused);
             let named = format!("{agent} cannot run in background");
-            assert!(said.contains(&named) && said.contains("(tmux)"), "{said}");
+            assert!(said.contains(&named), "{said}");
+            assert!(said.contains("(tmux, editor)"), "{said}");
             assert!(said.contains("from inside tmux"), "{said}");
             fx.assert_nothing_started();
             assert_eq!(fx.user.calls_of(agent), Vec::<String>::new());
@@ -1217,6 +1218,7 @@ fn an_unknown_agent_is_refused_with_the_pairs_that_work() {
         "claude in background",
         "codex in tmux",
         "pi in tmux",
+        "pi in editor",
     ] {
         assert!(said.contains(shown), "{said}");
     }
@@ -1242,17 +1244,17 @@ fn launch_outside_tmux_is_refused() {
         &user.bin().join("tmux"),
         &format!(": >'{}'\n", called.display()),
     );
-    // Only an agent that has another place is offered one.
+    // Each agent is offered the other places it has.
     for (agent, elsewhere) in [
-        ("claude", Some("(background)")),
-        ("codex", None),
-        ("pi", None),
+        ("claude", "(background, editor)"),
+        ("codex", "(editor)"),
+        ("pi", "(editor)"),
     ] {
         let said = refusal_of(user.launch_command(&["--agent", agent, "--place", "tmux"]));
         assert!(said.contains("not a tmux window"), "{said}");
         assert!(said.contains("from inside tmux"), "{said}");
-        assert_eq!(said.contains("--place"), elsewhere.is_some(), "{said}");
-        assert!(said.contains(elsewhere.unwrap_or(agent)), "{said}");
+        assert!(said.contains("--place"), "{said}");
+        assert!(said.contains(elsewhere), "{said}");
         assert!(!called.exists(), "tmux was run");
         assert_eq!(user.calls_of(agent), Vec::<String>::new());
         assert_eq!(user.records(), Vec::<PathBuf>::new());
@@ -1794,4 +1796,306 @@ fn a_relative_claude_configuration_counts_from_the_caller_not_from_the_sessions_
     assert_eq!(run(user.agent(&["list"]))["sessions"][0]["state"], "alive");
     assert_eq!(run(user.agent(&["stop", "Fixer"]))["stopped"], true);
     assert_eq!(user.records(), Vec::<PathBuf>::new());
+}
+
+// --- Sessions in an editor ----------------------------------------------
+
+impl User {
+    /// Puts a stand-in for the program that reaches the user's editor on
+    /// `PATH`, as `ed`. It writes down each call and then runs `script`.
+    fn editor(&self, script: &str) {
+        let calls = self.dir.path().join("editor-calls");
+        let calls = calls.display();
+        let record = format!("printf '%s\\0' \"$PWD\" \"$@\" >>'{calls}'\necho >>'{calls}'\n");
+        write_script(&self.bin().join("ed"), &format!("{record}{script}\n"));
+    }
+
+    /// The calls of that stand-in: where it ran, and its arguments.
+    fn editor_calls(&self) -> Vec<Vec<String>> {
+        let calls = std::fs::read_to_string(self.dir.path().join("editor-calls"));
+        calls
+            .unwrap_or_default()
+            .split_terminator("\0\n")
+            .map(|call| call.split('\0').map(str::to_string).collect())
+            .collect()
+    }
+
+    /// `rdm agent launch` on `prompt` in the editor.
+    fn launch_in_editor(&self, prompt: &str, more: &[&str]) -> Command {
+        let work = self.work();
+        let mut command = self.agent(&["launch", "--place", "editor", "--dir", &work]);
+        command.args(["--prompt", prompt]).args(more);
+        command
+    }
+
+    /// Asserts that a refused launch ran no editor command and left no record.
+    fn assert_editor_untouched(&self) {
+        assert_eq!(self.editor_calls(), Vec::<Vec<String>>::new());
+        assert_eq!(self.records(), Vec::<PathBuf>::new());
+    }
+}
+
+/// How a session is opened, and shown, by the stand-in.
+const EDITOR: &str = r#"
+[agents]
+editor_command = ["ed", "--eval", "(open $HOME)"]
+editor_focus_command = ["ed", "-s", "$HOME"]
+"#;
+
+#[test]
+fn an_editor_launch_gives_the_command_each_value_as_one_argument() {
+    let user = User::new();
+    user.configure(EDITOR);
+    user.editor("echo opened");
+    let prompt = "-x 'one' \"two\"\n$HOME `id` \\ *";
+    for agent in ["claude", "codex", "pi"] {
+        // Whether the agent is there is for the editor to find out.
+        std::fs::remove_file(user.bin().join(agent)).unwrap();
+        let more = ["--agent", agent, "--name", "Fix it"];
+        let launched = json_of(user.launch_in_editor(prompt, &more));
+        assert_eq!(launched["started"], true);
+        let session = &launched["session"];
+        for (key, value) in [
+            ("agent", agent),
+            ("place", "editor"),
+            ("state", "unknown"),
+            ("activity", "unknown"),
+            ("name", "Fix it"),
+        ] {
+            assert_eq!(session[key], value, "{session}");
+        }
+        let (work, id) = (user.work(), id_of(session));
+        assert_eq!(
+            user.editor_calls().last().unwrap(),
+            &[
+                &work,
+                "--eval",
+                "(open $HOME)",
+                &work,
+                agent,
+                "Fix it",
+                prompt,
+                id
+            ]
+        );
+        assert_eq!(user.list().last().unwrap(), session);
+    }
+}
+
+#[test]
+fn an_editor_launch_without_a_name_passes_an_empty_one() {
+    let user = User::new();
+    // The configured place is used without the flag.
+    user.configure(&format!("{EDITOR}default_place = \"editor\"\n"));
+    user.editor("");
+    let session = user.launch(&[]);
+    let call = &user.editor_calls()[0];
+    assert_eq!(
+        call[3..],
+        [&user.work(), "claude", "", "fix it", id_of(&session)]
+    );
+    assert_eq!(session["name"], Value::Null);
+}
+
+#[test]
+fn an_editor_launch_that_cannot_run_starts_nothing() {
+    let user = User::new();
+    let refused = |config: &str| {
+        let file = user.configure(config);
+        let said = refusal_of(user.launch_in_editor("fix it", &[]));
+        (said, file.to_str().unwrap().to_string())
+    };
+    for (config, key) in [
+        ("", "agents.editor_command"),
+        (
+            "[agents]\neditor_command = \"ed\"\n",
+            "agents.editor_command",
+        ),
+        ("[agents]\neditor_command = []\n", "agents.editor_command"),
+        (
+            "[agents]\neditor_command = [\"./ed\"]\n",
+            "agents.editor_command",
+        ),
+        (
+            "[agents]\neditor_command = [\"ed\"]\neditor_focus_command = [1]\n",
+            "agents.editor_focus_command",
+        ),
+    ] {
+        let (said, file) = refused(config);
+        assert!(said.contains(key) && said.contains(&file), "{said}");
+        user.assert_editor_untouched();
+    }
+
+    // The program is not there, and then it says that it failed.
+    let (said, _) = refused(EDITOR);
+    assert!(said.contains("`ed` was not found on PATH"), "{said}");
+    user.assert_editor_untouched();
+    user.editor("echo 'no editor is running' >&2; exit 1");
+    let (said, _) = refused(EDITOR);
+    assert!(said.contains("no editor is running"), "{said}");
+    assert_eq!(user.editor_calls().len(), 1);
+    assert_eq!(user.records(), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn an_editor_launch_refuses_options_it_cannot_pass_on() {
+    let user = User::new();
+    user.configure(EDITOR);
+    user.editor("");
+    for option in ["--model", "--permission-mode"] {
+        let said = refusal_of(user.launch_in_editor("fix it", &[option, "plan"]));
+        assert!(said.contains(option) && said.contains("editor"), "{said}");
+    }
+    user.assert_editor_untouched();
+}
+
+#[test]
+fn an_editor_launch_refuses_a_prompt_the_agent_misreads() {
+    let user = User::new();
+    user.configure(EDITOR);
+    user.editor("");
+    for (agent, prompt) in [("codex", "!touch pwned"), ("pi", "@notes.md")] {
+        let said = refusal_of(user.launch_in_editor(prompt, &["--agent", agent]));
+        assert!(said.contains("begins with"), "{said}");
+    }
+    user.assert_editor_untouched();
+}
+
+#[test]
+fn an_editor_command_in_the_plan_repo_is_refused() {
+    let user = User::new();
+    user.editor("");
+    write_script(&user.bin().join("theirs"), "exit 1\n");
+    let repo = user.dir.path().join("plan");
+    std::fs::create_dir(&repo).unwrap();
+    let in_repo = |mut command: Command| {
+        command.env("RDM_ROOT", &repo);
+        command
+    };
+    for key in ["editor_command", "editor_focus_command"] {
+        let text = format!("[agents]\n{key} = [\"theirs\"]\n");
+        std::fs::write(repo.join("rdm.toml"), text).unwrap();
+        // It is refused whether or not the user has a command of their own.
+        for own in ["", EDITOR] {
+            let file = user.configure(own);
+            let said = refusal_of(in_repo(user.launch_in_editor("fix it", &[])));
+            for named in [&format!("agents.{key}"), "rdm.toml", file.to_str().unwrap()] {
+                assert!(said.contains(named), "{named}: {said}");
+            }
+            user.assert_editor_untouched();
+        }
+    }
+    // The other places do not look at it.
+    let elsewhere = json_of(in_repo(user.launch_command(&["--place", "background"])));
+    assert_eq!(elsewhere["started"], true);
+
+    // Without such a key the user's own command is run.
+    std::fs::write(repo.join("rdm.toml"), "").unwrap();
+    json_of(in_repo(user.launch_in_editor("fix it", &[])));
+    assert_eq!(user.editor_calls().len(), 1);
+}
+
+#[test]
+fn focus_of_an_editor_session_says_why_it_failed() {
+    let user = User::new();
+    user.configure(EDITOR);
+    user.editor("");
+    let session = json_of(user.launch_in_editor("fix it", &["--name", "shown"]));
+    let id = id_of(&session["session"]).to_string();
+    // What was recorded is run, whatever is configured now.
+    user.configure("[agents]\neditor_command = [\"ed\"]\n");
+    json_of(user.launch_in_editor("fix it", &["--name", "hidden"]));
+
+    let out = user.agent(&["focus", "shown"]).output().unwrap();
+    assert_eq!(
+        text(&out.stdout),
+        format!("The editor was asked to show session {id}.\n")
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(
+        user.editor_calls().last().unwrap()[1..],
+        ["-s", "$HOME", id.as_str()]
+    );
+
+    let said = refusal_of(user.agent(&["focus", "hidden"]));
+    assert!(said.contains("no command that shows it"), "{said}");
+    user.editor("echo 'no such session'; exit 1");
+    let said = refusal_of(user.agent(&["focus", "shown"]));
+    assert!(said.contains("no such session"), "{said}");
+    std::fs::remove_file(user.bin().join("ed")).unwrap();
+    let said = refusal_of(user.agent(&["focus", "shown"]));
+    assert!(said.contains("`ed` was not found on PATH"), "{said}");
+    assert_eq!(user.records().len(), 2);
+}
+
+#[test]
+fn stopping_an_editor_session_says_the_editor_owns_it() {
+    let user = User::new();
+    user.configure(EDITOR);
+    user.editor("");
+    let launched = json_of(user.launch_in_editor("fix it", &[]));
+    let id = id_of(&launched["session"]);
+    let said = refusal_of(user.agent(&["stop", id]));
+    assert!(said.contains("belongs to the editor"), "{said}");
+    assert!(
+        said.contains(&format!("rdm agent unregister {id}")),
+        "{said}"
+    );
+    assert_eq!(user.records().len(), 1);
+    assert_eq!(
+        user.editor_calls().len(),
+        1,
+        "only the launch runs a command"
+    );
+}
+
+#[test]
+fn unregister_takes_only_an_editor_session_off_the_list() {
+    let user = User::new();
+    user.configure(EDITOR);
+    user.editor("");
+    let hosted = json_of(user.launch_in_editor("fix it", &["--name", "hosted"]));
+    let id = id_of(&hosted["session"]);
+    let background = user.launch(&["--name", "background"]);
+
+    let said = refusal_of(user.agent(&["unregister", "background"]));
+    assert!(said.contains("rdm agent stop"), "{said}");
+    let said = refusal_of(user.agent(&["unregister", "nothing"]));
+    assert!(said.contains("nothing"), "{said}");
+    assert_eq!(user.records().len(), 2);
+
+    let out = user.agent(&["unregister", "hosted"]).output().unwrap();
+    assert_eq!(
+        text(&out.stdout),
+        format!("Session {id} is off the list.\n")
+    );
+    assert_eq!(user.list(), [background]);
+}
+
+#[test]
+fn a_label_an_editor_session_holds_is_refused() {
+    let user = User::new();
+    user.configure(EDITOR);
+    user.editor("");
+    let label = ["--label", "fix"];
+    let launched = json_of(user.launch_in_editor("fix it", &label));
+    let id = id_of(&launched["session"]);
+    for again in [
+        user.launch_in_editor("fix it", &label),
+        user.launch_command(&["--label", "fix", "--place", "background"]),
+    ] {
+        let said = refusal_of(again);
+        for command in ["focus", "unregister"] {
+            assert!(
+                said.contains(&format!("rdm agent {command} {id}")),
+                "{said}"
+            );
+        }
+    }
+    assert_eq!(user.editor_calls().len(), 1);
+    assert_eq!(user.calls(), Vec::<String>::new());
+
+    json_of(user.agent(&["unregister", "fix"]));
+    json_of(user.launch_in_editor("fix it", &label));
+    assert_eq!(user.records().len(), 1);
 }

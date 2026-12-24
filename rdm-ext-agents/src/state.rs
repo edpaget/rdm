@@ -305,6 +305,23 @@ mod tests {
     }
 
     #[test]
+    fn a_session_in_an_editor_reads_back_with_and_without_a_focus_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_in(dir.path());
+        let hosted = |id: &str, started_at: &str, focus: Option<Vec<String>>| Record {
+            place: "editor".to_string(),
+            handle: Handle::Editor { focus },
+            ..record(id, started_at)
+        };
+        let words = ["show", "-x", "$HOME"].map(str::to_string).to_vec();
+        let with = hosted("a", "2026-12-24T09:00:00Z", Some(words));
+        let without = hosted("b", "2026-12-24T10:00:00Z", None);
+        state.write(&with).unwrap();
+        state.write(&without).unwrap();
+        assert_eq!(state.read().unwrap(), (vec![with, without], vec![]));
+    }
+
+    #[test]
     fn a_file_that_is_no_usable_record_is_skipped_with_its_reason() {
         let dir = tempfile::tempdir().unwrap();
         let state = state_in(dir.path());
