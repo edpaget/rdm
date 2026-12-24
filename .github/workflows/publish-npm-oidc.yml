@@ -17,7 +17,7 @@ on:
 
 jobs:
   publish-npm-oidc:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     # Trusted publishing exchanges this OIDC token with npmjs.com for a
     # short-lived publish credential. The caller (release.yml) also grants
     # this permission at the job level; both must agree.
