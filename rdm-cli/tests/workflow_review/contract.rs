@@ -546,6 +546,66 @@ fn a_structural_problem_gates_when_its_places_prove_it() {
     });
 }
 
+/// The implementer acts on the comment alone, so it carries the rule or the
+/// places, and says which other findings the same refuter call judged.
+#[test]
+fn a_review_records_the_evidence_of_what_was_read_together() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let fx = fixture()?;
+        let (r, agent) = engine(
+            lib,
+            &fx,
+            json!({ "rules": rules() }),
+            json!({ "architecture": [
+                violation("layers", "docs/architecture.md", json!({})),
+                violation("unlisted", "CONTRIBUTING.md", json!({})),
+                structural("twice", json!({})),
+            ] }),
+            json!({}),
+        )?;
+        check_eq!(r["outcome"], json!("rework"), "{r}");
+        check_eq!(
+            agent.calls_with("refute:").len(),
+            1,
+            "one call read all three: {:?}",
+            agent.labels()
+        );
+        let (review, _) = land(&fx, &r)?;
+        for (id, lines) in [
+            (
+                "layers",
+                vec![
+                    "Rule: docs/architecture.md#RULE-1 (kind: architecture): Never do that.",
+                    "Checked together with: unlisted, twice",
+                ],
+            ),
+            (
+                "unlisted",
+                vec![
+                    "Rule: CONTRIBUTING.md#RULE-1 (kind: none declared): Never do that.",
+                    "Checked together with: layers, twice",
+                ],
+            ),
+            (
+                "twice",
+                vec![
+                    "Problem: duplicated-logic",
+                    "Place: src/twice.rs: the new copy",
+                    "Place: src/old.rs: the old one",
+                    "Checked together with: layers, unlisted",
+                ],
+            ),
+        ] {
+            let (_, body) = comment(&mut js, &review, id)?;
+            for line in lines {
+                check!(body.lines().any(|l| l == line), "{id}: {line}: {body}");
+            }
+        }
+        Ok(())
+    });
+}
+
 // --- How the claims are shared out ---------------------------------------------------------------
 
 /// The findings every refuter call was handed, by the pipeline's references.
@@ -644,6 +704,54 @@ fn defects_of_one_file_share_a_call_and_keep_their_own_verdicts() {
             [json!(["second", "second"])],
             "not reproduced"
         );
+        Ok(())
+    });
+}
+
+#[test]
+fn the_record_says_which_findings_shared_a_call() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let at = |id: &str, location: &str| defect(id, json!({ "location": location }));
+        let agent = Agent::planted(
+            plant(&[
+                (
+                    "correctness",
+                    json!([
+                        at("one", "src/a.rs:1"),
+                        at("alone", "src/b.rs:1"),
+                        at("two", "src/a.rs:9")
+                    ]),
+                ),
+                (
+                    "tests",
+                    json!([
+                        violation("rule", "docs/rules.md", json!({})),
+                        observation("note", json!({}))
+                    ]),
+                ),
+            ]),
+            json!({}),
+        );
+        let out = js.code_review(&agent, json!({ "target": "T" }))?;
+        check_eq!(
+            out["record"]["calls"],
+            json!([
+                { "label": "refute:code:c0+c2", "findings": ["one", "two"] },
+                { "label": "refute:code:c1", "findings": ["alone"] },
+                { "label": "refute:code:reading", "findings": ["rule"] },
+            ]),
+            "every call with what it carried"
+        );
+        for (id, others) in [
+            ("one", json!(["two"])),
+            ("two", json!(["one"])),
+            ("alone", Value::Null),
+            ("rule", Value::Null),
+        ] {
+            let kept = find(&out, "survivors", id).map(|f| f["checkedWith"].clone());
+            check_eq!(kept, Some(others), "{id}: the others of its call");
+        }
         Ok(())
     });
 }
@@ -866,6 +974,8 @@ fn clustered(js: &mut Js, found: Value, verdicts: Value) -> Result<(Value, Agent
 fn a_cluster_is_split_into_what_may_be_merged() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
+        let other_rule = json!({ "rule": { "source": "docs/architecture.md", "anchor": "RULE-2",
+            "text": "Always do this." } });
         let (out, _) = clustered(
             &mut js,
             json!({ "architecture": [
@@ -876,6 +986,7 @@ fn a_cluster_is_split_into_what_may_be_merged() {
                 defect("d2", json!({})),
                 structural("s1", json!({})),
                 observation("o2", json!({})),
+                violation("arch-2", "docs/architecture.md", other_rule),
             ] }),
             json!({ "d1": { "verdict": "not-reproduced" } }),
         )?;
@@ -891,10 +1002,11 @@ fn a_cluster_is_split_into_what_may_be_merged() {
             [
                 json!(["arch", "violation", null]),
                 json!(["s1", "structural", null]),
+                json!(["arch-2", "violation", null]),
                 json!(["practice", "violation", null]),
                 json!(["o1", "observation", ["c1", "c6"]]),
             ],
-            "one unit for each kind and each rule"
+            "one unit for each kind and each rule, also of two rules in one document"
         );
         check_eq!(
             of(&out["record"]["dropped"][0]),
@@ -941,6 +1053,48 @@ fn a_merged_defect_is_confirmed_by_either_reproduction() {
                 "{shows}: {out}"
             );
         }
+        Ok(())
+    });
+}
+
+/// A merged unit shows one member's text, so the reading refuter is handed the
+/// places of the other ones too: any of them may be the true report.
+#[test]
+fn a_merged_reading_claim_hands_over_every_members_places() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let elsewhere = json!({ "path": "src/elsewhere.rs", "quote": "another hunk" });
+        let places = json!([
+            { "path": "src/s2.rs", "quote": "a third copy" },
+            { "path": "src/old.rs", "quote": "the old one" },
+        ]);
+        let (out, agent) = clustered(
+            &mut js,
+            json!({ "architecture": [
+                violation("v1", "docs/architecture.md", json!({})),
+                structural("s1", json!({})),
+                violation("v2", "docs/architecture.md", elsewhere),
+                structural("s2", json!({ "places": places })),
+            ] }),
+            json!({}),
+        )?;
+        check_eq!(ids(&out, "survivors"), ["v1", "s1"], "two units");
+        let calls = agent.calls_with("refute:");
+        check_eq!(calls.len(), 1, "one reading call: {:?}", agent.labels());
+        let handed: Vec<Value> = listed(&calls[0])
+            .iter()
+            .map(|f| json!([f["id"], f["also"]]))
+            .collect();
+        check_eq!(
+            handed,
+            [
+                json!(["v1", [{ "location": "src/v2.rs:1", "path": "src/elsewhere.rs",
+                    "quote": "another hunk", "what_fails": "v2 breaks a rule" }]]),
+                json!(["s1", [{ "location": "src/s2.rs:1", "places": places,
+                    "what_fails": "s2 exists twice" }]]),
+            ],
+            "each with the other report's places"
+        );
         Ok(())
     });
 }

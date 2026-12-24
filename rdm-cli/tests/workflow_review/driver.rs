@@ -30,7 +30,7 @@ use crate::plan_fixture::{
 use crate::sandbox::rdm_bin;
 use crate::support::{
     Agent, Failure, Js, Lib, Outcome, REVIEW_ENGINE, Reply, bundle_reply, defect, infra, merge,
-    observation, run_driver, run_real,
+    observation, run_driver, run_real, structural,
 };
 
 pub(crate) const PROJECT: &str = "rev-verify";
@@ -2900,6 +2900,33 @@ fn follow_up_with_a_blocker_in_the_delta_reworks_and_still_follows() {
             "and the review still records what it follows"
         );
         comment_with(&review, "delta-bug")?;
+        Ok(())
+    });
+}
+
+/// The follow-up's one reviewer stands in for the whole fleet, the
+/// `architecture` reviewer included.
+#[test]
+fn a_structural_problem_in_the_delta_reworks() {
+    run_real(|lib| {
+        let t = triaged(lib, false)?;
+        let agent = Agent::scripted(|call| {
+            let label = call.label.as_str();
+            if label == "find:code:follow-up" {
+                Reply::Value(json!({ "findings": [structural("delta-copy", json!({}))] }))
+            } else if label.starts_with("refute:") {
+                bundle_reply(&json!({}), call)
+            } else {
+                Reply::Throw(format!("unexpected agent label: {label}"))
+            }
+        });
+        let r = run_driver(lib, REVIEW_ENGINE, t.args(), &agent)?.map_err(Failure::Js)?;
+        check_eq!(
+            agent.labels(),
+            ["find:code:follow-up", "refute:code:reading"],
+            "one reviewer, and one refuter that reads"
+        );
+        check_eq!(r["outcome"], json!("rework"), "{r}");
         Ok(())
     });
 }
