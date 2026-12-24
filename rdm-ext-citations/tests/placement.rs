@@ -211,6 +211,17 @@ fn an_item_that_shares_its_name_is_the_one_holding_a_line_of_it() {
     assert_eq!(covering, ["head run +0"]);
 }
 
+// The one that is left is another function than the first: its citation says
+// nothing of what was deleted.
+#[test]
+fn a_deleted_item_is_not_the_only_one_left_of_its_name() {
+    let run = "fn run() {\n    0;\n}\n";
+    let cited = "// docs/a.md#one\nfn run() {\n    1;\n}\n";
+    let (runs, covering) = told(&format!("{run}{cited}"), cited);
+    assert_eq!(runs, ["-1-3 none in run"]);
+    assert_eq!(covering, [""; 0]);
+}
+
 #[test]
 fn a_nearer_citation_that_is_broken_does_not_stop_the_search() {
     let base = "\

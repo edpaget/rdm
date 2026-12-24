@@ -251,6 +251,36 @@ fn a_section_removed_or_renamed_keeps_its_place() {
     );
 }
 
+#[test]
+fn code_citing_a_section_added_with_it_is_at_that_section() {
+    let base = [("docs/a.md", "# Old\n"), ("a.rs", "fn a() { 1 }\n")];
+    let head = [
+        ("docs/a.md", "# Old\n# New\n"),
+        ("a.rs", "// docs/a.md#new\nfn a() { 2 }\n"),
+    ];
+    let output = Tour::new(&base, &head).show();
+    assert_eq!(
+        stops(&output),
+        [
+            "docs/a.md#new added",
+            "  text: +2-2",
+            "  function a: -1-1, +1-2",
+        ]
+    );
+    assert_eq!(unexplained(&output), [""; 0]);
+}
+
+/// The citation at the head is broken, though the base has its section.
+#[test]
+fn changed_code_still_citing_a_section_that_was_removed_is_not_explained() {
+    let code = "// docs/a.md#gone\nfn a() { 1 }\n";
+    let base = [("docs/a.md", "# Here\n# Gone\n"), ("a.rs", code)];
+    let head = [("docs/a.md", "# Here\n"), ("a.rs", &code.replace("1", "2"))];
+    let output = Tour::new(&base, &head).show();
+    assert_eq!(stops(&output), ["docs/a.md#gone removed", "  text: -2-2"]);
+    assert_eq!(unexplained(&output), ["a.rs a: -2-2", "a.rs a: +2-2"]);
+}
+
 /// Only a head that was read whole says that it no longer has some code.
 #[test]
 fn code_is_gone_only_when_the_head_is_known_not_to_have_it() {
