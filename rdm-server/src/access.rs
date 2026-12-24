@@ -295,10 +295,24 @@ impl AccessPolicy {
     ///
     /// # Errors
     ///
-    /// Why it has no access, never under [`AccessPolicy::Open`]. A header
-    /// that is there more than once, is not text or is not what it should be
-    /// refuses the request rather than grant nothing, so that a mistake in
-    /// the proxy's configuration shows.
+    /// Never under [`AccessPolicy::Open`]. Under
+    /// [`AccessPolicy::ProxyHeaders`], the first of these that holds:
+    ///
+    /// - [`Denied::Exposed`] when `loopback_only` is false, whatever the
+    ///   headers say.
+    /// - [`Denied::NoUser`] when the user header is absent.
+    /// - [`Denied::Unreadable`] when the user header is there more than once,
+    ///   is empty or too long, is not visible ASCII, or names no user in a
+    ///   form the server takes.
+    /// - Under [`Grant::Capability`], [`Denied::Unreadable`] when the
+    ///   permissions header is there more than once, is empty or too long, is
+    ///   not visible ASCII, or is not the JSON [`Grant::Capability`]
+    ///   describes. Under [`Grant::Level`] no such header is read.
+    /// - Under [`Grant::Capability`], [`Denied::NoLevel`] when the permissions
+    ///   header is absent or holds no entry for the capability.
+    ///
+    /// A header that cannot be read refuses the request rather than grant
+    /// nothing, so that a mistake in the proxy's configuration shows.
     pub fn decide(&self, headers: &HeaderMap, loopback_only: bool) -> Result<Access, Denied> {
         let (user_header, grant) = match self {
             AccessPolicy::Open(level) => {
