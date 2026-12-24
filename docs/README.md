@@ -6,10 +6,10 @@ Each directory holds one kind of document. [`DOC-1`](standards/documentation.md#
 |---|---|
 | [`docs/standards/`](standards/README.md) | How rdm is built: rules, practices and premises |
 | `docs/specs/` | What rdm does now, one page per capability |
-| `docs/decisions/` | Why each binding choice was made |
+| [`docs/decisions/`](decisions/README.md) | Why each binding choice was made |
 | `docs/guides/` | How to do a task |
 
-Only `docs/standards/` exists so far. Every other document is listed here.
+`docs/specs/` and `docs/guides/` do not exist yet. The documents outside these directories are listed here.
 
 | Document | What it is for |
 |---|---|
