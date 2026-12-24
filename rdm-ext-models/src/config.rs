@@ -80,7 +80,7 @@ pub struct EscalationConfig {
     /// The highest effort an escalated profile may reach (default
     /// [`crate::policy::DEFAULT_ESCALATION_CAP`], `xhigh`). Clamped per
     /// host at resolve time to the host's highest accepted effort, so `max`
-    /// is a `claude`-only opt-in and is `xhigh` on `codex`.
+    /// is an opt-in for `claude` and `pi` and is `xhigh` on `codex`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cap: Option<Effort>,
     /// Whether the escalating steps climb the ladder at all (default
@@ -175,6 +175,9 @@ pub struct PresetConfig {
     /// Overrides for the Codex host (`[models.presets.<name>.codex]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex: Option<PresetHostConfig>,
+    /// Overrides for the pi host (`[models.presets.<name>.pi]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi: Option<PresetHostConfig>,
 }
 
 impl PresetConfig {
@@ -184,6 +187,7 @@ impl PresetConfig {
         match host {
             Host::Claude => self.claude.as_ref(),
             Host::Codex => self.codex.as_ref(),
+            Host::Pi => self.pi.as_ref(),
         }
     }
 }
@@ -293,6 +297,9 @@ pub struct ProfilesConfig {
     /// Profiles for the Codex host (`[models.profiles.codex]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex: Option<HostProfilesConfig>,
+    /// Profiles for the pi host (`[models.profiles.pi]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi: Option<HostProfilesConfig>,
 }
 
 impl ProfilesConfig {
@@ -302,6 +309,7 @@ impl ProfilesConfig {
         match host {
             Host::Claude => self.claude.as_ref(),
             Host::Codex => self.codex.as_ref(),
+            Host::Pi => self.pi.as_ref(),
         }
     }
 }

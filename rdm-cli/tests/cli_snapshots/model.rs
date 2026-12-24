@@ -209,7 +209,10 @@ fn show_built_in() {
 
 #[test]
 fn show_host_and_preset_env() {
-    let mut cases = show(&[("host-codex", None, &["--host", "codex"])]);
+    let mut cases = show(&[
+        ("host-codex", None, &["--host", "codex"]),
+        ("host-pi", None, &["--host", "pi"]),
+    ]);
     for format in ["human", "markdown", "json"] {
         cases.push(preset_env_case(
             &format!("show-env-fable-build.{format}"),
@@ -313,6 +316,7 @@ fn resolve_tiers_and_hosts() {
             &["review-find-cross", "--host", "codex"],
         ),
         ("rich-codex", Some(RICH), &["implement", "--host", "codex"]),
+        ("pi", None, &["implement", "--host", "pi"]),
     ]);
 }
 

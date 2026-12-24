@@ -1,0 +1,17 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve implement --host pi --format json
+status: 0
+--- stdout
+{
+  "effort": "medium",
+  "host": "pi",
+  "model": "acp/claude/opus",
+  "preset": null,
+  "provider": "acp/claude/opus",
+  "step": "implement",
+  "tier": "medium"
+}
+--- stderr
+--- end

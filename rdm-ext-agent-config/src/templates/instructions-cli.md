@@ -247,6 +247,15 @@ rdm cost report --roadmap <slug> {proj_flag}   # a roadmap's runs joined to spen
 
 Unlike bare `rdm cost`, `rdm cost report` reads the plan repo: it joins the roadmap's run records (below) to their sessions by time window and reports totals, tokens by class, attempts and wall clock per phase, run overhead, itemised unattributed spend, and missing or unjoinable runs.
 
+## Model profiles
+
+`rdm model resolve <step>` prints the model a dispatch step (`plan`, `implement`, `review-find`, `review-verify`, …) runs on; `--format json` adds the reasoning effort. Name the agent you run in with `--host claude|codex|pi`; without it both commands answer for `claude`. The values come from `[models]` in `rdm.toml`, for example `[models.profiles.pi.medium]`, with built-in defaults underneath.
+
+```bash
+rdm model resolve implement --host pi --format json   # one step's model and effort
+rdm model show --host pi                              # the whole table for a host
+```
+
 ## Run records
 
 A run record (`projects/<project>/runs/<id>.md`) notes what an autonomous-lane run drove, in which Claude Code session, and each dispatched unit's time window and outcome. `rdm run record` prints only the new id, so capture it; it stores the raw `CLAUDE_CODE_SESSION_ID` (or `--session-uuid`) and the CLI's own timestamps.

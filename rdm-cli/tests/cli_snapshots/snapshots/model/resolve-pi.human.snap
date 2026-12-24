@@ -1,0 +1,9 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model resolve implement --host pi --format human
+status: 0
+--- stdout
+acp/claude/opus
+--- stderr
+--- end

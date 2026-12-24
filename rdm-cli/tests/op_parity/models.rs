@@ -6,6 +6,8 @@ read_rows! {
         => "model.show" { "preset": "fable-build" },
     model_show_codex_host: ["model", "show", "--host", "codex"]
         => "model.show" { "host": "codex" },
+    model_show_pi_host: ["model", "show", "--host", "pi"]
+        => "model.show" { "host": "pi" },
     model_resolve_plan: ["model", "resolve", "plan"] => "model.resolve" { "step": "plan" },
     model_resolve_tier_hint: ["model", "resolve", "implement", "--tier", "large"]
         => "model.resolve" { "step": "implement", "tier": "large" },

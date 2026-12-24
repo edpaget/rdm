@@ -1,0 +1,31 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model show --host pi --format markdown
+status: 0
+--- stdout
+- **preset:** none
+- **presets:** fable, fable-build
+- **host:** pi
+- **small:** acp/claude/opus @ low
+- **medium:** acp/claude/opus @ medium
+- **large:** acp/claude/opus @ high
+- **frontier:** acp/claude/opus @ xhigh
+- **review_floor:** medium
+- **plan_floor:** medium
+- **escalation_cap:** xhigh
+- **escalation_enabled:** true
+
+| Step | Model | Effort |
+| --- | --- | --- |
+| plan | acp/claude/opus | medium |
+| implement | acp/claude/opus | medium |
+| review-find | acp/claude/opus | medium |
+| review-verify | acp/claude/opus | high |
+| mechanical | acp/claude/opus | low |
+| review-consolidate | acp/claude/opus | high |
+| plan-revise | acp/claude/opus | medium |
+| implement-rework | acp/claude/opus | medium |
+| review-find-cross | unset |  |
+--- stderr
+--- end

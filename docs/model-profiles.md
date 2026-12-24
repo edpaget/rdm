@@ -10,7 +10,8 @@ Where the effort is consumed: `rdm-dispatch-phase` resolves every role with
 agent definitions plus the resolved model, and passes `findEffort`/`verifyEffort`
 to the review engines' finders and refuters; the Codex runtime runs every
 judgment at the `--host codex` profile's model and effort
-([`codex-runtime.md`](codex-runtime.md)).
+([`codex-runtime.md`](codex-runtime.md)). For pi, the caller resolves with
+`--host pi` and passes the model and effort to the same review engines.
 
 ## Tiers
 
@@ -22,12 +23,12 @@ ever resolves to it** — reaching it takes an explicit operator choice.
 
 ## Default table
 
-| Tier | claude | codex |
-|---|---|---|
-| small | opus @ low | gpt-6-sol @ medium |
-| medium | opus @ medium | gpt-6-sol @ high |
-| large | opus @ high | gpt-6-astra @ medium |
-| frontier | opus @ xhigh | gpt-6-astra @ xhigh |
+| Tier | claude | codex | pi |
+|---|---|---|---|
+| small | opus @ low | gpt-6-sol @ medium | acp/claude/opus @ low |
+| medium | opus @ medium | gpt-6-sol @ high | acp/claude/opus @ medium |
+| large | opus @ high | gpt-6-astra @ medium | acp/claude/opus @ high |
+| frontier | opus @ xhigh | gpt-6-astra @ xhigh | acp/claude/opus @ xhigh |
 
 Each host's four rungs are points on that host's own cost/quality frontier,
 with effort as the main axis; tiers are not aligned across hosts. The
@@ -40,12 +41,19 @@ The Codex ids were confirmed against the installed catalog: `codex-cli
 `gpt-6-luna` listed (no `gpt-6-terra`), each supporting efforts `low`,
 `medium`, `high`, `xhigh`, `max`.
 
+A `pi` model is named as pi names it, `<provider>/<id>`. The defaults are
+Claude over ACP at the `claude` host's efforts; set `[models.profiles.pi]` to
+run on any other model pi offers.
+
 ## Efforts per host
 
 - `claude`: `low`, `medium`, `high`, `xhigh`, `max` (`claude --effort`).
 - `codex`: `low`, `medium`, `high`, `xhigh`. `max` is refused because the
   shipped Codex runtime's process guard rejects it, and rdm never emits an
   effort its runtime will not run.
+- `pi`: `low`, `medium`, `high`, `xhigh`, `max`. pi's own two lowest thinking
+  levels, `off` and `minimal`, are not rdm efforts. Which of the five a model
+  runs at depends on the model.
 
 An unknown effort fails when `rdm.toml` loads (the error lists the five valid
 values); a host-unsupported one fails validation with
@@ -55,7 +63,7 @@ than falling back to defaults.
 
 ## Choosing the host
 
-`rdm model resolve` and `rdm model show` take `--host claude|codex`, default
+`rdm model resolve` and `rdm model show` take `--host claude|codex|pi`, default
 `claude`. There is no config key: each runtime knows which host it is.
 
 ```bash
@@ -63,6 +71,7 @@ rdm model resolve plan --tier small --format json
 # {"step":"plan","host":"claude","preset":null,"tier":"medium","model":"opus","effort":"medium","provider":"opus","agent":"rdm-effort-medium"}
 rdm model resolve review-verify --host codex     # gpt-6-astra
 rdm model show --host codex
+rdm model resolve implement --host pi           # acp/claude/opus
 ```
 
 Plain-text `resolve` output stays a bare model id, so
@@ -85,6 +94,8 @@ effort = "xhigh"
 [models.profiles.codex.frontier]
 model = "gpt-6-astra"
 effort = "xhigh"
+[models.profiles.pi.medium]
+model = "openai/gpt-x"         # <provider>/<id>, as pi names it
 [models.cross_find]            # turns on the review-find-cross step
 model = "openai/gpt-x"
 effort = "high"                # optional; must be valid on every host
@@ -101,8 +112,8 @@ Per host and tier:
 
 A partial profile keeps the other field's fallback. The legacy keys set only
 the `claude` host's model at the tier's default effort; they never affect
-`codex` (they have always held Claude aliases, which Codex rejects). There is
-no legacy key for `frontier`.
+`codex` or `pi` (they have always held Claude aliases, which Codex rejects and
+pi names differently). There is no legacy key for `frontier`.
 
 ## Tier resolution
 
@@ -155,7 +166,7 @@ review-find-cross)` is empty), a one-line note on stderr, and exits 0.
 A `[models.cross_find] effort` must be accepted by **every** host, since the
 table applies on all of them: `max` fails at load with `invalid value 'max'
 for 'models.cross_find.effort'`. A per-host `max` is still available through
-a preset's `claude.steps.review-find-cross`.
+a preset's `claude.steps.review-find-cross` or `pi.steps.review-find-cross`.
 
 ```bash
 rdm model resolve review-find-cross --format json
@@ -271,8 +282,8 @@ effort did.
 
 **The cap** is `[models.escalation] cap`, default `xhigh`, so nothing
 escalates to `max` unless configured. It is clamped per host to the host's
-highest accepted effort: `cap = "max"` reaches `max` on `claude` and stays
-`xhigh` on `codex`. An unknown effort fails when `rdm.toml` loads.
+highest accepted effort: `cap = "max"` reaches `max` on `claude` and `pi` and
+stays `xhigh` on `codex`. An unknown effort fails when `rdm.toml` loads.
 
 **Turning escalation off.** `[models.escalation] enabled = false` stops the
 ladder: `plan-revise` and `implement-rework` resolve their rung-0 profile on
@@ -343,7 +354,8 @@ still picks up a tier override's `effort`.
 
 ### Built-in presets
 
-Core ships two presets for the `claude` host; the `codex` host has none.
+Core ships two presets for the `claude` host; the `codex` and `pi`
+hosts have none.
 
 | Preset | Roles on `fable` (claude) | Left on the profile table |
 |---|---|---|
@@ -463,7 +475,7 @@ rdm model resolve implement --format json
 # {"step":"implement","host":"claude","preset":null,"tier":"medium","model":"openai/gpt-x","effort":"medium","provider":"openai/gpt-x","agent":"rdm-m-openai-gpt-x-61cc9c80-medium"}
 ```
 
-`agent` is absent on the `codex` host and for an unset `review-find-cross`.
+`agent` is absent on the `codex` and `pi` hosts and for an unset `review-find-cross`.
 The text form stays a bare model id.
 
 ### The generated definitions

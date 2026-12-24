@@ -1,0 +1,107 @@
+---
+source: rdm-cli/tests/cli_snapshots/harness.rs
+---
+$ rdm model show --host pi --format json
+status: 0
+--- stdout
+{
+  "escalation_cap": "xhigh",
+  "escalation_enabled": true,
+  "frontier": "acp/claude/opus",
+  "host": "pi",
+  "large": "acp/claude/opus",
+  "medium": "acp/claude/opus",
+  "plan_floor": "medium",
+  "preset": null,
+  "presets": [
+    "fable",
+    "fable-build"
+  ],
+  "profiles": {
+    "frontier": {
+      "effort": "xhigh",
+      "model": "acp/claude/opus"
+    },
+    "large": {
+      "effort": "high",
+      "model": "acp/claude/opus"
+    },
+    "medium": {
+      "effort": "medium",
+      "model": "acp/claude/opus"
+    },
+    "small": {
+      "effort": "low",
+      "model": "acp/claude/opus"
+    }
+  },
+  "review_floor": "medium",
+  "small": "acp/claude/opus",
+  "steps": [
+    {
+      "effort": "medium",
+      "model": "acp/claude/opus",
+      "provider": "acp/claude/opus",
+      "step": "plan",
+      "tier": "medium"
+    },
+    {
+      "effort": "medium",
+      "model": "acp/claude/opus",
+      "provider": "acp/claude/opus",
+      "step": "implement",
+      "tier": "medium"
+    },
+    {
+      "effort": "medium",
+      "model": "acp/claude/opus",
+      "provider": "acp/claude/opus",
+      "step": "review-find",
+      "tier": "medium"
+    },
+    {
+      "effort": "high",
+      "model": "acp/claude/opus",
+      "provider": "acp/claude/opus",
+      "step": "review-verify",
+      "tier": "large"
+    },
+    {
+      "effort": "low",
+      "model": "acp/claude/opus",
+      "provider": "acp/claude/opus",
+      "step": "mechanical",
+      "tier": "small"
+    },
+    {
+      "effort": "high",
+      "model": "acp/claude/opus",
+      "provider": "acp/claude/opus",
+      "step": "review-consolidate",
+      "tier": "large"
+    },
+    {
+      "effort": "medium",
+      "model": "acp/claude/opus",
+      "provider": "acp/claude/opus",
+      "step": "plan-revise",
+      "tier": "medium"
+    },
+    {
+      "effort": "medium",
+      "model": "acp/claude/opus",
+      "provider": "acp/claude/opus",
+      "step": "implement-rework",
+      "tier": "medium"
+    },
+    {
+      "effort": null,
+      "model": null,
+      "provider": null,
+      "step": "review-find-cross",
+      "tier": "medium"
+    }
+  ]
+}
+--- stderr
+--- end

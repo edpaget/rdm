@@ -590,6 +590,7 @@ fn valid_efforts(host: &str) -> &'static [&'static str] {
     match host {
         "claude" => &["low", "medium", "high", "xhigh", "max"],
         "codex" => &["low", "medium", "high", "xhigh"],
+        "pi" => &["low", "medium", "high", "xhigh", "max"],
         other => panic!("unknown host {other}"),
     }
 }
@@ -597,7 +598,7 @@ fn valid_efforts(host: &str) -> &'static [&'static str] {
 #[test]
 fn resolve_json_covers_every_step_and_tier() {
     let dir = TempDir::new().unwrap();
-    for host in ["claude", "codex"] {
+    for host in ["claude", "codex", "pi"] {
         for step in [
             "plan",
             "implement",
@@ -689,7 +690,7 @@ fn resolve_invalid_host_errors() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "invalid host: 'gemini' (expected claude or codex)",
+            "invalid host: 'gemini' (expected claude, codex or pi)",
         ));
 }
 
@@ -756,6 +757,57 @@ fn resolve_rejects_codex_max_effort_config() {
             predicate::str::contains("models.profiles.codex.large.effort")
                 .and(predicate::str::contains("low, medium, high, xhigh")),
         );
+}
+
+#[test]
+fn resolve_for_pi_reads_its_profile_else_the_default() {
+    let dir = TempDir::new().unwrap();
+    assert_eq!(
+        resolve_json(&dir, &["review-verify", "--host", "pi"]),
+        serde_json::json!({
+            "step": "review-verify", "host": "pi", "preset": null, "tier": "large", "model": "acp/claude/opus", "provider": "acp/claude/opus", "effort": "high"
+        })
+    );
+    // The legacy `medium` key holds a Claude name, so it does not reach pi.
+    std::fs::write(
+        dir.path().join("rdm.toml"),
+        "[models]\nmedium = \"sonnet\"\n[models.profiles.pi.large]\nmodel = \"openai/gpt-x\"\neffort = \"max\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_json(&dir, &["review-verify", "--host", "pi"]),
+        serde_json::json!({
+            "step": "review-verify", "host": "pi", "preset": null, "tier": "large", "model": "openai/gpt-x", "provider": "openai/gpt-x", "effort": "max"
+        })
+    );
+    assert_eq!(
+        resolve_json(&dir, &["implement", "--host", "pi"]),
+        serde_json::json!({
+            "step": "implement", "host": "pi", "preset": null, "tier": "medium", "model": "acp/claude/opus", "provider": "acp/claude/opus", "effort": "medium"
+        })
+    );
+}
+
+#[test]
+fn an_effort_pi_does_not_have_is_refused() {
+    let dir = TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("rdm.toml"),
+        "[models.profiles.pi.large]\neffort = \"minimal\"\n",
+    )
+    .unwrap();
+    let assert = rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["model", "resolve", "review-verify", "--host", "pi"])
+        .assert()
+        .failure()
+        .stdout("");
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+    assert!(stderr.contains("effort = \"minimal\""), "{stderr}");
+    for valid in ["low", "medium", "high", "xhigh", "max"] {
+        assert!(stderr.contains(&format!("`{valid}`")), "{stderr}");
+    }
 }
 
 #[test]
@@ -1232,8 +1284,10 @@ fn resolve_json_reports_effort_agent_for_alias_model() {
 }
 
 #[test]
-fn resolve_json_omits_agent_on_codex_host() {
+fn resolve_json_reports_agent_on_the_claude_host_only() {
     let dir = TempDir::new().unwrap();
-    let v = resolve_json(&dir, &["implement", "--host", "codex"]);
-    assert!(v.get("agent").is_none(), "{v}");
+    for host in ["codex", "pi"] {
+        let v = resolve_json(&dir, &["implement", "--host", host]);
+        assert!(v.get("agent").is_none(), "{v}");
+    }
 }

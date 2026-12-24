@@ -67,7 +67,7 @@ const KIT: Kit = Kit::new(ModelsExtension::NAME);
 
 const TIERS: &[&str] = &["small", "medium", "large", "frontier"];
 
-const HOSTS: &[&str] = &["claude", "codex"];
+const HOSTS: &[&str] = &["claude", "codex", "pi"];
 
 /// Hints for an operation that takes `positional` positionally and has no
 /// `project` input to default from `RDM_PROJECT`.

@@ -95,21 +95,25 @@ pub enum Host {
     Claude,
     /// The Codex CLI (`codex -m <id> -c model_reasoning_effort=<effort>`).
     Codex,
+    /// The pi coding agent (`pi --model <provider>/<id> --thinking <effort>`).
+    Pi,
 }
 
 impl Host {
     /// Every host, in canonical order.
-    pub const ALL: [Host; 2] = [Host::Claude, Host::Codex];
+    pub const ALL: [Host; 3] = [Host::Claude, Host::Codex, Host::Pi];
 
     /// Returns the effort levels this host's runtime accepts.
     ///
-    /// `claude` accepts all five [`Effort`] levels. `codex` accepts up to
-    /// `xhigh`: the shipped Codex runtime's process guard refuses `max`, and
-    /// rdm must never emit an effort its runtime will not run.
+    /// `claude` and `pi` accept all five [`Effort`] levels (pi has two lower
+    /// thinking levels, `off` and `minimal`, that rdm has no effort for).
+    /// `codex` accepts up to `xhigh`: the shipped Codex runtime's process
+    /// guard refuses `max`, and rdm must never emit an effort its runtime
+    /// will not run.
     #[must_use]
     pub fn valid_efforts(self) -> &'static [Effort] {
         match self {
-            Host::Claude => &[
+            Host::Claude | Host::Pi => &[
                 Effort::Low,
                 Effort::Medium,
                 Effort::High,
@@ -126,6 +130,7 @@ impl fmt::Display for Host {
         match self {
             Host::Claude => write!(f, "claude"),
             Host::Codex => write!(f, "codex"),
+            Host::Pi => write!(f, "pi"),
         }
     }
 }
@@ -137,12 +142,13 @@ impl FromStr for Host {
     ///
     /// # Errors
     ///
-    /// Returns [`ParseError`] if `s` is not `claude` or `codex`.
+    /// Returns [`ParseError`] if `s` is not `claude`, `codex` or `pi`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "claude" => Ok(Host::Claude),
             "codex" => Ok(Host::Codex),
-            other => Err(ParseError::new("host", other, "claude or codex")),
+            "pi" => Ok(Host::Pi),
+            other => Err(ParseError::new("host", other, "claude, codex or pi")),
         }
     }
 }
@@ -158,12 +164,15 @@ pub struct Profile {
 
 /// Returns the built-in `(model, effort)` profile for `host` at `tier`.
 ///
-/// | Tier | claude | codex |
-/// |---|---|---|
-/// | small | opus @ low | gpt-6-sol @ medium |
-/// | medium | opus @ medium | gpt-6-sol @ high |
-/// | large | opus @ high | gpt-6-astra @ medium |
-/// | frontier | opus @ xhigh | gpt-6-astra @ xhigh |
+/// | Tier | claude | codex | pi |
+/// |---|---|---|---|
+/// | small | opus @ low | gpt-6-sol @ medium | acp/claude/opus @ low |
+/// | medium | opus @ medium | gpt-6-sol @ high | acp/claude/opus @ medium |
+/// | large | opus @ high | gpt-6-astra @ medium | acp/claude/opus @ high |
+/// | frontier | opus @ xhigh | gpt-6-astra @ xhigh | acp/claude/opus @ xhigh |
+///
+/// A `pi` model is named as pi names it, `<provider>/<id>`; the defaults are
+/// Claude over ACP, at the `claude` host's efforts.
 ///
 /// See `docs/model-profiles.md` for the rationale and the Codex id
 /// confirmation.
@@ -178,6 +187,10 @@ pub fn default_profile(host: Host, tier: ModelTier) -> (&'static str, Effort) {
         (Host::Codex, ModelTier::Medium) => ("gpt-6-sol", Effort::High),
         (Host::Codex, ModelTier::Large) => ("gpt-6-astra", Effort::Medium),
         (Host::Codex, ModelTier::Frontier) => ("gpt-6-astra", Effort::Xhigh),
+        (Host::Pi, ModelTier::Small) => ("acp/claude/opus", Effort::Low),
+        (Host::Pi, ModelTier::Medium) => ("acp/claude/opus", Effort::Medium),
+        (Host::Pi, ModelTier::Large) => ("acp/claude/opus", Effort::High),
+        (Host::Pi, ModelTier::Frontier) => ("acp/claude/opus", Effort::Xhigh),
     }
 }
 
@@ -351,7 +364,7 @@ const FABLE_MODEL: &str = "fable";
 /// - `fable-build`: on the `claude` host, `plan` and `implement` run on
 ///   Fable; the review roles are left on the profile table.
 ///
-/// Neither touches the `codex` host. Neither sets `plan-revise` or
+/// Neither touches the `codex` or the `pi` host. Neither sets `plan-revise` or
 /// `implement-rework` either: those steps inherit their base step's role
 /// override (`plan` / `implement`), so both run on Fable under either preset.
 /// Neither sets `review-find-cross`, which does not inherit `review-find`'s
@@ -396,6 +409,7 @@ pub fn builtin_preset(name: &str) -> Option<PresetConfig> {
             steps: Some(steps),
         }),
         codex: None,
+        pi: None,
     })
 }
 
@@ -567,7 +581,7 @@ pub struct ModelPolicy {
     /// Tier-layer profiles (configured or default, with the preset's tier
     /// overrides), indexed `[host][tier]` in [`Host::ALL`] / [`ALL_TIERS`]
     /// order.
-    profiles: [[Profile; 4]; 2],
+    profiles: [[Profile; 4]; Host::ALL.len()],
     /// Fully layered profiles (the preset's role overrides over
     /// `profiles`), indexed `[host][step][tier]` in [`Host::ALL`] /
     /// [`DispatchStep::ALL`] / [`ALL_TIERS`] order.
@@ -577,7 +591,7 @@ pub struct ModelPolicy {
     /// profile. Every entry is `Some` except
     /// [`DispatchStep::ReviewFindCross`]'s when no model is configured for
     /// it.
-    resolved: [[[Option<Profile>; 4]; 9]; 2],
+    resolved: [[[Option<Profile>; 4]; 9]; Host::ALL.len()],
     review_floor: ModelTier,
     plan_floor: ModelTier,
     escalation_cap: Effort,
@@ -682,6 +696,7 @@ fn host_index(host: Host) -> usize {
     match host {
         Host::Claude => 0,
         Host::Codex => 1,
+        Host::Pi => 2,
     }
 }
 
@@ -1580,8 +1595,24 @@ mod tests {
     }
 
     #[test]
+    fn default_table_pi() {
+        let policy = default_policy();
+        let expected = [
+            (ModelTier::Small, o("acp/claude/opus", Effort::Low)),
+            (ModelTier::Medium, o("acp/claude/opus", Effort::Medium)),
+            (ModelTier::Large, o("acp/claude/opus", Effort::High)),
+            (ModelTier::Frontier, o("acp/claude/opus", Effort::Xhigh)),
+        ];
+        for (tier, want) in expected {
+            assert_eq!(pair(&policy, Host::Pi, tier), want, "pi {tier}");
+            let (m, e) = default_profile(Host::Pi, tier);
+            assert_eq!((m.to_string(), e), want);
+        }
+    }
+
+    #[test]
     fn default_table_efforts_are_valid_for_their_host() {
-        for host in [Host::Claude, Host::Codex] {
+        for host in Host::ALL {
             for tier in ALL_TIERS {
                 let (_, effort) = default_profile(host, tier);
                 assert!(
@@ -1670,7 +1701,7 @@ mod tests {
             for hint in hints {
                 let tier = policy.resolve_tier(step, hint);
                 assert_ne!(tier, ModelTier::Frontier, "{step} with hint {hint:?}");
-                for host in [Host::Claude, Host::Codex] {
+                for host in Host::ALL {
                     assert_ne!(
                         policy.resolve(step, hint, host).unwrap(),
                         policy.profile(host, ModelTier::Frontier),
@@ -1697,6 +1728,10 @@ mod tests {
                 resolved(&policy, step, Some(ModelTier::Frontier), Host::Codex),
                 o("gpt-6-astra", Effort::Xhigh)
             );
+            assert_eq!(
+                resolved(&policy, step, Some(ModelTier::Frontier), Host::Pi),
+                o("acp/claude/opus", Effort::Xhigh)
+            );
         }
     }
 
@@ -1704,7 +1739,7 @@ mod tests {
     fn no_default_profile_is_excluded_model() {
         let excluded = ["haiku", "sonnet", "fable", "gpt-6-luna"];
         let policy = default_policy();
-        for host in [Host::Claude, Host::Codex] {
+        for host in Host::ALL {
             for tier in ALL_TIERS {
                 let model = &policy.profile(host, tier).model;
                 assert!(
@@ -1926,6 +1961,13 @@ mod tests {
                     }),
                     ..Default::default()
                 }),
+                pi: Some(HostProfilesConfig {
+                    medium: Some(ProfileConfig {
+                        model: Some("openai/gpt-x".to_string()),
+                        effort: Some(Effort::Max),
+                    }),
+                    ..Default::default()
+                }),
             }),
             ..Default::default()
         }));
@@ -1943,7 +1985,16 @@ mod tests {
             pair(&policy, Host::Codex, ModelTier::Frontier),
             o("gpt-6-sol", Effort::High)
         );
-        // Untouched entries keep the built-in table.
+        assert_eq!(
+            pair(&policy, Host::Pi, ModelTier::Medium),
+            o("openai/gpt-x", Effort::Max)
+        );
+        // Untouched entries keep the built-in table. The legacy keys, which
+        // hold Claude names, do not reach pi.
+        assert_eq!(
+            pair(&policy, Host::Pi, ModelTier::Small),
+            o("acp/claude/opus", Effort::Low)
+        );
         assert_eq!(
             pair(&policy, Host::Codex, ModelTier::Large),
             o("gpt-6-astra", Effort::Medium)
@@ -1956,7 +2007,11 @@ mod tests {
 
     #[test]
     fn host_display_and_fromstr_round_trip() {
-        for (host, name) in [(Host::Claude, "claude"), (Host::Codex, "codex")] {
+        for (host, name) in [
+            (Host::Claude, "claude"),
+            (Host::Codex, "codex"),
+            (Host::Pi, "pi"),
+        ] {
             assert_eq!(host.to_string(), name);
             assert_eq!(name.parse::<Host>().unwrap(), host);
         }
@@ -1968,22 +2023,25 @@ mod tests {
         let err = "gemini".parse::<Host>().unwrap_err();
         assert_eq!(
             err.to_string(),
-            "invalid host: 'gemini' (expected claude or codex)"
+            "invalid host: 'gemini' (expected claude, codex or pi)"
         );
     }
 
     #[test]
     fn host_valid_efforts() {
-        assert_eq!(
-            Host::Claude.valid_efforts(),
-            &[
-                Effort::Low,
-                Effort::Medium,
-                Effort::High,
-                Effort::Xhigh,
-                Effort::Max
-            ]
-        );
+        for host in [Host::Claude, Host::Pi] {
+            assert_eq!(
+                host.valid_efforts(),
+                &[
+                    Effort::Low,
+                    Effort::Medium,
+                    Effort::High,
+                    Effort::Xhigh,
+                    Effort::Max
+                ],
+                "{host}"
+            );
+        }
         assert_eq!(
             Host::Codex.valid_efforts(),
             &[Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh]
@@ -2058,6 +2116,7 @@ mod tests {
                     small: pc(None, Some(Effort::Low)),
                     ..Default::default()
                 }),
+                pi: None,
             }),
             ..Default::default()
         }
@@ -2072,6 +2131,7 @@ mod tests {
         PresetConfig {
             claude: Some(host),
             codex: None,
+            pi: None,
         }
     }
 
