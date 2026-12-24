@@ -1017,6 +1017,29 @@ fn preset_flag_selects_preset_and_absence_keeps_configured_model() {
 }
 
 #[test]
+fn a_presets_pi_side_applies_to_pi_only() {
+    let dir = TempDir::new().unwrap();
+    write_config(
+        &dir,
+        "[models.presets.mine.pi.tiers.medium]\nmodel = \"acp/x/medium\"\neffort = \"low\"\n\
+         [models.presets.mine.pi.steps.plan]\nmodel = \"acp/x/plan\"\n",
+    );
+    let profile = |step: &str, args: &[&str]| {
+        let resolved = resolve_json(&dir, &[&[step], args].concat());
+        ["model", "effort"].map(|field| resolved[field].as_str().unwrap().to_owned())
+    };
+    let on_pi = ["--host", "pi", "--preset", "mine"];
+    assert_eq!(profile("implement", &on_pi), ["acp/x/medium", "low"]);
+    assert_eq!(profile("plan", &on_pi), ["acp/x/plan", "low"]);
+    for step in ["implement", "plan"] {
+        let default = profile(step, &["--host", "pi"]);
+        assert_eq!(default, ["acp/claude/opus", "medium"]);
+        let claude = profile(step, &["--host", "claude", "--preset", "mine"]);
+        assert_eq!(claude, ["opus", "medium"]);
+    }
+}
+
+#[test]
 fn preset_env_var_selects_preset_and_blank_falls_through_to_config() {
     let dir = TempDir::new().unwrap();
     model_cmd(&dir, Some("fable"), &["resolve", "implement"])
