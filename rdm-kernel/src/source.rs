@@ -782,7 +782,11 @@ impl MemorySourceRepo {
     /// [`SourceRepo::read_at`].
     ///
     /// Tests that only need a directory or submodule at a path (never its
-    /// content) use this alone. A path seeded via [`Self::with_file`] does
+    /// content) use this alone. A submodule's [`ListedFile::id`] is then
+    /// `None`. To give it one, seed the same path with [`Self::with_file`]
+    /// too: that content stands for the submodule's commit, and is its ID.
+    ///
+    /// Any other path seeded via [`Self::with_file`] does
     /// not need this too — [`SourceRepo::read_at`] infers
     /// [`SourceObjectKind::Blob`] for any `(rev, path)` with seeded content
     /// and no explicit kind, so the ~dozen pre-existing `with_file`-only call
