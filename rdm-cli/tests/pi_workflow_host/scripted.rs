@@ -44,9 +44,10 @@ struct Started {
 /// A project with the emitted extension, and agents that play `agents` (see
 /// `pi.mjs`).
 struct Project {
+    // Dropped first: it reads the process ids from files under `root`.
+    _reaper: Reaper,
     root: Root,
     host: Host,
-    _reaper: Reaper,
 }
 
 impl Project {
@@ -66,9 +67,9 @@ impl Project {
         let host = Host::start(&config).unwrap_or_else(|e| panic!("{e}"));
         let _reaper = Reaper::new(&[&root.path]);
         Self {
+            _reaper,
             root,
             host,
-            _reaper,
         }
     }
 
@@ -138,7 +139,7 @@ impl Project {
 }
 
 /// `rdm agent-config <platform> --skills` into `out`.
-fn emit(root: &Root, platform: &str, out: &str) {
+pub fn emit(root: &Root, platform: &str, out: &str) {
     let output = root
         .sandbox
         .rdm()
@@ -150,7 +151,7 @@ fn emit(root: &Root, platform: &str, out: &str) {
 }
 
 /// The schema of `{"count": <integer>}`, for a workflow's own agents.
-const COUNT_SCHEMA: &str = "{type: 'object', properties: {count: {type: 'integer'}}, required: ['count'], additionalProperties: false}";
+pub const COUNT_SCHEMA: &str = "{type: 'object', properties: {count: {type: 'integer'}}, required: ['count'], additionalProperties: false}";
 
 /// Agents that find nothing: reviewers of either mode, and an estimator.
 fn clean_agents() -> Vec<Value> {

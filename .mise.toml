@@ -14,6 +14,10 @@ shfmt = "latest"
 # component tests (rdm_devtools::workflow, driven by `cargo nextest run`).
 # Ordinary binary-only CLI use does not require it; the optional Codex runtime does.
 node = "24"
+# The pi coding agent, in which the tests run rdm's extension for it
+# (rdm-cli/tests/pi_workflow_host), with models of their own: no account or
+# cost. rdm does not need it.
+"npm:@earendil-works/pi-coding-agent" = "1.11.0"
 
 [env]
 RUSTFLAGS = "-D warnings"

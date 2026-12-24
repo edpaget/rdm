@@ -161,6 +161,10 @@ pub const DRIVER_SENTINEL: &str = "// --- Driver";
 /// never written.
 pub const NODE_ENV: &str = "RDM_TEST_NODE";
 
+/// Environment variable naming an explicit `pi` executable for tests. Read,
+/// never written.
+pub const PI_ENV: &str = "RDM_TEST_PI";
+
 const FIX_HINT: &str = "install Node (`mise install` provisions the version pinned in .mise.toml), put `node` on PATH, or set RDM_TEST_NODE to its path";
 
 /// A JavaScript exception, as serialized by the glue.
@@ -192,6 +196,8 @@ impl fmt::Display for JsError {
 pub enum WorkflowError {
     /// No Node executable could be resolved.
     RuntimeNotFound,
+    /// No `pi` executable could be resolved.
+    PiNotFound,
     /// The runtime could not be started.
     Runtime(SessionError),
     /// The host's private temp directory or glue file could not be written.
@@ -243,6 +249,10 @@ impl fmt::Display for WorkflowError {
                     "no Node runtime found for the workflow test host; {FIX_HINT}"
                 )
             }
+            Self::PiNotFound => write!(
+                f,
+                "no pi found for the tests that run it; run `mise install`, which provisions the version pinned in .mise.toml, put `pi` on PATH, or set {PI_ENV} to its path"
+            ),
             Self::Runtime(e) => write!(
                 f,
                 "could not start the workflow test host's JavaScript runtime: {e}; {FIX_HINT}"
@@ -300,30 +310,53 @@ impl std::error::Error for WorkflowError {}
 /// executable file.
 pub fn resolve_node() -> Result<PathBuf, WorkflowError> {
     static NODE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    NODE.get_or_init(find_node)
+    NODE.get_or_init(|| find_tool(NODE_ENV, "node"))
         .clone()
         .ok_or(WorkflowError::RuntimeNotFound)
 }
 
-fn find_node() -> Option<PathBuf> {
-    if let Some(explicit) = std::env::var_os(NODE_ENV).filter(|v| !v.is_empty()) {
+/// Resolves the executable of the pi coding agent once per process: the
+/// `RDM_TEST_PI` environment variable, else `pi` on `PATH`, else
+/// `mise which pi`. It is a Node script, so whoever starts it needs `node`
+/// ([`resolve_node`]) on the child's `PATH`.
+///
+/// # Errors
+///
+/// [`WorkflowError::PiNotFound`] when none of those yields an executable
+/// file.
+pub fn resolve_pi() -> Result<PathBuf, WorkflowError> {
+    static PI: OnceLock<Option<PathBuf>> = OnceLock::new();
+    PI.get_or_init(|| find_tool(PI_ENV, "pi"))
+        .clone()
+        .ok_or(WorkflowError::PiNotFound)
+}
+
+fn find_tool(variable: &str, name: &str) -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os(variable).filter(|v| !v.is_empty()) {
         return Some(PathBuf::from(explicit));
     }
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {
-            let candidate = dir.join("node");
-            if is_executable(&candidate) {
+            let candidate = dir.join(name);
+            if is_executable(&candidate) && !is_mise_shim(&candidate) {
                 return Some(candidate);
             }
         }
     }
     let spec = ProcessSpec::new("mise")
-        .args(["which", "node"])
+        .args(["which", name])
         .timeout(Duration::from_secs(30));
     let out = crate::process::run_bounded(&spec, crate::process::Hooks::new()).ok()?;
     let text = String::from_utf8(out.stdout).ok()?;
     let candidate = PathBuf::from(text.trim());
     is_executable(&candidate).then_some(candidate)
+}
+
+/// Whether `path` is a mise shim. It runs the version configured for the
+/// directory it is started in, and tests start tools in temp directories.
+fn is_mise_shim(path: &Path) -> bool {
+    path.canonicalize()
+        .is_ok_and(|target| target.file_name().is_some_and(|name| name == "mise"))
 }
 
 fn is_executable(path: &Path) -> bool {

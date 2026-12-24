@@ -105,7 +105,8 @@ jobs:
 
       - name: Test
         # Rust owns Codex fixtures/assertions; Node only executes production JS.
-        run: mise exec node -- cargo nextest run
+        # pi is for the tests that load rdm's extension into it.
+        run: mise exec node "npm:@earendil-works/pi-coding-agent" -- cargo nextest run
 
       - name: Doctests
         # nextest does not run doctests.
