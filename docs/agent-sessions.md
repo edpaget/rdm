@@ -6,9 +6,15 @@ and end one. The agent runs in a tmux window of its own, or in the background
 without a terminal until you attach to it. In both you can read along, answer
 its questions and type.
 
-For now the agent is Claude Code (`claude`), which must be installed. tmux is
-needed only for sessions in tmux. The four commands need no plan repo and no
-project, and they change nothing in the plan repo.
+The agent is Claude Code (`claude`), Codex (`codex`) or Pi (`pi`), and the one
+you launch must be installed. Codex and Pi run in tmux only. tmux is needed
+only for sessions in tmux. The four commands need no plan repo and no project,
+and they change nothing in the plan repo.
+
+This page covers starting the agents and finding them again. Which of rdm's
+skills work inside Codex or Pi is another matter, and the subject of roadmaps
+of their own: `codex-drives-rdm-items`, `codex-autopilot` and
+`pi-agent-support`.
 
 | Command | What it does |
 |---|---|
@@ -49,19 +55,19 @@ read, and name that file in the prompt instead.
 | `--prompt <PROMPT>` | what the agent is to do |
 | `--name <NAME>` | a name for the session, and for its window if it has one |
 | `--label <LABEL>` | makes the launch safe to repeat, see [Labels](#labels) |
-| `--model <MODEL>` | the model to use, as `claude --model` takes it |
-| `--permission-mode <MODE>` | the permission mode to start in: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk` or `plan` |
-| `--agent <AGENT>` | the agent; `claude` is the only one |
+| `--model <MODEL>` | the model to use, as the agent's own `--model` takes it |
+| `--permission-mode <MODE>` | the permission mode to start in, for Claude Code only: `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk` or `plan` |
+| `--agent <AGENT>` | the agent: `claude`, `codex` or `pi`, see [Agents](#agents) |
 | `--place <PLACE>` | where to run it: `tmux` or `background`, see [Places](#places) |
 
-rdm passes no model and no permission mode unless you give one, so Claude Code
-uses its own defaults.
+rdm passes no model and no permission mode unless you give one, so the agent
+uses its own defaults. It does not check that the agent knows the model.
 
 ### Places
 
 | Place | What it is | Agents |
 |---|---|---|
-| `tmux` | a new window of the tmux session you are in | `claude` |
+| `tmux` | a new window of the tmux session you are in | `claude`, `codex`, `pi` |
 | `background` | the agent's own background mode, without a terminal; for Claude Code that is `claude --bg` | `claude` |
 
 Which one a launch uses is decided by the first of these that says something:
@@ -72,13 +78,50 @@ Which one a launch uses is decided by the first of these that says something:
    `background`
 
 An agent and a place that do not go together are refused, and the message lists
-the places that agent can run in. rdm never picks another place for you.
+the places that agent can run in. rdm never picks another place for you. So
+outside tmux `--agent codex` alone is refused, because the place is then
+`background`.
 
 **In the background, Claude Code may work in another directory.** Before a
 background session edits files in the main checkout of a git repository, it
 moves to a worktree of its own under `.claude/worktrees/`. One that you launch
 in a linked worktree stays there. `rdm agent list` shows the directory you
 launched it in.
+
+### Agents
+
+| | `claude` | `codex` | `pi` |
+|---|---|---|---|
+| `--place tmux` | yes | yes | yes |
+| `--place background` | yes | no, [see below](#why-codex-has-no-background-place) | no, Pi has no background mode |
+| `--dir`, `--prompt`, `--label` | yes | yes | yes |
+| `--name` | names the session and the window | names the window and the session in rdm's list; Codex does not learn it | names the session and the window |
+| `--model` | yes | yes | yes, also a pattern, or a model with `:<thinking>` |
+| `--permission-mode` | yes | refused: Codex has a sandbox and an approval policy, two settings, and none of the modes is known to equal a pair of them | refused: Pi has no permission modes |
+| [Activity](#activity) in `rdm agent list` | yes | always `unknown` | always `unknown` |
+
+An option that an agent has no equivalent for is refused by its name, and
+nothing is started: rdm does not guess at something similar. Set Codex's
+sandbox and approval policy in Codex's own configuration.
+
+The columns for Codex and Pi hold for Codex 0.155.1 and Pi 1.11.0. They were
+taken from the programs' help, documentation and source.
+
+#### Why Codex has no background place
+
+Codex has no supported way to start an interactive session without a terminal,
+find it again from a script and end it. These come near:
+
+| Command | Why it does not serve |
+|---|---|
+| `codex agents` | a screen of the sessions on Codex's shared server, for a person; it takes no prompt |
+| `codex app-server daemon`, `codex remote-control` | experimental, and they manage the shared server, not a session |
+| `codex queue` | adds a prompt to a session that exists already |
+| "Run in background" inside Codex | leaves a session on the shared server, but only by hand from its window |
+| `codex exec` | does one task without a person and ends; you cannot answer it or type to it |
+
+Codex 0.180.0 is no different in this. If a later one gains such a mode, rdm can
+offer the place for it.
 
 ### Your defaults
 
@@ -91,28 +134,35 @@ default_agent = "claude"
 default_place = "background"
 ```
 
+`default_agent` is `claude`, `codex` or `pi`, and `claude` when you do not set
+it. `default_place` is `tmux` or `background`. With Codex or Pi as the default
+agent, `background` as the default place refuses every launch without a flag.
+
 Edit the file by hand; `rdm config set` does not know these keys. A plan repo's
 `rdm.toml` cannot set them. If the file cannot be read, or a value is no name
 rdm knows, a launch starts nothing and names the file and the key. With both
 `--agent` and `--place` the file is not read.
 
-### Directories Claude Code does not trust
+### Directories the agent does not trust
 
-In a tmux window, Claude Code opens with its question whether you trust the
-directory. The agent does not start on the prompt until you answer, so go to
-the window and do that first.
+In a tmux window, an agent that wants to know whether you trust the directory
+asks there. It does not start on the prompt until you answer, so go to the
+window and do that first. Claude Code and Codex ask in a directory you have not
+decided about. Pi asks only where a project brings settings or extensions of its
+own. rdm never answers for you.
 
-In the background nobody would see the question, so Claude Code refuses and
-nothing is started. Run `claude` in that directory once, accept the trust
-prompt, and launch again. Trust in your home directory is not remembered:
-launch in a project's directory instead, or with `--place tmux`. rdm never
-accepts trust for you. Claude Code before version 2.1.281 does not check trust
-in the background at all.
+In the background, where only Claude Code runs, nobody would see the question,
+so Claude Code refuses and nothing is started. Run `claude` in that directory
+once, accept the trust prompt, and launch again. Trust in your home directory
+is not remembered: launch in a project's directory instead, or with `--place
+tmux`. Claude Code before version 2.1.281 does not check trust in the
+background at all.
 
 ### When nothing is started
 
 A launch that cannot work is refused before anything opens, and the message
-says why. Among the reasons: `claude` is not on your `PATH`, the directory does
+says why. Among the reasons: the agent is not on your `PATH`, it does not take
+an option you gave or would [misread the prompt](#limits), the directory does
 not exist or you cannot enter it, or you chose `tmux` and are not inside it or
 it is not installed. If tmux itself refuses the window, or something fails
 after it opened, rdm closes what it opened. If it cannot, the message names the
@@ -223,7 +273,12 @@ What an alive session is doing, as far as its agent says:
 | `idle` | it is done with what it was asked, and waits for the next prompt |
 | `unknown` | the agent did not say, or the session is not alive |
 
-It comes from `claude agents --json`, for sessions in both places. If that
+Codex and Pi sessions are always `unknown`, which says nothing is wrong: neither
+agent has a supported way for rdm to ask. Codex tells it only over a protocol it
+calls experimental, and Pi only to its own terminal. Whether such a session is
+`alive` or `gone` is known as for any other.
+
+For Claude Code it comes from `claude agents --json`, in both places. If that
 fails, sessions in tmux keep their state and lose only their activity, and a
 warning says so. Only `list` asks for the activity of a session in tmux;
 `launch` and `focus` give `unknown` for it.
@@ -253,10 +308,14 @@ Session 5b0c6a52-54f3-4d6e-9d2a-0f6f1f7f8f55 runs without a window. Attach to it
 In JSON that is `command`, which is `null` for a session in tmux.
 
 `stop` ends the agent and removes the session from the list. In tmux it closes
-the agent's pane; in the background it runs `claude stop`, which keeps the
-conversation, and waits up to 10 seconds until Claude Code lists the session as
-ended. If the session does not end, `stop` fails and the session stays in the
-list.
+the agent's pane, which ends a Codex session too, even while Codex's shared
+server is running: rdm starts Codex so that the session is in the window and
+not on that server. The price is that `codex agents` does not show it as a
+running one.
+
+In the background `stop` runs `claude stop`, which keeps the conversation, and
+waits up to 10 seconds until Claude Code lists the session as ended. If the
+session does not end, `stop` fails and the session stays in the list.
 
 `stop` does not touch the directory, its branch or anything in it. That holds
 for a worktree Claude Code made for itself too: rdm never runs `claude rm`,
@@ -274,14 +333,19 @@ rdm remembers which server each session is on, so `list`, `focus` and `stop`
 also work from another tmux server or from outside tmux. `focus` from outside
 selects the window, but you still have to attach to that tmux to see it.
 
-## Which Claude Code configuration
+## Which agent configuration
 
-Claude Code keeps the sessions of each configuration directory apart, and
-`CLAUDE_CONFIG_DIR` selects one. rdm remembers its value for each background
-session. Under another value `claude` would answer for other sessions, so
-`list` gives the state `unknown` and `focus` and `stop` refuse; the message
-names the variable. Run the command again with the value the session was
-launched with.
+An agent in a tmux window has the environment of the tmux server, and only its
+`PATH` is yours. A variable that you set in your shell alone does not reach it,
+such as `CODEX_HOME`, `PI_CODING_AGENT_DIR` or `CLAUDE_CONFIG_DIR`. Set it for
+tmux first, with `tmux set-environment`.
+
+In the background the variables are yours. Claude Code keeps the sessions of
+each configuration directory apart, and `CLAUDE_CONFIG_DIR` selects one. rdm
+remembers its value for each background session. Under another value `claude`
+would answer for other sessions, so `list` gives the state `unknown` and
+`focus` and `stop` refuse; the message names the variable. Run the command
+again with the value the session was launched with.
 
 Set it to a full path. rdm takes a relative value from the directory you run
 rdm in, whatever `--dir` says, so the same value names another configuration
@@ -310,7 +374,7 @@ so run the commands there.
 - **tmux 3.0 or newer** is needed for the place `tmux`.
 - **Claude Code 2.1.281 or newer** is needed for the place `background` to
   refuse a [directory you have not
-  trusted](#directories-claude-code-does-not-trust). An older one starts there
+  trusted](#directories-the-agent-does-not-trust). An older one starts there
   without checking, and rdm does not look at the version.
 - **Long prompts.** tmux takes a command of about 16 kB, and the prompt is part
   of it. In the background the limit is the operating system's for a command. A
@@ -319,3 +383,11 @@ so run the commands there.
 - **One-word prompts.** Claude Code takes a prompt that is a single lowercase
   word, such as `status`, for one of its subcommands, so rdm refuses it. Add a
   word.
+- **Prompts for Pi that begin with `@`.** Pi takes one for the name of a file to
+  include, so rdm refuses it. Put a word before it. A prompt that is exactly
+  `--offline` reaches Pi, but also switches it to its offline mode.
+- **Codex versions.** What keeps a Codex session [in its
+  window](#going-to-a-session-and-ending-it) is not documented by Codex. It was
+  read in the source of 0.155.1, 0.156.0, 0.157.0 and 0.180.0. If another
+  version puts the session on its shared server, `stop` closes the window and
+  the agent may go on.

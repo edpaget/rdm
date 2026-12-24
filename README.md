@@ -269,7 +269,7 @@ rdm worktree throwaway-remove repro-1
 
 ## Agent sessions
 
-`rdm agent` opens an interactive coding agent on a prompt, in a directory you name, and finds it again later. For now that is Claude Code, in a new window when you are inside tmux and in the background when you are not; `--place` or your configuration chooses otherwise:
+`rdm agent` opens an interactive coding agent on a prompt, in a directory you name, and finds it again later. That is Claude Code, in a new window when you are inside tmux and in the background when you are not; `--agent` and `--place` or your configuration choose otherwise. Codex and Pi run in tmux only:
 
 ```bash
 # Start an agent; a second launch with the same label answers with the running session
@@ -283,7 +283,7 @@ rdm agent focus task/fix-parser
 rdm agent stop task/fix-parser
 ```
 
-See [Agent sessions](docs/agent-sessions.md) for the options, the states and where rdm keeps them.
+See [Agent sessions](docs/agent-sessions.md) for the options each agent takes, the states and where rdm keeps them.
 
 ## REST API
 

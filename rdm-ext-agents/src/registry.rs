@@ -1,6 +1,8 @@
 //! The agents and places there are, and which of them go together.
 
 use crate::agent::claude::Claude;
+use crate::agent::codex::Codex;
+use crate::agent::pi::Pi;
 use crate::agent::{Agent, LaunchOption};
 use crate::place::Place;
 use crate::place::background::Background;
@@ -20,12 +22,12 @@ impl Registry {
         Registry { agents, places }
     }
 
-    /// What rdm ships: Claude, in tmux and in the background, for a caller
-    /// with `environment`.
+    /// What rdm ships: Claude, in tmux and in the background, and Codex and
+    /// Pi, in tmux, for a caller with `environment`.
     #[must_use]
     pub fn builtin(environment: &Environment) -> Registry {
         Registry::new(
-            vec![Box::new(Claude)],
+            vec![Box::new(Claude), Box::new(Codex), Box::new(Pi)],
             vec![
                 Box::new(Tmux::new(environment)),
                 Box::new(Background::new(environment)),

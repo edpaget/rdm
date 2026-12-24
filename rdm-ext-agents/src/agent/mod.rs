@@ -6,6 +6,8 @@
 //! a terminal, and [`Reports`] for one that can list its sessions.
 
 pub mod claude;
+pub mod codex;
+pub mod pi;
 
 use std::ffi::OsString;
 

@@ -257,8 +257,8 @@ default_place = "background"
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `agents.default_agent` | string (`claude`) | The agent for a launch without `--agent`. `claude` when absent |
-| `agents.default_place` | string (`tmux` or `background`) | The place for a launch without `--place`. When absent, `tmux` inside tmux and `background` elsewhere |
+| `agents.default_agent` | string (`claude`, `codex` or `pi`) | The agent for a launch without `--agent`. `claude` when absent |
+| `agents.default_place` | string (`tmux` or `background`) | The place for a launch without `--place`. When absent, `tmux` inside tmux and `background` elsewhere. `codex` and `pi` run in `tmux` only |
 
 Edit this table by hand. A value that is none of these makes `rdm agent launch` refuse, unless both flags are given; an unknown key is ignored with a warning. Other commands do not read the table, and one that rewrites the file keeps it. See [Agent sessions](agent-sessions.md#your-defaults).
 

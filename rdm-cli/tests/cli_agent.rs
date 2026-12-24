@@ -282,7 +282,8 @@ exec /bin/sleep 1000
 
 /// The arguments rdm is to start `agent` with in a window, as
 /// `docs/agent-sessions.md` has it: what each agent can be told of its
-/// session's id and name, and the prompt after `--`.
+/// session's id and name, and the prompt after `--`. Codex can be told
+/// neither, and is kept in the window's own process.
 fn arguments_of(
     agent: &str,
     id: &str,
@@ -291,10 +292,13 @@ fn arguments_of(
     prompt: &str,
 ) -> Vec<String> {
     let mut arguments = match agent {
-        "claude" => vec!["--session-id", id],
+        "claude" | "pi" => vec!["--session-id", id],
+        "codex" => vec!["-c", "desktop={}"],
         _ => panic!("nobody said how {agent} is started"),
     };
-    if let Some(name) = name {
+    if let Some(name) = name
+        && agent != "codex"
+    {
         arguments.extend(["--name", name]);
     }
     if let Some(model) = model {
@@ -626,7 +630,7 @@ macro_rules! tests_of_every_agent {
     )* };
 }
 
-tests_of_every_agent! { claude }
+tests_of_every_agent! { claude codex pi }
 
 fn launch_opens_a_window_in_the_directory_with_the_prompt_unchanged(fx: &Fixture) {
     let prompt = "say \"it's\"\n\n\t$HOME `id` #{pid} \\ é %s;";
@@ -1101,6 +1105,115 @@ fn stop_refuses_a_session_it_did_not_start(fx: &Fixture) {
     }
     assert!(is_running(pid));
     assert_eq!(fx.server.windows(), ["operator", "mine"]);
+}
+
+#[test]
+fn an_option_the_agent_has_no_equivalent_for_is_refused_by_name() {
+    for agent in ["codex", "pi"] {
+        let Some(fx) = Fixture::new(agent) else {
+            return;
+        };
+        let said = refusal_of(fx.launch_command("fix it", &["--permission-mode", "plan"]));
+        let named = format!("{agent} does not take `--permission-mode`");
+        assert!(said.contains(&named), "{said}");
+        fx.assert_nothing_started();
+        assert_eq!(fx.user.calls_of(agent), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn codex_and_pi_run_in_tmux_only() {
+    for agent in ["codex", "pi"] {
+        let Some(fx) = Fixture::new(agent) else {
+            return;
+        };
+        for refused in [
+            fx.launch_command("fix it", &["--place", "background"]),
+            fx.user.launch_command(&["--agent", agent]),
+        ] {
+            let said = refusal_of(refused);
+            let named = format!("{agent} cannot run in background");
+            assert!(said.contains(&named) && said.contains("(tmux)"), "{said}");
+            fx.assert_nothing_started();
+            assert_eq!(fx.user.calls_of(agent), Vec::<String>::new());
+        }
+    }
+}
+
+#[test]
+fn a_prompt_pi_would_take_for_a_file_is_refused() {
+    let prompt = "@notes.md has the plan";
+    for agent in ["claude", "codex"] {
+        let Some(fx) = Fixture::new(agent) else {
+            return;
+        };
+        let launched = json_of(fx.launch_command(prompt, &[]));
+        let started = fx.started(id_of(&launched["session"]));
+        assert_eq!(started.arguments.last().unwrap(), prompt);
+    }
+    let Some(fx) = Fixture::new("pi") else { return };
+    let said = refusal_of(fx.launch_command(prompt, &[]));
+    assert!(said.contains("begins with `@`, which pi"), "{said}");
+    fx.assert_nothing_started();
+    assert_eq!(fx.user.calls_of("pi"), Vec::<String>::new());
+}
+
+#[test]
+fn one_list_shows_the_sessions_of_every_agent() {
+    let Some(mut fx) = Fixture::new("claude") else {
+        return;
+    };
+    let mut sessions = Vec::new();
+    for agent in ["claude", "codex", "pi"] {
+        fx.agent_name = agent;
+        let session = fx.launch(&[]);
+        // Its call comes after the launch has returned.
+        fx.started(id_of(&session));
+        sessions.push(session);
+    }
+    let out = fx.user.agent(&["list", "--format", "json"]).output();
+    let out = out.unwrap();
+    assert!(out.status.success());
+    assert_eq!(text(&out.stderr), "");
+    let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(listed["sessions"], json!(sessions));
+    for (session, agent) in sessions.iter().zip(["claude", "codex", "pi"]) {
+        assert_eq!(session["agent"], agent);
+        assert_eq!(session["state"], "alive");
+        assert_eq!(session["activity"], "unknown");
+    }
+    for agent in ["codex", "pi"] {
+        assert_eq!(fx.user.calls_of(agent).len(), 1, "{agent} was run again");
+    }
+}
+
+#[test]
+fn a_configured_agent_is_started_without_the_flag() {
+    let Some(fx) = Fixture::new("codex") else {
+        return;
+    };
+    fx.user.configure("[agents]\ndefault_agent = \"codex\"\n");
+    let work = fx.user.work();
+    let launched = json_of(fx.agent(&["launch", "--dir", &work, "--prompt", "fix it"]));
+    assert_eq!(launched["session"]["agent"], "codex");
+    fx.started(id_of(&launched["session"]));
+    assert_eq!(fx.server.windows(), ["operator", "codex"]);
+}
+
+#[test]
+fn an_unknown_agent_is_refused_with_the_pairs_that_work() {
+    let user = User::new();
+    let said = refusal_of(user.launch_command(&["--agent", "nobody"]));
+    for shown in [
+        "nobody",
+        "claude in background",
+        "codex in tmux",
+        "pi in tmux",
+    ] {
+        assert!(said.contains(shown), "{said}");
+    }
+    assert!(!said.contains("codex in background"), "{said}");
+    assert_eq!(user.records(), Vec::<PathBuf>::new());
 }
 
 #[test]

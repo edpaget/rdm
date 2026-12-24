@@ -12,8 +12,9 @@
 //! Two interfaces keep the commands apart from what they drive:
 //!
 //! - an [`Agent`](agent::Agent) is a program to talk to
-//!   ([`Claude`](agent::claude::Claude)): which options it takes, how its
-//!   command lines are written and what its output means;
+//!   ([`Claude`](agent::claude::Claude), [`Codex`](agent::codex::Codex),
+//!   [`Pi`](agent::pi::Pi)): which options it takes, how its command lines are
+//!   written and what its output means;
 //! - a [`Place`](place::Place) is where a session runs
 //!   ([`Tmux`](place::tmux::Tmux), or without a terminal in the
 //!   [`Background`](place::background::Background)): how one is started, asked

@@ -1499,9 +1499,9 @@ compositions behind its local operations (`worktree.add`, `worktree.list`,
 the `rdm worktree` and `rdm verify run` commands run; its other
 operations read git only through the host's workspace ports.
 `rdm-ext-agents` also depends on `rdm-process`, to run an agent's program with
-a time limit. Its local operations run `tmux` and `claude`, keep their records
-in the user's state directory and read the `[agents]` table of the global
-configuration:
+a time limit. Its local operations run `tmux` and `claude`, and start `codex`
+and `pi` in a tmux window. They keep their records in the user's state directory
+and read the `[agents]` table of the global configuration:
 
 | Crate | Feature | Operations |
 |---|---|---|

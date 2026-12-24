@@ -103,16 +103,21 @@ fn operations() -> Vec<OperationSpec> {
                         "Label that makes the launch safe to repeat: while a session with it is \
                          running, that session is the answer and nothing is started"
                     ),
-                    "model": described(string(), "Model the agent is to use"),
+                    "model": described(
+                        string(),
+                        "Model the agent is to use, as its own `--model` takes it"
+                    ),
                     "permission_mode": described(
                         string(),
-                        "Permission mode the agent starts in; its own default when not given"
+                        "Permission mode the agent starts in; its own default when not given. \
+                         Only `claude` has these: another agent refuses the option, and \
+                         nothing is started"
                     ),
-                    "agent": described(string(), "Agent to start: `claude`"),
+                    "agent": described(string(), "Agent to start: `claude`, `codex` or `pi`"),
                     "place": described(
                         string(),
                         "Where to run it: `tmux`, a new window, or `background`, without a \
-                         terminal"
+                         terminal, which only `claude` can do"
                     )
                 }),
             ),
