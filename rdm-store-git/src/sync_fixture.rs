@@ -93,6 +93,55 @@ impl Synced {
     pub(crate) fn git(&self, args: &[&str]) -> String {
         printed(&self.plan(), args)
     }
+
+    /// What `path` of the plan repo holds, if there is such a file.
+    pub(crate) fn text(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(self.plan().join(path)).ok()
+    }
+
+    /// Everything a refused pull must leave as it was: HEAD, its branch, the
+    /// status, and every file with its bytes and every directory, those of
+    /// rdm's session state included.
+    pub(crate) fn everything(&self) -> Vec<(String, Vec<u8>)> {
+        let mut found = vec![
+            ("HEAD".to_string(), self.git(&["rev-parse", "HEAD"]).into()),
+            (
+                "on".to_string(),
+                self.git(&["symbolic-ref", "-q", "HEAD"]).into(),
+            ),
+            (
+                "status".to_string(),
+                self.git(&["status", "--porcelain"]).into(),
+            ),
+        ];
+        files(&self.plan(), &mut found);
+        files(&self.plan().join(".git/rdm/changesets"), &mut found);
+        found
+    }
+}
+
+/// Adds every directory and file below `dir` to `found`, but for `.git`.
+fn files(dir: &Path, found: &mut Vec<(String, Vec<u8>)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<PathBuf> = entries.map(|entry| entry.unwrap().path()).collect();
+    paths.sort();
+    for at in paths.into_iter().filter(|at| !at.ends_with(".git")) {
+        let holds = if at.is_symlink() {
+            std::fs::read_link(&at)
+                .unwrap()
+                .display()
+                .to_string()
+                .into()
+        } else if at.is_dir() {
+            files(&at, found);
+            Vec::new()
+        } else {
+            std::fs::read(&at).unwrap()
+        };
+        found.push((path(&at), holds));
+    }
 }
 
 /// What `git` prints for `args` in `dir`, trimmed.

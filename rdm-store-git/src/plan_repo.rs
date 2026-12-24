@@ -74,10 +74,12 @@ impl PlanRepo for GitStore {
     }
 
     fn abort_merge(&mut self) -> Result<()> {
+        let _tree = self.inner.lock_tree()?;
         Ok(self.git.git_merge_abort()?)
     }
 
     fn resolve(&mut self, path: &str) -> Result<ResolveResult> {
+        let _tree = self.inner.lock_tree()?;
         Ok(self.git.git_resolve_conflict(path)?)
     }
 
@@ -144,7 +146,7 @@ impl PlanRepo for GitStore {
     }
 
     fn pull(&mut self, remote: &str) -> Result<PullOutcome> {
-        self.git.git_pull(remote)
+        GitStore::pull(self, remote)
     }
 }
 

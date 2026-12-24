@@ -649,7 +649,7 @@ the lost-update tests (`lost_update::*` in the `concurrency` test binary) need
 a *deterministic* interleave of two real processes. See
 [`lost-update-evaluation.md`](lost-update-evaluation.md) § "Harness design".
 
-**Readiness.** All four barriers share one implementation,
+**Readiness.** All five barriers share one implementation,
 `rdm_kernel::session::harness_barrier`. Before it starts polling for `<file>`, a
 parked process creates the empty sibling `<file>.parked`; a harness waits for
 that file instead of inferring "parked" from a process still being alive after
@@ -719,6 +719,19 @@ sweep holds the lock — and only then releases the sweep. The append must have
 waited: the rewritten journal must hold exactly the compacted line followed by
 the appended record, and the record must commit normally. Without the lock the
 append would land in the inode the sweep is about to rename over, and be lost.
+
+### `RDM_HARNESS_PULL_BARRIER`
+
+The sixth member, for what a pull and another process do to each other. Same
+contract: inert when unset or empty, bounded by the same 60-second ceiling
+when set.
+
+It names a file. When set, `rdm remote pull`, or a server's pull, blocks once
+it holds the tree lock and has checked everything, before its first file
+changes. A pull that brings nothing, or that is refused, does not get there.
+The tests of `pull::*` in the `concurrency` test binary park a real
+`rdm remote pull` there, start a write, a commit or a discard, see that it
+waits, and find both results once the pull goes on.
 
 ## Degradation
 

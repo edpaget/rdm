@@ -564,25 +564,13 @@ impl GitRepo {
                 });
             }
 
-            let sig = self.commit_signature(&repo);
-            let commit = gix::objs::Commit {
-                tree: tree_id,
-                parents: head.into_iter().collect(),
-                author: sig.clone(),
-                committer: sig,
-                encoding: None,
-                message: message.into(),
-                extra_headers: Vec::new(),
-            };
-            let commit_id = repo
-                .write_object(&commit)
-                .map_err(|e| gix_failure("failed to write commit object", &e))?
-                .detach();
+            let commit_id = self.write_commit(tree_id, head.into_iter().collect(), message)?;
 
             // No-op outside `cfg(test)`; see `test_hooks`.
             fire_pre_ref_update();
 
-            if self.compare_and_swap_head(&repo, head, commit_id, message)? {
+            let log = format!("commit: {}", message.lines().next().unwrap_or("commit"));
+            if self.compare_and_swap_head(&repo, head, commit_id, &log)? {
                 self.sync_index_to_head()?;
                 return Ok(CommitReport {
                     sha: Some(commit_id.to_string()),
@@ -603,6 +591,34 @@ impl GitRepo {
         }
     }
 
+    /// Writes a commit object, which no reference names yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Git`] if it cannot be written.
+    pub(crate) fn write_commit(
+        &self,
+        tree: gix::ObjectId,
+        parents: Vec<gix::ObjectId>,
+        message: &str,
+    ) -> Result<gix::ObjectId> {
+        let repo = self.repo.to_thread_local();
+        let sig = self.commit_signature(&repo);
+        let commit = gix::objs::Commit {
+            tree,
+            parents: parents.into(),
+            author: sig.clone(),
+            committer: sig,
+            encoding: None,
+            message: message.into(),
+            extra_headers: Vec::new(),
+        };
+        Ok(repo
+            .write_object(&commit)
+            .map_err(|e| gix_failure("failed to write commit object", &e))?
+            .detach())
+    }
+
     /// Resolves the committer/author signature, falling back to rdm's own.
     fn commit_signature(&self, repo: &gix::Repository) -> gix::actor::Signature {
         let default_sig = || gix::actor::Signature {
@@ -617,14 +633,15 @@ impl GitRepo {
     }
 
     /// Returns HEAD's commit oid, or `None` on an unborn HEAD.
-    fn head_commit_oid(&self, repo: &gix::Repository) -> Option<gix::ObjectId> {
+    pub(crate) fn head_commit_oid(&self, repo: &gix::Repository) -> Option<gix::ObjectId> {
         repo.head()
             .ok()
             .and_then(|mut h| h.peel_to_commit().ok())
             .map(|c| c.id().detach())
     }
 
-    /// Points HEAD at `new` only if it still points at `expected`.
+    /// Points HEAD at `new` only if it still points at `expected`, with
+    /// `log` as the reflog's line.
     ///
     /// The reflog committer is [`Self::commit_signature`], the same signature
     /// the commit object carries. `gix`'s `edit_reference` would instead
@@ -635,12 +652,12 @@ impl GitRepo {
     ///
     /// Returns `Ok(false)` when HEAD moved under us (the caller rebuilds and
     /// retries once), `Ok(true)` on success.
-    fn compare_and_swap_head(
+    pub(crate) fn compare_and_swap_head(
         &self,
         repo: &gix::Repository,
         expected: Option<gix::ObjectId>,
         new: gix::ObjectId,
-        message: &str,
+        log: &str,
     ) -> Result<bool> {
         use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 
@@ -648,13 +665,12 @@ impl GitRepo {
             Some(oid) => PreviousValue::MustExistAndMatch(gix::refs::Target::Object(oid)),
             None => PreviousValue::MustNotExist,
         };
-        let summary = message.lines().next().unwrap_or("commit");
         let edit = RefEdit {
             change: Change::Update {
                 log: LogChange {
                     mode: RefLog::AndReference,
                     force_create_reflog: false,
-                    message: format!("commit: {summary}").into(),
+                    message: log.into(),
                 },
                 expected: previous,
                 new: gix::refs::Target::Object(new),

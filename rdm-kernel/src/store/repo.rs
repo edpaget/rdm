@@ -293,6 +293,9 @@ pub struct MergeConflictResult {
     /// repository lists them. Callers classify them (through a
     /// [`KindRegistry`](crate::KindRegistry), say).
     pub conflicted_files: Vec<String>,
+    /// Whether the merge was left in the working tree to be resolved there.
+    /// Otherwise the pull changed nothing.
+    pub merge_started: bool,
 }
 
 /// Outcome of a pull.
@@ -300,7 +303,7 @@ pub struct MergeConflictResult {
 pub enum PullOutcome {
     /// The pull succeeded (fast-forward or clean merge).
     Success(PullResult),
-    /// The merge produced conflicts that need manual resolution.
+    /// Both sides changed the same lines.
     Conflict(MergeConflictResult),
 }
 

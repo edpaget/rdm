@@ -1,5 +1,6 @@
 //! [`GitRepo`] remote porcelain: listing/adding/removing remotes, fetch,
-//! push, pull, and ahead/behind sync status.
+//! push, and ahead/behind sync status. [`GitStore::pull`](crate::GitStore::pull)
+//! is in [`crate::pull`].
 //!
 //! Remotes are read as git reads them, from every configuration file that
 //! applies, and their URLs leave this module without credentials
@@ -17,7 +18,7 @@ use rdm_kernel::lock::FileLock;
 
 use crate::error::{self, GitError};
 use crate::repo::GitRepo;
-use crate::{MergeConflictResult, PullOutcome, PullResult, PushResult, RemoteInfo, SyncStatus};
+use crate::{PushResult, RemoteInfo, SyncStatus};
 
 /// How long a fetch, a pull or a push at a terminal waits for another one.
 /// Its holder may be talking to a slow remote, but whoever waits can press
@@ -241,7 +242,7 @@ impl GitRepo {
     /// Runs `git` with `args` for `step` of a synchronisation with
     /// `remote`; see [`Runner::run`]. The answer is `Ok` only when git
     /// succeeded or `expected` says that the failure means something.
-    fn run_sync(
+    pub(crate) fn run_sync(
         &self,
         step: SyncStep,
         remote: &str,
@@ -388,138 +389,6 @@ impl GitRepo {
             Some(mut found) => Ok(Some(found.peel_to_id().map_err(failed)?.detach())),
             None => Ok(None),
         }
-    }
-
-    /// Pulls from a named git remote (fetch + fast-forward merge).
-    ///
-    /// Fetches from the remote, checks sync status, and if behind,
-    /// performs a `git merge --ff-only` to incorporate remote changes. If the
-    /// local branch has also diverged (commits on both sides), attempts a
-    /// real (non-fast-forward) `git merge --no-edit <tracking_ref>` instead —
-    /// `--no-edit` is passed explicitly here as defense-in-depth, on top of
-    /// the blanket `GIT_EDITOR=true`/`GIT_SEQUENCE_EDITOR=true` hardening
-    /// every rdm-spawned git subprocess already gets (see
-    /// `rdm_git::process::git_command`): a merge that needs a real merge
-    /// commit would otherwise invoke an interactive editor and hang
-    /// indefinitely waiting for input nobody will send.
-    ///
-    /// A diverged pull refuses on any uncommitted change, with no carve-out:
-    /// rdm authors no file of its own into the worktree any more, so every
-    /// dirty path is the user's. A fast-forward leaves that judgment to git,
-    /// which is long-standing behavior.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::Sync`] with [`SyncError::NoBranch`] if HEAD is
-    /// detached or unborn, and otherwise as [`GitRepo::git_fetch`]. Returns
-    /// [`Error::Git`] if `git` is not found, or the merge fails for a
-    /// non-conflict reason.
-    pub fn git_pull(&mut self, remote_name: &str) -> Result<PullOutcome> {
-        self.require_remote(remote_name)?;
-        let lock = self.sync_lock()?;
-        let branch = self.current_branch()?.ok_or(SyncError::NoBranch)?.name;
-
-        // Fetch first
-        self.fetch_locked(&lock, remote_name)?;
-
-        // Check sync status
-        let status = self.git_sync_status(remote_name)?;
-        let (ahead, behind) = match &status {
-            Some(s) => (s.ahead, s.behind),
-            None => {
-                return Ok(PullOutcome::Success(PullResult {
-                    remote: remote_name.to_string(),
-                    branch,
-                    commits_merged: 0,
-                    changed: false,
-                }));
-            }
-        };
-
-        if behind == 0 {
-            return Ok(PullOutcome::Success(PullResult {
-                remote: remote_name.to_string(),
-                branch,
-                commits_merged: 0,
-                changed: false,
-            }));
-        }
-
-        let tracking_ref = format!("{remote_name}/{branch}");
-
-        // Pre-merge working-tree guard for the diverged path.
-        //
-        // This used to carve out an uncommitted `.gitattributes` that was
-        // byte-for-byte rdm's own merge-mapping back-fill, restoring it to
-        // HEAD for the duration of the merge: rdm wrote that file on every
-        // open, so a repo predating the mapping was dirty through no act of
-        // the user's, and refusing on it wedged the pull unrecoverably. With
-        // the merge driver retired rdm writes nothing into the worktree, so
-        // there is no rdm-authored dirt left to carve out — and the carve-out
-        // had to go with the writer, or a genuine user edit to
-        // `.gitattributes` would stay silently discardable.
-        //
-        // Genuine user dirt is handled differently per path, deliberately: a
-        // diverged pull needs a real merge commit and refuses outright, while a
-        // fast-forward is left to git, which succeeds when the local edits do
-        // not collide with the incoming ones. That is long-standing behavior
-        // this guard must not tighten.
-        let statuses = self.git_status_all()?;
-        if ahead > 0 && !statuses.is_empty() {
-            return Err(Error::Git(
-                "cannot pull with uncommitted changes — commit or discard first".to_string(),
-            ));
-        }
-
-        // Sync the git index with HEAD (GitStore commits bypass the index)
-        self.sync_index_to_head()?;
-
-        if ahead > 0 {
-            // Diverged — attempt a real merge
-            let output = self.run_git(&["merge", "--no-edit", &tracking_ref])?;
-
-            if !output.status.success() {
-                // Check if this is a merge conflict
-                let unmerged = self.git_list_unmerged()?;
-                if !unmerged.is_empty() {
-                    return Ok(PullOutcome::Conflict(MergeConflictResult {
-                        remote: remote_name.to_string(),
-                        branch,
-                        conflicted_files: unmerged,
-                    }));
-                }
-                // Not a conflict — some other merge failure
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                return Err(Error::Git(format!("git merge failed: {stderr}")));
-            }
-
-            // Clean merge succeeded
-            self.reopen()?;
-            return Ok(PullOutcome::Success(PullResult {
-                remote: remote_name.to_string(),
-                branch,
-                commits_merged: behind,
-                changed: true,
-            }));
-        }
-
-        // Fast-forward merge (behind only). The index is already synced above.
-        let output = self.run_git(&["merge", "--ff-only", &tracking_ref])?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(Error::Git(format!("git merge --ff-only failed: {stderr}")));
-        }
-
-        // Reopen repo to refresh state
-        self.reopen()?;
-
-        Ok(PullOutcome::Success(PullResult {
-            remote: remote_name.to_string(),
-            branch,
-            commits_merged: behind,
-            changed: true,
-        }))
     }
 
     /// Computes the ahead/behind status between the local branch and a remote

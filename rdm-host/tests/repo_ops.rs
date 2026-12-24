@@ -827,18 +827,15 @@ fn the_views_keep_the_commands_sentences() {
         "Name    Url\norigin  https://x\n"
     );
 
-    let conflict = text(
-        &mut host,
-        "remote.pull",
-        json!({
-            "remote": "origin", "branch": "main", "changed": false, "commits_merged": 0,
-            "conflict": true,
-            "conflicted": [
-                { "path": "projects/p/widgets/a.md", "kind": "widget", "id": "a", "project": "p" },
-                { "path": "notes.txt" }
-            ]
-        }),
-    );
+    let mut pulled = json!({
+        "remote": "origin", "branch": "main", "changed": false, "commits_merged": 0,
+        "conflict": true, "merge_started": true, "sync": null,
+        "conflicted": [
+            { "path": "projects/p/widgets/a.md", "kind": "widget", "id": "a", "project": "p" },
+            { "path": "notes.txt" }
+        ]
+    });
+    let conflict = text(&mut host, "remote.pull", pulled.clone());
     assert_eq!(
         conflict,
         "Merge conflict: 2 file(s) need resolution.\n\n  conflict: projects/p/widgets/a.md — \
@@ -846,6 +843,10 @@ fn the_views_keep_the_commands_sentences() {
          <file>` for each.\nRun `rdm conflicts` to see the full list.\nRun `rdm discard \
          --force` to abort the merge and discard changes.\n"
     );
+    pulled["merge_started"] = json!(false);
+    let conflict = text(&mut host, "remote.pull", pulled);
+    assert!(conflict.contains("Nothing was changed."), "{conflict}");
+    assert!(!conflict.contains("rdm resolve"), "{conflict}");
 
     let status = text(
         &mut host,
@@ -942,6 +943,27 @@ fn the_repo_extension_registers_second_and_keeps_its_name_and_operations() {
 }
 
 #[test]
+fn a_synchronisation_says_how_far_the_branch_is_afterwards() {
+    let kinds = support::kinds();
+    let mut host = host(&kinds);
+    let state = TempDir::new().unwrap();
+    let mut store = RepoStore::new(&state);
+    let counts = json!({ "branch": "main", "ahead": 1, "behind": 0 });
+    for op in ["remote.fetch", "remote.push", "remote.pull"] {
+        let done = call(&mut host, &mut store, &remotes(), op, json!({})).unwrap();
+        assert_eq!(done.output["sync"], counts, "{op}");
+    }
+    // Not knowing is no failure of what was done.
+    for unknown in [Ok(None), Err("gone".to_string())] {
+        store.repo.sync = unknown;
+        for op in ["remote.fetch", "remote.push", "remote.pull"] {
+            let done = call(&mut host, &mut store, &remotes(), op, json!({})).unwrap();
+            assert_eq!(done.output["sync"], Value::Null, "{op}");
+        }
+    }
+}
+
+#[test]
 fn a_conflict_is_classified_through_the_kind_registry() {
     let kinds = support::kinds();
     let mut host = host(&kinds);
@@ -953,6 +975,7 @@ fn a_conflict_is_classified_through_the_kind_registry() {
         remote: "origin".to_string(),
         branch: "main".to_string(),
         conflicted_files: store.repo.unmerged.clone(),
+        merge_started: true,
     });
     let context = remotes();
 
@@ -970,4 +993,5 @@ fn a_conflict_is_classified_through_the_kind_registry() {
     let pulled = call(&mut host, &mut store, &context, "remote.pull", json!({})).unwrap();
     assert_eq!(pulled.output["conflict"], json!(true));
     assert_eq!(pulled.output["conflicted"], conflicts.output["unmerged"]);
+    assert_eq!(pulled.output["merge_started"], json!(true));
 }

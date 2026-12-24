@@ -147,11 +147,10 @@ impl RepoExtension {
             "session.gc" => pretty::<GcOut>(output),
             "remote.add" => pretty::<RemoteOut>(output),
             "remote.list" => pretty::<Vec<RemoteOut>>(output),
+            "remote.fetch" => pretty::<FetchOut>(output),
             "remote.push" => pretty::<PushOut>(output),
             "remote.pull" => pretty::<PullOut>(output),
-            "session.adopt" | "remote.remove" | "remote.fetch" => {
-                serde_json::to_string_pretty(output).ok()
-            }
+            "session.adopt" | "remote.remove" => serde_json::to_string_pretty(output).ok(),
             _ => None,
         }
     }
@@ -312,11 +311,27 @@ struct RemoteOut {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct FetchOut {
+    remote: String,
+    sync: Option<CountsOut>,
+}
+
+/// How far the current branch is from the one it was synchronised with,
+/// afterwards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CountsOut {
+    branch: String,
+    ahead: usize,
+    behind: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PushOut {
     remote: String,
     branch: String,
     commits_pushed: usize,
     changed: bool,
+    sync: Option<CountsOut>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,7 +341,10 @@ struct PullOut {
     changed: bool,
     commits_merged: usize,
     conflict: bool,
+    /// Whether the conflicting merge was left in the working tree.
+    merge_started: bool,
     conflicted: Vec<ConflictedOut>,
+    sync: Option<CountsOut>,
 }
 
 fn change_out(file: &FileStatus) -> FileChangeOut {
@@ -383,6 +401,18 @@ fn conflicted_schema() -> Value {
                 "id": { "type": "string" },
                 "project": { "type": "string" }
             }
+        }
+    })
+}
+
+fn counts_schema() -> Value {
+    json!({
+        "type": ["object", "null"],
+        "required": ["branch", "ahead", "behind"],
+        "properties": {
+            "branch": { "type": "string" },
+            "ahead": { "type": "integer", "minimum": 0 },
+            "behind": { "type": "integer", "minimum": 0 }
         }
     })
 }
@@ -742,7 +772,7 @@ fn operations() -> Vec<OperationSpec> {
             "remote.fetch",
             "Fetch from a remote",
             input(&[], json!({ "name": remote_name() })),
-            output(json!({ "remote": { "type": "string" } })),
+            output(json!({ "remote": { "type": "string" }, "sync": counts_schema() })),
             AdapterHints::default()
                 .positional(&["name"])
                 .command(CommandHint::default()),
@@ -764,7 +794,8 @@ fn operations() -> Vec<OperationSpec> {
                 "remote": { "type": "string" },
                 "branch": { "type": "string" },
                 "commits_pushed": { "type": "integer", "minimum": 0 },
-                "changed": { "type": "boolean" }
+                "changed": { "type": "boolean" },
+                "sync": counts_schema()
             })),
             AdapterHints::default()
                 .positional(&["name"])
@@ -772,7 +803,7 @@ fn operations() -> Vec<OperationSpec> {
         ),
         op(
             "remote.pull",
-            "Pull (fetch + fast-forward merge) from a remote",
+            "Pull (fetch and merge) from a remote",
             input(&[], json!({ "name": remote_name() })),
             output(json!({
                 "remote": { "type": "string" },
@@ -780,7 +811,9 @@ fn operations() -> Vec<OperationSpec> {
                 "changed": { "type": "boolean" },
                 "commits_merged": { "type": "integer", "minimum": 0 },
                 "conflict": { "type": "boolean" },
-                "conflicted": conflicted_schema()
+                "merge_started": { "type": "boolean" },
+                "conflicted": conflicted_schema(),
+                "sync": counts_schema()
             })),
             AdapterHints::default()
                 .positional(&["name"])
@@ -841,6 +874,26 @@ fn failed(what: &str) -> impl FnOnce(rdm_kernel::Error) -> ExtensionError + '_ {
             ..err
         }
     }
+}
+
+/// [`failed`] for a synchronisation: an error that already says which part
+/// of it went wrong stays as it is.
+fn sync_failed(what: &str) -> impl FnOnce(rdm_kernel::Error) -> ExtensionError + '_ {
+    move |err| match err {
+        rdm_kernel::Error::Sync(_) => err.into(),
+        err => failed(what)(err),
+    }
+}
+
+/// How far the current branch is from `remote`'s now. The operation has been
+/// done, so not knowing is no failure of it.
+fn counts(repo: &dyn PlanRepo, remote: &str) -> Option<CountsOut> {
+    let found = repo.sync_status(remote).ok().flatten()?;
+    Some(CountsOut {
+        branch: found.branch,
+        ahead: found.ahead,
+        behind: found.behind,
+    })
 }
 
 fn refused(code: &str, message: impl Into<String>) -> ExtensionError {
@@ -1140,33 +1193,42 @@ pub(crate) fn serve(
         "remote.fetch" => {
             let OptionalNameIn { name } = decode(raw)?;
             let remote = remote_of(name, context)?;
-            repo.fetch(&remote)?;
-            Served::new(json!({ "remote": remote }))
+            repo.fetch(&remote)
+                .map_err(sync_failed("failed to fetch from remote"))?;
+            Served::new(FetchOut {
+                sync: counts(repo, &remote),
+                remote,
+            })
         }
         "remote.push" => {
             let PushIn { name, force } = decode(raw)?;
             let remote = remote_of(name, context)?;
             let pushed = repo
                 .push(&remote, force)
-                .map_err(failed("failed to push"))?;
+                .map_err(sync_failed("failed to push"))?;
             Served::new(PushOut {
                 remote: pushed.remote,
                 branch: pushed.branch,
                 commits_pushed: pushed.commits_pushed,
                 changed: pushed.changed,
+                sync: counts(repo, &remote),
             })
         }
         "remote.pull" => {
             let OptionalNameIn { name } = decode(raw)?;
             let remote = remote_of(name, context)?;
-            let out = match repo.pull(&remote).map_err(failed("failed to pull"))? {
+            let pulled = repo.pull(&remote).map_err(sync_failed("failed to pull"))?;
+            let sync = counts(repo, &remote);
+            let out = match pulled {
                 PullOutcome::Success(pulled) => PullOut {
                     remote: pulled.remote,
                     branch: pulled.branch,
                     changed: pulled.changed,
                     commits_merged: pulled.commits_merged,
                     conflict: false,
+                    merge_started: false,
                     conflicted: Vec::new(),
+                    sync,
                 },
                 PullOutcome::Conflict(conflict) => PullOut {
                     remote: conflict.remote,
@@ -1174,11 +1236,13 @@ pub(crate) fn serve(
                     changed: false,
                     commits_merged: 0,
                     conflict: true,
+                    merge_started: conflict.merge_started,
                     conflicted: conflict
                         .conflicted_files
                         .iter()
                         .map(|path| conflicted(kinds, path))
                         .collect(),
+                    sync,
                 },
             };
             Served::new(out)
@@ -1656,11 +1720,14 @@ fn pull_view(out: &PullOut) -> View {
             )),
             lines,
         )
-        .paragraph(
+        .paragraph(if out.merge_started {
             "Edit the conflicted files, then run `rdm resolve <file>` for each.\nRun `rdm \
              conflicts` to see the full list.\nRun `rdm discard --force` to abort the merge \
-             and discard changes.",
-        );
+             and discard changes."
+        } else {
+            "Nothing was changed. To resolve the conflict, commit or discard what is \
+             uncommitted, then run `rdm remote pull` in the plan repo."
+        });
     }
     View::new().paragraph(if out.changed {
         format!(

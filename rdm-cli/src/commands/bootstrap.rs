@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use rdm_kernel::SyncError;
+use rdm_store_git::{PullOutcome, PullResult};
 
 use crate::BootstrapSubcommand;
 use crate::OutputFormat;
@@ -439,12 +441,20 @@ fn update_existing(target: &Path, mode: BootstrapRenderMode) -> Result<Bootstrap
             target.display()
         ),
     );
-    let status = match store
-        .git_mut()
-        .git_pull(&remote_name)
-        .context("failed to fast-forward plan repo")?
-    {
-        rdm_store_git::PullOutcome::Success(result) => {
+    let outcome = match store.pull(&remote_name) {
+        // A plan repo that was just created: nothing was pushed to it yet.
+        Err(rdm_kernel::Error::Sync(SyncError::NoRemoteBranch { remote, branch })) => {
+            PullOutcome::Success(PullResult {
+                remote,
+                branch,
+                commits_merged: 0,
+                changed: false,
+            })
+        }
+        pulled => pulled.context("failed to fast-forward plan repo")?,
+    };
+    let status = match outcome {
+        PullOutcome::Success(result) => {
             if result.changed {
                 note(
                     mode,
@@ -461,7 +471,7 @@ fn update_existing(target: &Path, mode: BootstrapRenderMode) -> Result<Bootstrap
                 BootstrapStatus::UpToDate
             }
         }
-        rdm_store_git::PullOutcome::Conflict(conflict) => {
+        PullOutcome::Conflict(conflict) => {
             bail!(
                 "merge conflict while updating plan repo ({} file(s) need resolution). \
                  Resolve conflicts in {} manually before re-running.",

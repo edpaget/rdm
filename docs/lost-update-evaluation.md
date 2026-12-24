@@ -304,15 +304,16 @@ set` now routes through `rdm_core::io::save_config`, which writes through the
 tree lock (`<git-dir>/rdm/tree.lock`, `rdm_kernel::lock::FileLock`, one per
 working tree, linked ones included) from before the digest comparison until
 its changeset journal record is written, and a commit and a discard hold it
-for as long as they need the tree to hold still. It is the kernel's file lock,
+for as long as they need the tree to hold still. So do a pull while it merges
+and applies what it fetched (`rdm-store-git/src/pull.rs`), `rdm resolve` and
+aborting a merge. It is the kernel's file lock,
 so it excludes for as long as its holder lives and ends with it. A process
 that cannot have it within thirty seconds is refused (`PlanRepoBusy`, HTTP
 `409`) with nothing written; none goes on without it. What is left:
 
 - a program that is not rdm — an editor, a plain `git` command — takes no rdm
   lock, so the interval of microseconds between the comparison and the rename
-  stays open to it, as `rdm remote pull` and a merge, which move the tree
-  without the tree lock, stay open to a flush;
+  stays open to it;
 - on a root without git there is nowhere to keep the lock: the stores of one
   process, a server's requests among them, still exclude each other, two
   processes do not. The same holds where `<git-dir>/rdm/` cannot be written or

@@ -807,9 +807,13 @@ and every other rdm process:
   for having changed since it read them.
 - **A request waits up to thirty seconds** for another process that holds the
   plan repo, and is then refused with a `409` (`PlanRepoBusy`, below).
+- **`rdm remote pull`, `rdm resolve` and aborting a merge take part.** A pull
+  asks its remote first, with nothing held up, and only then merges and
+  applies what it got, as one step to everybody else. A write that waited for
+  it and was based on a document it changed is refused as out of date
+  (`StaleWrite`, `409`); any other lands on top of it.
 
-A plain `git` command, an editor, `rdm remote pull` and a merge do not take part
-in this.
+A plain `git` command and an editor do not take part in this.
 
 ## Content Negotiation
 

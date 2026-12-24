@@ -126,6 +126,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **`rdm remote pull` keeps uncommitted work that it does not touch.** A pull that merges refused on any uncommitted file; now both a merge and a fast-forward stop only when a file they change holds something uncommitted, name every such document, and change nothing. What a pull brings is written as rdm's commits and discards write files: as a whole or not at all, without running the plan repo's hooks or filters. It stops at a symbolic link, a submodule, a name that is not safe on every system, or a file that becomes a directory; `git pull` can take those. Merging needs git 2.38 or newer. A conflict still leaves the merge in the working tree for `rdm resolve`, unless there is uncommitted work: then nothing changes and the conflicts are named.
+- **`remote.fetch`, `remote.push` and `remote.pull` also return `sync`,** the branch and how far it is ahead and behind now, and `remote.push` returns `changed`. `remote.pull` returns `merge_started`. For library consumers, pulling is `GitStore::pull` or `PlanRepo::pull`, `GitRepo::git_pull`, `git_merge_abort` and `git_resolve_conflict` are no longer public, and `MergeConflictResult` gains `merge_started`.
 - **Remote URLs are shown without credentials.** `rdm remote list`, `rdm remote add`, `rdm bootstrap` and every error of a fetch, a push or a clone leave out a URL's user, query and fragment, and any token of a configured remote that git or a hook prints. `git remote -v` shows a URL as it is configured. For library consumers, `PlanRepo::add_remote` returns the `RemoteInfo` it added, `PushResult` gains `changed`, and `PlanRepo::set_unattended` is new and required: a store told so asks nobody for anything, and ends a fetch or a push at a time limit.
 - **One fetch, pull or push of a plan repo runs at a time.** Another one waits up to 30 seconds and is then refused. Commits, writes and discards do not wait for it.
 - **`rdm remote push` pushes the current branch and nothing else, and forces only with `--force`,** whatever refspecs and tags the remote's configuration names. A refusal gives the remote's reason.
@@ -261,6 +263,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A pull, `rdm resolve` and aborting a merge no longer collide with other rdm processes.** They changed the working tree without the lock that writes, commits and discards take, so one of those could land in the middle. They now wait for each other. Hooks do not run for the merges and commits rdm makes there, because one that calls `rdm` would wait for its own parent.
+- **`rdm remote pull` of a branch the remote does not have says so.** It said "Already up to date".
 - **`rdm remote` sees every remote git sees:** those of an included configuration file or the user's, and those of the repository a linked worktree belongs to. `rdm remote remove` names the file when a remote is configured in one that rdm does not edit, and changes nothing.
 - **`rdm remote push` counts the pushed commits before it pushes,** so the first push of a branch and a forced push no longer report a wrong number.
 - **An HTTP client can no longer end the operator's merge with a commit.** While a merge is in progress in the plan repo, `POST /ops/repo.commit` is refused with `403` and names `rdm resolve <file>`. It used to commit the server's changes and lose the merge.

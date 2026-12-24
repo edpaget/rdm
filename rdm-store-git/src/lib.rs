@@ -55,6 +55,7 @@ mod git_test_support;
 mod log;
 mod merge;
 mod plan_repo;
+mod pull;
 mod remote;
 mod repo;
 #[cfg(test)]
@@ -2153,7 +2154,7 @@ mod tests {
             .output()
             .unwrap();
 
-        let outcome = store.git_mut().git_pull("origin").unwrap();
+        let outcome = store.pull("origin").unwrap();
         match outcome {
             PullOutcome::Success(result) => {
                 assert_eq!(result.remote, "origin");
@@ -2181,7 +2182,7 @@ mod tests {
 
         let bare_dir = setup_bare_remote(&mut store, "origin");
 
-        let outcome = store.git_mut().git_pull("origin").unwrap();
+        let outcome = store.pull("origin").unwrap();
         match outcome {
             PullOutcome::Success(result) => {
                 assert_eq!(result.commits_merged, 0);
@@ -2239,7 +2240,7 @@ mod tests {
             .unwrap();
 
         // Pull should succeed with a clean merge (different files)
-        let outcome = store.git_mut().git_pull("origin").unwrap();
+        let outcome = store.pull("origin").unwrap();
         match outcome {
             PullOutcome::Success(result) => {
                 assert!(result.changed);
@@ -2325,7 +2326,7 @@ mod tests {
             store.git().git_status_all().unwrap()
         );
 
-        let outcome = store.git_mut().git_pull("origin").unwrap();
+        let outcome = store.pull("origin").unwrap();
         match outcome {
             PullOutcome::Success(result) => assert!(result.changed),
             PullOutcome::Conflict(_) => panic!("expected a clean merge, got conflict"),
@@ -2404,7 +2405,7 @@ mod tests {
             store.git().git_status_all().unwrap()
         );
 
-        let outcome = store.git_mut().git_pull("origin").unwrap();
+        let outcome = store.pull("origin").unwrap();
         match outcome {
             PullOutcome::Success(result) => assert!(result.changed),
             PullOutcome::Conflict(_) => panic!("expected a clean fast-forward, got conflict"),
@@ -2430,7 +2431,7 @@ mod tests {
         // collide with local edits, and that is left to git.
         std::fs::write(dir.path().join("scratch.md"), "mine").unwrap();
 
-        let outcome = store.git_mut().git_pull("origin").unwrap();
+        let outcome = store.pull("origin").unwrap();
         match outcome {
             PullOutcome::Success(result) => assert!(result.changed),
             PullOutcome::Conflict(_) => panic!("expected a clean fast-forward, got conflict"),
@@ -2444,32 +2445,29 @@ mod tests {
         let _ = bare_dir;
     }
 
+    /// Every uncommitted `.gitattributes` is the user's: a pull that brings
+    /// another one refuses rather than discarding it, and one that does not
+    /// leaves it alone.
     #[test]
-    fn pull_still_refuses_when_the_user_edited_gitattributes() {
-        let (dir, bare_dir) = seed_diverged_legacy_repo();
-        let mut store = GitStore::new(dir.path()).unwrap();
-
-        // With the byte-exact carve-out gone this is now the ONLY behavior:
-        // every uncommitted `.gitattributes` is the user's, and a diverged
-        // pull refuses on it like any other dirty path rather than silently
-        // discarding it. Hand-seeded, since rdm no longer writes the file.
-        let path = dir.path().join(".gitattributes");
-        let attrs = "*.bin binary\n".to_string();
-        std::fs::write(&path, &attrs).unwrap();
-
-        let err = store.git_mut().git_pull("origin").unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("cannot pull with uncommitted changes"),
-            "a user-edited .gitattributes must still block the pull, got: {err}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            attrs,
-            "the refused pull must leave the user's edit untouched, on disk and unchanged"
-        );
-
-        let _ = bare_dir;
+    fn a_pull_keeps_the_gitattributes_the_user_edited() {
+        let attrs = "*.bin binary\n";
+        for (seeded, brings_one) in [
+            (seed_diverged_legacy_repo(), false),
+            (seed_behind_legacy_repo(), true),
+        ] {
+            let (dir, _bare_dir) = seeded;
+            let mut store = GitStore::new(dir.path()).unwrap();
+            let path = dir.path().join(".gitattributes");
+            std::fs::write(&path, attrs).unwrap();
+            let pulled = store.pull("origin");
+            if brings_one {
+                let err = pulled.unwrap_err().to_string();
+                assert!(err.contains(".gitattributes"), "{err}");
+            } else {
+                assert!(matches!(pulled, Ok(PullOutcome::Success(_))));
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), attrs);
+        }
     }
 
     #[test]
@@ -2521,7 +2519,7 @@ mod tests {
             .unwrap();
 
         // Pull should detect conflict
-        let outcome = store.git_mut().git_pull("origin").unwrap();
+        let outcome = store.pull("origin").unwrap();
         match outcome {
             PullOutcome::Conflict(conflict) => {
                 assert_eq!(conflict.remote, "origin");
@@ -2586,13 +2584,13 @@ mod tests {
             .unwrap();
 
         // Pull to get conflict
-        let outcome = store.git_mut().git_pull("origin").unwrap();
+        let outcome = store.pull("origin").unwrap();
         assert!(matches!(outcome, PullOutcome::Conflict(_)));
 
         // Resolve the conflict by writing resolved content
         std::fs::write(dir.path().join("shared.md"), "resolved content").unwrap();
 
-        let result = store.git_mut().git_resolve_conflict("shared.md").unwrap();
+        let result = rdm_kernel::store::PlanRepo::resolve(&mut store, "shared.md").unwrap();
         assert_eq!(result.path, "shared.md");
         assert_eq!(result.remaining, 0);
         assert!(result.merge_completed);
@@ -2612,7 +2610,7 @@ mod tests {
             .unwrap();
         store.commit().unwrap();
 
-        let result = store.git_mut().git_resolve_conflict("init.md");
+        let result = rdm_kernel::store::PlanRepo::resolve(&mut store, "init.md");
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(

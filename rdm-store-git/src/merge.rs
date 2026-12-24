@@ -5,6 +5,7 @@ use rdm_kernel::error::{Error, Result};
 
 use crate::ResolveResult;
 use crate::error::{self, GitError};
+use crate::pull::NO_HOOKS;
 use crate::repo::GitRepo;
 
 impl GitRepo {
@@ -17,7 +18,7 @@ impl GitRepo {
     ///
     /// Returns `Error::Git` if `git` is not found or the command fails.
     pub fn git_list_unmerged(&self) -> Result<Vec<String>> {
-        let output = self.run_git(&["diff", "--name-only", "--diff-filter=U"])?;
+        let output = self.run_git(&["diff", "--name-only", "--diff-filter=U", "-z"])?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(Error::Git(format!(
@@ -26,9 +27,9 @@ impl GitRepo {
         }
         let stdout = String::from_utf8_lossy(&output.stdout);
         Ok(stdout
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|l| l.to_string())
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_string)
             .collect())
     }
 
@@ -42,17 +43,18 @@ impl GitRepo {
         Ok(merge_head.exists())
     }
 
-    /// Aborts an in-progress merge.
+    /// Aborts an in-progress merge, for a caller that holds the tree lock.
+    /// No hook runs.
     ///
     /// # Errors
     ///
     /// Returns [`GitError::NoMergeInProgress`] if no merge is active.
     /// Returns [`GitError::Git`] if `git merge --abort` fails.
-    pub fn git_merge_abort(&mut self) -> error::Result<()> {
+    pub(crate) fn git_merge_abort(&mut self) -> error::Result<()> {
         if !self.git_is_merge_in_progress()? {
             return Err(GitError::NoMergeInProgress);
         }
-        let output = self.run_git(&["merge", "--abort"])?;
+        let output = self.run_git(&[&NO_HOOKS[..], &["merge", "--abort"]].concat())?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(GitError::Git(format!("git merge --abort failed: {stderr}")));
@@ -61,7 +63,8 @@ impl GitRepo {
         Ok(())
     }
 
-    /// Marks a conflicted file as resolved and optionally completes the merge.
+    /// Marks a conflicted file as resolved and optionally completes the
+    /// merge, for a caller that holds the tree lock. No hook runs.
     ///
     /// If this was the last unmerged file, the merge is automatically
     /// completed with `git commit --no-edit`.
@@ -71,7 +74,7 @@ impl GitRepo {
     /// Returns [`GitError::NoMergeInProgress`] if no merge is active.
     /// Returns [`GitError::NotConflicted`] if the file is not in the unmerged list.
     /// Returns [`GitError::Git`] if `git add` or `git commit` fails.
-    pub fn git_resolve_conflict(&mut self, path: &str) -> error::Result<ResolveResult> {
+    pub(crate) fn git_resolve_conflict(&mut self, path: &str) -> error::Result<ResolveResult> {
         if !self.git_is_merge_in_progress()? {
             return Err(GitError::NoMergeInProgress);
         }
@@ -95,7 +98,7 @@ impl GitRepo {
         let mut merge_completed = false;
         if remaining_count == 0 {
             // All conflicts resolved — complete the merge
-            let output = self.run_git(&["commit", "--no-edit"])?;
+            let output = self.run_git(&[&NO_HOOKS[..], &["commit", "--no-edit"]].concat())?;
             if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 return Err(GitError::Git(format!(
